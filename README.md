@@ -39,7 +39,7 @@ Embedding and `env` / stdlib / shared memory: [`docs/HOST.md`](docs/HOST.md).
 - `if` / `elif` / `else`, `if let`, `match`, `while`, `for` (`0..n`, `x in xs`, `i, x in xs`)
 - `break` / `continue`
 - nullable refs: `T?`, `null`, `??`
-- `memory` + load/store (shared linear memory)
+- `memory` + load/store, views (`view_f32`, …), `memory_copy` / `memory_fill`
 - `export fn` / `extern fn` / `fn main`
 
 Full reference: [`docs/LANGUAGE.md`](docs/LANGUAGE.md).

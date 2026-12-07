@@ -15,6 +15,7 @@ function valTypeWat(t) {
   switch (t.kind) {
     case "i32":
     case "bool":
+    case "memview":
       return "i32";
     case "i64":
       return "i64";
@@ -163,6 +164,10 @@ function formatInstr(ins, ir, funcImports) {
       return "memory.size";
     case "memory.grow":
       return "memory.grow";
+    case "memory.copy":
+      return "memory.copy";
+    case "memory.fill":
+      return "memory.fill";
     case "struct.new":
       return `struct.new ${typeRef(ir, ins.typeIdx)}`;
     case "struct.get":

@@ -53,11 +53,13 @@ await load("./app.wasm", indyStdlib);
 
 ## Shared linear memory
 
-In Indy:
+In Indy (see [LANGUAGE.md](LANGUAGE.md)):
 
 ```text
 memory 1..16
-store_i32(0, 42)
+let px = view_u8(0)
+px[i] = 255
+memory_copy(dst, src, n)
 ```
 
 The module exports Wasm `memory`. From JS:
@@ -66,11 +68,12 @@ The module exports Wasm `memory`. From JS:
 import { memViews } from "../src/indy-memory.js";
 
 const mem = memViews(exports); // or memViews(exports.memory)
-mem.f32.set(samples, 0);
+mem.f32.set(samples, 0);       // same bytes Indy view_f32(0) sees
 exports.analyze(n);
 // After memory_grow(...), call mem.refresh() — old TypedArrays detach.
 ```
 
+Indy `view_f32` / `view_u8` / … match `mem.f32` / `mem.u8` element indexing when the view base is 0 (or adjust the TypedArray `.subarray` / byte offset accordingly).
 ## CLI
 
 ```bash

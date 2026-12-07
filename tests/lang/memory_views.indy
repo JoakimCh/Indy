@@ -1,0 +1,20 @@
+memory 1
+
+fn fill_f32(v: view_f32, n: i32, x: f64)
+  for i in 0..n
+    v[i] = x
+
+fn main()
+  let v = view_f32(0)
+  fill_f32(v, 2, 1.5)
+  print(v[0])
+  print(v[1])
+  let bytes = view_u8(0)
+  print(bytes[0])
+  memory_fill(8, 7, 4)
+  print(load_u8(8))
+  memory_copy(16, 8, 4)
+  print(load_u8(16))
+  let nums = view_i32(32)
+  nums[0] = 99
+  print(nums[0])

@@ -1,0 +1,5 @@
+memory 1
+
+fn main()
+  let v = view_i32(0)
+  v[0] = 1.5

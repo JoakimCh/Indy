@@ -30,7 +30,7 @@ function encodeValType(t, heapTypes) {
         throw new Error(`bad valtype ${t}`);
     }
   }
-  if (t.kind === "i32" || t.kind === "bool") return [TYPE_I32];
+  if (t.kind === "i32" || t.kind === "bool" || t.kind === "memview") return [TYPE_I32];
   if (t.kind === "i64") return [TYPE_I64];
   if (t.kind === "f64") return [TYPE_F64];
   if (t.kind === "string" || t.kind === "Extern") return [TYPE_EXTERNREF];
@@ -366,6 +366,12 @@ function encodeInstr(ins, ctx) {
       return bytes(0x3f, 0x00);
     case "memory.grow":
       return bytes(0x40, 0x00);
+    case "memory.copy":
+      // 0xfc 0x0a destMem=0 srcMem=0
+      return bytes(0xfc, 0x0a, 0x00, 0x00);
+    case "memory.fill":
+      // 0xfc 0x0b mem=0
+      return bytes(0xfc, 0x0b, 0x00);
     case "struct.new":
       return bytes(0xfb, 0x00, ...u32(ins.typeIdx));
     case "struct.get":

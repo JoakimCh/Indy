@@ -15,6 +15,9 @@ import {
   tyStruct,
   tyArray,
   tyNullable,
+  tyMemView,
+  memViewStride,
+  memViewElementType,
   isNumeric,
   isInt,
   isNullable,
@@ -108,8 +111,30 @@ function analyze(program) {
     ["store_f32", [{ name: "ptr", type: tyI32() }, { name: "v", type: tyF64() }], tyVoid()],
     ["load_f64", [{ name: "ptr", type: tyI32() }], tyF64()],
     ["store_f64", [{ name: "ptr", type: tyI32() }, { name: "v", type: tyF64() }], tyVoid()],
+    ["view_i32", [{ name: "ptr", type: tyI32() }], tyMemView("i32")],
+    ["view_u8", [{ name: "ptr", type: tyI32() }], tyMemView("u8")],
+    ["view_f32", [{ name: "ptr", type: tyI32() }], tyMemView("f32")],
+    ["view_f64", [{ name: "ptr", type: tyI32() }], tyMemView("f64")],
     ["memory_size", [], tyI32()],
     ["memory_grow", [{ name: "pages", type: tyI32() }], tyI32()],
+    [
+      "memory_fill",
+      [
+        { name: "dst", type: tyI32() },
+        { name: "byte", type: tyI32() },
+        { name: "n", type: tyI32() },
+      ],
+      tyVoid(),
+    ],
+    [
+      "memory_copy",
+      [
+        { name: "dst", type: tyI32() },
+        { name: "src", type: tyI32() },
+        { name: "n", type: tyI32() },
+      ],
+      tyVoid(),
+    ],
   ];
   for (const [name, params, returnType] of memBuiltins) {
     funcs.set(name, { name, builtin: true, memory: true, params, returnType });
@@ -334,7 +359,18 @@ function lower(program, ctx) {
   let usesMemory = false;
   for (const fn of funcIris) {
     for (const ins of fn.body) {
-      if (typeof ins.op === "string" && (ins.op.startsWith("i32.load") || ins.op.startsWith("i32.store") || ins.op.startsWith("f32.") || ins.op.startsWith("f64.load") || ins.op.startsWith("f64.store") || ins.op === "memory.size" || ins.op === "memory.grow")) {
+      if (
+        typeof ins.op === "string" &&
+        (ins.op.startsWith("i32.load") ||
+          ins.op.startsWith("i32.store") ||
+          ins.op.startsWith("f32.") ||
+          ins.op.startsWith("f64.load") ||
+          ins.op.startsWith("f64.store") ||
+          ins.op === "memory.size" ||
+          ins.op === "memory.grow" ||
+          ins.op === "memory.copy" ||
+          ins.op === "memory.fill")
+      ) {
         usesMemory = true;
         break;
       }
@@ -364,6 +400,7 @@ function wasmValType(t) {
   switch (t.kind) {
     case "i32":
     case "bool":
+    case "memview":
       return "i32";
     case "i64":
       return "i64";
@@ -580,9 +617,10 @@ function typeOfExpr(expr, env, ctx, tools, expected = null) {
     case "Index": {
       const objT = typeOfExpr(expr.object, env, ctx, tools);
       if (isNullable(objT)) err("index through nullable requires if let or ??", expr.span);
-      if (objT.kind !== "array") err("index requires an array", expr.span);
       const idxT = typeOfExpr(expr.index, env, ctx, tools);
       if (!typeEquals(idxT, tyI32())) err("index must be i32", expr.index.span);
+      if (objT.kind === "memview") return memViewElementType(objT);
+      if (objT.kind !== "array") err("index requires an array or memory view", expr.span);
       return objT.element;
     }
     case "Call": {
@@ -781,6 +819,10 @@ function emitExpression(expr, env, ctx, tools, state, expected = null) {
     }
     case "Index": {
       const objT = typeOfExpr(expr.object, env, ctx, tools);
+      if (objT.kind === "memview") {
+        emitMemViewLoad(objT, expr.object, expr.index, env, ctx, tools, state);
+        break;
+      }
       const typeIdx = tools.ensureArrayHeap(objT.element);
       emitExpression(expr.object, env, ctx, tools, state);
       emitExpression(expr.index, env, ctx, tools, state);
@@ -944,6 +986,63 @@ function emitNullCoalesce(expr, env, ctx, tools, state, resultT) {
   }
 }
 
+function emitMemViewAddr(viewExpr, indexExpr, stride, env, ctx, tools, state) {
+  const { body } = state;
+  emitExpression(viewExpr, env, ctx, tools, state);
+  emitExpression(indexExpr, env, ctx, tools, state);
+  body.push({ op: "i32.const", value: stride });
+  body.push({ op: "i32.mul" });
+  body.push({ op: "i32.add" });
+}
+
+function emitMemViewLoad(viewT, viewExpr, indexExpr, env, ctx, tools, state) {
+  const { body } = state;
+  const memarg = (align) => ({ align, offset: 0 });
+  emitMemViewAddr(viewExpr, indexExpr, memViewStride(viewT), env, ctx, tools, state);
+  switch (viewT.storage) {
+    case "i32":
+      body.push({ op: "i32.load", ...memarg(2) });
+      break;
+    case "u8":
+      body.push({ op: "i32.load8_u", ...memarg(0) });
+      break;
+    case "f32":
+      body.push({ op: "f32.load", ...memarg(2) });
+      body.push({ op: "f64.promote_f32" });
+      break;
+    case "f64":
+      body.push({ op: "f64.load", ...memarg(3) });
+      break;
+    default:
+      err(`bad memory view ${viewT.storage}`, viewExpr.span);
+  }
+}
+
+function emitMemViewStore(viewT, viewExpr, indexExpr, valueExpr, env, ctx, tools, state) {
+  const { body } = state;
+  const memarg = (align) => ({ align, offset: 0 });
+  const el = memViewElementType(viewT);
+  emitMemViewAddr(viewExpr, indexExpr, memViewStride(viewT), env, ctx, tools, state);
+  emitExpression(valueExpr, env, ctx, tools, state, el);
+  switch (viewT.storage) {
+    case "i32":
+      body.push({ op: "i32.store", ...memarg(2) });
+      break;
+    case "u8":
+      body.push({ op: "i32.store8", ...memarg(0) });
+      break;
+    case "f32":
+      body.push({ op: "f32.demote_f64" });
+      body.push({ op: "f32.store", ...memarg(2) });
+      break;
+    case "f64":
+      body.push({ op: "f64.store", ...memarg(3) });
+      break;
+    default:
+      err(`bad memory view ${viewT.storage}`, viewExpr.span);
+  }
+}
+
 function emitMemoryBuiltin(name, expr, env, ctx, tools, state) {
   const { body } = state;
   const memarg = (align) => ({ align, offset: 0 });
@@ -986,12 +1085,31 @@ function emitMemoryBuiltin(name, expr, env, ctx, tools, state) {
       emitExpression(expr.args[1], env, ctx, tools, state);
       body.push({ op: "f64.store", ...memarg(3) });
       break;
+    case "view_i32":
+    case "view_u8":
+    case "view_f32":
+    case "view_f64":
+      // Views are typed i32 byte bases.
+      emitExpression(expr.args[0], env, ctx, tools, state);
+      break;
     case "memory_size":
       body.push({ op: "memory.size" });
       break;
     case "memory_grow":
       emitExpression(expr.args[0], env, ctx, tools, state);
       body.push({ op: "memory.grow" });
+      break;
+    case "memory_fill":
+      emitExpression(expr.args[0], env, ctx, tools, state);
+      emitExpression(expr.args[1], env, ctx, tools, state);
+      emitExpression(expr.args[2], env, ctx, tools, state);
+      body.push({ op: "memory.fill" });
+      break;
+    case "memory_copy":
+      emitExpression(expr.args[0], env, ctx, tools, state);
+      emitExpression(expr.args[1], env, ctx, tools, state);
+      emitExpression(expr.args[2], env, ctx, tools, state);
+      body.push({ op: "memory.copy" });
       break;
     default:
       err(`unknown memory builtin ${name}`, expr.span);
@@ -1110,7 +1228,15 @@ function emitStmt(stmt, ctxx) {
       }
       if (stmt.target.kind === "Index") {
         const objT = typeExpr(stmt.target.object);
-        if (isNullable(objT) || objT.kind !== "array") err("can only assign to array index", stmt.span);
+        if (isNullable(objT)) err("can only assign to array or memory view index", stmt.span);
+        if (objT.kind === "memview") {
+          const el = memViewElementType(objT);
+          const vt = typeExpr(stmt.value, el);
+          if (!isAssignable(vt, el)) err("index assign type mismatch", stmt.span);
+          emitMemViewStore(objT, stmt.target.object, stmt.target.index, stmt.value, env, ctx, tools, state);
+          break;
+        }
+        if (objT.kind !== "array") err("can only assign to array or memory view index", stmt.span);
         const vt = typeExpr(stmt.value, objT.element);
         if (!isAssignable(vt, objT.element)) err("index assign type mismatch", stmt.span);
         const typeIdx = tools.ensureArrayHeap(objT.element);

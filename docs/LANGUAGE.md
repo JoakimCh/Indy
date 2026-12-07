@@ -59,7 +59,7 @@ fn main()
 
 ## Linear memory
 
-Part of the language: a shared byte buffer exported as Wasm `memory` for bulk data (audio, pixels, etc.). Use GC arrays/structs for normal values.
+Part of the language: a shared byte buffer exported as Wasm `memory` for bulk data (audio, pixels, meshes, etc.). Use **GC arrays/structs** for normal values; use **memory** when JS or the GPU needs a byte buffer.
 
 ```text
 memory 1              # 1 × 64KiB page
@@ -69,15 +69,44 @@ store_i32(ptr, n)
 n = load_i32(ptr)
 store_u8(ptr, byte)
 byte = load_u8(ptr)
-store_f32(ptr, v)     # language value is f64; stored as f32
+store_f32(ptr, v)     # language value is f64; stored as IEEE f32
 v = load_f32(ptr)
 store_f64(ptr, v)
 v = load_f64(ptr)
 pages = memory_size()
 memory_grow(1)
+memory_fill(dst, byte, n)   # set n bytes at dst to byte (low 8 bits)
+memory_copy(dst, src, n)    # copy n bytes (overlap-safe)
 ```
 
-`ptr` is a byte offset (`i32`). There is no `malloc` in the language — layout is up to you (constants for region bases are typical).
+`ptr` / `dst` / `src` are **byte** offsets (`i32`). There is no `malloc` — layout is up to you (constants for region bases are typical).
+
+### Memory views
+
+A **view** is a typed window on `memory`: an `i32` byte base plus element stride. It is **not** a GC array (`i32[]` still allocates on the Wasm GC heap).
+
+```text
+const VERTS: i32 = 0
+
+fn main()
+  let v = view_f32(VERTS)     # type view_f32; element index, not byte
+  v[0] = 1.5                  # store_f32(VERTS + 0*4, …)
+  v[1] = -2.0
+  print(v[0])
+  memory_fill(16, 0, 8)
+  memory_copy(24, VERTS, 8)   # copy first two f32s as bytes
+```
+
+| Builtin | Element type in Indy | Stride |
+|---|---|---|
+| `view_i32(ptr)` | `i32` | 4 |
+| `view_u8(ptr)` | `i32` (0…255) | 1 |
+| `view_f32(ptr)` | `f64` (stored as f32) | 4 |
+| `view_f64(ptr)` | `f64` | 8 |
+
+Type names `view_i32` / `view_u8` / `view_f32` / `view_f64` may appear on params and annotations. Views do not have `.len` and are not bounds-checked beyond Wasm memory traps.
+
+**`f32` is storage only** — there is no `f32` scalar type. Floats in expressions are `f64`; `store_f32` / `view_f32` demote on write and promote on read.
 
 ## Bindings
 

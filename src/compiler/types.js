@@ -37,6 +37,39 @@ export function tyNullable(inner) {
   return { kind: "nullable", inner };
 }
 
+/** Typed window on linear memory: stored as i32 byte base, indexed by element. */
+export function tyMemView(storage) {
+  return { kind: "memview", storage };
+}
+
+export function memViewStride(t) {
+  switch (t.storage) {
+    case "u8":
+      return 1;
+    case "i32":
+    case "f32":
+      return 4;
+    case "f64":
+      return 8;
+    default:
+      return 0;
+  }
+}
+
+/** Language value type of one element (f32 storage still surfaces as f64). */
+export function memViewElementType(t) {
+  switch (t.storage) {
+    case "u8":
+    case "i32":
+      return tyI32();
+    case "f32":
+    case "f64":
+      return tyF64();
+    default:
+      return tyI32();
+  }
+}
+
 export function isNullable(t) {
   return t && t.kind === "nullable";
 }
@@ -66,6 +99,7 @@ export function typeEquals(a, b) {
   if (a.kind === "struct") return a.name === b.name;
   if (a.kind === "array") return typeEquals(a.element, b.element);
   if (a.kind === "nullable") return typeEquals(a.inner, b.inner);
+  if (a.kind === "memview") return a.storage === b.storage;
   return true;
 }
 
@@ -81,6 +115,7 @@ export function typeName(t) {
   if (t.kind === "struct") return t.name;
   if (t.kind === "array") return `${typeName(t.element)}[]`;
   if (t.kind === "nullable") return `${typeName(t.inner)}?`;
+  if (t.kind === "memview") return `view_${t.storage}`;
   return t.kind;
 }
 
@@ -109,6 +144,14 @@ export function resolveAstType(node, structs, aliases = new Map()) {
         return tyString();
       case "Extern":
         return tyExtern();
+      case "view_i32":
+        return tyMemView("i32");
+      case "view_u8":
+        return tyMemView("u8");
+      case "view_f32":
+        return tyMemView("f32");
+      case "view_f64":
+        return tyMemView("f64");
       default:
         if (!structs.has(node.name)) {
           throw new TypeError(`unknown type '${node.name}'`, node.span);

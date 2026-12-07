@@ -276,5 +276,33 @@ mustValidate(
   voidMain([{ op: "i64.const", value: -1n }, { op: "drop" }, { op: "i64.const", value: 100 }, { op: "drop" }])
 );
 
+// --- memory.copy / memory.fill ---
+{
+  const ir = voidMain(
+    [
+      { op: "i32.const", value: 0 },
+      { op: "i32.const", value: 0 },
+      { op: "i32.const", value: 8 },
+      { op: "memory.fill" },
+      { op: "i32.const", value: 16 },
+      { op: "i32.const", value: 0 },
+      { op: "i32.const", value: 8 },
+      { op: "memory.copy" },
+    ],
+    {
+      memory: { initial: 1, max: null },
+      exports: [
+        { name: "main", kind: "func", index: 0 },
+        { name: "memory", kind: "memory", index: 0 },
+      ],
+    }
+  );
+  const wasm = mustValidate("assemble memory.copy/fill", ir);
+  if (wasm) {
+    assert("opcode memory.fill 0xfc 0x0b", findSeq(wasm, [0xfc, 0x0b, 0x00]) >= 0);
+    assert("opcode memory.copy 0xfc 0x0a", findSeq(wasm, [0xfc, 0x0a, 0x00, 0x00]) >= 0);
+  }
+}
+
 console.log(failed ? `\n${failed} failed` : "\nall assembler tests passed");
 process.exit(failed ? 1 : 0);
