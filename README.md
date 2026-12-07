@@ -17,12 +17,7 @@ node scripts/test_all.mjs          # language + assembler + host + lab smoke
 node scripts/indy.mjs run examples/lab/hello.indy
 ```
 
-Playground:
-
-```bash
-python3 -m http.server 8877 --bind 127.0.0.1
-# open http://127.0.0.1:8877/playground/
-```
+Playground: [joakimch.github.io/Indy/playground/](https://joakimch.github.io/Indy/playground/)
 
 ## Two entry points
 
@@ -76,6 +71,13 @@ fn main()
 ## Playground
 
 Browser IDE in **`playground/`** (separate from Indy core). Imports the compiler from `../src/`.
+
+**Live:** [joakimch.github.io/Indy/playground/](https://joakimch.github.io/Indy/playground/)
+
+```bash
+python3 -m http.server 8877 --bind 127.0.0.1
+# open http://127.0.0.1:8877/playground/
+```
 
 - **Indy** panel — language source  
 - **Page** panel — complete HTML that `compile()`s + loads Indy  

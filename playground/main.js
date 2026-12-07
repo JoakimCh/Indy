@@ -116,6 +116,7 @@ document.getElementById("btn-run").addEventListener("click", async () => {
  * Run the Page HTML almost as-written:
  * - inject Indy panel source as globalThis.__INDY_SOURCE__
  * - rewrite ../../src/… imports to absolute URLs so srcdoc modules resolve
+ *   (works on localhost and project GitHub Pages under /Indy/)
  */
 document.getElementById("btn-preview").addEventListener("click", async () => {
   try {
@@ -124,19 +125,24 @@ document.getElementById("btn-preview").addEventListener("click", async () => {
     const page = preparePreviewHtml(pageEl.value, indyEl.value);
     preview.srcdoc = page;
     showView("preview");
-    setConsole("Preview loaded — page compiles Indy via ../src/indy.js.");
+    setConsole("Preview loaded — page compiles Indy via src/indy.js.");
   } catch (e) {
     setConsole(String(e.message || e), true);
     console.error(e);
   }
 });
 
-function preparePreviewHtml(html, indySource) {
-  const origin = window.location.origin;
-  let doc = (html && html.trim()) || EMPTY_PAGE;
+/** Absolute URL of repo `src/` (correct under /Indy/ on GitHub Pages). */
+function srcRootUrl() {
+  return new URL("../src/", import.meta.url).href;
+}
 
-  // srcdoc can't resolve ../../src/ — point modules at this origin.
-  doc = doc.replace(/(from\s+["'])(?:\.\.\/)+src\//g, `$1${origin}/src/`);
+function preparePreviewHtml(html, indySource) {
+  let doc = (html && html.trim()) || EMPTY_PAGE;
+  const srcRoot = srcRootUrl();
+
+  // srcdoc can't resolve ../../src/ — point modules at this site's src/.
+  doc = doc.replace(/(from\s+["'])(?:\.\.\/)+src\//g, `$1${srcRoot}`);
 
   const inject = `<script>globalThis.__INDY_SOURCE__ = ${JSON.stringify(indySource)};</script>\n`;
   if (/<head[^>]*>/i.test(doc)) {
