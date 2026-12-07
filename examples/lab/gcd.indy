@@ -1,0 +1,14 @@
+fn gcd(a: i32, b: i32) -> i32
+  mut x = a
+  mut y = b
+  while y != 0
+    let t = y
+    y = x % y
+    x = t
+  x
+
+fn main()
+  print(gcd(48, 18))
+  print(gcd(100, 35))
+  print(gcd(17, 13))
+  print("gcd(252, 105) = \{gcd(252, 105)}")

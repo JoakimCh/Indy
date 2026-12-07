@@ -1,0 +1,8 @@
+export fn visible() -> i32
+  1
+
+fn hidden() -> i32
+  2
+
+fn main()
+  print(visible() + hidden())

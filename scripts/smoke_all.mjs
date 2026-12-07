@@ -1,0 +1,35 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { join, dirname } from "node:path";
+import { fileURLToPath } from "node:url";
+import { compile, instantiateIndy, runMain } from "../src/indy.js";
+import { indyStdlib } from "../src/indy-stdlib.js";
+
+const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+const dir = join(root, "examples/lab");
+const files = readdirSync(dir).filter((f) => f.endsWith(".indy")).sort();
+
+const EXTRA = {
+  "extern_demo.indy": { scale: (x) => x * 32, label: () => "score" },
+  "stdlib_demo.indy": indyStdlib,
+  "web_spectrum.indy": indyStdlib,
+};
+
+let failed = 0;
+for (const file of files) {
+  const source = readFileSync(join(dir, file), "utf8");
+  try {
+    const { bytes, neededEnv } = compile(source);
+    const lines = [];
+    const extraEnv = EXTRA[file] ?? {};
+    const instance = await instantiateIndy(bytes, (s) => lines.push(s), neededEnv, extraEnv);
+    if (typeof instance.exports.main === "function") runMain(instance);
+    console.log(`OK  ${file}  (${bytes.length} B, env=[${neededEnv}], ${lines.length} lines)`);
+  } catch (e) {
+    failed++;
+    console.error(`FAIL ${file}`);
+    console.error(" ", e.message || e);
+  }
+}
+
+console.log(failed ? `\n${failed} failed` : `\nall ${files.length} lab examples passed`);
+process.exit(failed ? 1 : 0);

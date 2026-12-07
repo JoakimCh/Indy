@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Indy · playground</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="app">
+    <header class="top">
+      <div class="brand">
+        <h1>Indy</h1>
+        <p>Playground</p>
+      </div>
+      <div class="actions">
+        <button type="button" id="btn-compile">Compile</button>
+        <button type="button" id="btn-run" class="primary">Run Indy</button>
+        <button type="button" id="btn-preview">Run page</button>
+        <label class="example-pick">
+          Example
+          <select id="example-select"></select>
+          <span id="example-blurb" class="blurb"></span>
+        </label>
+      </div>
+    </header>
+
+    <main class="workspace">
+      <section class="panel editor-panel">
+        <div class="panel-head">Indy</div>
+        <textarea id="source-indy" spellcheck="false" aria-label="Indy source"></textarea>
+      </section>
+
+      <section class="panel web-panel">
+        <div class="panel-head">Page <span class="muted">complete HTML · compile + load visible</span></div>
+        <textarea id="source-page" class="web-editor" spellcheck="false" aria-label="HTML page"></textarea>
+      </section>
+
+      <section class="panel out-panel">
+        <div class="panel-head tabs" role="tablist" aria-label="Compile output">
+          <button type="button" class="tab active" data-out-tab="wat" role="tab" aria-selected="true">WAT</button>
+          <button type="button" class="tab" data-out-tab="hex" role="tab" aria-selected="false">Bytecode</button>
+          <span id="byte-len" class="muted"></span>
+        </div>
+        <pre id="wat-out" class="out" aria-label="WAT output"></pre>
+        <pre id="hex-out" class="out" aria-label="Bytecode hex" hidden></pre>
+      </section>
+
+      <section class="panel console-panel">
+        <div class="panel-head tabs" role="tablist" aria-label="Output">
+          <button type="button" class="tab active" data-view-tab="console" role="tab" aria-selected="true">Console</button>
+          <button type="button" class="tab" data-view-tab="preview" role="tab" aria-selected="false">Preview</button>
+        </div>
+        <pre id="console-out" class="out" aria-label="Console"></pre>
+        <iframe id="preview" class="preview" title="Page preview" hidden></iframe>
+      </section>
+    </main>
+  </div>
+  <script type="module" src="./main.js"></script>
+</body>
+</html>

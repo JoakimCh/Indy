@@ -1,0 +1,175 @@
+export function program(structs, funcs, span, extras = {}) {
+  return {
+    kind: "Program",
+    structs,
+    funcs,
+    aliases: extras.aliases ?? [],
+    consts: extras.consts ?? [],
+    memory: extras.memory ?? null,
+    span,
+  };
+}
+
+/** @param {number} initial pages @param {number|null} max pages */
+export function memoryDef(initial, max, span) {
+  return { kind: "MemoryDef", initial, max, span };
+}
+
+export function structDef(name, fields, span) {
+  return { kind: "StructDef", name, fields, span };
+}
+
+export function fieldDef(name, type, span) {
+  return { kind: "FieldDef", name, type, span };
+}
+
+export function typeAlias(name, type, span) {
+  return { kind: "TypeAlias", name, type, span };
+}
+
+export function constDef(name, type, init, span) {
+  return { kind: "ConstDef", name, type, init, span };
+}
+
+export function fnDef(name, params, returnType, body, span, extras = {}) {
+  return {
+    kind: "FnDef",
+    name,
+    params,
+    returnType,
+    body,
+    span,
+    extern: extras.extern ?? false,
+    importModule: extras.importModule ?? "env",
+    exported: extras.exported ?? false,
+  };
+}
+
+export function param(name, type, span) {
+  return { kind: "Param", name, type, span };
+}
+
+export function typeNamed(name, span) {
+  return { kind: "TypeNamed", name, span };
+}
+
+export function typeArray(element, span) {
+  return { kind: "TypeArray", element, span };
+}
+
+export function typeNullable(inner, span) {
+  return { kind: "TypeNullable", inner, span };
+}
+
+export function block(stmts, span) {
+  return { kind: "Block", stmts, span };
+}
+
+export function letStmt(name, type, init, span, mutable = false) {
+  return { kind: "Let", name, type, init, span, mutable };
+}
+
+export function assignStmt(target, value, span) {
+  return { kind: "Assign", target, value, span };
+}
+
+export function returnStmt(value, span) {
+  return { kind: "Return", value, span };
+}
+
+export function exprStmt(expr, span) {
+  return { kind: "ExprStmt", expr, span };
+}
+
+export function ifStmt(cond, thenBlock, elseBlock, span) {
+  return { kind: "If", cond, thenBlock, elseBlock, span };
+}
+
+export function ifLetStmt(name, init, thenBlock, elseBlock, span) {
+  return { kind: "IfLet", name, init, thenBlock, elseBlock, span };
+}
+
+export function whileStmt(cond, body, span) {
+  return { kind: "While", cond, body, span };
+}
+
+/** range: { kind:'range', start, end } | foreach: { kind:'foreach', iter, indexName? } */
+export function forStmt(name, header, body, span) {
+  return { kind: "For", name, header, body, span };
+}
+
+export function breakStmt(span) {
+  return { kind: "Break", span };
+}
+
+export function continueStmt(span) {
+  return { kind: "Continue", span };
+}
+
+export function matchStmt(expr, arms, span) {
+  return { kind: "Match", expr, arms, span };
+}
+
+export function matchArm(patterns, body, span) {
+  return { kind: "MatchArm", patterns, body, span };
+}
+
+export function ident(name, span) {
+  return { kind: "Ident", name, span };
+}
+
+export function intLit(value, span) {
+  return { kind: "IntLit", value, span };
+}
+
+export function floatLit(value, span) {
+  return { kind: "FloatLit", value, span };
+}
+
+export function boolLit(value, span) {
+  return { kind: "BoolLit", value, span };
+}
+
+export function nullLit(span) {
+  return { kind: "NullLit", span };
+}
+
+export function stringLit(parts, span) {
+  return { kind: "StringLit", parts, span };
+}
+
+export function arrayLit(elements, span) {
+  return { kind: "ArrayLit", elements, span };
+}
+
+export function arrayNew(elementType, length, span) {
+  return { kind: "ArrayNew", elementType, length, span };
+}
+
+export function structNew(name, args, span) {
+  return { kind: "StructNew", name, args, span };
+}
+
+export function call(callee, args, span) {
+  return { kind: "Call", callee, args, span };
+}
+
+export function index(object, indexExpr, span) {
+  return { kind: "Index", object, index: indexExpr, span };
+}
+
+export function member(object, name, span) {
+  return { kind: "Member", object, name, span };
+}
+
+export function binary(op, left, right, span) {
+  return { kind: "Binary", op, left, right, span };
+}
+
+export function unary(op, expr, span) {
+  return { kind: "Unary", op, expr, span };
+}
+
+export function labeledArg(name, value, span) {
+  return { kind: "LabeledArg", name, value, span };
+}

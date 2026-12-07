@@ -1,0 +1,24 @@
+# Integrate one axis: flip velocity if the next position would leave [lo, hi],
+# then advance and clamp. Call next_v before next_p with the same inputs.
+
+export fn next_v(p: i32, v: i32, lo: i32, hi: i32) -> i32
+  let n = p + v
+  if n < lo or n > hi
+    return 0 - v
+  v
+
+export fn next_p(p: i32, v: i32, lo: i32, hi: i32) -> i32
+  let n = p + v
+  if n < lo
+    return lo
+  if n > hi
+    return hi
+  n
+
+fn main()
+  mut x = 98
+  mut v = 5
+  v = next_v(x, v, 0, 100)
+  x = next_p(x, v, 0, 100)
+  print(x)
+  print(v)

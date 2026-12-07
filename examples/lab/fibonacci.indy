@@ -1,0 +1,9 @@
+# Recursive Fibonacci
+export fn fib(n: i32) -> i32
+  if n < 2
+    return n
+  fib(n - 1) + fib(n - 2)
+
+fn main()
+  for n in 0..12
+    print("fib(\{n}) = \{fib(n)}")

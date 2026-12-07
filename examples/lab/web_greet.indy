@@ -1,0 +1,5 @@
+export fn greet(name: string) -> string
+  "Hello, " + name + " — from Indy"
+
+fn main()
+  print(greet("world"))

@@ -1,0 +1,141 @@
+export class TypeError extends Error {
+  constructor(message, span) {
+    const loc = span ? `${span.line}:${span.col}: ` : "";
+    super(loc + message);
+    this.span = span;
+  }
+}
+
+export function tyI32() {
+  return { kind: "i32" };
+}
+export function tyI64() {
+  return { kind: "i64" };
+}
+export function tyF64() {
+  return { kind: "f64" };
+}
+export function tyBool() {
+  return { kind: "bool" };
+}
+export function tyString() {
+  return { kind: "string" };
+}
+export function tyVoid() {
+  return { kind: "void" };
+}
+export function tyExtern() {
+  return { kind: "Extern" };
+}
+export function tyStruct(name) {
+  return { kind: "struct", name };
+}
+export function tyArray(element) {
+  return { kind: "array", element };
+}
+export function tyNullable(inner) {
+  return { kind: "nullable", inner };
+}
+
+export function isNullable(t) {
+  return t && t.kind === "nullable";
+}
+
+export function unwrapNullable(t) {
+  return isNullable(t) ? t.inner : t;
+}
+
+export function asNullable(t) {
+  return isNullable(t) ? t : tyNullable(t);
+}
+
+export function canBeNullable(t) {
+  if (!t) return false;
+  if (t.kind === "nullable") return false;
+  return (
+    t.kind === "struct" ||
+    t.kind === "array" ||
+    t.kind === "string" ||
+    t.kind === "Extern"
+  );
+}
+
+export function typeEquals(a, b) {
+  if (!a || !b) return false;
+  if (a.kind !== b.kind) return false;
+  if (a.kind === "struct") return a.name === b.name;
+  if (a.kind === "array") return typeEquals(a.element, b.element);
+  if (a.kind === "nullable") return typeEquals(a.inner, b.inner);
+  return true;
+}
+
+/** True if a value of `from` can be stored where `to` is expected. */
+export function isAssignable(from, to) {
+  if (typeEquals(from, to)) return true;
+  if (isNullable(to) && typeEquals(from, to.inner)) return true;
+  return false;
+}
+
+export function typeName(t) {
+  if (!t) return "?";
+  if (t.kind === "struct") return t.name;
+  if (t.kind === "array") return `${typeName(t.element)}[]`;
+  if (t.kind === "nullable") return `${typeName(t.inner)}?`;
+  return t.kind;
+}
+
+export function resolveAstType(node, structs, aliases = new Map()) {
+  if (node.kind === "TypeNullable") {
+    const inner = resolveAstType(node.inner, structs, aliases);
+    if (!canBeNullable(inner)) {
+      throw new TypeError(`type ${typeName(inner)} cannot be nullable`, node.span);
+    }
+    return tyNullable(inner);
+  }
+  if (node.kind === "TypeNamed") {
+    if (aliases.has(node.name)) {
+      return aliases.get(node.name);
+    }
+    switch (node.name) {
+      case "i32":
+        return tyI32();
+      case "i64":
+        return tyI64();
+      case "f64":
+        return tyF64();
+      case "bool":
+        return tyBool();
+      case "string":
+        return tyString();
+      case "Extern":
+        return tyExtern();
+      default:
+        if (!structs.has(node.name)) {
+          throw new TypeError(`unknown type '${node.name}'`, node.span);
+        }
+        return tyStruct(node.name);
+    }
+  }
+  if (node.kind === "TypeArray") {
+    return tyArray(resolveAstType(node.element, structs, aliases));
+  }
+  throw new TypeError("invalid type", node.span);
+}
+
+export function isNumeric(t) {
+  const u = unwrapNullable(t);
+  return u && (u.kind === "i32" || u.kind === "i64" || u.kind === "f64");
+}
+
+export function isInt(t) {
+  const u = unwrapNullable(t);
+  return u && (u.kind === "i32" || u.kind === "i64");
+}
+
+export function isRefType(t) {
+  const u = unwrapNullable(t);
+  return (
+    u &&
+    (u.kind === "struct" || u.kind === "array" || u.kind === "string" || u.kind === "Extern")
+  );
+}

@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Indy greet</title>
+  <style>
+    body {
+      font-family: "Segoe UI", system-ui, sans-serif;
+      margin: 2rem;
+      background: #101820;
+      color: #eef3f8;
+    }
+    input, button {
+      font: inherit;
+      margin: 0.35rem;
+      padding: 0.4rem 0.6rem;
+    }
+    #result {
+      margin-top: 1.25rem;
+      font-size: 1.25rem;
+      color: #7ddea5;
+    }
+  </style>
+</head>
+<body>
+  <h1>Indy greeter</h1>
+  <p>This page <strong>compiles</strong> <code>web_greet.indy</code> and calls <code>greet</code>.</p>
+  <label>
+    Name
+    <input id="name" value="Ada" />
+  </label>
+  <button type="button" id="go">Greet</button>
+  <p id="result"></p>
+
+  <script type="module">
+    import { compile, instantiateIndy } from "../../src/indy.js";
+
+    // Lab "Run page" injects the Indy panel as __INDY_SOURCE__.
+    // Standalone: fetch the sibling .indy file.
+    const source =
+      globalThis.__INDY_SOURCE__ ??
+      (await fetch(new URL("./web_greet.indy", import.meta.url)).then((r) => r.text()));
+
+    const { bytes, neededEnv } = compile(source);
+    const instance = await instantiateIndy(bytes, console.log, neededEnv);
+
+    const input = document.getElementById("name");
+    const result = document.getElementById("result");
+    function refresh() {
+      result.textContent = instance.exports.greet(input.value);
+    }
+    document.getElementById("go").addEventListener("click", refresh);
+    refresh();
+    console.log("compiled", bytes.length, "B · env", neededEnv);
+  </script>
+</body>
+</html>

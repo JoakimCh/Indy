@@ -1,0 +1,6 @@
+fn main()
+  print("multiplication table 1..5")
+  for a in 1..6
+    for b in 1..6
+      print("\{a} x \{b} = \{a * b}")
+    print("---")

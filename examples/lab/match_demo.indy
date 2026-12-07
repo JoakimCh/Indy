@@ -1,0 +1,12 @@
+fn describe(n: i32) -> string
+  match n
+    0
+      return "zero"
+    1, 2, 3
+      return "small"
+    _
+      return "other"
+
+fn main()
+  for i, n in [0, 1, 2, 5]
+    print("\{i}: \{n} -> \{describe(n)}")

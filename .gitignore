@@ -1,0 +1,4 @@
+dist/
+*.wasm
+!examples/**/*.wasm
+.DS_Store

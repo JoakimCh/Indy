@@ -1,0 +1,4 @@
+memory 4..2
+
+fn main()
+  print(1)

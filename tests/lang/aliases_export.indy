@@ -1,0 +1,9 @@
+type Id = i32
+
+const BASE: i32 = 40
+
+export fn bump(x: Id) -> Id
+  x + BASE
+
+fn main()
+  print(bump(2))

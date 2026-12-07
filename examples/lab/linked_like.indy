@@ -1,0 +1,12 @@
+# Simulate a short linked list with an array of "next" indices (-1 = end)
+struct Node
+  value: i32
+  next: i32
+
+fn main()
+  let nodes = [Node(10, 1), Node(20, 2), Node(30, -1)]
+  mut i = 0
+  print("list walk:")
+  while i != -1
+    print(nodes[i].value)
+    i = nodes[i].next

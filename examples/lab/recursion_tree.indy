@@ -1,0 +1,9 @@
+# Count nodes in a perfect binary tree of height h
+fn nodes(h: i32) -> i32
+  if h <= 0
+    return 1
+  1 + nodes(h - 1) + nodes(h - 1)
+
+fn main()
+  for h in 0..8
+    print("height \{h}: \{nodes(h)} nodes")

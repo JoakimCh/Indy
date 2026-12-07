@@ -1,0 +1,9 @@
+fn main()
+  let xs = [10, 20, 30]
+  mut total = 0
+  for x in xs
+    total = total + x
+  print(total)
+  for i, x in xs
+    print(i)
+    print(x)

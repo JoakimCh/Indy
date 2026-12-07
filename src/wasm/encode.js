@@ -1,0 +1,87 @@
+export function u32(n) {
+  const out = [];
+  let x = n >>> 0;
+  while (true) {
+    const b = x & 0x7f;
+    x >>>= 7;
+    if (x === 0) {
+      out.push(b);
+      break;
+    }
+    out.push(b | 0x80);
+  }
+  return out;
+}
+
+export function s32(n) {
+  const out = [];
+  let x = n | 0;
+  while (true) {
+    const b = x & 0x7f;
+    x >>= 7;
+    if ((x === 0 && (b & 0x40) === 0) || (x === -1 && (b & 0x40) !== 0)) {
+      out.push(b);
+      break;
+    }
+    out.push(b | 0x80);
+  }
+  return out;
+}
+
+export function s64(n) {
+  const out = [];
+  let x = typeof n === "bigint" ? n : BigInt(n);
+  while (true) {
+    const b = Number(x & 0x7fn);
+    x >>= 7n;
+    if ((x === 0n && (b & 0x40) === 0) || (x === -1n && (b & 0x40) !== 0)) {
+      out.push(b);
+      break;
+    }
+    out.push(b | 0x80);
+  }
+  return out;
+}
+
+export function f64(n) {
+  const buf = new ArrayBuffer(8);
+  new DataView(buf).setFloat64(0, n, true);
+  return [...new Uint8Array(buf)];
+}
+
+export function bytes(...parts) {
+  const out = [];
+  for (const p of parts) {
+    if (typeof p === "number") out.push(p);
+    else if (p instanceof Uint8Array) out.push(...p);
+    else if (Array.isArray(p)) out.push(...p);
+  }
+  return out;
+}
+
+export function vec(items, encodeItem) {
+  const body = [];
+  for (const it of items) body.push(...encodeItem(it));
+  return bytes(...u32(items.length), ...body);
+}
+
+export function name(str) {
+  const enc = new TextEncoder().encode(str);
+  return bytes(...u32(enc.length), ...enc);
+}
+
+export function section(id, content) {
+  return bytes(id, ...u32(content.length), ...content);
+}
+
+export function concatBytes(chunks) {
+  let len = 0;
+  for (const c of chunks) len += c.length;
+  const out = new Uint8Array(len);
+  let o = 0;
+  for (const c of chunks) {
+    out.set(c, o);
+    o += c.length;
+  }
+  return out;
+}

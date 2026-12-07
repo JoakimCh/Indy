@@ -1,0 +1,12 @@
+struct Box
+  v: i32
+
+fn show(b: Box?) 
+  if let x = b
+    print(x.v)
+  else
+    print("none")
+
+fn main()
+  show(null)
+  show(Box(9))

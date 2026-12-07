@@ -1,0 +1,14 @@
+fn steps(n: i32) -> i32
+  mut x = n
+  mut count = 0
+  while x != 1
+    if x % 2 == 0
+      x = x / 2
+    else
+      x = 3 * x + 1
+    count = count + 1
+  count
+
+fn main()
+  for n in 1..21
+    print("\{n} -> \{steps(n)} steps")

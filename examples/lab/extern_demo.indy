@@ -1,0 +1,9 @@
+# Call into JS via extern fn. Provide implementations in options.env when loading.
+extern fn scale(x: i32) -> i32
+extern fn label() -> string
+
+export fn hello() -> string
+  label() + " × " + str(scale(3))
+
+fn main()
+  print(hello())

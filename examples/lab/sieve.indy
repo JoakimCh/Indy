@@ -1,0 +1,23 @@
+# Sieve of Eratosthenes — 0 means prime candidate, 1 means composite
+fn main()
+  let n = 40
+  let mark = i32[n]
+  for i in 0..n
+    mark[i] = 0
+
+  mark[0] = 1
+  mark[1] = 1
+
+  mut p = 2
+  while p * p < n
+    if mark[p] == 0
+      mut m = p * p
+      while m < n
+        mark[m] = 1
+        m = m + p
+    p = p + 1
+
+  print("primes < \{n}:")
+  for i in 2..n
+    if mark[i] == 0
+      print(i)

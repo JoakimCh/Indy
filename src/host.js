@@ -1,0 +1,146 @@
+/**
+ * Host glue for the compiler / lab / CLI (print capture, neededEnv filtering, wrapped modules).
+ * Production pages should use ./indy-runtime.js instead.
+ */
+
+import { indyStrings, compileOptions } from "./indy-runtime.js";
+
+export const COMPILE_OPTIONS = compileOptions;
+export { compileOptions, indyStrings };
+
+export function envHandlers(onPrint = (line) => console.log(line)) {
+  return {
+    print_str: (s) => onPrint(s == null ? "null" : String(s)),
+    ...indyStrings,
+  };
+}
+
+/**
+ * @param {((line: string) => void) | null} onPrint
+ * @param {string[] | null | undefined} neededEnv
+ * @param {Record<string, Function>} extraEnv
+ * @param {Record<string, Record<string, Function>>} otherModules
+ */
+export function createImports(onPrint, neededEnv, extraEnv = {}, otherModules = {}) {
+  const envAll = { ...envHandlers(onPrint ?? ((l) => console.log(l))), ...extraEnv };
+  let env;
+  if (!neededEnv) {
+    env = envAll;
+  } else {
+    env = {};
+    for (const k of neededEnv) {
+      if (typeof envAll[k] !== "function") {
+        throw new Error(
+          `Indy env missing '${k}' — pass it in options.env (extern fn) or use a print handler`
+        );
+      }
+      env[k] = envAll[k];
+    }
+  }
+  return { env, ...otherModules };
+}
+
+export function neededEnvFromBytes(bytes) {
+  const mod = new WebAssembly.Module(bytes, COMPILE_OPTIONS);
+  return WebAssembly.Module.imports(mod)
+    .filter((i) => i.module === "env" && i.kind === "function")
+    .map((i) => i.name);
+}
+
+export async function instantiateIndy(bytes, onPrint, neededEnv, extraEnv = {}) {
+  let envNames = neededEnv;
+  if (!envNames) {
+    try {
+      envNames = neededEnvFromBytes(bytes);
+    } catch {
+      envNames = undefined;
+    }
+  }
+  const imports = createImports(onPrint, envNames, extraEnv);
+  const { instance } = await WebAssembly.instantiate(bytes, imports, COMPILE_OPTIONS);
+  return instance;
+}
+
+export function runMain(instance) {
+  const main = instance.exports.main;
+  if (typeof main !== "function") {
+    throw new Error("module does not export main");
+  }
+  return main();
+}
+
+export function wrapInstance(instance, meta = {}) {
+  const exports = instance.exports;
+  const mod = {
+    instance,
+    exports,
+    bytes: meta.bytes,
+    neededEnv: meta.neededEnv,
+    url: meta.url,
+    runMain: () => runMain(instance),
+  };
+  for (const [name, value] of Object.entries(exports)) {
+    if (typeof value === "function" && !Object.hasOwn(mod, name)) {
+      mod[name] = value.bind(exports);
+    }
+  }
+  return mod;
+}
+
+export async function instantiateWasm(bytes, options = {}) {
+  const neededEnv =
+    options.neededEnv ??
+    (() => {
+      try {
+        return neededEnvFromBytes(bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes));
+      } catch {
+        return undefined;
+      }
+    })();
+  const imports = createImports(
+    options.print ?? ((l) => console.log(l)),
+    neededEnv,
+    options.env ?? {}
+  );
+  const { instance } = await WebAssembly.instantiate(bytes, imports, COMPILE_OPTIONS);
+  return wrapInstance(instance, {
+    bytes: bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes),
+    neededEnv,
+  });
+}
+
+/** Richer .wasm loader (optional sibling .json for neededEnv). Prefer indy-runtime `load` for apps. */
+export async function loadWasm(url, options = {}) {
+  const fetchFn = options.fetch ?? globalThis.fetch;
+  if (typeof fetchFn !== "function") {
+    throw new Error("loadWasm: fetch is required");
+  }
+  const href = String(url);
+  const res = await fetchFn(href);
+  if (!res.ok) throw new Error(`loadWasm: failed ${href} (${res.status})`);
+  const bytes = new Uint8Array(await res.arrayBuffer());
+
+  let neededEnv = options.neededEnv;
+  if (neededEnv === undefined) {
+    const metaUrl = href.replace(/\.wasm(\?|#|$)/i, ".json$1");
+    if (metaUrl !== href) {
+      try {
+        const metaRes = await fetchFn(metaUrl);
+        if (metaRes.ok) {
+          const meta = await metaRes.json();
+          if (Array.isArray(meta.neededEnv)) neededEnv = meta.neededEnv;
+        }
+      } catch {
+        /* optional */
+      }
+    }
+  }
+
+  const mod = await instantiateWasm(bytes, {
+    print: options.print,
+    neededEnv,
+    env: options.env,
+  });
+  mod.url = href;
+  return mod;
+}

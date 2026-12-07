@@ -1,0 +1,24 @@
+fn grade(s: i32) -> string
+  if s >= 90
+    return "A"
+  elif s >= 80
+    return "B"
+  else
+    return "C"
+
+fn word(n: i32) -> string
+  match n
+    0
+      return "zero"
+    1, 2
+      return "small"
+    _
+      return "big"
+
+fn main()
+  print(grade(95))
+  print(grade(85))
+  print(grade(10))
+  print(word(0))
+  print(word(2))
+  print(word(9))

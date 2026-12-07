@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Indy spectrum</title>
+  <style>
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: "IBM Plex Sans", "Segoe UI", sans-serif;
+      color: #e8eef7;
+      background:
+        radial-gradient(1200px 600px at 20% -10%, #1a3a4a 0%, transparent 55%),
+        linear-gradient(160deg, #0b1016, #121a24 45%, #0d141c);
+    }
+    header { padding: 1.25rem 1.5rem 0.5rem; }
+    h1 { margin: 0; font-size: 1.6rem; letter-spacing: 0.02em; }
+    header p { margin: 0.35rem 0 0; opacity: 0.75; font-size: 0.95rem; }
+    .controls {
+      display: flex; gap: 1rem; align-items: center;
+      padding: 0.75rem 1.5rem 1rem;
+    }
+    button {
+      border: 0; border-radius: 6px; padding: 0.55rem 1rem;
+      background: #3ecf8e; color: #062016; font-weight: 650; cursor: pointer;
+    }
+    button:disabled { opacity: 0.5; cursor: default; }
+    #status { font-variant-numeric: tabular-nums; opacity: 0.8; font-size: 0.9rem; }
+    #view {
+      display: block; width: min(960px, calc(100% - 3rem));
+      margin: 0 1.5rem 1rem; border-radius: 8px; background: #05080c;
+      box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.06);
+    }
+    #out {
+      margin: 0 1.5rem 1.5rem; opacity: 0.7;
+      font: 12px/1.45 ui-monospace, monospace;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Indy spectrum</h1>
+    <p>Mic → shared <code>memory</code> → FFT in Indy → waterfall</p>
+  </header>
+  <div class="controls">
+    <button id="start" type="button">Start microphone</button>
+    <span id="status">compiling…</span>
+  </div>
+  <canvas id="view" width="640" height="360"></canvas>
+  <pre id="out"></pre>
+
+  <script type="module">
+    import { compile, instantiateIndy, runMain } from "../../src/indy.js";
+    import { indyStdlib } from "../../src/indy-stdlib.js";
+    import { memViews } from "../../src/indy-memory.js";
+
+    const N = 256;
+    const canvas = document.getElementById("view");
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    const status = document.getElementById("status");
+    const out = document.getElementById("out");
+    const startBtn = document.getElementById("start");
+    const img = ctx.createImageData(canvas.width, canvas.height);
+
+    function log(msg) {
+      out.textContent += String(msg) + "\n";
+      console.log(msg);
+    }
+
+    const source =
+      globalThis.__INDY_SOURCE__ ??
+      (await fetch(new URL("./web_spectrum.indy", import.meta.url)).then((r) => r.text()));
+
+    const { bytes, neededEnv } = compile(source);
+    const instance = await instantiateIndy(bytes, log, neededEnv, indyStdlib);
+    if (typeof instance.exports.main === "function") runMain(instance);
+
+    const mem = memViews(instance.exports);
+    const pixelOff = instance.exports.pixel_offset();
+    log(`compiled ${bytes.length} B · memory ${mem.pages()} pages · env [${neededEnv}]`);
+    status.textContent = "idle — click Start";
+
+    let audioCtx = null;
+    let analyser = null;
+    let running = false;
+    let frames = 0;
+    let scratch = null;
+
+    function shiftWaterfallDown() {
+      const row = canvas.width * 4;
+      img.data.copyWithin(row, 0, img.data.length - row);
+    }
+
+    function frame() {
+      if (!running || !analyser) return;
+      mem.refresh();
+      analyser.getFloatTimeDomainData(scratch);
+      mem.f32.set(scratch, 0);
+      const peak = instance.exports.analyze(canvas.width);
+      shiftWaterfallDown();
+      img.data.set(mem.u8.subarray(pixelOff, pixelOff + canvas.width * 4), 0);
+      ctx.putImageData(img, 0, 0);
+      frames++;
+      if (frames % 15 === 0) {
+        status.textContent = `live · peak bin ${peak} · ${audioCtx.sampleRate} Hz`;
+      }
+      requestAnimationFrame(frame);
+    }
+
+    startBtn.addEventListener("click", async () => {
+      startBtn.disabled = true;
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          audio: {
+            echoCancellation: false,
+            noiseSuppression: false,
+            autoGainControl: false,
+          },
+        });
+        audioCtx = new AudioContext();
+        const src = audioCtx.createMediaStreamSource(stream);
+        analyser = audioCtx.createAnalyser();
+        analyser.fftSize = N;
+        analyser.smoothingTimeConstant = 0;
+        src.connect(analyser);
+        scratch = new Float32Array(N);
+        running = true;
+        status.textContent = "listening…";
+        log("mic open — samples written into exports.memory");
+        requestAnimationFrame(frame);
+      } catch (e) {
+        status.textContent = "mic failed";
+        log(String(e && e.message ? e.message : e));
+        startBtn.disabled = false;
+      }
+    });
+  </script>
+</body>
+</html>

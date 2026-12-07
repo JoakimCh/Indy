@@ -1,0 +1,7 @@
+fn add64(a: i64, b: i64) -> i64
+  a + b
+
+fn main()
+  let x: i64 = 100
+  let y: i64 = 23
+  print(add64(x, y))

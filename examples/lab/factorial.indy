@@ -1,0 +1,8 @@
+fn fact(n: i32) -> i32
+  if n <= 1
+    return 1
+  n * fact(n - 1)
+
+fn main()
+  for n in 0..11
+    print("\{n}! = \{fact(n)}")

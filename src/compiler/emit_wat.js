@@ -1,0 +1,206 @@
+import { typeName } from "./types.js";
+
+function refTypeName(t, nullable = false) {
+  const nullTok = nullable ? "null " : "";
+  if (t.kind === "struct") return `(ref ${nullTok}$${t.name})`;
+  if (t.kind === "array") return `(ref ${nullTok}$arr_${sanitize(typeName(t.element))})`;
+  return "externref";
+}
+
+function sanitize(s) {
+  return s.replace(/\[\]/g, "A").replace(/[^A-Za-z0-9_]/g, "_");
+}
+
+function valTypeWat(t) {
+  switch (t.kind) {
+    case "i32":
+    case "bool":
+      return "i32";
+    case "i64":
+      return "i64";
+    case "f64":
+      return "f64";
+    case "string":
+    case "Extern":
+      return "externref";
+    case "nullable":
+      if (t.inner.kind === "string" || t.inner.kind === "Extern") return "externref";
+      return refTypeName(t.inner, true);
+    case "struct":
+    case "array":
+      return refTypeName(t, false);
+    default:
+      return "i32";
+  }
+}
+
+export function emitWat(ir) {
+  const lines = ["(module"];
+
+  for (const ht of ir.heapTypes) {
+    if (ht.kind === "struct") {
+      const fields = ht.fields
+        .map((f) => {
+          const mut = f.mutable ? "mut " : "";
+          return `(field $${f.name} (${mut}${valTypeWat(f.type)}))`;
+        })
+        .join(" ");
+      lines.push(`  (type $${ht.name} (struct ${fields}))`);
+    } else {
+      const el = valTypeWat(ht.element);
+      const name = `arr_${sanitize(typeName(ht.element))}`;
+      ht.watName = name;
+      lines.push(`  (type $${name} (array (mut ${el})))`);
+    }
+  }
+
+  for (const text of ir.stringConsts) {
+    const esc = JSON.stringify(text);
+    lines.push(`  (global (import "" ${esc}) (ref extern))`);
+  }
+
+  if (ir.memory) {
+    const max = ir.memory.max != null ? ` ${ir.memory.max}` : "";
+    lines.push(`  (memory (export "memory") ${ir.memory.initial}${max})`);
+  }
+
+  for (const im of ir.imports) {
+    const params = im.params
+      .map((p) => (p === "ref_extern" ? "(ref extern)" : p))
+      .join(" ");
+    const results = im.results
+      .map((r) => (r === "ref_extern" ? "(ref extern)" : r === "externref" ? "externref" : r))
+      .join(" ");
+    const paramPart = params ? ` (param ${params})` : "";
+    const resultPart = results ? ` (result ${results})` : "";
+    lines.push(`  (import "${im.module}" "${im.name}" (func ${paramPart}${resultPart}))`);
+  }
+
+  let importCount = ir.imports.length;
+  // string const globals are imports too but globals not funcs — func indices start after func imports only
+  const funcImports = ir.imports.length;
+
+  ir.functions.forEach((fn, fi) => {
+    const params = fn.params.map((p, i) => `(param $${fn.allLocals[i].name} ${valTypeWat(p)})`).join(" ");
+    const result =
+      fn.returnType.kind === "void" ? "" : ` (result ${valTypeWat(fn.returnType)})`;
+    lines.push(`  (func $${fn.name} ${params}${result}`);
+    for (let i = fn.params.length; i < fn.allLocals.length; i++) {
+      const l = fn.allLocals[i];
+      lines.push(`    (local $${l.name} ${valTypeWat(l.type)})`);
+    }
+    for (const ins of fn.body) {
+      lines.push(`    ${formatInstr(ins, ir, funcImports)}`);
+    }
+    lines.push(`  )`);
+  });
+
+  for (const ex of ir.exports) {
+    if (ex.kind === "memory") continue; // already exported on (memory …)
+    const fn = ir.functions[ex.index];
+    lines.push(`  (export "${ex.name}" (func $${fn.name}))`);
+  }
+
+  lines.push(")");
+  return lines.join("\n");
+}
+
+function formatInstr(ins, ir, funcImports) {
+  switch (ins.op) {
+    case "i32.const":
+      return `i32.const ${ins.value}`;
+    case "i64.const":
+      return `i64.const ${ins.value}`;
+    case "f64.const":
+      return `f64.const ${ins.value}`;
+    case "local.get":
+      return `local.get ${ins.index}`;
+    case "local.set":
+      return `local.set ${ins.index}`;
+    case "local.tee":
+      return `local.tee ${ins.index}`;
+    case "drop":
+      return "drop";
+    case "return":
+      return "return";
+    case "i32.eqz":
+      return "i32.eqz";
+    case "call":
+      return `call $${ins.func}`;
+    case "call_import":
+      return `call (; ${ins.importKey} ;)`;
+    case "string.const":
+      return `global.get (; string ${JSON.stringify(ins.value)} ;)`;
+    case "ref.null":
+      return ins.heap === "extern" ? "ref.null extern" : `ref.null ${typeRef(ir, ins.typeIdx)}`;
+    case "ref.is_null":
+      return "ref.is_null";
+    case "ref.as_non_null":
+      return "ref.as_non_null";
+    case "unreachable":
+      return "unreachable";
+    case "i32.load":
+      return `i32.load offset=${ins.offset ?? 0}`;
+    case "i32.load8_u":
+      return `i32.load8_u offset=${ins.offset ?? 0}`;
+    case "f32.load":
+      return `f32.load offset=${ins.offset ?? 0}`;
+    case "f64.load":
+      return `f64.load offset=${ins.offset ?? 0}`;
+    case "i32.store":
+      return `i32.store offset=${ins.offset ?? 0}`;
+    case "i32.store8":
+      return `i32.store8 offset=${ins.offset ?? 0}`;
+    case "f32.store":
+      return `f32.store offset=${ins.offset ?? 0}`;
+    case "f64.store":
+      return `f64.store offset=${ins.offset ?? 0}`;
+    case "f32.demote_f64":
+      return "f32.demote_f64";
+    case "f64.promote_f32":
+      return "f64.promote_f32";
+    case "memory.size":
+      return "memory.size";
+    case "memory.grow":
+      return "memory.grow";
+    case "struct.new":
+      return `struct.new ${typeRef(ir, ins.typeIdx)}`;
+    case "struct.get":
+      return `struct.get ${typeRef(ir, ins.typeIdx)} ${ins.fieldIdx}`;
+    case "struct.set":
+      return `struct.set ${typeRef(ir, ins.typeIdx)} ${ins.fieldIdx}`;
+    case "array.new_default":
+      return `array.new_default ${typeRef(ir, ins.typeIdx)}`;
+    case "array.new_fixed":
+      return `array.new_fixed ${typeRef(ir, ins.typeIdx)} ${ins.arity}`;
+    case "array.get":
+      return `array.get ${typeRef(ir, ins.typeIdx)}`;
+    case "array.set":
+      return `array.set ${typeRef(ir, ins.typeIdx)}`;
+    case "array.len":
+      return "array.len";
+    case "block":
+      return "block";
+    case "loop":
+      return "loop";
+    case "if":
+      return "if";
+    case "else":
+      return "else";
+    case "end":
+      return "end";
+    case "br":
+      return `br ${ins.depth}`;
+    case "br_if":
+      return `br_if ${ins.depth}`;
+    default:
+      if (ins.op.includes(".")) return ins.op;
+      return `;; ${ins.op}`;
+  }
+}
+
+function typeRef(ir, idx) {
+  const ht = ir.heapTypes[idx];
+  if (ht.kind === "struct") return `$${ht.name}`;
+  return `$${ht.watName ?? "arr"}`;
+}

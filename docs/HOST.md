@@ -1,0 +1,80 @@
+# Embedding Indy (host / JS)
+
+Language syntax lives in [LANGUAGE.md](LANGUAGE.md). This page covers how JS loads and talks to Indy modules.
+
+## Compile options
+
+Wasm GC + JS string builtins:
+
+```js
+{
+  builtins: ["js-string"],
+  importedStringConstants: "",
+}
+```
+
+Exported as `compileOptions` from `src/indy-runtime.js` and `COMPILE_OPTIONS` from `src/host.js`.
+
+## Two loaders
+
+| Module | Use when |
+|---|---|
+| `src/indy-runtime.js` → `load(url, extraEnv)` | Production pages: prebuilt `.wasm` only |
+| `src/indy.js` / `src/host.js` | Dev: compile source, richer `instantiateIndy`, CLI, playground |
+
+## Default `env`
+
+Always available to the compiler host:
+
+- `print_str` — receives a JS string (Indy `print`)
+- `str_i32` / `str_i64` / `str_f64` / `str_bool` — number/bool → string
+
+Declare your own imports with `extern fn` in Indy; pass matching functions as `extraEnv` / `options.env`.
+
+```text
+extern fn scale(x: i32) -> i32
+```
+
+```js
+await load("./app.wasm", { scale: (x) => x * 32 });
+```
+
+Allowed host types: `i32`, `i64`, `f64`, `bool`, `string`, `Extern` (`externref`).
+
+## Optional stdlib
+
+[`src/indy-stdlib.js`](../src/indy-stdlib.js) is **not** in the default env. Spread it in:
+
+```js
+import { indyStdlib, indyStdlibExterns } from "../src/indy-stdlib.js";
+// Paste indyStdlibExterns into .indy or declare the externs you need.
+await load("./app.wasm", indyStdlib);
+```
+
+## Shared linear memory
+
+In Indy:
+
+```text
+memory 1..16
+store_i32(0, 42)
+```
+
+The module exports Wasm `memory`. From JS:
+
+```js
+import { memViews } from "../src/indy-memory.js";
+
+const mem = memViews(exports); // or memViews(exports.memory)
+mem.f32.set(samples, 0);
+exports.analyze(n);
+// After memory_grow(...), call mem.refresh() — old TypedArrays detach.
+```
+
+## CLI
+
+```bash
+node scripts/indy.mjs run examples/lab/hello.indy
+node scripts/indy.mjs build examples/lab/web_bounce.indy --out-dir dist
+# writes dist/web_bounce.wasm + dist/web_bounce.json (neededEnv meta)
+```

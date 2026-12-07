@@ -1,0 +1,23 @@
+struct Vec2
+  x: i32
+  y: i32
+
+struct Rect
+  origin: Vec2
+  w: i32
+  h: i32
+
+fn area(r: Rect) -> i32
+  r.w * r.h
+
+fn contains(r: Rect, p: Vec2) -> bool
+  p.x >= r.origin.x and p.x < r.origin.x + r.w and p.y >= r.origin.y and p.y < r.origin.y + r.h
+
+fn main()
+  let box = Rect(Vec2(10, 20), 30, 40)
+  let inside = Vec2(x: 15, y: 25)
+  let outside = Vec2(0, 0)
+
+  print("area = \{area(box)}")
+  print("contains (15,25)? \{contains(box, inside)}")
+  print("contains (0,0)? \{contains(box, outside)}")

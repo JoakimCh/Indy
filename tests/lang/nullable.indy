@@ -1,0 +1,17 @@
+struct Node
+  value: i32
+  next: Node?
+
+fn tip(n: Node?) -> i32
+  if let x = n
+    return x.value
+  -1
+
+fn main()
+  let empty: Node? = null
+  print(tip(empty))
+  let a = Node(7, empty)
+  print(tip(a))
+  print((empty ?? a).value)
+  if a.next == null
+    print("end")

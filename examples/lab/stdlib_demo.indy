@@ -1,0 +1,13 @@
+# Needs indyStdlib as extraEnv when loading (see examples/node/stdlib_demo.mjs).
+extern fn sqrt(x: f64) -> f64
+extern fn floor(x: f64) -> f64
+extern fn abs_i32(n: i32) -> i32
+extern fn max_i32(a: i32, b: i32) -> i32
+extern fn random() -> f64
+
+fn main()
+  print(floor(sqrt(2.0) * 1000.0))
+  print(abs_i32(0 - 7))
+  print(max_i32(3, 9))
+  # random is [0,1); just prove the import links
+  print(floor(random() + 1.0))

@@ -1,0 +1,17 @@
+fn mean(xs: i32[]) -> i32
+  mut total = 0
+  for i in 0..xs.len
+    total = total + xs[i]
+  total / xs.len
+
+fn main()
+  let scores = [90, 85, 92, 70, 88]
+  print("n = \{scores.len}")
+  print("mean = \{mean(scores)}")
+
+  mut above = 0
+  let avg = mean(scores)
+  for i in 0..scores.len
+    if scores[i] >= avg
+      above = above + 1
+  print("at or above mean: \{above}")

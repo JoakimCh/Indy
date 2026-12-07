@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Indy extern</title>
+  <style>
+    body {
+      font-family: system-ui, sans-serif;
+      margin: 2rem;
+      background: #12151c;
+      color: #e8ecf4;
+    }
+    code { color: #8cf0c0; }
+    pre {
+      background: #0b0e14;
+      padding: 1rem;
+      border-radius: 8px;
+      white-space: pre-wrap;
+    }
+  </style>
+</head>
+<body>
+  <h1>extern fn</h1>
+  <p>Indy calls host <code>scale</code> / <code>label</code> passed as <code>env</code>.</p>
+  <pre id="out"></pre>
+
+  <script type="module">
+    import { compile, instantiateIndy, runMain } from "../../src/indy.js";
+
+    const source =
+      globalThis.__INDY_SOURCE__ ??
+      (await fetch(new URL("./extern_demo.indy", import.meta.url)).then((r) => r.text()));
+
+    const env = {
+      scale: (x) => (x | 0) * 32,
+      label: () => "score",
+    };
+
+    const out = document.getElementById("out");
+    const { bytes, neededEnv } = compile(source);
+    const instance = await instantiateIndy(
+      bytes,
+      (line) => { out.textContent += line + "\n"; },
+      neededEnv,
+      env
+    );
+
+    if (typeof instance.exports.main === "function") runMain(instance);
+    if (typeof instance.exports.hello === "function") {
+      out.textContent += "hello() = " + instance.exports.hello() + "\n";
+    }
+    out.textContent += `compiled ${bytes.length} B · env [${neededEnv}]\n`;
+  </script>
+</body>
+</html>

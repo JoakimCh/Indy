@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Indy fib</title>
+  <style>
+    body {
+      font-family: ui-monospace, monospace;
+      margin: 2rem;
+      background: #0c1220;
+      color: #dbe7ff;
+    }
+    input { width: 4rem; font: inherit; }
+    #out { margin-top: 1rem; color: #8cf0c0; }
+  </style>
+</head>
+<body>
+  <h1>Fibonacci</h1>
+  <label>
+    n
+    <input id="n" type="number" value="10" min="0" max="30" />
+  </label>
+  <button type="button" id="go">Compute</button>
+  <p id="out"></p>
+
+  <script type="module">
+    import { compile, instantiateIndy } from "../../src/indy.js";
+
+    const source =
+      globalThis.__INDY_SOURCE__ ??
+      (await fetch(new URL("./web_fib.indy", import.meta.url)).then((r) => r.text()));
+
+    const { bytes, neededEnv } = compile(source);
+    const instance = await instantiateIndy(bytes, console.log, neededEnv);
+
+    const nEl = document.getElementById("n");
+    const out = document.getElementById("out");
+    document.getElementById("go").addEventListener("click", () => {
+      const n = Number(nEl.value) | 0;
+      const t0 = performance.now();
+      const v = instance.exports.fib(n);
+      const ms = (performance.now() - t0).toFixed(2);
+      out.textContent = `fib(${n}) = ${v} (${ms} ms)`;
+    });
+    console.log("compiled", bytes.length, "B · env", neededEnv);
+  </script>
+</body>
+</html>

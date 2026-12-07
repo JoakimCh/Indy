@@ -1,0 +1,18 @@
+fn lerp(a: f64, b: f64, t: f64) -> f64
+  a + (b - a) * t
+
+fn main()
+  let a = 0.0
+  let b = 10.0
+  for i in 0..6
+    mut t = 0.0
+    # t = i / 5 as float via repeated add
+    mut n = 0
+    while n < i
+      t = t + 0.2
+      n = n + 1
+    let y = lerp(a, b, t)
+    print("lerp(0,10,\{t}) = \{y}")
+
+  print(3.14 * 2.0)
+  print(1.5 < 2.5)

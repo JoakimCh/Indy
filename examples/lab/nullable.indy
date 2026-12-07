@@ -1,0 +1,21 @@
+struct Node
+  value: i32
+  next: Node?
+
+fn tip(n: Node?) -> i32
+  if let x = n
+    return x.value
+  else
+    return -1
+
+fn main()
+  let leaf: Node? = null
+  let a = Node(1, leaf)
+  let b = Node(2, a)
+
+  print(tip(b))
+  print(tip(null))
+  print((leaf ?? a).value)
+
+  if b.next != null
+    print("has next")

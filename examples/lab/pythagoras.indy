@@ -1,0 +1,13 @@
+fn hypot2(a: i32, b: i32) -> i32
+  a * a + b * b
+
+fn is_triple(a: i32, b: i32, c: i32) -> bool
+  hypot2(a, b) == c * c
+
+fn main()
+  print("primitive triples with c < 30:")
+  for a in 1..30
+    for b in a..30
+      for c in b..30
+        if is_triple(a, b, c)
+          print("\{a}^2 + \{b}^2 = \{c}^2")

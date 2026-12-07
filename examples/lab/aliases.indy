@@ -1,0 +1,15 @@
+type Id = i32
+type Scores = i32[]
+
+const PASS: i32 = 60
+
+fn passed(s: Id) -> bool
+  s >= PASS
+
+fn main()
+  let xs: Scores = [55, 60, 90]
+  for s in xs
+    if passed(s)
+      print("pass \{s}")
+    else
+      print("fail \{s}")

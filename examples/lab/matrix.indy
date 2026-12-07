@@ -1,0 +1,19 @@
+# Flattened 3x3 matrix multiply (row-major)
+fn idx(row: i32, col: i32) -> i32
+  row * 3 + col
+
+fn main()
+  let a = [1, 2, 3, 4, 5, 6, 7, 8, 9]
+  let b = [9, 8, 7, 6, 5, 4, 3, 2, 1]
+  let c = i32[9]
+
+  for r in 0..3
+    for col in 0..3
+      mut s = 0
+      for k in 0..3
+        s = s + a[idx(r, k)] * b[idx(k, col)]
+      c[idx(r, col)] = s
+
+  print("A * B =")
+  for r in 0..3
+    print("\{c[idx(r, 0)]} \{c[idx(r, 1)]} \{c[idx(r, 2)]}")

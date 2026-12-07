@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Indy counter</title>
+  <style>
+    body {
+      font-family: Georgia, serif;
+      margin: 2.5rem;
+      background: #1a1520;
+      color: #f4eef8;
+    }
+    button {
+      font: inherit;
+      margin-right: 0.5rem;
+      padding: 0.5rem 0.9rem;
+      cursor: pointer;
+    }
+    #value {
+      font-size: 2rem;
+      color: #c4a1ff;
+    }
+  </style>
+</head>
+<body>
+  <h1>Counter</h1>
+  <p>Value: <strong id="value">0</strong></p>
+  <button type="button" id="inc">+1 via Indy</button>
+  <button type="button" id="inc5">+5 via Indy</button>
+
+  <script type="module">
+    import { compile, instantiateIndy } from "../../src/indy.js";
+
+    const source =
+      globalThis.__INDY_SOURCE__ ??
+      (await fetch(new URL("./web_counter.indy", import.meta.url)).then((r) => r.text()));
+
+    const { bytes, neededEnv } = compile(source);
+    const instance = await instantiateIndy(bytes, console.log, neededEnv);
+
+    let n = 0;
+    const value = document.getElementById("value");
+    function show() {
+      value.textContent = String(n);
+    }
+    document.getElementById("inc").addEventListener("click", () => {
+      n = instance.exports.add(n, 1);
+      show();
+    });
+    document.getElementById("inc5").addEventListener("click", () => {
+      n = instance.exports.add(n, 5);
+      show();
+    });
+    show();
+    console.log("compiled", bytes.length, "B · env", neededEnv);
+  </script>
+</body>
+</html>

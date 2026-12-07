@@ -1,0 +1,21 @@
+#!/usr/bin/env node
+/** Run language, diagnostics, assembler, host, and lab smoke. */
+import { spawnSync } from "node:child_process";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+const node = process.execPath;
+
+function run(script) {
+  console.log(`\n>>> ${script}`);
+  const r = spawnSync(node, [join(root, script)], { stdio: "inherit" });
+  if (r.status) process.exit(r.status ?? 1);
+}
+
+run("scripts/test_lang.mjs");
+run("scripts/test_compile_fail.mjs");
+run("scripts/test_assemble.mjs");
+run("scripts/test_host.mjs");
+run("scripts/smoke_all.mjs");
+console.log("\nall test suites passed");

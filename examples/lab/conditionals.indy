@@ -1,0 +1,19 @@
+fn grade(score: i32) -> string
+  if score >= 90
+    return "A"
+  elif score >= 80
+    return "B"
+  elif score >= 70
+    return "C"
+  elif score >= 60
+    return "D"
+  else
+    return "F"
+
+fn main()
+  let scores = [95, 82, 73, 61, 40]
+  for s in scores
+    print("\{s} -> \{grade(s)}")
+
+  if true and not false
+    print("boolean logic works")

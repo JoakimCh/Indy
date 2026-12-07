@@ -1,0 +1,7 @@
+struct Point
+  x: i32
+
+extern fn bad(x: Point) -> i32
+
+fn main()
+  print(1)

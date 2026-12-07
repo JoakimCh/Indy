@@ -1,0 +1,4 @@
+extern fn scale(x: i32) -> i32
+
+fn main()
+  print(scale(3))

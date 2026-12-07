@@ -1,0 +1,7 @@
+extern fn sqrt(x: f64) -> f64
+extern fn floor(x: f64) -> f64
+extern fn abs_i32(n: i32) -> i32
+
+fn main()
+  print(floor(sqrt(9.0)))
+  print(abs_i32(0 - 4))

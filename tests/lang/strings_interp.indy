@@ -1,0 +1,5 @@
+fn main()
+  let n = 7
+  print("n=\{n}")
+  print("a" + "b")
+  print("x=\{1 + 2}")

@@ -1,0 +1,10 @@
+memory 1
+
+fn main()
+  store_i32(0, 42)
+  print(load_i32(0))
+  store_f32(4, 1.5)
+  print(load_f32(4))
+  store_u8(8, 255)
+  print(load_u8(8))
+  print(memory_size())

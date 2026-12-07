@@ -1,0 +1,8 @@
+memory 1..4
+
+fn main()
+  print(memory_size())
+  memory_grow(1)
+  print(memory_size())
+  store_i32(0, 99)
+  print(load_i32(0))

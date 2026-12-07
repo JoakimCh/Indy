@@ -1,0 +1,19 @@
+struct Point
+  x: i32
+  y: i32
+
+fn dist2(p: Point) -> i32
+  p.x * p.x + p.y * p.y
+
+fn main()
+  let xs = i32[4]
+  for i in 0..xs.len
+    xs[i] = i * i
+
+  let p = Point(10, 20)
+  let q = Point(x: 1, y: 2)
+
+  print(xs[2])
+  print(dist2(p))
+  print(dist2(q))
+  print("done: \{xs.len}")

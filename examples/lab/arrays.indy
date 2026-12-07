@@ -1,0 +1,30 @@
+fn sum(xs: i32[]) -> i32
+  mut total = 0
+  for i in 0..xs.len
+    total = total + xs[i]
+  total
+
+fn main()
+  let xs = [3, 1, 4, 1, 5, 9]
+  print("len = \{xs.len}")
+  print("sum = \{sum(xs)}")
+
+  mut max = xs[0]
+  for i in 1..xs.len
+    if xs[i] > max
+      max = xs[i]
+  print("max = \{max}")
+
+  # reverse in place
+  mut i = 0
+  mut j = xs.len - 1
+  while i < j
+    let tmp = xs[i]
+    xs[i] = xs[j]
+    xs[j] = tmp
+    i = i + 1
+    j = j - 1
+
+  print("reversed:")
+  for k in 0..xs.len
+    print(xs[k])

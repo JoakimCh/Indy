@@ -1,0 +1,138 @@
+# Microphone spectrum + waterfall via shared linear memory.
+#
+# Layout (bytes):
+#   0 .. N*4-1           f32 samples
+#   SAMPLES_BYTES ..     RGBA waterfall row scratch / full image buffer
+#
+# JS: copy mic samples into memory, call analyze(width), blit pixels out.
+# No per-element Wasm↔JS calls on the hot path.
+
+memory 4..16
+
+const N: i32 = 256
+const LOG2N: i32 = 8
+const PI: f64 = 3.141592653589793
+const EPS: f64 = 0.0000001
+const SAMPLE_BYTES: i32 = 1024
+# samples occupy [0, SAMPLE_BYTES); pixels start here
+const PIXEL_OFF: i32 = 1024
+
+extern fn sin(x: f64) -> f64
+extern fn cos(x: f64) -> f64
+extern fn sqrt(x: f64) -> f64
+extern fn log10(x: f64) -> f64
+extern fn floor(x: f64) -> f64
+extern fn min_f64(a: f64, b: f64) -> f64
+extern fn max_f64(a: f64, b: f64) -> f64
+extern fn i32_f64(n: i32) -> f64
+extern fn f64_i32(x: f64) -> i32
+
+fn brev(x: i32, bits: i32) -> i32
+  mut v = x
+  mut r = 0
+  mut i = 0
+  while i < bits
+    r = r * 2 + v % 2
+    v = v / 2
+    i = i + 1
+  r
+
+fn clamp01(x: f64) -> f64
+  min_f64(1.0, max_f64(0.0, x))
+
+fn abs_diff(a: f64, b: f64) -> f64
+  if a >= b
+    return a - b
+  b - a
+
+fn heat_r(t: f64) -> i32
+  f64_i32(floor(clamp01(1.5 - abs_diff(t, 0.75) * 4.0) * 255.0))
+
+fn heat_g(t: f64) -> i32
+  f64_i32(floor(clamp01(1.5 - abs_diff(t, 0.5) * 4.0) * 255.0))
+
+fn heat_b(t: f64) -> i32
+  f64_i32(floor(clamp01(1.5 - abs_diff(t, 0.25) * 4.0) * 255.0))
+
+fn fft(re: f64[], im: f64[])
+  mut i = 0
+  while i < N
+    let j = brev(i, LOG2N)
+    if i < j
+      let tr = re[i]
+      re[i] = re[j]
+      re[j] = tr
+      let ti = im[i]
+      im[i] = im[j]
+      im[j] = ti
+    i = i + 1
+
+  mut len = 2
+  while len <= N
+    let half = len / 2
+    let ang = 0.0 - 2.0 * PI / i32_f64(len)
+    let wlen_r = cos(ang)
+    let wlen_i = sin(ang)
+    mut i0 = 0
+    while i0 < N
+      mut wr = 1.0
+      mut wi = 0.0
+      mut k = 0
+      while k < half
+        let p = i0 + k
+        let q = p + half
+        let tr = wr * re[q] - wi * im[q]
+        let ti = wr * im[q] + wi * re[q]
+        re[q] = re[p] - tr
+        im[q] = im[p] - ti
+        re[p] = re[p] + tr
+        im[p] = im[p] + ti
+        let nwr = wr * wlen_r - wi * wlen_i
+        wi = wr * wlen_i + wi * wlen_r
+        wr = nwr
+        k = k + 1
+      i0 = i0 + len
+    len = len * 2
+
+# Read f32 samples from mem[0..), write RGBA row at PIXEL_OFF. Returns peak bin.
+export fn analyze(width: i32) -> i32
+  let re = f64[N]
+  let im = f64[N]
+  mut i = 0
+  while i < N
+    let t = i32_f64(i) / i32_f64(N)
+    let w = 0.5 - 0.5 * cos(2.0 * PI * t)
+    re[i] = load_f32(i * 4) * w
+    im[i] = 0.0
+    i = i + 1
+
+  fft(re, im)
+
+  mut peak = 0
+  mut peak_v = 0.0 - 1000.0
+  mut x = 0
+  while x < width
+    let bin = 1 + (x * ((N / 2) - 1)) / width
+    let mag = sqrt(re[bin] * re[bin] + im[bin] * im[bin])
+    let db = 20.0 * log10(mag + EPS)
+    let t = clamp01((db + 70.0) / 70.0)
+    if db > peak_v
+      peak_v = db
+      peak = bin
+    let o = PIXEL_OFF + x * 4
+    store_u8(o, heat_r(t))
+    store_u8(o + 1, heat_g(t))
+    store_u8(o + 2, heat_b(t))
+    store_u8(o + 3, 255)
+    x = x + 1
+  peak
+
+export fn sample_bytes() -> i32
+  SAMPLE_BYTES
+
+export fn pixel_offset() -> i32
+  PIXEL_OFF
+
+fn main()
+  print("web_spectrum ready (shared memory)")
+  print(memory_size())

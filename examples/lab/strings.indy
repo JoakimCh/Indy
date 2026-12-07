@@ -1,0 +1,10 @@
+fn greet(name: string) -> string
+  "Hello, " + name + "!"
+
+fn main()
+  let a = "Web"
+  let b = "Assembly"
+  print(a + " " + b)
+  print(greet("Indy"))
+  print("2 + 2 = \{2 + 2}")
+  print("bools: \{true} / \{false}")

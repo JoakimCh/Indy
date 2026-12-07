@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Indy bounce</title>
+  <style>
+    body {
+      font-family: system-ui, sans-serif;
+      margin: 1.5rem;
+      background: #0a0e16;
+      color: #dbe4f0;
+    }
+    canvas {
+      display: block;
+      margin-top: 1rem;
+      border: 1px solid #2a3548;
+      border-radius: 8px;
+      background: #0b1220;
+    }
+  </style>
+</head>
+<body>
+  <h1>Indy bounce</h1>
+  <p>Physics step in Indy · draw loop in JS · page compiles <code>.indy</code> live</p>
+  <canvas id="c" width="320" height="200"></canvas>
+
+  <script type="module">
+    import { compile, instantiateIndy } from "../../src/indy.js";
+
+    const source =
+      globalThis.__INDY_SOURCE__ ??
+      (await fetch(new URL("./web_bounce.indy", import.meta.url)).then((r) => r.text()));
+
+    const { bytes, neededEnv } = compile(source);
+    const instance = await instantiateIndy(bytes, console.log, neededEnv);
+    const { next_v, next_p } = instance.exports;
+
+    const canvas = document.getElementById("c");
+    const ctx = canvas.getContext("2d");
+    let x = 40;
+    let y = 30;
+    let vx = 3;
+    let vy = 2;
+    const loX = 8;
+    const hiX = canvas.width - 8;
+    const loY = 8;
+    const hiY = canvas.height - 8;
+
+    function frame() {
+      vx = next_v(x, vx, loX, hiX);
+      x = next_p(x, vx, loX, hiX);
+      vy = next_v(y, vy, loY, hiY);
+      y = next_p(y, vy, loY, hiY);
+
+      ctx.fillStyle = "#0b1220";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.beginPath();
+      ctx.arc(x, y, 8, 0, Math.PI * 2);
+      ctx.fillStyle = "#6ee7b7";
+      ctx.fill();
+      requestAnimationFrame(frame);
+    }
+
+    console.log("compiled", bytes.length, "B · env", neededEnv);
+    requestAnimationFrame(frame);
+  </script>
+</body>
+</html>

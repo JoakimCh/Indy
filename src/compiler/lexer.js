@@ -1,0 +1,243 @@
+const KEYWORDS = new Set([
+  "struct",
+  "fn",
+  "extern",
+  "export",
+  "let",
+  "mut",
+  "const",
+  "type",
+  "memory",
+  "return",
+  "if",
+  "else",
+  "elif",
+  "while",
+  "for",
+  "in",
+  "break",
+  "continue",
+  "match",
+  "true",
+  "false",
+  "null",
+  "and",
+  "or",
+  "not",
+]);
+
+export class LexError extends Error {
+  constructor(message, line, col) {
+    super(`${line}:${col}: ${message}`);
+    this.line = line;
+    this.col = col;
+  }
+}
+
+export function lex(source) {
+  const tokens = [];
+  const indents = [0];
+  let i = 0;
+  let line = 1;
+  let col = 1;
+  let atLineStart = true;
+
+  const peek = (n = 0) => source[i + n] ?? "";
+  const advance = () => {
+    const ch = source[i++];
+    if (ch === "\n") {
+      line++;
+      col = 1;
+    } else {
+      col++;
+    }
+    return ch;
+  };
+
+  const push = (kind, value = null, startLine = line, startCol = col) => {
+    tokens.push({ kind, value, line: startLine, col: startCol });
+  };
+
+  const skipSpaces = () => {
+    while (peek() === " " || peek() === "\t") advance();
+  };
+
+  while (i < source.length) {
+    if (atLineStart) {
+      let spaces = 0;
+      while (peek() === " ") {
+        advance();
+        spaces++;
+      }
+      if (peek() === "\t") {
+        throw new LexError("tabs are not allowed; use spaces", line, col);
+      }
+      if (peek() === "#" || peek() === "\n" || peek() === "") {
+        if (peek() === "#") {
+          while (peek() && peek() !== "\n") advance();
+        }
+        if (peek() === "\n") {
+          advance();
+          atLineStart = true;
+          continue;
+        }
+        break;
+      }
+      const current = indents[indents.length - 1];
+      if (spaces > current) {
+        indents.push(spaces);
+        push("INDENT", spaces, line, 1);
+      } else {
+        while (spaces < indents[indents.length - 1]) {
+          indents.pop();
+          push("DEDENT", indents[indents.length - 1], line, 1);
+        }
+        if (spaces !== indents[indents.length - 1]) {
+          throw new LexError("inconsistent indentation", line, 1);
+        }
+      }
+      atLineStart = false;
+    }
+
+    const ch = peek();
+    if (ch === "") break;
+
+    if (ch === "\n") {
+      advance();
+      push("NEWLINE");
+      atLineStart = true;
+      continue;
+    }
+
+    if (ch === " " || ch === "\t") {
+      skipSpaces();
+      continue;
+    }
+
+    if (ch === "#") {
+      while (peek() && peek() !== "\n") advance();
+      continue;
+    }
+
+    const startLine = line;
+    const startCol = col;
+
+    if (ch === '"') {
+      advance();
+      const parts = [];
+      let buf = "";
+      while (peek() && peek() !== '"') {
+        if (peek() === "\\" && peek(1) === "{") {
+          advance();
+          advance();
+          if (buf.length) {
+            parts.push({ kind: "text", value: buf });
+            buf = "";
+          }
+          let expr = "";
+          let depth = 1;
+          while (peek() && depth > 0) {
+            const c = advance();
+            if (c === "{") depth++;
+            else if (c === "}") {
+              depth--;
+              if (depth === 0) break;
+            }
+            expr += c;
+          }
+          parts.push({ kind: "expr", value: expr });
+        } else if (peek() === "\\") {
+          advance();
+          const esc = advance();
+          const map = { n: "\n", t: "\t", r: "\r", '"': '"', "\\": "\\" };
+          buf += map[esc] ?? esc;
+        } else {
+          buf += advance();
+        }
+      }
+      if (peek() !== '"') throw new LexError("unterminated string", startLine, startCol);
+      advance();
+      if (buf.length || parts.length === 0) parts.push({ kind: "text", value: buf });
+      push("STRING", parts, startLine, startCol);
+      continue;
+    }
+
+    if (/[0-9]/.test(ch) || (ch === "." && /[0-9]/.test(peek(1)))) {
+      let raw = "";
+      let isFloat = false;
+      while (/[0-9]/.test(peek())) raw += advance();
+      if (peek() === "." && /[0-9]/.test(peek(1))) {
+        isFloat = true;
+        raw += advance();
+        while (/[0-9]/.test(peek())) raw += advance();
+      }
+      if (peek() === "e" || peek() === "E") {
+        isFloat = true;
+        raw += advance();
+        if (peek() === "+" || peek() === "-") raw += advance();
+        while (/[0-9]/.test(peek())) raw += advance();
+      }
+      push(isFloat ? "FLOAT" : "INT", isFloat ? Number(raw) : Number(raw), startLine, startCol);
+      continue;
+    }
+
+    if (/[A-Za-z_]/.test(ch)) {
+      let raw = "";
+      while (/[A-Za-z0-9_]/.test(peek())) raw += advance();
+      if (KEYWORDS.has(raw)) push(raw.toUpperCase(), raw, startLine, startCol);
+      else push("IDENT", raw, startLine, startCol);
+      continue;
+    }
+
+    const two = ch + peek(1);
+    const twoOps = {
+      "==": "EQEQ",
+      "!=": "NE",
+      "<=": "LE",
+      ">=": "GE",
+      "->": "ARROW",
+      "..": "DOTDOT",
+      "??": "QQ",
+    };
+    if (twoOps[two]) {
+      advance();
+      advance();
+      push(twoOps[two], two, startLine, startCol);
+      continue;
+    }
+
+    const oneOps = {
+      "(": "LPAREN",
+      ")": "RPAREN",
+      "[": "LBRACK",
+      "]": "RBRACK",
+      ",": "COMMA",
+      ":": "COLON",
+      ".": "DOT",
+      "?": "QUESTION",
+      "+": "PLUS",
+      "-": "MINUS",
+      "*": "STAR",
+      "/": "SLASH",
+      "%": "PERCENT",
+      "<": "LT",
+      ">": "GT",
+      "=": "EQ",
+    };
+    if (oneOps[ch]) {
+      advance();
+      push(oneOps[ch], ch, startLine, startCol);
+      continue;
+    }
+
+    throw new LexError(`unexpected character '${ch}'`, startLine, startCol);
+  }
+
+  if (!atLineStart) push("NEWLINE");
+  while (indents.length > 1) {
+    indents.pop();
+    push("DEDENT", indents[indents.length - 1]);
+  }
+  push("EOF");
+  return tokens;
+}
