@@ -3,10 +3,10 @@
  * Production pages should use ./indy-runtime.js instead.
  */
 
-import { indyStrings, compileOptions } from "./indy-runtime.js";
+import { indyStrings, compileOptions, stringConstantImports } from "./indy-runtime.js";
 
 export const COMPILE_OPTIONS = compileOptions;
-export { compileOptions, indyStrings };
+export { compileOptions, indyStrings, stringConstantImports };
 
 export function envHandlers(onPrint = (line) => console.log(line)) {
   return {
@@ -37,7 +37,8 @@ export function createImports(onPrint, neededEnv, extraEnv = {}, otherModules = 
       env[k] = envAll[k];
     }
   }
-  return { env, ...otherModules };
+  // Always supply "" for string literals — required on Node 22; harmless on 24+/browsers.
+  return { "": stringConstantImports(), env, ...otherModules };
 }
 
 export function neededEnvFromBytes(bytes) {

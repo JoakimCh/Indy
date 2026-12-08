@@ -23,6 +23,22 @@ export const compileOptions = {
 };
 
 /**
+ * Fallback for engines without native `importedStringConstants` (e.g. Node 22).
+ * Import field name → JS string. Engines that honor compileOptions ignore this entry.
+ */
+export function stringConstantImports() {
+  return new Proxy(
+    {},
+    {
+      get(_target, key) {
+        if (typeof key !== "string") return undefined;
+        return key;
+      },
+    }
+  );
+}
+
+/**
  * @param {string | URL} url
  * @param {Record<string, Function>} [extraEnv]  extern fns / overrides
  * @returns {Promise<WebAssembly.Exports>}
@@ -31,7 +47,10 @@ export async function load(url, extraEnv = {}) {
   const bytes = await fetch(url).then((r) => r.arrayBuffer());
   const { instance } = await WebAssembly.instantiate(
     bytes,
-    { env: { ...indyEnv, ...extraEnv } },
+    {
+      "": stringConstantImports(),
+      env: { ...indyEnv, ...extraEnv },
+    },
     compileOptions
   );
   return instance.exports;
