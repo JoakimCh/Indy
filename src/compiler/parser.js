@@ -10,7 +10,8 @@ export class ParseError extends Error {
 }
 
 function spanOf(t) {
-  return { line: t.line, col: t.col };
+  const text = t.value != null ? String(t.value) : t.kind === "eof" ? "" : t.kind;
+  return { line: t.line, col: t.col, endCol: t.col + text.length };
 }
 
 function isBuiltinTypeName(name) {

@@ -40,7 +40,7 @@
 <body>
   <header>
     <h1>Indy spectrum</h1>
-    <p>Mic → shared <code>memory</code> → FFT in Indy → waterfall</p>
+    <p>Mic → <code>view_f32</code> samples · <code>memory_copy</code> scroll · <code>view_u8</code> blit</p>
   </header>
   <div class="controls">
     <button id="start" type="button">Start microphone</button>
@@ -85,20 +85,16 @@
     let running = false;
     let frames = 0;
     let scratch = null;
-
-    function shiftWaterfallDown() {
-      const row = canvas.width * 4;
-      img.data.copyWithin(row, 0, img.data.length - row);
-    }
+    const pixBytes = canvas.width * canvas.height * 4;
 
     function frame() {
       if (!running || !analyser) return;
       mem.refresh();
       analyser.getFloatTimeDomainData(scratch);
       mem.f32.set(scratch, 0);
+      instance.exports.scroll_down(canvas.width, canvas.height);
       const peak = instance.exports.analyze(canvas.width);
-      shiftWaterfallDown();
-      img.data.set(mem.u8.subarray(pixelOff, pixelOff + canvas.width * 4), 0);
+      img.data.set(mem.u8.subarray(pixelOff, pixelOff + pixBytes));
       ctx.putImageData(img, 0, 0);
       frames++;
       if (frames % 15 === 0) {

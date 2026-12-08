@@ -5,6 +5,7 @@
  *   node scripts/indy.mjs run examples/lab/hello.indy
  *   node scripts/indy.mjs compile examples/lab/web_bounce.indy -o dist/bounce.wasm
  *   node scripts/indy.mjs build examples/lab/web_bounce.indy --out-dir dist
+ *   node scripts/indy.mjs fmt examples/lab/hello.indy -w
  */
 
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
@@ -32,10 +33,30 @@ Commands:
   build <file.indy> --out-dir <dir>
       Compile into a directory as <name>.wasm + <name>.json
 
+  fmt <file.indy> [files...] [options]
+      Tiny indent fixer (tabs→2 spaces, trailing trim, snap indent to 2)
+      -w, --write             Write files in place
+      --check                 Exit 1 if any file would change
+
 Meta JSON (optional; host loadWasm can use it without inspecting the module):
   { "neededEnv": ["print_str"], "exports": ["main", "..."], "bytes": 248 }
 `);
   process.exit(1);
+}
+
+/** Normalize Indy source whitespace without reordering statements. */
+function formatIndy(source) {
+  const lines = source.replace(/\t/g, "  ").replace(/\r\n/g, "\n").replace(/\r/g, "\n").split("\n");
+  const out = lines.map((line) => {
+    const trimmedRight = line.replace(/[ \t]+$/g, "");
+    if (!trimmedRight) return "";
+    const m = /^( *)(.*)$/.exec(trimmedRight);
+    const spaces = m[1].length;
+    const indent = Math.round(spaces / 2) * 2;
+    return " ".repeat(indent) + m[2];
+  });
+  while (out.length && out[out.length - 1] === "") out.pop();
+  return out.join("\n") + "\n";
 }
 
 function flag(name) {
@@ -119,6 +140,30 @@ if (cmd === "run") {
   console.error(`  ${wasmPath} (${bytes.length} B)`);
   console.error(`  ${metaPath}`);
   console.error(`  env=[${meta.neededEnv}] exports=[${meta.exports}]`);
+} else if (cmd === "fmt") {
+  const files = args.slice(1).filter((a) => !a.startsWith("-"));
+  if (!files.length) usage();
+  const write = flag("-w") || flag("--write");
+  const check = flag("--check");
+  let dirty = 0;
+  for (const file of files) {
+    const before = readFileSync(file, "utf8");
+    const after = formatIndy(before);
+    if (before === after) {
+      if (!check) console.error(`ok ${file}`);
+      continue;
+    }
+    dirty++;
+    if (check) {
+      console.error(`would reformat ${file}`);
+    } else if (write) {
+      writeFileSync(file, after);
+      console.error(`wrote ${file}`);
+    } else {
+      process.stdout.write(after);
+    }
+  }
+  if (check && dirty) process.exit(1);
 } else {
   usage();
 }

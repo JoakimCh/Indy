@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Indy particles</title>
+  <style>
+    body {
+      font-family: system-ui, sans-serif;
+      margin: 1.5rem;
+      background: #0a0e16;
+      color: #dbe4f0;
+    }
+    canvas {
+      display: block;
+      margin-top: 1rem;
+      border: 1px solid #2a3548;
+      border-radius: 8px;
+      background: #05080c;
+    }
+    p { opacity: 0.8; }
+    code { color: #6ee7b7; }
+  </style>
+</head>
+<body>
+  <h1>Indy particles</h1>
+  <p>
+    <code>view_f32</code> state · <code>memory_fill</code> clear · <code>view_u8</code> framebuffer · JS blits
+  </p>
+  <canvas id="c" width="320" height="200"></canvas>
+
+  <script type="module">
+    import { compile, instantiateIndy, runMain } from "../../src/indy.js";
+    import { indyStdlib } from "../../src/indy-stdlib.js";
+    import { memViews } from "../../src/indy-memory.js";
+
+    const canvas = document.getElementById("c");
+    const ctx = canvas.getContext("2d");
+    const w = canvas.width;
+    const h = canvas.height;
+    const img = ctx.createImageData(w, h);
+
+    const source =
+      globalThis.__INDY_SOURCE__ ??
+      (await fetch(new URL("./web_particles.indy", import.meta.url)).then((r) => r.text()));
+
+    const { bytes, neededEnv } = compile(source);
+    const instance = await instantiateIndy(bytes, console.log, neededEnv, indyStdlib);
+    if (typeof instance.exports.main === "function") runMain(instance);
+
+    const mem = memViews(instance.exports);
+    const pix = instance.exports.pixel_offset();
+    instance.exports.init(w, h);
+
+    let last = performance.now();
+    function frame(now) {
+      const dt = Math.min(0.05, (now - last) / 1000);
+      last = now;
+      mem.refresh();
+      instance.exports.step(dt, w, h);
+      img.data.set(mem.u8.subarray(pix, pix + w * h * 4));
+      ctx.putImageData(img, 0, 0);
+      requestAnimationFrame(frame);
+    }
+
+    console.log("compiled", bytes.length, "B · env", neededEnv, "· pages", mem.pages());
+    requestAnimationFrame(frame);
+  </script>
+</body>
+</html>

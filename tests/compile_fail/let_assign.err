@@ -1,1 +1,1 @@
-not mutable
+is not mutable — did you mean `mut

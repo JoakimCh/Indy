@@ -12,6 +12,7 @@ const EXTRA = {
   "extern_demo.indy": { scale: (x) => x * 32, label: () => "score" },
   "stdlib_demo.indy": indyStdlib,
   "web_spectrum.indy": indyStdlib,
+  "web_particles.indy": indyStdlib,
 };
 
 let failed = 0;

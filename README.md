@@ -15,9 +15,12 @@ Status: **experimental**. Fun to hack on and embed; not a production language ye
 ```bash
 node scripts/test_all.mjs          # language + assembler + host + lab smoke
 node scripts/indy.mjs run examples/lab/hello.indy
+node scripts/indy.mjs fmt examples/lab/hello.indy -w   # tiny indent fixer
 ```
 
 Playground: [joakimch.github.io/Indy/playground/](https://joakimch.github.io/Indy/playground/)
+
+![Indy playground — particles example](docs/images/playground-particles.png)
 
 ## Two entry points
 

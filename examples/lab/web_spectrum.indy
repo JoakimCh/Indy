@@ -1,20 +1,18 @@
 # Microphone spectrum + waterfall via shared linear memory.
 #
 # Layout (bytes):
-#   0 .. N*4-1           f32 samples
-#   SAMPLES_BYTES ..     RGBA waterfall row scratch / full image buffer
+#   0 .. SAMPLE_BYTES-1   f32 samples (view_f32)
+#   PIXEL_OFF ..          full RGBA image; new row at top, scrolled with memory_copy
 #
-# JS: copy mic samples into memory, call analyze(width), blit pixels out.
-# No per-element Wasm↔JS calls on the hot path.
+# JS: copy mic samples into memory, scroll_down + analyze(width), blit pixels out.
 
-memory 4..16
+memory 16..32
 
 const N: i32 = 256
 const LOG2N: i32 = 8
 const PI: f64 = 3.141592653589793
 const EPS: f64 = 0.0000001
 const SAMPLE_BYTES: i32 = 1024
-# samples occupy [0, SAMPLE_BYTES); pixels start here
 const PIXEL_OFF: i32 = 1024
 
 extern fn sin(x: f64) -> f64
@@ -94,15 +92,24 @@ fn fft(re: f64[], im: f64[])
       i0 = i0 + len
     len = len * 2
 
-# Read f32 samples from mem[0..), write RGBA row at PIXEL_OFF. Returns peak bin.
+# Scroll image down one row (overlap-safe). New spectrum is written at the top.
+export fn scroll_down(width: i32, height: i32)
+  if height < 2
+    return
+  let row = width * 4
+  memory_copy(PIXEL_OFF + row, PIXEL_OFF, row * (height - 1))
+
+# Read f32 samples from view_f32(0), write top RGBA row at PIXEL_OFF. Returns peak bin.
 export fn analyze(width: i32) -> i32
+  let samples = view_f32(0)
+  let px = view_u8(PIXEL_OFF)
   let re = f64[N]
   let im = f64[N]
   mut i = 0
   while i < N
     let t = i32_f64(i) / i32_f64(N)
     let w = 0.5 - 0.5 * cos(2.0 * PI * t)
-    re[i] = load_f32(i * 4) * w
+    re[i] = samples[i] * w
     im[i] = 0.0
     i = i + 1
 
@@ -119,11 +126,11 @@ export fn analyze(width: i32) -> i32
     if db > peak_v
       peak_v = db
       peak = bin
-    let o = PIXEL_OFF + x * 4
-    store_u8(o, heat_r(t))
-    store_u8(o + 1, heat_g(t))
-    store_u8(o + 2, heat_b(t))
-    store_u8(o + 3, 255)
+    let o = x * 4
+    px[o] = heat_r(t)
+    px[o + 1] = heat_g(t)
+    px[o + 2] = heat_b(t)
+    px[o + 3] = 255
     x = x + 1
   peak
 
@@ -134,5 +141,5 @@ export fn pixel_offset() -> i32
   PIXEL_OFF
 
 fn main()
-  print("web_spectrum ready (shared memory)")
+  print("web_spectrum ready (views + memory_copy)")
   print(memory_size())

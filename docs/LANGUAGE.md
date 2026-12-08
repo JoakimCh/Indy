@@ -108,6 +108,8 @@ Type names `view_i32` / `view_u8` / `view_f32` / `view_f64` may appear on params
 
 **`f32` is storage only** — there is no `f32` scalar type. Floats in expressions are `f64`; `store_f32` / `view_f32` demote on write and promote on read.
 
+Examples: [`examples/lab/web_particles`](../examples/lab/web_particles.indy) (views + `memory_fill`), [`examples/lab/web_spectrum`](../examples/lab/web_spectrum.indy) (views + `memory_copy` waterfall).
+
 ## Bindings
 
 | Form | Meaning |

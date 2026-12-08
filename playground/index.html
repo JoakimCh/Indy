@@ -4,6 +4,9 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Indy · playground</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
@@ -14,47 +17,90 @@
         <p>Playground</p>
       </div>
       <div class="actions">
-        <button type="button" id="btn-compile">Compile</button>
-        <button type="button" id="btn-run" class="primary">Run Indy</button>
-        <button type="button" id="btn-preview">Run page</button>
+        <div class="run-group" role="group" aria-label="Run">
+          <button type="button" id="btn-run" class="primary" title="Run (Ctrl+Enter)">Run</button>
+          <button type="button" id="btn-run-alt" class="ghost" title="Alternate run (Ctrl+Shift+Enter)">Page</button>
+        </div>
         <label class="example-pick">
-          Example
-          <select id="example-select"></select>
-          <span id="example-blurb" class="blurb"></span>
+          <span class="sr-only">Example</span>
+          <select id="example-select" aria-label="Example"></select>
+        </label>
+        <div class="toggles" role="group" aria-label="Editor options">
+          <button type="button" id="btn-wrap" class="ghost" aria-pressed="false" title="Toggle soft wrap">Wrap</button>
+          <button type="button" id="btn-revert" class="ghost" title="Reload current example (discard edits)">Revert</button>
+          <button type="button" id="btn-reset-layout" class="ghost" title="Reset panel sizes to defaults">Reset panes</button>
+        </div>
+        <label class="mobile-focus">
+          <span class="sr-only">Focus panel</span>
+          <select id="focus-panel" aria-label="Focus panel">
+            <option value="indy">Indy</option>
+            <option value="page">Page</option>
+            <option value="out">WAT / Hex</option>
+            <option value="console">Console</option>
+          </select>
         </label>
       </div>
     </header>
 
-    <main class="workspace">
-      <section class="panel editor-panel">
-        <div class="panel-head">Indy</div>
-        <textarea id="source-indy" spellcheck="false" aria-label="Indy source"></textarea>
-      </section>
+    <main class="workspace" id="workspace">
+      <div class="row top-row" id="top-row">
+        <section class="panel editor-panel" id="panel-indy" data-panel="indy">
+          <div class="panel-head">
+            <span class="panel-title">Indy</span>
+            <span id="indy-status" class="panel-meta" aria-live="polite"></span>
+          </div>
+          <div id="indy-error" class="error-banner" hidden role="alert"></div>
+          <textarea id="source-indy" spellcheck="false" aria-label="Indy source"></textarea>
+        </section>
 
-      <section class="panel web-panel">
-        <div class="panel-head">Page <span class="muted">complete HTML · compile + load visible</span></div>
-        <textarea id="source-page" class="web-editor" spellcheck="false" aria-label="HTML page"></textarea>
-      </section>
+        <div class="split v" id="split-v-top" role="separator" aria-orientation="vertical" aria-label="Resize Indy and Page" tabindex="0"></div>
 
-      <section class="panel out-panel">
-        <div class="panel-head tabs" role="tablist" aria-label="Compile output">
-          <button type="button" class="tab active" data-out-tab="wat" role="tab" aria-selected="true">WAT</button>
-          <button type="button" class="tab" data-out-tab="hex" role="tab" aria-selected="false">Bytecode</button>
-          <span id="byte-len" class="muted"></span>
-        </div>
-        <pre id="wat-out" class="out" aria-label="WAT output"></pre>
-        <pre id="hex-out" class="out" aria-label="Bytecode hex" hidden></pre>
-      </section>
+        <section class="panel web-panel" id="panel-page" data-panel="page">
+          <div class="panel-head">
+            <span class="panel-title">Page</span>
+            <span class="panel-hint">HTML · compile + load</span>
+            <span id="page-status" class="panel-meta" aria-live="polite"></span>
+          </div>
+          <textarea id="source-page" class="web-editor" spellcheck="false" aria-label="HTML page"></textarea>
+        </section>
+      </div>
 
-      <section class="panel console-panel">
-        <div class="panel-head tabs" role="tablist" aria-label="Output">
-          <button type="button" class="tab active" data-view-tab="console" role="tab" aria-selected="true">Console</button>
-          <button type="button" class="tab" data-view-tab="preview" role="tab" aria-selected="false">Preview</button>
-        </div>
-        <pre id="console-out" class="out" aria-label="Console"></pre>
-        <iframe id="preview" class="preview" title="Page preview" hidden></iframe>
-      </section>
+      <div class="split h" id="split-h" role="separator" aria-orientation="horizontal" aria-label="Resize editors and output" tabindex="0"></div>
+
+      <div class="row bottom-row" id="bottom-row">
+        <section class="panel out-panel" id="panel-out" data-panel="out">
+          <div class="panel-head tabs" role="tablist" aria-label="Compile output">
+            <button type="button" class="tab active" data-out-tab="wat" role="tab" aria-selected="true">WAT</button>
+            <button type="button" class="tab" data-out-tab="hex" role="tab" aria-selected="false">Hex · ASCII</button>
+            <button type="button" id="btn-copy-wat" class="ghost tiny" title="Copy WAT">Copy</button>
+            <button type="button" id="btn-dl-wasm" class="ghost tiny icon-btn" title="Download .wasm" disabled aria-label="Download .wasm">
+              <svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M8 1.5a.75.75 0 0 1 .75.75v6.19l2.22-2.22a.75.75 0 1 1 1.06 1.06l-3.5 3.5a.75.75 0 0 1-1.06 0l-3.5-3.5a.75.75 0 0 1 1.06-1.06l2.22 2.22V2.25A.75.75 0 0 1 8 1.5Zm-4.5 9a.75.75 0 0 1 .75.75v1.5h7.5v-1.5a.75.75 0 0 1 1.5 0v2.25a.75.75 0 0 1-.75.75h-9a.75.75 0 0 1-.75-.75V11.25a.75.75 0 0 1 .75-.75Z"/></svg>
+              Wasm
+            </button>
+            <span id="byte-len" class="panel-meta"></span>
+          </div>
+          <pre id="wat-out" class="out hl-out" aria-label="WAT output"></pre>
+          <pre id="hex-out" class="out hex-dump hl-out" aria-label="Bytecode hex and ASCII" hidden></pre>
+        </section>
+
+        <div class="split v" id="split-v-bottom" role="separator" aria-orientation="vertical" aria-label="Resize WAT and Console" tabindex="0"></div>
+
+        <section class="panel console-panel" id="panel-console">
+          <div class="panel-head tabs" role="tablist" aria-label="Output">
+            <button type="button" class="tab active" data-view-tab="console" role="tab" aria-selected="true">Console</button>
+            <button type="button" class="tab" data-view-tab="preview" role="tab" aria-selected="false">Preview</button>
+            <button type="button" id="btn-clear-console" class="ghost tiny" title="Clear console">Clear</button>
+          </div>
+          <pre id="console-out" class="out" aria-label="Console"></pre>
+          <iframe id="preview" class="preview" title="Page preview" hidden></iframe>
+        </section>
+      </div>
     </main>
+
+    <footer class="status-bar">
+      <span id="global-status">Ready</span>
+      <span class="status-end" id="keymap-hint">Tab indents · Ctrl+Enter run · Ctrl+Shift+Enter other · Ctrl+B compile · drag edges to resize</span>
+    </footer>
   </div>
   <script type="module" src="./main.js"></script>
 </body>

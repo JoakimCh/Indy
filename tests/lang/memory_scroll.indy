@@ -1,0 +1,18 @@
+memory 1
+
+fn main()
+  let row = view_u8(0)
+  memory_fill(0, 0, 16)
+  row[0] = 1
+  row[1] = 2
+  row[2] = 3
+  row[3] = 4
+  # slide one 4-byte row forward (overlap-safe)
+  memory_copy(4, 0, 4)
+  print(load_u8(4))
+  print(load_u8(5))
+  print(load_u8(6))
+  print(load_u8(7))
+  memory_fill(0, 9, 4)
+  print(load_u8(0))
+  print(load_u8(3))

@@ -31,7 +31,8 @@ export const EXAMPLES = [
   { id: "web_counter", title: "web_counter", blurb: "button + Indy add()", web: true },
   { id: "web_fib", title: "web_fib", blurb: "page UI around fib()", web: true },
   { id: "web_bounce", title: "web_bounce", blurb: "canvas · Indy physics", web: true },
-  { id: "web_spectrum", title: "web_spectrum", blurb: "mic FFT · shared memory", web: true },
+  { id: "web_particles", title: "web_particles", blurb: "views · memory_fill · blit", web: true },
+  { id: "web_spectrum", title: "web_spectrum", blurb: "mic FFT · views · memory_copy", web: true },
   { id: "extern_demo", title: "extern_demo", blurb: "extern fn → JS host", web: true },
 ];
 

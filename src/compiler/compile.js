@@ -1217,7 +1217,10 @@ function emitStmt(stmt, ctxx) {
         if (ctx.consts.has(stmt.target.name)) err(`cannot assign to const '${stmt.target.name}'`, stmt.span);
         if (!env.types.has(stmt.target.name)) err(`undefined '${stmt.target.name}'`, stmt.span);
         if (!mutableLocals.get(stmt.target.name)) {
-          err(`'${stmt.target.name}' is not mutable — use mut`, stmt.span);
+          err(
+            `'${stmt.target.name}' is not mutable — did you mean \`mut ${stmt.target.name}\`?`,
+            stmt.target.span ?? stmt.span
+          );
         }
         const t = env.types.get(stmt.target.name);
         const vt = typeExpr(stmt.value, t);
