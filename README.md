@@ -36,6 +36,7 @@ Embedding and `env` / stdlib / shared memory: [`docs/HOST.md`](docs/HOST.md).
 - `let` / `mut`, `const`, `type` aliases
 - `if` / `elif` / `else`, `if let`, `match`, `while`, `for` (`0..n`, `x in xs`, `i, x in xs`)
 - `break` / `continue`
+- arithmetic, comparisons, `and` / `or` / `not`, `+=` / `++`, bitwise `~ & | ^ << >>`
 - nullable refs: `T?`, `null`, `??`
 - `memory` + load/store, views (`view_f32`, …), `memory_copy` / `memory_fill`
 - `export fn` / `extern fn` / `fn main`

@@ -674,6 +674,10 @@ function typeOfExpr(expr, env, ctx, tools, expected = null) {
         if (!isNumeric(t)) err("unary - expects number", expr.span);
         return t;
       }
+      if (expr.op === "~") {
+        if (!isInt(t)) err("~ expects an integer", expr.span);
+        return t;
+      }
       err(`unknown unary ${expr.op}`, expr.span);
       break;
     }
@@ -701,7 +705,11 @@ function typeOfExpr(expr, env, ctx, tools, expected = null) {
         return tyBool();
       }
       const lt = typeOfExpr(expr.left, env, ctx, tools);
-      const rt = typeOfExpr(expr.right, env, ctx, tools);
+      const rt = typeOfExpr(expr.right, env, ctx, tools, isInt(lt) ? lt : null);
+      if (["&", "|", "^", "<<", ">>"].includes(expr.op)) {
+        if (!isInt(lt) || !typeEquals(lt, rt)) err(`${expr.op} expects matching integers`, expr.span);
+        return lt;
+      }
       if (expr.op === "+" && (lt.kind === "string" || rt.kind === "string")) {
         return tyString();
       }
@@ -878,6 +886,10 @@ function emitExpression(expr, env, ctx, tools, state, expected = null) {
           body.push({ op: "local.get", index: tmp });
           body.push({ op: "i32.sub" });
         }
+      } else if (expr.op === "~") {
+        if (t.kind === "i64") body.push({ op: "i64.const", value: -1n });
+        else body.push({ op: "i32.const", value: -1 });
+        body.push({ op: t.kind === "i64" ? "i64.xor" : "i32.xor" });
       }
       break;
     }
@@ -904,9 +916,14 @@ function emitExpression(expr, env, ctx, tools, state, expected = null) {
         break;
       }
       emitExpression(expr.left, env, ctx, tools, state);
-      emitExpression(expr.right, env, ctx, tools, state);
       const lt = typeOfExpr(expr.left, env, ctx, tools);
+      emitExpression(expr.right, env, ctx, tools, state, isInt(lt) ? lt : null);
       const prefix = lt.kind === "f64" ? "f64" : lt.kind === "i64" ? "i64" : "i32";
+      const bits = { "&": "and", "|": "or", "^": "xor", "<<": "shl", ">>": "shr_s" };
+      if (bits[expr.op]) {
+        body.push({ op: `${prefix}.${bits[expr.op]}` });
+        break;
+      }
       const map = {
         "+": "add",
         "-": "sub",
@@ -1015,6 +1032,51 @@ function emitMemViewLoad(viewT, viewExpr, indexExpr, env, ctx, tools, state) {
       break;
     default:
       err(`bad memory view ${viewT.storage}`, viewExpr.span);
+  }
+}
+
+function emitViewLoadAt(viewT, addrIndex, body) {
+  const memarg = (align) => ({ align, offset: 0 });
+  body.push({ op: "local.get", index: addrIndex });
+  switch (viewT.storage) {
+    case "i32":
+      body.push({ op: "i32.load", ...memarg(2) });
+      break;
+    case "u8":
+      body.push({ op: "i32.load8_u", ...memarg(0) });
+      break;
+    case "f32":
+      body.push({ op: "f32.load", ...memarg(2) });
+      body.push({ op: "f64.promote_f32" });
+      break;
+    case "f64":
+      body.push({ op: "f64.load", ...memarg(3) });
+      break;
+    default:
+      err(`bad memory view ${viewT.storage}`, null);
+  }
+}
+
+function emitViewStoreAt(viewT, addrIndex, valueIndex, body) {
+  const memarg = (align) => ({ align, offset: 0 });
+  body.push({ op: "local.get", index: addrIndex });
+  body.push({ op: "local.get", index: valueIndex });
+  switch (viewT.storage) {
+    case "i32":
+      body.push({ op: "i32.store", ...memarg(2) });
+      break;
+    case "u8":
+      body.push({ op: "i32.store8", ...memarg(0) });
+      break;
+    case "f32":
+      body.push({ op: "f32.demote_f64" });
+      body.push({ op: "f32.store", ...memarg(2) });
+      break;
+    case "f64":
+      body.push({ op: "f64.store", ...memarg(3) });
+      break;
+    default:
+      err(`bad memory view ${viewT.storage}`, null);
   }
 }
 
@@ -1168,6 +1230,182 @@ function branchDepth(state, targetIdx) {
   return state.labelStack.length - 1 - targetIdx;
 }
 
+const UPDATE_BIN = {
+  "+=": "+",
+  "-=": "-",
+  "*=": "*",
+  "/=": "/",
+  "%=": "%",
+  "&=": "&",
+  "|=": "|",
+  "^=": "^",
+  "<<=": "<<",
+  ">>=": ">>",
+  "++": "+",
+  "--": "-",
+};
+
+function bindPlace(target, env, ctx, tools, state) {
+  const { body, addLocal } = state;
+  if (target.kind === "Ident") {
+    if (ctx.consts.has(target.name)) err(`cannot assign to const '${target.name}'`, target.span);
+    if (!env.types.has(target.name)) err(`undefined '${target.name}'`, target.span);
+    if (!state.mutableLocals.get(target.name)) {
+      err(
+        `'${target.name}' is not mutable — did you mean \`mut ${target.name}\`?`,
+        target.span
+      );
+    }
+    const type = env.types.get(target.name);
+    const index = state.localIndex.get(target.name);
+    return {
+      type,
+      capture() {},
+      load() {
+        body.push({ op: "local.get", index });
+      },
+      store(val) {
+        body.push({ op: "local.get", index: val });
+        body.push({ op: "local.set", index });
+      },
+    };
+  }
+  if (target.kind === "Index") {
+    const objT = typeOfExpr(target.object, env, ctx, tools);
+    if (isNullable(objT)) err("can only assign to array or memory view index", target.span);
+    if (objT.kind === "memview") {
+      const type = memViewElementType(objT);
+      let addr = -1;
+      return {
+        type,
+        capture() {
+          addr = addLocal(`$addr${state.locals.length}`, tyI32(), true);
+          emitMemViewAddr(target.object, target.index, memViewStride(objT), env, ctx, tools, state);
+          body.push({ op: "local.set", index: addr });
+        },
+        load() {
+          emitViewLoadAt(objT, addr, body);
+        },
+        store(val) {
+          emitViewStoreAt(objT, addr, val, body);
+        },
+      };
+    }
+    if (objT.kind !== "array") err("can only assign to array or memory view index", target.span);
+    const type = objT.element;
+    const typeIdx = tools.ensureArrayHeap(type);
+    let obj = -1;
+    let idx = -1;
+    return {
+      type,
+      capture() {
+        obj = addLocal(`$obj${state.locals.length}`, objT, true);
+        emitExpression(target.object, env, ctx, tools, state);
+        body.push({ op: "local.set", index: obj });
+        idx = addLocal(`$idx${state.locals.length}`, tyI32(), true);
+        emitExpression(target.index, env, ctx, tools, state);
+        body.push({ op: "local.set", index: idx });
+      },
+      load() {
+        body.push({ op: "local.get", index: obj });
+        body.push({ op: "local.get", index: idx });
+        body.push({ op: "array.get", typeIdx });
+      },
+      store(val) {
+        body.push({ op: "local.get", index: obj });
+        body.push({ op: "local.get", index: idx });
+        body.push({ op: "local.get", index: val });
+        body.push({ op: "array.set", typeIdx });
+      },
+    };
+  }
+  if (target.kind === "Member") {
+    const objT = typeOfExpr(target.object, env, ctx, tools);
+    if (isNullable(objT) || objT.kind !== "struct") err("bad field assign", target.span);
+    const s = ctx.structs.get(objT.name);
+    const fieldIdx = s.fields.findIndex((f) => f.name === target.name);
+    if (fieldIdx < 0) err(`no field '${target.name}'`, target.span);
+    const heap = tools.heapTypes[tools.ensureStructHeap(objT.name)];
+    heap.fields[fieldIdx].mutable = true;
+    const type = s.fields[fieldIdx].type;
+    const typeIdx = tools.ensureStructHeap(objT.name);
+    let obj = -1;
+    return {
+      type,
+      capture() {
+        obj = addLocal(`$obj${state.locals.length}`, objT, true);
+        emitExpression(target.object, env, ctx, tools, state);
+        body.push({ op: "local.set", index: obj });
+      },
+      load() {
+        body.push({ op: "local.get", index: obj });
+        body.push({ op: "struct.get", typeIdx, fieldIdx });
+      },
+      store(val) {
+        body.push({ op: "local.get", index: obj });
+        body.push({ op: "local.get", index: val });
+        body.push({ op: "struct.set", typeIdx, fieldIdx });
+      },
+    };
+  }
+  err("invalid assignment target", target.span);
+}
+
+function emitUpdate(stmt, env, ctx, tools, state) {
+  const { body, addLocal } = state;
+  const bin = UPDATE_BIN[stmt.op];
+  if (!bin) err(`unknown update ${stmt.op}`, stmt.span);
+  const place = bindPlace(stmt.target, env, ctx, tools, state);
+  place.capture();
+  const placeT = place.type;
+
+  if (stmt.op === "++" || stmt.op === "--") {
+    if (!isNumeric(placeT)) err(`${stmt.op} expects a number`, stmt.span);
+  } else if (stmt.op === "+=" && placeT.kind === "string") {
+    const rt = typeOfExpr(stmt.value, env, ctx, tools);
+    if (!["string", "i32", "i64", "f64", "bool"].includes(rt.kind)) {
+      err("+= on string expects a string, number, or bool", stmt.span);
+    }
+  } else if (["%=", "&=", "|=", "^=", "<<=", ">>="].includes(stmt.op)) {
+    if (!isInt(placeT)) err(`${stmt.op} expects an integer`, stmt.span);
+    const rt = typeOfExpr(stmt.value, env, ctx, tools, placeT);
+    if (!typeEquals(rt, placeT)) err(`${stmt.op} type mismatch`, stmt.span);
+  } else {
+    if (!isNumeric(placeT)) err(`${stmt.op} expects a number`, stmt.span);
+    const rt = typeOfExpr(stmt.value, env, ctx, tools, placeT);
+    if (!typeEquals(rt, placeT)) err(`${stmt.op} type mismatch`, stmt.span);
+  }
+
+  place.load();
+  if (stmt.op === "++" || stmt.op === "--") {
+    if (placeT.kind === "i64") body.push({ op: "i64.const", value: 1n });
+    else if (placeT.kind === "f64") body.push({ op: "f64.const", value: 1 });
+    else body.push({ op: "i32.const", value: 1 });
+  } else if (stmt.op === "+=" && placeT.kind === "string") {
+    emitStr(stmt.value, env, ctx, tools, state);
+  } else {
+    emitExpression(stmt.value, env, ctx, tools, state, isInt(placeT) ? placeT : null);
+  }
+
+  if (placeT.kind === "string") {
+    body.push({ op: "call_import", importKey: "wasm:js-string.concat" });
+  } else {
+    const prefix = placeT.kind === "f64" ? "f64" : placeT.kind === "i64" ? "i64" : "i32";
+    const bits = { "&": "and", "|": "or", "^": "xor", "<<": "shl", ">>": "shr_s" };
+    const map = {
+      "+": "add",
+      "-": "sub",
+      "*": "mul",
+      "/": placeT.kind === "f64" ? "div" : "div_s",
+      "%": "rem_s",
+    };
+    body.push({ op: `${prefix}.${bits[bin] || map[bin]}` });
+  }
+  const val = addLocal(`$upd${state.locals.length}`, placeT, true);
+  body.push({ op: "local.set", index: val });
+  place.store(val);
+}
+
 function emitStmt(stmt, ctxx) {
   const {
     body,
@@ -1210,6 +1448,10 @@ function emitStmt(stmt, ctxx) {
       env.types.set(stmt.name, bindT);
       emitExpr(stmt.init, bindT);
       body.push({ op: "local.set", index: idx });
+      break;
+    }
+    case "Update": {
+      emitUpdate(stmt, env, ctx, tools, state);
       break;
     }
     case "Assign": {

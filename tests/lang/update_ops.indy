@@ -1,0 +1,44 @@
+struct Box
+  n: i32
+
+memory 1
+
+fn main()
+  mut x = 10
+  x += 2
+  x -= 1
+  x *= 3
+  x /= 3
+  x %= 5
+  print(x)
+  x++
+  print(x)
+  ++x
+  print(x)
+  x--
+  print(x)
+
+  mut s = "a"
+  s += "b"
+  s += 1
+  print(s)
+
+  mut xs = [1, 2, 3]
+  xs[1] += 10
+  print(xs[1])
+
+  mut b = Box(1)
+  b.n += 4
+  print(b.n)
+
+  let v = view_i32(0)
+  v[0] = 3
+  v[0] += 4
+  print(v[0])
+
+  mut bits = 1
+  bits <<= 2
+  bits |= 1
+  bits &= 7
+  bits ^= 1
+  print(bits)

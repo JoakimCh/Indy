@@ -73,6 +73,11 @@ export function assignStmt(target, value, span) {
   return { kind: "Assign", target, value, span };
 }
 
+/** `op` is +=, -=, …, ++, or --. `value` is null for ++ / --. */
+export function updateStmt(target, op, value, span) {
+  return { kind: "Update", target, op, value, span };
+}
+
 export function returnStmt(value, span) {
   return { kind: "Return", value, span };
 }

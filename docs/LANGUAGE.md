@@ -1,201 +1,552 @@
-# Indy language reference
+# Indy
 
-Indy compiles to **Wasm 3.0 GC** with **JS string builtins**. It runs in the browser, Node, and Deno.
+Indy is a small programming language that compiles to WebAssembly (Wasm 3.0 with garbage-collected arrays and structs, plus JavaScript strings). A program is one `.indy` file. You can run it from the command line, in the [playground](https://joakimch.github.io/Indy/playground/), or embed the compiled `.wasm` in a web page. How JavaScript loads a module is in [HOST.md](HOST.md). This page is the language itself.
 
-## Lexical rules
+You do not need to know another language to read this. Each section says what the idea is, then shows the syntax.
 
-- Indentation defines blocks (`INDENT` / `DEDENT`). Use spaces, not tabs.
-- Newline ends a statement (no `;`).
-- `#` starts a line comment.
-- Identifiers: `[A-Za-z_][A-Za-z0-9_]*`
-- Struct / type names are capitalized by convention (`Point`); builtins are lowercase (`i32`).
+## A first program
 
-## Blocks & scope
+```text
+fn main()
+  let name = "Indy"
+  print("hello, " + name)
+  print(1 + 2 * 3)
+```
 
-Indented blocks (`if` / `while` / `for` / `match` arms / function bodies) introduce a **name scope**. Locals declared with `let` / `mut` inside a block are not visible after that block ends (Wasm storage is still function-wide under the hood).
+`fn main()` is where the program starts. The lines under it are indented, which means they belong to `main`. `let name = "Indy"` creates a name and stores the text `Indy` in it. `print` writes a line of output. `1 + 2 * 3` is `7`, because multiplication happens before addition.
 
-## Types
+Run it with:
 
-| Type | Notes |
-|---|---|
-| `i32`, `i64`, `f64`, `bool` | Scalars. Untyped integer literals are `i32`; use an `i64` context (`let x: i64 = 1`, or an `i64` parameter/field) for `i64`. |
-| `string` | JS string via Wasm js-string builtins |
-| `Extern` | Opaque host value (`externref`) |
-| `T[]` | GC array (e.g. `i32[]`, `f64[]`) |
-| `Name` | Struct type |
-| `T?` | Nullable reference (`struct`, `array`, `string`, `Extern` only) |
+```bash
+node scripts/indy.mjs run examples/lab/hello.indy
+```
+
+## How you write Indy
+
+A **statement** is one step the program takes: create a name, assign, call `print`, or start an `if`. A statement ends at the end of the line. There is no `;`.
+
+An **expression** is a piece of a statement that produces a value: `1 + 2`, `name`, `"hello"`, `xs[i]`, `add(1, 2)`.
+
+### Indentation
+
+Indentation is the structure of the program. The lines inside a function, `if`, `while`, `for`, or `match` arm are indented further than the line that introduced them.
+
+```text
+fn main()
+  let n = 1
+  if n > 0
+    print("positive")
+  print("done")
+```
+
+`print("positive")` runs only when `n > 0`. `print("done")` is lined up with `if`, so it runs afterward either way.
+
+Use spaces, not tabs. Two spaces per level is the usual style. A line must line up with a level that is already open. Blank lines and comment-only lines are ignored.
+
+### Comments
+
+`#` starts a comment that runs to the end of the line. The compiler skips it.
+
+```text
+# score of one player
+let score = 10   # still on this line, the comment starts at #
+```
+
+### Names
+
+A name starts with a letter or `_` and continues with letters, digits, or `_`. `score`, `player_2`, and `Node` are names. `2nd` is not.
+
+By convention, struct and type-alias names start with a capital letter (`Point`, `Scores`) and everything else is lowercase (`i32`, `main`, `add`). The compiler does not require the capital letter except where it uses it to tell a struct constructor apart from a function call.
+
+## Values and types
+
+Every value has a **type**: a promise about what kind of thing it is and what you can do with it. Indy checks types before the program runs. `1 + "hello"` is an error, not a surprise at runtime.
+
+| Type | What it holds | Examples |
+|---|---|---|
+| `i32` | Whole number, about ±2 billion | `0`, `42`, `-7` |
+| `i64` | Whole number, much larger range | `let n: i64 = 1` |
+| `f64` | Fractional number (double precision) | `1.5`, `2.0`, `1e-3` |
+| `bool` | Yes or no | `true`, `false` |
+| `string` | Text | `"hello"` |
+| `T[]` | A list of values of type `T` | `[1, 2, 3]`, an `i32[]` |
+| `Point` | A struct you defined | `Point(1, 2)` |
+| `T?` | A `T` that might be missing | `null`, or a real value |
+| `Extern` | An opaque value owned by JavaScript | only via `extern fn` |
+
+A whole-number literal such as `1` or `42` has type `i32`. A literal with a decimal point or an exponent (`1.5`, `2.0`, `1e3`) has type `f64`. Write `2.0` when you need a float; `2` is an `i32`.
+
+`i32`, `i64`, and `f64` do not convert into each other automatically. `let x: i64 = 1` works because the literal is sitting in a place that asked for `i64`. `let x: i64 = some_i32` does not. The same rule applies to parameters and struct fields: the context can adopt a literal, and a value that already has a type stays that type.
+
+`bool` is not a number. `if 1` is an error. Write `if n != 0`.
+
+There is no separate 8-bit or 16-bit number type. Byte-sized data lives in linear memory; see [Memory views](#memory-views). `view_u8` reads and writes one byte as an `i32` from 0 through 255.
+
+### Naming a type
+
+`type` gives an existing type another name. It does not create a new kind of value.
 
 ```text
 type Id = i32
 type Scores = i32[]
+
+fn user(id: Id)
+  print(id)
 ```
 
-## Top-level declarations
+## let, mut, and const
 
 ```text
-memory 4..16
+let answer = 42          # cannot assign to answer later
+mut score = 0            # score = … is allowed
+score = score + 1
 
+let title: string = "hi" # optional: you may write the type
+mut n: i32 = 0
+```
+
+`let` binds a name to a value. Using `=` on that name later is an error. The compiler will suggest `mut` when you assign to a `let`.
+
+`mut` is the same, except you may assign to it. Assignment replaces the whole value:
+
+```text
+mut score = 0
+score = 10
+```
+
+`const` is a name for a literal at the top of the file, outside any function. The right-hand side is a number, `true`, `false`, or a string with no interpolation. Other functions can read it. Nothing can assign to it.
+
+```text
+const LIMIT: i32 = 10
+const GREETING = "hello"
+```
+
+A name exists from the line where it is declared until the end of that indented block. A name declared inside `if` is gone after the `if`. Declaring the same name twice in one block is an error. A name in an inner block can hide a name from an outer block; inside the inner block, the outer one is not visible.
+
+Parameters are `let` names. Assigning to a parameter is an error.
+
+## Functions
+
+```text
+fn add(a: i32, b: i32) -> i32
+  a + b
+
+fn greet(name: string)
+  print("hello, " + name)
+
+fn main()
+  print(add(1, 2))
+  greet("Indy")
+```
+
+`fn` defines a function. Parameters always have types. `-> i32` is the type of the value the function gives back. Leave off `->` when the function only does work and does not give a value back (`greet` above).
+
+The body is an indented block. The value of a function is either:
+
+- the last expression in the body, when its type matches `->`, or
+- an explicit `return expr`.
+
+`return` leaves the function immediately. `return` with nothing is only for a function that does not give a value back.
+
+```text
+fn abs(n: i32) -> i32
+  if n < 0
+    return 0 - n
+  n
+```
+
+`fn main` is the entry point. It is exported to the host. Other functions stay inside the program unless you mark them `export fn`. The host (JavaScript, or `indy.mjs run`) can call an exported function by name.
+
+```text
+export fn add(a: i32, b: i32) -> i32
+  a + b
+```
+
+### print and str
+
+`print(value)` writes one line. It accepts a string, a number, or a bool. `str(value)` turns a number or bool into a string and leaves it as a value, which is what interpolation does for you.
+
+```text
+print(3)
+print(true)
+print(str(3) + " points")
+```
+
+## Choices and loops
+
+### if
+
+```text
+if score >= 90
+  print("A")
+elif score >= 80
+  print("B")
+else
+  print("keep going")
+```
+
+The condition must be a `bool`. `elif` means "else if". You can also write `else if`. `else` is optional.
+
+`if` is a statement. It does not produce a value, so you cannot write `let x = if cond`. Put the assignment inside the branches.
+
+### if let
+
+Use `if let` when a value might be missing. See [Missing values](#missing-values).
+
+### while
+
+```text
+mut n = 3
+while n > 0
+  print(n)
+  n = n - 1
+```
+
+The body runs again as long as the condition is `true`. `break` leaves the loop. `continue` jumps to the next check of the condition. Both apply to the innermost loop.
+
+### for
+
+Three forms:
+
+```text
+for i in 0..n
+  print(i)
+
+for x in xs
+  print(x)
+
+for i, x in xs
+  print(i)
+  print(x)
+```
+
+`0..n` is the integers `0, 1, …, n - 1`. The end is not included, so `0..3` is `0`, `1`, `2`. `n` is an `i32`.
+
+`for x in xs` walks an array from the first element to the last. `for i, x in xs` also gives you the index, starting at `0`.
+
+`break` and `continue` work in `for` the same way as in `while`.
+
+### match
+
+`match` compares an `i32` against arms. A `bool` is allowed too: `false` is `0` and `true` is `1`.
+
+```text
+fn word(n: i32) -> string
+  match n
+    0
+      return "zero"
+    1, 2
+      return "small"
+    _
+      return "big"
+```
+
+Each arm is a value, or several values separated by commas, then an indented body. `_` matches anything that earlier arms did not, and it has to be the last arm you write. Arms do not fall through. If nothing matches and there is no `_`, `match` does nothing.
+
+## Operators
+
+### Arithmetic
+
+`+ - * / %` and a leading `-` for negation.
+
+```text
+print(1 + 2 * 3)    # 7
+print((1 + 2) * 3)  # 9
+print(0 - 4)        # -4
+```
+
+On `i32` and `i64`, `/` divides and drops the fractional part toward zero (`7 / 2` is `3`, `-7 / 2` is `-3`). `%` is the remainder of that division (`7 % 2` is `1`). `%` is only for integers.
+
+On `f64`, `/` is ordinary division. `%` is not available.
+
+The two sides of `+ - * / %` must be the same numeric type. `"ab" + "c"` is the exception: `+` joins strings, and if one side is a string the other side is turned into text (`"n=" + 3` is `"n=3"`).
+
+### Comparisons
+
+`==` equal, `!=` not equal, `<` `>` `<=` `>=` ordered.
+
+The result is a `bool`. Both sides must be the same type. `==` and `!=` also compare a nullable value with `null` (see below).
+
+### and, or, not
+
+`and`, `or`, and `not` combine bools.
+
+```text
+if score >= 0 and score <= 100
+  print("in range")
+
+if not ready
+  print("wait")
+```
+
+Both sides of `and` and `or` are always evaluated. Do not write `p != null and p.x == 1` to protect the field access. Narrow the value with `if let` first.
+
+### Grouping
+
+Parentheses force the order: `(a + b) * c` adds first. They also wrap a call or a constructor when you need the whole value before a field access: `(leaf ?? a).value`.
+
+### What happens first
+
+From tightest (happens first) to loosest:
+
+| Level | Operators |
+|---|---|
+| 1 | unary `-` `~` `not`, and calls, indexing, fields |
+| 2 | `* / %` |
+| 3 | `+ -` |
+| 4 | `<< >>` |
+| 5 | `&` |
+| 6 | `^` |
+| 7 | `\|` |
+| 8 | `== != < > <= >=` |
+| 9 | `and` |
+| 10 | `or` |
+| 11 | `??` |
+
+So `1 & 1 == 1` means `(1 & 1) == 1`, and `2 << 1 + 1` means `2 << (1 + 1)`. When you are unsure, add parentheses.
+
+### Bits
+
+These operators are for `i32` and `i64` only. They work on the bits of the number, not on bools. `and` / `or` stay the boolean operators. The bitwise ones are symbols.
+
+| Operator | Meaning |
+|---|---|
+| `~x` | Flip every bit |
+| `a & b` | Bits set in both |
+| `a \| b` | Bits set in either |
+| `a ^ b` | Bits set in one but not both |
+| `a << n` | Shift bits left, filling with zeros |
+| `a >> n` | Shift bits right, keeping the sign |
+
+`>>` is an arithmetic shift: the sign bit fills the left side, so `-8 >> 1` is `-4`. The shift count uses the low bits of `n` (5 bits for `i32`, 6 bits for `i64`), which is how WebAssembly defines shifts. `1 << 32` on an `i32` is `1 << 0`, which is `1`.
+
+A literal on the right adopts the type of the left when the left is `i64`: `a << 1` is an `i64` shift when `a` is an `i64`.
+
+### Updating a value
+
+These are statements. They require a `mut` name, an array slot, a struct field, or a memory-view slot. The place on the left is computed once, then read, combined, and written back.
+
+```text
+mut x = 10
+x += 2          # x = x + 2
+x -= 1
+x *= 3
+x /= 3
+x %= 5
+
+mut bits = 1
+bits <<= 2
+bits |= 1
+bits &= 7
+bits ^= 1
+
+x++             # add 1
+++x             # same thing
+x--             # subtract 1
+```
+
+`+= -= *= /= %=` follow the same type rules as `+ - * / %`. `&= |= ^= <<= >>=` are integers only. `s += "!"` appends text when `s` is a string, and `s += 3` appends `"3"`.
+
+`++` and `--` are statements, not expressions. `x++` and `++x` both mean "add one". You cannot write `print(x++)`. Write `x++` on its own line, then `print(x)`.
+
+`=` itself is also a statement, not an expression. You cannot write `if x = 1`. Write `x = 1` and then `if x == 1`.
+
+## Text
+
+```text
+let name = "Indy"
+print("hello, " + name)
+print("n=\{n}")
+```
+
+A string is written in double quotes. Inside a string:
+
+| Sequence | Result |
+|---|---|
+| `\n` | new line |
+| `\t` | tab |
+| `\r` | carriage return |
+| `\"` | a quote character |
+| `\\` | a backslash |
+| `\{expr}` | the value of `expr`, turned into text |
+
+`+` joins strings. If either side is a string, the other side is converted when it is a number or a bool.
+
+## Arrays
+
+An array is a fixed-length list. The first index is `0`. The last index is `xs.len - 1`. Reading or writing past the end traps.
+
+```text
+let xs = [3, 1, 4]       # i32[], length 3
+print(xs[0])             # 3
+print(xs.len)            # 3
+
+mut zeros = i32[4]       # length 4, each slot 0
+zeros[0] = 10
+
+for x in xs
+  print(x)
+```
+
+`[1, 2, 3]` takes its element type from the values. `i32[n]` builds an array of `n` default numbers (zeros). `f64[n]` is the float version. The length expression is an `i32`.
+
+Array slots can be assigned when the array lives in a `mut` or `let` binding. The binding's `let` stops you from replacing the array itself; it does not freeze the slots. `let xs = [1, 2]` then `xs[0] = 9` is allowed. `xs = [0, 0]` is not.
+
+There is no "add an element" operation. The length is chosen when the array is created. For a buffer whose size changes in bytes, use [memory](#memory).
+
+## Structs
+
+A struct is a value with named fields.
+
+```text
 struct Point
   x: i32
   y: i32
 
-const LIMIT: i32 = 10
-type Vec = f64[]
-
-extern fn sin(x: f64) -> f64
-export fn add(a: i32, b: i32) -> i32
-  a + b
-
-fn helper(x: i32) -> i32
-  x * 2
-
 fn main()
-  print(add(1, helper(2)))
+  let p = Point(3, 4)
+  let q = Point(x: 1, y: 2)
+  print(p.x)
 ```
 
-- `fn main` is always exported.
-- Other functions need `export fn` to appear in Wasm exports.
-- `extern fn` / `extern "module" fn` declare imports (default module `"env"`). Allowed param/result types: `i32` `i64` `f64` `bool` `string` `Extern`.
+Fields are listed in order, indented under `struct`. Build one with `Point(3, 4)` (same order as the fields) or `Point(x: 1, y: 2)` (names, in any order, each field once). You cannot mix the two styles in one constructor.
 
-## Linear memory
+`p.x` reads a field. `p.x = 1` writes a field. Assigning to a field is allowed on a struct you can reach; you do not mark fields `mut` separately. `let p = Point(1, 2)` still allows `p.x = 9`. It does not allow `p = Point(0, 0)`, because the name `p` is `let`.
 
-Part of the language: a shared byte buffer exported as Wasm `memory` for bulk data (audio, pixels, meshes, etc.). Use **GC arrays/structs** for normal values; use **memory** when JS or the GPU needs a byte buffer.
+A field's type can name any struct in the same file, earlier or later. That is how `Node` can contain `next: Node?`. A `type` alias is stricter: it can only mention structs and aliases that are already declared above it.
 
-```text
-memory 1              # 1 × 64KiB page
-memory 4..16          # initial..max pages
+## Missing values
 
-store_i32(ptr, n)
-n = load_i32(ptr)
-store_u8(ptr, byte)
-byte = load_u8(ptr)
-store_f32(ptr, v)     # language value is f64; stored as IEEE f32
-v = load_f32(ptr)
-store_f64(ptr, v)
-v = load_f64(ptr)
-pages = memory_size()
-memory_grow(1)
-memory_fill(dst, byte, n)   # set n bytes at dst to byte (low 8 bits)
-memory_copy(dst, src, n)    # copy n bytes (overlap-safe)
-```
+Some values might not be there: the next node in a list, an optional string. The type `T?` means "a `T`, or nothing". `null` is the nothing value. `null` is only allowed where a nullable type is expected, so write the type when the context is not already nullable: `let empty: Node? = null`.
 
-`ptr` / `dst` / `src` are **byte** offsets (`i32`). There is no `malloc` — layout is up to you (constants for region bases are typical).
-
-### Memory views
-
-A **view** is a typed window on `memory`: an `i32` byte base plus element stride. It is **not** a GC array (`i32[]` still allocates on the Wasm GC heap).
-
-```text
-const VERTS: i32 = 0
-
-fn main()
-  let v = view_f32(VERTS)     # type view_f32; element index, not byte
-  v[0] = 1.5                  # store_f32(VERTS + 0*4, …)
-  v[1] = -2.0
-  print(v[0])
-  memory_fill(16, 0, 8)
-  memory_copy(24, VERTS, 8)   # copy first two f32s as bytes
-```
-
-| Builtin | Element type in Indy | Stride |
-|---|---|---|
-| `view_i32(ptr)` | `i32` | 4 |
-| `view_u8(ptr)` | `i32` (0…255) | 1 |
-| `view_f32(ptr)` | `f64` (stored as f32) | 4 |
-| `view_f64(ptr)` | `f64` | 8 |
-
-Type names `view_i32` / `view_u8` / `view_f32` / `view_f64` may appear on params and annotations. Views do not have `.len` and are not bounds-checked beyond Wasm memory traps.
-
-**`f32` is storage only** — there is no `f32` scalar type. Floats in expressions are `f64`; `store_f32` / `view_f32` demote on write and promote on read.
-
-Examples: [`examples/lab/web_particles`](../examples/lab/web_particles.indy) (views + `memory_fill`), [`examples/lab/web_spectrum`](../examples/lab/web_spectrum.indy) (views + `memory_copy` waterfall).
-
-## Bindings
-
-| Form | Meaning |
-|---|---|
-| `let x = expr` | Immutable local |
-| `mut x = expr` | Mutable local (`x = …` allowed) |
-| `const N = 10` | Top-level constant (literal) |
-
-Optional type annotation: `let s: string = "hi"`, `mut n: i32 = 0`.
-
-## Control flow
-
-```text
-if cond
-  ...
-elif other
-  ...
-else
-  ...
-
-if let x = maybeNullable
-  # x is non-null here
-  print(x.value)
-else
-  print("missing")
-
-while cond
-  if done
-    break
-  if skip
-    continue
-
-for i in 0..n          # half-open range
-  print(i)
-
-for x in xs            # array values
-  print(x)
-
-for i, x in xs         # index + value
-  print(i)
-
-match n
-  0
-    print("zero")
-  1, 2, 3
-    print("small")
-  _
-    print("other")
-```
-
-- Last expression in a function may be the return value; use `return` for early exit.
-- `match` currently patterns on `i32` (and bool-as-i32). `_` is the wildcard.
-
-## Expressions
-
-- Arithmetic: `+ - * / %` (and unary `-`)
-- Compare: `== != < > <= >=`
-- Logic: `and` `or` `not`
-- Strings: `"hello"`, interpolation `"x=\{n}"`, concat with `+`
-- Null: `null`, coalesce `a ?? b`, compare `x == null`
-- Arrays: `i32[n]`, `[1, 2, 3]`, `xs[i]`, `xs.len`
-- Structs: `Point(1, 2)` or `Point(x: 1, y: 2)`, fields `p.x`
-- Calls: `foo(a, b)`, builtins `print(v)`, `str(v)`
-
-## Nullability
+Only `string`, `Extern`, arrays, and structs can be nullable. `i32?` is not a type.
 
 ```text
 struct Node
   value: i32
   next: Node?
 
-let empty: Node? = null
-let tip = empty ?? Node(1, null)
-
-if let n = tip.next
-  print(n.value)
+fn tip(n: Node?) -> i32
+  if let x = n
+    return x.value
+  else
+    return -1
 ```
 
-You cannot field/index through a `T?` until you narrow with `if let` or `??`.
+You cannot read a field or index through a `T?`. `n.value` is an error when `n` has type `Node?`. Two tools narrow it:
 
-## Compile / run
+`if let x = n` runs the indented block only when `n` is present. Inside that block, `x` has type `Node`, not `Node?`.
 
-```bash
-node scripts/indy.mjs run examples/lab/hello.indy
-node scripts/indy.mjs build examples/lab/web_bounce.indy --out-dir dist
-node scripts/test_lang.mjs
+`a ?? b` is `a` when `a` is present, and `b` otherwise. The result is the inner type.
+
+```text
+let leaf: Node? = null
+let a = Node(1, leaf)
+print((leaf ?? a).value)     # 1
 ```
 
-Embedding (JS loaders, `env`, stdlib, `memViews`) is covered in [HOST.md](HOST.md), not here.
+`== null` and `!= null` test presence. They do not unlock the fields. Follow them with `if let` when you need the value.
+
+## Memory
+
+Indy has one optional byte buffer, shared with JavaScript as the Wasm memory. Use it for pixels, audio, meshes, and other bulk data. Use arrays and structs for ordinary values. Arrays live on the Wasm garbage-collected heap. Memory is a raw sequence of bytes.
+
+```text
+memory 1            # 1 page
+memory 4..16        # 4 pages now, growable up to 16
+```
+
+A page is 64 × 1024 bytes. The first number is at least 1. When you write `4..16`, the second number is the maximum and must be at least the first. Only one `memory` line is allowed, at the top of the file.
+
+Addresses are byte offsets of type `i32`. There is no allocator. You pick the layout yourself, usually with `const` bases.
+
+```text
+const HEADER: i32 = 0
+const PIXELS: i32 = 64
+
+store_i32(HEADER, 320)       # write 4 bytes
+print(load_i32(HEADER))
+
+store_u8(PIXELS, 255)        # one byte, 0..255
+store_f64(PIXELS + 16, 1.5)
+store_f32(PIXELS + 32, 1.5)  # stored as 32-bit float; the Indy value is still f64
+
+print(memory_size())         # current page count
+memory_grow(1)               # add one page, or fail if that would pass the max
+```
+
+| Call | What it does |
+|---|---|
+| `load_i32(ptr)` / `store_i32(ptr, n)` | 4-byte signed integer |
+| `load_u8(ptr)` / `store_u8(ptr, byte)` | 1 byte, value 0..255, held in an `i32` |
+| `load_f64(ptr)` / `store_f64(ptr, v)` | 8-byte float |
+| `load_f32(ptr)` / `store_f32(ptr, v)` | 4-byte float; Indy still uses `f64` |
+| `memory_size()` | page count |
+| `memory_grow(pages)` | add pages |
+| `memory_fill(dst, byte, n)` | set `n` bytes at `dst` to the low 8 bits of `byte` |
+| `memory_copy(dst, src, n)` | copy `n` bytes; overlapping regions are safe |
+
+`f32` is only a way to store a float in 4 bytes. Expressions have no `f32` type. `store_f32` and `view_f32` narrow on the way in and widen on the way out.
+
+A load or store that falls outside the buffer traps the WebAssembly instance.
+
+### Memory views
+
+A view is a typed window onto that buffer. It remembers a byte base and a stride. Index `i` means byte `base + i * stride`. A view is not an array: it has no `.len`, and it does not allocate.
+
+```text
+const VERTS: i32 = 0
+
+fn main()
+  let v = view_f32(VERTS)
+  v[0] = 1.5
+  v[1] = -2.0
+  print(v[0])
+```
+
+| Constructor | Element type you read and write | Bytes per element |
+|---|---|---|
+| `view_i32(ptr)` | `i32` | 4 |
+| `view_u8(ptr)` | `i32` in 0..255 | 1 |
+| `view_f32(ptr)` | `f64`, stored as `f32` | 4 |
+| `view_f64(ptr)` | `f64` | 8 |
+
+You can name these types on parameters and `let` annotations: `px: view_u8`. Indexing past the buffer traps, the same as `load_*`.
+
+```text
+memory_fill(16, 0, 8)
+memory_copy(24, VERTS, 8)     # copy the first two f32 values as raw bytes
+```
+
+Worked examples: [`examples/lab/web_particles`](../examples/lab/web_particles.indy) and [`examples/lab/web_spectrum`](../examples/lab/web_spectrum.indy).
+
+## Calling JavaScript, and being called
+
+`extern fn` declares a function that JavaScript provides. The default Wasm import module is `"env"`. You can name another one with `extern "module" fn`.
+
+```text
+extern fn sin(x: f64) -> f64
+extern "canvas" fn width() -> i32
+```
+
+Parameter and result types on an `extern fn` must be `i32`, `i64`, `f64`, `bool`, `string`, or `Extern`. Results can also be omitted. The host has to pass a function of that name when it instantiates the module, or instantiation fails.
+
+`Extern` is an opaque JavaScript value (`externref`). Indy can receive one, hold it, and pass it back. It cannot inspect it.
+
+`export fn` is the opposite direction: JavaScript can call it. `fn main` is exported even without the keyword.
+
+A small math and time library lives in `src/indy-stdlib.js` (`sin`, `floor`, `random`, and others). It is not linked unless the host passes it in. The matching `extern fn` lines are in that file as `indyStdlibExterns`. Details and `memViews` are in [HOST.md](HOST.md).
+
+## Mistakes the compiler names directly
+
+| You wrote | What it means |
+|---|---|
+| A tab character | Indent with spaces. |
+| `x = 1` when `x` is `let` | Use `mut x`, or `const` is never assignable. |
+| `if 1` | The condition must be `true` or `false`, not a number. |
+| `1 + 1.0` | `i32` and `f64` are different types. Pick one. |
+| `n.value` when `n` is `Node?` | Use `if let` or `??` first. |
+| `memory` missing | `load_*`, `store_*`, and views need a `memory` line. |
+| An unknown name | It is misspelled, or it was declared in a block that has ended. |
+
+The message starts with `line:column:` so an editor can jump there.

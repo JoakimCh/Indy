@@ -189,6 +189,19 @@ export function lex(source) {
       continue;
     }
 
+    const three = ch + peek(1) + peek(2);
+    const threeOps = {
+      "<<=": "SHL_EQ",
+      ">>=": "SHR_EQ",
+    };
+    if (threeOps[three]) {
+      advance();
+      advance();
+      advance();
+      push(threeOps[three], three, startLine, startCol);
+      continue;
+    }
+
     const two = ch + peek(1);
     const twoOps = {
       "==": "EQEQ",
@@ -198,6 +211,18 @@ export function lex(source) {
       "->": "ARROW",
       "..": "DOTDOT",
       "??": "QQ",
+      "<<": "SHL",
+      ">>": "SHR",
+      "++": "PLUSPLUS",
+      "--": "MINUSMINUS",
+      "+=": "PLUS_EQ",
+      "-=": "MINUS_EQ",
+      "*=": "STAR_EQ",
+      "/=": "SLASH_EQ",
+      "%=": "PERCENT_EQ",
+      "&=": "AMP_EQ",
+      "|=": "PIPE_EQ",
+      "^=": "CARET_EQ",
     };
     if (twoOps[two]) {
       advance();
@@ -223,6 +248,10 @@ export function lex(source) {
       "<": "LT",
       ">": "GT",
       "=": "EQ",
+      "&": "AMP",
+      "|": "PIPE",
+      "^": "CARET",
+      "~": "TILDE",
     };
     if (oneOps[ch]) {
       advance();

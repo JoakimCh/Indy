@@ -205,9 +205,10 @@ class Parser {
   }
 
   parseUnary() {
-    if (this.at("MINUS") || this.at("NOT")) {
+    if (this.at("MINUS") || this.at("NOT") || this.at("TILDE")) {
       const op = this.advance();
-      return ast.unary(op.kind === "NOT" ? "not" : "-", this.parseUnary(), spanOf(op));
+      const text = op.kind === "NOT" ? "not" : op.kind === "TILDE" ? "~" : "-";
+      return ast.unary(text, this.parseUnary(), spanOf(op));
     }
     return this.parseSuffix(this.parsePrimary());
   }
@@ -234,8 +235,24 @@ class Parser {
     return this.parseBinary(this.parseMul, ["PLUS", "MINUS"], { PLUS: "+", MINUS: "-" });
   }
 
+  parseShift() {
+    return this.parseBinary(this.parseAdd, ["SHL", "SHR"], { SHL: "<<", SHR: ">>" });
+  }
+
+  parseBitAnd() {
+    return this.parseBinary(this.parseShift, ["AMP"], { AMP: "&" });
+  }
+
+  parseBitXor() {
+    return this.parseBinary(this.parseBitAnd, ["CARET"], { CARET: "^" });
+  }
+
+  parseBitOr() {
+    return this.parseBinary(this.parseBitXor, ["PIPE"], { PIPE: "|" });
+  }
+
   parseCmp() {
-    return this.parseBinary(this.parseAdd, ["EQEQ", "NE", "LT", "GT", "LE", "GE"], {
+    return this.parseBinary(this.parseBitOr, ["EQEQ", "NE", "LT", "GT", "LE", "GE"], {
       EQEQ: "==",
       NE: "!=",
       LT: "<",
@@ -436,12 +453,41 @@ class Parser {
     }
 
     const start = this.peek();
+    if (this.at("PLUSPLUS") || this.at("MINUSMINUS")) {
+      const op = this.advance();
+      const target = this.parseExpr();
+      this.expect("NEWLINE", "expected newline");
+      return ast.updateStmt(target, op.kind === "PLUSPLUS" ? "++" : "--", null, spanOf(start));
+    }
     const expr = this.parseExpr();
     if (this.at("EQ")) {
       this.advance();
       const value = this.parseExpr();
       this.expect("NEWLINE", "expected newline");
       return ast.assignStmt(expr, value, spanOf(start));
+    }
+    const compound = {
+      PLUS_EQ: "+=",
+      MINUS_EQ: "-=",
+      STAR_EQ: "*=",
+      SLASH_EQ: "/=",
+      PERCENT_EQ: "%=",
+      AMP_EQ: "&=",
+      PIPE_EQ: "|=",
+      CARET_EQ: "^=",
+      SHL_EQ: "<<=",
+      SHR_EQ: ">>=",
+    }[this.peek()?.kind];
+    if (compound) {
+      this.advance();
+      const value = this.parseExpr();
+      this.expect("NEWLINE", "expected newline");
+      return ast.updateStmt(expr, compound, value, spanOf(start));
+    }
+    if (this.at("PLUSPLUS") || this.at("MINUSMINUS")) {
+      const op = this.advance();
+      this.expect("NEWLINE", "expected newline");
+      return ast.updateStmt(expr, op.kind === "PLUSPLUS" ? "++" : "--", null, spanOf(start));
     }
     this.expect("NEWLINE", "expected newline");
     return ast.exprStmt(expr, spanOf(start));
