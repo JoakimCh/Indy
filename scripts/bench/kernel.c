@@ -7,14 +7,16 @@ int fib(int n) {
 }
 
 __attribute__((export_name("sum")))
-int sum_to(int n) {
-  int s = 0;
-  int i = 1;
-  while (i <= n) {
-    s += i;
+int mix(int n) {
+  /* Wrapping multiply-add, so the compiler cannot replace the loop with a formula. */
+  unsigned s = 1;
+  unsigned i = 1;
+  unsigned limit = (unsigned)n;
+  while (i <= limit) {
+    s = s * 33u + i;
     i += 1;
   }
-  return s;
+  return (int)s;
 }
 
 __attribute__((export_name("sieve")))

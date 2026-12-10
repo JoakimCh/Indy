@@ -35,10 +35,10 @@ export fn run() -> i32
 `,
   sum: `
 export fn run() -> i32
-  mut s = 0
+  mut s = 1
   mut i = 1
   while i <= ${SUM_N}
-    s = s + i
+    s = s * 33 + i
     i = i + 1
   s
 `,
@@ -103,10 +103,10 @@ function jsFib(n) {
   return jsFib(n - 1) + jsFib(n - 2);
 }
 function jsSum(n) {
-  let s = 0;
+  let s = 1;
   let i = 1;
   while (i <= n) {
-    s = (s + i) | 0;
+    s = (Math.imul(s, 33) + i) | 0;
     i = (i + 1) | 0;
   }
   return s;
@@ -211,8 +211,8 @@ const tasks = [
   },
   {
     id: "sum",
-    title: `Sum 1..${SUM_N.toLocaleString("en-US")}`,
-    note: "Tight integer loop. No heap.",
+    title: `Integer mix, ${SUM_N.toLocaleString("en-US")} steps`,
+    note: "Tight wrapping multiply-add. No heap. Not a formula the C compiler can delete.",
   },
   {
     id: "sieve",
@@ -298,9 +298,9 @@ const mb = rows.find((r) => r.id === "mandelbrot");
 md += `
 ## What the numbers are saying
 
-Indy and JavaScript land in the same order of magnitude on numeric work. On this machine a tight integer sum is about even (Indy ${ratio(sum.indy, sum.js)} the JavaScript time). The sieve, which allocates a fresh array every call in both languages, is close (${ratio(sieve.indy, sieve.js)}). The Mandelbrot escape loop is the slower one of the four: Indy takes ${ratio(mb.indy, mb.js)} as long as JavaScript. That is still the same kind of time, not a different kind.
+Indy and JavaScript land in the same order of magnitude on numeric work. On this machine the tight integer loop takes Indy ${ratio(sum.indy, sum.js)} as long as JavaScript${sum.c ? `, and C ${ratio(sum.c, sum.js)}` : ""}. The sieve, which allocates a fresh array every call in Indy and JavaScript, is ${ratio(sieve.indy, sieve.js)} for Indy${sieve.c ? ` and ${ratio(sieve.c, sieve.js)} for C, which only clears a static buffer` : ""}. The Mandelbrot escape loop takes Indy ${ratio(mb.indy, mb.js)} as long as JavaScript${mb.c ? `, and C ${ratio(mb.c, mb.js)}` : ""}.
 
-Recursive Fibonacci is the outlier: Indy takes ${ratio(fib.indy, fib.js)} as long as JavaScript, about three times faster. That kernel is almost nothing but calls, and a Wasm call is cheaper here than a JavaScript call.
+Recursive Fibonacci is where Wasm pulls ahead of JavaScript: Indy takes ${ratio(fib.indy, fib.js)} as long, C ${fib.c ? ratio(fib.c, fib.js) : "was not measured"}. That kernel is almost nothing but calls, and a Wasm call is cheaper here than a JavaScript call.
 
 None of this is a frame of a game. It does not include painting pixels, calling back into the host, or waiting on the microphone. It is the cost of the computation once it is already inside one function.
 
