@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Indy browser checks</title>
+<style>
+  body { font: 16px system-ui, sans-serif; margin: 1rem; }
+  iframe { width: 100%; height: 620px; border: 1px solid #888; }
+  pre { white-space: pre-wrap; }
+</style>
+<h1>Indy browser checks</h1>
+<pre id="results" aria-live="polite">Running…</pre>
+<iframe id="playground" title="Indy playground"></iframe>
+<script type="module">
+  import { compile, COMPILE_OPTIONS } from "../src/indy.js";
+
+  const output = document.querySelector("#results");
+  const playground = document.querySelector("#playground");
+  const now = () => performance.timeOrigin + performance.now();
+  const write = (line) => output.textContent += "\n" + line;
+  const assert = (condition, message) => { if (!condition) throw new Error(message); };
+
+  async function waitFor(check, label) {
+    const deadline = performance.now() + 12000;
+    while (performance.now() < deadline) {
+      const value = check();
+      if (value) return value;
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    throw new Error("Timed out waiting for " + label);
+  }
+
+  function monitor() {
+    const stats = window.indySmoke = { draws: [], colors: 0 };
+    const draw = CanvasRenderingContext2D.prototype.putImageData;
+    CanvasRenderingContext2D.prototype.putImageData = function (image, ...args) {
+      draw.call(this, image, ...args);
+      if (stats.draws.length < 22) stats.draws.push(performance.timeOrigin + performance.now());
+      if (stats.colors < 2) {
+        const colors = new Set();
+        for (let i = 0; i < image.data.length; i += 4 * 17) {
+          colors.add(image.data.slice(i, i + 4).join(","));
+          if (colors.size > 1) break;
+        }
+        stats.colors = colors.size;
+      }
+    };
+  }
+
+  function percentile(values, fraction) {
+    const sorted = values.slice().sort((a, b) => a - b);
+    return sorted[Math.ceil(sorted.length * fraction) - 1].toFixed(1);
+  }
+
+  async function runExample(id, title) {
+    const loaded = new Promise((resolve) => playground.addEventListener("load", resolve, { once: true }));
+    playground.src = "../playground/?draft=off&e=" + id;
+    await loaded;
+    const doc = playground.contentDocument;
+    const run = doc.querySelector("#btn-run");
+    await waitFor(() => run && !run.disabled, id + " to load");
+    const player = doc.querySelector("#preview");
+    const source = doc.querySelector("#source-indy");
+    const html = doc.querySelector("#source-page");
+    const compileStart = performance.now();
+    const { bytes } = compile(source.value);
+    const compileMs = performance.now() - compileStart;
+    assert(WebAssembly.validate(bytes, COMPILE_OPTIONS), id + " generated invalid Wasm");
+
+    const original = html.value;
+    const hook = "<script>(" + monitor + ")()<" + "/script>";
+    html.value = original.replace(/<head>/i, (head) => head + hook);
+    const runStart = now();
+    run.click();
+    html.value = original;
+    const stats = await waitFor(() => player.contentWindow.indySmoke?.draws.length && player.contentWindow.indySmoke, id + " first draw");
+    const child = player.contentWindow;
+    assert(child.document.title === title, id + " opened the wrong preview");
+    const pan = id === "web_mandelbrot";
+    if (pan) child.dispatchEvent(new child.KeyboardEvent("keydown", { key: "ArrowRight" }));
+    try {
+      await waitFor(() => stats.draws.length >= 22, id + " rendered frames");
+    } finally {
+      if (pan) child.dispatchEvent(new child.KeyboardEvent("keyup", { key: "ArrowRight" }));
+    }
+    assert(stats.colors > 1, id + " canvas stayed blank");
+    const steady = stats.draws.slice(6).map((time, i) => time - stats.draws[i + 5]);
+    write(`${id} · compile ${compileMs.toFixed(1)} ms · Run to first draw ${(stats.draws[0] - runStart).toFixed(1)} ms · draw intervals p50 ${percentile(steady, .5)} ms / p95 ${percentile(steady, .95)} ms`);
+    return doc;
+  }
+
+  async function downloadCheck(doc) {
+    const win = doc.defaultView;
+    const originalClick = win.HTMLAnchorElement.prototype.click;
+    const originalCreate = win.URL.createObjectURL;
+    let downloaded;
+    let blob;
+    win.URL.createObjectURL = (value) => {
+      blob = value;
+      return originalCreate.call(win.URL, value);
+    };
+    win.HTMLAnchorElement.prototype.click = function () { downloaded = this.download; };
+    try {
+      doc.querySelector("#btn-dl-wasm").click();
+      assert(downloaded === "web_mandelbrot.wasm", "unexpected download name");
+      assert(blob?.type === "application/wasm", "missing Wasm download payload");
+      assert(WebAssembly.validate(await blob.arrayBuffer(), COMPILE_OPTIONS), "downloaded Wasm invalid");
+    } finally {
+      win.HTMLAnchorElement.prototype.click = originalClick;
+      win.URL.createObjectURL = originalCreate;
+    }
+    write("Wasm download payload validated");
+  }
+
+  try {
+    await runExample("web_life", "Indy life");
+    await runExample("web_particles", "Indy particles");
+    const doc = await runExample("web_mandelbrot", "Indy mandelbrot");
+    await downloadCheck(doc);
+    const edit = doc.querySelector("#source-indy");
+    const original = edit.value;
+    const download = doc.querySelector("#btn-dl-wasm");
+    edit.value = 'fn main()\n  print(missing_value)\n';
+    edit.dispatchEvent(new Event("input", { bubbles: true }));
+    assert(download.disabled, "download still exposes stale bytes");
+    await waitFor(() => doc.querySelector("#indy-error").textContent.includes("2:9: undefined variable 'missing_value'"), "inline compile diagnostic");
+    edit.value = original;
+    edit.dispatchEvent(new Event("input", { bubbles: true }));
+    await waitFor(() => !download.disabled, "successful edit recovery");
+    write("Live error and recovery passed");
+    write("PASS");
+    document.title = "PASS · Indy browser checks";
+  } catch (error) {
+    write("FAIL · " + error.message);
+    document.title = "FAIL · Indy browser checks";
+    throw error;
+  } finally {
+    playground.remove();
+  }
+</script>

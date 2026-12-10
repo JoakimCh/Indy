@@ -15,6 +15,8 @@ Wasm GC + JS string builtins:
 
 Exported as `compileOptions` from `src/indy-runtime.js` and `COMPILE_OPTIONS` from `src/host.js`.
 
+Use `compile(source, { optimize: false })` to disable the optimizer when comparing compiler output or investigating a code generation issue.
+
 ## Two loaders
 
 | Module | Use when |
@@ -28,6 +30,7 @@ Always available to the compiler host:
 
 - `print_str` — receives a JS string (Indy `print`)
 - `str_i32` / `str_i64` / `str_f64` / `str_bool` — number/bool → string
+- `__indy_ref_eq` — string and `Extern` equality for modules that use it
 
 Declare your own imports with `extern fn` in Indy; pass matching functions as `extraEnv` / `options.env`.
 
@@ -78,6 +81,10 @@ Indy `view_f32` / `view_u8` / … match `mem.f32` / `mem.u8` element indexing wh
 
 ```bash
 node scripts/indy.mjs run examples/lab/hello.indy
+node scripts/indy.mjs check examples/lab/hello.indy examples/lab/arrays.indy
+node scripts/indy.mjs fmt --check examples/lab/hello.indy
 node scripts/indy.mjs build examples/lab/web_bounce.indy --out-dir dist
 # writes dist/web_bounce.wasm + dist/web_bounce.json (neededEnv meta)
 ```
+
+`check` compiles and validates each file without running it or creating build artifacts. `fmt --write` applies formatting in place.

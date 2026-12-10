@@ -1,3 +1,6 @@
+const MAX: i64 = 9223372036854775807
+global mut MIN: i64 = -9223372036854775808
+
 fn add64(a: i64, b: i64) -> i64
   a + b
 
@@ -5,3 +8,20 @@ fn main()
   let x: i64 = 100
   let y: i64 = 23
   print(add64(x, y))
+  let wide: i64 = 9007199254740993
+  print(wide)
+  print(MAX)
+  print(MIN)
+  print(add64(-9223372036854775808, 9223372036854775807))
+  while true
+    print(i64_i32(9007199254740992))
+    print(i64_i32(9007199254740993))
+    break
+  print(i64_i32(18446744073709551617))
+  match 9007199254740993
+    0
+      print("wrong bits")
+    9007199254740993
+      print("matched exact bits")
+    _
+      print("wrong bits")

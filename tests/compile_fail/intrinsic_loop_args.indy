@@ -1,0 +1,3 @@
+fn main()
+  while false
+    print(i32_f64())

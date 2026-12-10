@@ -9,12 +9,26 @@
  */
 
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
-import { dirname, basename, join, resolve } from "node:path";
-import { compile } from "../src/indy.js";
-import { instantiateIndy, runMain } from "../src/indy.js";
+import { dirname, basename, join, relative, resolve } from "node:path";
+import { parseArgs } from "node:util";
+import { compile, COMPILE_OPTIONS, instantiateIndy, runMain } from "../src/indy.js";
+import { formatIndy } from "../src/compiler/format.js";
 
-const args = process.argv.slice(2);
-const cmd = args[0];
+const commandOptions = {
+  run: {},
+  check: {},
+  compile: {
+    out: { type: "string", short: "o" },
+    wat: { type: "boolean" },
+    "no-meta": { type: "boolean" },
+    stdout: { type: "boolean" },
+  },
+  build: { "out-dir": { type: "string" } },
+  fmt: {
+    write: { type: "boolean", short: "w" },
+    check: { type: "boolean" },
+  },
+};
 
 function usage() {
   console.error(`Indy CLI
@@ -23,54 +37,27 @@ Commands:
   run <file.indy>
       Compile in memory and call main()
 
+  check <file.indy> [files...]
+      Compile and validate files without running them or writing output files
+
   compile <file.indy> [options]
       Emit Wasm bytecode (and meta JSON by default)
       -o, --out <file.wasm>   Output path (default: <input>.wasm)
-      --wat                   Print WAT to stdout
+      --wat                   Print WAT (to stderr when combined with --stdout)
       --no-meta               Do not write sibling .json
       --stdout                Write raw wasm bytes to stdout
 
-  build <file.indy> --out-dir <dir>
+  build <file.indy> [--out-dir <dir>]
       Compile into a directory as <name>.wasm + <name>.json
 
   fmt <file.indy> [files...] [options]
-      Tiny indent fixer (tabs→2 spaces, trailing trim, snap indent to 2)
+      Format block indentation and trailing whitespace
       -w, --write             Write files in place
       --check                 Exit 1 if any file would change
 
 Meta JSON (optional; host loadWasm can use it without inspecting the module):
   { "neededEnv": ["print_str"], "exports": ["main", "..."], "bytes": 248 }
 `);
-  process.exit(1);
-}
-
-/** Normalize Indy source whitespace without reordering statements. */
-function formatIndy(source) {
-  const lines = source.replace(/\t/g, "  ").replace(/\r\n/g, "\n").replace(/\r/g, "\n").split("\n");
-  const out = lines.map((line) => {
-    const trimmedRight = line.replace(/[ \t]+$/g, "");
-    if (!trimmedRight) return "";
-    const m = /^( *)(.*)$/.exec(trimmedRight);
-    const spaces = m[1].length;
-    const indent = Math.round(spaces / 2) * 2;
-    return " ".repeat(indent) + m[2];
-  });
-  while (out.length && out[out.length - 1] === "") out.pop();
-  return out.join("\n") + "\n";
-}
-
-function flag(name) {
-  return args.includes(name);
-}
-
-function opt(name, alt) {
-  const i = args.indexOf(name);
-  if (i >= 0 && args[i + 1]) return args[i + 1];
-  if (alt) {
-    const j = args.indexOf(alt);
-    if (j >= 0 && args[j + 1]) return args[j + 1];
-  }
-  return null;
 }
 
 function compileFile(file) {
@@ -88,85 +75,152 @@ function compileFile(file) {
   return { ...result, meta };
 }
 
-function writeMeta(wasmPath, meta) {
-  const metaPath = wasmPath.replace(/\.wasm$/i, ".json");
+function writeMeta(metaPath, meta) {
   writeFileSync(metaPath, JSON.stringify(meta, null, 2) + "\n");
-  return metaPath;
 }
 
-if (!cmd) usage();
+function report(error, inputFile) {
+  const { line, col, endCol, file = error.file ?? inputFile } = error.span ?? error;
+  if (!file || line == null || col == null) {
+    console.error(error.message);
+    return;
+  }
+  const path = relative(process.cwd(), file) || file;
+  console.error(`${path}:${line}:${col}: ${error.detail ?? error.message}`);
+  let sourceLine;
+  try {
+    sourceLine = readFileSync(file, "utf8").split(/\r\n?|\n/)[line - 1];
+  } catch {
+    return;
+  }
+  if (sourceLine === undefined) return;
+  const width = Math.max(1, Math.min(endCol ?? col + 1, sourceLine.length + 1) - col);
+  console.error(`  ${sourceLine}\n  ${sourceLine.slice(0, col - 1).replace(/[^\t]/g, " ")}${"^".repeat(width)}`);
+}
 
-if (cmd === "run") {
-  const file = args[1];
-  if (!file) usage();
+async function run(file) {
   const { bytes, neededEnv } = compileFile(file);
   const instance = await instantiateIndy(bytes, (line) => console.log(line), neededEnv);
-  if (typeof instance.exports.main !== "function") {
-    console.error("no main() — exports:", Object.keys(instance.exports).join(", "));
-    process.exit(1);
-  }
   runMain(instance);
-} else if (cmd === "compile") {
-  const file = args[1];
-  if (!file) usage();
+}
+
+function compileCommand(file, options) {
   const { bytes, wat, meta } = compileFile(file);
 
-  if (flag("--wat")) console.log(wat);
+  if (options.wat) {
+    if (options.stdout) console.error(wat);
+    else console.log(wat);
+  }
 
-  if (flag("--stdout")) {
+  if (options.stdout) {
     process.stdout.write(bytes);
   } else {
     const out =
-      opt("-o", "--out") ??
-      resolve(file.replace(/\.indy$/i, ".wasm"));
+      options.out ??
+      resolve(file.replace(/\.indy$/i, "") + ".wasm");
+    const metaPath = options["no-meta"] ? null : out.replace(/\.wasm$/i, "") + ".json";
+    if (resolve(out) === resolve(file) ||
+        (metaPath && resolve(metaPath) === resolve(file))) {
+      throw new Error("Output path conflicts with the input file.");
+    }
     mkdirSync(dirname(out), { recursive: true });
     writeFileSync(out, bytes);
     console.error(`wrote ${out} (${bytes.length} bytes)`);
-    if (!flag("--no-meta")) {
-      const metaPath = writeMeta(out, meta);
+    if (metaPath) {
+      writeMeta(metaPath, meta);
       console.error(`wrote ${metaPath}`);
     }
     console.error(`env: ${meta.neededEnv.join(", ") || "(none)"}`);
     console.error(`exports: ${meta.exports.join(", ")}`);
   }
-} else if (cmd === "build") {
-  const file = args[1];
-  const outDir = opt("--out-dir") ?? "dist";
-  if (!file) usage();
+}
+
+function build(file, outDir = "dist") {
   const { bytes, meta } = compileFile(file);
   const name = basename(file).replace(/\.indy$/i, "");
   mkdirSync(outDir, { recursive: true });
   const wasmPath = join(outDir, `${name}.wasm`);
   writeFileSync(wasmPath, bytes);
-  const metaPath = writeMeta(wasmPath, meta);
+  const metaPath = join(outDir, `${name}.json`);
+  writeMeta(metaPath, meta);
   console.error(`build ${name}:`);
   console.error(`  ${wasmPath} (${bytes.length} B)`);
   console.error(`  ${metaPath}`);
   console.error(`  env=[${meta.neededEnv}] exports=[${meta.exports}]`);
-} else if (cmd === "fmt") {
-  const files = args.slice(1).filter((a) => !a.startsWith("-"));
-  if (!files.length) usage();
-  const write = flag("-w") || flag("--write");
-  const check = flag("--check");
-  let dirty = 0;
+}
+
+function checkFiles(files) {
+  let failed = false;
   for (const file of files) {
-    const before = readFileSync(file, "utf8");
-    const after = formatIndy(before);
-    if (before === after) {
-      if (!check) console.error(`ok ${file}`);
-      continue;
-    }
-    dirty++;
-    if (check) {
-      console.error(`would reformat ${file}`);
-    } else if (write) {
-      writeFileSync(file, after);
-      console.error(`wrote ${file}`);
-    } else {
-      process.stdout.write(after);
+    try {
+      const { bytes } = compileFile(file);
+      new WebAssembly.Module(bytes, COMPILE_OPTIONS);
+      console.log(`OK  ${file}`);
+    } catch (error) {
+      failed = true;
+      report(error, file);
     }
   }
-  if (check && dirty) process.exit(1);
-} else {
-  usage();
+  return failed ? 1 : 0;
 }
+
+function formatFiles(files, { write, check }) {
+  if (write && check) throw new Error("Choose either --write or --check.");
+  let failed = false;
+  for (const file of files) {
+    try {
+      const before = readFileSync(file, "utf8");
+      const after = formatIndy(before);
+      if (!check && !write) process.stdout.write(after);
+      else if (before !== after) {
+        if (check) {
+          failed = true;
+          console.error(`would reformat ${file}`);
+        } else {
+          writeFileSync(file, after);
+          console.error(`wrote ${file}`);
+        }
+      }
+    } catch (error) {
+      failed = true;
+      report(error, file);
+    }
+  }
+  return failed ? 1 : 0;
+}
+
+async function main([cmd, ...args]) {
+  if (!cmd || cmd === "--help" || cmd === "-h") {
+    usage();
+    return cmd ? 0 : 1;
+  }
+  let file;
+  try {
+    if (!Object.hasOwn(commandOptions, cmd)) throw new Error(`Unknown command '${cmd}'.`);
+    const { positionals, values } = parseArgs({
+      args,
+      options: { ...commandOptions[cmd], help: { type: "boolean", short: "h" } },
+      allowPositionals: true,
+    });
+    if (values.help) {
+      usage();
+      return 0;
+    }
+    [file] = positionals;
+    const multiple = cmd === "check" || cmd === "fmt";
+    if (!file || (!multiple && positionals.length !== 1)) {
+      throw new Error(`'${cmd}' expects ${multiple ? "one or more input files" : "one input file"}.`);
+    }
+    if (cmd === "check") return checkFiles(positionals);
+    if (cmd === "fmt") return formatFiles(positionals, values);
+    if (cmd === "run") await run(file);
+    else if (cmd === "compile") compileCommand(file, values);
+    else build(file, values["out-dir"]);
+    return 0;
+  } catch (error) {
+    report(error, file);
+    return 1;
+  }
+}
+
+process.exitCode = await main(process.argv.slice(2));

@@ -121,8 +121,9 @@ function walkStmt(stmt, fn) {
 
 function qualifyNode(node, known) {
   if (!node || typeof node !== "object") return;
-  if (node.kind === "TypeNamed" && !String(node.name).includes(".") && known.has(node.name)) {
-    node.name = known.get(node.name);
+  if (node.kind === "TypeNamed" || node.kind === "TypeArray" || node.kind === "TypeNullable") {
+    qualifyType(node, known);
+    return;
   }
   if (node.kind === "StructNew" && !String(node.name).includes(".") && known.has(node.name)) {
     node.name = known.get(node.name);
@@ -262,7 +263,7 @@ function loadImports(program, options, stack, seen) {
       fail(`cannot read module '${im.name}' (${im.name}.indy next to the importer, or in lib/)`, im.span);
     }
     stack.add(path);
-    const parsed = parseSource(source);
+    const parsed = parseSource(source, path);
     if (parsed.modules?.length) {
       fail("an imported file is one module; move nested module blocks to the entry file", parsed.modules[0].span);
     }
@@ -340,12 +341,11 @@ export function linkProgram(program, options = {}) {
     takeItems(mod, { funcs, structs, aliases, consts, vars }, externs);
   }
 
-  const moduleTable = {};
+  const moduleTable = Object.create(null);
   const add = (name, short, kind, record) => {
-    if (!moduleTable[name]) {
-      moduleTable[name] = { funcs: {}, consts: {}, vars: {}, structs: {}, aliases: {} };
-    }
-    moduleTable[name][kind][short] = record;
+    const module = moduleTable[name] ??= Object.create(null);
+    const members = module[kind] ??= Object.create(null);
+    members[short] = record;
   };
   add(entryName, "", "funcs", null);
   for (const s of structs) add(s.moduleName, s.shortName, "structs", s.name);

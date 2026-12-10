@@ -1,0 +1,2 @@
+fn main()
+  let result = print(1)

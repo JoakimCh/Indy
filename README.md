@@ -29,12 +29,16 @@ fn main()
 node scripts/indy.mjs run examples/lab/hello.indy
 ```
 
+Use `node scripts/indy.mjs check FILE` to validate a program without running it. Use `node scripts/indy.mjs fmt --write FILE` to format its block indentation.
+
 Node.js 22 or newer, a recent Deno, or Chrome, Edge, or Firefox. Serve the repo over `http://` in the browser. The compiler is plain JavaScript.
 
 ```bash
 python3 -m http.server 8877 --bind 127.0.0.1
 # http://127.0.0.1:8877/playground/
 ```
+
+Open `http://127.0.0.1:8877/tests/browser.html` in a foreground tab to run the playground checks. The page reports compile time, time from Run to the first canvas draw, and draw intervals. Life draws every fourth animation frame. The Mandelbrot check pans the view to keep it rendering.
 
 ## Structs and methods
 
@@ -129,7 +133,7 @@ fn main()
 node scripts/test_all.mjs
 ```
 
-Language goldens, compile-fail checks, the Wasm encoder, host wiring, and every lab example.
+The suite covers language behavior, compiler diagnostics, the Wasm encoder, host wiring, the CLI, and every lab example.
 
 `node scripts/bench.mjs` times the same kernels in Indy, JavaScript, and, when the Wasm linker is installed, C. The latest run is [docs/PERFORMANCE.md](docs/PERFORMANCE.md).
 

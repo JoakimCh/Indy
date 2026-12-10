@@ -10,12 +10,16 @@ const node = process.execPath;
 function run(script) {
   console.log(`\n>>> ${script}`);
   const r = spawnSync(node, [join(root, script)], { stdio: "inherit" });
-  if (r.status) process.exit(r.status ?? 1);
+  if (r.error || r.signal) console.error(r.error ?? `${script} terminated by ${r.signal}`);
+  if (r.status !== 0) process.exit(r.status ?? 1);
 }
 
 run("scripts/test_lang.mjs");
 run("scripts/test_compile_fail.mjs");
 run("scripts/test_assemble.mjs");
+run("scripts/test_optimizer.mjs");
+run("scripts/test_generated.mjs");
 run("scripts/test_host.mjs");
+run("scripts/test_cli.mjs");
 run("scripts/smoke_all.mjs");
 console.log("\nall test suites passed");

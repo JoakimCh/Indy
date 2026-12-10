@@ -76,7 +76,9 @@ Every value has a **type**: a promise about what kind of thing it is and what yo
 
 A whole-number literal such as `1` or `42` has type `i32`. A literal with a decimal point or an exponent (`1.5`, `2.0`, `1e3`) has type `f64`. Write `2.0` when you need a float; `2` is an `i32`.
 
-`i32`, `i64`, and `f64` do not convert into each other automatically. `let x: i64 = 1` works because the literal is sitting in a place that asked for `i64`. `let x: i64 = some_i32` does not. The same rule applies to parameters and struct fields: the context can adopt a literal, and a value that already has a type stays that type.
+`i32`, `i64`, and `f64` do not convert into each other automatically. An integer literal defaults to `i32` and can take its width from the surrounding expression. For example, `let mask: i64 = 1 << (30 + 10)` evaluates the integer expression at 64 bits. With an `i64` variable `x`, both `x + 1` and `1 + x` use an `i64` literal. Values whose types are already declared keep their types. Use `i32_i64(some_i32)` to widen an existing `i32`.
+
+Integer literals use the low 32 or 64 bits of the written value, interpreted as signed. For example, `4294967295` as an `i32` is `-1`.
 
 When you do want a conversion, these functions are instructions, not host calls:
 
@@ -87,7 +89,7 @@ let wide = i32_i64(40)
 let back = i64_i32(wide)
 ```
 
-`f64_i32` and `f64_i64` saturate instead of trapping: a value past the integer range becomes the minimum or maximum, and `NaN` becomes `0`. `i32_f64` and `i64_f64` are exact for every integer the source type can hold. You can still write `extern fn i32_f64(n: i32) -> f64` so older examples keep compiling. The call is the same instruction either way.
+`f64_i32` and `f64_i64` saturate instead of trapping: a value past the integer range becomes the minimum or maximum, and `NaN` becomes `0`. `i32_f64` is exact for every `i32`. `i64_f64` rounds integers that an `f64` cannot represent exactly, such as `9007199254740993`. You can still write `extern fn i32_f64(n: i32) -> f64` so older examples keep compiling. The call is the same instruction either way.
 
 `bool` is not a number. `if 1` is an error. Write `if n != 0`.
 
@@ -152,12 +154,16 @@ fn main()
 
 `fn` defines a function. Parameters always have types. `-> i32` is the type of the value the function gives back. Leave off `->` when the function only does work and does not give a value back (`greet` above).
 
+You can split parameters, arguments, array literals, and parenthesized expressions across lines. Indentation inside parentheses and brackets is for readability. Parameter lists, argument lists, and array literals can end with a trailing comma.
+
 The body is an indented block. The value of a function is either:
 
-- the last expression in the body, when its type matches `->`, or
+- the last expression directly in the function body, when its type matches `->`, or
 - an explicit `return expr`.
 
 `return` leaves the function immediately. `return` with nothing is only for a function that does not give a value back.
+
+Use an explicit `return` to leave the function from an `if`, `match`, or loop. A function with a result type needs a result on every path that reaches its end.
 
 ```text
 fn abs(n: i32) -> i32
@@ -359,7 +365,7 @@ The two sides of `+ - * / %` must be the same numeric type. `"ab" + "c"` is the 
 
 `==` equal, `!=` not equal, `<` `>` `<=` `>=` ordered.
 
-The result is a `bool`. Both sides must be the same type. `==` and `!=` also compare a nullable value with `null` (see below).
+The result is a `bool`. Compare values of the same type. `==` and `!=` can also compare a nullable value with a value of its inner type or with `null`. Strings compare by text. Structs and arrays compare by identity. An `Extern` value uses JavaScript strict equality. Reference types support equality comparisons.
 
 ### and, or, not
 
@@ -373,7 +379,7 @@ if not ready
   print("wait")
 ```
 
-Both sides of `and` and `or` are always evaluated. Do not write `p != null and p.x == 1` to protect the field access. Narrow the value with `if let` first.
+`and` skips its right operand when the left is false. `or` skips its right operand when the left is true. Use `if let` to narrow a nullable binding before accessing its fields.
 
 ### Grouping
 
@@ -482,7 +488,7 @@ for x in xs
   print(x)
 ```
 
-`[1, 2, 3]` takes its element type from the values. `i32[n]` builds an array of `n` default numbers (zeros). `f64[n]` is the float version. The length expression is an `i32`.
+`[1, 2, 3]` takes its element type from the values unless an array type is expected. For example, `let values: i64[] = [1, 2]` uses `i64` elements, and `let values: i32[] = []` creates an empty array. `i32[n]` builds an array of `n` default numbers (zeros). `f64[n]` is the float version. Array lengths and indices are `i32` values.
 
 Array slots can be assigned when the array lives in a `mut` or `let` binding. The binding's `let` stops you from replacing the array itself; it does not freeze the slots. `let xs = [1, 2]` then `xs[0] = 9` is allowed. `xs = [0, 0]` is not.
 
@@ -556,7 +562,7 @@ You cannot read a field or index through a `T?`. `n.value` is an error when `n` 
 
 `if let x = n` runs the indented block only when `n` is present. Inside that block, `x` has type `Node`, not `Node?`.
 
-`a ?? b` is `a` when `a` is present, and `b` otherwise. The result is the inner type.
+`a ?? b` is `a` when `a` is present, and evaluates `b` otherwise. If both sides are nullable, the result is nullable too. A non-null fallback gives you a non-null result.
 
 ```text
 let leaf: Node? = null
@@ -575,7 +581,7 @@ memory 1            # 1 page
 memory 4..16        # 4 pages now, growable up to 16
 ```
 
-A page is 64 × 1024 bytes. The first number is at least 1. When you write `4..16`, the second number is the maximum and must be at least the first. Only one `memory` line is allowed, at the top of the file.
+A page is 64 × 1024 bytes. The first number is at least 1. When you write `4..16`, the second number is the maximum and must be at least the first. Both numbers are limited to 65,536 pages. Only one `memory` line is allowed, at the top of the file.
 
 Addresses are byte offsets of type `i32`. There is no allocator. You pick the layout yourself, usually with `const` bases.
 

@@ -1,0 +1,33 @@
+fn main()
+  mut attempts = 0
+  for i in 0..4
+    attempts += 1
+    if attempts > 4
+      break
+    if i == 1
+      continue
+    print(i)
+  let values = [10, 20, 30]
+  attempts = 0
+  for i, value in values
+    attempts += 1
+    if attempts > 3
+      break
+    if i == 0
+      continue
+    print(value)
+  let n = 3
+  for n in n - 2..n
+    print(n)
+  print(n)
+  for outer in 0..2
+    attempts = 0
+    for inner in 0..2
+      attempts += 1
+      if attempts > 2
+        break
+      if inner == 0
+        continue
+      if inner == 1
+        print(outer)
+        break

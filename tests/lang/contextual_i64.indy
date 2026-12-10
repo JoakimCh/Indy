@@ -1,0 +1,16 @@
+fn wide() -> i64
+  (4294967296 + 2) * 3
+
+fn take(n: i64) -> i64
+  n
+
+fn main()
+  let n = wide()
+  print(n)
+  print((4294967296 + 2) + n)
+  print(n + (4294967296 + 2))
+  print(take(~(4294967296 + 1)))
+  print(4294967296 < n)
+  print(n > (4294967296 + 2))
+  let mask: i64 = 1 << (30 + 10)
+  print(mask)

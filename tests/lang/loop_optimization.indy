@@ -1,0 +1,38 @@
+global mut counter: i32 = 1
+
+fn advance()
+  global.counter += 1
+
+module custom
+  fn i32_f64(x: i32) -> f64
+    5.0
+  pub fn show()
+    mut i = 0
+    while i < 2
+      print(i32_f64(1))
+      i++
+
+fn main()
+  mut i = 0
+  while i < 2
+    print(i32_f64(counter))
+    advance()
+    i++
+  mut n = 0
+  i = 0
+  while i < 3
+    print(i32_f64(n))
+    if false
+      print("unreachable")
+    elif i < 2
+      n += 1
+    i++
+  i = 0
+  while i < 4
+    i++
+    if false
+      print("unreachable")
+    elif i == 2
+      continue
+    print(i)
+  custom.show()

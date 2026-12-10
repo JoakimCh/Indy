@@ -1,0 +1,18 @@
+struct Box
+  value: i32
+
+fn lookup(primary: Box?, secondary: Box?) -> Box?
+  primary ?? secondary
+
+fn main()
+  let missing: Box? = null
+  let present = Box(6)
+  print(lookup(missing, missing) == null)
+  print((lookup(missing, missing) ?? present).value)
+  print(lookup(missing, present) == present)
+  let s: string? = null
+  let t: string? = null
+  print(s == t)
+  print(s != "")
+  print(("hello, " + "Indy") == "hello, Indy")
+  print(s ?? t ?? "fallback")

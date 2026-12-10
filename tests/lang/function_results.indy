@@ -1,0 +1,51 @@
+struct Box
+  value: i32
+
+fn classify(n: i32) -> i32
+  if n < 0
+    return -1
+  elif n == 0
+    return 0
+  else
+    return 1
+
+fn choose(n: i32) -> i32
+  match n
+    1
+      return 10
+    _
+      return 20
+
+fn read(box: Box?) -> i32
+  if let b = box
+    return b.value
+  else
+    return 30
+
+fn calculate(n: i32) -> i32
+  if n > 0
+    let n = n + 1
+    print(n)
+    99
+  for i in 0..1
+    88
+  mut k = 0
+  while k < 1
+    k++
+    77
+  n
+
+fn explicit_loop_return() -> i32
+  while true
+    return 40
+
+fn main()
+  print(classify(-10))
+  print(classify(0))
+  print(classify(10))
+  print(choose(1))
+  print(choose(2))
+  print(read(Box(5)))
+  print(read(null))
+  print(calculate(6))
+  print(explicit_loop_return())

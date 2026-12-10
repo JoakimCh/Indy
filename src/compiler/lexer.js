@@ -34,17 +34,18 @@ const KEYWORDS = new Set([
 export class LexError extends Error {
   constructor(message, line, col) {
     super(`${line}:${col}: ${message}`);
+    this.detail = message;
     this.line = line;
     this.col = col;
   }
 }
 
-export function lex(source) {
+export function lex(source, { line = 1, col = 1, fragment = false, indentTabWidth = 0 } = {}) {
+  source = source.replace(/\r\n?/g, "\n");
   const tokens = [];
   const indents = [0];
+  const delimiters = [];
   let i = 0;
-  let line = 1;
-  let col = 1;
   let atLineStart = true;
 
   const peek = (n = 0) => source[i + n] ?? "";
@@ -59,8 +60,8 @@ export function lex(source) {
     return ch;
   };
 
-  const push = (kind, value = null, startLine = line, startCol = col) => {
-    tokens.push({ kind, value, line: startLine, col: startCol });
+  const push = (kind, value = null, startLine = line, startCol = col, raw = undefined) => {
+    tokens.push({ kind, value, line: startLine, col: startCol, ...(raw === undefined ? {} : { raw }) });
   };
 
   const skipSpaces = () => {
@@ -68,14 +69,13 @@ export function lex(source) {
   };
 
   while (i < source.length) {
-    if (atLineStart) {
+    if (atLineStart && !fragment && delimiters.length === 0) {
       let spaces = 0;
-      while (peek() === " ") {
-        advance();
-        spaces++;
-      }
-      if (peek() === "\t") {
-        throw new LexError("tabs are not allowed; use spaces", line, col);
+      while (peek() === " " || peek() === "\t") {
+        if (peek() === "\t" && !indentTabWidth) {
+          throw new LexError("tabs are not allowed; use spaces", line, col);
+        }
+        spaces += advance() === "\t" ? indentTabWidth : 1;
       }
       if (peek() === "#" || peek() === "\n" || peek() === "") {
         if (peek() === "#") {
@@ -108,12 +108,11 @@ export function lex(source) {
     if (ch === "") break;
 
     if (ch === "\n") {
+      if (!fragment && !delimiters.length) push("NEWLINE");
       advance();
-      push("NEWLINE");
       atLineStart = true;
       continue;
     }
-
     if (ch === " " || ch === "\t") {
       skipSpaces();
       continue;
@@ -124,6 +123,7 @@ export function lex(source) {
       continue;
     }
 
+    atLineStart = false;
     const startLine = line;
     const startCol = col;
 
@@ -140,6 +140,7 @@ export function lex(source) {
             buf = "";
           }
           let expr = "";
+          const origin = { line, col };
           let depth = 1;
           while (peek() && depth > 0) {
             const c = advance();
@@ -150,7 +151,7 @@ export function lex(source) {
             }
             expr += c;
           }
-          parts.push({ kind: "expr", value: expr });
+          parts.push({ kind: "expr", value: expr, origin });
         } else if (peek() === "\\") {
           advance();
           const esc = advance();
@@ -164,6 +165,7 @@ export function lex(source) {
       advance();
       if (buf.length || parts.length === 0) parts.push({ kind: "text", value: buf });
       push("STRING", parts, startLine, startCol);
+      Object.assign(tokens[tokens.length - 1], { endLine: line, endCol: line === startLine ? col : startCol + 1 });
       continue;
     }
 
@@ -180,9 +182,10 @@ export function lex(source) {
         isFloat = true;
         raw += advance();
         if (peek() === "+" || peek() === "-") raw += advance();
+        if (!/[0-9]/.test(peek())) throw new LexError("expected digits in exponent", line, col);
         while (/[0-9]/.test(peek())) raw += advance();
       }
-      push(isFloat ? "FLOAT" : "INT", isFloat ? Number(raw) : Number(raw), startLine, startCol);
+      push(isFloat ? "FLOAT" : "INT", Number(raw), startLine, startCol, isFloat ? undefined : raw);
       continue;
     }
 
@@ -260,6 +263,8 @@ export function lex(source) {
     };
     if (oneOps[ch]) {
       advance();
+      if (ch === "(" || ch === "[") delimiters.push(ch === "(" ? ")" : "]");
+      else if (ch === delimiters[delimiters.length - 1]) delimiters.pop();
       push(oneOps[ch], ch, startLine, startCol);
       continue;
     }

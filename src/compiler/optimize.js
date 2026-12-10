@@ -1,0 +1,168 @@
+import { refNeedsInit } from "./types.js";
+
+const MAX_CALLEE_INSTRUCTIONS = 100;
+const MAX_INLINE_GROWTH = 512;
+
+function inlineSmallFunctions(funcIris) {
+  const growthLeft = funcIris.map((fn) => Math.min(MAX_INLINE_GROWTH, Math.max(100, fn.body.length)));
+  for (let pass = 0; pass < 3; pass++) {
+    // Read one version of the callees per pass so declaration order doesn't
+    // change what gets expanded, and check size after previous expansions.
+    const candidates = new Map();
+    for (const fn of funcIris) {
+      if (fn.body.length === 0 || fn.body.length > MAX_CALLEE_INSTRUCTIONS) continue;
+      if (refNeedsInit(fn.returnType) || fn.allLocals.some((l) => refNeedsInit(l.type))) continue;
+      if (fn.body.some((ins) => ins.op === "call" && ins.func === fn.name)) continue;
+      candidates.set(fn.name, { ...fn, allLocals: fn.allLocals.slice() });
+    }
+    let changed = false;
+    for (const [index, caller] of funcIris.entries()) {
+      const next = [];
+      for (const ins of caller.body) {
+        if (ins.op === "call" && ins.func !== caller.name) {
+          const callee = candidates.get(ins.func);
+          if (callee) {
+            // Each return adds at most one instruction when rewritten.
+            const cost = 2 * callee.body.length + callee.params.length + 3;
+            if (cost <= growthLeft[index]) {
+              const expanded = expandInline(caller, callee);
+              growthLeft[index] -= expanded.length - 1;
+              next.push(...expanded);
+              changed = true;
+              continue;
+            }
+          }
+        }
+        next.push(ins);
+      }
+      caller.body = next;
+      caller.locals = caller.allLocals.slice(caller.params.length);
+    }
+    if (!changed) break;
+  }
+}
+
+function expandInline(caller, callee) {
+  const map = [];
+  const alloc = (type) => {
+    const index = caller.allLocals.length;
+    caller.allLocals.push({ name: `$inl${index}`, type, mutable: true });
+    return index;
+  };
+  for (const loc of callee.allLocals) map.push(alloc(loc.type));
+  const retLocal = callee.returnType.kind === "void" ? null : alloc(callee.returnType);
+  const seq = [];
+  for (let i = callee.params.length - 1; i >= 0; i--) {
+    seq.push({ op: "local.set", index: map[i] });
+  }
+  seq.push({ op: "block" });
+  let depth = 1;
+  for (const ins of callee.body) {
+    if (ins.op === "block" || ins.op === "loop" || ins.op === "if") {
+      depth++;
+      seq.push(ins);
+      continue;
+    }
+    if (ins.op === "end") {
+      depth--;
+      seq.push(ins);
+      continue;
+    }
+    if (ins.op === "return") {
+      if (retLocal != null) seq.push({ op: "local.set", index: retLocal });
+      seq.push({ op: "br", depth: depth - 1 });
+      continue;
+    }
+    if (ins.op === "local.get" || ins.op === "local.set" || ins.op === "local.tee") {
+      seq.push({ ...ins, index: map[ins.index] });
+      continue;
+    }
+    seq.push(ins);
+  }
+  seq.push({ op: "end" });
+  if (retLocal != null) seq.push({ op: "local.get", index: retLocal });
+  return seq;
+}
+
+function mulByConst(kind, k, scratch) {
+  const bits = kind === "i64" ? 64 : 32;
+  const add = `${kind}.add`;
+  const sub = `${kind}.sub`;
+  const shl = `${kind}.shl`;
+  const con = (n) => ({ op: `${kind}.const`, value: kind === "i64" ? BigInt(n) : n | 0 });
+  if (k === 0n) return [{ op: "drop" }, con(0)];
+  if (k === 1n) return [];
+  if (k > 1n && (k & (k - 1n)) === 0n) {
+    let sh = 0;
+    let v = k;
+    while (v > 1n) {
+      v >>= 1n;
+      sh++;
+    }
+    if (sh >= bits) return null;
+    return [con(sh), { op: shl }];
+  }
+  for (let sh = 1; sh < bits; sh++) {
+    const p = 1n << BigInt(sh);
+    if (p + 1n === k) {
+      return [
+        { op: "local.tee", index: scratch() },
+        con(sh),
+        { op: shl },
+        { op: "local.get", index: scratch() },
+        { op: add },
+      ];
+    }
+    if (p - 1n === k && sh > 1) {
+      return [
+        { op: "local.tee", index: scratch() },
+        con(sh),
+        { op: shl },
+        { op: "local.get", index: scratch() },
+        { op: sub },
+      ];
+    }
+  }
+  return null;
+}
+
+function strengthReduce(fn) {
+  const scratches = {};
+  const scratchIdx = (kind) => {
+    if (scratches[kind] == null) {
+      scratches[kind] = fn.allLocals.length;
+      fn.allLocals.push({ name: `$mul_${kind}`, type: { kind }, mutable: true });
+      fn.locals = fn.allLocals.slice(fn.params.length);
+    }
+    return scratches[kind];
+  };
+  const out = [];
+  const body = fn.body;
+  for (let i = 0; i < body.length; i++) {
+    const a = body[i];
+    const b = body[i + 1];
+    if (a?.op === "i32.const" && b?.op === "i32.mul") {
+      const repl = mulByConst("i32", BigInt(a.value | 0), () => scratchIdx("i32"));
+      if (repl) {
+        out.push(...repl);
+        i++;
+        continue;
+      }
+    }
+    if (a?.op === "i64.const" && b?.op === "i64.mul") {
+      const repl = mulByConst("i64", BigInt(a.value), () => scratchIdx("i64"));
+      if (repl) {
+        out.push(...repl);
+        i++;
+        continue;
+      }
+    }
+    out.push(a);
+  }
+  fn.body = out;
+}
+
+export function optimizeFunctions(functions) {
+  inlineSmallFunctions(functions);
+  for (const fn of functions) strengthReduce(fn);
+}

@@ -10,3 +10,9 @@ fn show(b: Box?)
 fn main()
   show(null)
   show(Box(9))
+  let x = 7
+  let missing: Box? = null
+  if let x = missing
+    print(x.v)
+  else
+    print(x)

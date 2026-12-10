@@ -1,0 +1,5 @@
+fn main()
+  while true
+    let i32_f64 = 7
+    print(i32_f64(1))
+    break

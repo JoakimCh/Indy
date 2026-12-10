@@ -1,5 +1,6 @@
 import { u32, s32, s64, f64, bytes, vec, name, section, concatBytes } from "./encode.js";
-import { typeName } from "../compiler/types.js";
+import { typeName, isNullable } from "../compiler/types.js";
+import { heapTypeKey, heapTypeGroups, heapTypeIndices } from "./heap-types.js";
 
 const TYPE_I32 = 0x7f;
 const TYPE_I64 = 0x7e;
@@ -8,10 +9,6 @@ const TYPE_EXTERNREF = 0x6f;
 const REF = 0x64;
 const REF_NULL = 0x63;
 const HEAP_EXTERN = 0x6f;
-
-function sanitize(s) {
-  return s.replace(/\[\]/g, "A").replace(/[^A-Za-z0-9_]/g, "_");
-}
 
 function encodeValType(t, heapTypes) {
   if (!t || typeof t === "string") {
@@ -34,28 +31,13 @@ function encodeValType(t, heapTypes) {
   if (t.kind === "i64") return [TYPE_I64];
   if (t.kind === "f64") return [TYPE_F64];
   if (t.kind === "string" || t.kind === "Extern") return [TYPE_EXTERNREF];
-  if (t.kind === "nullable") {
-    const inner = t.inner;
-    if (inner.kind === "string" || inner.kind === "Extern") return [TYPE_EXTERNREF];
-    if (inner.kind === "struct") {
-      const idx = heapTypes.findIndex((h) => h.kind === "struct" && h.name === inner.name);
-      return bytes(REF_NULL, ...s32(idx));
-    }
-    if (inner.kind === "array") {
-      const key = `array:${typeName(inner.element)}`;
-      const idx = heapTypes.findIndex((h) => h.kind === "array" && h.name === key);
-      return bytes(REF_NULL, ...s32(idx));
-    }
+  const heapKey = heapTypeKey(t);
+  if (heapKey !== null) {
+    const index = heapTypes.get(heapKey);
+    if (index === undefined) throw new Error(`Missing Wasm heap type '${heapKey}'`);
+    return bytes(isNullable(t) ? REF_NULL : REF, s32(index));
   }
-  if (t.kind === "struct") {
-    const idx = heapTypes.findIndex((h) => h.kind === "struct" && h.name === t.name);
-    return bytes(REF, ...s32(idx));
-  }
-  if (t.kind === "array") {
-    const key = `array:${typeName(t.element)}`;
-    const idx = heapTypes.findIndex((h) => h.kind === "array" && h.name === key);
-    return bytes(REF, ...s32(idx));
-  }
+  if (isNullable(t)) return encodeValType(t.inner, heapTypes);
   throw new Error(`cannot encode type ${JSON.stringify(t)}`);
 }
 
@@ -72,51 +54,30 @@ function encodeFieldType(field, heapTypes) {
 function encodeFuncType(params, results, heapTypes) {
   return bytes(
     0x60,
-    ...vec(params, (p) => encodeValType(p, heapTypes)),
-    ...vec(results, (r) => encodeValType(r, heapTypes))
+    vec(params, (p) => encodeValType(p, heapTypes)),
+    vec(results, (r) => encodeValType(r, heapTypes))
   );
 }
 
-/** One rec-group with a single final subtype (no supers). */
-function encodeHeapDef(ht, heapTypes) {
-  let comp;
+function encodeHeapDef(ht, indices) {
   if (ht.kind === "struct") {
-    comp = bytes(0x5f, ...vec(ht.fields, (f) => encodeFieldType(f, heapTypes)));
-  } else {
-    // array (mut T)
-    const storage = encodeHeapValType(ht.element, heapTypes);
-    comp = bytes(0x5e, ...storage, 0x01);
+    return bytes(0x50, 0, 0x5f, vec(ht.fields, (field) => encodeFieldType(field, indices)));
   }
-  // rec { sub final [] comptype }
-  return bytes(0x4e, ...u32(1), 0x50, ...u32(0), ...comp);
+  return bytes(0x50, 0, 0x5e, encodeHeapValType(ht.element, indices), 1);
 }
 
 export function assemble(ir) {
-  const heapTypes = ir.heapTypes;
-  const funcTypes = [];
+  const heapTypes = heapTypeIndices(ir.heapTypes);
+  const typeSectionEntries = heapTypeGroups(ir.heapTypes, heapTypes).map(
+    (group) => bytes(0x4e, vec(group, (heap) => encodeHeapDef(heap, heapTypes)))
+  );
   const funcTypeIndex = new Map();
-
-  const internFuncType = (params, results) => {
-    const key = JSON.stringify({ params: params.map(typeKey), results: results.map(typeKey) });
-    if (funcTypeIndex.has(key)) return funcTypeIndex.get(key);
-    const idx = heapTypes.length + funcTypes.length;
-    // We'll put heap types first, then func types as separate rec/func entries.
-    funcTypeIndex.set(key, idx);
-    funcTypes.push({ params, results });
-    return idx;
-  };
-
-  // Actually type indices: all types in one type section in order.
-  // Order: heap types (0..n-1), then function types for imports and defined funcs.
-  const typeSectionEntries = [];
-  for (const ht of heapTypes) {
-    typeSectionEntries.push(encodeHeapDef(ht, heapTypes));
-  }
+  let typeIndex = ir.heapTypes.length;
 
   const addFuncTypeAtEnd = (params, results) => {
     const key = JSON.stringify({ params: params.map(typeKey), results: results.map(typeKey) });
     if (funcTypeIndex.has(key)) return funcTypeIndex.get(key);
-    const idx = typeSectionEntries.length;
+    const idx = typeIndex++;
     funcTypeIndex.set(key, idx);
     // Use bare functype (0x60). Wrapping in `sub final` breaks js-string builtin matching.
     typeSectionEntries.push(encodeFuncType(params, results, heapTypes));
@@ -124,14 +85,11 @@ export function assemble(ir) {
   };
 
   for (const im of ir.imports) {
-    const params = im.params.map((p) => (p === "externref" ? "externref" : p));
-    const results = im.results.map((r) => (r === "externref" ? "externref" : r));
-    im.typeIdx = addFuncTypeAtEnd(params, results);
+    im.typeIdx = addFuncTypeAtEnd(im.params, im.results);
   }
   for (const fn of ir.functions) {
-    const params = fn.params.map((p) => p);
     const results = fn.returnType.kind === "void" ? [] : [fn.returnType];
-    fn.typeIdx = addFuncTypeAtEnd(params, results);
+    fn.typeIdx = addFuncTypeAtEnd(fn.params, results);
   }
 
   // --- Import section ---
@@ -140,8 +98,8 @@ export function assemble(ir) {
   for (const text of ir.stringConsts) {
     importEntries.push(
       bytes(
-        ...name(""), // importedStringConstants namespace (keep in sync with host.js)
-        ...name(text),
+        name(""), // importedStringConstants namespace (keep in sync with host.js)
+        name(text),
         0x03, // global
         TYPE_EXTERNREF,
         0x00 // const
@@ -150,7 +108,7 @@ export function assemble(ir) {
   }
   for (const im of ir.imports) {
     importEntries.push(
-      bytes(...name(im.module), ...name(im.name), 0x00, ...u32(im.typeIdx))
+      bytes(name(im.module), name(im.name), 0x00, u32(im.typeIdx))
     );
   }
 
@@ -180,9 +138,9 @@ export function assemble(ir) {
   const exportSection = vec(
     ir.exports.map((ex) => {
       if (ex.kind === "memory") {
-        return bytes(...name(ex.name), 0x02, ...u32(ex.index));
+        return bytes(name(ex.name), 0x02, u32(ex.index));
       }
-      return bytes(...name(ex.name), 0x00, ...u32(funcImportCount + ex.index));
+      return bytes(name(ex.name), 0x00, u32(funcImportCount + ex.index));
     }),
     (b) => b
   );
@@ -191,17 +149,15 @@ export function assemble(ir) {
   const globalIndex = new Map();
   definedGlobals.forEach((g, i) => globalIndex.set(g.gid, globalImportCount + i));
 
-  // --- Code section ---
-  const bodies = ir.functions.map((fn) =>
-    encodeBody(fn, {
-      heapTypes,
-      funcImportCount,
-      importIndex: Object.fromEntries(ir.imports.map((im, i) => [`${im.module}.${im.name}`, i])),
-      stringGlobalIndex,
-      globalIndex,
-      funcIndex: Object.fromEntries(ir.functions.map((f, i) => [f.name, funcImportCount + i])),
-    })
-  );
+  // All function bodies share the module's index spaces.
+  const context = {
+    heapTypes,
+    stringGlobalIndex,
+    globalIndex,
+    importIndex: Object.fromEntries(ir.imports.map((im, i) => [`${im.module}.${im.name}`, i])),
+    funcIndex: Object.fromEntries(ir.functions.map((f, i) => [f.name, funcImportCount + i])),
+  };
+  const bodies = ir.functions.map((fn) => encodeBody(fn, context));
   const codeSection = vec(bodies, (b) => b);
 
   const typeSection = vec(typeSectionEntries, (e) => e);
@@ -253,10 +209,7 @@ function encodeBody(fn, ctx) {
     if (last && last.key === key) last.count++;
     else groups.push({ key, count: 1, enc });
   }
-  const localsVec = bytes(
-    ...u32(groups.length),
-    ...groups.flatMap((g) => bytes(...u32(g.count), ...g.enc))
-  );
+  const localsVec = vec(groups, (g) => bytes(u32(g.count), g.enc));
 
   const code = [];
   for (const ins of fn.body) {
@@ -264,63 +217,62 @@ function encodeBody(fn, ctx) {
   }
   code.push(0x0b); // end
 
-  const body = bytes(...localsVec, ...code);
-  return bytes(...u32(body.length), ...body);
+  return bytes(u32(localsVec.length + code.length), localsVec, code);
 }
 
 function encodeLocalType(t, heapTypes) {
   return encodeValType(t, heapTypes);
 }
 
-function encodeInstr(ins, ctx) {
-  const binop = {
-    "i32.add": 0x6a,
-    "i32.sub": 0x6b,
-    "i32.mul": 0x6c,
-    "i32.div_s": 0x6d,
-    "i32.rem_s": 0x6f,
-    "i32.and": 0x71,
-    "i32.or": 0x72,
-    "i32.xor": 0x73,
-    "i32.shl": 0x74,
-    "i32.shr_s": 0x75,
-    "i32.eq": 0x46,
-    "i32.ne": 0x47,
-    "i32.lt_s": 0x48,
-    "i32.gt_s": 0x4a,
-    "i32.le_s": 0x4c,
-    "i32.ge_s": 0x4e,
-    "i32.eqz": 0x45,
-    "i64.add": 0x7c,
-    "i64.sub": 0x7d,
-    "i64.mul": 0x7e,
-    "i64.div_s": 0x7f,
-    "i64.rem_s": 0x81,
-    "i64.and": 0x83,
-    "i64.or": 0x84,
-    "i64.xor": 0x85,
-    "i64.shl": 0x86,
-    "i64.shr_s": 0x87,
-    "i64.eq": 0x51,
-    "i64.ne": 0x52,
-    "i64.lt_s": 0x53,
-    "i64.gt_s": 0x55,
-    "i64.le_s": 0x57,
-    "i64.ge_s": 0x59,
-    "f64.add": 0xa0,
-    "f64.sub": 0xa1,
-    "f64.mul": 0xa2,
-    "f64.div": 0xa3,
-    "f64.eq": 0x61,
-    "f64.ne": 0x62,
-    "f64.lt": 0x63,
-    "f64.gt": 0x64,
-    "f64.le": 0x65,
-    "f64.ge": 0x66,
-    "f64.neg": 0x9a,
-  };
+const NUMERIC_OPCODES = {
+  "i32.add": 0x6a,
+  "i32.sub": 0x6b,
+  "i32.mul": 0x6c,
+  "i32.div_s": 0x6d,
+  "i32.rem_s": 0x6f,
+  "i32.and": 0x71,
+  "i32.or": 0x72,
+  "i32.xor": 0x73,
+  "i32.shl": 0x74,
+  "i32.shr_s": 0x75,
+  "i32.eq": 0x46,
+  "i32.ne": 0x47,
+  "i32.lt_s": 0x48,
+  "i32.gt_s": 0x4a,
+  "i32.le_s": 0x4c,
+  "i32.ge_s": 0x4e,
+  "i32.eqz": 0x45,
+  "i64.add": 0x7c,
+  "i64.sub": 0x7d,
+  "i64.mul": 0x7e,
+  "i64.div_s": 0x7f,
+  "i64.rem_s": 0x81,
+  "i64.and": 0x83,
+  "i64.or": 0x84,
+  "i64.xor": 0x85,
+  "i64.shl": 0x86,
+  "i64.shr_s": 0x87,
+  "i64.eq": 0x51,
+  "i64.ne": 0x52,
+  "i64.lt_s": 0x53,
+  "i64.gt_s": 0x55,
+  "i64.le_s": 0x57,
+  "i64.ge_s": 0x59,
+  "f64.add": 0xa0,
+  "f64.sub": 0xa1,
+  "f64.mul": 0xa2,
+  "f64.div": 0xa3,
+  "f64.eq": 0x61,
+  "f64.ne": 0x62,
+  "f64.lt": 0x63,
+  "f64.gt": 0x64,
+  "f64.le": 0x65,
+  "f64.ge": 0x66,
+  "f64.neg": 0x9a,
+};
 
-  if (binop[ins.op] != null) return [binop[ins.op]];
+function encodeInstr(ins, ctx) {
+  if (Object.hasOwn(NUMERIC_OPCODES, ins.op)) return [NUMERIC_OPCODES[ins.op]];
 
   switch (ins.op) {
     case "i32.const":
@@ -354,7 +306,7 @@ function encodeInstr(ins, ctx) {
     case "loop":
       return bytes(0x03, 0x40);
     case "if":
-      return bytes(0x04, 0x40);
+      return bytes(0x04, ins.result === "i32" ? TYPE_I32 : 0x40);
     case "else":
       return [0x05];
     case "end":
@@ -369,6 +321,8 @@ function encodeInstr(ins, ctx) {
     }
     case "ref.is_null":
       return [0xd1];
+    case "ref.eq":
+      return [0xd3];
     case "ref.as_non_null":
       return [0xd4];
     case "unreachable":

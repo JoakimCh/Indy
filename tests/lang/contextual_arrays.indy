@@ -1,0 +1,16 @@
+struct Span
+  len: i32
+
+fn count(xs: i64[]) -> i32
+  xs.len
+
+fn empty() -> i64[]
+  []
+
+fn main()
+  let big: i64[] = [9007199254740993, -9007199254740993]
+  print(big[0])
+  print(big[1])
+  print(count([]))
+  print(empty().len)
+  print(Span(7).len)

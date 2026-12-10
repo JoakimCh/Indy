@@ -2,8 +2,13 @@ export class TypeError extends Error {
   constructor(message, span) {
     const loc = span ? `${span.line}:${span.col}: ` : "";
     super(loc + message);
+    this.detail = message;
     this.span = span;
   }
+}
+
+export function typeError(message, span) {
+  throw new TypeError(message, span);
 }
 
 export function tyI32() {
@@ -181,4 +186,10 @@ export function isRefType(t) {
     u &&
     (u.kind === "struct" || u.kind === "array" || u.kind === "string" || u.kind === "Extern")
   );
+}
+
+export function refNeedsInit(t) {
+  if (!t) return false;
+  if (t.kind === "struct" || t.kind === "array") return true;
+  return false;
 }

@@ -14,6 +14,7 @@ export const indyStrings = {
 
 export const indyEnv = {
   print_str: (...args) => console.log(...args),
+  __indy_ref_eq: (left, right) => left === right,
   ...indyStrings,
 };
 

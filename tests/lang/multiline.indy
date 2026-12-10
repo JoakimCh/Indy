@@ -1,0 +1,32 @@
+struct Pair
+  a: i32
+  b: i32
+
+fn sum(
+  p: Pair,
+  extra: i32,
+) -> i32
+  p.a + p.b + extra
+
+fn main()
+  let xs = [
+    1,
+    2, # Last element
+  ]
+  let total = sum(
+    Pair(
+      a: xs[
+        0
+      ],
+      b: xs[1],
+    ),
+    (
+      3
+      + 4
+    ),
+  )
+  print("total=\{ total }")
+  if (
+    total == 10
+  )
+    print("ok")

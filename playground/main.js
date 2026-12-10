@@ -5,6 +5,7 @@ import { highlightIndy, highlightHtml, highlightWat, highlightHexDump, mountHigh
 
 const STORAGE_KEY = "indy-playground-layout-v1";
 const DRAFT_KEY = "indy-playground-draft-v1";
+const saveDrafts = new URLSearchParams(location.search).get("draft") !== "off";
 const AUTO_COMPILE_MS = 450;
 const DRAFT_SAVE_MS = 300;
 
@@ -37,11 +38,14 @@ const pageHl = mountHighlighter(pageEl, highlightHtml);
 
 let lastErrorLoc = null;
 let lastCompile = null;
+let lastCompileSource = null;
 let wrapOn = false;
 let suppressDraft = false;
 let autoCompileTimer = null;
 let draftTimer = null;
 let loadedExampleId = null;
+let exampleLoad = 0;
+let loadingExample = true;
 let baselineIndy = "";
 let baselinePage = "";
 
@@ -79,6 +83,7 @@ function clamp(n, lo, hi) {
 }
 
 function loadDraft() {
+  if (!saveDrafts) return null;
   try {
     const raw = localStorage.getItem(DRAFT_KEY);
     if (!raw) return null;
@@ -89,7 +94,7 @@ function loadDraft() {
 }
 
 function saveDraftNow() {
-  if (suppressDraft || !loadedExampleId) return;
+  if (!saveDrafts || suppressDraft || !loadedExampleId) return;
   const draft = {
     exampleId: loadedExampleId,
     indy: indyEl.value,
@@ -106,7 +111,7 @@ function scheduleDraftSave() {
 }
 
 function clearDraft() {
-  localStorage.removeItem(DRAFT_KEY);
+  if (saveDrafts) localStorage.removeItem(DRAFT_KEY);
   updateRevertState();
 }
 
@@ -180,6 +185,8 @@ function prefersPageRun() {
 }
 
 function syncRunButtons() {
+  btnRun.disabled = loadingExample;
+  btnRunAlt.disabled = loadingExample;
   const pageFirst = prefersPageRun();
   btnRun.textContent = "Run";
   btnRun.title = pageFirst
@@ -264,6 +271,7 @@ function clearCompileOutputs() {
   hexOut.textContent = "";
   byteLen.textContent = "";
   lastCompile = null;
+  lastCompileSource = null;
   if (btnDlWasm) btnDlWasm.disabled = true;
 }
 
@@ -388,16 +396,20 @@ function refreshEditorStatus() {
 
 function compileCurrent() {
   clearIndyError();
-  const result = compile(indyEl.value);
+  const source = indyEl.value;
+  if (lastCompile && lastCompileSource === source) {
+    btnDlWasm.disabled = false;
+    return lastCompile;
+  }
+  const result = compile(source);
   setCompileOutputs(result);
+  lastCompileSource = source;
   return result;
 }
 
 function autoCompileQuiet() {
   try {
-    const result = compile(indyEl.value);
-    clearIndyError();
-    setCompileOutputs(result);
+    const result = compileCurrent();
     setGlobal(`Live · ${result.bytes.length} B`);
   } catch (e) {
     clearCompileOutputs();
@@ -548,6 +560,7 @@ document.querySelectorAll("[data-view-tab]").forEach((btn) => {
 });
 
 function compileOnly() {
+  if (loadingExample) return false;
   try {
     compileCurrent();
     setGlobal(`Compiled · ${lastCompile.bytes.length} B`);
@@ -610,10 +623,12 @@ async function runPagePreview() {
 }
 
 function runPrimary() {
+  if (loadingExample) return;
   return prefersPageRun() ? runPagePreview() : runIndyMain();
 }
 
 function runAlternate() {
+  if (loadingExample) return;
   return prefersPageRun() ? runIndyMain() : runPagePreview();
 }
 
@@ -655,7 +670,7 @@ btnCopyWat?.addEventListener("click", async () => {
 });
 
 btnDlWasm?.addEventListener("click", () => {
-  if (!lastCompile?.bytes) {
+  if (loadingExample || !lastCompile?.bytes || btnDlWasm.disabled) {
     setGlobal("Nothing to download — fix compile errors first");
     return;
   }
@@ -692,7 +707,8 @@ function preparePreviewHtml(html, indySource) {
   let doc = (html && html.trim()) || EMPTY_PAGE;
   const srcRoot = srcRootUrl();
   doc = doc.replace(/(from\s+["'])(?:\.\.\/)+src\//g, `$1${srcRoot}`);
-  const inject = `<script>globalThis.__INDY_SOURCE__ = ${JSON.stringify(indySource)};</script>\n`;
+  const literal = JSON.stringify(indySource).replace(/</g, "\\u003c");
+  const inject = `<script>globalThis.__INDY_SOURCE__ = ${literal};</script>\n`;
   if (/<head[^>]*>/i.test(doc)) {
     doc = doc.replace(/<head[^>]*>/i, (m) => `${m}\n${inject}`);
   } else {
@@ -708,10 +724,29 @@ async function loadText(url) {
 }
 
 async function loadExample(id, { updateHistory = true, replace = false, forceBaseline = false } = {}) {
+  const load = ++exampleLoad;
+  loadingExample = true;
+  syncRunButtons();
+  clearTimeout(autoCompileTimer);
   const base = new URL(`../examples/lab/${id}`, import.meta.url);
-  const indy = await loadText(`${base.href}.indy`);
-  if (indy == null) throw new Error(`missing examples/lab/${id}.indy`);
-  const page = (await loadText(`${base.href}.html`)) ?? EMPTY_PAGE.replace("./hello.indy", `./${id}.indy`);
+  let indy;
+  let html;
+  try {
+    [indy, html] = await Promise.all([loadText(`${base.href}.indy`), loadText(`${base.href}.html`)]);
+    if (load !== exampleLoad) return;
+    if (indy == null) throw new Error(`missing examples/lab/${id}.indy`);
+  } catch (error) {
+    if (load === exampleLoad) throw error;
+    return;
+  } finally {
+    if (load === exampleLoad) {
+      loadingExample = false;
+      syncRunButtons();
+    }
+  }
+  const page = html ?? EMPTY_PAGE.replace("./hello.indy", `./${id}.indy`);
+  clearCompileOutputs();
+  clearIndyError();
 
   suppressDraft = true;
   baselineIndy = indy;
@@ -786,6 +821,7 @@ for (const el of [indyEl, pageEl]) {
   el.addEventListener("input", () => {
     if (el === indyEl) {
       clearIndyError();
+      btnDlWasm.disabled = true;
       scheduleAutoCompile();
     }
     refreshEditorStatus();

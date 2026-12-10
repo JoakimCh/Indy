@@ -53,25 +53,32 @@ export function bytes(...parts) {
   const out = [];
   for (const p of parts) {
     if (typeof p === "number") out.push(p);
-    else if (p instanceof Uint8Array) out.push(...p);
-    else if (Array.isArray(p)) out.push(...p);
+    else if (p instanceof Uint8Array || Array.isArray(p)) append(out, p);
   }
   return out;
 }
 
-export function vec(items, encodeItem) {
-  const body = [];
-  for (const it of items) body.push(...encodeItem(it));
-  return bytes(...u32(items.length), ...body);
+function append(out, data) {
+  // Small encodings can use a bulk push. Large sections must avoid the argument limit.
+  if (data.length < 4096) out.push(...data);
+  else for (const byte of data) out.push(byte);
 }
 
+export function vec(items, encodeItem) {
+  const out = u32(items.length);
+  for (const it of items) append(out, encodeItem(it));
+  return out;
+}
+
+const textEncoder = new TextEncoder();
+
 export function name(str) {
-  const enc = new TextEncoder().encode(str);
-  return bytes(...u32(enc.length), ...enc);
+  const enc = textEncoder.encode(str);
+  return bytes(u32(enc.length), enc);
 }
 
 export function section(id, content) {
-  return bytes(id, ...u32(content.length), ...content);
+  return bytes(id, u32(content.length), content);
 }
 
 export function concatBytes(chunks) {

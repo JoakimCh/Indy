@@ -1,0 +1,5 @@
+fn answer(flag: bool) -> i32
+  if flag
+    42
+  else
+    21

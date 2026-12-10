@@ -156,8 +156,8 @@ export function ident(name, span) {
   return { kind: "Ident", name, span };
 }
 
-export function intLit(value, span) {
-  return { kind: "IntLit", value, span };
+export function intLit(value, span, raw) {
+  return { kind: "IntLit", value, span, raw };
 }
 
 export function floatLit(value, span) {

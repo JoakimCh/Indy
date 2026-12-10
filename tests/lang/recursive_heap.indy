@@ -1,0 +1,27 @@
+struct Parent
+  children: Child[]
+
+struct Child
+  id: i32
+  parent: Parent?
+
+struct Independent
+  n: i32
+
+fn capacity(xs: i32[]?) -> i32
+  if let present = xs
+    return present.len
+  0
+
+fn main()
+  let child = Child(9, null)
+  let parent = Parent([child])
+  child.parent = parent
+  print((child.parent ?? Parent([])).children[0].id)
+  print(child.parent == parent)
+  print(child != Child(9, parent))
+  let children = parent.children
+  print(children == parent.children)
+  print(children != [child])
+  print(capacity(null))
+  print(Independent(2).n)

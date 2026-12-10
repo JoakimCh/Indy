@@ -1,4 +1,5 @@
 import { typeName } from "./types.js";
+import { heapTypeGroups } from "../wasm/heap-types.js";
 
 function refTypeName(t, nullable = false) {
   const nullTok = nullable ? "null " : "";
@@ -38,26 +39,32 @@ function valTypeWat(t) {
 export function emitWat(ir) {
   const lines = ["(module"];
 
-  for (const ht of ir.heapTypes) {
-    if (ht.kind === "struct") {
-      const fields = ht.fields
-        .map((f) => {
-          const mut = f.mutable ? "mut " : "";
-          return `(field $${f.name} (${mut}${valTypeWat(f.type)}))`;
-        })
-        .join(" ");
-      lines.push(`  (type $${ht.name} (struct ${fields}))`);
-    } else {
-      const el = valTypeWat(ht.element);
-      const name = `arr_${sanitize(typeName(ht.element))}`;
-      ht.watName = name;
-      lines.push(`  (type $${name} (array (mut ${el})))`);
+  for (const group of heapTypeGroups(ir.heapTypes)) {
+    const grouped = group.length > 1;
+    if (grouped) lines.push("  (rec");
+    for (const ht of group) {
+      const indent = grouped ? "    " : "  ";
+      if (ht.kind === "struct") {
+        const fields = ht.fields
+          .map((f) => {
+            const type = valTypeWat(f.type);
+            return `(field $${f.name} ${f.mutable ? `(mut ${type})` : type})`;
+          })
+          .join(" ");
+        lines.push(`${indent}(type $${ht.name} (struct ${fields}))`);
+      } else {
+        const el = valTypeWat(ht.element);
+        const name = `arr_${sanitize(typeName(ht.element))}`;
+        ht.watName = name;
+        lines.push(`${indent}(type $${name} (array (mut ${el})))`);
+      }
     }
+    if (grouped) lines.push("  )");
   }
 
   for (const text of ir.stringConsts) {
     const esc = JSON.stringify(text);
-    lines.push(`  (global (import "" ${esc}) (ref extern))`);
+    lines.push(`  (global (import "" ${esc}) externref)`);
   }
 
   if (ir.memory) {
@@ -193,7 +200,7 @@ function formatInstr(ins, ir, funcImports) {
     case "loop":
       return "loop";
     case "if":
-      return "if";
+      return ins.result ? `if (result ${ins.result})` : "if";
     case "else":
       return "else";
     case "end":

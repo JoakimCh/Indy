@@ -4,14 +4,15 @@ import * as ast from "./ast.js";
 export class ParseError extends Error {
   constructor(message, line, col) {
     super(`${line}:${col}: ${message}`);
+    this.detail = message;
     this.line = line;
     this.col = col;
   }
 }
 
 function spanOf(t) {
-  const text = t.value != null ? String(t.value) : t.kind === "eof" ? "" : t.kind;
-  return { line: t.line, col: t.col, endCol: t.col + text.length };
+  const text = t.raw ?? (t.value != null ? String(t.value) : "");
+  return { line: t.line, col: t.col, endCol: t.endCol ?? t.col + Math.max(1, text.length), file: t.file };
 }
 
 function isBuiltinTypeName(name) {
@@ -29,22 +30,21 @@ function looksLikeTypeName(name) {
   return isBuiltinTypeName(name) || /^[A-Z]/.test(name);
 }
 
-function parseExprSource(src) {
-  const p = new Parser(src);
+function parseExprSource(src, file, origin) {
+  const p = new Parser(src, file, { ...origin, fragment: true });
   const expr = p.parseExpr();
   p.skipNewlines();
-  if (!p.at("EOF") && !p.at("DEDENT")) {
+  if (!p.at("EOF")) {
     const t = p.peek();
-    if (t.kind !== "NEWLINE") {
-      throw new ParseError(`unexpected token in interpolation: ${t.kind}`, t.line, t.col);
-    }
+    throw new ParseError(`unexpected token in interpolation: ${t.kind}`, t.line, t.col);
   }
   return expr;
 }
 
 class Parser {
-  constructor(source) {
-    this.tokens = lex(source);
+  constructor(source, file, origin) {
+    this.tokens = lex(source, origin);
+    if (file) for (const token of this.tokens) token.file = file;
     this.pos = 0;
   }
 
@@ -108,6 +108,7 @@ class Parser {
       }
       if (!this.at("COMMA")) break;
       this.advance();
+      if (this.at("RPAREN")) break;
     }
     return args;
   }
@@ -116,7 +117,7 @@ class Parser {
     const t = this.peek();
     if (this.at("INT")) {
       this.advance();
-      return ast.intLit(t.value, spanOf(t));
+      return ast.intLit(t.value, spanOf(t), t.raw);
     }
     if (this.at("FLOAT")) {
       this.advance();
@@ -134,7 +135,7 @@ class Parser {
       this.advance();
       const parts = t.value.map((part) => {
         if (part.kind === "text") return part;
-        return { kind: "expr", value: parseExprSource(part.value) };
+        return { kind: "expr", value: parseExprSource(part.value, t.file, part.origin) };
       });
       return ast.stringLit(parts, spanOf(t));
     }
@@ -148,6 +149,7 @@ class Parser {
           if (!this.at("COMMA")) break;
           this.advance();
           this.skipNewlines();
+          if (this.at("RBRACK")) break;
         }
       }
       this.expect("RBRACK", "expected ]");
@@ -450,7 +452,7 @@ class Parser {
         } else {
           for (;;) {
             const n = this.expect("INT", "expected match pattern (int or _)");
-            patterns.push({ kind: "int", value: n.value | 0 });
+            patterns.push({ kind: "int", value: Number(BigInt.asIntN(32, BigInt(n.raw))) });
             if (!this.at("COMMA")) break;
             this.advance();
           }
@@ -563,18 +565,25 @@ class Parser {
 
   parseMemory() {
     const start = this.expect("MEMORY");
+    const maxWasm32Pages = 65536;
     const initialTok = this.expect("INT", "expected memory size in pages (64KiB)");
-    const initial = initialTok.value | 0;
+    const initial = initialTok.value;
     if (initial < 1) {
       throw new ParseError("memory initial pages must be >= 1", initialTok.line, initialTok.col);
+    }
+    if (initial > maxWasm32Pages) {
+      throw new ParseError(`memory initial pages must be <= ${maxWasm32Pages}`, initialTok.line, initialTok.col);
     }
     let max = null;
     if (this.at("DOTDOT")) {
       this.advance();
       const maxTok = this.expect("INT", "expected memory max pages after ..");
-      max = maxTok.value | 0;
+      max = maxTok.value;
       if (max < initial) {
         throw new ParseError("memory max pages must be >= initial", maxTok.line, maxTok.col);
+      }
+      if (max > maxWasm32Pages) {
+        throw new ParseError(`memory max pages must be <= ${maxWasm32Pages}`, maxTok.line, maxTok.col);
       }
     }
     this.expect("NEWLINE", "expected newline after memory");
@@ -606,6 +615,7 @@ class Parser {
         params.push(ast.param(pname.value, ptype, spanOf(pname)));
         if (!this.at("COMMA")) break;
         this.advance();
+        if (this.at("RPAREN")) break;
       }
     }
     this.expect("RPAREN");
@@ -835,11 +845,12 @@ class Parser {
   }
 }
 
-export function parseSource(source) {
+export function parseSource(source, file) {
   try {
-    return new Parser(source).parseProgram();
+    return new Parser(source, file).parseProgram();
   } catch (e) {
-    if (e instanceof LexError) throw new ParseError(e.message.replace(/^\d+:\d+:\s*/, ""), e.line, e.col);
+    if (e instanceof LexError) e = new ParseError(e.detail, e.line, e.col);
+    if (e instanceof ParseError) e.file = file;
     throw e;
   }
 }

@@ -1,0 +1,9 @@
+module __proto__
+  pub fn __proto__() -> i32
+    2
+
+fn constructor() -> i32
+  __proto__.__proto__() + 1
+
+fn main()
+  print(constructor())

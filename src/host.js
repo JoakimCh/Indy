@@ -3,15 +3,15 @@
  * Production pages should use ./indy-runtime.js instead.
  */
 
-import { indyStrings, compileOptions, stringConstantImports } from "./indy-runtime.js";
+import { indyEnv, indyStrings, compileOptions, stringConstantImports } from "./indy-runtime.js";
 
 export const COMPILE_OPTIONS = compileOptions;
 export { compileOptions, indyStrings, stringConstantImports };
 
 export function envHandlers(onPrint = (line) => console.log(line)) {
   return {
+    ...indyEnv,
     print_str: (s) => onPrint(s == null ? "null" : String(s)),
-    ...indyStrings,
   };
 }
 

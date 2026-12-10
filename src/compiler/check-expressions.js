@@ -1,0 +1,350 @@
+import {
+  typeError as err,
+  resolveAstType,
+  typeEquals,
+  isAssignable,
+  typeName,
+  tyI32,
+  tyI64,
+  tyF64,
+  tyBool,
+  tyString,
+  tyVoid,
+  tyStruct,
+  tyArray,
+  memViewElementType,
+  isNumeric,
+  isInt,
+  isNullable,
+  unwrapNullable,
+  asNullable,
+  canBeNullable,
+  isRefType,
+  refNeedsInit,
+} from "./types.js";
+import { currentMod, lookupName, moduleRecord, visibleMember } from "./resolve-names.js";
+
+export function typeOfExpr(expr, env, ctx, tools, expected = null) {
+  // Each expression node belongs to one lexical scope. Unrolled copies may
+  // use different Wasm locals, but retain the same source types and callees.
+  const key = expected && typeName(expected);
+  let checked = tools.expressionTypes.get(expr);
+  if (!checked) {
+    checked = new Map();
+    tools.expressionTypes.set(expr, checked);
+  }
+  if (checked.has(key)) return checked.get(key);
+  const type = checkExpression(expr, env, ctx, tools, expected);
+  checked.set(key, type);
+  return type;
+}
+
+function resolveCall(expr, env, ctx, tools) {
+  const { callee } = expr;
+  let hit;
+  if (callee.kind === "Ident") {
+    hit = lookupName(callee.name, env, ctx);
+    if (!hit) err(`unknown function '${callee.name}'`, callee.span);
+  } else if (callee.kind === "Member") {
+    const mod = callee.object.kind === "Ident" && moduleRecord(callee.object.name, env, ctx);
+    if (mod) {
+      hit = visibleMember(mod, callee.name, ctx, expr.span);
+    } else {
+      const type = typeOfExpr(callee.object, env, ctx, tools);
+      if (isNullable(type)) err("dereference nullable with if let or ?? first", callee.span);
+      const method = type.kind === "struct" && ctx.methods.get(type.name)?.get(callee.name);
+      if (method) {
+        if (!method.pub && method.moduleName && method.moduleName !== ctx.currentModule) {
+          err(`'${callee.name}' is private`, expr.span);
+        }
+        return { fn: method, receiver: callee.object };
+      }
+    }
+  }
+  if (hit?.kind === "func") return { fn: hit.fn };
+  if (hit?.kind === "struct") {
+    return { constructorExpr: { kind: "StructNew", name: hit.structName, args: expr.args, span: expr.span } };
+  }
+  if (callee.name) err(`'${callee.name}' is not callable`, callee.span);
+  err("expected a function or method name", callee.span);
+}
+
+const INTEGER_BINARY = new Set(["+", "-", "*", "/", "%", "&", "|", "^", "<<", ">>"]);
+const COMPARISONS = new Set(["==", "!=", "<", ">", "<=", ">="]);
+
+export function binaryTypes(expr, env, ctx, tools, expected) {
+  const context = INTEGER_BINARY.has(expr.op) && expected?.kind === "i64" ? expected : null;
+  let left = typeOfExpr(expr.left, env, ctx, tools, context);
+  const matching = INTEGER_BINARY.has(expr.op) || COMPARISONS.has(expr.op);
+  const right = typeOfExpr(expr.right, env, ctx, tools, matching && isInt(left) ? left : context);
+  if (matching && left.kind === "i32" && right.kind === "i64") {
+    left = typeOfExpr(expr.left, env, ctx, tools, right);
+  }
+  return { left, right };
+}
+
+function checkExpression(expr, env, ctx, tools, expected) {
+  switch (expr.kind) {
+    case "IntLit":
+      if (expected && expected.kind === "i64") return tyI64();
+      return tyI32();
+    case "FloatLit":
+      return tyF64();
+    case "BoolLit":
+      return tyBool();
+    case "NullLit": {
+      if (expected && isNullable(expected)) return expected;
+      if (expected && canBeNullable(expected)) return asNullable(expected);
+      err("null requires a nullable type context", expr.span);
+      break;
+    }
+    case "StringLit": {
+      for (const p of expr.parts) {
+        if (p.kind === "expr") typeOfExpr(p.value, env, ctx, tools);
+      }
+      return tyString();
+    }
+    case "Ident": {
+      const hit = lookupName(expr.name, env, ctx);
+      if (hit?.kind === "const") return hit.c.type;
+      if (hit?.kind === "var") return hit.v.type;
+      if (hit?.kind === "local") return env.types.get(expr.name);
+      if (hit?.kind === "func") err(`'${expr.name}' is a function, not a value`, expr.span);
+      err(`undefined variable '${expr.name}'`, expr.span);
+      break;
+    }
+    case "GlobalRef": {
+      const v = ctx.globalNS?.vars.get(expr.name);
+      const c = ctx.globalNS?.consts.get(expr.name);
+      if (v) return v.type;
+      if (c) return c.type;
+      err(`undefined global '${expr.name}'`, expr.span);
+      break;
+    }
+    case "ArrayNew": {
+      const el = resolveAstType(expr.elementType, ctx.structs, ctx.aliases);
+      if (refNeedsInit(el)) err(`array of ${typeName(el)} needs explicit element values`, expr.span);
+      const lenT = typeOfExpr(expr.length, env, ctx, tools);
+      if (!typeEquals(lenT, tyI32())) err("array length must be i32", expr.length.span);
+      return tyArray(el);
+    }
+    case "ArrayLit": {
+      const context = unwrapNullable(expected);
+      if (!expr.elements.length && context?.kind !== "array") {
+        err("empty array literal needs a type context", expr.span);
+      }
+      const el = context?.kind === "array"
+        ? context.element
+        : typeOfExpr(expr.elements[0], env, ctx, tools);
+      if (el.kind === "void") err("array elements must produce a value", expr.span);
+      for (const e of expr.elements) {
+        if (!isAssignable(typeOfExpr(e, env, ctx, tools, el), el)) {
+          err("array literal element type mismatch", e.span);
+        }
+      }
+      return tyArray(el);
+    }
+    case "StructNew": {
+      const mod = currentMod(ctx);
+      const name = mod?.structs.get(expr.name) ?? expr.name;
+      const s = ctx.structs.get(name);
+      if (!s) err(`unknown struct '${expr.name}'`, expr.span);
+      if (expr.args.length !== s.fields.length) {
+        err(`struct ${expr.name} expects ${s.fields.length} fields`, expr.span);
+      }
+      const labeled = expr.args.every((a) => a.kind === "LabeledArg");
+      const positional = expr.args.every((a) => a.kind !== "LabeledArg");
+      if (!labeled && !positional) err("mix of labeled and positional args", expr.span);
+      if (labeled) {
+        const seen = new Set();
+        for (const a of expr.args) {
+          if (seen.has(a.name)) err(`duplicate field '${a.name}'`, a.span);
+          seen.add(a.name);
+          const field = s.fields.find((f) => f.name === a.name);
+          if (!field) err(`unknown field '${a.name}'`, a.span);
+          const vt = typeOfExpr(a.value, env, ctx, tools, field.type);
+          if (!isAssignable(vt, field.type)) {
+            err(`field '${a.name}' expects ${typeName(field.type)}, got ${typeName(vt)}`, a.span);
+          }
+        }
+        for (const f of s.fields) {
+          if (!seen.has(f.name)) err(`missing field '${f.name}'`, expr.span);
+        }
+      } else {
+        expr.args.forEach((a, i) => {
+          const vt = typeOfExpr(a, env, ctx, tools, s.fields[i].type);
+          if (!isAssignable(vt, s.fields[i].type)) {
+            err(
+              `field '${s.fields[i].name}' expects ${typeName(s.fields[i].type)}, got ${typeName(vt)}`,
+              a.span
+            );
+          }
+        });
+      }
+      return tyStruct(name);
+    }
+    case "Member": {
+      if (expr.object.kind === "Ident") {
+        const mod = moduleRecord(expr.object.name, env, ctx);
+        if (mod) {
+          const hit = visibleMember(mod, expr.name, ctx, expr.span);
+          if (!hit) err(`'${mod.name}' has no '${expr.name}'`, expr.span);
+          if (hit.kind === "const") return hit.c.type;
+          if (hit.kind === "var") return hit.v.type;
+          if (hit.kind === "func") err(`'${mod.name}.${expr.name}' is a function, not a value`, expr.span);
+          err(`'${mod.name}.${expr.name}' is a type, not a value`, expr.span);
+        }
+      }
+      const objT = typeOfExpr(expr.object, env, ctx, tools);
+      if (isNullable(objT)) err("dereference nullable with if let or ?? first", expr.span);
+      if (expr.name === "len" && objT.kind === "array") return tyI32();
+      if (objT.kind !== "struct") err(`cannot access field on ${typeName(objT)}`, expr.span);
+      const s = ctx.structs.get(objT.name);
+      const field = s.fields.find((f) => f.name === expr.name);
+      if (!field && ctx.methods?.get(objT.name)?.has(expr.name)) {
+        err(`'${expr.name}' is a method; call it with parentheses`, expr.span);
+      }
+      if (!field) err(`no field '${expr.name}' on ${objT.name}`, expr.span);
+      return field.type;
+    }
+    case "Index": {
+      const objT = typeOfExpr(expr.object, env, ctx, tools);
+      if (isNullable(objT)) err("index through nullable requires if let or ??", expr.span);
+      checkIndex(expr.index, env, ctx, tools);
+      if (objT.kind === "memview") return memViewElementType(objT);
+      if (objT.kind !== "array") err("index requires an array or memory view", expr.span);
+      return objT.element;
+    }
+    case "Call": {
+      let target = tools.calls.get(expr);
+      if (!target) {
+        target = resolveCall(expr, env, ctx, tools);
+        tools.calls.set(expr, target);
+      }
+      if (target.constructorExpr) {
+        return typeOfExpr(target.constructorExpr, env, ctx, tools, expected);
+      }
+      const { fn, receiver } = target;
+      const { name } = fn;
+      for (const arg of expr.args) {
+        if (arg.kind === "LabeledArg") err("argument labels are only for struct constructors", arg.span);
+      }
+      if (fn.builtin) {
+        if (fn.memory) {
+          if (!ctx.memory) err(`${name} requires a top-level \`memory N\` declaration`, expr.span);
+          if (expr.args.length !== fn.params.length) {
+            err(`${name} expects ${fn.params.length} args`, expr.span);
+          }
+          expr.args.forEach((a, i) => {
+            const at = typeOfExpr(a, env, ctx, tools, fn.params[i].type);
+            if (!isAssignable(at, fn.params[i].type)) {
+              err(`${name} arg ${i} expects ${typeName(fn.params[i].type)}`, a.span);
+            }
+          });
+          return fn.returnType;
+        }
+        if (expr.args.length !== 1) err(`${name} takes 1 argument`, expr.span);
+        const at = typeOfExpr(expr.args[0], env, ctx, tools);
+        if (name === "print") return tyVoid();
+        if (name === "str") {
+          if (!(isNumeric(at) || at.kind === "bool" || at.kind === "string")) {
+            err("str() expects number, bool, or string", expr.args[0].span);
+          }
+          return tyString();
+        }
+      }
+      const offset = receiver ? 1 : 0;
+      if (receiver) {
+        const rt = typeOfExpr(receiver, env, ctx, tools, fn.params[0].type);
+        if (!isAssignable(rt, fn.params[0].type)) {
+          err(`self expects ${typeName(fn.params[0].type)}, got ${typeName(rt)}`, expr.span);
+        }
+      }
+      if (expr.args.length !== fn.params.length - offset) {
+        err(`${name} expects ${fn.params.length - offset} args`, expr.span);
+      }
+      expr.args.forEach((a, i) => {
+        const p = fn.params[i + offset];
+        const at = typeOfExpr(a, env, ctx, tools, p.type);
+        if (!isAssignable(at, p.type)) {
+          err(`arg ${i} expects ${typeName(p.type)}, got ${typeName(at)}`, a.span);
+        }
+      });
+      return fn.returnType;
+    }
+    case "Unary": {
+      const innerExpected = (expr.op === "-" || expr.op === "~") && expected?.kind === "i64" ? expected : null;
+      const t = typeOfExpr(expr.expr, env, ctx, tools, innerExpected);
+      if (expr.op === "not") {
+        if (!typeEquals(t, tyBool())) err("not expects bool", expr.span);
+        return tyBool();
+      }
+      if (expr.op === "-") {
+        if (!isNumeric(t)) err("unary - expects number", expr.span);
+        return t;
+      }
+      if (expr.op === "~") {
+        if (!isInt(t)) err("~ expects an integer", expr.span);
+        return t;
+      }
+      err(`unknown unary ${expr.op}`, expr.span);
+      break;
+    }
+    case "Binary": {
+      if (expr.op === "??") {
+        const lt = typeOfExpr(expr.left, env, ctx, tools, expected);
+        if (!isRefType(lt)) err("?? left side must be a reference", expr.span);
+        const leftT = asNullable(lt);
+        const rt = typeOfExpr(expr.right, env, ctx, tools, leftT);
+        if (!isAssignable(rt, leftT)) {
+          err(`?? default expects ${typeName(leftT.inner)}, got ${typeName(rt)}`, expr.span);
+        }
+        return isNullable(lt) ? rt : lt;
+      }
+      if ((expr.op === "==" || expr.op === "!=") && (expr.left.kind === "NullLit" || expr.right.kind === "NullLit")) {
+        const other = expr.left.kind === "NullLit" ? expr.right : expr.left;
+        const ot = typeOfExpr(other, env, ctx, tools);
+        if (!isNullable(ot) && !canBeNullable(ot)) {
+          err("null comparison requires a reference type", expr.span);
+        }
+        return tyBool();
+      }
+      const { left: lt, right: rt } = binaryTypes(expr, env, ctx, tools, expected);
+      if (["&", "|", "^", "<<", ">>"].includes(expr.op)) {
+        if (!isInt(lt) || !typeEquals(lt, rt)) err(`${expr.op} expects matching integers`, expr.span);
+        return lt;
+      }
+      if (expr.op === "+" && (lt.kind === "string" || rt.kind === "string")) {
+        return tyString();
+      }
+      if (["+", "-", "*", "/", "%"].includes(expr.op)) {
+        if (!typeEquals(lt, rt) || !isNumeric(lt)) {
+          err(`operator ${expr.op} type mismatch`, expr.span);
+        }
+        if (expr.op === "%" && !isInt(lt)) err("% expects integers", expr.span);
+        return lt;
+      }
+      if (["==", "!=", "<", ">", "<=", ">="].includes(expr.op)) {
+        if (!typeEquals(lt, rt) && !(isNullable(lt) && typeEquals(unwrapNullable(lt), rt)) && !(isNullable(rt) && typeEquals(unwrapNullable(rt), lt))) {
+          err("comparison type mismatch", expr.span);
+        }
+        if (isRefType(lt) && expr.op !== "==" && expr.op !== "!=") {
+          err("reference values support only == and !=", expr.span);
+        }
+        return tyBool();
+      }
+      if (expr.op === "and" || expr.op === "or") {
+        if (!typeEquals(lt, tyBool()) || !typeEquals(rt, tyBool())) err(`${expr.op} expects bool`, expr.span);
+        return tyBool();
+      }
+      err(`unknown operator ${expr.op}`, expr.span);
+      break;
+    }
+    default:
+      err(`cannot type ${expr.kind}`, expr.span);
+  }
+}
+
+export function checkIndex(index, env, ctx, tools) {
+  if (typeOfExpr(index, env, ctx, tools).kind !== "i32") err("index must be i32", index.span);
+}
