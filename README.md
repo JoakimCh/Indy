@@ -131,6 +131,8 @@ node scripts/test_all.mjs
 
 Language goldens, compile-fail checks, the Wasm encoder, host wiring, and every lab example.
 
+`node scripts/bench.mjs` times the same kernels in Indy, JavaScript, and, when the Wasm linker is installed, C. The latest run is [docs/PERFORMANCE.md](docs/PERFORMANCE.md).
+
 ## Layout
 
 ```
