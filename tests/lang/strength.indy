@@ -1,0 +1,12 @@
+fn main()
+  mut s = 3
+  s = s * 8
+  print(s)
+  s = s * 33
+  print(s)
+  s = s * 7
+  print(s)
+  s = s * 1
+  print(s)
+  s = s * 0
+  print(s)

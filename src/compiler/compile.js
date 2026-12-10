@@ -565,6 +565,84 @@ function expandInline(caller, callee) {
   return seq;
 }
 
+function mulByConst(kind, k, scratch) {
+  const bits = kind === "i64" ? 64 : 32;
+  const add = `${kind}.add`;
+  const sub = `${kind}.sub`;
+  const shl = `${kind}.shl`;
+  const con = (n) => ({ op: `${kind}.const`, value: kind === "i64" ? BigInt(n) : n | 0 });
+  if (k === 0n) return [{ op: "drop" }, con(0)];
+  if (k === 1n) return [];
+  if (k > 1n && (k & (k - 1n)) === 0n) {
+    let sh = 0;
+    let v = k;
+    while (v > 1n) {
+      v >>= 1n;
+      sh++;
+    }
+    if (sh >= bits) return null;
+    return [con(sh), { op: shl }];
+  }
+  for (let sh = 1; sh < bits; sh++) {
+    const p = 1n << BigInt(sh);
+    if (p + 1n === k) {
+      return [
+        { op: "local.tee", index: scratch() },
+        con(sh),
+        { op: shl },
+        { op: "local.get", index: scratch() },
+        { op: add },
+      ];
+    }
+    if (p - 1n === k && sh > 1) {
+      return [
+        { op: "local.tee", index: scratch() },
+        con(sh),
+        { op: shl },
+        { op: "local.get", index: scratch() },
+        { op: sub },
+      ];
+    }
+  }
+  return null;
+}
+
+function strengthReduce(fn) {
+  const scratches = {};
+  const scratchIdx = (kind) => {
+    if (scratches[kind] == null) {
+      scratches[kind] = fn.allLocals.length;
+      fn.allLocals.push({ name: `$mul_${kind}`, type: { kind }, mutable: true });
+      fn.locals = fn.allLocals.slice(fn.params.length);
+    }
+    return scratches[kind];
+  };
+  const out = [];
+  const body = fn.body;
+  for (let i = 0; i < body.length; i++) {
+    const a = body[i];
+    const b = body[i + 1];
+    if (a?.op === "i32.const" && b?.op === "i32.mul") {
+      const repl = mulByConst("i32", BigInt(a.value | 0), () => scratchIdx("i32"));
+      if (repl) {
+        out.push(...repl);
+        i++;
+        continue;
+      }
+    }
+    if (a?.op === "i64.const" && b?.op === "i64.mul") {
+      const repl = mulByConst("i64", BigInt(a.value), () => scratchIdx("i64"));
+      if (repl) {
+        out.push(...repl);
+        i++;
+        continue;
+      }
+    }
+    out.push(a);
+  }
+  fn.body = out;
+}
+
 function lower(program, ctx) {
   const stringConsts = new Map();
   for (const v of ctx.varList ?? []) {
@@ -667,6 +745,7 @@ function lower(program, ctx) {
   }
 
   inlineSmallFunctions(funcIris);
+  for (const fn of funcIris) strengthReduce(fn);
 
   const usedKeys = new Set();
   for (const fn of funcIris) {
