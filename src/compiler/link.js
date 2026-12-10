@@ -2,12 +2,32 @@
  * Resolve `import` and `module` into one program the rest of the compiler can lower.
  * A file with neither is returned unchanged apart from an entry-module tag.
  */
-import { readFileSync } from "node:fs";
-import { dirname, basename, resolve as resolvePath } from "node:path";
 import { parseSource } from "./parser.js";
 import { TypeError } from "./types.js";
 
 const RESERVED_MODULES = new Set(["global", "env"]);
+
+function parentDir(file) {
+  const i = file.lastIndexOf("/");
+  return i <= 0 ? "" : file.slice(0, i);
+}
+
+function baseName(file) {
+  const i = file.lastIndexOf("/");
+  return i < 0 ? file : file.slice(i + 1);
+}
+
+function joinPath(dir, file) {
+  return dir ? `${dir}/${file}` : file;
+}
+
+/** file: URL → path, without node:url, so the playground can load this module. */
+function fileUrlToPath(url) {
+  const u = typeof url === "string" ? new URL(url) : url;
+  let p = decodeURIComponent(u.pathname);
+  if (/^\/[A-Za-z]:\//.test(p)) p = p.slice(1);
+  return p;
+}
 
 function fail(msg, span) {
   throw new TypeError(msg, span);
@@ -135,6 +155,8 @@ function qualifyBucket(bucket) {
   for (const v of bucket.vars) qualifyNode(v, known);
   for (const fn of bucket.funcs) {
     if (!fn.extern) qualifyNode(fn, known);
+    if (fn.methodOf && known.has(fn.methodOf)) fn.methodOf = known.get(fn.methodOf);
+    if (fn.methodOf) fn.name = `${fn.methodOf}.${fn.shortName || fn.name}`;
   }
 }
 
@@ -196,10 +218,10 @@ function mangleModule(bucket, moduleName) {
   }
   for (const fn of bucket.funcs) {
     fn.moduleName = moduleName;
-    fn.shortName = fn.name;
+    fn.shortName = fn.shortName || fn.name;
     if (fn.exported) fail("export is only valid in the entry file", fn.span);
-    if (fn.name === "main") fail("fn main belongs in the entry file", fn.span);
-    if (!fn.extern && !fn.globalNs) fn.name = `${moduleName}.${fn.name}`;
+    if (fn.shortName === "main") fail("fn main belongs in the entry file", fn.span);
+    if (!fn.extern && !fn.globalNs && !fn.methodOf) fn.name = `${moduleName}.${fn.shortName}`;
     fn.pub = !!fn.pub;
   }
   qualifyBucket(bucket);
@@ -214,18 +236,30 @@ function loadImports(program, options, stack, seen) {
       im.span
     );
   }
-  const dir = dirname(options.file);
+  const dir = parentDir(options.file);
   for (const im of program.imports) {
     if (RESERVED_MODULES.has(im.alias) || RESERVED_MODULES.has(im.name)) {
       fail(`'${im.alias}' is a reserved module name`, im.span);
     }
-    const path = resolvePath(dir, `${im.name}.indy`);
-    if (stack.has(path) || seen.has(im.alias)) continue;
-    let source;
-    try {
-      source = options.readFile(path);
-    } catch {
-      fail(`cannot read module '${im.name}' (${im.name}.indy next to the importer)`, im.span);
+    if (seen.has(im.alias)) continue;
+    const candidates = [
+      joinPath(dir, `${im.name}.indy`),
+      fileUrlToPath(new URL(`../../lib/${im.name}.indy`, import.meta.url)),
+    ];
+    let source = null;
+    let path = null;
+    for (const candidate of candidates) {
+      if (stack.has(candidate)) continue;
+      try {
+        source = options.readFile(candidate);
+        path = candidate;
+        break;
+      } catch {
+        // try the next place
+      }
+    }
+    if (source == null) {
+      fail(`cannot read module '${im.name}' (${im.name}.indy next to the importer, or in lib/)`, im.span);
     }
     stack.add(path);
     const parsed = parseSource(source);
@@ -268,7 +302,7 @@ function takeItems(bucket, into, externs) {
 export function linkProgram(program, options = {}) {
   const entryName =
     options.moduleName ||
-    (options.file ? basename(options.file).replace(/\.indy$/i, "") : "main");
+    (options.file ? baseName(options.file).replace(/\.indy$/i, "") : "main");
   if (RESERVED_MODULES.has(entryName)) {
     fail(`entry module cannot be named '${entryName}'`, { line: 1, col: 1 });
   }
@@ -282,7 +316,7 @@ export function linkProgram(program, options = {}) {
   }
 
   const seen = new Map();
-  loadImports(program, options, new Set(options.file ? [resolvePath(options.file)] : []), seen);
+  loadImports(program, options, new Set(options.file ? [options.file] : []), seen);
   const externs = new Map();
   for (const fn of program.funcs) {
     if (fn.extern) externs.set(fn.name, externKey(fn));
@@ -325,7 +359,7 @@ export function linkProgram(program, options = {}) {
     add(v.moduleName, v.shortName, "vars", v.gid);
   }
   for (const fn of funcs) {
-    if (fn.extern || fn.globalNs) continue;
+    if (fn.extern || fn.globalNs || fn.methodOf) continue;
     add(fn.moduleName, fn.shortName, "funcs", fn.name);
   }
 
@@ -338,9 +372,4 @@ export function linkProgram(program, options = {}) {
   program.moduleTable = moduleTable;
   program.modules = modules;
   return program;
-}
-
-/** Default reader used by the CLI. */
-export function readSource(path) {
-  return readFileSync(path, "utf8");
 }
