@@ -393,6 +393,18 @@ function encodeInstr(ins, ctx) {
       return [0xb6];
     case "f64.promote_f32":
       return [0xbb];
+    case "f64.convert_i32_s":
+      return [0xb7];
+    case "f64.convert_i64_s":
+      return [0xb9];
+    case "i64.extend_i32_s":
+      return [0xac];
+    case "i32.wrap_i64":
+      return [0xa7];
+    case "i32.trunc_sat_f64_s":
+      return bytes(0xfc, 0x02);
+    case "i64.trunc_sat_f64_s":
+      return bytes(0xfc, 0x06);
     case "memory.size":
       return bytes(0x3f, 0x00);
     case "memory.grow":

@@ -1,0 +1,6 @@
+fn main()
+  print(i32_f64(3))
+  print(f64_i32(3.9))
+  print(f64_i32(-1.2))
+  let n: i64 = i32_i64(40)
+  print(i64_i32(n))

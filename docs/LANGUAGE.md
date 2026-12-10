@@ -78,6 +78,17 @@ A whole-number literal such as `1` or `42` has type `i32`. A literal with a deci
 
 `i32`, `i64`, and `f64` do not convert into each other automatically. `let x: i64 = 1` works because the literal is sitting in a place that asked for `i64`. `let x: i64 = some_i32` does not. The same rule applies to parameters and struct fields: the context can adopt a literal, and a value that already has a type stays that type.
 
+When you do want a conversion, these functions are instructions, not host calls:
+
+```text
+let x = i32_f64(3)       # 3.0
+let n = f64_i32(3.9)     # 3, toward zero
+let wide = i32_i64(40)
+let back = i64_i32(wide)
+```
+
+`f64_i32` and `f64_i64` saturate instead of trapping: a value past the integer range becomes the minimum or maximum, and `NaN` becomes `0`. `i32_f64` and `i64_f64` are exact for every integer the source type can hold. You can still write `extern fn i32_f64(n: i32) -> f64` so older examples keep compiling. The call is the same instruction either way.
+
 `bool` is not a number. `if 1` is an error. Write `if n != 0`.
 
 There is no separate 8-bit or 16-bit number type. Byte-sized data lives in linear memory; see [Memory views](#memory-views). `view_u8` reads and writes one byte as an `i32` from 0 through 255.

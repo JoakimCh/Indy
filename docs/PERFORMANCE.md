@@ -6,16 +6,16 @@ Indy is the compiled Wasm from `scripts/bench.mjs`. JavaScript is the same algor
 
 | Task | JS ms | Indy ms | Indy × JS | C ms | C × JS |
 |---|---:|---:|---:|---:|---:|
-| Recursive fib(32) | 29.107 | 7.586 | 0.26× | 8.855 | 0.30× |
-| Integer mix, 5,000,000 steps | 5.452 | 4.852 | 0.89× | 0.914 | 0.17× |
-| Sieve of primes below 100,000 | 0.453 | 0.404 | 0.89× | 0.149 | 0.33× |
-| Mandelbrot checksum 120×80, 40 iterations | 0.420 | 0.740 | 1.76× | 0.393 | 0.94× |
+| Recursive fib(32) | 23.691 | 7.517 | 0.32× | 8.584 | 0.36× |
+| Integer mix, 5,000,000 steps | 4.749 | 4.739 | 1.00× | 0.883 | 0.19× |
+| Sieve of primes below 100,000 | 0.432 | 0.391 | 0.91× | 0.135 | 0.31× |
+| Mandelbrot checksum 120×80, 40 iterations | 0.402 | 0.419 | 1.04× | 0.376 | 0.94× |
 
 ## What the numbers are saying
 
-Indy and JavaScript land in the same order of magnitude on numeric work. On this machine the tight integer loop takes Indy 0.89× as long as JavaScript, and C 0.17×. The sieve, which allocates a fresh array every call in Indy and JavaScript, is 0.89× for Indy and 0.33× for C, which only clears a static buffer. The Mandelbrot escape loop takes Indy 1.76× as long as JavaScript, and C 0.94×.
+Indy and JavaScript land in the same order of magnitude on numeric work. On this machine the tight integer loop takes Indy 1.00× as long as JavaScript, and C 0.19×. The sieve, which allocates a fresh array every call in Indy and JavaScript, is 0.91× for Indy and 0.31× for C, which only clears a static buffer. The Mandelbrot escape loop takes Indy 1.04× as long as JavaScript, and C 0.94×.
 
-Recursive Fibonacci is where Wasm pulls ahead of JavaScript: Indy takes 0.26× as long, C 0.30×. That kernel is almost nothing but calls, and a Wasm call is cheaper here than a JavaScript call.
+Recursive Fibonacci is where Wasm pulls ahead of JavaScript: Indy takes 0.32× as long, C 0.36×. That kernel is almost nothing but calls, and a Wasm call is cheaper here than a JavaScript call.
 
 None of this is a frame of a game. It does not include painting pixels, calling back into the host, or waiting on the microphone. It is the cost of the computation once it is already inside one function.
 
