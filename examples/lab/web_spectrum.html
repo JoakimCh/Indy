@@ -40,10 +40,11 @@
 <body>
   <header>
     <h1>Indy spectrum</h1>
-    <p>Mic → <code>view_f32</code> samples · <code>memory_copy</code> scroll · <code>view_u8</code> blit</p>
+    <p>A tone, or your microphone, goes in as <code>view_f32</code> samples. Indy scrolls the waterfall and writes pixels.</p>
   </header>
   <div class="controls">
-    <button id="start" type="button">Start microphone</button>
+    <button id="tone" type="button">Play tone</button>
+    <button id="mic" type="button">Use microphone</button>
     <span id="status">compiling…</span>
   </div>
   <canvas id="view" width="640" height="360"></canvas>
@@ -59,7 +60,8 @@
     const ctx = canvas.getContext("2d", { willReadFrequently: true });
     const status = document.getElementById("status");
     const out = document.getElementById("out");
-    const startBtn = document.getElementById("start");
+    const toneBtn = document.getElementById("tone");
+    const micBtn = document.getElementById("mic");
     const img = ctx.createImageData(canvas.width, canvas.height);
 
     function log(msg) {
@@ -78,58 +80,96 @@
     const mem = memViews(instance.exports);
     const pixelOff = instance.exports.pixel_offset();
     log(`compiled ${bytes.length} B · memory ${mem.pages()} pages · env [${neededEnv}]`);
-    status.textContent = "idle — click Start";
 
+    let mode = "tone";
     let audioCtx = null;
     let analyser = null;
-    let running = false;
+    let micStream = null;
     let frames = 0;
-    let scratch = null;
+    let phase = 0;
+    const scratch = new Float32Array(N);
+    const tone = new Float32Array(N);
     const pixBytes = canvas.width * canvas.height * 4;
 
+    function writeTone() {
+      const drift = phase * 0.015;
+      const f1 = 5 + 2.5 * Math.sin(drift);
+      const f2 = 11 + 1.5 * Math.sin(drift * 0.7 + 1);
+      for (let i = 0; i < N; i++) {
+        const u = (phase + i) / N;
+        tone[i] =
+          0.55 * Math.sin(2 * Math.PI * f1 * u) +
+          0.28 * Math.sin(2 * Math.PI * f2 * u + 0.6) +
+          0.12 * Math.sin(2 * Math.PI * 2 * u);
+      }
+      phase += 4;
+      mem.f32.set(tone, 0);
+    }
+
     function frame() {
-      if (!running || !analyser) return;
       mem.refresh();
-      analyser.getFloatTimeDomainData(scratch);
-      mem.f32.set(scratch, 0);
+      if (mode === "mic" && analyser) {
+        analyser.getFloatTimeDomainData(scratch);
+        mem.f32.set(scratch, 0);
+      } else {
+        writeTone();
+      }
       instance.exports.scroll_down(canvas.width, canvas.height);
       const peak = instance.exports.analyze(canvas.width);
       img.data.set(mem.u8.subarray(pixelOff, pixelOff + pixBytes));
       ctx.putImageData(img, 0, 0);
       frames++;
       if (frames % 15 === 0) {
-        status.textContent = `live · peak bin ${peak} · ${audioCtx.sampleRate} Hz`;
+        const rate = audioCtx ? `${audioCtx.sampleRate} Hz · ` : "";
+        status.textContent = `${mode} · ${rate}peak bin ${peak}`;
       }
       requestAnimationFrame(frame);
     }
 
-    startBtn.addEventListener("click", async () => {
-      startBtn.disabled = true;
+    function stopMic() {
+      if (micStream) {
+        for (const track of micStream.getTracks()) track.stop();
+        micStream = null;
+      }
+      analyser = null;
+    }
+
+    toneBtn.addEventListener("click", () => {
+      stopMic();
+      mode = "tone";
+      micBtn.disabled = false;
+      status.textContent = "tone";
+    });
+
+    micBtn.addEventListener("click", async () => {
+      micBtn.disabled = true;
       try {
-        const stream = await navigator.mediaDevices.getUserMedia({
+        micStream = await navigator.mediaDevices.getUserMedia({
           audio: {
             echoCancellation: false,
             noiseSuppression: false,
             autoGainControl: false,
           },
         });
-        audioCtx = new AudioContext();
-        const src = audioCtx.createMediaStreamSource(stream);
+        audioCtx = audioCtx ?? new AudioContext();
+        const src = audioCtx.createMediaStreamSource(micStream);
         analyser = audioCtx.createAnalyser();
         analyser.fftSize = N;
         analyser.smoothingTimeConstant = 0;
         src.connect(analyser);
-        scratch = new Float32Array(N);
-        running = true;
-        status.textContent = "listening…";
+        mode = "mic";
+        status.textContent = "microphone";
         log("mic open — samples written into exports.memory");
-        requestAnimationFrame(frame);
       } catch (e) {
-        status.textContent = "mic failed";
+        mode = "tone";
+        status.textContent = "mic failed — still on the tone";
         log(String(e && e.message ? e.message : e));
-        startBtn.disabled = false;
+        micBtn.disabled = false;
       }
     });
+
+    status.textContent = "tone";
+    requestAnimationFrame(frame);
   </script>
 </body>
 </html>

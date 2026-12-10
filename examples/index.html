@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Indy examples</title>
+  <style>
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: system-ui, sans-serif;
+      color: #e7eef8;
+      background:
+        radial-gradient(900px 420px at 8% -10%, #16324a 0%, transparent 55%),
+        #0c0f14;
+    }
+    main { max-width: 920px; margin: 0 auto; padding: 2rem 1.25rem 3rem; }
+    h1 { margin: 0; letter-spacing: 0.04em; }
+    .lede { opacity: 0.82; max-width: 40rem; }
+    a { color: #8ef0c0; }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+      gap: 0.8rem;
+      margin-top: 1.5rem;
+    }
+    .card {
+      display: block;
+      padding: 1rem 1rem 0.9rem;
+      border-radius: 10px;
+      text-decoration: none;
+      color: inherit;
+      background: rgba(255, 255, 255, 0.03);
+      box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.08);
+    }
+    .card:hover { box-shadow: 0 0 0 1px #3ecf8e; }
+    .card strong { display: block; font-size: 1.05rem; margin-bottom: 0.35rem; }
+    .card span { opacity: 0.75; font-size: 0.92rem; }
+    h2 { margin: 2rem 0 0.4rem; font-size: 1rem; letter-spacing: 0.08em; text-transform: uppercase; opacity: 0.7; }
+    pre {
+      padding: 0.8rem 1rem;
+      border-radius: 8px;
+      background: #080b10;
+      overflow: auto;
+      font-size: 0.85rem;
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Indy examples</h1>
+    <p class="lede">
+      These pages run outside the editor. Each one compiles an <code>.indy</code> file and shows the result.
+      The same programs are in the <a href="../playground/">playground</a>.
+      Serve the repo over HTTP so the modules load:
+    </p>
+    <pre>python3 -m http.server 8877 --bind 127.0.0.1
+# http://127.0.0.1:8877/examples/</pre>
+
+    <h2>Watch</h2>
+    <div class="grid">
+      <a class="card" href="./lab/web_particles.html"><strong>Particles</strong><span>A framebuffer of soft dots, blitted each frame.</span></a>
+      <a class="card" href="./lab/web_spectrum.html"><strong>Spectrum</strong><span>FFT waterfall. A tone plays immediately. The microphone is optional.</span></a>
+      <a class="card" href="./lab/web_plasma.html"><strong>Plasma</strong><span>Every pixel is a sum of sines, written by Indy.</span></a>
+      <a class="card" href="./lab/web_life.html"><strong>Life</strong><span>Conway’s rules on a byte grid. Click a cell to flip it.</span></a>
+      <a class="card" href="./lab/web_mandelbrot.html"><strong>Mandelbrot</strong><span>Drag to move. Point and scroll to zoom. Arrow keys work too.</span></a>
+      <a class="card" href="./lab/web_frame.html"><strong>Frame</strong><span>A small moving block. The usual shape of a game step.</span></a>
+      <a class="card" href="./lab/web_bounce.html"><strong>Bounce</strong><span>Indy answers “where is the ball now?” and the page draws it.</span></a>
+    </div>
+
+    <h2>Click</h2>
+    <div class="grid">
+      <a class="card" href="./lab/web_counter.html"><strong>Counter</strong><span>Buttons call an exported function.</span></a>
+      <a class="card" href="./lab/web_greet.html"><strong>Greet</strong><span>A text field goes in, a string comes out.</span></a>
+      <a class="card" href="./lab/web_fib.html"><strong>Fibonacci</strong><span>A page wrapped around one function.</span></a>
+    </div>
+
+    <h2>In the terminal</h2>
+    <pre>node scripts/indy.mjs run examples/lab/hello.indy
+node examples/node/hello.mjs
+node examples/node/game_step.mjs
+node examples/node/spectrum_fft.mjs</pre>
+    <p class="lede">The last one runs the same FFT as the waterfall, on a sine wave, and prints the peak bin.</p>
+  </main>
+</body>
+</html>

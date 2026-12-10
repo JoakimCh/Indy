@@ -1,0 +1,49 @@
+# Frame template for a Wasm game step.
+# The page calls step() once per animation frame, then copies the RGBA
+# bytes at offset 0 onto a canvas. Position lives in globals, so step
+# does not allocate an array or a struct.
+
+memory 1
+
+const W: i32 = 160
+const H: i32 = 100
+
+global mut x: i32 = 12
+global mut y: i32 = 40
+global mut vx: i32 = 2
+global mut vy: i32 = 1
+
+fn plot(px: view_u8, px0: i32, py: i32)
+  if px0 < 0 or py < 0 or px0 >= W or py >= H
+    return
+  let o = (py * W + px0) * 4
+  px[o] = 120
+  px[o + 1] = 220
+  px[o + 2] = 160
+  px[o + 3] = 255
+
+export fn width() -> i32
+  W
+
+export fn height() -> i32
+  H
+
+export fn step()
+  x += vx
+  y += vy
+  if x < 1 or x >= W - 2
+    vx = 0 - vx
+    x += vx
+  if y < 1 or y >= H - 2
+    vy = 0 - vy
+    y += vy
+  let px = view_u8(0)
+  memory_fill(0, 8, W * H * 4)
+  plot(px, x, y)
+  plot(px, x + 1, y)
+  plot(px, x, y + 1)
+  plot(px, x + 1, y + 1)
+
+fn main()
+  print(width())
+  print(height())

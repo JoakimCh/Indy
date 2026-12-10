@@ -21,10 +21,13 @@
           <button type="button" id="btn-run" class="primary" title="Run (Ctrl+Enter)">Run</button>
           <button type="button" id="btn-run-alt" class="ghost" title="Alternate run (Ctrl+Shift+Enter)">Page</button>
         </div>
-        <label class="example-pick">
-          <span class="sr-only">Example</span>
-          <select id="example-select" aria-label="Example"></select>
-        </label>
+        <div class="example-pick">
+          <button type="button" id="example-button" aria-haspopup="dialog" aria-expanded="false" aria-controls="example-browser">Examples</button>
+          <div id="example-browser" class="example-browser" hidden role="dialog" aria-label="Examples">
+            <input id="example-search" type="search" placeholder="Search" aria-label="Search examples" />
+            <div id="example-list" class="example-list"></div>
+          </div>
+        </div>
         <div class="toggles" role="group" aria-label="Editor options">
           <button type="button" id="btn-wrap" class="ghost" aria-pressed="false" title="Toggle soft wrap">Wrap</button>
           <button type="button" id="btn-revert" class="ghost" title="Reload current example (discard edits)">Revert</button>

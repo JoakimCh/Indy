@@ -1,6 +1,6 @@
 # Indy
 
-Indy is a small programming language that compiles to WebAssembly (Wasm 3.0 with garbage-collected arrays and structs, plus JavaScript strings). A program is one `.indy` file. You can run it from the command line, in the [playground](https://joakimch.github.io/Indy/playground/), or embed the compiled `.wasm` in a web page. How JavaScript loads a module is in [HOST.md](HOST.md). This page is the language itself.
+Indy compiles to WebAssembly (Wasm 3.0, with garbage-collected arrays and structs, and JavaScript strings). A page can keep the canvas and call into Indy for the simulation. A program is one `.indy` file, indented the way the blocks nest. You can run it from the command line, in the [playground](https://joakimch.github.io/Indy/playground/), or embed the compiled `.wasm`. How JavaScript loads a module is in [HOST.md](HOST.md). This page is the language itself.
 
 You do not need to know another language to read this. Each section says what the idea is, then shows the syntax.
 
@@ -496,6 +496,31 @@ Fields are listed in order, indented under `struct`. Build one with `Point(3, 4)
 
 `p.x` reads a field. `p.x = 1` writes a field. Assigning to a field is allowed on a struct you can reach; you do not mark fields `mut` separately. `let p = Point(1, 2)` still allows `p.x = 9`. It does not allow `p = Point(0, 0)`, because the name `p` is `let`.
 
+### Methods
+
+A method is a function whose first parameter is the struct. You write it as `Type.name`, and you call it on a value.
+
+```text
+struct Enemy
+  x: f64
+  y: f64
+
+fn Enemy.move(self, dx: f64, dy: f64)
+  self.x += dx
+  self.y += dy
+
+fn main()
+  let e = Enemy(1.0, 2.0)
+  e.move(3.0, 4.0)
+  print(e.x)
+```
+
+`self` has type `Enemy`. You do not write that type again. `e.move(3.0, 4.0)` passes `e` as `self` and then the other arguments. There is no inheritance and no virtual call. A method on a private struct stays in that module unless the method is `pub`.
+
+`e.move` without parentheses is an error. Call it.
+
+Mutating `self.x` changes the struct value the caller holds, because a struct is a reference. Replacing `self` itself (`self = Enemy(0.0, 0.0)`) only changes the parameter.
+
 A field's type can name any struct in the same file, earlier or later. That is how `Node` can contain `next: Node?`. A `type` alias is stricter: it can only mention structs and aliases that are already declared above it.
 
 ## Missing values
@@ -625,7 +650,13 @@ memory_fill(16, 0, 8)
 memory_copy(24, VERTS, 8)     # copy the first two f32 values as raw bytes
 ```
 
-Worked examples: [`examples/lab/web_particles`](../examples/lab/web_particles.indy) and [`examples/lab/web_spectrum`](../examples/lab/web_spectrum.indy).
+Worked examples: [`examples/lab/web_frame`](../examples/lab/web_frame.indy) (one `step()` and a byte buffer), [`examples/lab/web_particles`](../examples/lab/web_particles.indy), and [`examples/lab/web_spectrum`](../examples/lab/web_spectrum.indy).
+
+### A frame
+
+The usual split is: JavaScript owns the canvas and the clock, Indy owns the simulation. Keep the positions in `global mut` or in the byte buffer. Build arrays and structs when the level loads, not inside `step`.
+
+[`lib/game.indy`](../lib/game.indy) is an ordinary module (`import game`) with `clamp`, `lerp`, and a `Vec2` whose `add`, `scale`, `dot`, and `length` are methods. A file named `game.indy` next to yours is used instead of this one.
 
 ## Calling JavaScript, and being called
 

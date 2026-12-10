@@ -1,0 +1,98 @@
+# Mandelbrot image in shared memory. The page pans and zooms, then calls render().
+
+memory 3
+
+const W: i32 = 240
+const H: i32 = 160
+const MAX: i32 = 64
+
+global mut cx: f64 = -0.5
+global mut cy: f64 = 0.0
+global mut scale: f64 = 3.2
+
+extern fn sin(x: f64) -> f64
+extern fn i32_f64(n: i32) -> f64
+extern fn f64_i32(x: f64) -> i32
+extern fn floor(x: f64) -> f64
+
+fn byte(v: f64) -> i32
+  let x = (v + 1.0) * 0.5
+  if x <= 0.0
+    return 0
+  if x >= 1.0
+    return 255
+  f64_i32(floor(x * 255.0))
+
+fn aspect() -> f64
+  i32_f64(H) / i32_f64(W)
+
+fn escape(cr: f64, ci: f64) -> i32
+  mut zr = 0.0
+  mut zi = 0.0
+  mut n = 0
+  while n < MAX
+    let zr2 = zr * zr - zi * zi + cr
+    let zi2 = 2.0 * zr * zi + ci
+    zr = zr2
+    zi = zi2
+    if zr * zr + zi * zi > 4.0
+      return n
+    n = n + 1
+  MAX
+
+export fn width() -> i32
+  W
+
+export fn height() -> i32
+  H
+
+export fn pixel_offset() -> i32
+  0
+
+export fn reset()
+  cx = -0.5
+  cy = 0.0
+  scale = 3.2
+
+export fn pan(dx: f64, dy: f64)
+  cx = cx + dx * scale
+  cy = cy + dy * scale * aspect()
+
+export fn zoom_at(px: f64, py: f64, factor: f64)
+  let cr = cx + (px - 0.5) * scale
+  let ci = cy + (py - 0.5) * scale * aspect()
+  scale = scale * factor
+  if scale < 0.00000001
+    scale = 0.00000001
+  if scale > 8.0
+    scale = 8.0
+  cx = cr - (px - 0.5) * scale
+  cy = ci - (py - 0.5) * scale * aspect()
+
+export fn render()
+  let px = view_u8(0)
+  mut y = 0
+  while y < H
+    mut x = 0
+    while x < W
+      let u = i32_f64(x) / i32_f64(W)
+      let v = i32_f64(y) / i32_f64(H)
+      let n = escape(cx + (u - 0.5) * scale, cy + (v - 0.5) * scale * aspect())
+      let o = (y * W + x) * 4
+      if n >= MAX
+        px[o] = 4
+        px[o + 1] = 4
+        px[o + 2] = 10
+      else
+        let t = i32_f64(n) / i32_f64(MAX)
+        px[o] = byte(sin(t * 9.0))
+        px[o + 1] = byte(sin(t * 9.0 + 2.1))
+        px[o + 2] = byte(sin(t * 9.0 + 4.2))
+      px[o + 3] = 255
+      x = x + 1
+    y = y + 1
+
+fn main()
+  reset()
+  render()
+  print("mandelbrot")

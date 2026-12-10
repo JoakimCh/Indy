@@ -74,6 +74,7 @@ export function fnDef(name, params, returnType, body, span, extras = {}) {
     globalNs: !!extras.globalNs,
     moduleName: extras.moduleName ?? null,
     shortName: extras.shortName ?? name,
+    methodOf: extras.methodOf ?? null,
   };
 }
 

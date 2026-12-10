@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Indy frame</title>
+  <style>
+    body {
+      font-family: system-ui, sans-serif;
+      margin: 1.5rem;
+      background: #10140f;
+      color: #e7f0e4;
+    }
+    canvas {
+      display: block;
+      margin-top: 1rem;
+      width: 480px;
+      height: 300px;
+      image-rendering: pixelated;
+      background: #080a08;
+      border: 1px solid #2c3a28;
+    }
+    code { color: #b6f0a8; }
+  </style>
+</head>
+<body>
+  <h1>Indy frame</h1>
+  <p>JS calls <code>step()</code> each frame and blits the RGBA buffer. The ball state is Indy globals.</p>
+  <canvas id="c" width="160" height="100"></canvas>
+  <script type="module">
+    import { compile, instantiateIndy, runMain } from "../../src/indy.js";
+    import { memViews } from "../../src/indy-memory.js";
+
+    const canvas = document.getElementById("c");
+    const ctx = canvas.getContext("2d");
+    const img = ctx.createImageData(canvas.width, canvas.height);
+
+    const source =
+      globalThis.__INDY_SOURCE__ ??
+      (await fetch(new URL("./web_frame.indy", import.meta.url)).then((r) => r.text()));
+
+    const { bytes, neededEnv } = compile(source);
+    const instance = await instantiateIndy(bytes, console.log, neededEnv);
+    if (typeof instance.exports.main === "function") runMain(instance);
+
+    const mem = memViews(instance.exports);
+    const w = instance.exports.width();
+    const h = instance.exports.height();
+
+    function frame() {
+      mem.refresh();
+      instance.exports.step();
+      img.data.set(mem.u8.subarray(0, w * h * 4));
+      ctx.putImageData(img, 0, 0);
+      requestAnimationFrame(frame);
+    }
+    requestAnimationFrame(frame);
+  </script>
+</body>
+</html>

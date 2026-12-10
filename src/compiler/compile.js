@@ -80,6 +80,7 @@ function analyze(program) {
   }
 
   const globalNS = { consts: new Map(), vars: new Map(), funcs: new Map() };
+  const methods = new Map();
 
   const consts = new Map();
   for (const c of program.consts) {
@@ -189,8 +190,15 @@ function analyze(program) {
       globalNs: !!fn.globalNs,
       moduleName: fn.moduleName || null,
       shortName: fn.shortName || fn.name,
+      methodOf: fn.methodOf || null,
     };
     funcs.set(fn.name, info);
+    if (fn.methodOf) {
+      if (!methods.has(fn.methodOf)) methods.set(fn.methodOf, new Map());
+      const table = methods.get(fn.methodOf);
+      if (table.has(info.shortName)) err(`duplicate method '${fn.methodOf}.${info.shortName}'`, fn.span);
+      table.set(info.shortName, info);
+    }
     if (fn.globalNs) {
       if (globalNS.funcs.has(info.shortName) || funcs.has(info.shortName) && info.shortName !== fn.name) {
         err(`duplicate global fn '${info.shortName}'`, fn.span);
@@ -272,6 +280,7 @@ function analyze(program) {
     memory,
     modules,
     globalNS,
+    methods,
     varList,
     entryModule: program.entryModule || "main",
     currentModule: program.entryModule || "main",
@@ -844,6 +853,9 @@ function typeOfExpr(expr, env, ctx, tools, expected = null) {
       if (objT.kind !== "struct") err(`cannot access field on ${typeName(objT)}`, expr.span);
       const s = ctx.structs.get(objT.name);
       const field = s.fields.find((f) => f.name === expr.name);
+      if (!field && ctx.methods?.get(objT.name)?.has(expr.name)) {
+        err(`'${expr.name}' is a method; call it with parentheses`, expr.span);
+      }
       if (!field) err(`no field '${expr.name}' on ${objT.name}`, expr.span);
       return field.type;
     }
@@ -871,6 +883,19 @@ function typeOfExpr(expr, env, ctx, tools, expected = null) {
           if (hit?.kind === "func") fn = hit.fn;
           else if (hit?.kind === "struct") structName = hit.structName;
           else err(`'${mod.name}.${expr.callee.name}' is not a function`, expr.span);
+        }
+      }
+      if (!fn && !structName && expr.callee.kind === "Member") {
+        const recvT = typeOfExpr(expr.callee.object, env, ctx, tools);
+        if (recvT.kind === "struct") {
+          const method = ctx.methods?.get(recvT.name)?.get(expr.callee.name);
+          if (method) {
+            if (!method.pub && method.moduleName && method.moduleName !== ctx.currentModule) {
+              err(`'${expr.callee.name}' is private`, expr.span);
+            }
+            fn = method;
+            expr.receiver = expr.callee.object;
+          }
         }
       }
       if (structName) {
@@ -911,13 +936,21 @@ function typeOfExpr(expr, env, ctx, tools, expected = null) {
           return tyString();
         }
       }
-      if (expr.args.length !== fn.params.length) {
-        err(`${name} expects ${fn.params.length} args`, expr.span);
+      const receiver = expr.receiver ? 1 : 0;
+      if (expr.receiver) {
+        const rt = typeOfExpr(expr.receiver, env, ctx, tools, fn.params[0].type);
+        if (!isAssignable(rt, fn.params[0].type)) {
+          err(`self expects ${typeName(fn.params[0].type)}, got ${typeName(rt)}`, expr.span);
+        }
+      }
+      if (expr.args.length !== fn.params.length - receiver) {
+        err(`${name} expects ${fn.params.length - receiver} args`, expr.span);
       }
       expr.args.forEach((a, i) => {
-        const at = typeOfExpr(a, env, ctx, tools, fn.params[i].type);
-        if (!isAssignable(at, fn.params[i].type)) {
-          err(`arg ${i} expects ${typeName(fn.params[i].type)}, got ${typeName(at)}`, a.span);
+        const p = fn.params[i + receiver];
+        const at = typeOfExpr(a, env, ctx, tools, p.type);
+        if (!isAssignable(at, p.type)) {
+          err(`arg ${i} expects ${typeName(p.type)}, got ${typeName(at)}`, a.span);
         }
       });
       return fn.returnType;
@@ -1143,8 +1176,10 @@ function emitExpression(expr, env, ctx, tools, state, expected = null) {
         emitMemoryBuiltin(name, expr, env, ctx, tools, state);
         break;
       }
+      const receiver = expr.receiver ? 1 : 0;
+      if (expr.receiver) emitExpression(expr.receiver, env, ctx, tools, state, fn.params[0].type);
       for (let i = 0; i < expr.args.length; i++) {
-        emitExpression(expr.args[i], env, ctx, tools, state, fn.params[i].type);
+        emitExpression(expr.args[i], env, ctx, tools, state, fn.params[i + receiver].type);
       }
       if (fn.extern) {
         body.push({

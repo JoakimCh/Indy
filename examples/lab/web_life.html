@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Indy life</title>
+  <style>
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: system-ui, sans-serif;
+      color: #e7f6ee;
+      background: #0c1410;
+    }
+    header { padding: 1.25rem 1.5rem 0.25rem; }
+    h1 { margin: 0; font-size: 1.6rem; }
+    a { color: #8ee8b8; }
+    p { margin: 0.4rem 0 0; opacity: 0.8; }
+    .controls { display: flex; gap: 0.75rem; align-items: center; padding: 0.8rem 1.5rem 1rem; }
+    button {
+      border: 0; border-radius: 6px; padding: 0.5rem 0.9rem;
+      background: #3ecf8e; color: #062016; font-weight: 650; cursor: pointer;
+    }
+    canvas {
+      display: block;
+      margin: 0 1.5rem 1.5rem;
+      width: min(768px, calc(100% - 3rem));
+      height: auto;
+      image-rendering: pixelated;
+      background: #080c0a;
+      cursor: crosshair;
+      box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.06);
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Life</h1>
+    <p>Indy runs the rules and writes the pixels. Click a cell to flip it. <a href="../index.html">All examples</a></p>
+  </header>
+  <div class="controls">
+    <button id="seed" type="button">New seed</button>
+    <button id="pause" type="button">Pause</button>
+  </div>
+  <canvas id="c" width="96" height="64"></canvas>
+  <script type="module">
+    import { compile, instantiateIndy, runMain } from "../../src/indy.js";
+    import { memViews } from "../../src/indy-memory.js";
+
+    const canvas = document.getElementById("c");
+    const ctx = canvas.getContext("2d");
+    const source =
+      globalThis.__INDY_SOURCE__ ??
+      (await fetch(new URL("./web_life.indy", import.meta.url)).then((r) => r.text()));
+    const { bytes, neededEnv } = compile(source);
+    const instance = await instantiateIndy(bytes, console.log, neededEnv);
+    if (typeof instance.exports.main === "function") runMain(instance);
+
+    const mem = memViews(instance.exports);
+    const w = instance.exports.width();
+    const h = instance.exports.height();
+    const pix = instance.exports.pixel_offset();
+    const img = ctx.createImageData(w, h);
+    let paused = false;
+    let tick = 0;
+
+    function draw() {
+      mem.refresh();
+      img.data.set(mem.u8.subarray(pix, pix + w * h * 4));
+      ctx.putImageData(img, 0, 0);
+    }
+
+    instance.exports.reseed(7);
+    draw();
+
+    function frame() {
+      tick++;
+      if (!paused && tick % 4 === 0) {
+        mem.refresh();
+        instance.exports.step();
+        draw();
+      }
+      requestAnimationFrame(frame);
+    }
+    requestAnimationFrame(frame);
+
+    document.getElementById("seed").addEventListener("click", () => {
+      mem.refresh();
+      instance.exports.reseed((Math.random() * 100000) | 0);
+      draw();
+    });
+    document.getElementById("pause").addEventListener("click", (e) => {
+      paused = !paused;
+      e.currentTarget.textContent = paused ? "Resume" : "Pause";
+    });
+    canvas.addEventListener("click", (e) => {
+      const r = canvas.getBoundingClientRect();
+      const x = Math.floor(((e.clientX - r.left) / r.width) * w);
+      const y = Math.floor(((e.clientY - r.top) / r.height) * h);
+      mem.refresh();
+      instance.exports.toggle(x, y);
+      draw();
+    });
+  </script>
+</body>
+</html>

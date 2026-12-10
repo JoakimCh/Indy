@@ -1,0 +1,15 @@
+struct Enemy
+  x: f64
+  y: f64
+
+fn Enemy.move(self, dx: f64, dy: f64)
+  self.x += dx
+  self.y += dy
+
+fn Enemy.pos(self) -> f64
+  self.x + self.y
+
+fn main()
+  let e = Enemy(1.0, 2.0)
+  e.move(3.0, 4.0)
+  print(e.pos())

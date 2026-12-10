@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Indy plasma</title>
+  <style>
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: system-ui, sans-serif;
+      color: #f3eefe;
+      background:
+        radial-gradient(900px 400px at 10% -10%, #3a2060 0%, transparent 55%),
+        #120e18;
+    }
+    header { padding: 1.25rem 1.5rem 0.75rem; }
+    h1 { margin: 0; font-size: 1.6rem; }
+    a { color: #d2b4ff; }
+    p { margin: 0.4rem 0 0; opacity: 0.8; }
+    canvas {
+      display: block;
+      margin: 0 1.5rem 1.5rem;
+      width: min(768px, calc(100% - 3rem));
+      height: auto;
+      image-rendering: auto;
+      border-radius: 8px;
+      box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.08);
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Plasma</h1>
+    <p>Indy fills every pixel with sines. The page only copies the buffer. <a href="../index.html">All examples</a></p>
+  </header>
+  <canvas id="c" width="128" height="80"></canvas>
+  <script type="module">
+    import { compile, instantiateIndy, runMain } from "../../src/indy.js";
+    import { indyStdlib } from "../../src/indy-stdlib.js";
+    import { memViews } from "../../src/indy-memory.js";
+
+    const canvas = document.getElementById("c");
+    const ctx = canvas.getContext("2d");
+    const source =
+      globalThis.__INDY_SOURCE__ ??
+      (await fetch(new URL("./web_plasma.indy", import.meta.url)).then((r) => r.text()));
+    const { bytes, neededEnv } = compile(source);
+    const instance = await instantiateIndy(bytes, console.log, neededEnv, indyStdlib);
+    if (typeof instance.exports.main === "function") runMain(instance);
+
+    const mem = memViews(instance.exports);
+    const w = instance.exports.width();
+    const h = instance.exports.height();
+    const pix = instance.exports.pixel_offset();
+    const img = ctx.createImageData(w, h);
+
+    function frame() {
+      mem.refresh();
+      instance.exports.step();
+      img.data.set(mem.u8.subarray(pix, pix + w * h * 4));
+      ctx.putImageData(img, 0, 0);
+      requestAnimationFrame(frame);
+    }
+    requestAnimationFrame(frame);
+  </script>
+</body>
+</html>

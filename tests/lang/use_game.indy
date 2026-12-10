@@ -1,0 +1,8 @@
+import game
+
+fn main()
+  let a = game.Vec2(3.0, 4.0)
+  let b = game.Vec2(1.0, 0.0)
+  print(a.dot(a))
+  print(a.add(b).x)
+  print(game.clamp(game.lerp(0.0, 10.0, 0.5), 0.0, 4.0))

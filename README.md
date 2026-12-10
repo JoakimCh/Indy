@@ -1,92 +1,127 @@
 # Indy
 
-**Indy** is a small indent-syntax language that compiles to **Wasm 3.0 GC** (with JS string builtins). Pure JavaScript — **no npm dependencies**.
+Indy is a programming language that compiles to WebAssembly. The blocks are indented, so the structure of a program is the thing you see. You can learn the whole language from the [guide](docs/LANGUAGE.md), then load the `.wasm` from JavaScript with a small runtime and no npm packages.
 
-Status: **experimental**. Fun to hack on and embed; not a production language yet.
+People use it for tools, pages, simulations, and games. Anything that wants a readable language on one side and a Wasm module on the other.
 
-## Requirements
+**[Open the playground](https://joakimch.github.io/Indy/playground/)** · [examples](examples/index.html) · [particles](https://joakimch.github.io/Indy/playground/?e=web_particles) · [spectrum](https://joakimch.github.io/Indy/playground/?e=web_spectrum) · [hello](https://joakimch.github.io/Indy/playground/)
 
-| Runtime | Notes |
-|---|---|
-| **Node.js 22+** | Needs Wasm GC + `js-string` builtins (verified on Node 22 / 24 / 26) |
-| **Deno** (recent) | Same Wasm features |
-| **Browser** | Chrome / Edge / Firefox with Wasm GC + JS string builtins; serve over `http://` (ES modules) |
+![Indy playground running the particles example](docs/images/playground-particles.png)
 
-```bash
-node scripts/test_all.mjs          # language + assembler + host + lab smoke
-node scripts/indy.mjs run examples/lab/hello.indy
-node scripts/indy.mjs fmt examples/lab/hello.indy -w   # tiny indent fixer
+Status: **experimental**. The playground and the lab examples are the best way in.
+
+## A program
+
+```text
+fn greet(name: string) -> string
+  "hello, " + name
+
+fn main()
+  mut n = 1
+  while n <= 3
+    print(greet("Indy"))
+    n += 1
 ```
 
-Playground: [joakimch.github.io/Indy/playground/](https://joakimch.github.io/Indy/playground/)
+`fn main` is the entry point. `let` binds a name, `mut` is a name you can assign. The last expression in a function is its result. `print` writes a line.
 
-![Indy playground — particles example](docs/images/playground-particles.png)
+```bash
+node scripts/indy.mjs run examples/lab/hello.indy
+```
 
-## Two entry points
+Node.js 22 or newer, a recent Deno, or Chrome, Edge, or Firefox. Serve the repo over `http://` in the browser. The compiler is plain JavaScript.
 
-| | Import | Role |
-|---|---|---|
-| **Runtime** | [`src/indy-runtime.js`](src/indy-runtime.js) | Prod — load prebuilt `.wasm` only (~tiny) |
-| **Compiler** | [`src/indy.js`](src/indy.js) | Dev / CLI / playground — compile `.indy` |
+```bash
+python3 -m http.server 8877 --bind 127.0.0.1
+# http://127.0.0.1:8877/playground/
+```
 
-Embedding and `env` / stdlib / shared memory: [`docs/HOST.md`](docs/HOST.md).
+## Structs and methods
 
-## Language highlights
+A struct is a value with fields. A method is a function whose first parameter is that struct. You call it on a value.
 
-- `let` / `mut`, `const`, `type` aliases
-- `if` / `elif` / `else`, `if let`, `match`, `while`, `for` (`0..n`, `x in xs`, `i, x in xs`)
-- `break` / `continue`
-- arithmetic, comparisons, `and` / `or` / `not`, `+=` / `++`, bitwise `~ & | ^ << >>`
-- nullable refs: `T?`, `null`, `??`
-- `memory` + load/store, views (`view_f32`, …), `memory_copy` / `memory_fill`
-- `module` / `import` / `pub`, and `global` names shared by every module
-- `export fn` / `extern fn` / `fn main`
+```text
+struct Point
+  x: f64
+  y: f64
 
-Full reference: [`docs/LANGUAGE.md`](docs/LANGUAGE.md).
+fn Point.moved(self, dx: f64, dy: f64) -> Point
+  Point(self.x + dx, self.y + dy)
 
-## Slim runtime (prebuilt wasm)
+fn main()
+  let p = Point(1.0, 2.0).moved(3.0, 4.0)
+  print(p.x)
+```
+
+`Point.moved` does not change `self`. A method that assigns `self.x` changes the struct the caller holds, because a struct is a reference. There is no inheritance.
+
+## Modules
+
+A file is a module. `pub` is what other Indy code can call. `export fn` is what JavaScript can call. Those are different.
+
+```text
+module math
+  pub fn add(a: i32, b: i32) -> i32
+    a + b
+
+global mut score: i32 = 0
+
+fn main()
+  score += math.add(2, 3)
+  print(score)
+```
+
+`import math` loads `math.indy` next to your file. `import game` loads [`lib/game.indy`](lib/game.indy) (`Vec2`, `clamp`, `lerp`) when you do not have your own `game.indy`. A local named `score` hides the global in that block. `global.score` still means the shared one.
+
+## Memory, when you need bytes
+
+Indy also has one byte buffer, exported to JavaScript as Wasm memory. Use it when the host needs pixels, samples, or a mesh. Ordinary values stay in structs and arrays.
+
+```text
+memory 1
+
+fn paint(px: view_u8, i: i32, r: i32, g: i32, b: i32)
+  let o = i * 4
+  px[o] = r
+  px[o + 1] = g
+  px[o + 2] = b
+  px[o + 3] = 255
+
+fn main()
+  let px = view_u8(0)
+  paint(px, 0, 120, 220, 160)
+  print(px[0])
+```
+
+`view_u8` and `view_f32` are typed windows onto that buffer. The [examples](examples/index.html) open the same programs outside the editor: [particles](examples/lab/web_particles.html), a [spectrum](examples/lab/web_spectrum.html) (tone first, microphone if you want it), [plasma](examples/lab/web_plasma.html), and [Life](examples/lab/web_life.html). The page calls whatever you exported. The name is yours.
+
+## From JavaScript
+
+A prebuilt module stays small. The page does not ship the compiler.
 
 ```js
 import { load } from "./src/indy-runtime.js";
-import { indyStdlib } from "./src/indy-stdlib.js"; // optional
 
-const { greet, main } = await load("./dist/greet.wasm", {
-  ...indyStdlib,
-  scale: (x) => x * 32, // your extern fns
-});
+const { add } = await load("./dist/math.wasm");
+add(2, 3);
 ```
 
 ```bash
 node scripts/indy.mjs build examples/lab/web_bounce.indy --out-dir dist
 ```
 
-## Dev embed (with compiler)
+While editing, you can compile from source:
 
 ```js
 import Indy from "./src/indy.js";
 
-const mod = await Indy`
-extern fn scale(x: i32) -> i32
+await Indy`
 fn main()
-  print(scale(3))
+  print(1 + 2 * 3)
 `;
-// await Indy(source, { env: { scale: (x) => x * 32 } })
 ```
 
-## Playground
-
-Browser IDE in **`playground/`** (separate from Indy core). Imports the compiler from `../src/`.
-
-**Live:** [joakimch.github.io/Indy/playground/](https://joakimch.github.io/Indy/playground/)
-
-```bash
-python3 -m http.server 8877 --bind 127.0.0.1
-# open http://127.0.0.1:8877/playground/
-```
-
-- **Indy** panel — language source  
-- **Page** panel — complete HTML that `compile()`s + loads Indy  
-- Examples under `examples/lab/`
+`extern fn` declares a function JavaScript must pass in. Details, the optional math helpers, and `memViews`: [docs/HOST.md](docs/HOST.md). The full language, written for people new to programming: [docs/LANGUAGE.md](docs/LANGUAGE.md).
 
 ## Tests
 
@@ -94,25 +129,17 @@ python3 -m http.server 8877 --bind 127.0.0.1
 node scripts/test_all.mjs
 ```
 
-| Suite | What |
-|---|---|
-| `tests/lang/*.indy` + `.out` | Language goldens (compile → validate → run) |
-| `tests/compile_fail/*.indy` + `.err` | Must fail; message contains expected substring |
-| `scripts/test_assemble.mjs` | Encoder LEB + IR → bytes → validate / opcode spots |
-| `scripts/test_host.mjs` | `memViews`, env wiring |
-| `scripts/smoke_all.mjs` | Every `examples/lab/*.indy` compiles and runs |
+Language goldens, compile-fail checks, the Wasm encoder, host wiring, and every lab example.
 
 ## Layout
 
 ```
-src/                  # Indy core (compiler, runtime, host, stdlib, memory)
-playground/           # browser IDE (imports from ../src)
-examples/lab|node|deno/
-docs/LANGUAGE.md      # language reference
-docs/HOST.md          # embedding / env / memory
-tests/lang/
-tests/compile_fail/
-scripts/indy.mjs
+src/             compiler, runtime, host
+lib/game.indy    Vec2, clamp, lerp
+playground/      browser IDE
+examples/lab/    programs and web pages
+docs/LANGUAGE.md the language
+docs/HOST.md     JavaScript side
 ```
 
 ## License

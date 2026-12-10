@@ -13,6 +13,8 @@ const EXTRA = {
   "stdlib_demo.indy": indyStdlib,
   "web_spectrum.indy": indyStdlib,
   "web_particles.indy": indyStdlib,
+  "web_plasma.indy": indyStdlib,
+  "web_mandelbrot.indy": indyStdlib,
 };
 
 let failed = 0;

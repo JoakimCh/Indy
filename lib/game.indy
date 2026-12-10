@@ -1,0 +1,38 @@
+# Small game helpers. Import from any file: `import game`
+# v.add(w) is a method: a function with the struct as self. It returns a new Vec2.
+
+pub struct Vec2
+  x: f64
+  y: f64
+
+pub fn clamp(x: f64, lo: f64, hi: f64) -> f64
+  if x < lo
+    return lo
+  if x > hi
+    return hi
+  x
+
+pub fn lerp(a: f64, b: f64, t: f64) -> f64
+  a + (b - a) * t
+
+fn sqrt(x: f64) -> f64
+  if x <= 0.0
+    return 0.0
+  mut g = x
+  mut i = 0
+  while i < 12
+    g = (g + x / g) / 2.0
+    i += 1
+  g
+
+pub fn Vec2.add(self, other: Vec2) -> Vec2
+  Vec2(self.x + other.x, self.y + other.y)
+
+pub fn Vec2.scale(self, s: f64) -> Vec2
+  Vec2(self.x * s, self.y * s)
+
+pub fn Vec2.dot(self, other: Vec2) -> f64
+  self.x * other.x + self.y * other.y
+
+pub fn Vec2.length(self) -> f64
+  sqrt(self.dot(self))

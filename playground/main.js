@@ -1,6 +1,6 @@
 import { compile, instantiateIndy, runMain } from "../src/indy.js";
 import { indyStdlib } from "../src/indy-stdlib.js";
-import { EXAMPLES, EMPTY_PAGE } from "./catalog.js";
+import { EXAMPLES, EXAMPLE_GROUPS, EMPTY_PAGE } from "./catalog.js";
 import { highlightIndy, highlightHtml, highlightWat, highlightHexDump, mountHighlighter } from "./highlight.js";
 
 const STORAGE_KEY = "indy-playground-layout-v1";
@@ -15,7 +15,10 @@ const hexOut = document.getElementById("hex-out");
 const byteLen = document.getElementById("byte-len");
 const consoleOut = document.getElementById("console-out");
 const preview = document.getElementById("preview");
-const exampleSelect = document.getElementById("example-select");
+const exampleButton = document.getElementById("example-button");
+const exampleBrowser = document.getElementById("example-browser");
+const exampleSearch = document.getElementById("example-search");
+const exampleList = document.getElementById("example-list");
 const indyStatus = document.getElementById("indy-status");
 const pageStatus = document.getElementById("page-status");
 const indyError = document.getElementById("indy-error");
@@ -115,18 +118,60 @@ function updateRevertState() {
   if (btnRevert) btnRevert.disabled = !isDirty();
 }
 
-function fillExampleSelect() {
-  exampleSelect.innerHTML = "";
-  for (const ex of EXAMPLES) {
-    const opt = document.createElement("option");
-    opt.value = ex.id;
-    opt.textContent = ex.web ? `${ex.title} · web` : ex.title;
-    exampleSelect.appendChild(opt);
+function currentExample() {
+  return EXAMPLES.find((e) => e.id === loadedExampleId) ?? EXAMPLES[0];
+}
+
+function syncExampleButton() {
+  const ex = currentExample();
+  exampleButton.textContent = ex.title;
+  exampleButton.title = ex.blurb || ex.title;
+}
+
+function renderExampleList() {
+  const q = exampleSearch.value.trim().toLowerCase();
+  exampleList.innerHTML = "";
+  let shown = 0;
+  for (const group of EXAMPLE_GROUPS) {
+    const items = EXAMPLES.filter((ex) => ex.group === group).filter((ex) => {
+      if (!q) return true;
+      return `${ex.title} ${ex.blurb} ${ex.id}`.toLowerCase().includes(q);
+    });
+    if (!items.length) continue;
+    shown += items.length;
+    const label = document.createElement("div");
+    label.className = "example-group";
+    label.textContent = group;
+    exampleList.appendChild(label);
+    for (const ex of items) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "example-item" + (ex.id === loadedExampleId ? " is-current" : "");
+      btn.dataset.example = ex.id;
+      const name = document.createElement("span");
+      name.textContent = ex.title;
+      const blurb = document.createElement("small");
+      blurb.textContent = ex.blurb;
+      btn.append(name, blurb);
+      exampleList.appendChild(btn);
+    }
+  }
+  if (!shown) {
+    const empty = document.createElement("div");
+    empty.className = "example-group";
+    empty.textContent = "No matches";
+    exampleList.appendChild(empty);
   }
 }
 
-function currentExample() {
-  return EXAMPLES.find((e) => e.id === exampleSelect.value) ?? EXAMPLES[0];
+function setExampleBrowser(open) {
+  exampleBrowser.hidden = !open;
+  exampleButton.setAttribute("aria-expanded", open ? "true" : "false");
+  if (open) {
+    exampleSearch.value = "";
+    renderExampleList();
+    exampleSearch.focus();
+  }
 }
 
 /** Web examples default to page preview; plain labs default to main() → console. */
@@ -672,7 +717,7 @@ async function loadExample(id, { updateHistory = true, replace = false, forceBas
   baselineIndy = indy;
   baselinePage = page;
   loadedExampleId = id;
-  exampleSelect.value = id;
+  syncExampleButton();
 
   const draft = forceBaseline ? null : loadDraft();
   if (draft && draft.exampleId === id && (draft.indy !== indy || draft.page !== page)) {
@@ -696,12 +741,34 @@ async function loadExample(id, { updateHistory = true, replace = false, forceBas
   scheduleAutoCompile();
 }
 
-exampleSelect.addEventListener("change", () => {
+exampleButton.addEventListener("click", () => {
+  setExampleBrowser(exampleBrowser.hidden);
+});
+
+exampleSearch.addEventListener("input", renderExampleList);
+
+exampleList.addEventListener("click", (e) => {
+  const btn = e.target.closest("[data-example]");
+  if (!btn) return;
+  setExampleBrowser(false);
   clearDraft();
-  loadExample(exampleSelect.value).catch((e) => {
-    setConsole(String(e), true);
+  loadExample(btn.dataset.example).catch((err) => {
+    setConsole(String(err), true);
     setGlobal("Load failed");
   });
+});
+
+document.addEventListener("pointerdown", (e) => {
+  if (exampleBrowser.hidden) return;
+  if (exampleBrowser.contains(e.target) || exampleButton.contains(e.target)) return;
+  setExampleBrowser(false);
+});
+
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && !exampleBrowser.hidden) {
+    setExampleBrowser(false);
+    exampleButton.focus();
+  }
 });
 
 window.addEventListener("popstate", () => {
@@ -749,7 +816,7 @@ window.addEventListener("beforeunload", () => {
 applyLayout(loadLayout());
 applyFocusPanel(focusPanel?.value || "indy");
 bindSplitters();
-fillExampleSelect();
+syncExampleButton();
 syncRunButtons();
 showOutTab("wat");
 showView("console");
@@ -757,7 +824,6 @@ refreshEditorStatus();
 {
   const draft = loadDraft();
   const initial = exampleFromUrl() || draft?.exampleId || EXAMPLES[0].id;
-  exampleSelect.value = initial;
   loadExample(initial, { replace: true }).catch((e) => {
     setConsole(String(e), true);
     setGlobal("Load failed");

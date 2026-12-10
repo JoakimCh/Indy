@@ -1,0 +1,102 @@
+# Conway's Life in a byte grid. JS blits the RGBA image Indy writes.
+# Cells live at byte 0. The next generation is computed beside them, then copied back.
+
+memory 1
+
+const W: i32 = 96
+const H: i32 = 64
+const N: i32 = 6144
+const NEXT: i32 = 6144
+const PIX: i32 = 12288
+
+global mut seed: i32 = 1
+
+fn hash(i: i32) -> i32
+  mut x = i * 747796405 + seed
+  x = x ^ (x >> 16)
+  x = x * 668265263
+  x ^ (x >> 15)
+
+fn wrap(v: i32, lim: i32) -> i32
+  mut x = v
+  if x < 0
+    x = x + lim
+  if x >= lim
+    x = x - lim
+  x
+
+fn at(x: i32, y: i32) -> i32
+  wrap(y, H) * W + wrap(x, W)
+
+fn paint(px: view_u8, cells: view_u8)
+  mut i = 0
+  while i < N
+    let o = i * 4
+    if cells[i] != 0
+      px[o] = 90
+      px[o + 1] = 230
+      px[o + 2] = 150
+    else
+      px[o] = 8
+      px[o + 1] = 14
+      px[o + 2] = 12
+    px[o + 3] = 255
+    i = i + 1
+
+export fn width() -> i32
+  W
+
+export fn height() -> i32
+  H
+
+export fn pixel_offset() -> i32
+  PIX
+
+export fn reseed(n: i32)
+  seed = n
+  if seed == 0
+    seed = 1
+  let cells = view_u8(0)
+  mut i = 0
+  while i < N
+    if (hash(i) & 255) < 70
+      cells[i] = 1
+    else
+      cells[i] = 0
+    i = i + 1
+  paint(view_u8(PIX), cells)
+
+export fn toggle(x: i32, y: i32)
+  if x < 0 or y < 0 or x >= W or y >= H
+    return
+  let cells = view_u8(0)
+  let i = y * W + x
+  if cells[i] == 0
+    cells[i] = 1
+  else
+    cells[i] = 0
+  paint(view_u8(PIX), cells)
+
+export fn step()
+  let cur = view_u8(0)
+  let nxt = view_u8(NEXT)
+  mut y = 0
+  while y < H
+    mut x = 0
+    while x < W
+      let n = cur[at(x - 1, y - 1)] + cur[at(x, y - 1)] + cur[at(x + 1, y - 1)] + cur[at(x - 1, y)] + cur[at(x + 1, y)] + cur[at(x - 1, y + 1)] + cur[at(x, y + 1)] + cur[at(x + 1, y + 1)]
+      let alive = cur[at(x, y)]
+      let i = y * W + x
+      if n == 3 or (alive != 0 and n == 2)
+        nxt[i] = 1
+      else
+        nxt[i] = 0
+      x = x + 1
+    y = y + 1
+  memory_copy(0, NEXT, N)
+  paint(view_u8(PIX), view_u8(0))
+
+fn main()
+  reseed(7)
+  step()
+  print("life")

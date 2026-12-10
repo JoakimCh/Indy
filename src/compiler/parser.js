@@ -582,25 +582,45 @@ class Parser {
   }
 
   parseFnSignature() {
-    const name = this.expect("IDENT", "expected function name");
+    const nameTok = this.expect("IDENT", "expected function name");
+    let methodOf = null;
+    let name = nameTok.value;
+    if (this.at("DOT")) {
+      this.advance();
+      const method = this.expect("IDENT", "expected method name");
+      methodOf = name;
+      name = method.value;
+    }
     this.expect("LPAREN");
     const params = [];
     if (!this.at("RPAREN")) {
       for (;;) {
         const pname = this.expect("IDENT");
-        this.expect("COLON");
-        params.push(ast.param(pname.value, this.parseType(), spanOf(pname)));
+        let ptype = null;
+        if (this.at("COLON")) {
+          this.advance();
+          ptype = this.parseType();
+        } else if (!(methodOf && params.length === 0 && pname.value === "self")) {
+          throw new ParseError(`expected : and a type after '${pname.value}'`, pname.line, pname.col);
+        }
+        params.push(ast.param(pname.value, ptype, spanOf(pname)));
         if (!this.at("COMMA")) break;
         this.advance();
       }
     }
     this.expect("RPAREN");
+    if (methodOf) {
+      if (params.length === 0 || params[0].name !== "self") {
+        throw new ParseError(`method ${methodOf}.${name} needs self as the first parameter`, nameTok.line, nameTok.col);
+      }
+      if (!params[0].type) params[0].type = ast.typeNamed(methodOf, spanOf(nameTok));
+    }
     let returnType = null;
     if (this.at("ARROW")) {
       this.advance();
       returnType = this.parseType();
     }
-    return { name: name.value, params, returnType };
+    return { name, methodOf, params, returnType };
   }
 
   parseFn(exported = false, extras = {}) {
@@ -608,10 +628,13 @@ class Parser {
     const sig = this.parseFnSignature();
     this.expect("NEWLINE");
     const exportedFlag = exported || sig.name === "main";
-    return ast.fnDef(sig.name, sig.params, sig.returnType, this.parseBlock(), spanOf(start), {
+    const fullName = sig.methodOf ? `${sig.methodOf}.${sig.name}` : sig.name;
+    return ast.fnDef(fullName, sig.params, sig.returnType, this.parseBlock(), spanOf(start), {
       exported: exportedFlag,
       pub: extras.pub || exportedFlag,
       globalNs: !!extras.globalNs,
+      shortName: sig.name,
+      methodOf: sig.methodOf,
     });
   }
 
