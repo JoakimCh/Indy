@@ -5,7 +5,10 @@ export function program(structs, funcs, span, extras = {}) {
     funcs,
     aliases: extras.aliases ?? [],
     consts: extras.consts ?? [],
+    vars: extras.vars ?? [],
     memory: extras.memory ?? null,
+    imports: extras.imports ?? [],
+    modules: extras.modules ?? [],
     span,
   };
 }
@@ -27,8 +30,33 @@ export function typeAlias(name, type, span) {
   return { kind: "TypeAlias", name, type, span };
 }
 
-export function constDef(name, type, init, span) {
-  return { kind: "ConstDef", name, type, init, span };
+export function constDef(name, type, init, span, extras = {}) {
+  return {
+    kind: "ConstDef",
+    name,
+    type,
+    init,
+    span,
+    pub: !!extras.pub,
+    globalNs: !!extras.globalNs,
+  };
+}
+
+export function varDef(name, type, init, span, extras = {}) {
+  return {
+    kind: "VarDef",
+    name,
+    type,
+    init,
+    span,
+    pub: !!extras.pub,
+    globalNs: !!extras.globalNs,
+    mutable: extras.mutable !== false,
+  };
+}
+
+export function globalRef(name, span) {
+  return { kind: "GlobalRef", name, span };
 }
 
 export function fnDef(name, params, returnType, body, span, extras = {}) {
@@ -42,6 +70,10 @@ export function fnDef(name, params, returnType, body, span, extras = {}) {
     extern: extras.extern ?? false,
     importModule: extras.importModule ?? "env",
     exported: extras.exported ?? false,
+    pub: !!extras.pub,
+    globalNs: !!extras.globalNs,
+    moduleName: extras.moduleName ?? null,
+    shortName: extras.shortName ?? name,
   };
 }
 

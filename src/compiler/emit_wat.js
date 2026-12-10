@@ -114,6 +114,10 @@ function formatInstr(ins, ir, funcImports) {
       return `i64.const ${ins.value}`;
     case "f64.const":
       return `f64.const ${ins.value}`;
+    case "global.get":
+      return `global.get $${ins.gid}`;
+    case "global.set":
+      return `global.set $${ins.gid}`;
     case "local.get":
       return `local.get ${ins.index}`;
     case "local.set":

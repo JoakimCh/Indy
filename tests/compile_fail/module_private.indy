@@ -1,0 +1,6 @@
+module math
+  fn hidden(n: i32) -> i32
+    n
+
+fn main()
+  print(math.hidden(1))

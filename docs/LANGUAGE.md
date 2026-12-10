@@ -172,6 +172,89 @@ print(true)
 print(str(3) + " points")
 ```
 
+## Modules and shared names
+
+A program can be split into named groups. Names in one group do not collide with the same names in another. You reach them with a dot.
+
+### A module in the same file
+
+```text
+module math
+  pub fn add(a: i32, b: i32) -> i32
+    a + b
+
+  fn hidden(n: i32) -> i32
+    n + 1
+
+fn main()
+  print(math.add(2, 3))
+```
+
+`math.add` is the function `add` that belongs to `math`. `hidden` has no `pub`, so only code inside `math` can call it. `math.hidden` from `main` is an error.
+
+`pub` applies to `fn`, `const`, `mut`, `struct`, and `type`. A `pub struct Point` is named `math.Point` from outside the module, including in types and constructors: `let p: math.Point = math.Point(1, 2)`.
+
+Inside `math`, you still write `add` and `Point`. The dot is for everyone else.
+
+A module-level `mut` is shared by every function in that module. It is not a local.
+
+```text
+module math
+  pub mut ticks: i32 = 0
+
+  pub fn bump() -> i32
+    ticks += 1
+    ticks
+```
+
+`main` reads and writes that as `math.ticks`. The value starts as a literal (`0`, `1.5`, `true`, `"hi"`).
+
+### A module in another file
+
+`import math` reads `math.indy` sitting next to the file that imports it. The file is the module. Its `pub` items are `math.add`, `math.TEN`, and so on.
+
+```text
+import math
+import particles as p
+
+fn main()
+  print(math.add(1, 2))
+  p.step()
+```
+
+`import math as p` uses the name `p` instead of `math`. An imported file does not have `fn main`, `export`, or `memory`. Those belong to the entry file, the one you compile. `export fn` is how JavaScript sees a function, and it is allowed only in the entry. `export` already counts as `pub`, so other modules can call that function as `hello.add` when the entry file is `hello.indy`. In the playground the entry name is `main`, so the same function is `main.add`. That is the module. The call `main()` with parentheses is still the `fn main` entry point.
+
+In the playground there is one buffer, so use a `module` block there. `import` is for files on disk.
+
+### The global namespace
+
+`global` is one bag of names that every module can see without an import. You do not write a prefix for the common case.
+
+```text
+global mut score: i32 = 0
+global const MAX: i32 = 100
+
+fn main()
+  score += 1
+  print(score)
+```
+
+A local named `score` hides the global inside that block. `global.score` still means the shared one:
+
+```text
+fn main()
+  let score = 10
+  global.score += 1
+  print(score)          # 10
+  print(global.score)   # the shared score
+```
+
+`global fn clamp(...)` is a function in that same bag. Its body still sees the private names of the file it was written in. Two files cannot declare the same global name.
+
+`global` is not a module you can import. A file cannot be named `global.indy`.
+
+There is still only one `memory` line, on the entry file. Every module uses that same buffer.
+
 ## Choices and loops
 
 ### if
@@ -512,6 +595,30 @@ fn main()
 | `view_f64(ptr)` | `f64` | 8 |
 
 You can name these types on parameters and `let` annotations: `px: view_u8`. Indexing past the buffer traps, the same as `load_*`.
+
+### Writing bytes
+
+A view writes when you assign to an index. `store_u8` is the same write without a view. `memory_fill` sets a whole range. `memory_copy` copies bytes that are already in the buffer.
+
+```text
+memory 1
+
+const PIXELS: i32 = 0
+
+fn main()
+  let px = view_u8(PIXELS)
+  px[0] = 255          # red
+  px[1] = 128          # green
+  px[2] = 0            # blue
+  px[3] = 255          # alpha
+  store_u8(PIXELS + 4, 10)
+  memory_fill(PIXELS + 8, 0, 16)     # 16 zero bytes
+  memory_copy(PIXELS + 32, PIXELS, 4)
+  print(px[0])
+  print(px[32])
+```
+
+`view_u8` stores the low 8 bits, so the value you assign is an `i32` from 0 through 255. There is no `i8` or `i16` local. A byte in memory is an `i32` of that width, read back through `view_u8` or `load_u8`.
 
 ```text
 memory_fill(16, 0, 8)

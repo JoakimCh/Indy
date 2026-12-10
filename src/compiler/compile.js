@@ -1,4 +1,5 @@
 import { parseSource } from "./parser.js";
+import { linkProgram } from "./link.js";
 import {
   TypeError,
   resolveAstType,
@@ -33,8 +34,8 @@ function err(msg, span) {
   throw new TypeError(msg, span);
 }
 
-export function compile(source) {
-  const program = parseSource(source);
+export function compile(source, options = {}) {
+  const program = linkProgram(parseSource(source), options);
   const ctx = analyze(program);
   const ir = lower(program, ctx);
   const wat = emitWat(ir);
@@ -53,7 +54,14 @@ function analyze(program) {
       type: null,
       ast: f,
     }));
-    structs.set(s.name, { name: s.name, fields, span: s.span });
+    structs.set(s.name, {
+      name: s.name,
+      fields,
+      span: s.span,
+      pub: !!s.pub,
+      moduleName: s.moduleName || null,
+      shortName: s.shortName || s.name,
+    });
   }
 
   const aliases = new Map();
@@ -71,6 +79,8 @@ function analyze(program) {
     }
   }
 
+  const globalNS = { consts: new Map(), vars: new Map(), funcs: new Map() };
+
   const consts = new Map();
   for (const c of program.consts) {
     if (consts.has(c.name)) err(`duplicate const '${c.name}'`, c.span);
@@ -80,7 +90,16 @@ function analyze(program) {
     if (!isAssignable(initT, t)) {
       err(`const type ${typeName(t)} != init ${typeName(initT)}`, c.span);
     }
-    consts.set(c.name, { name: c.name, type: t, init: c.init, span: c.span });
+    consts.set(c.name, {
+      name: c.name,
+      type: t,
+      init: c.init,
+      span: c.span,
+      shortName: c.shortName || c.name,
+      globalNs: !!c.globalNs,
+      pub: !!c.pub,
+      moduleName: c.moduleName || null,
+    });
   }
 
   const memory = program.memory
@@ -157,7 +176,7 @@ function analyze(program) {
         assertHostType(unwrapNullable(returnType), "return", fn.span);
       }
     }
-    funcs.set(fn.name, {
+    const info = {
       name: fn.name,
       params,
       returnType,
@@ -165,11 +184,193 @@ function analyze(program) {
       builtin: false,
       extern: !!fn.extern,
       importModule: fn.importModule || "env",
-      exported: !!fn.exported || fn.name === "main",
-    });
+      exported: !!fn.exported || fn.shortName === "main" || fn.name === "main",
+      pub: !!fn.pub || !!fn.exported || fn.shortName === "main" || fn.name === "main",
+      globalNs: !!fn.globalNs,
+      moduleName: fn.moduleName || null,
+      shortName: fn.shortName || fn.name,
+    };
+    funcs.set(fn.name, info);
+    if (fn.globalNs) {
+      if (globalNS.funcs.has(info.shortName) || funcs.has(info.shortName) && info.shortName !== fn.name) {
+        err(`duplicate global fn '${info.shortName}'`, fn.span);
+      }
+      if (isReservedGlobal(info.shortName)) err(`'${info.shortName}' is reserved`, fn.span);
+      globalNS.funcs.set(info.shortName, info);
+    }
   }
 
-  return { structs, funcs, aliases, consts, memory };
+  const varList = [];
+  for (const v of program.vars ?? []) {
+    const annotated = v.type ? resolveAstType(v.type, structs, aliases) : null;
+    const initT = typeOfConstInit(v.init, annotated);
+    const t = annotated ?? initT;
+    if (!isAssignable(initT, t)) err("variable type mismatch", v.span);
+    if (v.globalNs && isReservedGlobal(v.shortName)) err(`'${v.shortName}' is reserved`, v.span);
+    const rec = {
+      gid: v.gid,
+      shortName: v.shortName,
+      type: t,
+      mutable: v.mutable !== false,
+      pub: !!v.pub,
+      globalNs: !!v.globalNs,
+      moduleName: v.moduleName,
+      literal: literalInit(v.init, t, v.span),
+    };
+    if (v.globalNs) {
+      if (globalNS.vars.has(v.shortName) || globalNS.consts.has(v.shortName)) {
+        err(`duplicate global '${v.shortName}'`, v.span);
+      }
+      globalNS.vars.set(v.shortName, rec);
+    } else if (varList.some((r) => r.gid === rec.gid)) {
+      err(`duplicate '${v.shortName}'`, v.span);
+    }
+    varList.push(rec);
+  }
+
+  for (const c of consts.values()) {
+    if (c.globalNs) {
+      if (globalNS.vars.has(c.shortName) || globalNS.consts.has(c.shortName)) {
+        err(`duplicate global '${c.shortName}'`, c.span);
+      }
+      if (isReservedGlobal(c.shortName)) err(`'${c.shortName}' is reserved`, c.span);
+      globalNS.consts.set(c.shortName, c);
+    }
+  }
+
+  const modules = new Map();
+  for (const [modName, table] of Object.entries(program.moduleTable ?? {})) {
+    const mod = {
+      name: modName,
+      funcs: new Map(),
+      consts: new Map(),
+      vars: new Map(),
+      structs: new Map(Object.entries(table.structs ?? {})),
+      aliases: new Map(Object.entries(table.aliases ?? {})),
+    };
+    for (const [short, internal] of Object.entries(table.funcs ?? {})) {
+      if (!short) continue;
+      const info = funcs.get(internal);
+      if (info) mod.funcs.set(short, info);
+    }
+    for (const [short, internal] of Object.entries(table.consts ?? {})) {
+      const c = consts.get(internal);
+      if (c) mod.consts.set(short, c);
+    }
+    for (const [short, gid] of Object.entries(table.vars ?? {})) {
+      const rec = varList.find((r) => r.gid === gid);
+      if (rec) mod.vars.set(short, rec);
+    }
+    modules.set(modName, mod);
+  }
+
+  return {
+    structs,
+    funcs,
+    aliases,
+    consts,
+    memory,
+    modules,
+    globalNS,
+    varList,
+    entryModule: program.entryModule || "main",
+    currentModule: program.entryModule || "main",
+  };
+}
+
+function isReservedGlobal(name) {
+  return name === "print" || name === "str" || name.startsWith("memory_") || name.startsWith("load_") || name.startsWith("store_") || name.startsWith("view_");
+}
+
+function literalInit(expr, type, span) {
+  if (expr.kind === "BoolLit") return { kind: "i32", value: expr.value ? 1 : 0 };
+  if (expr.kind === "FloatLit") return { kind: "f64", value: expr.value };
+  if (expr.kind === "StringLit") {
+    return { kind: "string", value: expr.parts.map((p) => p.value).join("") };
+  }
+  if (expr.kind === "IntLit") {
+    if (type.kind === "i64") return { kind: "i64", value: BigInt(expr.value) };
+    return { kind: "i32", value: expr.value | 0 };
+  }
+  if (expr.kind === "Unary" && expr.op === "-" && expr.expr.kind === "IntLit") {
+    if (type.kind === "i64") return { kind: "i64", value: -BigInt(expr.expr.value) };
+    return { kind: "i32", value: -(expr.expr.value | 0) };
+  }
+  if (expr.kind === "Unary" && expr.op === "-" && expr.expr.kind === "FloatLit") {
+    return { kind: "f64", value: -expr.expr.value };
+  }
+  err("global and module variables must start as a literal", span);
+}
+
+function assignableVar(target, env, ctx) {
+  let rec = null;
+  if (target.kind === "GlobalRef") rec = ctx.globalNS?.vars.get(target.name) ?? null;
+  else if (target.kind === "Ident") {
+    const hit = lookupName(target.name, env, ctx);
+    if (hit?.kind === "var") rec = hit.v;
+  } else if (target.kind === "Member" && target.object.kind === "Ident") {
+    const mod = moduleRecord(target.object.name, env, ctx);
+    const hit = mod && visibleMember(mod, target.name, ctx, target.span);
+    if (hit?.kind === "var") rec = hit.v;
+  }
+  if (!rec) err("invalid assignment target", target.span);
+  if (!rec.mutable) err(`cannot assign to '${target.kind === "GlobalRef" ? "global." : ""}${target.name}'`, target.span);
+  return rec;
+}
+
+function currentMod(ctx) {
+  if (!ctx.modules || !ctx.currentModule) return null;
+  return ctx.modules.get(ctx.currentModule) ?? null;
+}
+
+function lookupName(name, env, ctx) {
+  if (env?.types?.has(name)) return { kind: "local" };
+  const mod = currentMod(ctx);
+  if (mod?.consts.has(name)) return { kind: "const", c: mod.consts.get(name) };
+  if (mod?.vars.has(name)) return { kind: "var", v: mod.vars.get(name) };
+  if (mod?.funcs.has(name)) return { kind: "func", fn: mod.funcs.get(name) };
+  if (mod?.structs.has(name)) return { kind: "struct", structName: mod.structs.get(name) };
+  if (ctx.globalNS?.consts.has(name)) return { kind: "const", c: ctx.globalNS.consts.get(name) };
+  if (ctx.globalNS?.vars.has(name)) return { kind: "var", v: ctx.globalNS.vars.get(name) };
+  if (ctx.globalNS?.funcs.has(name)) return { kind: "func", fn: ctx.globalNS.funcs.get(name) };
+  if (ctx.consts.has(name)) return { kind: "const", c: ctx.consts.get(name) };
+  if (ctx.funcs.has(name)) {
+    const fn = ctx.funcs.get(name);
+    if (fn.builtin || fn.extern || !mod) return { kind: "func", fn };
+  }
+  return null;
+}
+
+function moduleRecord(name, env, ctx) {
+  if (!ctx.modules?.has(name)) return null;
+  if (env?.types?.has(name)) return null;
+  return ctx.modules.get(name);
+}
+
+function visibleMember(mod, name, ctx, span) {
+  const pubErr = () => err(`'${mod.name}.${name}' is private`, span);
+  if (mod.funcs.has(name)) {
+    const fn = mod.funcs.get(name);
+    if (!fn.pub && mod.name !== ctx.currentModule) pubErr();
+    return { kind: "func", fn };
+  }
+  if (mod.consts.has(name)) {
+    const c = mod.consts.get(name);
+    if (!c.pub && mod.name !== ctx.currentModule) pubErr();
+    return { kind: "const", c };
+  }
+  if (mod.vars.has(name)) {
+    const v = mod.vars.get(name);
+    if (!v.pub && mod.name !== ctx.currentModule) pubErr();
+    return { kind: "var", v };
+  }
+  if (mod.structs.has(name)) {
+    const full = mod.structs.get(name);
+    const s = ctx.structs.get(full);
+    if (s && !s.pub && mod.name !== ctx.currentModule) pubErr();
+    return { kind: "struct", structName: full };
+  }
+  return null;
 }
 
 function typeOfConstInit(expr, expected = null) {
@@ -243,6 +444,11 @@ function hostWasmResult(t) {
 
 function lower(program, ctx) {
   const stringConsts = new Map();
+  for (const v of ctx.varList ?? []) {
+    if (v.literal?.kind === "string" && !stringConsts.has(v.literal.value)) {
+      stringConsts.set(v.literal.value, v.literal.value);
+    }
+  }
   const intern = (text) => {
     if (!stringConsts.has(text)) stringConsts.set(text, text);
     return text;
@@ -388,6 +594,7 @@ function lower(program, ctx) {
     functions: funcIris,
     exports,
     memory: ctx.memory,
+    globals: ctx.varList ?? [],
   };
 }
 
@@ -420,6 +627,7 @@ function wasmValType(t) {
 }
 
 function lowerFunction(fn, ctx, tools) {
+  ctx.currentModule = fn.moduleName || ctx.entryModule;
   const locals = [];
   const localIndex = new Map();
   const mutableLocals = new Map();
@@ -541,9 +749,21 @@ function typeOfExpr(expr, env, ctx, tools, expected = null) {
       return tyString();
     }
     case "Ident": {
-      if (ctx.consts.has(expr.name)) return ctx.consts.get(expr.name).type;
-      if (!env.types.has(expr.name)) err(`undefined variable '${expr.name}'`, expr.span);
-      return env.types.get(expr.name);
+      const hit = lookupName(expr.name, env, ctx);
+      if (hit?.kind === "const") return hit.c.type;
+      if (hit?.kind === "var") return hit.v.type;
+      if (hit?.kind === "local") return env.types.get(expr.name);
+      if (hit?.kind === "func") err(`'${expr.name}' is a function, not a value`, expr.span);
+      err(`undefined variable '${expr.name}'`, expr.span);
+      break;
+    }
+    case "GlobalRef": {
+      const v = ctx.globalNS?.vars.get(expr.name);
+      const c = ctx.globalNS?.consts.get(expr.name);
+      if (v) return v.type;
+      if (c) return c.type;
+      err(`undefined global '${expr.name}'`, expr.span);
+      break;
     }
     case "ArrayNew": {
       const el = resolveAstType(expr.elementType, ctx.structs, ctx.aliases);
@@ -564,6 +784,8 @@ function typeOfExpr(expr, env, ctx, tools, expected = null) {
       return tyArray(el);
     }
     case "StructNew": {
+      const mod = currentMod(ctx);
+      if (!expr.name.includes(".") && mod?.structs.has(expr.name)) expr.name = mod.structs.get(expr.name);
       const s = ctx.structs.get(expr.name);
       if (!s) err(`unknown struct '${expr.name}'`, expr.span);
       tools.ensureStructHeap(expr.name);
@@ -602,6 +824,17 @@ function typeOfExpr(expr, env, ctx, tools, expected = null) {
       return tyStruct(expr.name);
     }
     case "Member": {
+      if (expr.object.kind === "Ident") {
+        const mod = moduleRecord(expr.object.name, env, ctx);
+        if (mod) {
+          const hit = visibleMember(mod, expr.name, ctx, expr.span);
+          if (!hit) err(`'${mod.name}' has no '${expr.name}'`, expr.span);
+          if (hit.kind === "const") return hit.c.type;
+          if (hit.kind === "var") return hit.v.type;
+          if (hit.kind === "func") err(`'${mod.name}.${expr.name}' is a function, not a value`, expr.span);
+          err(`'${mod.name}.${expr.name}' is a type, not a value`, expr.span);
+        }
+      }
       const objT = typeOfExpr(expr.object, env, ctx, tools);
       if (isNullable(objT)) err("dereference nullable with if let or ?? first", expr.span);
       if (expr.name === "len") {
@@ -624,9 +857,35 @@ function typeOfExpr(expr, env, ctx, tools, expected = null) {
       return objT.element;
     }
     case "Call": {
-      if (expr.callee.kind !== "Ident") err("only simple calls supported", expr.span);
-      const name = expr.callee.name;
-      const fn = ctx.funcs.get(name);
+      let fn = null;
+      let structName = null;
+      if (expr.callee.kind === "Ident") {
+        const hit = lookupName(expr.callee.name, env, ctx);
+        if (hit?.kind === "func") fn = hit.fn;
+        else if (hit?.kind === "struct") structName = hit.structName;
+        else if (ctx.funcs.has(expr.callee.name)) fn = ctx.funcs.get(expr.callee.name);
+      } else if (expr.callee.kind === "Member" && expr.callee.object.kind === "Ident") {
+        const mod = moduleRecord(expr.callee.object.name, env, ctx);
+        if (mod) {
+          const hit = visibleMember(mod, expr.callee.name, ctx, expr.span);
+          if (hit?.kind === "func") fn = hit.fn;
+          else if (hit?.kind === "struct") structName = hit.structName;
+          else err(`'${mod.name}.${expr.callee.name}' is not a function`, expr.span);
+        }
+      }
+      if (structName) {
+        expr.structName = structName;
+        return typeOfExpr(
+          { kind: "StructNew", name: structName, args: expr.args, span: expr.span },
+          env,
+          ctx,
+          tools,
+          expected
+        );
+      }
+      if (!fn) err("only simple calls supported", expr.span);
+      const name = fn.shortName && fn.builtin ? fn.name : fn.name;
+      expr.callee = { kind: "Ident", name: fn.name, span: expr.callee.span };
       if (!fn) err(`unknown function '${name}'`, expr.span);
       if (fn.builtin) {
         if (fn.memory) {
@@ -758,9 +1017,14 @@ function emitExpression(expr, env, ctx, tools, state, expected = null) {
       emitNull(n, tools, body);
       break;
     }
-    case "Ident":
-      if (ctx.consts.has(expr.name)) {
-        emitConstValue(ctx.consts.get(expr.name), tools, body);
+    case "Ident": {
+      const hit = lookupName(expr.name, env, ctx);
+      if (hit?.kind === "const") {
+        emitConstValue(hit.c, tools, body);
+        break;
+      }
+      if (hit?.kind === "var") {
+        body.push({ op: "global.get", gid: hit.v.gid });
         break;
       }
       {
@@ -779,6 +1043,7 @@ function emitExpression(expr, env, ctx, tools, state, expected = null) {
         }
       }
       break;
+    }
     case "StringLit":
       emitString(expr, env, ctx, tools, state);
       break;
@@ -811,7 +1076,23 @@ function emitExpression(expr, env, ctx, tools, state, expected = null) {
       body.push({ op: "struct.new", typeIdx });
       break;
     }
+    case "GlobalRef": {
+      const v = ctx.globalNS?.vars.get(expr.name);
+      const c = ctx.globalNS?.consts.get(expr.name);
+      if (c) emitConstValue(c, tools, body);
+      else body.push({ op: "global.get", gid: v.gid });
+      break;
+    }
     case "Member": {
+      if (expr.object.kind === "Ident") {
+        const mod = moduleRecord(expr.object.name, env, ctx);
+        if (mod) {
+          const hit = visibleMember(mod, expr.name, ctx, expr.span);
+          if (hit?.kind === "const") emitConstValue(hit.c, tools, body);
+          else if (hit?.kind === "var") body.push({ op: "global.get", gid: hit.v.gid });
+          break;
+        }
+      }
       if (expr.name === "len") {
         emitExpression(expr.object, env, ctx, tools, state);
         body.push({ op: "array.len" });
@@ -838,6 +1119,16 @@ function emitExpression(expr, env, ctx, tools, state, expected = null) {
       break;
     }
     case "Call": {
+      if (expr.structName) {
+        emitExpression(
+          { kind: "StructNew", name: expr.structName, args: expr.args, span: expr.span },
+          env,
+          ctx,
+          tools,
+          state
+        );
+        break;
+      }
       const name = expr.callee.name;
       const fn = ctx.funcs.get(name);
       if (fn.builtin && name === "print") {
@@ -1247,8 +1538,23 @@ const UPDATE_BIN = {
 
 function bindPlace(target, env, ctx, tools, state) {
   const { body, addLocal } = state;
+  if (target.kind === "GlobalRef" || (target.kind === "Ident" && lookupName(target.name, env, ctx)?.kind === "var") || (target.kind === "Member" && target.object.kind === "Ident" && moduleRecord(target.object.name, env, ctx))) {
+    const rec = assignableVar(target, env, ctx);
+    return {
+      type: rec.type,
+      capture() {},
+      load() {
+        body.push({ op: "global.get", gid: rec.gid });
+      },
+      store(val) {
+        body.push({ op: "local.get", index: val });
+        body.push({ op: "global.set", gid: rec.gid });
+      },
+    };
+  }
   if (target.kind === "Ident") {
-    if (ctx.consts.has(target.name)) err(`cannot assign to const '${target.name}'`, target.span);
+    const hit = lookupName(target.name, env, ctx);
+    if (hit?.kind === "const") err(`cannot assign to const '${target.name}'`, target.span);
     if (!env.types.has(target.name)) err(`undefined '${target.name}'`, target.span);
     if (!state.mutableLocals.get(target.name)) {
       err(
@@ -1455,8 +1761,17 @@ function emitStmt(stmt, ctxx) {
       break;
     }
     case "Assign": {
+      if (stmt.target.kind === "GlobalRef" || (stmt.target.kind === "Ident" && lookupName(stmt.target.name, env, ctx)?.kind === "var") || (stmt.target.kind === "Member" && stmt.target.object.kind === "Ident" && moduleRecord(stmt.target.object.name, env, ctx))) {
+        const rec = assignableVar(stmt.target, env, ctx);
+        const vt = typeExpr(stmt.value, rec.type);
+        if (!isAssignable(vt, rec.type)) err("assign type mismatch", stmt.span);
+        emitExpr(stmt.value, rec.type);
+        body.push({ op: "global.set", gid: rec.gid });
+        break;
+      }
       if (stmt.target.kind === "Ident") {
-        if (ctx.consts.has(stmt.target.name)) err(`cannot assign to const '${stmt.target.name}'`, stmt.span);
+        const hit = lookupName(stmt.target.name, env, ctx);
+        if (hit?.kind === "const") err(`cannot assign to const '${stmt.target.name}'`, stmt.span);
         if (!env.types.has(stmt.target.name)) err(`undefined '${stmt.target.name}'`, stmt.span);
         if (!mutableLocals.get(stmt.target.name)) {
           err(

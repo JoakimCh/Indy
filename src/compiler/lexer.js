@@ -24,6 +24,11 @@ const KEYWORDS = new Set([
   "and",
   "or",
   "not",
+  "import",
+  "module",
+  "pub",
+  "global",
+  "as",
 ]);
 
 export class LexError extends Error {

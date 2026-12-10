@@ -26,6 +26,11 @@ const INDENT_KW = new Set([
   "and",
   "or",
   "not",
+  "import",
+  "module",
+  "pub",
+  "global",
+  "as",
 ]);
 
 const INDENT_TYPES = new Set([

@@ -74,13 +74,19 @@ class Parser {
 
   parseType() {
     const t = this.expect("IDENT", "expected type");
+    let typeName = t.value;
+    if (this.at("DOT")) {
+      this.advance();
+      const member = this.expect("IDENT", "expected type name");
+      typeName = `${t.value}.${member.value}`;
+    }
     let ty;
     if (this.at("LBRACK")) {
       this.advance();
       this.expect("RBRACK", "expected ] in array type");
-      ty = ast.typeArray(ast.typeNamed(t.value, spanOf(t)), spanOf(t));
+      ty = ast.typeArray(ast.typeNamed(typeName, spanOf(t)), spanOf(t));
     } else {
-      ty = ast.typeNamed(t.value, spanOf(t));
+      ty = ast.typeNamed(typeName, spanOf(t));
     }
     if (this.at("QUESTION")) {
       const q = this.advance();
@@ -152,6 +158,12 @@ class Parser {
       const e = this.parseExpr();
       this.expect("RPAREN", "expected )");
       return e;
+    }
+    if (this.at("GLOBAL")) {
+      const g = this.advance();
+      this.expect("DOT", "expected .name after global");
+      const name = this.expect("IDENT", "expected global name");
+      return ast.globalRef(name.value, spanOf(g));
     }
     if (this.at("IDENT")) {
       const id = this.advance();
@@ -521,7 +533,7 @@ class Parser {
     return ast.typeAlias(name.value, type, spanOf(start));
   }
 
-  parseConst() {
+  parseConst(extras = {}) {
     const start = this.expect("CONST");
     const name = this.expect("IDENT", "expected const name");
     let type = null;
@@ -532,7 +544,21 @@ class Parser {
     this.expect("EQ", "expected =");
     const init = this.parseExpr();
     this.expect("NEWLINE", "expected newline after const");
-    return ast.constDef(name.value, type, init, spanOf(start));
+    return ast.constDef(name.value, type, init, spanOf(start), extras);
+  }
+
+  parseVar(extras = {}) {
+    const start = this.expect("MUT");
+    const name = this.expect("IDENT", "expected variable name");
+    let type = null;
+    if (this.at("COLON")) {
+      this.advance();
+      type = this.parseType();
+    }
+    this.expect("EQ", "expected =");
+    const init = this.parseExpr();
+    this.expect("NEWLINE", "expected newline after variable");
+    return ast.varDef(name.value, type, init, spanOf(start), extras);
   }
 
   parseMemory() {
@@ -577,13 +603,15 @@ class Parser {
     return { name: name.value, params, returnType };
   }
 
-  parseFn(exported = false) {
+  parseFn(exported = false, extras = {}) {
     const start = this.expect("FN");
     const sig = this.parseFnSignature();
     this.expect("NEWLINE");
     const exportedFlag = exported || sig.name === "main";
     return ast.fnDef(sig.name, sig.params, sig.returnType, this.parseBlock(), spanOf(start), {
       exported: exportedFlag,
+      pub: extras.pub || exportedFlag,
+      globalNs: !!extras.globalNs,
     });
   }
 
@@ -607,44 +635,180 @@ class Parser {
     });
   }
 
-  parseProgram() {
-    const structs = [];
-    const funcs = [];
-    const aliases = [];
-    const consts = [];
-    let memory = null;
+  emptyBucket() {
+    return {
+      structs: [],
+      funcs: [],
+      aliases: [],
+      consts: [],
+      vars: [],
+      imports: [],
+      modules: [],
+      memory: null,
+    };
+  }
+
+  parseImport() {
+    const start = this.expect("IMPORT");
+    const name = this.expect("IDENT", "expected module name");
+    let alias = name.value;
+    if (this.at("AS")) {
+      this.advance();
+      const asName = this.expect("IDENT", "expected import alias");
+      alias = asName.value;
+    }
+    this.expect("NEWLINE", "expected newline after import");
+    return { name: name.value, alias, span: spanOf(start) };
+  }
+
+  parseModule() {
+    const start = this.expect("MODULE");
+    const name = this.expect("IDENT", "expected module name");
+    this.expect("NEWLINE", "expected newline after module name");
+    this.expect("INDENT", "expected indented module body");
+    const inner = this.parseItems({ nested: true });
+    this.expect("DEDENT", "expected dedent after module");
+    if (inner.imports.length || inner.modules.length || inner.memory) {
+      throw new ParseError(
+        "a module body cannot contain import, module, or memory",
+        name.line,
+        name.col
+      );
+    }
+    return { name: name.value, ...inner, span: spanOf(start) };
+  }
+
+  parseItems({ nested = false } = {}) {
+    const bucket = this.emptyBucket();
     this.skipNewlines();
-    while (!this.at("EOF")) {
-      if (this.at("STRUCT")) structs.push(this.parseStruct());
-      else if (this.at("TYPE")) aliases.push(this.parseTypeAlias());
-      else if (this.at("CONST")) consts.push(this.parseConst());
-      else if (this.at("MEMORY")) {
-        if (memory) {
-          const t = this.peek();
-          throw new ParseError("only one memory declaration is allowed", t.line, t.col);
-        }
-        memory = this.parseMemory();
-      } else if (this.at("EXPORT")) {
-        this.advance();
-        if (this.at("EXTERN")) funcs.push(this.parseExtern(true));
-        else if (this.at("FN")) funcs.push(this.parseFn(true));
-        else {
-          const t = this.peek();
-          throw new ParseError(`expected fn or extern after export, got ${t.kind}`, t.line, t.col);
-        }
-      } else if (this.at("EXTERN")) funcs.push(this.parseExtern(false));
-      else if (this.at("FN")) funcs.push(this.parseFn(false));
-      else {
-        const t = this.peek();
-        throw new ParseError(
-          `expected struct, type, const, memory, extern, export, or fn, got ${t.kind}`,
-          t.line,
-          t.col
-        );
-      }
+    while (!this.at("EOF") && !(nested && this.at("DEDENT"))) {
+      this.parseItem(bucket, { nested });
       this.skipNewlines();
     }
-    return ast.program(structs, funcs, { line: 1, col: 1 }, { aliases, consts, memory });
+    return bucket;
+  }
+
+  parseItem(bucket, { nested }) {
+    let isPub = false;
+    let globalNs = false;
+    if (this.at("PUB")) {
+      isPub = true;
+      this.advance();
+    }
+    if (this.at("GLOBAL")) {
+      globalNs = true;
+      this.advance();
+    }
+    if (isPub && globalNs) {
+      const t = this.peek();
+      throw new ParseError("global bindings are already shared; drop pub", t.line, t.col);
+    }
+    const extras = { pub: isPub, globalNs };
+
+    if (this.at("IMPORT")) {
+      if (isPub || globalNs || nested) {
+        const t = this.peek();
+        throw new ParseError("import belongs at the top of the entry file", t.line, t.col);
+      }
+      bucket.imports.push(this.parseImport());
+      return;
+    }
+    if (this.at("MODULE")) {
+      if (isPub || globalNs || nested) {
+        const t = this.peek();
+        throw new ParseError("module belongs at the top of the entry file", t.line, t.col);
+      }
+      bucket.modules.push(this.parseModule());
+      return;
+    }
+    if (this.at("MUT")) {
+      const v = this.parseVar(extras);
+      if (globalNs) v.globalNs = true;
+      bucket.vars.push(v);
+      return;
+    }
+    if (this.at("STRUCT")) {
+      const s = this.parseStruct();
+      s.pub = isPub;
+      s.globalNs = globalNs;
+      if (globalNs) {
+        const t = s.span;
+        throw new ParseError("structs stay in their module; drop global", t.line, t.col);
+      }
+      bucket.structs.push(s);
+      return;
+    }
+    if (this.at("TYPE")) {
+      const a = this.parseTypeAlias();
+      a.pub = isPub;
+      if (globalNs) {
+        throw new ParseError("type aliases stay in their module; drop global", a.span.line, a.span.col);
+      }
+      bucket.aliases.push(a);
+      return;
+    }
+    if (this.at("CONST")) {
+      bucket.consts.push(this.parseConst(extras));
+      return;
+    }
+    if (this.at("MEMORY")) {
+      if (isPub || globalNs || nested) {
+        const t = this.peek();
+        throw new ParseError("memory belongs to the entry file", t.line, t.col);
+      }
+      if (bucket.memory) {
+        const t = this.peek();
+        throw new ParseError("only one memory declaration is allowed", t.line, t.col);
+      }
+      bucket.memory = this.parseMemory();
+      return;
+    }
+    if (this.at("EXPORT")) {
+      if (globalNs) {
+        const t = this.peek();
+        throw new ParseError("export is for the host, not the global namespace", t.line, t.col);
+      }
+      this.advance();
+      if (this.at("EXTERN")) bucket.funcs.push(this.parseExtern(true));
+      else if (this.at("FN")) bucket.funcs.push(this.parseFn(true, { pub: true }));
+      else {
+        const t = this.peek();
+        throw new ParseError(`expected fn or extern after export, got ${t.kind}`, t.line, t.col);
+      }
+      return;
+    }
+    if (this.at("EXTERN")) {
+      if (globalNs) {
+        const t = this.peek();
+        throw new ParseError("extern is a host import; drop global", t.line, t.col);
+      }
+      const fn = this.parseExtern(false);
+      fn.pub = isPub;
+      bucket.funcs.push(fn);
+      return;
+    }
+    if (this.at("FN")) {
+      bucket.funcs.push(this.parseFn(false, extras));
+      return;
+    }
+    const t = this.peek();
+    throw new ParseError(
+      `expected import, module, struct, type, const, mut, memory, extern, export, or fn, got ${t.kind}`,
+      t.line,
+      t.col
+    );
+  }
+
+  parseProgram() {
+    const items = this.parseItems({ nested: false });
+    return ast.program(items.structs, items.funcs, { line: 1, col: 1 }, {
+      aliases: items.aliases,
+      consts: items.consts,
+      vars: items.vars,
+      memory: items.memory,
+      imports: items.imports,
+      modules: items.modules,
+    });
   }
 }
 

@@ -1,0 +1,346 @@
+/**
+ * Resolve `import` and `module` into one program the rest of the compiler can lower.
+ * A file with neither is returned unchanged apart from an entry-module tag.
+ */
+import { readFileSync } from "node:fs";
+import { dirname, basename, resolve as resolvePath } from "node:path";
+import { parseSource } from "./parser.js";
+import { TypeError } from "./types.js";
+
+const RESERVED_MODULES = new Set(["global", "env"]);
+
+function fail(msg, span) {
+  throw new TypeError(msg, span);
+}
+
+function typeText(node) {
+  if (!node) return "";
+  if (node.kind === "TypeNamed") return node.name;
+  if (node.kind === "TypeArray") return `${typeText(node.element)}[]`;
+  if (node.kind === "TypeNullable") return `${typeText(node.inner)}?`;
+  return "";
+}
+
+function externKey(fn) {
+  const params = fn.params.map((p) => typeText(p.type)).join(",");
+  return `${fn.importModule || "env"}:${fn.name}(${params})->${typeText(fn.returnType)}`;
+}
+
+function walkTypes(node, visit) {
+  if (!node || typeof node !== "object") return;
+  if (node.kind === "TypeNamed" || node.kind === "TypeArray" || node.kind === "TypeNullable") {
+    visit(node);
+  }
+  if (node.kind === "TypeArray") walkTypes(node.element, visit);
+  if (node.kind === "TypeNullable") walkTypes(node.inner, visit);
+}
+
+function qualifyType(node, known) {
+  walkTypes(node, (t) => {
+    if (t.kind === "TypeNamed" && !t.name.includes(".") && known.has(t.name)) {
+      t.name = known.get(t.name);
+    }
+  });
+}
+
+function walkExpr(node, fn) {
+  if (!node || typeof node !== "object") return;
+  fn(node);
+  switch (node.kind) {
+    case "Binary":
+      walkExpr(node.left, fn);
+      walkExpr(node.right, fn);
+      break;
+    case "Unary":
+      walkExpr(node.expr, fn);
+      break;
+    case "Call":
+      walkExpr(node.callee, fn);
+      node.args.forEach((a) => walkExpr(a.kind === "LabeledArg" ? a.value : a, fn));
+      break;
+    case "Member":
+    case "Index":
+      walkExpr(node.object, fn);
+      if (node.index) walkExpr(node.index, fn);
+      break;
+    case "StructNew":
+      node.args.forEach((a) => walkExpr(a.kind === "LabeledArg" ? a.value : a, fn));
+      break;
+    case "ArrayNew":
+      walkExpr(node.length, fn);
+      break;
+    case "ArrayLit":
+      node.elements.forEach((e) => walkExpr(e, fn));
+      break;
+    case "StringLit":
+      for (const p of node.parts) {
+        if (p.kind === "expr") walkExpr(p.value, fn);
+      }
+      break;
+    default:
+      break;
+  }
+}
+
+function walkStmt(stmt, fn) {
+  if (!stmt) return;
+  walkExpr(stmt.expr, fn);
+  walkExpr(stmt.init, fn);
+  walkExpr(stmt.value, fn);
+  walkExpr(stmt.cond, fn);
+  if (stmt.target) walkExpr(stmt.target, fn);
+  if (stmt.thenBlock) stmt.thenBlock.stmts.forEach((s) => walkStmt(s, fn));
+  if (stmt.elseBlock?.stmts) stmt.elseBlock.stmts.forEach((s) => walkStmt(s, fn));
+  else if (stmt.elseBlock) walkStmt(stmt.elseBlock, fn);
+  if (stmt.body?.stmts) stmt.body.stmts.forEach((s) => walkStmt(s, fn));
+  if (stmt.arms) {
+    for (const arm of stmt.arms) arm.body.stmts.forEach((s) => walkStmt(s, fn));
+  }
+  if (stmt.kind === "Let" || stmt.kind === "VarDef" || stmt.kind === "ConstDef") qualifyType(stmt.type, fn.known ?? new Map());
+}
+
+function qualifyNode(node, known) {
+  if (!node || typeof node !== "object") return;
+  if (node.kind === "TypeNamed" && !String(node.name).includes(".") && known.has(node.name)) {
+    node.name = known.get(node.name);
+  }
+  if (node.kind === "StructNew" && !String(node.name).includes(".") && known.has(node.name)) {
+    node.name = known.get(node.name);
+  }
+  if (node.kind === "ArrayNew") qualifyType(node.elementType, known);
+  for (const key of ["type", "returnType", "left", "right", "expr", "init", "value", "cond", "object", "index", "callee", "target", "length"]) {
+    if (node[key]) qualifyNode(node[key], known);
+  }
+  for (const key of ["args", "elements", "stmts", "params", "fields", "arms"]) {
+    if (Array.isArray(node[key])) node[key].forEach((child) => qualifyNode(child, known));
+  }
+  if (node.body) qualifyNode(node.body, known);
+  if (node.thenBlock) qualifyNode(node.thenBlock, known);
+  if (node.elseBlock) qualifyNode(node.elseBlock, known);
+  if (node.kind === "StringLit") {
+    for (const p of node.parts) if (p.kind === "expr") qualifyNode(p.value, known);
+  }
+  if (node.kind === "LabeledArg") qualifyNode(node.value, known);
+}
+
+function qualifyBucket(bucket) {
+  const known = new Map();
+  for (const s of bucket.structs) known.set(s.shortName || s.name, s.name);
+  for (const a of bucket.aliases) {
+    qualifyType(a.type, known);
+    known.set(a.shortName || a.name, a.name);
+  }
+  for (const s of bucket.structs) qualifyNode(s, known);
+  for (const c of bucket.consts) qualifyNode(c, known);
+  for (const v of bucket.vars) qualifyNode(v, known);
+  for (const fn of bucket.funcs) {
+    if (!fn.extern) qualifyNode(fn, known);
+  }
+}
+
+function tagEntry(program, entryName) {
+  for (const s of program.structs) {
+    s.moduleName = entryName;
+    s.shortName = s.name;
+    s.pub = !!s.pub;
+  }
+  for (const a of program.aliases) {
+    a.moduleName = entryName;
+    a.shortName = a.name;
+    a.pub = !!a.pub;
+  }
+  for (const c of program.consts) {
+    c.moduleName = entryName;
+    c.shortName = c.name;
+    c.pub = !!c.pub;
+  }
+  for (const v of program.vars) {
+    v.moduleName = entryName;
+    v.shortName = v.name;
+    v.gid = v.globalNs ? v.name : `${entryName}.${v.name}`;
+  }
+  for (const fn of program.funcs) {
+    fn.moduleName = entryName;
+    fn.shortName = fn.shortName || fn.name;
+    if (fn.exported) fn.pub = true;
+  }
+}
+
+function mangleModule(bucket, moduleName) {
+  if (RESERVED_MODULES.has(moduleName)) {
+    fail(`'${moduleName}' is a reserved module name`, bucket.span);
+  }
+  for (const s of bucket.structs) {
+    s.moduleName = moduleName;
+    s.shortName = s.name;
+    s.name = `${moduleName}.${s.name}`;
+    s.pub = !!s.pub;
+  }
+  for (const a of bucket.aliases) {
+    a.moduleName = moduleName;
+    a.shortName = a.name;
+    a.name = `${moduleName}.${a.name}`;
+    a.pub = !!a.pub;
+  }
+  for (const c of bucket.consts) {
+    c.moduleName = moduleName;
+    c.shortName = c.name;
+    if (!c.globalNs) c.name = `${moduleName}.${c.name}`;
+    c.pub = !!c.pub;
+  }
+  for (const v of bucket.vars) {
+    v.moduleName = moduleName;
+    v.shortName = v.name;
+    v.gid = v.globalNs ? v.name : `${moduleName}.${v.name}`;
+    if (!v.globalNs) v.name = v.gid;
+  }
+  for (const fn of bucket.funcs) {
+    fn.moduleName = moduleName;
+    fn.shortName = fn.name;
+    if (fn.exported) fail("export is only valid in the entry file", fn.span);
+    if (fn.name === "main") fail("fn main belongs in the entry file", fn.span);
+    if (!fn.extern && !fn.globalNs) fn.name = `${moduleName}.${fn.name}`;
+    fn.pub = !!fn.pub;
+  }
+  qualifyBucket(bucket);
+}
+
+function loadImports(program, options, stack, seen) {
+  if (!program.imports?.length) return;
+  if (!options.file || !options.readFile) {
+    const im = program.imports[0];
+    fail(
+      `import ${im.name} needs a file on disk; write a module block, or compile the entry .indy file`,
+      im.span
+    );
+  }
+  const dir = dirname(options.file);
+  for (const im of program.imports) {
+    if (RESERVED_MODULES.has(im.alias) || RESERVED_MODULES.has(im.name)) {
+      fail(`'${im.alias}' is a reserved module name`, im.span);
+    }
+    const path = resolvePath(dir, `${im.name}.indy`);
+    if (stack.has(path) || seen.has(im.alias)) continue;
+    let source;
+    try {
+      source = options.readFile(path);
+    } catch {
+      fail(`cannot read module '${im.name}' (${im.name}.indy next to the importer)`, im.span);
+    }
+    stack.add(path);
+    const parsed = parseSource(source);
+    if (parsed.modules?.length) {
+      fail("an imported file is one module; move nested module blocks to the entry file", parsed.modules[0].span);
+    }
+    if (parsed.memory) fail("memory belongs to the entry file", parsed.memory.span);
+    seen.set(im.alias, parsed);
+    loadImports(parsed, { ...options, file: path }, stack, seen);
+    stack.delete(path);
+  }
+}
+
+function takeItems(bucket, into, externs) {
+  for (const fn of bucket.funcs) {
+    if (fn.extern) {
+      const key = externKey(fn);
+      const prev = externs.get(fn.name);
+      if (prev && prev !== key) {
+        fail(`extern fn '${fn.name}' is declared with two different signatures`, fn.span);
+      }
+      if (!prev) {
+        externs.set(fn.name, key);
+        into.funcs.push(fn);
+      }
+      continue;
+    }
+    into.funcs.push(fn);
+  }
+  into.structs.push(...bucket.structs);
+  into.aliases.push(...bucket.aliases);
+  into.consts.push(...bucket.consts);
+  into.vars.push(...bucket.vars);
+}
+
+/**
+ * @param {object} program parsed entry
+ * @param {{ file?: string, readFile?: (path: string) => string, moduleName?: string }} [options]
+ */
+export function linkProgram(program, options = {}) {
+  const entryName =
+    options.moduleName ||
+    (options.file ? basename(options.file).replace(/\.indy$/i, "") : "main");
+  if (RESERVED_MODULES.has(entryName)) {
+    fail(`entry module cannot be named '${entryName}'`, { line: 1, col: 1 });
+  }
+
+  tagEntry(program, entryName);
+  qualifyBucket(program);
+
+  for (const mod of program.modules ?? []) {
+    if (mod.name === entryName) fail(`module '${mod.name}' clashes with the entry file`, mod.span);
+    mangleModule(mod, mod.name);
+  }
+
+  const seen = new Map();
+  loadImports(program, options, new Set(options.file ? [resolvePath(options.file)] : []), seen);
+  const externs = new Map();
+  for (const fn of program.funcs) {
+    if (fn.extern) externs.set(fn.name, externKey(fn));
+  }
+
+  const modules = [...(program.modules ?? [])];
+  for (const [alias, parsed] of seen) {
+    if (modules.some((m) => m.name === alias) || alias === entryName) {
+      fail(`module '${alias}' is declared more than once`, parsed.span ?? { line: 1, col: 1 });
+    }
+    mangleModule(parsed, alias);
+    modules.push({ name: alias, ...parsed, span: parsed.span });
+  }
+
+  const funcs = [...program.funcs];
+  const structs = [...program.structs];
+  const aliases = [...program.aliases];
+  const consts = [...program.consts];
+  const vars = [...program.vars];
+  for (const mod of modules) {
+    takeItems(mod, { funcs, structs, aliases, consts, vars }, externs);
+  }
+
+  const moduleTable = {};
+  const add = (name, short, kind, record) => {
+    if (!moduleTable[name]) {
+      moduleTable[name] = { funcs: {}, consts: {}, vars: {}, structs: {}, aliases: {} };
+    }
+    moduleTable[name][kind][short] = record;
+  };
+  add(entryName, "", "funcs", null);
+  for (const s of structs) add(s.moduleName, s.shortName, "structs", s.name);
+  for (const a of aliases) add(a.moduleName, a.shortName, "aliases", a.name);
+  for (const c of consts) {
+    if (c.globalNs) continue;
+    add(c.moduleName, c.shortName, "consts", c.name);
+  }
+  for (const v of vars) {
+    if (v.globalNs) continue;
+    add(v.moduleName, v.shortName, "vars", v.gid);
+  }
+  for (const fn of funcs) {
+    if (fn.extern || fn.globalNs) continue;
+    add(fn.moduleName, fn.shortName, "funcs", fn.name);
+  }
+
+  program.funcs = funcs;
+  program.structs = structs;
+  program.aliases = aliases;
+  program.consts = consts;
+  program.vars = vars;
+  program.entryModule = entryName;
+  program.moduleTable = moduleTable;
+  program.modules = modules;
+  return program;
+}
+
+/** Default reader used by the CLI. */
+export function readSource(path) {
+  return readFileSync(path, "utf8");
+}

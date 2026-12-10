@@ -1,0 +1,33 @@
+module math
+  pub struct Point
+    x: i32
+    y: i32
+
+  pub fn add(a: i32, b: i32) -> i32
+    a + b
+
+  fn hidden(n: i32) -> i32
+    n + 1
+
+  pub mut ticks: i32 = 0
+
+  pub fn bump() -> i32
+    ticks += hidden(0)
+    ticks
+
+  pub fn origin() -> Point
+    Point(0, 0)
+
+global mut score: i32 = 0
+
+fn main()
+  score += math.add(2, 3)
+  print(score)
+  print(math.bump())
+  print(math.bump())
+  let score = 10
+  global.score += 1
+  print(score)
+  print(global.score)
+  let p = math.origin()
+  print(p.x)

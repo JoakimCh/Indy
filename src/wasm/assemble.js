@@ -187,6 +187,10 @@ export function assemble(ir) {
     (b) => b
   );
 
+  const definedGlobals = ir.globals ?? [];
+  const globalIndex = new Map();
+  definedGlobals.forEach((g, i) => globalIndex.set(g.gid, globalImportCount + i));
+
   // --- Code section ---
   const bodies = ir.functions.map((fn) =>
     encodeBody(fn, {
@@ -194,6 +198,7 @@ export function assemble(ir) {
       funcImportCount,
       importIndex: Object.fromEntries(ir.imports.map((im, i) => [`${im.module}.${im.name}`, i])),
       stringGlobalIndex,
+      globalIndex,
       funcIndex: Object.fromEntries(ir.functions.map((f, i) => [f.name, funcImportCount + i])),
     })
   );
@@ -209,6 +214,20 @@ export function assemble(ir) {
     new Uint8Array(section(3, funcSection)),
   ];
   if (memorySection) parts.push(new Uint8Array(section(5, memorySection)));
+
+  if (definedGlobals.length) {
+    const globalSection = vec(definedGlobals, (g) => {
+      const mut = g.mutable ? 0x01 : 0x00;
+      let init;
+      if (g.literal.kind === "i32") init = bytes(0x41, ...s32(g.literal.value));
+      else if (g.literal.kind === "i64") init = bytes(0x42, ...s64(g.literal.value));
+      else if (g.literal.kind === "f64") init = bytes(0x44, ...f64(g.literal.value));
+      else init = bytes(0x23, ...u32(stringGlobalIndex.get(g.literal.value)));
+      return bytes(...encodeValType(g.type, heapTypes), mut, ...init, 0x0b);
+    });
+    parts.push(new Uint8Array(section(6, globalSection)));
+  }
+
   parts.push(new Uint8Array(section(7, exportSection)));
   parts.push(new Uint8Array(section(10, codeSection)));
 
@@ -310,6 +329,10 @@ function encodeInstr(ins, ctx) {
       return bytes(0x42, ...s64(ins.value));
     case "f64.const":
       return bytes(0x44, ...f64(ins.value));
+    case "global.get":
+      return bytes(0x23, ...u32(ctx.globalIndex.get(ins.gid)));
+    case "global.set":
+      return bytes(0x24, ...u32(ctx.globalIndex.get(ins.gid)));
     case "local.get":
       return bytes(0x20, ...u32(ins.index));
     case "local.set":

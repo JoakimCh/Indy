@@ -43,7 +43,10 @@ for (const file of cases) {
   }
 
   try {
-    const { bytes, neededEnv, exports } = compile(source);
+    const { bytes, neededEnv, exports } = compile(source, {
+      file: join(dir, file),
+      readFile: (p) => readFileSync(p, "utf8"),
+    });
     if (!WebAssembly.validate(bytes, COMPILE_OPTIONS)) {
       throw new Error("WebAssembly.validate failed");
     }
@@ -83,6 +86,33 @@ for (const file of cases) {
   } catch (e) {
     failed++;
     console.error(`FAIL ${file}`);
+    console.error(" ", e.message || e);
+  }
+}
+
+{
+  const modDir = join(root, "tests/modules");
+  const file = join(modDir, "app.indy");
+  try {
+    const source = readFileSync(file, "utf8");
+    const { bytes, neededEnv } = compile(source, {
+      file,
+      readFile: (p) => readFileSync(p, "utf8"),
+    });
+    const lines = [];
+    const instance = await instantiateIndy(bytes, (s) => lines.push(s), neededEnv);
+    runMain(instance);
+    const actual = normalize(lines.join("\n"));
+    if (actual !== "12") {
+      failed++;
+      console.error("FAIL tests/modules/app.indy");
+      console.error(" ", actual);
+    } else {
+      console.log("OK  tests/modules/app.indy");
+    }
+  } catch (e) {
+    failed++;
+    console.error("FAIL tests/modules/app.indy");
     console.error(" ", e.message || e);
   }
 }

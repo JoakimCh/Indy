@@ -39,6 +39,7 @@ Embedding and `env` / stdlib / shared memory: [`docs/HOST.md`](docs/HOST.md).
 - arithmetic, comparisons, `and` / `or` / `not`, `+=` / `++`, bitwise `~ & | ^ << >>`
 - nullable refs: `T?`, `null`, `??`
 - `memory` + load/store, views (`view_f32`, …), `memory_copy` / `memory_fill`
+- `module` / `import` / `pub`, and `global` names shared by every module
 - `export fn` / `extern fn` / `fn main`
 
 Full reference: [`docs/LANGUAGE.md`](docs/LANGUAGE.md).

@@ -1,0 +1,4 @@
+import math
+
+fn main()
+  print(math.add(math.TEN, 2))

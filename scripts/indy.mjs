@@ -75,7 +75,10 @@ function opt(name, alt) {
 
 function compileFile(file) {
   const source = readFileSync(file, "utf8");
-  const result = compile(source);
+  const result = compile(source, {
+    file: resolve(file),
+    readFile: (p) => readFileSync(p, "utf8"),
+  });
   const meta = {
     source: basename(file),
     neededEnv: result.neededEnv,
