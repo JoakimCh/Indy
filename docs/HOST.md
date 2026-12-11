@@ -77,6 +77,13 @@ exports.analyze(n);
 ```
 
 Indy `view_f32` / `view_u8` / … match `mem.f32` / `mem.u8` element indexing when the view base is 0 (or adjust the TypedArray `.subarray` / byte offset accordingly).
+
+The [systems profile](LANGUAGE.md#systems-profile-and-arena-allocation) compiles its arena allocator into the Wasm. Both loaders can instantiate it with the same imports as a standard module. If an export grows memory through `arena_init`, call `mem.refresh()` before accessing its buffers. Use `offset >>> 0` in JavaScript to interpret a returned `i32` as an unsigned byte offset.
+
+The compiler result and CLI sidecar JSON both report the source `profile`. Use `neededEnv` to decide which host functions the module needs.
+
+Modules using vector operations require a Wasm engine that supports SIMD. They use the same runtime and need no additional host imports for SIMD. Pass offsets and lengths across the JavaScript interface when sharing vector buffers.
+
 ## CLI
 
 ```bash

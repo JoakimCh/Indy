@@ -47,6 +47,19 @@ export function tyMemView(storage) {
   return { kind: "memview", storage };
 }
 
+/** The low 32 bits hold the byte offset, the high 32 bits the element count. */
+export function tyMemSlice(storage) {
+  return { kind: "memslice", storage };
+}
+
+export function isLinearView(t) {
+  return t.kind === "memview" || t.kind === "memslice";
+}
+
+export function isVector(t) {
+  return t.kind === "f32x4" || t.kind === "mask32x4";
+}
+
 export function memViewStride(t) {
   switch (t.storage) {
     case "u8":
@@ -104,7 +117,7 @@ export function typeEquals(a, b) {
   if (a.kind === "struct") return a.name === b.name;
   if (a.kind === "array") return typeEquals(a.element, b.element);
   if (a.kind === "nullable") return typeEquals(a.inner, b.inner);
-  if (a.kind === "memview") return a.storage === b.storage;
+  if (isLinearView(a)) return a.storage === b.storage;
   return true;
 }
 
@@ -121,12 +134,13 @@ export function typeName(t) {
   if (t.kind === "array") return `${typeName(t.element)}[]`;
   if (t.kind === "nullable") return `${typeName(t.inner)}?`;
   if (t.kind === "memview") return `view_${t.storage}`;
+  if (t.kind === "memslice") return `slice_${t.storage}`;
   return t.kind;
 }
 
-export function resolveAstType(node, structs, aliases = new Map()) {
+export function resolveAstType(node, structs, aliases = new Map(), profile = "standard") {
   if (node.kind === "TypeNullable") {
-    const inner = resolveAstType(node.inner, structs, aliases);
+    const inner = resolveAstType(node.inner, structs, aliases, profile);
     if (!canBeNullable(inner)) {
       throw new TypeError(`type ${typeName(inner)} cannot be nullable`, node.span);
     }
@@ -157,6 +171,14 @@ export function resolveAstType(node, structs, aliases = new Map()) {
         return tyMemView("f32");
       case "view_f64":
         return tyMemView("f64");
+      case "slice_f32":
+      case "slice_f64":
+        if (profile !== "systems") typeError(`${node.name} requires 'profile systems'`, node.span);
+        return tyMemSlice(node.name.slice("slice_".length));
+      case "f32x4":
+      case "mask32x4":
+        if (profile !== "systems") typeError(`${node.name} requires 'profile systems'`, node.span);
+        return { kind: node.name };
       default:
         if (!structs.has(node.name)) {
           throw new TypeError(`unknown type '${node.name}'`, node.span);
@@ -165,7 +187,7 @@ export function resolveAstType(node, structs, aliases = new Map()) {
     }
   }
   if (node.kind === "TypeArray") {
-    return tyArray(resolveAstType(node.element, structs, aliases));
+    return tyArray(resolveAstType(node.element, structs, aliases, profile));
   }
   throw new TypeError("invalid type", node.span);
 }

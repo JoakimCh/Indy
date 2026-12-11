@@ -1,0 +1,30 @@
+profile systems
+import buffers
+memory 1..2
+
+fn main()
+  arena_init(1)
+  let samples = arena_f32(7)
+  let window = samples[1..6]
+  let inner = window[1..4]
+  buffers.fill_f32(inner, 1.5)
+  buffers.gain_f32(inner, 2.0)
+  print(samples[2])
+  print(samples[5])
+  print(buffers.peak_f32(window))
+  print(window[5..5].len)
+  print(slice_offset(window[0..0]))
+
+  mut total = 0.0
+  let numbers = arena_f64(3)
+  numbers[0] = 1.5
+  numbers[1] = 1.00000001
+  numbers[2] = 3.5
+  let i = 77
+  for i, value in numbers[0..3]
+    if i == 0
+      continue
+    total += value
+    break
+  print(total)
+  print(i)

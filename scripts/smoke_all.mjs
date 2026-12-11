@@ -21,7 +21,10 @@ let failed = 0;
 for (const file of files) {
   const source = readFileSync(join(dir, file), "utf8");
   try {
-    const { bytes, neededEnv } = compile(source);
+    const { bytes, neededEnv } = compile(source, {
+      file: join(dir, file),
+      readFile: (path) => readFileSync(path, "utf8"),
+    });
     const lines = [];
     const extraEnv = EXTRA[file] ?? {};
     const instance = await instantiateIndy(bytes, (s) => lines.push(s), neededEnv, extraEnv);

@@ -13,6 +13,8 @@ import {
   tyStruct,
   tyArray,
   memViewElementType,
+  isLinearView,
+  isVector,
   isNumeric,
   isInt,
   isNullable,
@@ -23,6 +25,7 @@ import {
   refNeedsInit,
 } from "./types.js";
 import { currentMod, lookupName, moduleRecord, visibleMember } from "./resolve-names.js";
+import { SIMD_ARITHMETIC } from "./simd.js";
 
 export function typeOfExpr(expr, env, ctx, tools, expected = null) {
   // Each expression node belongs to one lexical scope. Unrolled copies may
@@ -64,6 +67,11 @@ function resolveCall(expr, env, ctx, tools) {
   if (hit?.kind === "func") return { fn: hit.fn };
   if (hit?.kind === "struct") {
     return { constructorExpr: { kind: "StructNew", name: hit.structName, args: expr.args, span: expr.span } };
+  }
+  if (hit?.kind === "local") {
+    const span = env.declarationOf(callee.name);
+    const where = span ? ` at ${span.line}:${span.col}` : "";
+    err(`'${callee.name}' is not callable. A local binding declared${where} has this name.`, callee.span);
   }
   if (callee.name) err(`'${callee.name}' is not callable`, callee.span);
   err("expected a function or method name", callee.span);
@@ -122,7 +130,7 @@ function checkExpression(expr, env, ctx, tools, expected) {
       break;
     }
     case "ArrayNew": {
-      const el = resolveAstType(expr.elementType, ctx.structs, ctx.aliases);
+      const el = resolveAstType(expr.elementType, ctx.structs, ctx.aliases, ctx.profile);
       if (refNeedsInit(el)) err(`array of ${typeName(el)} needs explicit element values`, expr.span);
       const lenT = typeOfExpr(expr.length, env, ctx, tools);
       if (!typeEquals(lenT, tyI32())) err("array length must be i32", expr.length.span);
@@ -197,7 +205,7 @@ function checkExpression(expr, env, ctx, tools, expected) {
       }
       const objT = typeOfExpr(expr.object, env, ctx, tools);
       if (isNullable(objT)) err("dereference nullable with if let or ?? first", expr.span);
-      if (expr.name === "len" && objT.kind === "array") return tyI32();
+      if (expr.name === "len" && (objT.kind === "array" || objT.kind === "memslice")) return tyI32();
       if (objT.kind !== "struct") err(`cannot access field on ${typeName(objT)}`, expr.span);
       const s = ctx.structs.get(objT.name);
       const field = s.fields.find((f) => f.name === expr.name);
@@ -209,11 +217,20 @@ function checkExpression(expr, env, ctx, tools, expected) {
     }
     case "Index": {
       const objT = typeOfExpr(expr.object, env, ctx, tools);
-      if (isNullable(objT)) err("index through nullable requires if let or ??", expr.span);
+      if (isNullable(objT)) err("index through nullable requires if let or ??. Unwrap it or provide a fallback before indexing.", expr.span);
       checkIndex(expr.index, env, ctx, tools);
-      if (objT.kind === "memview") return memViewElementType(objT);
+      if (isLinearView(objT)) return memViewElementType(objT);
       if (objT.kind !== "array") err("index requires an array or memory view", expr.span);
       return objT.element;
+    }
+    case "SliceRange": {
+      const object = typeOfExpr(expr.object, env, ctx, tools);
+      if (object.kind !== "memslice") err("range slicing requires a slice_f32 or slice_f64", expr.span);
+      if (typeOfExpr(expr.start, env, ctx, tools).kind !== "i32" ||
+          typeOfExpr(expr.end, env, ctx, tools).kind !== "i32") {
+        err("slice range bounds must be i32", expr.span);
+      }
+      return object;
     }
     case "Call": {
       let target = tools.calls.get(expr);
@@ -229,7 +246,12 @@ function checkExpression(expr, env, ctx, tools, expected) {
       for (const arg of expr.args) {
         if (arg.kind === "LabeledArg") err("argument labels are only for struct constructors", arg.span);
       }
-      if (fn.builtin) {
+      if (fn.arena || fn.simd) {
+        if (ctx.profile !== "systems") err(`${name} requires 'profile systems'`, expr.span);
+        if ((fn.arena || fn.simd.memory) && !ctx.memory) {
+          err(`${name} requires a top-level \`memory N\` declaration`, expr.span);
+        }
+      } else if (fn.builtin) {
         if (fn.memory) {
           if (!ctx.memory) err(`${name} requires a top-level \`memory N\` declaration`, expr.span);
           if (expr.args.length !== fn.params.length) {
@@ -263,10 +285,14 @@ function checkExpression(expr, env, ctx, tools, expected) {
       if (expr.args.length !== fn.params.length - offset) {
         err(`${name} expects ${fn.params.length - offset} args`, expr.span);
       }
+      if (fn.simd?.lane) {
+        const lane = expr.args[1];
+        if (lane.kind !== "IntLit" || lane.value > 3) err("lane must be an integer literal from 0 to 3", lane.span);
+      }
       expr.args.forEach((a, i) => {
         const p = fn.params[i + offset];
         const at = typeOfExpr(a, env, ctx, tools, p.type);
-        if (!isAssignable(at, p.type)) {
+        if (!isAssignable(at, p.type) && !(fn.anySlice && at.kind === "memslice")) {
           err(`arg ${i} expects ${typeName(p.type)}, got ${typeName(at)}`, a.span);
         }
       });
@@ -310,6 +336,10 @@ function checkExpression(expr, env, ctx, tools, expected) {
         return tyBool();
       }
       const { left: lt, right: rt } = binaryTypes(expr, env, ctx, tools, expected);
+      if (SIMD_ARITHMETIC.has(expr.op) && (isVector(lt) || isVector(rt))) {
+        if (lt.kind === "f32x4" && rt.kind === "f32x4") return lt;
+        err(`vector ${expr.op} requires two f32x4 values. Use f32x4_splat to broadcast a scalar.`, expr.span);
+      }
       if (["&", "|", "^", "<<", ">>"].includes(expr.op)) {
         if (!isInt(lt) || !typeEquals(lt, rt)) err(`${expr.op} expects matching integers`, expr.span);
         return lt;
@@ -325,6 +355,7 @@ function checkExpression(expr, env, ctx, tools, expected) {
         return lt;
       }
       if (["==", "!=", "<", ">", "<=", ">="].includes(expr.op)) {
+        if (isVector(lt) || isVector(rt)) err("use f32x4 comparison functions for vectors", expr.span);
         if (!typeEquals(lt, rt) && !(isNullable(lt) && typeEquals(unwrapNullable(lt), rt)) && !(isNullable(rt) && typeEquals(unwrapNullable(rt), lt))) {
           err("comparison type mismatch", expr.span);
         }

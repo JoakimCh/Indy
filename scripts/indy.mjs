@@ -67,6 +67,7 @@ function compileFile(file) {
     readFile: (p) => readFileSync(p, "utf8"),
   });
   const meta = {
+    profile: result.profile,
     source: basename(file),
     neededEnv: result.neededEnv,
     exports: result.exports,

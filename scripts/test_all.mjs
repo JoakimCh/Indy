@@ -18,6 +18,8 @@ run("scripts/test_lang.mjs");
 run("scripts/test_compile_fail.mjs");
 run("scripts/test_assemble.mjs");
 run("scripts/test_optimizer.mjs");
+run("scripts/test_arena.mjs");
+run("scripts/test_simd.mjs");
 run("scripts/test_generated.mjs");
 run("scripts/test_host.mjs");
 run("scripts/test_cli.mjs");

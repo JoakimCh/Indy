@@ -1,0 +1,6 @@
+profile systems
+memory 1..2
+
+fn main()
+  let samples = arena_f32(3)
+  let window = samples[0..1.0]

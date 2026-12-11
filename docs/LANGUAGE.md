@@ -322,7 +322,7 @@ for i, x in xs
 
 `0..n` is the integers `0, 1, …, n - 1`. The end is not included, so `0..3` is `0`, `1`, `2`. `n` is an `i32`.
 
-`for x in xs` walks an array from the first element to the last. `for i, x in xs` also gives you the index, starting at `0`.
+`for x in xs` walks an array or a systems-profile slice from the first element to the last. `for i, x in xs` also gives you the index, starting at `0`. The collection expression is evaluated once before the loop starts.
 
 `break` and `continue` work in `for` the same way as in `while`.
 
@@ -583,7 +583,7 @@ memory 4..16        # 4 pages now, growable up to 16
 
 A page is 64 × 1024 bytes. The first number is at least 1. When you write `4..16`, the second number is the maximum and must be at least the first. Both numbers are limited to 65,536 pages. Only one `memory` line is allowed, at the top of the file.
 
-Addresses are byte offsets of type `i32`. There is no allocator. You pick the layout yourself, usually with `const` bases.
+Addresses are byte offsets of type `i32`. With the standard profile you pick the layout yourself, usually with `const` bases.
 
 ```text
 const HEADER: i32 = 0
@@ -614,6 +614,78 @@ memory_grow(1)               # add one page, or fail if that would pass the max
 `f32` is only a way to store a float in 4 bytes. Expressions have no `f32` type. `store_f32` and `view_f32` narrow on the way in and widen on the way out.
 
 A load or store that falls outside the buffer traps the WebAssembly instance.
+
+### Systems profile and arena allocation
+
+The default profile is `standard`. Put `profile systems` before any other declaration in the entry file to enable arena allocation. That choice applies to imported and inline modules. Imported files use the entry file's profile.
+
+```text
+profile systems
+memory 1..2
+
+fn main()
+  if not arena_init(1)
+    return
+  let offset = arena_alloc(16, 4)
+  if offset == 0
+    return
+  let samples = view_f32(offset)
+  samples[0] = 2.5
+  print(samples[0])
+  arena_reset()
+```
+
+| Call | Behavior |
+|---|---|
+| `arena_init(pages)` | Reserve a fixed arena in newly grown memory. Returns `false` if the page count is invalid, growth fails, or the arena was already initialized. A failed attempt can be retried. |
+| `arena_alloc(bytes, alignment)` | Allocate a positive byte count at a positive power-of-two alignment. Returns an `i32` byte offset, or zero if the arena has no space, the arguments are invalid, or initialization is still needed. |
+| `arena_reset()` | Rewind the arena so all its bytes can be reused. Discard the old offsets and views before reusing the memory. |
+
+The initial memory and pages grown separately are outside the arena. New pages start zeroed. Reused bytes retain their previous contents. Keep track of each buffer's length when indexing a view. Arena allocation does not change how Indy arrays and structs are managed.
+
+#### Checked float slices
+
+`arena_f32(length)` and `arena_f64(length)` reserve space for 32-bit and 64-bit floats and return `slice_f32` and `slice_f64` respectively. An invalid size, allocation failure, or zero-length request returns an empty slice. Its `.len` is the number of elements. Indexing outside that range traps, even if the address would be inside the same Wasm memory. Both types produce an `f64` value on read. Writing to a `slice_f32` rounds the value to 32 bits.
+
+```text
+fn fill_first(samples: slice_f32)
+  if samples.len > 0
+    samples[0] = 1.5
+```
+
+A slice can be passed to Indy functions or stored in a struct. Use scalar byte offsets and lengths when handing raw buffers to JavaScript. Arena reset invalidates slices from the previous allocation round. The bounds check only checks the element index, so keep old slices out of use after reset.
+
+```text
+let window = samples[64..128]
+for i, sample in window
+  print("sample \{i}: \{sample}")
+```
+
+`samples[start..end]` returns an alias of the elements from `start` up to but excluding `end`. Both bounds are required, and each is evaluated once. Both must be `i32` values satisfying `0 <= start <= end <= samples.len`. Equal bounds give an empty slice. Invalid bounds trap. The result shares storage with the original slice and its indices start at zero.
+
+`subslice_f32(samples, start, length)` and `subslice_f64(samples, start, length)` return views of a range within a slice of the corresponding type. They allocate no memory, and writes through the new slice are visible through the original. An invalid range or a zero length returns an empty slice.
+
+`slice_offset(samples)` accepts either slice type and returns the raw byte offset, or zero for an empty slice. Keep `samples.len` with that offset when passing the buffer to JavaScript. Converting the offset to an ordinary memory view with `view_f32` or `view_f64` gives you Wasm memory bounds checks without the original slice's element bounds.
+
+The optimizer can use a range loop's bounds to omit redundant element checks. For example, `for i in 0..samples.len / 4` provides enough information for `samples[i * 4 + 3]` when the loop counter stays unchanged and the slice binding is immutable.
+
+#### SIMD over f32 slices
+
+The systems profile supports explicit SIMD with `f32x4`, a vector of four 32-bit floats. A `mask32x4` holds the four results of a vector comparison. Both types stay inside Indy functions. Use slices and linear memory to exchange vector data with JavaScript.
+
+Use `+`, `-`, `*`, and `/` between two `f32x4` values. To combine a vector with a scalar, use `f32x4_splat` on the scalar first. For example, `velocity * f32x4_splat(dt)` multiplies each lane by the same time step.
+
+| Operation | Behavior |
+|---|---|
+| `f32x4_load(samples, index)` | Loads four elements starting at the given element index in a `slice_f32`. |
+| `f32x4_store(samples, index, value)` | Stores four elements at that index. |
+| `f32x4_splat(value)` | Rounds a scalar to `f32` and copies it to all four lanes. |
+| `f32x4_add`, `f32x4_sub`, `f32x4_mul`, `f32x4_div` | Perform arithmetic independently in each lane at `f32` precision. |
+| `f32x4_eq`, `f32x4_ne`, `f32x4_lt`, `f32x4_le`, `f32x4_gt`, `f32x4_ge` | Compare two vectors and return a `mask32x4`. |
+| `f32x4_select(yes, no, mask)` | Chooses a lane from `yes` where the mask is true and from `no` elsewhere. |
+| `f32x4_extract_lane(v, lane)` / `f32x4_replace_lane(v, lane, x)` | Extracts a lane as `f64`, or returns a vector with one lane replaced. The lane must be an integer literal from 0 to 3. |
+
+Loads and stores check that all four elements fit. The index does not need to be a multiple of four. Process complete groups in a vector loop and handle any remaining elements separately, as in the [SIMD particle example](../examples/lab/arena_particles_simd.indy).
 
 ### Memory views
 
@@ -674,6 +746,8 @@ Worked examples: [`examples/lab/web_frame`](../examples/lab/web_frame.indy) (one
 The usual split is: JavaScript owns the canvas and the clock, Indy owns the simulation. Keep the positions in `global mut` or in the byte buffer. Build arrays and structs when the level loads, not inside `step`.
 
 [`lib/game.indy`](../lib/game.indy) is an ordinary module (`import game`) with `clamp`, `lerp`, and a `Vec2` whose `add`, `scale`, `dot`, and `length` are methods. A file named `game.indy` next to yours is used instead of this one.
+
+[`lib/buffers.indy`](../lib/buffers.indy) is a systems-profile module (`import buffers`) with `fill_f32`, `gain_f32`, and `peak_f32`. See the [audio buffer](../examples/lab/audio_buffer.indy), [grid buffer](../examples/lab/grid_buffer.indy), and [SIMD particle](../examples/lab/arena_particles_simd.indy) examples for ways to work with arena buffers.
 
 ## Calling JavaScript, and being called
 

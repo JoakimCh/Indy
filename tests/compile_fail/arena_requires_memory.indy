@@ -1,0 +1,4 @@
+profile systems
+
+fn main()
+  arena_alloc(8, 4)

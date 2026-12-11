@@ -14,6 +14,9 @@ import {
   tyString,
   tyVoid,
   tyMemView,
+  tyMemSlice,
+  isLinearView,
+  isVector,
   memViewStride,
   memViewElementType,
   isNumeric,
@@ -26,6 +29,8 @@ import {
 import { binaryTypes, checkIndex, typeOfExpr } from "./check-expressions.js";
 import { lookupName, moduleRecord, visibleMember } from "./resolve-names.js";
 import { optimizeFunctions } from "./optimize.js";
+import { ARENA_MODULE } from "./arena.js";
+import { SIMD_ARITHMETIC, SIMD_BUILTINS } from "./simd.js";
 import { emitWat } from "./emit_wat.js";
 import { assemble } from "../wasm/assemble.js";
 
@@ -55,10 +60,11 @@ export function compile(source, options = {}) {
   const bytes = assemble(ir);
   const neededEnv = ir.imports.filter((im) => im.module === "env").map((im) => im.name);
   const exportNames = ir.exports.map((e) => e.name);
-  return { program, ir, wat, bytes, neededEnv, exports: exportNames };
+  return { program, ir, wat, bytes, neededEnv, exports: exportNames, profile: ctx.profile };
 }
 
 function analyze(program) {
+  const profile = program.profile?.name ?? "standard";
   const structs = new Map();
   for (const s of program.structs) {
     if (structs.has(s.name)) err(`duplicate struct '${s.name}'`, s.span);
@@ -84,12 +90,12 @@ function analyze(program) {
       err(`duplicate type '${a.name}'`, a.span);
     }
     // Resolve with current aliases (order matters; no forward refs).
-    aliases.set(a.name, resolveAstType(a.type, structs, aliases));
+    aliases.set(a.name, resolveAstType(a.type, structs, aliases, profile));
   }
 
   for (const s of structs.values()) {
     for (const f of s.fields) {
-      f.type = resolveAstType(f.ast.type, structs, aliases);
+      f.type = resolveAstType(f.ast.type, structs, aliases, profile);
     }
   }
 
@@ -99,7 +105,7 @@ function analyze(program) {
   const consts = new Map();
   for (const c of program.consts) {
     if (consts.has(c.name)) err(`duplicate const '${c.name}'`, c.span);
-    const annotated = c.type ? resolveAstType(c.type, structs, aliases) : null;
+    const annotated = c.type ? resolveAstType(c.type, structs, aliases, profile) : null;
     const initT = typeOfConstInit(c.init, annotated);
     const t = annotated ?? initT;
     if (!isAssignable(initT, t)) {
@@ -184,7 +190,51 @@ function analyze(program) {
     funcs.set(name, { name, builtin: true, memory: true, params, returnType });
   }
 
+  const arenaBuiltins = new Map([
+    ["arena_init", { target: "init", params: [{ name: "pages", type: tyI32() }], returnType: tyBool() }],
+    ["arena_alloc", {
+      target: "alloc",
+      params: [{ name: "size", type: tyI32() }, { name: "alignment", type: tyI32() }],
+      returnType: tyI32(),
+    }],
+    ["arena_reset", { target: "reset", params: [], returnType: tyVoid() }],
+    ["slice_offset", {
+      target: "offset",
+      params: [{ name: "slice", type: tyMemSlice("f32") }],
+      returnType: tyI32(),
+      anySlice: true,
+    }],
+  ]);
+  for (const storage of ["f32", "f64"]) {
+    const type = tyMemSlice(storage);
+    arenaBuiltins.set(`arena_${storage}`, {
+      target: storage, params: [{ name: "length", type: tyI32() }], returnType: type,
+    });
+    const subslice = `subslice_${storage}`;
+    arenaBuiltins.set(subslice, {
+      target: subslice,
+      params: [
+        { name: "slice", type },
+        { name: "start", type: tyI32() },
+        { name: "length", type: tyI32() },
+      ],
+      returnType: type,
+    });
+  }
+  for (const [name, { target, ...signature }] of arenaBuiltins) {
+    const arena = `${ARENA_MODULE}.${target}`;
+    funcs.set(name, { ...signature, name, builtin: true, arena });
+  }
+  for (const [name, simd] of SIMD_BUILTINS) {
+    const params = simd.params.map((type) => ({ type }));
+    funcs.set(name, { name, builtin: true, simd, params, returnType: simd.returnType });
+  }
+
   for (const fn of program.funcs) {
+    const name = fn.globalNs ? fn.shortName : fn.name;
+    if (profile === "systems" && (arenaBuiltins.has(name) || SIMD_BUILTINS.has(name))) {
+      err(`'${fn.shortName}' is a built-in systems function`, fn.span);
+    }
     if (funcs.has(fn.name) && !funcs.get(fn.name).builtin) {
       err(`duplicate function '${fn.name}'`, fn.span);
     }
@@ -192,11 +242,18 @@ function analyze(program) {
     const params = fn.params.map((p) => {
       if (names.has(p.name)) err(`duplicate parameter '${p.name}'`, p.span);
       names.add(p.name);
-      return { name: p.name, type: resolveAstType(p.type, structs, aliases) };
+      return { name: p.name, type: resolveAstType(p.type, structs, aliases, profile) };
     });
     const returnType = fn.returnType
-      ? resolveAstType(fn.returnType, structs, aliases)
+      ? resolveAstType(fn.returnType, structs, aliases, profile)
       : tyVoid();
+    const exported = !!fn.exported || fn.shortName === "main" || fn.name === "main";
+    if (exported) {
+      const slice = [returnType, ...params.map((p) => p.type)].find((type) => type.kind === "memslice");
+      if (slice) err(`${typeName(slice)} cannot cross the JavaScript boundary directly`, fn.span);
+      const vector = [returnType, ...params.map((p) => p.type)].find(isVector);
+      if (vector) err(`${typeName(vector)} cannot cross the JavaScript boundary directly. Share a buffer offset and length instead.`, fn.span);
+    }
     if (fn.extern) {
       for (const p of params) assertHostType(unwrapNullable(p.type), p.name, fn.span);
       if (returnType.kind !== "void") {
@@ -220,8 +277,8 @@ function analyze(program) {
       op: intr?.op,
       extern: !!fn.extern && !intr,
       importModule: fn.importModule || "env",
-      exported: !!fn.exported || fn.shortName === "main" || fn.name === "main",
-      pub: !!fn.pub || !!fn.exported || fn.shortName === "main" || fn.name === "main",
+      exported,
+      pub: !!fn.pub || exported,
       globalNs: !!fn.globalNs,
       moduleName: fn.moduleName || null,
       shortName: fn.shortName || fn.name,
@@ -245,7 +302,7 @@ function analyze(program) {
 
   const varList = [];
   for (const v of program.vars ?? []) {
-    const annotated = v.type ? resolveAstType(v.type, structs, aliases) : null;
+    const annotated = v.type ? resolveAstType(v.type, structs, aliases, profile) : null;
     const initT = typeOfConstInit(v.init, annotated);
     const t = annotated ?? initT;
     if (!isAssignable(initT, t)) err("variable type mismatch", v.span);
@@ -313,6 +370,7 @@ function analyze(program) {
     aliases,
     consts,
     memory,
+    profile,
     modules,
     globalNS,
     methods,
@@ -419,6 +477,7 @@ function hostWasmParam(t) {
     case "bool":
       return "i32";
     case "i64":
+    case "memslice":
       return "i64";
     case "f64":
       return "f64";
@@ -491,7 +550,7 @@ function lower(program, ctx, optimize) {
     }
   }
 
-  const funcIris = [];
+  let funcIris = [];
   const funcIndex = new Map();
   const imports = [
     { module: "env", name: "print_str", params: ["externref"], results: [] },
@@ -531,8 +590,7 @@ function lower(program, ctx, optimize) {
     definedOrder.push(fn.name);
   }
 
-  for (const fn of program.funcs) {
-    if (fn.extern) continue;
+  const lowerDefinedFunction = (fn) =>
     funcIris.push(
       lowerFunction(fn, ctx, {
         intern,
@@ -545,9 +603,28 @@ function lower(program, ctx, optimize) {
         optimize,
       })
     );
+  for (const fn of program.funcs) {
+    if (!fn.extern && fn.moduleName !== ARENA_MODULE) lowerDefinedFunction(fn);
+  }
+  const usesArena = ctx.profile === "systems" && funcIris.some(
+    (fn) => fn.body.some((ins) => ins.op === "call" && ins.func.startsWith(`${ARENA_MODULE}.`))
+  );
+  if (usesArena) {
+    for (const fn of program.funcs) {
+      if (fn.moduleName === ARENA_MODULE) lowerDefinedFunction(fn);
+    }
   }
 
   if (optimize) optimizeFunctions(funcIris);
+  if (usesArena) {
+    funcIris = retainUsedArenaFunctions(funcIris);
+    funcIris.forEach(({ name }, index) => funcIndex.set(name, index));
+    for (const fn of funcIris) {
+      for (const ins of fn.body) {
+        if (ins.op === "call") ins.index = funcIndex.get(ins.func);
+      }
+    }
+  }
   for (const fn of funcIris) {
     ensureTypeHeap(fn.returnType);
     for (const local of fn.allLocals) ensureTypeHeap(local.type);
@@ -580,7 +657,10 @@ function lower(program, ctx, optimize) {
         typeof ins.op === "string" &&
         (ins.op.startsWith("i32.load") ||
           ins.op.startsWith("i32.store") ||
-          ins.op.startsWith("f32.") ||
+          ins.op === "f32.load" ||
+          ins.op === "f32.store" ||
+          ins.op === "v128.load" ||
+          ins.op === "v128.store" ||
           ins.op.startsWith("f64.load") ||
           ins.op.startsWith("f64.store") ||
           ins.op === "memory.size" ||
@@ -605,8 +685,23 @@ function lower(program, ctx, optimize) {
     functions: funcIris,
     exports,
     memory: ctx.memory,
-    globals: ctx.varList ?? [],
+    globals: usesArena ? ctx.varList : ctx.varList.filter((v) => v.moduleName !== ARENA_MODULE),
   };
+}
+
+function retainUsedArenaFunctions(functions) {
+  const isHelper = (name) => name.startsWith(`${ARENA_MODULE}.`);
+  const helpers = new Map(functions.filter((fn) => isHelper(fn.name)).map((fn) => [fn.name, fn]));
+  const used = new Set();
+  function followCalls(fn) {
+    for (const ins of fn.body) {
+      if (ins.op !== "call" || !isHelper(ins.func) || used.has(ins.func)) continue;
+      used.add(ins.func);
+      followCalls(helpers.get(ins.func));
+    }
+  }
+  for (const fn of functions) if (!isHelper(fn.name)) followCalls(fn);
+  return functions.filter((fn) => !isHelper(fn.name) || used.has(fn.name));
 }
 
 function wasmValType(t) {
@@ -645,22 +740,23 @@ function lowerFunction(fn, ctx, tools) {
   const localIndex = new Map();
   const mutableLocals = new Map();
 
-  const addLocal = (name, type, mutable = false) => {
+  const addLocal = (name, type, mutable = false, span = null) => {
     const idx = locals.length;
-    locals.push({ name, type, mutable });
+    locals.push({ name, type, mutable, span });
     localIndex.set(name, idx);
     mutableLocals.set(name, mutable);
     return idx;
   };
 
-  const resolve = (node) => resolveAstType(node, ctx.structs, ctx.aliases);
+  const resolve = (node) => resolveAstType(node, ctx.structs, ctx.aliases, ctx.profile);
 
-  for (const p of fn.params) addLocal(p.name, resolve(p.type), false);
+  for (const p of fn.params) addLocal(p.name, resolve(p.type), false, p.span);
 
   const returnType = fn.returnType ? resolve(fn.returnType) : tyVoid();
   const body = [];
   const env = {
     types: new Map(fn.params.map((p) => [p.name, resolve(p.type)])),
+    declarationOf: (name) => locals[localIndex.get(name)]?.span,
   };
 
   const labelStack = [];
@@ -854,6 +950,11 @@ function emitExpression(expr, env, ctx, tools, state, expected = null) {
         body.push({ op: "array.len" });
         break;
       }
+      if (expr.name === "len" && objT.kind === "memslice") {
+        emitExpression(expr.object, env, ctx, tools, state);
+        emitSliceLength(body);
+        break;
+      }
       const s = ctx.structs.get(objT.name);
       const fieldIdx = s.fields.findIndex((f) => f.name === expr.name);
       const typeIdx = tools.ensureStructHeap(objT.name);
@@ -863,7 +964,7 @@ function emitExpression(expr, env, ctx, tools, state, expected = null) {
     }
     case "Index": {
       const objT = typeOfExpr(expr.object, env, ctx, tools);
-      if (objT.kind === "memview") {
+      if (isLinearView(objT)) {
         emitMemViewLoad(objT, expr.object, expr.index, env, ctx, tools, state);
         break;
       }
@@ -873,6 +974,9 @@ function emitExpression(expr, env, ctx, tools, state, expected = null) {
       body.push({ op: "array.get", typeIdx });
       break;
     }
+    case "SliceRange":
+      emitSliceRange(expr, t, env, ctx, tools, state);
+      break;
     case "Call": {
       const { constructorExpr, fn, receiver } = tools.calls.get(expr);
       if (constructorExpr) {
@@ -890,6 +994,10 @@ function emitExpression(expr, env, ctx, tools, state, expected = null) {
       }
       if (fn.builtin && fn.memory) {
         emitMemoryBuiltin(name, expr, env, ctx, tools, state);
+        break;
+      }
+      if (fn.simd) {
+        emitSimdCall(fn.simd, expr.args, env, ctx, tools, state);
         break;
       }
       if (fn.intrinsic) {
@@ -910,7 +1018,8 @@ function emitExpression(expr, env, ctx, tools, state, expected = null) {
           importKey: `${fn.importModule}.${name}`,
         });
       } else {
-        body.push({ op: "call", func: name, index: tools.funcIndex.get(name) });
+        const target = fn.arena ?? name;
+        body.push({ op: "call", func: target, index: tools.funcIndex.get(target) });
       }
       break;
     }
@@ -969,6 +1078,10 @@ function emitExpression(expr, env, ctx, tools, state, expected = null) {
       const { left: lt, right: rt } = binaryTypes(expr, env, ctx, tools, expected);
       emitExpression(expr.left, env, ctx, tools, state, isInt(lt) ? lt : null);
       emitExpression(expr.right, env, ctx, tools, state, isInt(rt) ? rt : null);
+      if (t.kind === "f32x4") {
+        body.push({ op: `f32x4.${SIMD_ARITHMETIC.get(expr.op)}` });
+        break;
+      }
       if (isRefType(lt)) {
         const kind = unwrapNullable(lt).kind;
         if (kind === "struct" || kind === "array") body.push({ op: "ref.eq" });
@@ -1057,41 +1170,128 @@ function emitNullCoalesce(expr, env, ctx, tools, state, resultT) {
   }
 }
 
-function emitMemViewAddr(viewExpr, indexExpr, stride, env, ctx, tools, state) {
+function emitSliceLength(body) {
+  body.push({ op: "i64.const", value: 32n }, { op: "i64.shr_s" }, { op: "i32.wrap_i64" });
+}
+
+function emitSliceRange(expr, type, env, ctx, tools, state) {
+  const { addLocal, body, locals } = state;
+  const slice = addLocal(`$rangeSlice${locals.length}`, type);
+  const start = addLocal(`$rangeStart${locals.length}`, tyI32());
+  const end = addLocal(`$rangeEnd${locals.length}`, tyI32());
+  for (const [value, index] of [[expr.object, slice], [expr.start, start], [expr.end, end]]) {
+    emitExpression(value, env, ctx, tools, state);
+    body.push({ op: "local.set", index });
+  }
+  body.push({ op: "local.get", index: start }, { op: "local.get", index: end }, { op: "i32.gt_u" });
+  body.push({ op: "local.get", index: end }, { op: "local.get", index: slice });
+  emitSliceLength(body);
+  body.push({ op: "i32.gt_u" }, { op: "i32.or" }, { op: "if" }, { op: "unreachable" }, { op: "end" });
+
+  // An empty range has no address, including at the end of a 4 GiB memory.
+  body.push({ op: "local.get", index: start }, { op: "local.get", index: end }, { op: "i32.eq" });
+  body.push({ op: "if", result: "i64" }, { op: "i64.const", value: 0n }, { op: "else" });
+  body.push({ op: "local.get", index: end }, { op: "local.get", index: start }, { op: "i32.sub" });
+  body.push({ op: "i64.extend_i32_u" }, { op: "i64.const", value: 32n }, { op: "i64.shl" });
+  body.push({ op: "local.get", index: slice }, { op: "i32.wrap_i64" }, { op: "local.get", index: start });
+  body.push({ op: "i32.const", value: memViewStride(type) }, { op: "i32.mul" }, { op: "i32.add" });
+  body.push({ op: "i64.extend_i32_u" }, { op: "i64.or" }, { op: "end" });
+}
+
+function nonNegativeLiteral(expr) {
+  if (expr?.kind !== "IntLit") return null;
+  const value = integerLiteral(expr, tyI32());
+  return value >= 0 ? value : null;
+}
+
+function provenSliceAccess(slice, index, state, width) {
+  if (slice.kind !== "Ident") return null;
+  const hasOffset = index.kind === "Binary" && index.op === "+";
+  const offset = hasOffset ? nonNegativeLiteral(index.right) : 0;
+  const base = hasOffset ? index.left : index;
+  const hasStride = base.kind === "Binary" && base.op === "*";
+  const stride = hasStride ? nonNegativeLiteral(base.right) : 1;
+  const counter = hasStride ? base.left : base;
+  if (counter.kind !== "Ident" || offset === null || stride === null) return null;
+  const sliceLocal = state.localIndex.get(slice.name);
+  const indexLocal = state.localIndex.get(counter.name);
+  const proven = state.loops.some(({ sliceRange }) => sliceRange &&
+    sliceRange.sliceLocal === sliceLocal && sliceRange.indexLocal === indexLocal &&
+    sliceRange.stride === stride && offset + width - 1 <= sliceRange.maxOffset);
+  return proven ? { counter, stride, offset } : null;
+}
+
+function emitMemViewAddr(viewT, viewExpr, indexExpr, env, ctx, tools, state, width = 1) {
   const { body } = state;
+  const access = viewT.kind === "memslice" ? provenSliceAccess(viewExpr, indexExpr, state, width) : null;
+  const elementSize = memViewStride(viewT);
   emitExpression(viewExpr, env, ctx, tools, state);
-  emitExpression(indexExpr, env, ctx, tools, state);
-  body.push({ op: "i32.const", value: stride });
+  if (access) {
+    body.push({ op: "i32.wrap_i64" });
+    emitExpression(access.counter, env, ctx, tools, state);
+  } else if (viewT.kind === "memslice") {
+    const slice = state.addLocal(`$slice${state.locals.length}`, viewT);
+    const index = state.addLocal(`$sliceIndex${state.locals.length}`, tyI32());
+    body.push({ op: "local.tee", index: slice }, { op: "i32.wrap_i64" });
+    emitExpression(indexExpr, env, ctx, tools, state);
+    body.push({ op: "local.tee", index });
+    if (width === 1) {
+      body.push({ op: "local.get", index: slice });
+      emitSliceLength(body);
+      // The unsigned comparison also rejects negative indices.
+      body.push({ op: "i32.ge_u" });
+    } else {
+      // Widen before adding the width so even i32 boundary indices cannot wrap.
+      body.push({ op: "i64.extend_i32_u" }, { op: "i64.const", value: BigInt(width) }, { op: "i64.add" });
+      body.push({ op: "local.get", index: slice }, { op: "i64.const", value: 32n }, { op: "i64.shr_s" });
+      body.push({ op: "i64.gt_u" });
+    }
+    body.push({ op: "if" }, { op: "unreachable" }, { op: "end" });
+    body.push({ op: "local.get", index });
+  } else {
+    emitExpression(indexExpr, env, ctx, tools, state);
+  }
+  body.push({ op: "i32.const", value: elementSize * (access?.stride ?? 1) });
   body.push({ op: "i32.mul" });
   body.push({ op: "i32.add" });
+  return elementSize * (access?.offset ?? 0);
+}
+
+function emitSimdCall(simd, args, env, ctx, tools, state) {
+  const { op, params } = simd;
+  if (simd.memory) {
+    const offset = emitMemViewAddr(params[0], args[0], args[1], env, ctx, tools, state, 4);
+    if (op === "v128.store") emitExpression(args[2], env, ctx, tools, state);
+    state.body.push({ op, align: 2, offset });
+    return;
+  }
+  if (simd.lane) {
+    emitExpression(args[0], env, ctx, tools, state);
+    if (op === "f32x4.replace_lane") {
+      emitExpression(args[2], env, ctx, tools, state);
+      state.body.push({ op: "f32.demote_f64" });
+    }
+    state.body.push({ op, lane: args[1].value });
+    if (op === "f32x4.extract_lane") state.body.push({ op: "f64.promote_f32" });
+    return;
+  }
+  args.forEach((arg, i) => emitExpression(arg, env, ctx, tools, state, params[i]));
+  if (op === "f32x4.splat") state.body.push({ op: "f32.demote_f64" });
+  state.body.push({ op });
 }
 
 function emitMemViewLoad(viewT, viewExpr, indexExpr, env, ctx, tools, state) {
-  const { body } = state;
-  const memarg = (align) => ({ align, offset: 0 });
-  emitMemViewAddr(viewExpr, indexExpr, memViewStride(viewT), env, ctx, tools, state);
-  switch (viewT.storage) {
-    case "i32":
-      body.push({ op: "i32.load", ...memarg(2) });
-      break;
-    case "u8":
-      body.push({ op: "i32.load8_u", ...memarg(0) });
-      break;
-    case "f32":
-      body.push({ op: "f32.load", ...memarg(2) });
-      body.push({ op: "f64.promote_f32" });
-      break;
-    case "f64":
-      body.push({ op: "f64.load", ...memarg(3) });
-      break;
-    default:
-      err(`bad memory view ${viewT.storage}`, viewExpr.span);
-  }
+  const offset = emitMemViewAddr(viewT, viewExpr, indexExpr, env, ctx, tools, state);
+  emitViewLoad(viewT, state.body, offset);
 }
 
-function emitViewLoadAt(viewT, addrIndex, body) {
-  const memarg = (align) => ({ align, offset: 0 });
+function emitViewLoadAt(viewT, addrIndex, body, offset) {
   body.push({ op: "local.get", index: addrIndex });
+  emitViewLoad(viewT, body, offset);
+}
+
+function emitViewLoad(viewT, body, offset) {
+  const memarg = (align) => ({ align, offset });
   switch (viewT.storage) {
     case "i32":
       body.push({ op: "i32.load", ...memarg(2) });
@@ -1111,8 +1311,8 @@ function emitViewLoadAt(viewT, addrIndex, body) {
   }
 }
 
-function emitViewStoreAt(viewT, addrIndex, valueIndex, body) {
-  const memarg = (align) => ({ align, offset: 0 });
+function emitViewStoreAt(viewT, addrIndex, valueIndex, body, offset) {
+  const memarg = (align) => ({ align, offset });
   body.push({ op: "local.get", index: addrIndex });
   body.push({ op: "local.get", index: valueIndex });
   switch (viewT.storage) {
@@ -1136,9 +1336,9 @@ function emitViewStoreAt(viewT, addrIndex, valueIndex, body) {
 
 function emitMemViewStore(viewT, viewExpr, indexExpr, valueExpr, env, ctx, tools, state) {
   const { body } = state;
-  const memarg = (align) => ({ align, offset: 0 });
   const el = memViewElementType(viewT);
-  emitMemViewAddr(viewExpr, indexExpr, memViewStride(viewT), env, ctx, tools, state);
+  const offset = emitMemViewAddr(viewT, viewExpr, indexExpr, env, ctx, tools, state);
+  const memarg = (align) => ({ align, offset });
   emitExpression(valueExpr, env, ctx, tools, state, el);
   switch (viewT.storage) {
     case "i32":
@@ -1341,23 +1541,24 @@ function bindPlace(target, env, ctx, tools, state) {
   }
   if (target.kind === "Index") {
     const objT = typeOfExpr(target.object, env, ctx, tools);
-    if (isNullable(objT)) err("can only assign to array or memory view index", target.span);
+    if (isNullable(objT)) err("index through nullable requires if let or ??. Unwrap it or provide a fallback before indexing.", target.span);
     checkIndex(target.index, env, ctx, tools);
-    if (objT.kind === "memview") {
+    if (isLinearView(objT)) {
       const type = memViewElementType(objT);
       let addr = -1;
+      let offset = 0;
       return {
         type,
         capture() {
           addr = addLocal(`$addr${state.locals.length}`, tyI32(), true);
-          emitMemViewAddr(target.object, target.index, memViewStride(objT), env, ctx, tools, state);
+          offset = emitMemViewAddr(objT, target.object, target.index, env, ctx, tools, state);
           body.push({ op: "local.set", index: addr });
         },
         load() {
-          emitViewLoadAt(objT, addr, body);
+          emitViewLoadAt(objT, addr, body, offset);
         },
         store(val) {
-          emitViewStoreAt(objT, addr, val, body);
+          emitViewStoreAt(objT, addr, val, body, offset);
         },
       };
     }
@@ -1649,7 +1850,7 @@ function emitStmt(stmt, ctxx) {
         err(`let type ${typeName(t)} != init ${typeName(initT)}`, stmt.span);
       }
       emitExpr(stmt.init, t);
-      const idx = addLocal(stmt.name, t, !!stmt.mutable);
+      const idx = addLocal(stmt.name, t, !!stmt.mutable, stmt.span);
       env.types.set(stmt.name, t);
       declared.add(stmt.name);
       body.push({ op: "local.set", index: idx });
@@ -1687,9 +1888,9 @@ function emitStmt(stmt, ctxx) {
       }
       if (stmt.target.kind === "Index") {
         const objT = typeExpr(stmt.target.object);
-        if (isNullable(objT)) err("can only assign to array or memory view index", stmt.span);
+        if (isNullable(objT)) err("index through nullable requires if let or ??. Unwrap it or provide a fallback before indexing.", stmt.span);
         checkIndex(stmt.target.index, env, ctx, tools);
-        if (objT.kind === "memview") {
+        if (isLinearView(objT)) {
           const el = memViewElementType(objT);
           const vt = typeExpr(stmt.value, el);
           if (!isAssignable(vt, el)) err("index assign type mismatch", stmt.span);
@@ -1794,7 +1995,7 @@ function emitStmt(stmt, ctxx) {
       const saved = saveBinding(env, localIndex, mutableLocals, stmt.name);
       const bindStorage =
         inner.kind === "struct" || inner.kind === "array" ? asNullable(inner) : inner;
-      const bindIdx = addLocal(stmt.name, bindStorage, false);
+      const bindIdx = addLocal(stmt.name, bindStorage, false, stmt.span);
       env.types.set(stmt.name, inner);
       body.push({ op: "local.get", index: tmp });
       body.push({ op: "local.set", index: bindIdx });
@@ -1913,11 +2114,11 @@ function restoreBinding(env, localIndex, mutableLocals, name, saved) {
 }
 
 // Branching out of the body on continue still runs the loop's increment.
-function emitForBody(stmt, ctxx, state) {
+function emitForBody(stmt, ctxx, state, sliceRange = null) {
   const { body, labelStack, loops } = state;
   body.push({ op: "block" });
   pushLabel(state, "continue");
-  loops.push({ breakIdx: labelStack.length - 3, continueIdx: labelStack.length - 1 });
+  loops.push({ breakIdx: labelStack.length - 3, continueIdx: labelStack.length - 1, sliceRange });
   const bindings = [stmt.name];
   if (stmt.header.indexName) bindings.push(stmt.header.indexName);
   ctxx.checkBlock(stmt.body, ctxx.expectedReturn, bindings);
@@ -1926,18 +2127,42 @@ function emitForBody(stmt, ctxx, state) {
   body.push({ op: "end" });
 }
 
+// A nonnegative literal start and an exclusive length bound prove direct
+// indexing. len - k covers offsets through k, while len / stride covers all
+// fields in a complete record: i * stride + offset, offset < stride.
+function getSliceRange(stmt, ctxx) {
+  const { start, end } = stmt.header;
+  if (!ctxx.tools.optimize || nonNegativeLiteral(start) === null) return null;
+  const adjustsBound = end.kind === "Binary" && (end.op === "-" || end.op === "/");
+  const adjustment = adjustsBound ? nonNegativeLiteral(end.right) : 0;
+  if (adjustment === null || (adjustsBound && end.op === "/" && adjustment === 0)) return null;
+  const length = adjustsBound ? end.left : end;
+  if (length.kind !== "Member" || length.name !== "len" ||
+      length.object.kind !== "Ident") return null;
+  const name = length.object.name;
+  if (name === stmt.name || ctxx.env.types.get(name)?.kind !== "memslice" ||
+      ctxx.mutableLocals.get(name)) return null;
+  const assigned = new Set();
+  collectAssigned(stmt.body.stmts, assigned);
+  if (assigned.has(stmt.name)) return null;
+  const stride = adjustsBound && end.op === "/" ? adjustment : 1;
+  const maxOffset = adjustsBound && end.op === "/" ? stride - 1 : adjustment;
+  return { sliceLocal: ctxx.localIndex.get(name), stride, maxOffset };
+}
+
 function emitForRange(stmt, ctxx, state) {
   const { body, env, addLocal, localIndex, mutableLocals, typeExpr, emitExpr } = ctxx;
   const { start, end } = stmt.header;
   if (typeExpr(start).kind !== "i32" || typeExpr(end).kind !== "i32") {
     err("for range expects i32", stmt.span);
   }
+  const sliceRange = getSliceRange(stmt, ctxx);
   const saved = saveBinding(env, localIndex, mutableLocals, stmt.name);
   const endLocal = addLocal(`$end${ctxx.locals.length}`, tyI32(), false);
   emitExpr(start);
   emitExpr(end);
   body.push({ op: "local.set", index: endLocal });
-  const idx = addLocal(stmt.name, tyI32(), true);
+  const idx = addLocal(stmt.name, tyI32(), true, stmt.span);
   env.types.set(stmt.name, tyI32());
   body.push({ op: "local.set", index: idx });
   body.push({ op: "block" });
@@ -1948,7 +2173,8 @@ function emitForRange(stmt, ctxx, state) {
   body.push({ op: "local.get", index: endLocal });
   body.push({ op: "i32.ge_s" });
   body.push({ op: "br_if", depth: 1 });
-  emitForBody(stmt, ctxx, state);
+  if (sliceRange) sliceRange.indexLocal = idx;
+  emitForBody(stmt, ctxx, state, sliceRange);
   body.push({ op: "local.get", index: idx });
   body.push({ op: "i32.const", value: 1 });
   body.push({ op: "i32.add" });
@@ -1964,7 +2190,9 @@ function emitForRange(stmt, ctxx, state) {
 function emitForEach(stmt, ctxx, state) {
   const { body, env, addLocal, localIndex, mutableLocals, typeExpr, emitExpr } = ctxx;
   const iterT = typeExpr(stmt.header.iter);
-  if (iterT.kind !== "array") err("for-in expects an array", stmt.header.iter.span);
+  const isSlice = iterT.kind === "memslice";
+  if (iterT.kind !== "array" && !isSlice) err("for-in expects an array or slice", stmt.header.iter.span);
+  const element = isSlice ? memViewElementType(iterT) : iterT.element;
   const arrLocal = addLocal(`$arr${ctxx.locals.length}`, iterT, false);
   const iLocal = addLocal(`$i${ctxx.locals.length}`, tyI32(), true);
   emitExpr(stmt.header.iter);
@@ -1976,15 +2204,14 @@ function emitForEach(stmt, ctxx, state) {
   const savedVal = saveBinding(env, localIndex, mutableLocals, stmt.name);
   const savedIdx = indexName ? saveBinding(env, localIndex, mutableLocals, indexName) : null;
 
-  const valLocal = addLocal(stmt.name, iterT.element, false);
-  env.types.set(stmt.name, iterT.element);
+  const valLocal = addLocal(stmt.name, element, false, stmt.span);
+  env.types.set(stmt.name, element);
   let indexLocal = null;
   if (indexName) {
-    indexLocal = addLocal(indexName, tyI32(), false);
+    indexLocal = addLocal(indexName, tyI32(), false, stmt.span);
     env.types.set(indexName, tyI32());
   }
 
-  const typeIdx = ctxx.tools.ensureArrayHeap(iterT.element);
   body.push({ op: "block" });
   pushLabel(state, "break");
   body.push({ op: "loop" });
@@ -1992,7 +2219,8 @@ function emitForEach(stmt, ctxx, state) {
 
   body.push({ op: "local.get", index: iLocal });
   body.push({ op: "local.get", index: arrLocal });
-  body.push({ op: "array.len" });
+  if (isSlice) emitSliceLength(body);
+  else body.push({ op: "array.len" });
   body.push({ op: "i32.ge_s" });
   body.push({ op: "br_if", depth: 1 });
 
@@ -2001,8 +2229,14 @@ function emitForEach(stmt, ctxx, state) {
     body.push({ op: "local.set", index: indexLocal });
   }
   body.push({ op: "local.get", index: arrLocal });
-  body.push({ op: "local.get", index: iLocal });
-  body.push({ op: "array.get", typeIdx });
+  if (isSlice) {
+    body.push({ op: "i32.wrap_i64" }, { op: "local.get", index: iLocal });
+    body.push({ op: "i32.const", value: memViewStride(iterT) }, { op: "i32.mul" }, { op: "i32.add" });
+    emitViewLoad(iterT, body, 0);
+  } else {
+    body.push({ op: "local.get", index: iLocal });
+    body.push({ op: "array.get", typeIdx: ctxx.tools.ensureArrayHeap(element) });
+  }
   body.push({ op: "local.set", index: valLocal });
 
   emitForBody(stmt, ctxx, state);

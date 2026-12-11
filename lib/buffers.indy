@@ -1,0 +1,21 @@
+# Float buffers shared by audio, graphics, and simulations.
+pub fn fill_f32(samples: slice_f32, value: f64)
+  for i in 0..samples.len
+    samples[i] = value
+
+pub fn gain_f32(samples: slice_f32, multiplier: f64)
+  for i in 0..samples.len
+    samples[i] *= multiplier
+
+pub fn peak_f32(samples: slice_f32) -> f64
+  mut peak = 0.0
+  for sample in samples
+    let magnitude = abs_f64(sample)
+    if magnitude > peak
+      peak = magnitude
+  peak
+
+fn abs_f64(value: f64) -> f64
+  if value < 0.0
+    return -value
+  value

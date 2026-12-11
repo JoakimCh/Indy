@@ -1,1 +1,1 @@
-'helper' is not callable
+'helper' is not callable. A local binding declared at 5:3 has this name.

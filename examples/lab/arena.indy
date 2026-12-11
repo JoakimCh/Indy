@@ -1,0 +1,24 @@
+profile systems
+memory 1..2
+
+fn main()
+  if not arena_init(1)
+    print("Could not reserve arena")
+    return
+
+  let samples = arena_f32(4)
+  if samples.len == 0
+    print("Arena is full")
+    return
+
+  let offset = slice_offset(samples)
+  let window = samples[0..2]
+  window[0] = 2.5
+  window[1] = 4.5
+  mut sum = 0.0
+  for value in window
+    sum += value
+  print(sum)
+
+  arena_reset()
+  print(slice_offset(arena_f32(4)) == offset)

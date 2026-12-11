@@ -1,0 +1,60 @@
+profile systems
+memory 1..9
+
+const COUNT: i32 = 32768
+
+struct Particles
+  x: slice_f32
+  y: slice_f32
+  vx: slice_f32
+  vy: slice_f32
+
+export fn create() -> Particles?
+  if memory_size() < 9 and not arena_init(8)
+    return null
+  arena_reset()
+  let x = arena_f32(COUNT)
+  let y = arena_f32(COUNT)
+  let vx = arena_f32(COUNT)
+  let vy = arena_f32(COUNT)
+  for i in 0..x.len
+    x[i] = i32_f64(i & 1023)
+    y[i] = i32_f64((i * 3) & 1023)
+    vx[i] = i32_f64((i & 7) - 4) * 0.25
+    vy[i] = i32_f64(((i >> 3) & 7) - 4) * 0.25
+  Particles(x, y, vx, vy)
+
+export fn step(particles: Particles)
+  let x = particles.x
+  let y = particles.y
+  let vx = particles.vx
+  let vy = particles.vy
+  for i in 0..x.len
+    mut next_x = x[i] + vx[i]
+    mut next_y = y[i] + vy[i]
+    if next_x < 0.0
+      next_x += 1024.0
+    elif next_x >= 1024.0
+      next_x -= 1024.0
+    if next_y < 0.0
+      next_y += 1024.0
+    elif next_y >= 1024.0
+      next_y -= 1024.0
+    x[i] = next_x
+    y[i] = next_y
+
+export fn checksum(particles: Particles) -> f64
+  let x = particles.x
+  let y = particles.y
+  mut total = 0.0
+  for i in 0..x.len
+    total += x[i] + 3.0 * y[i]
+  total
+
+fn main()
+  if let particles = create()
+    for i in 0..3
+      step(particles)
+    print(checksum(particles))
+  else
+    print("Could not reserve particle memory")

@@ -4,6 +4,7 @@
  */
 import { parseSource } from "./parser.js";
 import { TypeError } from "./types.js";
+import { ARENA_MODULE, ARENA_SOURCE } from "./arena.js";
 
 const RESERVED_MODULES = new Set(["global", "env"]);
 
@@ -83,6 +84,11 @@ function walkExpr(node, fn) {
       walkExpr(node.object, fn);
       if (node.index) walkExpr(node.index, fn);
       break;
+    case "SliceRange":
+      walkExpr(node.object, fn);
+      walkExpr(node.start, fn);
+      walkExpr(node.end, fn);
+      break;
     case "StructNew":
       node.args.forEach((a) => walkExpr(a.kind === "LabeledArg" ? a.value : a, fn));
       break;
@@ -129,7 +135,7 @@ function qualifyNode(node, known) {
     node.name = known.get(node.name);
   }
   if (node.kind === "ArrayNew") qualifyType(node.elementType, known);
-  for (const key of ["type", "returnType", "left", "right", "expr", "init", "value", "cond", "object", "index", "callee", "target", "length"]) {
+  for (const key of ["type", "returnType", "left", "right", "expr", "init", "value", "cond", "object", "index", "start", "end", "callee", "target", "length"]) {
     if (node[key]) qualifyNode(node[key], known);
   }
   for (const key of ["args", "elements", "stmts", "params", "fields", "arms"]) {
@@ -264,6 +270,7 @@ function loadImports(program, options, stack, seen) {
     }
     stack.add(path);
     const parsed = parseSource(source, path);
+    if (parsed.profile) fail("profile belongs to the entry file", parsed.profile.span);
     if (parsed.modules?.length) {
       fail("an imported file is one module; move nested module blocks to the entry file", parsed.modules[0].span);
     }
@@ -333,6 +340,11 @@ export function linkProgram(program, options = {}) {
   }
 
   const funcs = [...program.funcs];
+  if (program.profile?.name === "systems" && program.memory) {
+    const arena = parseSource(ARENA_SOURCE);
+    mangleModule(arena, ARENA_MODULE);
+    modules.push({ ...arena, name: ARENA_MODULE });
+  }
   const structs = [...program.structs];
   const aliases = [...program.aliases];
   const consts = [...program.consts];

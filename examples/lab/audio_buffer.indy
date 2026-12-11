@@ -1,0 +1,19 @@
+profile systems
+import buffers
+import game
+memory 1..2
+
+fn main()
+  if not arena_init(1)
+    return
+  let samples = arena_f32(8)
+  if samples.len != 8
+    return
+
+  for i in 0..samples.len
+    samples[i] = game.lerp(-1.0, 0.75, i32_f64(i) / 7.0)
+  let window = samples[2..6]
+  buffers.gain_f32(window, 2.0)
+  for i, sample in window
+    window[i] = game.clamp(sample, -1.0, 1.0)
+  print("peak \{buffers.peak_f32(window)}")

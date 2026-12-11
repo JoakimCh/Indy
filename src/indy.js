@@ -50,6 +50,7 @@ function wrapCompiled(source, compiled, instance) {
   });
   mod.source = source;
   mod.wat = compiled.wat;
+  mod.profile = compiled.profile;
   return mod;
 }
 
@@ -59,6 +60,7 @@ export function compileCached(source) {
   if (entry) return entry;
   const result = compileSource(source);
   entry = {
+    profile: result.profile,
     bytes: result.bytes,
     wat: result.wat,
     neededEnv: result.neededEnv,

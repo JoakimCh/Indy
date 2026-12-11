@@ -170,10 +170,7 @@ class Parser {
     if (this.at("IDENT")) {
       const id = this.advance();
       if (this.at("LBRACK") && looksLikeTypeName(id.value)) {
-        this.advance();
-        const len = this.parseExpr();
-        this.expect("RBRACK", "expected ]");
-        return ast.arrayNew(ast.typeNamed(id.value, spanOf(id)), len, spanOf(id));
+        return this.parseSubscript(ast.ident(id.value, spanOf(id)), ast.typeNamed(id.value, spanOf(id)));
       }
       if (this.at("LPAREN")) {
         this.advance();
@@ -189,6 +186,20 @@ class Parser {
     throw new ParseError(`unexpected token ${t.kind}`, t.line, t.col);
   }
 
+  parseSubscript(object, arrayType = null) {
+    const bracket = this.expect("LBRACK");
+    const first = this.parseExpr();
+    if (this.at("DOTDOT")) {
+      this.advance();
+      const end = this.parseExpr();
+      this.expect("RBRACK", "expected ] after slice range");
+      return ast.sliceRange(object, first, end, spanOf(bracket));
+    }
+    this.expect("RBRACK", "expected ]");
+    if (arrayType) return ast.arrayNew(arrayType, first, arrayType.span);
+    return ast.index(object, first, spanOf(bracket));
+  }
+
   parseSuffix(expr) {
     while (true) {
       if (this.at("LPAREN")) {
@@ -200,11 +211,7 @@ class Parser {
         continue;
       }
       if (this.at("LBRACK")) {
-        const start = this.peek();
-        this.advance();
-        const idx = this.parseExpr();
-        this.expect("RBRACK", "expected ]");
-        expr = ast.index(expr, idx, spanOf(start));
+        expr = this.parseSubscript(expr);
         continue;
       }
       if (this.at("DOT")) {
@@ -404,6 +411,9 @@ class Parser {
         this.advance();
         indexName = name.value;
         const valueName = this.expect("IDENT", "expected value variable");
+        if (valueName.value === indexName) {
+          throw new ParseError("loop index and value need distinct names", valueName.line, valueName.col);
+        }
         this.expect("IN", "expected in");
         const iter = this.parseExpr();
         this.expect("NEWLINE", "expected newline after for");
@@ -722,6 +732,10 @@ class Parser {
   }
 
   parseItem(bucket, { nested }) {
+    if (this.at("IDENT") && this.peek().value === "profile") {
+      const t = this.peek();
+      throw new ParseError("profile must be the first declaration in the entry file", t.line, t.col);
+    }
     let isPub = false;
     let globalNs = false;
     if (this.at("PUB")) {
@@ -833,12 +847,24 @@ class Parser {
   }
 
   parseProgram() {
+    let profile = null;
+    this.skipNewlines();
+    if (this.at("IDENT") && this.peek().value === "profile") {
+      const start = this.advance();
+      const name = this.expect("IDENT", "expected 'standard' or 'systems' after profile");
+      if (name.value !== "standard" && name.value !== "systems") {
+        throw new ParseError(`unknown profile '${name.value}' (expected standard or systems)`, name.line, name.col);
+      }
+      this.expect("NEWLINE", "expected newline after profile");
+      profile = { name: name.value, span: spanOf(start) };
+    }
     const items = this.parseItems({ nested: false });
     return ast.program(items.structs, items.funcs, { line: 1, col: 1 }, {
       aliases: items.aliases,
       consts: items.consts,
       vars: items.vars,
       memory: items.memory,
+      profile,
       imports: items.imports,
       modules: items.modules,
     });

@@ -1,0 +1,20 @@
+profile systems
+import buffers
+memory 1..2
+
+fn main()
+  if not arena_init(1)
+    return
+  let grid = arena_f32(12)
+  if grid.len != 12
+    return
+
+  for row in 0..3
+    let cells = grid[row * 4..(row + 1) * 4]
+    buffers.fill_f32(cells, i32_f64(row))
+  let row = grid[4..8]
+  row[1] = 10.0
+  mut total = 0.0
+  for cell in grid
+    total += cell
+  print("grid sum \{total}")

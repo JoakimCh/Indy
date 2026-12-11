@@ -1,0 +1,4 @@
+memory 1..2
+
+fn main()
+  arena_init(1)

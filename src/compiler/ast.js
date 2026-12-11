@@ -7,6 +7,7 @@ export function program(structs, funcs, span, extras = {}) {
     consts: extras.consts ?? [],
     vars: extras.vars ?? [],
     memory: extras.memory ?? null,
+    profile: extras.profile ?? null,
     imports: extras.imports ?? [],
     modules: extras.modules ?? [],
     span,
@@ -194,6 +195,10 @@ export function call(callee, args, span) {
 
 export function index(object, indexExpr, span) {
   return { kind: "Index", object, index: indexExpr, span };
+}
+
+export function sliceRange(object, start, end, span) {
+  return { kind: "SliceRange", object, start, end, span };
 }
 
 export function member(object, name, span) {

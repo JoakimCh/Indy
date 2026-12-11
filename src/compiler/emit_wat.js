@@ -19,7 +19,11 @@ function valTypeWat(t) {
     case "memview":
       return "i32";
     case "i64":
+    case "memslice":
       return "i64";
+    case "f32x4":
+    case "mask32x4":
+      return "v128";
     case "f64":
       return "f64";
     case "string":
@@ -153,6 +157,12 @@ function formatInstr(ins, ir, funcImports) {
       return "unreachable";
     case "i32.load":
       return `i32.load offset=${ins.offset ?? 0}`;
+    case "v128.load":
+    case "v128.store":
+      return `${ins.op} offset=${ins.offset} align=${1 << ins.align}`;
+    case "f32x4.extract_lane":
+    case "f32x4.replace_lane":
+      return `${ins.op} ${ins.lane}`;
     case "i32.load8_u":
       return `i32.load8_u offset=${ins.offset ?? 0}`;
     case "f32.load":

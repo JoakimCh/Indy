@@ -1,10 +1,11 @@
 import { u32, s32, s64, f64, bytes, vec, name, section, concatBytes } from "./encode.js";
-import { typeName, isNullable } from "../compiler/types.js";
+import { typeName, isNullable, isVector } from "../compiler/types.js";
 import { heapTypeKey, heapTypeGroups, heapTypeIndices } from "./heap-types.js";
 
 const TYPE_I32 = 0x7f;
 const TYPE_I64 = 0x7e;
 const TYPE_F64 = 0x7c;
+const TYPE_V128 = 0x7b;
 const TYPE_EXTERNREF = 0x6f;
 const REF = 0x64;
 const REF_NULL = 0x63;
@@ -28,8 +29,9 @@ function encodeValType(t, heapTypes) {
     }
   }
   if (t.kind === "i32" || t.kind === "bool" || t.kind === "memview") return [TYPE_I32];
-  if (t.kind === "i64") return [TYPE_I64];
+  if (t.kind === "i64" || t.kind === "memslice") return [TYPE_I64];
   if (t.kind === "f64") return [TYPE_F64];
+  if (isVector(t)) return [TYPE_V128];
   if (t.kind === "string" || t.kind === "Extern") return [TYPE_EXTERNREF];
   const heapKey = heapTypeKey(t);
   if (heapKey !== null) {
@@ -241,6 +243,8 @@ const NUMERIC_OPCODES = {
   "i32.gt_s": 0x4a,
   "i32.le_s": 0x4c,
   "i32.ge_s": 0x4e,
+  "i32.ge_u": 0x4f,
+  "i32.gt_u": 0x4b,
   "i32.eqz": 0x45,
   "i64.add": 0x7c,
   "i64.sub": 0x7d,
@@ -256,6 +260,7 @@ const NUMERIC_OPCODES = {
   "i64.ne": 0x52,
   "i64.lt_s": 0x53,
   "i64.gt_s": 0x55,
+  "i64.gt_u": 0x56,
   "i64.le_s": 0x57,
   "i64.ge_s": 0x59,
   "f64.add": 0xa0,
@@ -271,10 +276,32 @@ const NUMERIC_OPCODES = {
   "f64.neg": 0x9a,
 };
 
+const SIMD_OPCODES = {
+  "f32x4.splat": 0x13,
+  "f32x4.eq": 0x41,
+  "f32x4.ne": 0x42,
+  "f32x4.lt": 0x43,
+  "f32x4.gt": 0x44,
+  "f32x4.le": 0x45,
+  "f32x4.ge": 0x46,
+  "v128.bitselect": 0x52,
+  "f32x4.add": 0xe4,
+  "f32x4.sub": 0xe5,
+  "f32x4.mul": 0xe6,
+  "f32x4.div": 0xe7,
+};
+
 function encodeInstr(ins, ctx) {
   if (Object.hasOwn(NUMERIC_OPCODES, ins.op)) return [NUMERIC_OPCODES[ins.op]];
+  if (Object.hasOwn(SIMD_OPCODES, ins.op)) return bytes(0xfd, u32(SIMD_OPCODES[ins.op]));
 
   switch (ins.op) {
+    case "v128.load":
+    case "v128.store":
+      return bytes(0xfd, ins.op === "v128.load" ? 0x00 : 0x0b, u32(ins.align), u32(ins.offset));
+    case "f32x4.extract_lane":
+    case "f32x4.replace_lane":
+      return bytes(0xfd, ins.op === "f32x4.extract_lane" ? 0x1f : 0x20, ins.lane);
     case "i32.const":
       return bytes(0x41, ...s32(ins.value));
     case "i64.const":
@@ -306,7 +333,7 @@ function encodeInstr(ins, ctx) {
     case "loop":
       return bytes(0x03, 0x40);
     case "if":
-      return bytes(0x04, ins.result === "i32" ? TYPE_I32 : 0x40);
+      return bytes(0x04, ins.result ? encodeValType(ins.result, ctx.heapTypes) : 0x40);
     case "else":
       return [0x05];
     case "end":
@@ -353,6 +380,8 @@ function encodeInstr(ins, ctx) {
       return [0xb9];
     case "i64.extend_i32_s":
       return [0xac];
+    case "i64.extend_i32_u":
+      return [0xad];
     case "i32.wrap_i64":
       return [0xa7];
     case "i32.trunc_sat_f64_s":
