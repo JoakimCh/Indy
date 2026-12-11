@@ -8,7 +8,7 @@ People use it for tools, pages, simulations, and games. Anything that wants a re
 
 ![Indy playground running the particles example](docs/images/playground-particles.png)
 
-Status: **experimental**. The playground and the lab examples are the best way in.
+**Experimental.** See the [0.1 compatibility guide](docs/COMPATIBILITY.md) for language behavior, runtimes, and the systems profile.
 
 ## A program
 
@@ -97,7 +97,7 @@ fn main()
   print(px[0])
 ```
 
-`view_u8` and `view_f32` are typed windows onto that buffer. The [examples](examples/index.html) open the same programs outside the editor: [particles](examples/lab/web_particles.html), a [spectrum](examples/lab/web_spectrum.html) (tone first, microphone if you want it), [plasma](examples/lab/web_plasma.html), and [Life](examples/lab/web_life.html). The page calls whatever you exported. The name is yours.
+`view_u8` and `view_f32` are typed windows onto that buffer. The [examples](examples/index.html) open the same programs outside the editor: [particles](examples/lab/web_particles.html), [SIMD particles](examples/lab/arena_particles_simd.html), a [spectrum](examples/lab/web_spectrum.html) (tone first, microphone if you want it), [plasma](examples/lab/web_plasma.html), and [Life](examples/lab/web_life.html). The page calls whatever you exported. The name is yours.
 
 Add `profile systems` at the top of the entry file to use [arena allocation](docs/LANGUAGE.md#systems-profile-and-arena-allocation). The allocator runs inside the Wasm and works with the same JavaScript runtime.
 
@@ -139,7 +139,9 @@ fn main()
 node scripts/test_all.mjs
 ```
 
-The suite covers language behavior, compiler diagnostics, the Wasm encoder, host wiring, the CLI, and every lab example.
+The suite covers language behavior, compiler diagnostics, the Wasm encoder, host wiring, the CLI, and every lab example. GitHub Actions also checks the playground in Chromium and Firefox.
+
+Use `node scripts/test_wat.mjs` with Binaryen 133 on your PATH to independently assemble and compare the compiler's WAT. To export WAT from a single program, use `node scripts/indy.mjs compile FILE --wat -o /tmp/indy.wasm > program.wat`.
 
 `node scripts/bench.mjs` times the same kernels in Indy, JavaScript, and, when the Wasm linker is installed, C. See [performance notes](docs/PERFORMANCE.md) for the scalar kernels and [design notes](docs/DESIGN.md) for the language decisions, benchmark findings, and release priorities.
 
@@ -154,6 +156,7 @@ examples/lab/    programs and web pages
 docs/LANGUAGE.md the language
 docs/HOST.md     JavaScript side
 docs/DESIGN.md   Design decisions and release priorities
+docs/COMPATIBILITY.md  Experimental 0.1 behavior and test coverage
 ```
 
 ## License

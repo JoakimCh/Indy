@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Indy SIMD particles</title>
+  <style>
+    body {
+      margin: 0;
+      background: #101821;
+      color: #e3eef7;
+      font: 1rem system-ui, sans-serif;
+    }
+    main { max-width: 44rem; padding: 1.25rem; margin: auto; }
+    h1 { margin: 0 0 .5rem; font-size: 1.6rem; }
+    p { color: #aec3d3; margin: .5rem 0 1rem; }
+    canvas {
+      display: block;
+      width: 100%;
+      height: auto;
+      border: 1px solid #345064;
+      border-radius: .5rem;
+      background: #081018;
+    }
+    .controls { display: flex; align-items: center; gap: .75rem; margin-top: .9rem; }
+    button {
+      font: inherit;
+      color: inherit;
+      background: #1f3747;
+      border: 1px solid #4b6779;
+      border-radius: .35rem;
+      padding: .4rem .8rem;
+    }
+    button:disabled { opacity: .6; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>SIMD particles</h1>
+    <p>Indy updates four positions per vector. JavaScript draws directly from the shared position buffers.</p>
+    <canvas id="particles" width="640" height="384" aria-label="Animated particle field"></canvas>
+    <div class="controls">
+      <button id="pause" type="button" disabled>Pause</button>
+      <button id="reset" type="button" disabled>Reset</button>
+      <output id="status" aria-live="polite">Loading…</output>
+    </div>
+  </main>
+  <script type="module">
+    import { compile, instantiateIndy } from "../../src/indy.js";
+
+    const status = document.getElementById("status");
+    try {
+      const source = globalThis.__INDY_SOURCE__ ?? await fetch(
+        new URL("./arena_particles_simd.indy", import.meta.url)
+      ).then((response) => {
+        if (!response.ok) throw new Error(`Source request failed (${response.status})`);
+        return response.text();
+      });
+      const { bytes, neededEnv } = compile(source);
+      const { exports } = await instantiateIndy(bytes, console.log, neededEnv);
+      const canvas = document.getElementById("particles");
+      const ctx = canvas.getContext("2d", { alpha: false });
+      const { width, height } = canvas;
+      const image = ctx.createImageData(width, height);
+      const pause = document.getElementById("pause");
+      const reset = document.getElementById("reset");
+
+      let particles, x, y;
+      let frameId;
+      let lastTime;
+      let elapsed = 0;
+      const stepMs = 1000 / 120;
+
+      function draw() {
+        image.data.fill(0);
+        for (let i = 0; i < x.length; i++) {
+          const col = Math.floor(x[i] * width / 1024);
+          const row = Math.floor(y[i] * height / 1024);
+          const pixel = 4 * (row * width + col);
+          image.data[pixel] = 72 + (i & 63) * 2;
+          image.data[pixel + 1] = 180 + (i & 63);
+          image.data[pixel + 2] = 255;
+          image.data[pixel + 3] = 255;
+        }
+        ctx.putImageData(image, 0, 0);
+      }
+
+      function restart() {
+        // create() resets the arena. Get fresh views after it grows or reuses memory.
+        particles = exports.create();
+        if (particles === null) throw new Error("Could not reserve particle memory");
+        const length = exports.particle_count(particles);
+        const buffer = exports.memory.buffer;
+        x = new Float32Array(buffer, exports.x_offset(particles), length);
+        y = new Float32Array(buffer, exports.y_offset(particles), length);
+        elapsed = 0;
+        lastTime = undefined;
+        draw();
+        status.value = `${length.toLocaleString()} particles`;
+      }
+
+      function frame(time) {
+        elapsed += Math.min(time - (lastTime ?? time), 50);
+        lastTime = time;
+        while (elapsed >= stepMs) {
+          exports.step(particles);
+          elapsed -= stepMs;
+        }
+        draw();
+        frameId = requestAnimationFrame(frame);
+      }
+
+      pause.onclick = () => {
+        if (frameId) {
+          cancelAnimationFrame(frameId);
+          frameId = undefined;
+          pause.textContent = "Resume";
+        } else {
+          lastTime = undefined;
+          frameId = requestAnimationFrame(frame);
+          pause.textContent = "Pause";
+        }
+      };
+      reset.onclick = restart;
+      restart();
+      pause.disabled = reset.disabled = false;
+      frameId = requestAnimationFrame(frame);
+    } catch (error) {
+      status.value = error.message;
+      console.error(error);
+    }
+  </script>
+</body>
+</html>

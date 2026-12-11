@@ -44,6 +44,15 @@ export fn step(particles: Particles)
   advance_axis(particles.x, particles.vx)
   advance_axis(particles.y, particles.vy)
 
+export fn particle_count(particles: Particles) -> i32
+  particles.x.len
+
+export fn x_offset(particles: Particles) -> i32
+  slice_offset(particles.x)
+
+export fn y_offset(particles: Particles) -> i32
+  slice_offset(particles.y)
+
 export fn checksum(particles: Particles) -> f64
   let x = particles.x
   let y = particles.y

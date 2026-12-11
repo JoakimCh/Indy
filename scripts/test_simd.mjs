@@ -99,6 +99,22 @@ for (const optimize of [false, true]) {
   for (const n of [1, 3, 4, 5, 7, 8, 9]) {
     for (let i = 0; i < n; i++) assert.equal(exports.tail(n, i), 0);
   }
+
+  // Use the same offset and length handoff as the browser demo.
+  const { exports: demo } = await instantiateIndy(tail.bytes, () => {}, tail.neededEnv);
+  const particles = demo.create();
+  assert.notEqual(particles, null);
+  const count = demo.particle_count(particles);
+  assert.equal(count, 32_768);
+  const x = new Float32Array(demo.memory.buffer, demo.x_offset(particles), count);
+  const y = new Float32Array(demo.memory.buffer, demo.y_offset(particles), count);
+  assert.deepEqual([x[0], y[0], x[1], y[1]], [0, 0, 1, 3]);
+  demo.step(particles);
+  assert.deepEqual([x[0], y[0], x[1], y[1]], [1023, 1023, 0.25, 2]);
+  const reset = demo.create();
+  assert.equal(demo.x_offset(reset), x.byteOffset);
+  assert.equal(demo.y_offset(reset), y.byteOffset);
+  assert.deepEqual([x[0], y[0], x[1], y[1]], [0, 0, 1, 3]);
 }
 
 assert.throws(() => compile("fn main()\n  f32x4_splat(1.0)\n"), /requires 'profile systems'/);

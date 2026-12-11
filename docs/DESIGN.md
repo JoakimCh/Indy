@@ -33,9 +33,8 @@ In a run on Node 26.14 with Clang 23 and Binaryen 133, these variants all matche
 
 Run `node scripts/bench_particles.mjs --c-simd --wasm-opt` to compare the current builds. [Performance notes](PERFORMANCE.md) describe the earlier scalar kernels and their limitations. Node timings measure the simulation kernel. Browser frame time also includes rendering, scheduling, and any data transfer into the host.
 
-## What to stabilize next
+## Release preparation
 
-1. **Make compatibility checks routine.** Run the playground check page against the checkout in Chromium and Firefox. Check rendered examples, diagnostics, and Wasm downloads. Treat WAT as a compiler listing until representative output round-trips through an independent assembler.
-2. **Expand the generated correctness tests.** Keep checking optimized and unoptimized builds against a reference. Prioritize module visibility, nested control flow, slice lifetimes, and SIMD tails. Preserve small reproductions of bugs as regression tests.
-3. **Grow the library from examples.** The audio and grid demos use the same buffer helpers, and the particle demo needs only a small set of vector operations. Build more programs before adding a broad collection of primitives.
-4. **Define a small experimental release.** Write down which parts of module resolution, numeric behavior, error handling, and the JS interface are stable enough for someone else to build on. Keep systems APIs explicitly experimental until several workloads have used them.
+The [compatibility guide](COMPATIBILITY.md) describes the behavior targeted for experimental 0.1. The browser workflow covers the playground, and the WAT suite independently assembles both compiler modes and compares execution. The SIMD particle page uses the benchmark kernel and its offset-and-length interface to draw from shared memory.
+
+Keep expanding the generated correctness tests, especially across module visibility, nested control flow, slice lifetimes, and SIMD tails. Grow the library as real programs share more code. The audio and grid demos already share buffer helpers, and the particle page exercises host sharing without requiring allocator or SIMD imports.

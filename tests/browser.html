@@ -114,6 +114,7 @@
   try {
     await runExample("web_life", "Indy life");
     await runExample("web_particles", "Indy particles");
+    await runExample("arena_particles_simd", "Indy SIMD particles");
     const doc = await runExample("web_mandelbrot", "Indy mandelbrot");
     await downloadCheck(doc);
     const edit = doc.querySelector("#source-indy");
