@@ -10,6 +10,7 @@ export function program(structs, funcs, span, extras = {}) {
     profile: extras.profile ?? null,
     imports: extras.imports ?? [],
     modules: extras.modules ?? [],
+    tests: extras.tests ?? [],
     span,
   };
 }

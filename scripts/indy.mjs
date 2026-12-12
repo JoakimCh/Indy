@@ -16,6 +16,7 @@ import { formatIndy } from "../src/compiler/format.js";
 
 const commandOptions = {
   run: {},
+  test: {},
   check: {},
   compile: {
     out: { type: "string", short: "o" },
@@ -36,6 +37,9 @@ function usage() {
 Commands:
   run <file.indy>
       Compile in memory and call main()
+
+  test <file.indy>
+      Run every test "name" block in the file and report which pass
 
   check <file.indy> [files...]
       Compile and validate files without running them or writing output files
@@ -60,11 +64,12 @@ Meta JSON (optional; host loadWasm can use it without inspecting the module):
 `);
 }
 
-function compileFile(file) {
+function compileFile(file, { tests = false } = {}) {
   const source = readFileSync(file, "utf8");
   const result = compile(source, {
     file: resolve(file),
     readFile: (p) => readFileSync(p, "utf8"),
+    tests,
   });
   const meta = {
     profile: result.profile,
@@ -101,6 +106,25 @@ function report(error, inputFile) {
   if (sourceLine === undefined) return;
   const width = Math.max(1, Math.min(endCol ?? col + 1, sourceLine.length + 1) - col);
   console.error(`  ${sourceLine}\n  ${sourceLine.slice(0, col - 1).replace(/[^\t]/g, " ")}${"^".repeat(width)}`);
+}
+
+async function runTests(file) {
+  const { bytes, neededEnv, tests } = compileFile(file, { tests: true });
+  const instance = await instantiateIndy(bytes, (line) => console.log(line), neededEnv);
+  let failed = 0;
+  for (const test of tests) {
+    try {
+      instance.exports[test.export]();
+      console.log(`ok    ${test.name}`);
+    } catch (error) {
+      failed++;
+      const why = error.name === "IndyPanic" ? error.message : `${error.name}: ${error.message}`;
+      console.log(`FAIL  ${test.name}: ${why}`);
+    }
+  }
+  const passed = tests.length - failed;
+  console.log(tests.length ? `${passed} passed, ${failed} failed` : "no tests found");
+  return failed ? 1 : 0;
 }
 
 async function run(file) {
@@ -158,7 +182,7 @@ function checkFiles(files) {
   let failed = false;
   for (const file of files) {
     try {
-      const { bytes } = compileFile(file);
+      const { bytes } = compileFile(file, { tests: true });
       new WebAssembly.Module(bytes, COMPILE_OPTIONS);
       console.log(`OK  ${file}`);
     } catch (error) {
@@ -218,6 +242,7 @@ async function main([cmd, ...args]) {
     }
     if (cmd === "check") return checkFiles(positionals);
     if (cmd === "fmt") return formatFiles(positionals, values);
+    if (cmd === "test") return await runTests(file);
     if (cmd === "run") await run(file);
     else if (cmd === "compile") compileCommand(file, values);
     else build(file, values["out-dir"]);

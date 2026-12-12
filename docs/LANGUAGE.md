@@ -317,6 +317,30 @@ fn average(xs: f64[]) -> f64
 
 The command line prints `panic: ` and the message. A page that calls into Indy sees a JavaScript `IndyPanic` error.
 
+`assert_eq(actual, expected)` compares two numbers, bools, strings, or plain enum values, and says both when they differ: `expected 5, got 4 at line 8`.
+
+### Tests
+
+A `test` block is a named piece of code that checks your program. Put tests at the top level of the file, next to the code they check:
+
+```text
+fn double(n: i32) -> i32
+  n * 2
+
+test "double works"
+  assert_eq(double(21), 42)
+  assert_eq(double(-1), -2)
+```
+
+`indy test file.indy` runs every test, even after one fails, and prints each result:
+
+```text
+ok    double works
+1 passed, 0 failed
+```
+
+A test fails when an assert fails, it panics, or it traps (for example, an index past the end). `run`, `compile`, and `build` leave tests out, so they cost nothing in the program you ship. `check` checks them too.
+
 ## Modules and shared names
 
 A program can be split into named groups. Names in one group do not collide with the same names in another. You reach them with a dot.

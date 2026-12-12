@@ -988,6 +988,7 @@ class Parser {
       vars: [],
       imports: [],
       modules: [],
+      tests: [],
       memory: null,
     };
   }
@@ -1053,6 +1054,24 @@ class Parser {
     }
     const extras = { pub: isPub, globalNs };
 
+    if (this.at("IDENT") && this.peek().value === "test" && this.tokens[this.pos + 1]?.kind === "STRING") {
+      // test "name": a block that `indy test` runs; other builds leave it out.
+      const start = this.advance();
+      if (isPub || globalNs || nested) {
+        throw new ParseError("test blocks belong at the top level of the entry file", start.line, start.col);
+      }
+      const nameTok = this.advance();
+      if (nameTok.value.some((p) => p.kind === "expr")) {
+        throw new ParseError("a test name is plain text, without \\{...}", nameTok.line, nameTok.col);
+      }
+      const testName = nameTok.value.map((p) => p.value).join("");
+      this.expect("NEWLINE", "expected newline after the test name");
+      const exportName = `__test_${bucket.tests.length}`;
+      const fn = ast.fnDef(exportName, [], null, this.parseBlock(), spanOf(start), { exported: true, pub: true, shortName: exportName });
+      fn.testName = testName;
+      bucket.tests.push(fn);
+      return;
+    }
     if (this.at("IMPORT")) {
       if (isPub || globalNs || nested) {
         const t = this.peek();
@@ -1179,6 +1198,7 @@ class Parser {
       profile,
       imports: items.imports,
       modules: items.modules,
+      tests: items.tests,
     });
   }
 }

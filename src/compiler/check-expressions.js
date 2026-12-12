@@ -390,6 +390,15 @@ function checkExpression(expr, env, ctx, tools, expected) {
         if ((fn.arena || fn.simd.memory) && !ctx.memory) {
           err(`${name} requires a top-level \`memory N\` declaration`, expr.span);
         }
+      } else if (fn.assertEq) {
+        if (expr.args.length !== 2) err("assert_eq takes the actual value and the expected one", expr.span);
+        let t = typeOfExpr(expr.args[0], env, ctx, tools);
+        const other = typeOfExpr(expr.args[1], env, ctx, tools, t);
+        if (t.kind === "i32" && isInt(other) && expr.args[0].kind === "IntLit") t = other;
+        if (!typeEquals(t, other)) {
+          err(`assert_eq compares two values of one type, got ${typeName(t)} and ${typeName(other)}${conversionHint(other, t)}`, expr.span);
+        }
+        return tyVoid();
       } else if (fn.assert) {
         if (expr.args.length < 1 || expr.args.length > 2) err("assert takes a condition and an optional message", expr.span);
         if (typeOfExpr(expr.args[0], env, ctx, tools).kind !== "bool") err("assert expects a bool condition", expr.args[0].span);

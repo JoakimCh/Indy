@@ -134,7 +134,8 @@ export function compile(source, options = {}) {
   const bytes = assemble(ir);
   const neededEnv = ir.imports.filter((im) => im.module === "env").map((im) => im.name);
   const exportNames = ir.exports.map((e) => e.name);
-  return { program, ir, wat, bytes, neededEnv, exports: exportNames, profile: ctx.profile };
+  const tests = options.tests ? (program.tests ?? []).map((fn) => ({ export: fn.name, name: fn.testName })) : [];
+  return { program, ir, wat, bytes, neededEnv, exports: exportNames, profile: ctx.profile, tests };
 }
 
 function analyze(program) {
@@ -278,6 +279,7 @@ function analyze(program) {
     });
   }
   funcs.set("assert", { name: "assert", builtin: true, assert: true, params: [], returnType: tyVoid() });
+  funcs.set("assert_eq", { name: "assert_eq", builtin: true, assertEq: true, params: [], returnType: tyVoid() });
   for (const [name, intr] of Object.entries(INTRINSICS)) {
     funcs.set(name, {
       name,
@@ -1459,6 +1461,35 @@ function emitExpression(expr, env, ctx, tools, state, expected = null) {
       if (fn.typed) {
         expr.args.forEach((arg, i) => emitExpression(arg, env, ctx, tools, state, fn.params[i].type));
         body.push(...fn.ops.map((ins) => ({ ...ins })));
+        break;
+      }
+      if (fn.assertEq) {
+        // assert_eq(actual, expected): on a mismatch, say both.
+        const vt = assertEqType(expr, env, ctx, tools);
+        const [actual, wanted] = expr.args.map((arg) => {
+          const index = state.addLocal(`$assert${state.locals.length}`, vt, true);
+          emitExpression(arg, env, ctx, tools, state, vt);
+          body.push({ op: "local.set", index });
+          return index;
+        });
+        body.push({ op: "local.get", index: actual }, { op: "local.get", index: wanted });
+        if (vt.kind === "string") body.push({ op: "call_import", importKey: "wasm:js-string.equals" });
+        else body.push({ op: `${vt.kind === "f64" ? "f64" : wasmKind(vt.kind === "bool" ? "i32" : vt)}.eq` });
+        body.push({ op: "i32.eqz" }, { op: "if", result: null });
+        const text = (value) => body.push({ op: "string.const", value: tools.intern(value) });
+        const concat = () => body.push({ op: "call_import", importKey: "wasm:js-string.concat" });
+        text("expected ");
+        body.push({ op: "local.get", index: wanted });
+        emitStrOfTop(vt, ctx, tools, state);
+        concat();
+        text(", got ");
+        concat();
+        body.push({ op: "local.get", index: actual });
+        emitStrOfTop(vt, ctx, tools, state);
+        concat();
+        text(` at line ${expr.span.line}`);
+        concat();
+        body.push({ op: "call_import", importKey: "env.__indy_panic" }, { op: "unreachable" }, { op: "end" });
         break;
       }
       if (fn.assert) {
@@ -3503,6 +3534,19 @@ function emitTupleAssign(stmt, ctxx, state) {
   for (let i = targets.length - 1; i >= 0; i--) {
     body.push(types[i] ? { op: "local.set", index: localIndex.get(targets[i].name) } : { op: "drop" });
   }
+}
+
+/** The type both sides of assert_eq share: a number, bool, string, or plain enum. */
+export function assertEqType(expr, env, ctx, tools) {
+  if (expr.args.length !== 2) err("assert_eq takes the actual value and the expected one", expr.span);
+  let t = typeOfExpr(expr.args[0], env, ctx, tools);
+  const other = typeOfExpr(expr.args[1], env, ctx, tools, t);
+  if (t.kind === "i32" && isInt(other) && expr.args[0].kind === "IntLit") t = other;
+  if (!typeEquals(t, other)) err(`assert_eq compares two values of one type, got ${typeName(t)} and ${typeName(other)}${conversionHint(other, t)}`, expr.span);
+  if (!(isNumeric(t) || t.kind === "bool" || t.kind === "string" || t.kind === "enum")) {
+    err(`assert_eq works on numbers, bool, string, and plain enums, not ${typeName(t)}`, expr.span);
+  }
+  return t;
 }
 
 /** A call to a std library function; lowering adds the function when used. */

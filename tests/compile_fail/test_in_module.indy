@@ -1,0 +1,3 @@
+module m
+  test "x"
+    print(1)

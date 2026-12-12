@@ -337,6 +337,7 @@ export function linkProgram(program, options = {}) {
     fail(`entry module cannot be named '${entryName}'`, { line: 1, col: 1 });
   }
 
+  if (options.tests) program.funcs.push(...(program.tests ?? []));
   tagEntry(program, entryName);
   qualifyBucket(program);
 

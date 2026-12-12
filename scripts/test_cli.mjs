@@ -49,6 +49,40 @@ try {
   assert(WebAssembly.validate(result.stdout, COMPILE_OPTIONS));
   assert.match(result.stderr, /\(module/);
   assert.equal(run("compile", entry, "--out").status, 1);
+
+  const tests = join(dir, "tests.indy");
+  writeFileSync(tests, [
+    "fn double(n: i32) -> i32",
+    "  n * 2",
+    "fn main()",
+    "  print(double(2))",
+    'test "doubles"',
+    "  assert_eq(double(21), 42)",
+    'test "wrong"',
+    "  assert_eq(double(2), 5)",
+    'test "panics"',
+    '  panic("stop here")',
+    'test "traps"',
+    "  let xs = [1]",
+    "  print(xs[3])",
+    "",
+  ].join("\n"));
+  const testRun = run("test", tests);
+  assert.equal(testRun.status, 1);
+  assert.equal(String(testRun.stdout), [
+    "ok    doubles",
+    "FAIL  wrong: expected 5, got 4 at line 8",
+    "FAIL  panics: stop here",
+    "FAIL  traps: RuntimeError: array element access out of bounds",
+    "1 passed, 3 failed",
+    "",
+  ].join("\n"));
+  // Other builds leave test blocks out.
+  assert(!compile(readFileSync(tests, "utf8")).exports.some((name) => name.startsWith("__test")));
+  writeFileSync(join(dir, "panic.indy"), 'fn main()\n  assert(1 > 2)\n');
+  const failedAssert = run("run", join(dir, "panic.indy"));
+  assert.equal(failedAssert.status, 1);
+  assert.equal(failedAssert.stderr, "panic: assertion failed at line 2\n");
   console.log("all CLI tests passed");
 } finally {
   rmSync(dir, { recursive: true, force: true });
