@@ -43,7 +43,7 @@ export fn run(len: i32)
     h = rotate_left(v1, 1) + rotate_left(v2, 7) + rotate_left(v3, 12) + rotate_left(v4, 18)
   else
     h = seed + P5
-  h += i32_u32(len)
+  h += u32(len)
   while p + 4 <= end
     h = rotate_left(h + load_u32(p) * P3, 17) * P4
     p += 4

@@ -13,8 +13,6 @@ const FLOATS_PER: i32 = 4
 const PART_BYTES: i32 = 1280
 const PIX_OFF: i32 = 1280
 
-extern fn i32_f64(n: i32) -> f64
-extern fn f64_i32(x: f64) -> i32
 extern fn abs_f64(x: f64) -> f64
 extern fn floor(x: f64) -> f64
 extern fn sin(x: f64) -> f64
@@ -40,18 +38,18 @@ fn stamp(px: view_u8, w: i32, h: i32, cx: i32, cy: i32, r: u32, g: u32, b: u32)
   while dy <= 2
     mut dx = 0 - 2
     while dx <= 2
-      if abs_f64(i32_f64(dx)) + abs_f64(i32_f64(dy)) <= 2.5
+      if abs_f64(f64(dx)) + abs_f64(f64(dy)) <= 2.5
         put_px(px, w, h, cx + dx, cy + dy, r, g, b)
       dx = dx + 1
     dy = dy + 1
 
 export fn init(w: i32, h: i32)
   let p = view_f32(0)
-  let wf = i32_f64(w)
-  let hf = i32_f64(h)
+  let wf = f64(w)
+  let hf = f64(h)
   mut i = 0
   while i < COUNT
-    let t = i32_f64(i) / i32_f64(COUNT)
+    let t = f64(i) / f64(COUNT)
     let a = t * 6.283185307179586
     let base = i * FLOATS_PER
     p[base] = wf * 0.5 + cos(a) * (40.0 + t * 60.0)
@@ -64,8 +62,8 @@ export fn init(w: i32, h: i32)
 export fn step(dt: f64, w: i32, h: i32)
   let p = view_f32(0)
   let px = view_u8(PIX_OFF)
-  let wf = i32_f64(w)
-  let hf = i32_f64(h)
+  let wf = f64(w)
+  let hf = f64(h)
   memory_fill(PIX_OFF, 0, w * h * 4)
 
   mut i = 0
@@ -91,11 +89,11 @@ export fn step(dt: f64, w: i32, h: i32)
     p[base + 1] = y
     p[base + 2] = vx
     p[base + 3] = vy
-    let t = i32_f64(i) / i32_f64(COUNT)
-    let r = f64_u32(floor(80.0 + t * 160.0))
-    let g = f64_u32(floor(200.0 - t * 80.0))
-    let b = f64_u32(floor(140.0 + t * 100.0))
-    stamp(px, w, h, f64_i32(floor(x)), f64_i32(floor(y)), r, g, b)
+    let t = f64(i) / f64(COUNT)
+    let r = u32(floor(80.0 + t * 160.0))
+    let g = u32(floor(200.0 - t * 80.0))
+    let b = u32(floor(140.0 + t * 100.0))
+    stamp(px, w, h, i32(floor(x)), i32(floor(y)), r, g, b)
     i = i + 1
 
 fn main()

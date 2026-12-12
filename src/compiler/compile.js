@@ -207,6 +207,17 @@ function analyze(program) {
     });
   }
 
+  // `f64(n)`, `u32(x)`: convert any number to the named type.
+  for (const [name, make] of Object.entries(NUMBER_TYPES)) {
+    funcs.set(name, {
+      name,
+      builtin: true,
+      convert: make(),
+      params: [{ name: "value", type: null }],
+      returnType: make(),
+    });
+  }
+
   for (const [name, intOp] of INT_OPS) {
     funcs.set(name, {
       name,
@@ -1277,6 +1288,13 @@ function emitExpression(expr, env, ctx, tools, state, expected = null) {
         body.push({ op: "select", type: width });
         break;
       }
+      if (fn.convert) {
+        const from = convertSource(expr, fn, env, ctx, tools);
+        emitExpression(expr.args[0], env, ctx, tools, state, from);
+        const op = conversionOp(from.kind, fn.convert.kind);
+        if (op && op !== "nop") body.push({ op });
+        break;
+      }
       if (fn.intrinsic) {
         for (let i = 0; i < expr.args.length; i++) {
           emitExpression(expr.args[i], env, ctx, tools, state, fn.params[i].type);
@@ -1398,6 +1416,18 @@ function numberOp(op, t) {
   if (t.kind === "f64") return `f64.${name}`;
   const suffix = SIGNED_OPS.has(name) ? (isUnsigned(t) ? "_u" : "_s") : "";
   return `${wasmKind(t)}.${name}${suffix}`;
+}
+
+/**
+ * The type a conversion reads its argument as. An integer literal is read
+ * at the target width (or as i64 for f64), so `u64(0x1_0000_0000)` keeps
+ * every bit.
+ */
+export function convertSource(expr, fn, env, ctx, tools) {
+  const arg = expr.args[0];
+  const literal = arg.kind === "IntLit" || (arg.kind === "Unary" && arg.op === "-" && arg.expr.kind === "IntLit");
+  const hint = literal ? (isInt(fn.convert) ? fn.convert : tyI64()) : null;
+  return typeOfExpr(arg, env, ctx, tools, hint);
 }
 
 function emitIntOp(op, kind, state) {

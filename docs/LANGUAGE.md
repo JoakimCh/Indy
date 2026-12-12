@@ -78,7 +78,7 @@ Every value has a **type**: a promise about what kind of thing it is and what yo
 
 A whole-number literal such as `1` or `42` has type `i32`. A literal with a decimal point or an exponent (`1.5`, `2.0`, `1e3`) has type `f64`. Write `2.0` when you need a float; `2` is an `i32`.
 
-Number types do not convert into each other automatically. An integer literal defaults to `i32` and can take its type from the surrounding expression. For example, `let mask: i64 = 1 << (30 + 10)` evaluates the integer expression at 64 bits. With an `i64` variable `x`, both `x + 1` and `1 + x` use an `i64` literal. The same goes for `u32` and `u64`: with a `u32` variable `h`, `h * 33` multiplies by a `u32` literal. Values whose types are already declared keep their types. Use `i32_i64(some_i32)` to widen an existing `i32`.
+Number types do not convert into each other automatically. An integer literal defaults to `i32` and can take its type from the surrounding expression. For example, `let mask: i64 = 1 << (30 + 10)` evaluates the integer expression at 64 bits. With an `i64` variable `x`, both `x + 1` and `1 + x` use an `i64` literal. The same goes for `u32` and `u64`: with a `u32` variable `h`, `h * 33` multiplies by a `u32` literal. Values whose types are already declared keep their types. Use `i64(some_i32)` to widen an existing `i32`.
 
 Integer literals use the low 32 or 64 bits of the written value. For example, `4294967295` as an `i32` is `-1`, and as a `u32` it is `4294967295`.
 
@@ -100,26 +100,28 @@ A `u32` can index an array or a view.
 
 Integers can also be written in hexadecimal (`0xff`), binary (`0b1010`), or octal (`0o17`). An underscore between digits is ignored, so `1_000_000` and `0xFFFF_FFFF` are easier to read. `0xFFFF_FFFF` as an `i32` is `-1`, the same bits.
 
-When you do want a conversion, these functions are instructions, not host calls:
+To convert, call the type you want. These are single instructions, not host calls:
 
 ```text
-let x = i32_f64(3)       # 3.0
-let n = f64_i32(3.9)     # 3, toward zero
-let wide = i32_i64(40)
-let back = i64_i32(wide)
+let half = f64(n) / 2.0  # n is an i32
+let whole = i32(3.9)     # 3, toward zero
+let wide = i64(n)
+let bits = u32(-1)       # 4294967295
 ```
 
-Every pair of `i32`, `i64`, `u32`, `u64`, and `f64` has one, named `from_to`:
+A conversion works from any number type:
 
 | Kind of conversion | Example | What happens |
 |---|---|---|
-| Same width, other sign | `i32_u32(-1)` is `4294967295` | The bits stay the same. It costs nothing. |
-| Wider | `u32_i64(x)`, `i32_u64(x)` | Extends by the sign of the source: a `u32` gains zeros, an `i32` copies its sign bit. |
-| Narrower | `u64_u32(x)`, `i64_i32(x)` | Keeps the low 32 bits. |
-| To `f64` | `u64_f64(x)` | The nearest `f64`. |
-| From `f64` | `f64_u32(x)` | Toward zero, saturating at the target's range. |
+| Same width, other sign | `u32(-1)` is `4294967295` | The bits stay the same. It costs nothing. |
+| Wider | `i64(x)`, `u64(x)` | Extends by the sign of the source: a `u32` gains zeros, an `i32` copies its sign bit. |
+| Narrower | `u32(x)` with an `i64` `x` | Keeps the low 32 bits. |
+| To `f64` | `f64(x)` | The nearest `f64`. |
+| From `f64` | `u32(x)` with an `f64` `x` | Toward zero, saturating at the target's range. |
 
-Float-to-integer conversions saturate instead of trapping: a value past the integer range becomes the minimum or maximum, and `NaN` becomes `0`. `i32_f64` is exact for every `i32`. `i64_f64` rounds integers that an `f64` cannot represent exactly, such as `9007199254740993`. You can still write `extern fn i32_f64(n: i32) -> f64` so older examples keep compiling. The call is the same instruction either way.
+Float-to-integer conversions saturate instead of trapping: a value past the integer range becomes the minimum or maximum, and `NaN` becomes `0`. `f64(x)` is exact for every `i32` and `u32`. For an `i64`, it rounds integers that an `f64` cannot represent exactly, such as `9007199254740993`. A literal is read at the target type, so `u64(0x1_0000_0000)` keeps every bit.
+
+Older code names both sides, as in `i32_f64(n)` or `u32_u64(x)`. Those names still work for every pair.
 
 `bool` is not a number. `if 1` is an error. Write `if n != 0`.
 
@@ -839,7 +841,7 @@ fn main()
   print(px[32])
 ```
 
-`view_u8` stores the low 8 bits, so the value you assign is a `u32` from 0 through 255. There is no `u8` or `u16` local. A byte read through `view_u8` or `load_u8` is a `u32`, so it combines with other unsigned values without a conversion: `h = (h ^ bytes[i]) * 16777619`. To use one with an `i32`, convert it with `u32_i32(...)`.
+`view_u8` stores the low 8 bits, so the value you assign is a `u32` from 0 through 255. There is no `u8` or `u16` local. A byte read through `view_u8` or `load_u8` is a `u32`, so it combines with other unsigned values without a conversion: `h = (h ^ bytes[i]) * 16777619`. To use one with an `i32`, convert it with `i32(...)`.
 
 ```text
 memory_fill(16, 0, 8)
@@ -885,7 +887,7 @@ A small math and time library lives in `src/indy-stdlib.js` (`sin`, `floor`, `ra
 | `memory` missing | `load_*`, `store_*`, and views need a `memory` line. |
 | An unknown name | It is misspelled, or it was declared in a block that has ended. |
 | `inc(x)` when `inc` takes `mut x` | Write `inc(mut x)`, and declare `x` with `mut`. |
-| `a + b` with a `u32` and an `i32` | Number types do not mix. The message names the conversion, such as `i32_u32(b)`. |
+| `a + b` with a `u32` and an `i32` | Number types do not mix. The message names the conversion, such as `u32(b)`. |
 | `K[0] = 1` for a const array | Const arrays are read-only. Copy into a `mut` array first. |
 
 The message starts with `line:column:` so an editor can jump there.

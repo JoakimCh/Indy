@@ -36,7 +36,7 @@ export fn run(len: i32)
   if rest >= 1
     k ^= load_u8(tail)
     h ^= mix(k)
-  h ^= i32_u32(len)
+  h ^= u32(len)
   h ^= h >> 16
   h *= 0x85ebca6b
   h ^= h >> 13

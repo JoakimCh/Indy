@@ -22,8 +22,6 @@ extern fn log10(x: f64) -> f64
 extern fn floor(x: f64) -> f64
 extern fn min_f64(a: f64, b: f64) -> f64
 extern fn max_f64(a: f64, b: f64) -> f64
-extern fn i32_f64(n: i32) -> f64
-extern fn f64_i32(x: f64) -> i32
 
 fn brev(x: i32, bits: i32) -> i32
   mut v = x
@@ -44,13 +42,13 @@ fn abs_diff(a: f64, b: f64) -> f64
   b - a
 
 fn heat_r(t: f64) -> u32
-  f64_u32(floor(clamp01(1.5 - abs_diff(t, 0.75) * 4.0) * 255.0))
+  u32(floor(clamp01(1.5 - abs_diff(t, 0.75) * 4.0) * 255.0))
 
 fn heat_g(t: f64) -> u32
-  f64_u32(floor(clamp01(1.5 - abs_diff(t, 0.5) * 4.0) * 255.0))
+  u32(floor(clamp01(1.5 - abs_diff(t, 0.5) * 4.0) * 255.0))
 
 fn heat_b(t: f64) -> u32
-  f64_u32(floor(clamp01(1.5 - abs_diff(t, 0.25) * 4.0) * 255.0))
+  u32(floor(clamp01(1.5 - abs_diff(t, 0.25) * 4.0) * 255.0))
 
 fn fft(re: f64[], im: f64[])
   mut i = 0
@@ -68,7 +66,7 @@ fn fft(re: f64[], im: f64[])
   mut len = 2
   while len <= N
     let half = len / 2
-    let ang = 0.0 - 2.0 * PI / i32_f64(len)
+    let ang = 0.0 - 2.0 * PI / f64(len)
     let wlen_r = cos(ang)
     let wlen_i = sin(ang)
     mut i0 = 0
@@ -107,7 +105,7 @@ export fn analyze(width: i32) -> i32
   let im = f64[N]
   mut i = 0
   while i < N
-    let t = i32_f64(i) / i32_f64(N)
+    let t = f64(i) / f64(N)
     let w = 0.5 - 0.5 * cos(2.0 * PI * t)
     re[i] = samples[i] * w
     im[i] = 0.0

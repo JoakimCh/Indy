@@ -18,10 +18,10 @@ export fn create() -> Particles?
   let vx = arena_f32(COUNT)
   let vy = arena_f32(COUNT)
   for i in 0..x.len
-    x[i] = i32_f64(i & 1023)
-    y[i] = i32_f64((i * 3) & 1023)
-    vx[i] = i32_f64((i & 7) - 4) * 0.25
-    vy[i] = i32_f64(((i >> 3) & 7) - 4) * 0.25
+    x[i] = f64(i & 1023)
+    y[i] = f64((i * 3) & 1023)
+    vx[i] = f64((i & 7) - 4) * 0.25
+    vy[i] = f64(((i >> 3) & 7) - 4) * 0.25
   Particles(x, y, vx, vy)
 
 fn wrap_positions(next: f32x4, zero: f32x4, limit: f32x4) -> f32x4

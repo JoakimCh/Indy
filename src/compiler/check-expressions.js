@@ -277,6 +277,17 @@ function checkExpression(expr, env, ctx, tools, expected) {
       for (const arg of expr.args) {
         if (arg.kind === "LabeledArg") err("argument labels are only for struct constructors", arg.span);
       }
+      if (fn.convert) {
+        if (expr.args.length !== 1 || expr.args[0].kind === "LabeledArg" || expr.args[0].kind === "MutArg") {
+          err(`${name}(...) converts one number`, expr.span);
+        }
+        const literal = expr.args[0].kind === "IntLit" ||
+          (expr.args[0].kind === "Unary" && expr.args[0].op === "-" && expr.args[0].expr.kind === "IntLit");
+        const hint = literal ? (isInt(fn.convert) ? fn.convert : tyI64()) : null;
+        const from = typeOfExpr(expr.args[0], env, ctx, tools, hint);
+        if (!isNumeric(from)) err(`${name}(...) converts a number, not ${typeName(from)}`, expr.args[0].span);
+        return fn.convert;
+      }
       if (fn.intOp || fn.select) {
         return intOpTypes(expr, fn, env, ctx, tools, expected).result;
       }

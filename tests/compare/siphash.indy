@@ -44,10 +44,10 @@ export fn run(len: i32)
   let full = len >> 3
   for i in 0..full
     absorb(mut v0, mut v1, mut v2, mut v3, words[i])
-  mut b = i32_i64(len) << 56
+  mut b = i64(len) << 56
   let tail = INPUT + full * 8
   for i in 0..len & 7
-    b |= u32_i64(load_u8(tail + i)) << i32_i64(8 * i)
+    b |= i64(load_u8(tail + i)) << i64(8 * i)
   absorb(mut v0, mut v1, mut v2, mut v3, b)
   v2 ^= 0xff
   for i in 0..4

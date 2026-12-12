@@ -12,10 +12,10 @@ export fn create() -> Particles?
   arena_reset()
   let data = arena_f32(COUNT * 4)
   for i in 0..data.len / 4
-    data[i * 4] = i32_f64(i & 1023)
-    data[i * 4 + 1] = i32_f64((i * 3) & 1023)
-    data[i * 4 + 2] = i32_f64((i & 7) - 4) * 0.25
-    data[i * 4 + 3] = i32_f64(((i >> 3) & 7) - 4) * 0.25
+    data[i * 4] = f64(i & 1023)
+    data[i * 4 + 1] = f64((i * 3) & 1023)
+    data[i * 4 + 2] = f64((i & 7) - 4) * 0.25
+    data[i * 4 + 3] = f64(((i >> 3) & 7) - 4) * 0.25
   Particles(data)
 
 export fn step(particles: Particles)

@@ -1,0 +1,18 @@
+fn main()
+  let n = 7
+  print(f64(n) / 2.0)
+  print(i32(3.9))
+  print(i32(-3.9))
+  print(u32(-1))
+  print(u64(0x1_0000_0000))
+  print(i64(n) * 1000000000000)
+  print(u32(load()))
+  print(f64(u32(-1)))
+  print(i32(u64(5)))
+  print(f64(3))
+  let b: u32 = 200
+  print(i32(b) - 300)
+  print(u64(-1))
+
+fn load() -> i32
+  -2

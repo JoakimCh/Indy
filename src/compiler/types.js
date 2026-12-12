@@ -238,7 +238,7 @@ export function isInt(t) {
 /** For a mismatch between two number types: how to convert one to the other. */
 export function conversionHint(from, to) {
   if (!isNumeric(from) || !isNumeric(to) || from.kind === to.kind) return "";
-  return `. Convert with ${from.kind}_${to.kind}(...)`;
+  return `. Convert with ${to.kind}(...)`;
 }
 
 export function isUnsigned(t) {

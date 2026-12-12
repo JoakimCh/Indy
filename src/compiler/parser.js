@@ -28,6 +28,9 @@ function isBuiltinTypeName(name) {
   );
 }
 
+/** `f64(n)` and the like are conversions, called like functions. */
+const NUMBER_TYPE_NAMES = new Set(["i32", "i64", "u32", "u64", "f64"]);
+
 function looksLikeTypeName(name) {
   return isBuiltinTypeName(name) || /^[A-Z]/.test(name);
 }
@@ -181,7 +184,7 @@ class Parser {
         this.advance();
         const args = this.parseArgs();
         this.expect("RPAREN", "expected )");
-        if (looksLikeTypeName(id.value)) {
+        if (looksLikeTypeName(id.value) && !NUMBER_TYPE_NAMES.has(id.value)) {
           return ast.structNew(id.value, args, spanOf(id));
         }
         return ast.call(ast.ident(id.value, spanOf(id)), args, spanOf(id));

@@ -83,7 +83,7 @@ export fn run(len: i32)
   mut n = 128
   if rest < 56
     n = 64
-  store_i64(TAIL + n - 8, i32_i64(len) * 8)
+  store_i64(TAIL + n - 8, i64(len) * 8)
   block(TAIL)
   if n == 128
     block(TAIL + 64)

@@ -104,7 +104,7 @@ export fn run(len: i32)
   mut n = 256
   if rest < 112
     n = 128
-  store_i64(TAIL + n - 8, bswap(i32_i64(len) * 8))
+  store_i64(TAIL + n - 8, bswap(i64(len) * 8))
   block(TAIL)
   if n == 256
     block(TAIL + 128)

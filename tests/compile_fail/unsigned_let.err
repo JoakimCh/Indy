@@ -1,1 +1,1 @@
-let type i32 != init u32. Convert with u32_i32(...)
+let type i32 != init u32. Convert with i32(...)

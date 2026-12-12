@@ -20,7 +20,7 @@ export fn input_ptr() -> i32
 fn init()
   let t = view_u32(TABLES)
   for n in 0..256
-    mut c = i32_u32(n)
+    mut c = u32(n)
     for k in 0..8
       if c & 1 != 0
         c = 0xedb88320 ^ (c >> 1)
