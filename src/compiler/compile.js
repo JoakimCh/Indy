@@ -109,14 +109,10 @@ export const INT_OPS = new Map([
   ["trailing_zeros", { op: "ctz", arity: 1 }],
   ["count_ones", { op: "popcnt", arity: 1 }],
   ["swap_bytes", { op: "bswap", arity: 1 }],
-  ["div_u", { op: "div_u", arity: 2 }],
-  ["rem_u", { op: "rem_u", arity: 2 }],
-  ["lt_u", { op: "lt_u", arity: 2, bool: true }],
-  ["le_u", { op: "le_u", arity: 2, bool: true }],
-  ["gt_u", { op: "gt_u", arity: 2, bool: true }],
-  ["ge_u", { op: "ge_u", arity: 2, bool: true }],
-  ["min_u", { op: "min_u", arity: 2 }],
-  ["max_u", { op: "max_u", arity: 2 }],
+  // These also take f64, and compare u32/u64 as unsigned.
+  ["min", { op: "min", arity: 2, numeric: true }],
+  ["max", { op: "max", arity: 2, numeric: true }],
+  ["abs", { op: "abs", arity: 1, numeric: true }],
 ]);
 
 function intrinsicSigOk(intr, params, returnType) {
@@ -362,14 +358,16 @@ function analyze(program) {
       names.add(p.name);
       return { name: p.name, type: resolveAstType(p.type, structs, aliases, profile), mutable: !!p.mutable };
     });
-    const inline = params.some((p) => p.mutable);
+    const hasMut = params.some((p) => p.mutable);
+    const inline = !!fn.inline;
     const returnType = fn.returnType
       ? resolveAstType(fn.returnType, structs, aliases, profile)
       : tyVoid();
     const exported = !!fn.exported || fn.shortName === "main" || fn.name === "main";
-    if (inline && (exported || fn.extern)) {
+    if (hasMut && (exported || fn.extern)) {
       err(`${fn.extern ? "extern" : "exported"} fn '${fn.shortName || fn.name}' cannot take mut parameters`, fn.span);
     }
+    if (inline && exported) err(`'${fn.shortName || fn.name}' is called from JavaScript, so it cannot be inline`, fn.span);
     if (exported) {
       const slice = [returnType, ...params.map((p) => p.type)].find((type) => type.kind === "memslice");
       if (slice) err(`${typeName(slice)} cannot cross the JavaScript boundary directly`, fn.span);
@@ -406,6 +404,7 @@ function analyze(program) {
       shortName: fn.shortName || fn.name,
       methodOf: fn.methodOf || null,
       inline,
+      hasMut,
     };
     funcs.set(fn.name, info);
     if (fn.methodOf) {
@@ -772,8 +771,8 @@ function lower(program, ctx, optimize) {
     optimize,
   });
   for (const fn of program.funcs) {
-    // A function with mut parameters is expanded where it is called. Lower
-    // it once on its own anyway, so its body is checked even when unused.
+    // An inline fn is expanded where it is called. Lower it once on its own
+    // anyway, so its body is checked even when unused.
     if (!fn.extern && isInline(fn)) lowerFunction(fn, ctx, toolsFor());
   }
   for (const fn of program.funcs) {
@@ -948,7 +947,17 @@ function lowerFunction(fn, ctx, tools) {
   // expanded in this one; null means a real Wasm return.
   // constLocals: local index -> i32 value, for `let` bindings whose value is
   // known at compile time. Addresses built on them fold into memory offsets.
-  const fnState = { inlineReturn: null, inlining: [], expandInline: null, constLocals: new Map(), nonNegLocals: new Set() };
+  // mutResults: the mut parameters, returned after the result so the caller
+  // can copy them back into its own locals.
+  const fnState = {
+    inlineReturn: null,
+    inlining: [],
+    expandInline: null,
+    constLocals: new Map(),
+    nonNegLocals: new Set(),
+    self: fn.name,
+    mutResults: fn.params.flatMap((p, i) => (p.mutable ? [i] : [])),
+  };
 
   const typeExpr = (expr, expected = null) =>
     typeOfExpr(expr, env, ctx, tools, expected);
@@ -1016,8 +1025,8 @@ function lowerFunction(fn, ctx, tools) {
 
   fnState.expandInline = (info, call, receiver) => {
     const name = info.shortName || info.name;
-    if (fnState.inlining.includes(info.name)) {
-      err(`'${name}' takes mut parameters, so it is expanded where it is called and cannot call itself`, call.span);
+    if (fnState.inlining.includes(info.name) || info.name === fnState.self) {
+      err(`'${name}' is an inline fn, so it is copied into each call and cannot call itself`, call.span);
     }
     const callee = info.node;
     // Arguments are evaluated in the caller's scope, left to right. A mut
@@ -1120,12 +1129,15 @@ function lowerFunction(fn, ctx, tools) {
   if (returnType.kind !== "void") {
     if (!terminates) err(`function '${fn.shortName || fn.name}' can exit without returning ${typeName(returnType)}`, fn.span);
     body.push({ op: "unreachable" });
+  } else if (!terminates) {
+    for (const index of fnState.mutResults) body.push({ op: "local.get", index });
   }
 
   return {
     name: fn.name,
     params: fn.params.map((p) => resolve(p.type)),
     returnType,
+    extraResults: fnState.mutResults.map((i) => locals[i].type),
     locals: locals.slice(fn.params.length),
     allLocals: locals,
     body,
@@ -1300,7 +1312,7 @@ function emitExpression(expr, env, ctx, tools, state, expected = null) {
       if (fn.intOp) {
         const { width } = intOpTypes(expr, fn, env, ctx, tools, expected);
         for (const arg of expr.args) emitExpression(arg, env, ctx, tools, state, width);
-        emitIntOp(fn.intOp.op, wasmKind(width), state);
+        emitIntOp(fn.intOp.op, width, state);
         break;
       }
       if (fn.select) {
@@ -1325,14 +1337,23 @@ function emitExpression(expr, env, ctx, tools, state, expected = null) {
         if (fn.op !== "nop") body.push({ op: fn.op });
         break;
       }
-      if (fn.inline) {
+      if (expandsAtCall(fn, state, tools)) {
         state.fnState.expandInline(fn, expr, receiver);
         break;
       }
       const offset = receiver ? 1 : 0;
       if (receiver) emitExpression(receiver, env, ctx, tools, state, fn.params[0].type);
+      // A mut argument goes in as a value and comes back as an extra result.
+      const copyBack = [];
       for (let i = 0; i < expr.args.length; i++) {
-        emitExpression(expr.args[i], env, ctx, tools, state, fn.params[i + offset].type);
+        const param = fn.params[i + offset];
+        if (param.mutable) {
+          const index = mutArgLocal(expr.args[i], fn, copyBack, state);
+          body.push({ op: "local.get", index });
+          copyBack.push(index);
+          continue;
+        }
+        emitExpression(expr.args[i], env, ctx, tools, state, param.type);
       }
       if (fn.extern) {
         body.push({
@@ -1343,6 +1364,7 @@ function emitExpression(expr, env, ctx, tools, state, expected = null) {
         const target = fn.arena ?? name;
         body.push({ op: "call", func: target, index: tools.funcIndex.get(target) });
       }
+      for (const index of copyBack.reverse()) body.push({ op: "local.set", index });
       break;
     }
     case "Unary": {
@@ -1599,8 +1621,13 @@ export function convertSource(expr, fn, env, ctx, tools) {
   return typeOfExpr(arg, env, ctx, tools, hint);
 }
 
-function emitIntOp(op, kind, state) {
+function emitIntOp(op, width, state) {
   const { body } = state;
+  const kind = wasmKind(width);
+  if (width.kind === "f64") {
+    body.push({ op: `f64.${op}` });
+    return;
+  }
   if (op === "bswap") {
     // Wasm has no byte swap. Swap byte pairs with masks and rotates.
     const x = state.addLocal(`$bswap${state.locals.length}`, { kind }, true);
@@ -1623,14 +1650,26 @@ function emitIntOp(op, kind, state) {
     body.push({ op: "i64.const", value: 32n }, { op: "i64.rotl" });
     return;
   }
-  if (op === "min_u" || op === "max_u") {
-    // Keep both operands, then pick one with an unsigned comparison.
+  const sign = isUnsigned(width) ? "u" : "s";
+  if (op === "min" || op === "max") {
+    // Keep both operands, then pick one with a comparison.
     const a = state.addLocal(`$minmax_a${state.locals.length}`, { kind }, true);
     const b = state.addLocal(`$minmax_b${state.locals.length}`, { kind }, true);
     body.push({ op: "local.set", index: b }, { op: "local.set", index: a });
     body.push({ op: "local.get", index: a }, { op: "local.get", index: b });
     body.push({ op: "local.get", index: a }, { op: "local.get", index: b });
-    body.push({ op: `${kind}.${op === "min_u" ? "lt_u" : "gt_u"}` });
+    body.push({ op: `${kind}.${op === "min" ? "lt" : "gt"}_${sign}` });
+    body.push({ op: "select", type: { kind } });
+    return;
+  }
+  if (op === "abs") {
+    if (sign === "u") return;
+    const x = state.addLocal(`$abs${state.locals.length}`, { kind }, true);
+    const zero = { op: `${kind}.const`, value: kind === "i64" ? 0n : 0 };
+    body.push({ op: "local.set", index: x });
+    body.push(zero, { op: "local.get", index: x }, { op: `${kind}.sub` });
+    body.push({ op: "local.get", index: x });
+    body.push({ op: "local.get", index: x }, { ...zero }, { op: `${kind}.lt_s` });
     body.push({ op: "select", type: { kind } });
     return;
   }
@@ -3022,6 +3061,39 @@ function emitStmt(stmt, ctxx) {
   }
 }
 
+// Calls to a function with mut parameters are expanded in place when
+// optimizing and the body is small; otherwise they are real calls.
+const MUT_EXPAND_MAX_NODES = 400;
+
+function expandsAtCall(fn, state, tools) {
+  if (fn.inline) return true;
+  if (!fn.hasMut || !tools.optimize) return false;
+  const { fnState } = state;
+  if (fnState.self === fn.name || fnState.inlining.includes(fn.name)) return false;
+  fn.nodeCount ??= countNodes(fn.node.body);
+  return fn.nodeCount <= MUT_EXPAND_MAX_NODES;
+}
+
+function countNodes(node) {
+  if (!node || typeof node !== "object") return 0;
+  if (Array.isArray(node)) return node.reduce((n, x) => n + countNodes(x), 0);
+  let n = node.kind ? 1 : 0;
+  for (const [key, value] of Object.entries(node)) {
+    if (key !== "span" && value && typeof value === "object") n += countNodes(value);
+  }
+  return n;
+}
+
+function mutArgLocal(arg, fn, taken, state) {
+  const local = arg.target.name;
+  if (!state.mutableLocals.get(local)) {
+    err(`'${local}' is not mutable — did you mean \`mut ${local}\`?`, arg.target.span);
+  }
+  const index = state.localIndex.get(local);
+  if (taken.includes(index)) err(`'${local}' is passed to two mut parameters of ${fn.shortName || fn.name}`, arg.span);
+  return index;
+}
+
 /** The value, if any, is on the stack. */
 function emitReturn(state) {
   const target = state.fnState?.inlineReturn;
@@ -3030,6 +3102,7 @@ function emitReturn(state) {
     if (tail?.acc != null) {
       state.body.push({ op: "local.get", index: tail.acc }, { op: tail.wasmOp });
     }
+    for (const index of state.fnState?.mutResults ?? []) state.body.push({ op: "local.get", index });
     state.body.push({ op: "return" });
     return;
   }
@@ -3218,7 +3291,7 @@ function astSize(node, ctxx, state, seen = new Set()) {
   let n = node.kind ? 1 : 0;
   if (node.kind === "Call" && node.callee?.kind === "Ident") {
     const fn = ctxx.ctx.funcs.get(node.callee.name);
-    if (fn?.inline && !seen.has(fn.name)) {
+    if ((fn?.inline || fn?.hasMut) && !seen.has(fn.name)) {
       seen.add(fn.name);
       n += astSize(fn.node.body, ctxx, state, seen);
       seen.delete(fn.name);

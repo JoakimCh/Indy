@@ -1,36 +1,72 @@
-fn swap(mut a: i32, mut b: i32)
+# A mut parameter writes back into the caller's local.
+fn down(mut x: i32, mut steps: i32)
+  if x > 0
+    x -= 1
+    steps += 1
+    down(mut x, mut steps)
+
+fn swap(mut a: i64, mut b: i64)
   let t = a
   a = b
   b = t
 
-fn qr(mut a: i32, mut b: i32, mut c: i32, mut d: i32)
-  a += b
-  d = rotl(d ^ a, 16)
-  c += d
-  b = rotl(b ^ c, 12)
+fn take(mut stock: i32, want: i32) -> i32
+  if want > stock
+    let got = stock
+    stock = 0
+    return got
+  stock -= want
+  want
 
-fn bump(mut x: i32, by: i32) -> i32
-  if by == 0
-    return x
-  x += by
-  x * 2
+# Even and odd call each other with the same counter.
+fn even(mut n: i32, mut calls: i32) -> bool
+  calls += 1
+  if n == 0
+    return true
+  n -= 1
+  odd(mut n, mut calls)
+
+fn odd(mut n: i32, mut calls: i32) -> bool
+  calls += 1
+  if n == 0
+    return false
+  n -= 1
+  even(mut n, mut calls)
+
+struct Point
+  x: i32
+  y: i32
+
+fn move(mut p: Point)
+  p = Point(x: p.x + 1, y: p.y + 2)
+
+inline fn square(x: i32) -> i32
+  x * x
 
 fn main()
-  mut x = 1
-  mut y = 2
+  mut a = 5
+  mut steps = 0
+  down(mut a, mut steps)
+  print("down: \{a} \{steps}")
+
+  mut x: i64 = 1
+  mut y: i64 = 2
   swap(mut x, mut y)
-  print(x)
-  print(y)
-  mut a = 0x61707865
-  mut b = 0x3320646e
-  mut c = 0x79622d32
-  mut d = 0x6b206574
-  qr(mut a, mut b, mut c, mut d)
-  print(a)
-  print(b)
-  print(c)
-  print(d)
-  mut n = 5
-  print(bump(mut n, 3))
-  print(n)
-  print(bump(mut n, 0))
+  print("swap: \{x} \{y}")
+
+  mut stock = 10
+  let first = take(mut stock, 4)
+  let second = take(mut stock, 9)
+  print("take: \{first} \{second} \{stock}")
+
+  mut n = 7
+  mut calls = 0
+  let e = even(mut n, mut calls)
+  print("even 7: \{e} after \{calls} calls, n = \{n}")
+
+  mut p = Point(x: 1, y: 1)
+  move(mut p)
+  move(mut p)
+  print("point: \{p.x} \{p.y}")
+
+  print("square: \{square(12)}")

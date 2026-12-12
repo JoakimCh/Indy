@@ -31,6 +31,9 @@ const INDENT_KW = new Set([
   "pub",
   "global",
   "as",
+  "inline",
+  "then",
+  "by",
 ]);
 
 const INDENT_TYPES = new Set([

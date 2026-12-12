@@ -184,22 +184,32 @@ for (const n of [-1, 0, 1, 3, 5, 8]) {
     min_u: (x, y) => (x < y ? x : y),
     max_u: (x, y) => (x > y ? x : y),
     shr: (x, y, b) => x >> (y & BigInt(b - 1)),
+    min: (x, y, b) => (BigInt.asIntN(b, x) < BigInt.asIntN(b, y) ? x : y),
+    max: (x, y, b) => (BigInt.asIntN(b, x) > BigInt.asIntN(b, y) ? x : y),
+  };
+  // Unsigned forms go through u32/u64.
+  const viaUnsigned = {
+    div_u: (u, t) => `${t}(${u}(x) / ${u}(y))`,
+    rem_u: (u, t) => `${t}(${u}(x) % ${u}(y))`,
+    min_u: (u, t) => `${t}(min(${u}(x), ${u}(y)))`,
+    max_u: (u, t) => `${t}(max(${u}(x), ${u}(y)))`,
   };
   const unary = {
     clz: (x, b) => BigInt(b - (x === 0n ? 0 : x.toString(2).length)),
     ctz: (x, b) => (x === 0n ? BigInt(b) : BigInt(x.toString(2).length - x.toString(2).lastIndexOf("1") - 1)),
     popcnt: (x) => BigInt([...x.toString(2)].filter((c) => c === "1").length),
     bswap: (x, b) => { let r = 0n; for (let i = 0; i < b / 8; i++) r = (r << 8n) | ((x >> BigInt(8 * i)) & 255n); return r; },
+    abs: (x, b) => { const v = BigInt.asIntN(b, x); return v < 0n ? -v : v; },
   };
   let src = "";
   for (const b of [32, 64]) {
     const t = `i${b}`;
     for (const name of Object.keys(ops)) {
-      const body = name === "shr" ? "x >>> y" : `${name}(x, y)`;
+      const body = name === "shr" ? "x >>> y" : viaUnsigned[name] ? viaUnsigned[name](`u${b}`, t) : `${name}(x, y)`;
       src += `export fn ${name}${b}(x: ${t}, y: ${t}) -> ${t}\n  ${body}\n`;
     }
     for (const name of Object.keys(unary)) src += `export fn ${name}${b}(x: ${t}) -> ${t}\n  ${name}(x)\n`;
-    src += `export fn lt_u${b}(x: ${t}, y: ${t}) -> bool\n  lt_u(x, y)\n`;
+    src += `export fn lt_u${b}(x: ${t}, y: ${t}) -> bool\n  u${b}(x) < u${b}(y)\n`;
     src += `export fn sel${b}(c: bool, x: ${t}, y: ${t}) -> ${t}\n  select(c, x, y)\n`;
   }
   for (const optimize of [true, false]) {

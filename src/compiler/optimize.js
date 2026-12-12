@@ -11,6 +11,7 @@ function inlineSmallFunctions(funcIris) {
     const candidates = new Map();
     for (const fn of funcIris) {
       if (fn.body.length === 0 || fn.body.length > MAX_CALLEE_INSTRUCTIONS) continue;
+      if (fn.extraResults?.length) continue;
       if (refNeedsInit(fn.returnType) || fn.allLocals.some((l) => refNeedsInit(l.type))) continue;
       if (fn.body.some((ins) => ins.op === "call" && ins.func === fn.name)) continue;
       candidates.set(fn.name, { ...fn, allLocals: fn.allLocals.slice() });

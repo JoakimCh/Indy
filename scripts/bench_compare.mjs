@@ -107,7 +107,7 @@ Each Indy kernel is written in plain Indy, and the C twin in plain portable C. N
 - **Integer builtins.** \`rotl\`, \`rotr\`, \`bswap\`, \`>>>\`, and the unsigned operations are single instructions or short sequences, not calls.
 - **Wide memory access.** \`load_i64\`, \`store_i64\`, \`view_u16\`, and \`view_i64\` read a whole word at once.
 - **\`const\` arrays.** Round constants and S-boxes are immutable tables. When the index is known, the entry is folded into a literal.
-- **\`mut\` parameters.** A quarter round or mixing step can update the caller's locals directly. The function is expanded at the call site, so 16 cipher words stay in Wasm locals instead of an array.
+- **\`mut\` parameters.** A quarter round or mixing step can update the caller's locals directly. An optimized build copies a small one into the call site, so 16 cipher words stay in Wasm locals instead of an array.
 - **Full unrolling.** A \`for\` loop with constant bounds is copied once per step when the counter selects a table entry, a view slot, or an address. Then table reads become literals and addresses become fixed instruction offsets.
 - **Address folding.** A constant part of an address, such as \`base + 16\`, moves into the load or store instruction's offset.
 - **Rotated loops.** \`while\` and \`for\` test the condition at the bottom, which saves a branch per iteration.

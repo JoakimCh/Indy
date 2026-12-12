@@ -865,6 +865,7 @@ class Parser {
       globalNs: !!extras.globalNs,
       shortName: sig.name,
       methodOf: sig.methodOf,
+      inline: !!extras.inline,
     });
   }
 
@@ -1027,6 +1028,10 @@ class Parser {
       }
       this.advance();
       if (this.at("EXTERN")) bucket.funcs.push(this.parseExtern(true));
+      else if (this.at("IDENT") && this.peek().value === "inline") {
+        const t = this.peek();
+        throw new ParseError("an exported fn is called from JavaScript, so it cannot be inline", t.line, t.col);
+      }
       else if (this.at("FN")) bucket.funcs.push(this.parseFn(true, { pub: true }));
       else {
         const t = this.peek();
@@ -1046,6 +1051,12 @@ class Parser {
     }
     if (this.at("FN")) {
       bucket.funcs.push(this.parseFn(false, extras));
+      return;
+    }
+    // `inline` is a word only before fn, so it stays usable as a name.
+    if (this.at("IDENT") && this.peek().value === "inline" && this.tokens[this.pos + 1]?.kind === "FN") {
+      this.advance();
+      bucket.funcs.push(this.parseFn(false, { ...extras, inline: true }));
       return;
     }
     const t = this.peek();

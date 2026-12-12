@@ -1,9 +1,6 @@
-2
-1
--1802445613
--1534541822
-856304866
--1180172368
-16
-8
-8
+down: 0 5
+swap: 2 1
+take: 4 6 0
+even 7: false after 8 calls, n = 0
+point: 3 5
+square: 144

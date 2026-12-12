@@ -577,7 +577,7 @@ export function matchIsExhaustive(arms, subject) {
 }
 
 /**
- * Width and result of a generic integer builtin (rotl, clz, div_u, lt_u...)
+ * Width and result of a generic number builtin (rotl, clz, min, abs...)
  * or of select. The first value argument sets the width unless it is a
  * literal and the other one is wider.
  */
@@ -593,8 +593,8 @@ export function intOpTypes(expr, fn, env, ctx, tools, expected) {
     const cond = typeOfExpr(expr.args[0], env, ctx, tools);
     if (cond.kind !== "bool") err("select condition must be bool", expr.args[0].span);
   }
-  const accepts = fn.select ? (t) => isNumeric(t) || t.kind === "bool" : isInt;
-  const what = fn.select ? "numbers or bools" : "integers";
+  const accepts = fn.select ? (t) => isNumeric(t) || t.kind === "bool" : fn.intOp.numeric ? isNumeric : isInt;
+  const what = fn.select ? "numbers or bools" : fn.intOp.numeric ? "numbers" : "integers";
   const context = !fn.intOp?.bool && expected && accepts(expected) ? expected : null;
   let width = typeOfExpr(values[0], env, ctx, tools, context);
   if (!accepts(width)) err(`${name} expects ${what}, got ${typeName(width)}`, values[0].span);

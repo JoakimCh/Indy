@@ -96,8 +96,8 @@ export function emitWat(ir) {
 
   ir.functions.forEach((fn, fi) => {
     const params = fn.params.map((p, i) => `(param $${fn.allLocals[i].name} ${valTypeWat(p)})`).join(" ");
-    const result =
-      fn.returnType.kind === "void" ? "" : ` (result ${valTypeWat(fn.returnType)})`;
+    const resultTypes = [...(fn.returnType.kind === "void" ? [] : [fn.returnType]), ...(fn.extraResults ?? [])];
+    const result = resultTypes.length ? ` (result ${resultTypes.map(valTypeWat).join(" ")})` : "";
     lines.push(`  (func $${fn.name} ${params}${result}`);
     for (let i = fn.params.length; i < fn.allLocals.length; i++) {
       const l = fn.allLocals[i];

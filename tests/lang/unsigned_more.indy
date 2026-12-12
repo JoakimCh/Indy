@@ -25,8 +25,8 @@ fn main()
   x >>>= 1
   print(x)
   print(a >= 0)
-  print(lt_u(a, 1))
-  print(min_u(a, 3))
+  print(a < 1)
+  print(min(a, 3))
   print(rotate_right(a, 1))
   print(trailing_zeros(8))
   let xs = u32[4]

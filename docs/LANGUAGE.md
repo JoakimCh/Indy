@@ -240,14 +240,36 @@ fn main()
   print(x)        # 2
 ```
 
-A function with `mut` parameters is expanded at each call site, so its variables become the caller's own locals. Use one for a small step that updates several values in place, such as a quarter round of a cipher over 16 local words. The rules follow from the expansion:
+The function gets the values, and when it returns, the caller's variables get the new values. A `mut` function can call itself and return a result too:
 
-- It cannot call itself, directly or through another function with `mut` parameters.
+```text
+fn take(mut stock: i32, want: i32) -> i32
+  if want > stock
+    let got = stock
+    stock = 0
+    return got
+  stock -= want
+  want
+```
+
+An optimized build copies a small `mut` function into each call, so its variables become the caller's own locals. That makes it free to use for a step that updates several values in place, such as a quarter round of a cipher over 16 local words.
+
 - It cannot be `export` or `extern`.
 - The same variable cannot be passed to two `mut` parameters of one call.
 - `self` is already shared with the caller, so it cannot be `mut`.
 
 Other parameters of the same function are ordinary values.
+
+### inline fn
+
+`inline fn` copies the function into every call, in every build. Use it for a small helper in a hot loop whose speed must not depend on the optimizer's choice.
+
+```text
+inline fn square(x: f64) -> f64
+  x * x
+```
+
+An inline function cannot call itself, directly or through another inline function, and cannot be `export`. Without `inline`, an optimized build still copies small functions into their callers when that pays off, so most code does not need it.
 
 ### Recursion
 
@@ -572,7 +594,9 @@ You don't have to use the rotate builtins. An optimized build recognizes a rotat
 
 `select(c, a, b)` is `a` when `c` is true and `b` otherwise. It is the same choice as an `if` that gives a value, but it evaluates both `a` and `b` and then picks one, without a branch. That is faster in a tight loop when the condition is unpredictable. Use `if` when one side is expensive or has an effect.
 
-For `i32` and `i64` values whose bits you want to read as unsigned for one operation, `div_u`, `rem_u`, `min_u`, `max_u`, `lt_u`, `le_u`, `gt_u`, and `ge_u` do that without a conversion. When a value is always unsigned, declare it `u32` or `u64` instead and use the ordinary operators.
+`min(a, b)`, `max(a, b)`, and `abs(x)` work on every number type, `f64` included. They compare `u32` and `u64` as unsigned. `abs` of the smallest `i32` is itself, because its positive value does not fit.
+
+To read an `i32` or `i64` as unsigned for one operation, convert it: `u32(x) / u32(y)`, `u32(a) < u32(b)`. When a value is always unsigned, declare it `u32` or `u64` and use the ordinary operators.
 
 ### Updating a value
 

@@ -90,7 +90,7 @@ export function assemble(ir) {
     im.typeIdx = addFuncTypeAtEnd(im.params, im.results);
   }
   for (const fn of ir.functions) {
-    const results = fn.returnType.kind === "void" ? [] : [fn.returnType];
+    const results = [...(fn.returnType.kind === "void" ? [] : [fn.returnType]), ...(fn.extraResults ?? [])];
     fn.typeIdx = addFuncTypeAtEnd(fn.params, results);
   }
 
@@ -301,7 +301,16 @@ const NUMERIC_OPCODES = {
   "f64.gt": 0x64,
   "f64.le": 0x65,
   "f64.ge": 0x66,
+  "f64.abs": 0x99,
   "f64.neg": 0x9a,
+  "f64.ceil": 0x9b,
+  "f64.floor": 0x9c,
+  "f64.trunc": 0x9d,
+  "f64.nearest": 0x9e,
+  "f64.sqrt": 0x9f,
+  "f64.min": 0xa4,
+  "f64.max": 0xa5,
+  "f64.copysign": 0xa6,
 };
 
 const SIMD_OPCODES = {
