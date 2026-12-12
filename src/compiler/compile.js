@@ -1023,7 +1023,28 @@ function lowerFunction(fn, ctx, tools) {
     }
   };
 
+  const self = ctx.funcs.get(fn.name);
+  const tail = tools.optimize && !self?.inline ? planTailRecursion(fn, self, returnType, ctx) : null;
+  if (tail) {
+    // The body runs inside a loop. A self call in return position sets the
+    // parameters and jumps back; `x op self(...)` folds x into acc first.
+    if (tail.op) {
+      tail.acc = addLocal(`$acc${locals.length}`, returnType, true);
+      body.push({ op: `${returnType.kind}.const`, value: returnType.kind === "i64" ? BigInt(ACC_IDENTITY[tail.op]) : ACC_IDENTITY[tail.op] });
+      body.push({ op: "local.set", index: tail.acc });
+    }
+    tail.params = fn.params.map((p, i) => ({ index: i, type: resolve(p.type) }));
+    body.push({ op: "loop" });
+    pushLabel({ labelStack }, "tail");
+    tail.labelIdx = labelStack.length - 1;
+    fnState.tail = tail;
+  }
+
   const terminates = checkBlock(fn.body, returnType, fn.params.map((p) => p.name), true);
+  if (tail) {
+    popLabel({ labelStack });
+    body.push({ op: "end" });
+  }
 
   // Wasm does not treat nested `return` as covering the function; keep the
   // type checker happy when every branch already returned.
@@ -1165,6 +1186,15 @@ function emitExpression(expr, env, ctx, tools, state, expected = null) {
       if (isLinearView(objT)) {
         emitMemViewLoad(objT, expr.object, expr.index, env, ctx, tools, state);
         break;
+      }
+      if (tools.optimize) {
+        // A const table read at a known index is the literal itself.
+        const table = constTableOf(expr.object, env, ctx);
+        const i = table && constValue(expr.index, env, ctx, state);
+        if (table && i !== null && i >= 0 && i < table.values.length) {
+          body.push({ op: `${table.element.kind}.const`, value: table.values[i] });
+          break;
+        }
       }
       const typeIdx = tools.ensureArrayHeap(objT.element);
       emitExpression(expr.object, env, ctx, tools, state);
@@ -1529,6 +1559,12 @@ function constValue(expr, env, ctx, state) {
         default: return null;
       }
     }
+    case "Index": {
+      const table = constTableOf(expr.object, env, ctx);
+      if (table?.element.kind !== "i32") return null;
+      const i = constValue(expr.index, env, ctx, state);
+      return i !== null && i >= 0 && i < table.values.length ? table.values[i] : null;
+    }
     case "Call": {
       if (expr.callee.kind !== "Ident" || expr.args.length !== 1) return null;
       const hit = lookupName(expr.callee.name, env, ctx);
@@ -1538,6 +1574,21 @@ function constValue(expr, env, ctx, state) {
     default:
       return null;
   }
+}
+
+/** The table of a top-level const array named by expr, or null. */
+function constTableOf(expr, env, ctx) {
+  let c = null;
+  if (expr.kind === "Ident") {
+    const hit = lookupName(expr.name, env, ctx);
+    if (hit?.kind === "const") c = hit.c;
+  } else if (expr.kind === "GlobalRef") {
+    c = ctx.globalNS?.consts.get(expr.name) ?? null;
+  } else if (expr.kind === "Member" && expr.object.kind === "Ident") {
+    const mod = moduleRecord(expr.object.name, env, ctx);
+    if (mod?.consts.has(expr.name)) c = mod.consts.get(expr.name);
+  }
+  return c?.table ?? null;
 }
 
 /**
@@ -2211,6 +2262,54 @@ function emitUnrolledWhile(stmt, ctxx, state) {
   return true;
 }
 
+const UNROLL_WHILE = false;
+
+function emitPlainWhile(stmt, ctxx, state) {
+  const { body, labelStack, loops } = state;
+  body.push({ op: "block" });
+  pushLabel(state, "break");
+  body.push({ op: "loop" });
+  pushLabel(state, "continue");
+  const loop = { breakIdx: labelStack.length - 2, continueIdx: labelStack.length - 1 };
+  loops.push(loop);
+  ctxx.emitExpr(stmt.cond);
+  body.push({ op: "i32.eqz" }, { op: "br_if", depth: 1 });
+  ctxx.checkBlock(stmt.body, ctxx.expectedReturn);
+  body.push({ op: "br", depth: 0 }, { op: "end" }, { op: "end" });
+  loops.pop();
+  popLabel(state);
+  popLabel(state);
+  return loop;
+}
+
+/**
+ * Test the condition once before the loop and again at the bottom, so each
+ * iteration takes one branch instead of two. `continue` leaves the inner
+ * block and reaches the test.
+ */
+function emitRotatedWhile(stmt, ctxx, state) {
+  const { body, labelStack, loops } = state;
+  body.push({ op: "block" });
+  pushLabel(state, "break");
+  ctxx.emitExpr(stmt.cond);
+  body.push({ op: "i32.eqz" }, { op: "br_if", depth: 0 });
+  body.push({ op: "loop" });
+  pushLabel(state, "loop");
+  body.push({ op: "block" });
+  pushLabel(state, "continue");
+  const loop = { breakIdx: labelStack.length - 3, continueIdx: labelStack.length - 1 };
+  loops.push(loop);
+  ctxx.checkBlock(stmt.body, ctxx.expectedReturn);
+  loops.pop();
+  popLabel(state);
+  body.push({ op: "end" });
+  ctxx.emitExpr(stmt.cond);
+  body.push({ op: "br_if", depth: 0 }, { op: "end" }, { op: "end" });
+  popLabel(state);
+  popLabel(state);
+  return loop;
+}
+
 function emitStmt(stmt, ctxx) {
   const {
     body,
@@ -2348,6 +2447,7 @@ function emitStmt(stmt, ctxx) {
         if (!isAssignable(t, expectedReturn)) {
           err(`return ${typeName(t)} but expected ${typeName(expectedReturn)}`, stmt.span);
         }
+        if (emitTailReturn(stmt.value, ctxx, state)) return true;
         emitExpr(stmt.value, expectedReturn);
       } else if (expectedReturn.kind !== "void") {
         err("missing return value", stmt.span);
@@ -2371,6 +2471,7 @@ function emitStmt(stmt, ctxx) {
     case "ExprStmt": {
       const t = typeExpr(stmt.expr, implicitResult ? expectedReturn : null);
       if (implicitResult && isAssignable(t, expectedReturn)) {
+        if (emitTailReturn(stmt.expr, ctxx, state)) return true;
         emitExpr(stmt.expr, expectedReturn);
         emitReturn(state);
         return true;
@@ -2422,26 +2523,8 @@ function emitStmt(stmt, ctxx) {
     case "While": {
       if (tools.optimize) hoistWhileInvariants(stmt, state, env, ctx, tools);
       if (typeExpr(stmt.cond).kind !== "bool") err("while condition must be bool", stmt.cond.span);
-      if (tools.optimize && emitUnrolledWhile(stmt, ctxx, state)) break;
-      body.push({ op: "block" });
-      pushLabel(state, "break");
-      body.push({ op: "loop" });
-      pushLabel(state, "continue");
-      const loop = {
-        breakIdx: labelStack.length - 2,
-        continueIdx: labelStack.length - 1,
-      };
-      loops.push(loop);
-      emitExpr(stmt.cond);
-      body.push({ op: "i32.eqz" });
-      body.push({ op: "br_if", depth: 1 });
-      checkBlock(stmt.body, expectedReturn);
-      body.push({ op: "br", depth: 0 });
-      body.push({ op: "end" });
-      body.push({ op: "end" });
-      loops.pop();
-      popLabel(state);
-      popLabel(state);
+      if (tools.optimize && UNROLL_WHILE && emitUnrolledWhile(stmt, ctxx, state)) break;
+      const loop = tools.optimize ? emitRotatedWhile(stmt, ctxx, state) : emitPlainWhile(stmt, ctxx, state);
       return stmt.cond.kind === "BoolLit" && stmt.cond.value && !loop.hasBreak;
     }
     case "For": {
@@ -2502,11 +2585,119 @@ function emitStmt(stmt, ctxx) {
 function emitReturn(state) {
   const target = state.fnState?.inlineReturn;
   if (!target) {
+    const tail = state.fnState?.tail;
+    if (tail?.acc != null) {
+      state.body.push({ op: "local.get", index: tail.acc }, { op: tail.wasmOp });
+    }
     state.body.push({ op: "return" });
     return;
   }
   if (target.result !== null) state.body.push({ op: "local.set", index: target.result });
   state.body.push({ op: "br", depth: branchDepth(state, target.labelIdx) });
+}
+
+// Associative, commutative integer operators an accumulator can collect.
+const ACC_OPS = { "+": "add", "*": "mul", "&": "and", "|": "or", "^": "xor" };
+const ACC_IDENTITY = { "+": 0, "*": 1, "&": -1, "|": 0, "^": 0 };
+
+function selfCallOf(expr, self, ctx) {
+  if (expr?.kind !== "Call" || expr.callee.kind !== "Ident") return null;
+  const hit = lookupName(expr.callee.name, null, ctx);
+  return hit?.kind === "func" && hit.fn === self && expr.args.every((a) => a.kind !== "MutArg") ? expr : null;
+}
+
+/** Only literals, names, and arithmetic: nothing a call could change or observe. */
+function isPlainValue(node) {
+  if (!node) return false;
+  switch (node.kind) {
+    case "IntLit":
+    case "FloatLit":
+    case "BoolLit":
+    case "Ident":
+      return true;
+    case "Unary":
+      return isPlainValue(node.expr);
+    case "Binary":
+      return node.op !== "/" && node.op !== "%" && isPlainValue(node.left) && isPlainValue(node.right);
+    default:
+      return false;
+  }
+}
+
+function hasMutArg(node) {
+  if (!node || typeof node !== "object") return false;
+  if (Array.isArray(node)) return node.some(hasMutArg);
+  if (node.kind === "MutArg") return true;
+  return Object.entries(node).some(([k, v]) => k !== "span" && hasMutArg(v));
+}
+
+/**
+ * How a returned expression ends in a self call: { call } for a plain tail
+ * call, or { call, other, op } when the other operand of + * & | ^ can go
+ * into an accumulator first. Evaluation order must not change:
+ * `other op self(args)` already evaluates other first, and in
+ * `self(args) op other`, other may only read locals and literals, which the
+ * call cannot change.
+ */
+function tailShape(expr, self, ctx) {
+  if (selfCallOf(expr, self, ctx)) return { call: expr };
+  if (expr?.kind !== "Binary" || !Object.hasOwn(ACC_OPS, expr.op)) return null;
+  const right = selfCallOf(expr.right, self, ctx);
+  if (right) return { call: right, other: expr.left, op: expr.op };
+  const left = selfCallOf(expr.left, self, ctx);
+  if (left && isPlainValue(expr.right) && !hasMutArg(left)) return { call: left, other: expr.right, op: expr.op };
+  return null;
+}
+
+function planTailRecursion(fn, self, returnType, ctx) {
+  if (!self || returnType.kind === "void" || fn.params.some((p) => p.mutable)) return null;
+  const saved = ctx.currentModule;
+  ctx.currentModule = fn.moduleName || ctx.entryModule;
+  const shapes = [];
+  const visit = (stmts, last) => {
+    stmts.forEach((st, i) => {
+      if (st.kind === "Return" && st.value) shapes.push(tailShape(st.value, self, ctx));
+      if (last && i === stmts.length - 1 && st.kind === "ExprStmt") shapes.push(tailShape(st.expr, self, ctx));
+      for (const b of [st.thenBlock, st.elseBlock, st.body, ...(st.arms ?? []).map((a) => a.body)]) {
+        if (b) visit(b.kind === "Block" ? b.stmts : [b], false);
+      }
+    });
+  };
+  visit(fn.body.stmts, true);
+  ctx.currentModule = saved;
+  const found = shapes.filter(Boolean);
+  if (!found.length) return null;
+  const ops = new Set(found.filter((s) => s.op).map((s) => s.op));
+  if (ops.size > 1) return null;
+  const op = ops.size ? [...ops][0] : null;
+  if (op && returnType.kind !== "i32" && returnType.kind !== "i64") return null;
+  return { self, op, wasmOp: op ? `${returnType.kind}.${ACC_OPS[op]}` : null };
+}
+
+/** Emit a planned tail call as a jump. False when expr has another shape. */
+function emitTailReturn(expr, ctxx, state) {
+  const tail = state.fnState?.tail;
+  if (!tail || state.fnState.inlineReturn) return false;
+  const shape = tailShape(expr, tail.self, ctxx.ctx);
+  if (!shape || (shape.op && shape.op !== tail.op)) return false;
+  const { body } = state;
+  ctxx.typeExpr(expr, ctxx.expectedReturn);
+  if (shape.op) {
+    ctxx.emitExpr(shape.other, ctxx.expectedReturn);
+    body.push({ op: "local.get", index: tail.acc }, { op: tail.wasmOp }, { op: "local.set", index: tail.acc });
+  }
+  const temps = shape.call.args.map((arg, i) => {
+    const { type } = tail.params[i];
+    const index = state.addLocal(`$tailArg${state.locals.length}`, type, true);
+    ctxx.emitExpr(arg, type);
+    body.push({ op: "local.set", index });
+    return index;
+  });
+  temps.forEach((index, i) => {
+    body.push({ op: "local.get", index }, { op: "local.set", index: tail.params[i].index });
+  });
+  body.push({ op: "br", depth: branchDepth(state, tail.labelIdx) });
+  return true;
 }
 
 function emitElse(block, ctxx) {
@@ -2573,12 +2764,136 @@ function getSliceRange(stmt, ctxx) {
   return { sliceLocal: ctxx.localIndex.get(name), stride, maxOffset };
 }
 
+// Full unrolling of `for i in A..B` when A and B are known and the counter
+// picks const-table entries or linear-memory slots. Those then become
+// literals and fixed offsets, as in Clang's output for the same loops.
+const UNROLL_MAX_TRIPS = 64;
+const UNROLL_BUDGET = 8000;
+
+/** Rough code size after expansion: mut-parameter calls and known nested loops count in full. */
+function astSize(node, ctxx, state, seen = new Set()) {
+  if (!node || typeof node !== "object") return 0;
+  if (Array.isArray(node)) return node.reduce((n, x) => n + astSize(x, ctxx, state, seen), 0);
+  let n = node.kind ? 1 : 0;
+  if (node.kind === "Call" && node.callee?.kind === "Ident") {
+    const fn = ctxx.ctx.funcs.get(node.callee.name);
+    if (fn?.inline && !seen.has(fn.name)) {
+      seen.add(fn.name);
+      n += astSize(fn.node.body, ctxx, state, seen);
+      seen.delete(fn.name);
+    }
+  }
+  let factor = 1;
+  if (node.kind === "For" && node.header?.kind === "range") {
+    const a = constValue(node.header.start, ctxx.env, ctxx.ctx, state);
+    const b = constValue(node.header.end, ctxx.env, ctxx.ctx, state);
+    if (a !== null && b !== null && b > a) factor = b - a;
+  }
+  for (const [key, value] of Object.entries(node)) {
+    if (key === "span" || key === "type" || key === "elementType") continue;
+    if (value && typeof value === "object") n += (key === "body" ? factor : 1) * astSize(value, ctxx, state, seen);
+  }
+  return n;
+}
+
+/** True if a break or continue in these statements would target this loop. */
+function exitsLoop(stmts) {
+  for (const st of stmts) {
+    if (st.kind === "Break" || st.kind === "Continue") return true;
+    if (st.kind === "While" || st.kind === "For") continue;
+    const blocks = [st.thenBlock, st.elseBlock, st.body, ...(st.arms ?? []).map((a) => a.body)];
+    for (const b of blocks) {
+      if (!b) continue;
+      if (exitsLoop(b.kind === "Block" ? b.stmts : [b])) return true;
+    }
+  }
+  return false;
+}
+
+function mentions(node, names) {
+  if (!node || typeof node !== "object") return false;
+  if (Array.isArray(node)) return node.some((x) => mentions(x, names));
+  if (node.kind === "Ident" && names.has(node.name)) return true;
+  return Object.entries(node).some(([key, value]) => key !== "span" && mentions(value, names));
+}
+
+const ADDRESS_BUILTINS = /^(load|store)_/;
+
+/**
+ * True if the counter (or a name computed from it) selects a const-table
+ * entry, a view or slice element, or a load/store address. Views declared
+ * inside the body count too.
+ */
+function indexesWith(stmts, names, ctxx) {
+  const views = new Set();
+  const isView = (name) => views.has(name) || isLinearView(ctxx.env.types.get(name) ?? { kind: "" });
+  const visitExpr = (node) => {
+    if (!node || typeof node !== "object") return false;
+    if (Array.isArray(node)) return node.some(visitExpr);
+    if (node.kind === "Index" && mentions(node.index, names) && node.object.kind === "Ident" &&
+        (isView(node.object.name) || constTableOf(node.object, ctxx.env, ctxx.ctx))) return true;
+    if (node.kind === "Call" && node.callee.kind === "Ident" && ADDRESS_BUILTINS.test(node.callee.name) &&
+        node.args.length && mentions(node.args[0], names)) return true;
+    return Object.entries(node).some(([k, v]) => k !== "span" && visitExpr(v));
+  };
+  const visit = (list) => list.some((st) => {
+    if (st.kind === "Let" && st.init?.kind === "Call" && st.init.callee.kind === "Ident" &&
+        /^view_/.test(st.init.callee.name)) views.add(st.name);
+    if (visitExpr([st.expr, st.init, st.value, st.cond, st.target, st.header])) return true;
+    return [st.thenBlock, st.elseBlock, st.body].some((b) => b && visit(b.kind === "Block" ? b.stmts : [b]));
+  });
+  return visit(stmts);
+}
+
+/** The counter, plus `let` names computed from it, in statement order. */
+function counterNames(stmts, name) {
+  const names = new Set([name]);
+  const visit = (list) => {
+    for (const st of list) {
+      if (st.kind === "Let" && !st.mutable && mentions(st.init, names)) names.add(st.name);
+      for (const b of [st.thenBlock, st.elseBlock, st.body]) {
+        if (b) visit(b.kind === "Block" ? b.stmts : [b]);
+      }
+    }
+  };
+  visit(stmts);
+  return names;
+}
+
+function tryUnrollRange(stmt, ctxx, state) {
+  const { body, env, ctx, addLocal, localIndex, mutableLocals, fnState } = ctxx;
+  const first = constValue(stmt.header.start, env, ctx, state);
+  const last = constValue(stmt.header.end, env, ctx, state);
+  if (first === null || last === null) return false;
+  const trips = last - first;
+  if (trips < 1 || trips > UNROLL_MAX_TRIPS) return false;
+  if (exitsLoop(stmt.body.stmts)) return false;
+  const assigned = new Set();
+  collectAssigned(stmt.body.stmts, assigned);
+  if (assigned.has(stmt.name)) return false;
+  if (astSize(stmt.body, ctxx, state) * trips > UNROLL_BUDGET) return false;
+  if (!indexesWith(stmt.body.stmts, counterNames(stmt.body.stmts, stmt.name), ctxx)) return false;
+
+  const saved = saveBinding(env, localIndex, mutableLocals, stmt.name);
+  const idx = addLocal(stmt.name, tyI32(), false, stmt.span);
+  env.types.set(stmt.name, tyI32());
+  for (let k = first; k < last; k++) {
+    body.push({ op: "i32.const", value: k }, { op: "local.set", index: idx });
+    fnState.constLocals.set(idx, k);
+    ctxx.checkBlock(stmt.body, ctxx.expectedReturn, [stmt.name]);
+  }
+  fnState.constLocals.delete(idx);
+  restoreBinding(env, localIndex, mutableLocals, stmt.name, saved);
+  return true;
+}
+
 function emitForRange(stmt, ctxx, state) {
   const { body, env, addLocal, localIndex, mutableLocals, typeExpr, emitExpr } = ctxx;
   const { start, end } = stmt.header;
   if (typeExpr(start).kind !== "i32" || typeExpr(end).kind !== "i32") {
     err("for range expects i32", stmt.span);
   }
+  if (ctxx.tools.optimize && tryUnrollRange(stmt, ctxx, state)) return;
   const sliceRange = getSliceRange(stmt, ctxx);
   const saved = saveBinding(env, localIndex, mutableLocals, stmt.name);
   const endLocal = addLocal(`$end${ctxx.locals.length}`, tyI32(), false);
@@ -2588,21 +2903,34 @@ function emitForRange(stmt, ctxx, state) {
   const idx = addLocal(stmt.name, tyI32(), true, stmt.span);
   env.types.set(stmt.name, tyI32());
   body.push({ op: "local.set", index: idx });
+  const rotate = ctxx.tools.optimize;
   body.push({ op: "block" });
   pushLabel(state, "break");
+  if (rotate) {
+    // Check once on entry, then at the bottom of each iteration.
+    body.push({ op: "local.get", index: idx }, { op: "local.get", index: endLocal });
+    body.push({ op: "i32.ge_s" }, { op: "br_if", depth: 0 });
+  }
   body.push({ op: "loop" });
   pushLabel(state, "loop");
-  body.push({ op: "local.get", index: idx });
-  body.push({ op: "local.get", index: endLocal });
-  body.push({ op: "i32.ge_s" });
-  body.push({ op: "br_if", depth: 1 });
+  if (!rotate) {
+    body.push({ op: "local.get", index: idx });
+    body.push({ op: "local.get", index: endLocal });
+    body.push({ op: "i32.ge_s" });
+    body.push({ op: "br_if", depth: 1 });
+  }
   if (sliceRange) sliceRange.indexLocal = idx;
   emitForBody(stmt, ctxx, state, sliceRange);
   body.push({ op: "local.get", index: idx });
   body.push({ op: "i32.const", value: 1 });
   body.push({ op: "i32.add" });
-  body.push({ op: "local.set", index: idx });
-  body.push({ op: "br", depth: 0 });
+  if (rotate) {
+    body.push({ op: "local.tee", index: idx }, { op: "local.get", index: endLocal });
+    body.push({ op: "i32.lt_s" }, { op: "br_if", depth: 0 });
+  } else {
+    body.push({ op: "local.set", index: idx });
+    body.push({ op: "br", depth: 0 });
+  }
   body.push({ op: "end" });
   body.push({ op: "end" });
   popLabel(state);
