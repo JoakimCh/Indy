@@ -17,6 +17,12 @@ export function tyI32() {
 export function tyI64() {
   return { kind: "i64" };
 }
+export function tyU32() {
+  return { kind: "u32" };
+}
+export function tyU64() {
+  return { kind: "u64" };
+}
 export function tyF64() {
   return { kind: "f64" };
 }
@@ -67,8 +73,10 @@ export function memViewStride(t) {
     case "u16":
       return 2;
     case "i64":
+    case "u64":
       return 8;
     case "i32":
+    case "u32":
     case "f32":
       return 4;
     case "f64":
@@ -87,6 +95,10 @@ export function memViewElementType(t) {
       return tyI32();
     case "i64":
       return tyI64();
+    case "u32":
+      return tyU32();
+    case "u64":
+      return tyU64();
     case "f32":
     case "f64":
       return tyF64();
@@ -162,6 +174,10 @@ export function resolveAstType(node, structs, aliases = new Map(), profile = "st
         return tyI32();
       case "i64":
         return tyI64();
+      case "u32":
+        return tyU32();
+      case "u64":
+        return tyU64();
       case "f64":
         return tyF64();
       case "bool":
@@ -178,6 +194,10 @@ export function resolveAstType(node, structs, aliases = new Map(), profile = "st
         return tyMemView("u16");
       case "view_i64":
         return tyMemView("i64");
+      case "view_u32":
+        return tyMemView("u32");
+      case "view_u64":
+        return tyMemView("u64");
       case "view_f32":
         return tyMemView("f32");
       case "view_f64":
@@ -205,12 +225,38 @@ export function resolveAstType(node, structs, aliases = new Map(), profile = "st
 
 export function isNumeric(t) {
   const u = unwrapNullable(t);
-  return u && (u.kind === "i32" || u.kind === "i64" || u.kind === "f64");
+  return u && (isInt(u) || u.kind === "f64");
 }
+
+const INT_KINDS = { i32: "i32", i64: "i64", u32: "i32", u64: "i64" };
 
 export function isInt(t) {
   const u = unwrapNullable(t);
-  return u && (u.kind === "i32" || u.kind === "i64");
+  return !!u && u.kind in INT_KINDS;
+}
+
+/** For a mismatch between two number types: how to convert one to the other. */
+export function conversionHint(from, to) {
+  if (!isNumeric(from) || !isNumeric(to) || from.kind === to.kind) return "";
+  return `. Convert with ${from.kind}_${to.kind}(...)`;
+}
+
+export function isUnsigned(t) {
+  return t?.kind === "u32" || t?.kind === "u64";
+}
+
+/** True for the 64-bit integer types. */
+export function isWide(t) {
+  return t?.kind === "i64" || t?.kind === "u64";
+}
+
+/**
+ * The Wasm value type behind a number type: u32 is an i32 and u64 an i64
+ * whose operations treat the bits as unsigned.
+ */
+export function wasmKind(t) {
+  const kind = typeof t === "string" ? t : t.kind;
+  return INT_KINDS[kind] ?? kind;
 }
 
 export function isRefType(t) {

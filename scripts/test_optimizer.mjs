@@ -227,6 +227,66 @@ for (const n of [-1, 0, 1, 3, 5, 8]) {
   }
 }
 
+// u32 and u64 operators against BigInt references. JavaScript sees the
+// same bits as signed numbers, so results are compared as unsigned.
+{
+  const binary = {
+    "+": (x, y) => x + y,
+    "-": (x, y) => x - y,
+    "*": (x, y) => x * y,
+    "/": (x, y) => (y === 0n ? null : x / y),
+    "%": (x, y) => (y === 0n ? null : x % y),
+    ">>": (x, y, b) => x >> (y & BigInt(b - 1)),
+    "<<": (x, y, b) => x << (y & BigInt(b - 1)),
+  };
+  const compare = { "<": (x, y) => x < y, "<=": (x, y) => x <= y, ">": (x, y) => x > y, ">=": (x, y) => x >= y };
+  const names = Object.keys(binary).concat(Object.keys(compare));
+  let src = "";
+  for (const t of ["u32", "u64"]) {
+    names.forEach((op, i) => {
+      const ret = op in compare ? "bool" : t;
+      src += `export fn op${t}_${i}(x: ${t}, y: ${t}) -> ${ret}\n  x ${op} y\n`;
+    });
+    src += `export fn upd${t}(x: ${t}, y: ${t}) -> ${t}\n  mut a = x\n  a /= y\n  a >>= 1\n  a\n`;
+    src += `export fn tof${t}(x: ${t}) -> f64\n  ${t}_f64(x)\n`;
+    src += `export fn str${t}(x: ${t}) -> string\n  str(x)\n`;
+  }
+  src += "export fn widen(x: u32) -> u64\n  u32_u64(x)\n";
+  src += "export fn narrow(x: u64) -> u32\n  u64_u32(x)\n";
+  src += "export fn tou32(x: f64) -> u32\n  f64_u32(x)\n";
+  src += "export fn tou64(x: f64) -> u64\n  f64_u64(x)\n";
+  for (const optimize of [true, false]) {
+    const mod = await instantiate(src, optimize);
+    for (const [t, b] of [["u32", 32], ["u64", 64]]) {
+      const arg = (v) => (b === 32 ? Number(BigInt.asIntN(32, v)) : BigInt.asIntN(64, v));
+      const back = (v) => BigInt.asUintN(b, BigInt(v));
+      const sample = cases.map((c) => BigInt.asUintN(b, c));
+      for (const x of sample) {
+        assert.equal(mod[`tof${t}`](arg(x)), Number(x), `${t}_f64(${x})`);
+        assert.equal(mod[`str${t}`](arg(x)), String(x), `str(${x} as ${t})`);
+        for (const y of sample.slice(0, 20).concat([1n, 3n, 10n, BigInt(b - 1)])) {
+          names.forEach((op, i) => {
+            const label = `${x} ${op} ${y} as ${t}`;
+            if (op in compare) {
+              assert.equal(mod[`op${t}_${i}`](arg(x), arg(y)), compare[op](x, y) ? 1 : 0, label);
+              return;
+            }
+            const expected = binary[op](x, y, b);
+            if (expected === null) return;
+            assert.equal(back(mod[`op${t}_${i}`](arg(x), arg(y))), BigInt.asUintN(b, expected), label);
+          });
+          if (y !== 0n) assert.equal(back(mod[`upd${t}`](arg(x), arg(y))), (x / y) >> 1n);
+        }
+      }
+    }
+    assert.equal(mod.widen(-1), 4294967295n);
+    assert.equal(mod.narrow(0x1_0000_0005n), 5);
+    assert.equal(mod.tou32(-3.5) >>> 0, 0);
+    assert.equal(mod.tou32(5e9) >>> 0, 4294967295);
+    assert.equal(BigInt.asUintN(64, mod.tou64(1.5e19)), 15000000000000000000n);
+  }
+}
+
 // Tail calls become loops: a million-deep accumulation runs in constant stack.
 {
   const src = `

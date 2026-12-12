@@ -36,12 +36,18 @@ const INDENT_KW = new Set([
 const INDENT_TYPES = new Set([
   "i32",
   "i64",
+  "u32",
+  "u64",
   "f64",
   "bool",
   "string",
   "Extern",
   "view_i32",
   "view_u8",
+  "view_u16",
+  "view_u32",
+  "view_i64",
+  "view_u64",
   "view_f32",
   "view_f64",
 ]);

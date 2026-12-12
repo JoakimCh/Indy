@@ -5,11 +5,11 @@ const KEY: i32 = 0
 const OUTPUT: i32 = 64
 const INPUT: i32 = 4096
 
-const P1: i32 = 2654435761
-const P2: i32 = 2246822519
-const P3: i32 = 3266489917
-const P4: i32 = 668265263
-const P5: i32 = 374761393
+const P1: u32 = 2654435761
+const P2: u32 = 2246822519
+const P3: u32 = 3266489917
+const P4: u32 = 668265263
+const P5: u32 = 374761393
 
 export fn key_ptr() -> i32
   KEY
@@ -20,14 +20,14 @@ export fn output_ptr() -> i32
 export fn input_ptr() -> i32
   INPUT
 
-fn round(acc: i32, lane: i32) -> i32
-  rotl(acc + lane * P2, 13) * P1
+fn round(acc: u32, lane: u32) -> u32
+  rotate_left(acc + lane * P2, 13) * P1
 
 export fn run(len: i32)
-  let seed = load_i32(KEY)
+  let seed = load_u32(KEY)
   let end = INPUT + len
   mut p = INPUT
-  mut h = 0
+  mut h: u32 = 0
   if len >= 16
     mut v1 = seed + P1 + P2
     mut v2 = seed + P2
@@ -35,24 +35,24 @@ export fn run(len: i32)
     mut v4 = seed - P1
     let limit = end - 16
     while p <= limit
-      v1 = round(v1, load_i32(p))
-      v2 = round(v2, load_i32(p + 4))
-      v3 = round(v3, load_i32(p + 8))
-      v4 = round(v4, load_i32(p + 12))
+      v1 = round(v1, load_u32(p))
+      v2 = round(v2, load_u32(p + 4))
+      v3 = round(v3, load_u32(p + 8))
+      v4 = round(v4, load_u32(p + 12))
       p += 16
-    h = rotl(v1, 1) + rotl(v2, 7) + rotl(v3, 12) + rotl(v4, 18)
+    h = rotate_left(v1, 1) + rotate_left(v2, 7) + rotate_left(v3, 12) + rotate_left(v4, 18)
   else
     h = seed + P5
-  h += len
+  h += i32_u32(len)
   while p + 4 <= end
-    h = rotl(h + load_i32(p) * P3, 17) * P4
+    h = rotate_left(h + load_u32(p) * P3, 17) * P4
     p += 4
   while p < end
-    h = rotl(h + load_u8(p) * P5, 11) * P1
+    h = rotate_left(h + i32_u32(load_u8(p)) * P5, 11) * P1
     p += 1
-  h ^= h >>> 15
+  h ^= h >> 15
   h *= P2
-  h ^= h >>> 13
+  h ^= h >> 13
   h *= P3
-  h ^= h >>> 16
-  store_i32(OUTPUT, h)
+  h ^= h >> 16
+  store_u32(OUTPUT, h)

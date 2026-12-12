@@ -28,8 +28,8 @@ function encodeValType(t, heapTypes) {
         throw new Error(`bad valtype ${t}`);
     }
   }
-  if (t.kind === "i32" || t.kind === "bool" || t.kind === "memview") return [TYPE_I32];
-  if (t.kind === "i64" || t.kind === "memslice") return [TYPE_I64];
+  if (t.kind === "i32" || t.kind === "u32" || t.kind === "bool" || t.kind === "memview") return [TYPE_I32];
+  if (t.kind === "i64" || t.kind === "u64" || t.kind === "memslice") return [TYPE_I64];
   if (t.kind === "f64") return [TYPE_F64];
   if (isVector(t)) return [TYPE_V128];
   if (t.kind === "string" || t.kind === "Extern") return [TYPE_EXTERNREF];
@@ -432,6 +432,8 @@ function encodeInstr(ins, ctx) {
       return bytes(0xfc, 0x02);
     case "i64.trunc_sat_f64_s":
       return bytes(0xfc, 0x06);
+    case "i64.trunc_sat_f64_u":
+      return bytes(0xfc, 0x07);
     case "memory.size":
       return bytes(0x3f, 0x00);
     case "memory.grow":

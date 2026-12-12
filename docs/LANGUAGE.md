@@ -66,6 +66,8 @@ Every value has a **type**: a promise about what kind of thing it is and what yo
 |---|---|---|
 | `i32` | Whole number, about ±2 billion | `0`, `42`, `-7` |
 | `i64` | Whole number, much larger range | `let n: i64 = 1` |
+| `u32` | Whole number from 0 through about 4 billion | `let h: u32 = 0xFFFF_FFFF` |
+| `u64` | Whole number from 0 through about 18 × 10¹⁸ | `let n: u64 = 1` |
 | `f64` | Fractional number (double precision) | `1.5`, `2.0`, `1e-3` |
 | `bool` | Yes or no | `true`, `false` |
 | `string` | Text | `"hello"` |
@@ -76,9 +78,25 @@ Every value has a **type**: a promise about what kind of thing it is and what yo
 
 A whole-number literal such as `1` or `42` has type `i32`. A literal with a decimal point or an exponent (`1.5`, `2.0`, `1e3`) has type `f64`. Write `2.0` when you need a float; `2` is an `i32`.
 
-`i32`, `i64`, and `f64` do not convert into each other automatically. An integer literal defaults to `i32` and can take its width from the surrounding expression. For example, `let mask: i64 = 1 << (30 + 10)` evaluates the integer expression at 64 bits. With an `i64` variable `x`, both `x + 1` and `1 + x` use an `i64` literal. Values whose types are already declared keep their types. Use `i32_i64(some_i32)` to widen an existing `i32`.
+Number types do not convert into each other automatically. An integer literal defaults to `i32` and can take its type from the surrounding expression. For example, `let mask: i64 = 1 << (30 + 10)` evaluates the integer expression at 64 bits. With an `i64` variable `x`, both `x + 1` and `1 + x` use an `i64` literal. The same goes for `u32` and `u64`: with a `u32` variable `h`, `h * 33` multiplies by a `u32` literal. Values whose types are already declared keep their types. Use `i32_i64(some_i32)` to widen an existing `i32`.
 
-Integer literals use the low 32 or 64 bits of the written value, interpreted as signed. For example, `4294967295` as an `i32` is `-1`.
+Integer literals use the low 32 or 64 bits of the written value. For example, `4294967295` as an `i32` is `-1`, and as a `u32` it is `4294967295`.
+
+### Unsigned numbers
+
+`u32` and `u64` hold the same bits as `i32` and `i64`, but count from zero, with no negative half. Use them for hashes, checksums, bit masks, and other values that are naturally unsigned.
+
+```text
+let h: u32 = 0xFFFF_FFFF
+print(h)          # 4294967295
+print(h / 2)      # 2147483647
+print(h > 1)      # true
+print(h + 1)      # 0: it wraps around
+```
+
+`/`, `%`, `<`, `<=`, `>`, `>=`, and `>>` treat the value as unsigned. `+`, `-`, `*`, and the bit operators work the same as for signed numbers, wrapping at 2³² or 2⁶⁴. `-h` is `0 - h`, wrapped. `print`, `str`, and `\{h}` show the unsigned value.
+
+A `u32` can index an array or a view.
 
 Integers can also be written in hexadecimal (`0xff`), binary (`0b1010`), or octal (`0o17`). An underscore between digits is ignored, so `1_000_000` and `0xFFFF_FFFF` are easier to read. `0xFFFF_FFFF` as an `i32` is `-1`, the same bits.
 
@@ -91,16 +109,17 @@ let wide = i32_i64(40)
 let back = i64_i32(wide)
 ```
 
-Four more conversions treat an integer as unsigned:
+Every pair of `i32`, `i64`, `u32`, `u64`, and `f64` has one, named `from_to`:
 
-| Call | Result |
-|---|---|
-| `u32_i64(n)` | `i64` from 0 through 4294967295; `u32_i64(-1)` is `4294967295` |
-| `u32_f64(n)` | the same value as an `f64` |
-| `u64_f64(n)` | an `i64` read as unsigned, as an `f64` |
-| `f64_u32(x)` | an `f64` truncated to 0 through 4294967295, saturating, as `i32` bits |
+| Kind of conversion | Example | What happens |
+|---|---|---|
+| Same width, other sign | `i32_u32(-1)` is `4294967295` | The bits stay the same. It costs nothing. |
+| Wider | `u32_i64(x)`, `i32_u64(x)` | Extends by the sign of the source: a `u32` gains zeros, an `i32` copies its sign bit. |
+| Narrower | `u64_u32(x)`, `i64_i32(x)` | Keeps the low 32 bits. |
+| To `f64` | `u64_f64(x)` | The nearest `f64`. |
+| From `f64` | `f64_u32(x)` | Toward zero, saturating at the target's range. |
 
-`f64_i32` and `f64_i64` saturate instead of trapping: a value past the integer range becomes the minimum or maximum, and `NaN` becomes `0`. `i32_f64` is exact for every `i32`. `i64_f64` rounds integers that an `f64` cannot represent exactly, such as `9007199254740993`. You can still write `extern fn i32_f64(n: i32) -> f64` so older examples keep compiling. The call is the same instruction either way.
+Float-to-integer conversions saturate instead of trapping: a value past the integer range becomes the minimum or maximum, and `NaN` becomes `0`. `i32_f64` is exact for every `i32`. `i64_f64` rounds integers that an `f64` cannot represent exactly, such as `9007199254740993`. You can still write `extern fn i32_f64(n: i32) -> f64` so older examples keep compiling. The call is the same instruction either way.
 
 `bool` is not a number. `if 1` is an error. Write `if n != 0`.
 
@@ -381,7 +400,7 @@ for i, x in xs
 
 ### match
 
-`match` compares an `i32` against arms. A `bool` is allowed too: `false` is `0` and `true` is `1`.
+`match` compares an `i32` or `u32` against arms. A `bool` is allowed too: `false` is `0` and `true` is `1`.
 
 ```text
 fn word(n: i32) -> string
@@ -476,24 +495,24 @@ These operators are for `i32` and `i64` only. They work on the bits of the numbe
 
 A literal on the right adopts the type of the left when the left is `i64`: `a << 1` is an `i64` shift when `a` is an `i64`.
 
-`>>>` is a logical shift: `-16 >>> 28` is `15`.
+`>>>` is a logical shift: `-16 >>> 28` is `15`. On a `u32` or `u64`, `>>` already fills with zeros, so the two are the same.
 
 ### Integer builtins
 
-These calls are single WebAssembly instructions or short sequences of them, for `i32` and `i64`. The result has the type of the arguments.
+These calls are single WebAssembly instructions or short sequences of them, for every integer type. The result has the type of the arguments. Each bit operation has a descriptive name and a short one. The short ones match how specifications such as SHA-2 write them.
 
-| Call | Result |
-|---|---|
-| `rotl(x, n)` / `rotr(x, n)` | `x` rotated left or right by `n` bits |
-| `clz(x)` / `ctz(x)` | count of leading or trailing zero bits |
-| `popcnt(x)` | count of set bits |
-| `bswap(x)` | bytes in reverse order, for big-endian data |
-| `div_u(a, b)` / `rem_u(a, b)` | division and remainder treating both as unsigned |
-| `min_u(a, b)` / `max_u(a, b)` | smaller or larger, treating both as unsigned |
-| `lt_u`, `le_u`, `gt_u`, `ge_u` | unsigned comparisons; the result is a `bool` |
-| `select(c, a, b)` | `a` when `c` is true, else `b`, without a branch |
+| Call | Short name | Result |
+|---|---|---|
+| `rotate_left(x, n)` | `rotl` | `x` rotated left by `n` bits |
+| `rotate_right(x, n)` | `rotr` | `x` rotated right by `n` bits |
+| `leading_zeros(x)` | `clz` | count of zero bits above the highest set bit |
+| `trailing_zeros(x)` | `ctz` | count of zero bits below the lowest set bit |
+| `count_ones(x)` | `popcnt` | count of set bits |
+| `swap_bytes(x)` | `bswap` | bytes in reverse order, for big-endian data |
 
-`select` evaluates both `a` and `b`. Use `if` when one of them is expensive or has an effect.
+`select(c, a, b)` is `a` when `c` is true and `b` otherwise. It is the same choice as an `if` that gives a value, but it evaluates both `a` and `b` and then picks one, without a branch. That is faster in a tight loop when the condition is unpredictable. Use `if` when one side is expensive or has an effect.
+
+For `i32` and `i64` values whose bits you want to read as unsigned for one operation, `div_u`, `rem_u`, `min_u`, `max_u`, `lt_u`, `le_u`, `gt_u`, and `ge_u` do that without a conversion. When a value is always unsigned, declare it `u32` or `u64` instead and use the ordinary operators.
 
 ### Updating a value
 
@@ -678,6 +697,8 @@ memory_grow(1)               # add one page, or fail if that would pass the max
 |---|---|
 | `load_i32(ptr)` / `store_i32(ptr, n)` | 4-byte signed integer |
 | `load_i64(ptr)` / `store_i64(ptr, n)` | 8-byte integer |
+| `load_u32(ptr)` / `store_u32(ptr, n)` | 4-byte `u32` |
+| `load_u64(ptr)` / `store_u64(ptr, n)` | 8-byte `u64` |
 | `load_u16(ptr)` / `store_u16(ptr, n)` | 2 bytes, value 0..65535, held in an `i32` |
 | `load_u8(ptr)` / `store_u8(ptr, byte)` | 1 byte, value 0..255, held in an `i32` |
 | `load_f64(ptr)` / `store_f64(ptr, v)` | 8-byte float |
@@ -783,6 +804,8 @@ fn main()
 |---|---|---|
 | `view_i32(ptr)` | `i32` | 4 |
 | `view_i64(ptr)` | `i64` | 8 |
+| `view_u32(ptr)` | `u32` | 4 |
+| `view_u64(ptr)` | `u64` | 8 |
 | `view_u16(ptr)` | `i32` in 0..65535 | 2 |
 | `view_u8(ptr)` | `i32` in 0..255 | 1 |
 | `view_f32(ptr)` | `f64`, stored as `f32` | 4 |
@@ -838,7 +861,7 @@ extern fn sin(x: f64) -> f64
 extern "canvas" fn width() -> i32
 ```
 
-Parameter and result types on an `extern fn` must be `i32`, `i64`, `f64`, `bool`, `string`, or `Extern`. Results can also be omitted. The host has to pass a function of that name when it instantiates the module, or instantiation fails.
+Parameter and result types on an `extern fn` must be a number type, `bool`, `string`, or `Extern`. JavaScript sees a `u32` or `u64` as the same bits read as signed, the way WebAssembly passes them: `4294967295` arrives as `-1`. Use `x >>> 0` or `BigInt.asUintN(64, x)` on the JavaScript side to read it as unsigned. Results can also be omitted. The host has to pass a function of that name when it instantiates the module, or instantiation fails.
 
 `Extern` is an opaque JavaScript value (`externref`). Indy can receive one, hold it, and pass it back. It cannot inspect it.
 
@@ -858,6 +881,7 @@ A small math and time library lives in `src/indy-stdlib.js` (`sin`, `floor`, `ra
 | `memory` missing | `load_*`, `store_*`, and views need a `memory` line. |
 | An unknown name | It is misspelled, or it was declared in a block that has ended. |
 | `inc(x)` when `inc` takes `mut x` | Write `inc(mut x)`, and declare `x` with `mut`. |
+| `a + b` with a `u32` and an `i32` | Number types do not mix. The message names the conversion, such as `i32_u32(b)`. |
 | `K[0] = 1` for a const array | Const arrays are read-only. Copy into a `mut` array first. |
 
 The message starts with `line:column:` so an editor can jump there.

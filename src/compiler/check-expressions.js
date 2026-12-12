@@ -17,6 +17,7 @@ import {
   isVector,
   isNumeric,
   isInt,
+  conversionHint,
   isNullable,
   unwrapNullable,
   asNullable,
@@ -28,8 +29,8 @@ import { currentMod, lookupName, moduleRecord, visibleMember } from "./resolve-n
 import { SIMD_ARITHMETIC } from "./simd.js";
 
 const BUILTIN_TYPE_NAMES = new Set([
-  "i32", "i64", "f64", "bool", "string", "Extern",
-  "view_i32", "view_u8", "view_u16", "view_i64", "view_f32", "view_f64",
+  "i32", "i64", "u32", "u64", "f64", "bool", "string", "Extern",
+  "view_i32", "view_u8", "view_u16", "view_i64", "view_u32", "view_u64", "view_f32", "view_f64",
   "slice_f32", "slice_f64", "f32x4", "mask32x4",
 ]);
 
@@ -109,11 +110,13 @@ const INTEGER_BINARY = new Set(["+", "-", "*", "/", "%", "&", "|", "^", "<<", ">
 const COMPARISONS = new Set(["==", "!=", "<", ">", "<=", ">="]);
 
 export function binaryTypes(expr, env, ctx, tools, expected) {
-  const context = INTEGER_BINARY.has(expr.op) && expected?.kind === "i64" ? expected : null;
+  // An integer literal takes its type from the other operand, or from the
+  // surrounding expression when both sides are literals.
+  const context = INTEGER_BINARY.has(expr.op) && isInt(expected) ? expected : null;
   let left = typeOfExpr(expr.left, env, ctx, tools, context);
   const matching = INTEGER_BINARY.has(expr.op) || COMPARISONS.has(expr.op);
   const right = typeOfExpr(expr.right, env, ctx, tools, matching && isInt(left) ? left : context);
-  if (matching && left.kind === "i32" && right.kind === "i64") {
+  if (matching && left.kind === "i32" && isInt(right) && right.kind !== "i32") {
     left = typeOfExpr(expr.left, env, ctx, tools, right);
   }
   return { left, right };
@@ -122,7 +125,7 @@ export function binaryTypes(expr, env, ctx, tools, expected) {
 function checkExpression(expr, env, ctx, tools, expected) {
   switch (expr.kind) {
     case "IntLit":
-      if (expected && expected.kind === "i64") return tyI64();
+      if (isInt(expected)) return unwrapNullable(expected);
       return tyI32();
     case "FloatLit":
       return tyF64();
@@ -328,13 +331,13 @@ function checkExpression(expr, env, ctx, tools, expected) {
         }
         const at = typeOfExpr(a, env, ctx, tools, p.type);
         if (!isAssignable(at, p.type) && !(fn.anySlice && at.kind === "memslice")) {
-          err(`arg ${i} expects ${typeName(p.type)}, got ${typeName(at)}`, a.span);
+          err(`arg ${i} expects ${typeName(p.type)}, got ${typeName(at)}${conversionHint(at, p.type)}`, a.span);
         }
       });
       return fn.returnType;
     }
     case "Unary": {
-      const innerExpected = (expr.op === "-" || expr.op === "~") && expected?.kind === "i64" ? expected : null;
+      const innerExpected = (expr.op === "-" || expr.op === "~") && isInt(expected) ? expected : null;
       const t = typeOfExpr(expr.expr, env, ctx, tools, innerExpected);
       if (expr.op === "not") {
         if (!typeEquals(t, tyBool())) err("not expects bool", expr.span);
@@ -376,7 +379,7 @@ function checkExpression(expr, env, ctx, tools, expected) {
         err(`vector ${expr.op} requires two f32x4 values. Use f32x4_splat to broadcast a scalar.`, expr.span);
       }
       if (["&", "|", "^", "<<", ">>", ">>>"].includes(expr.op)) {
-        if (!isInt(lt) || !typeEquals(lt, rt)) err(`${expr.op} expects matching integers`, expr.span);
+        if (!isInt(lt) || !typeEquals(lt, rt)) err(`${expr.op} expects matching integers, got ${typeName(lt)} and ${typeName(rt)}`, expr.span);
         return lt;
       }
       if (expr.op === "+" && (lt.kind === "string" || rt.kind === "string")) {
@@ -384,7 +387,7 @@ function checkExpression(expr, env, ctx, tools, expected) {
       }
       if (["+", "-", "*", "/", "%"].includes(expr.op)) {
         if (!typeEquals(lt, rt) || !isNumeric(lt)) {
-          err(`operator ${expr.op} type mismatch`, expr.span);
+          err(`operator ${expr.op} type mismatch: ${typeName(lt)} and ${typeName(rt)}${conversionHint(rt, lt)}`, expr.span);
         }
         if (expr.op === "%" && !isInt(lt)) err("% expects integers", expr.span);
         return lt;
@@ -392,7 +395,7 @@ function checkExpression(expr, env, ctx, tools, expected) {
       if (["==", "!=", "<", ">", "<=", ">="].includes(expr.op)) {
         if (isVector(lt) || isVector(rt)) err("use f32x4 comparison functions for vectors", expr.span);
         if (!typeEquals(lt, rt) && !(isNullable(lt) && typeEquals(unwrapNullable(lt), rt)) && !(isNullable(rt) && typeEquals(unwrapNullable(rt), lt))) {
-          err("comparison type mismatch", expr.span);
+          err(`comparison type mismatch: ${typeName(lt)} and ${typeName(rt)}${conversionHint(rt, lt)}`, expr.span);
         }
         if (isRefType(lt) && expr.op !== "==" && expr.op !== "!=") {
           err("reference values support only == and !=", expr.span);
@@ -438,7 +441,7 @@ export function intOpTypes(expr, fn, env, ctx, tools, expected) {
   if (!accepts(width)) err(`${name} expects ${what}, got ${typeName(width)}`, values[0].span);
   if (values.length === 2) {
     const other = typeOfExpr(values[1], env, ctx, tools, width);
-    if (width.kind === "i32" && other.kind === "i64") {
+    if (width.kind === "i32" && isInt(other) && other.kind !== "i32") {
       width = typeOfExpr(values[0], env, ctx, tools, other);
     }
     if (!typeEquals(width, other)) {
@@ -467,5 +470,6 @@ function checkMutArg(arg, param, fn, env, ctx) {
 }
 
 export function checkIndex(index, env, ctx, tools) {
-  if (typeOfExpr(index, env, ctx, tools).kind !== "i32") err("index must be i32", index.span);
+  const t = typeOfExpr(index, env, ctx, tools);
+  if (t.kind !== "i32" && t.kind !== "u32") err(`index must be i32 or u32, got ${typeName(t)}`, index.span);
 }

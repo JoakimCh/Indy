@@ -42,7 +42,7 @@ extern fn scale(x: i32) -> i32
 await load("./app.wasm", { scale: (x) => x * 32 });
 ```
 
-Allowed host types: `i32`, `i64`, `f64`, `bool`, `string`, `Extern` (`externref`).
+Allowed host types: `i32`, `i64`, `u32`, `u64`, `f64`, `bool`, `string`, `Extern` (`externref`). A `u32` or `u64` crosses as the signed Wasm value with the same bits.
 
 ## Optional stdlib
 

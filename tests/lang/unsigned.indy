@@ -1,0 +1,63 @@
+memory 1
+
+const K: u32[] = [0xFFFF_FFFF, 0x8000_0000, 7]
+global mut g: u64 = 0xFFFF_FFFF_FFFF_FFFF
+
+struct Pair
+  a: u32
+  b: u64
+
+fn hash(x: u32) -> u32
+  mut h = x
+  h ^= h >> 16
+  h *= 0x85eb_ca6b
+  h ^= h >> 13
+  h
+
+fn main()
+  let a: u32 = 0xFFFF_FFFF
+  print(a)
+  print(a / 2)
+  print(a % 10)
+  print(a > 1)
+  print(a >> 28)
+  print(K[1] >> 31)
+  print(K[0] + 1)
+  let b: u64 = 0xFFFF_FFFF_FFFF_FFFF
+  print(b)
+  print(b / 3)
+  print(b >> 60)
+  print(g - 5)
+  print(u32_u64(a) + 1)
+  print(u64_i64(b))
+  print(i32_u32(-1))
+  print(u32_f64(a))
+  print(f64_u32(-5.0))
+  print(f64_u64(1e19))
+  print(hash(42))
+  print(rotate_left(a, 4))
+  print(leading_zeros(1))
+  print(count_ones(b))
+  print(swap_bytes(0x1122_3344))
+  let p = Pair(5, 0x8000_0000_0000_0000)
+  print(p.b >> 63)
+  let v = view_u32(0)
+  v[0] = 0xDEAD_BEEF
+  print(v[0])
+  print(load_u32(0))
+  store_u64(8, b)
+  print(load_u64(8))
+  mut c: u32 = 10
+  c /= 3
+  c -= 4
+  print(c)
+  print("x = \{a}")
+  let xs: u32[] = [1, 2, 0xFFFF_FFFF]
+  print(xs[2] > xs[0])
+  mut n: u64 = 0
+  n--
+  print(n)
+  print(-c)
+  print(~a)
+  print(select(true, a, 3))
+  print(div_u(a, 2))

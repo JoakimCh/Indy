@@ -1,0 +1,6 @@
+fn f(x: u64) -> u64
+  x
+
+fn main()
+  let a: i64 = 1
+  print(f(a))

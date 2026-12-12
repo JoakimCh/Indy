@@ -15,10 +15,12 @@ function sanitize(s) {
 function valTypeWat(t) {
   switch (t.kind) {
     case "i32":
+    case "u32":
     case "bool":
     case "memview":
       return "i32";
     case "i64":
+    case "u64":
     case "memslice":
       return "i64";
     case "f32x4":

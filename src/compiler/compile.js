@@ -9,6 +9,8 @@ import {
   typeName,
   tyI32,
   tyI64,
+  tyU32,
+  tyU64,
   tyF64,
   tyBool,
   tyString,
@@ -22,6 +24,10 @@ import {
   memViewElementType,
   isNumeric,
   isInt,
+  isUnsigned,
+  isWide,
+  conversionHint,
+  wasmKind,
   isNullable,
   unwrapNullable,
   asNullable,
@@ -35,19 +41,33 @@ import { SIMD_ARITHMETIC, SIMD_BUILTINS } from "./simd.js";
 import { emitWat } from "./emit_wat.js";
 import { assemble } from "../wasm/assemble.js";
 
-/** Conversions the compiler emits as Wasm instructions, not host calls. */
-const INTRINSICS = {
-  i32_f64: { params: [tyI32()], ret: tyF64(), op: "f64.convert_i32_s" },
-  i64_f64: { params: [tyI64()], ret: tyF64(), op: "f64.convert_i64_s" },
-  f64_i32: { params: [tyF64()], ret: tyI32(), op: "i32.trunc_sat_f64_s" },
-  f64_i64: { params: [tyF64()], ret: tyI64(), op: "i64.trunc_sat_f64_s" },
-  i32_i64: { params: [tyI32()], ret: tyI64(), op: "i64.extend_i32_s" },
-  i64_i32: { params: [tyI64()], ret: tyI32(), op: "i32.wrap_i64" },
-  u32_i64: { params: [tyI32()], ret: tyI64(), op: "i64.extend_i32_u" },
-  u32_f64: { params: [tyI32()], ret: tyF64(), op: "f64.convert_i32_u" },
-  u64_f64: { params: [tyI64()], ret: tyF64(), op: "f64.convert_i64_u" },
-  f64_u32: { params: [tyF64()], ret: tyI32(), op: "i32.trunc_sat_f64_u" },
-};
+/**
+ * Conversions the compiler emits as Wasm instructions, not host calls. Each
+ * is named `from_to`. Between two integer types of one width the bits stay
+ * the same; widening extends by the source's sign; narrowing keeps the low
+ * 32 bits; float to integer saturates.
+ */
+const NUMBER_TYPES = { i32: tyI32, i64: tyI64, u32: tyU32, u64: tyU64, f64: tyF64 };
+
+function conversionOp(from, to) {
+  if (from === to) return null;
+  const src = wasmKind(from);
+  const dst = wasmKind(to);
+  const sign = from === "u32" || from === "u64" ? "u" : "s";
+  if (dst === "f64") return `f64.convert_${src}_${sign}`;
+  const toSign = to === "u32" || to === "u64" ? "u" : "s";
+  if (src === "f64") return `${dst}.trunc_sat_f64_${toSign}`;
+  if (src === dst) return "nop";
+  return dst === "i64" ? `i64.extend_i32_${sign}` : "i32.wrap_i64";
+}
+
+const INTRINSICS = {};
+for (const from of Object.keys(NUMBER_TYPES)) {
+  for (const to of Object.keys(NUMBER_TYPES)) {
+    const op = conversionOp(from, to);
+    if (op) INTRINSICS[`${from}_${to}`] = { params: [NUMBER_TYPES[from]()], ret: NUMBER_TYPES[to](), op };
+  }
+}
 
 /**
  * Integer operations that work on either i32 or i64. The first argument picks
@@ -60,6 +80,13 @@ export const INT_OPS = new Map([
   ["ctz", { op: "ctz", arity: 1 }],
   ["popcnt", { op: "popcnt", arity: 1 }],
   ["bswap", { op: "bswap", arity: 1 }],
+  // Longer names for the same operations.
+  ["rotate_left", { op: "rotl", arity: 2 }],
+  ["rotate_right", { op: "rotr", arity: 2 }],
+  ["leading_zeros", { op: "clz", arity: 1 }],
+  ["trailing_zeros", { op: "ctz", arity: 1 }],
+  ["count_ones", { op: "popcnt", arity: 1 }],
+  ["swap_bytes", { op: "bswap", arity: 1 }],
   ["div_u", { op: "div_u", arity: 2 }],
   ["rem_u", { op: "rem_u", arity: 2 }],
   ["lt_u", { op: "lt_u", arity: 2, bool: true }],
@@ -207,6 +234,10 @@ function analyze(program) {
     ["store_u16", [{ name: "ptr", type: tyI32() }, { name: "v", type: tyI32() }], tyVoid()],
     ["load_i64", [{ name: "ptr", type: tyI32() }], tyI64()],
     ["store_i64", [{ name: "ptr", type: tyI32() }, { name: "v", type: tyI64() }], tyVoid()],
+    ["load_u32", [{ name: "ptr", type: tyI32() }], tyU32()],
+    ["store_u32", [{ name: "ptr", type: tyI32() }, { name: "v", type: tyU32() }], tyVoid()],
+    ["load_u64", [{ name: "ptr", type: tyI32() }], tyU64()],
+    ["store_u64", [{ name: "ptr", type: tyI32() }, { name: "v", type: tyU64() }], tyVoid()],
     ["load_f32", [{ name: "ptr", type: tyI32() }], tyF64()],
     ["store_f32", [{ name: "ptr", type: tyI32() }, { name: "v", type: tyF64() }], tyVoid()],
     ["load_f64", [{ name: "ptr", type: tyI32() }], tyF64()],
@@ -215,6 +246,8 @@ function analyze(program) {
     ["view_u8", [{ name: "ptr", type: tyI32() }], tyMemView("u8")],
     ["view_u16", [{ name: "ptr", type: tyI32() }], tyMemView("u16")],
     ["view_i64", [{ name: "ptr", type: tyI32() }], tyMemView("i64")],
+    ["view_u32", [{ name: "ptr", type: tyI32() }], tyMemView("u32")],
+    ["view_u64", [{ name: "ptr", type: tyI32() }], tyMemView("u64")],
     ["view_f32", [{ name: "ptr", type: tyI32() }], tyMemView("f32")],
     ["view_f64", [{ name: "ptr", type: tyI32() }], tyMemView("f64")],
     ["memory_size", [], tyI32()],
@@ -446,8 +479,8 @@ function constTable(c, annotated) {
     if (!elements.length) err("empty const array needs a type", c.span);
     element = typeOfConstInit(elements[0]);
   }
-  if (!["i32", "i64", "f64"].includes(element.kind)) {
-    err(`const arrays hold i32, i64, or f64 literals, not ${typeName(element)}`, c.span);
+  if (!isNumeric(element)) {
+    err(`const arrays hold number literals, not ${typeName(element)}`, c.span);
   }
   if (elements.length > 10000) err("const arrays are limited to 10000 elements", c.span);
   const values = elements.map((e) => {
@@ -464,7 +497,7 @@ function isReservedGlobal(name) {
 
 function integerLiteral(expr, type, sign = 1n) {
   const value = sign * BigInt(expr.raw ?? expr.value);
-  if (type.kind === "i64") return BigInt.asIntN(64, value);
+  if (isWide(type)) return BigInt.asIntN(64, value);
   return Number(BigInt.asIntN(32, value));
 }
 
@@ -475,10 +508,10 @@ function literalInit(expr, type, span) {
     return { kind: "string", value: expr.parts.map((p) => p.value).join("") };
   }
   if (expr.kind === "IntLit") {
-    return { kind: type.kind, value: integerLiteral(expr, type) };
+    return { kind: wasmKind(type), value: integerLiteral(expr, type) };
   }
   if (expr.kind === "Unary" && expr.op === "-" && expr.expr.kind === "IntLit") {
-    return { kind: type.kind, value: integerLiteral(expr.expr, type, -1n) };
+    return { kind: wasmKind(type), value: integerLiteral(expr.expr, type, -1n) };
   }
   if (expr.kind === "Unary" && expr.op === "-" && expr.expr.kind === "FloatLit") {
     return { kind: "f64", value: -expr.expr.value };
@@ -505,7 +538,7 @@ function assignableVar(target, env, ctx) {
 function typeOfConstInit(expr, expected = null) {
   switch (expr.kind) {
     case "IntLit":
-      if (expected && expected.kind === "i64") return tyI64();
+      if (isInt(expected)) return expected;
       return tyI32();
     case "FloatLit":
       return tyF64();
@@ -521,7 +554,7 @@ function typeOfConstInit(expr, expected = null) {
       break;
     case "Unary":
       if (expr.op === "-" && expr.expr.kind === "IntLit") {
-        if (expected && expected.kind === "i64") return tyI64();
+        if (isInt(expected)) return expected;
         return tyI32();
       }
       if (expr.op === "-" && expr.expr.kind === "FloatLit") return tyF64();
@@ -534,15 +567,13 @@ function typeOfConstInit(expr, expected = null) {
 
 function assertHostType(t, label, span) {
   const ok =
-    t.kind === "i32" ||
-    t.kind === "i64" ||
-    t.kind === "f64" ||
+    isNumeric(t) ||
     t.kind === "bool" ||
     t.kind === "string" ||
     t.kind === "Extern";
   if (!ok) {
     err(
-      `extern ${label}: type ${typeName(t)} cannot cross the JS boundary (use i32/i64/f64/bool/string/Extern)`,
+      `extern ${label}: type ${typeName(t)} cannot cross the JS boundary (use a number type, bool, string, or Extern)`,
       span
     );
   }
@@ -552,9 +583,11 @@ function hostWasmParam(t) {
   const u = unwrapNullable(t);
   switch (u.kind) {
     case "i32":
+    case "u32":
     case "bool":
       return "i32";
     case "i64":
+    case "u64":
     case "memslice":
       return "i64";
     case "f64":
@@ -628,7 +661,7 @@ function lower(program, ctx, optimize) {
       gid: c.tableGid,
       type: c.table.type,
       mutable: false,
-      literal: { kind: "array", typeIdx, element: c.table.element.kind, values: c.table.values },
+      literal: { kind: "array", typeIdx, element: wasmKind(c.table.element), values: c.table.values },
     });
   }
 
@@ -825,10 +858,12 @@ function wasmValType(t) {
   }
   switch (t.kind) {
     case "i32":
+    case "u32":
     case "bool":
     case "memview":
       return "i32";
     case "i64":
+    case "u64":
       return "i64";
     case "f64":
       return "f64";
@@ -1030,7 +1065,7 @@ function lowerFunction(fn, ctx, tools) {
     // parameters and jumps back; `x op self(...)` folds x into acc first.
     if (tail.op) {
       tail.acc = addLocal(`$acc${locals.length}`, returnType, true);
-      body.push({ op: `${returnType.kind}.const`, value: returnType.kind === "i64" ? BigInt(ACC_IDENTITY[tail.op]) : ACC_IDENTITY[tail.op] });
+      body.push({ op: `${wasmKind(returnType)}.const`, value: isWide(returnType) ? BigInt(ACC_IDENTITY[tail.op]) : ACC_IDENTITY[tail.op] });
       body.push({ op: "local.set", index: tail.acc });
     }
     tail.params = fn.params.map((p, i) => ({ index: i, type: resolve(p.type) }));
@@ -1074,7 +1109,7 @@ function emitExpression(expr, env, ctx, tools, state, expected = null) {
 
   switch (expr.kind) {
     case "IntLit":
-      body.push({ op: `${t.kind}.const`, value: integerLiteral(expr, t) });
+      body.push({ op: `${wasmKind(t)}.const`, value: integerLiteral(expr, t) });
       break;
     case "FloatLit":
       body.push({ op: "f64.const", value: expr.value });
@@ -1192,7 +1227,7 @@ function emitExpression(expr, env, ctx, tools, state, expected = null) {
         const table = constTableOf(expr.object, env, ctx);
         const i = table && constValue(expr.index, env, ctx, state);
         if (table && i !== null && i >= 0 && i < table.values.length) {
-          body.push({ op: `${table.element.kind}.const`, value: table.values[i] });
+          body.push({ op: `${wasmKind(table.element)}.const`, value: table.values[i] });
           break;
         }
       }
@@ -1231,7 +1266,7 @@ function emitExpression(expr, env, ctx, tools, state, expected = null) {
       if (fn.intOp) {
         const { width } = intOpTypes(expr, fn, env, ctx, tools, expected);
         for (const arg of expr.args) emitExpression(arg, env, ctx, tools, state, width);
-        emitIntOp(fn.intOp.op, width.kind, state);
+        emitIntOp(fn.intOp.op, wasmKind(width), state);
         break;
       }
       if (fn.select) {
@@ -1246,7 +1281,7 @@ function emitExpression(expr, env, ctx, tools, state, expected = null) {
         for (let i = 0; i < expr.args.length; i++) {
           emitExpression(expr.args[i], env, ctx, tools, state, fn.params[i].type);
         }
-        body.push({ op: fn.op });
+        if (fn.op !== "nop") body.push({ op: fn.op });
         break;
       }
       if (fn.inline) {
@@ -1270,15 +1305,15 @@ function emitExpression(expr, env, ctx, tools, state, expected = null) {
       break;
     }
     case "Unary": {
-      const innerExpected = (expr.op === "-" || expr.op === "~") && t.kind === "i64" ? t : null;
+      const innerExpected = (expr.op === "-" || expr.op === "~") && isInt(t) ? t : null;
       if (expr.op === "-" && isInt(t)) {
-        const op = `${t.kind}.const`;
+        const op = `${wasmKind(t)}.const`;
         if (expr.expr.kind === "IntLit") {
           body.push({ op, value: integerLiteral(expr.expr, t, -1n) });
         } else {
-          body.push({ op, value: t.kind === "i64" ? 0n : 0 });
+          body.push({ op, value: isWide(t) ? 0n : 0 });
           emitExpression(expr.expr, env, ctx, tools, state, innerExpected);
-          body.push({ op: `${t.kind}.sub` });
+          body.push({ op: `${wasmKind(t)}.sub` });
         }
         break;
       }
@@ -1288,9 +1323,9 @@ function emitExpression(expr, env, ctx, tools, state, expected = null) {
       } else if (expr.op === "-") {
         body.push({ op: "f64.neg" });
       } else if (expr.op === "~") {
-        if (t.kind === "i64") body.push({ op: "i64.const", value: -1n });
+        if (isWide(t)) body.push({ op: "i64.const", value: -1n });
         else body.push({ op: "i32.const", value: -1 });
-        body.push({ op: t.kind === "i64" ? "i64.xor" : "i32.xor" });
+        body.push({ op: isWide(t) ? "i64.xor" : "i32.xor" });
       }
       break;
     }
@@ -1335,32 +1370,33 @@ function emitExpression(expr, env, ctx, tools, state, expected = null) {
         if (expr.op === "!=") body.push({ op: "i32.eqz" });
         break;
       }
-      const prefix = lt.kind === "f64" ? "f64" : lt.kind === "i64" ? "i64" : "i32";
-      const bits = { "&": "and", "|": "or", "^": "xor", "<<": "shl", ">>": "shr_s", ">>>": "shr_u" };
-      if (bits[expr.op]) {
-        body.push({ op: `${prefix}.${bits[expr.op]}` });
-        break;
-      }
-      const map = {
-        "+": "add",
-        "-": "sub",
-        "*": "mul",
-        "/": lt.kind === "f64" ? "div" : "div_s",
-        "%": "rem_s",
-        "==": "eq",
-        "!=": "ne",
-        "<": lt.kind === "f64" ? "lt" : "lt_s",
-        ">": lt.kind === "f64" ? "gt" : "gt_s",
-        "<=": lt.kind === "f64" ? "le" : "le_s",
-        ">=": lt.kind === "f64" ? "ge" : "ge_s",
-      };
-      body.push({ op: `${prefix}.${map[expr.op]}` });
+      body.push({ op: numberOp(expr.op, lt) });
       break;
     }
     default:
       err(`cannot emit ${expr.kind}`, expr.span);
   }
   return t;
+}
+
+const NUMBER_OPS = {
+  "+": "add", "-": "sub", "*": "mul", "/": "div", "%": "rem",
+  "&": "and", "|": "or", "^": "xor", "<<": "shl", ">>": "shr", ">>>": "shr_u",
+  "==": "eq", "!=": "ne", "<": "lt", ">": "gt", "<=": "le", ">=": "ge",
+};
+const SIGNED_OPS = new Set(["div", "rem", "shr", "lt", "gt", "le", "ge"]);
+
+/**
+ * The Wasm instruction for a binary operator on numbers of type t. Division,
+ * remainder, right shift, and ordering compare the bits as signed for i32
+ * and i64, and as unsigned for u32 and u64.
+ */
+function numberOp(op, t) {
+  const name = NUMBER_OPS[op];
+  if (!name) throw new Error(`no number operator ${op}`);
+  if (t.kind === "f64") return `f64.${name}`;
+  const suffix = SIGNED_OPS.has(name) ? (isUnsigned(t) ? "_u" : "_s") : "";
+  return `${wasmKind(t)}.${name}${suffix}`;
 }
 
 function emitIntOp(op, kind, state) {
@@ -1408,14 +1444,14 @@ function emitConstValue(c, tools, body) {
     return;
   }
   if (init.kind === "IntLit") {
-    body.push({ op: `${c.type.kind}.const`, value: integerLiteral(init, c.type) });
+    body.push({ op: `${wasmKind(c.type)}.const`, value: integerLiteral(init, c.type) });
   } else if (init.kind === "FloatLit") body.push({ op: "f64.const", value: init.value });
   else if (init.kind === "BoolLit") body.push({ op: "i32.const", value: init.value ? 1 : 0 });
   else if (init.kind === "StringLit") {
     const text = init.parts.map((p) => p.value).join("");
     body.push({ op: "string.const", value: tools.intern(text) });
   } else if (init.kind === "Unary" && init.op === "-" && init.expr.kind === "IntLit") {
-    body.push({ op: `${c.type.kind}.const`, value: integerLiteral(init.expr, c.type, -1n) });
+    body.push({ op: `${wasmKind(c.type)}.const`, value: integerLiteral(init.expr, c.type, -1n) });
   } else if (init.kind === "Unary" && init.op === "-" && init.expr.kind === "FloatLit") {
     body.push({ op: "f64.const", value: -init.expr.value });
   } else err("bad const", c.span);
@@ -1732,7 +1768,11 @@ function emitViewLoad(viewT, body, offset) {
       body.push({ op: "i32.load16_u", ...memarg(1) });
       break;
     case "i64":
+    case "u64":
       body.push({ op: "i64.load", ...memarg(3) });
+      break;
+    case "u32":
+      body.push({ op: "i32.load", ...memarg(2) });
       break;
     case "f32":
       body.push({ op: "f32.load", ...memarg(2) });
@@ -1761,7 +1801,11 @@ function emitViewStoreAt(viewT, addrIndex, valueIndex, body, offset) {
       body.push({ op: "i32.store16", ...memarg(1) });
       break;
     case "i64":
+    case "u64":
       body.push({ op: "i64.store", ...memarg(3) });
+      break;
+    case "u32":
+      body.push({ op: "i32.store", ...memarg(2) });
       break;
     case "f32":
       body.push({ op: "f32.demote_f64" });
@@ -1792,7 +1836,11 @@ function emitMemViewStore(viewT, viewExpr, indexExpr, valueExpr, env, ctx, tools
       body.push({ op: "i32.store16", ...memarg(1) });
       break;
     case "i64":
+    case "u64":
       body.push({ op: "i64.store", ...memarg(3) });
+      break;
+    case "u32":
+      body.push({ op: "i32.store", ...memarg(2) });
       break;
     case "f32":
       body.push({ op: "f32.demote_f64" });
@@ -1813,12 +1861,16 @@ function emitMemoryBuiltin(name, expr, env, ctx, tools, state) {
     load_u8: ["i32.load8_u", 0],
     load_u16: ["i32.load16_u", 1],
     load_i64: ["i64.load", 3],
+    load_u32: ["i32.load", 2],
+    load_u64: ["i64.load", 3],
     load_f32: ["f32.load", 2],
     load_f64: ["f64.load", 3],
     store_i32: ["i32.store", 2],
     store_u8: ["i32.store8", 0],
     store_u16: ["i32.store16", 1],
     store_i64: ["i64.store", 3],
+    store_u32: ["i32.store", 2],
+    store_u64: ["i64.store", 3],
     store_f32: ["f32.store", 2],
     store_f64: ["f64.store", 3],
   };
@@ -1826,7 +1878,8 @@ function emitMemoryBuiltin(name, expr, env, ctx, tools, state) {
     const [op, align] = ops[name];
     const offset = emitAddress(expr.args[0], env, ctx, tools, state);
     if (name.startsWith("store_")) {
-      emitExpression(expr.args[1], env, ctx, tools, state, name === "store_i64" ? tyI64() : null);
+      const valueType = ctx.funcs.get(name).params[1].type;
+      emitExpression(expr.args[1], env, ctx, tools, state, isInt(valueType) ? valueType : null);
       if (name === "store_f32") body.push({ op: "f32.demote_f64" });
     }
     body.push({ op, align, offset });
@@ -1838,6 +1891,8 @@ function emitMemoryBuiltin(name, expr, env, ctx, tools, state) {
     case "view_u8":
     case "view_u16":
     case "view_i64":
+    case "view_u32":
+    case "view_u64":
     case "view_f32":
     case "view_f64":
       // Views are typed i32 byte bases.
@@ -1876,9 +1931,32 @@ function emitStr(expr, env, ctx, tools, state) {
   emitExpression(expr, env, ctx, tools, state);
   if (t.kind === "i32") state.body.push({ op: "call_import", importKey: "env.str_i32" });
   else if (t.kind === "i64") state.body.push({ op: "call_import", importKey: "env.str_i64" });
+  else if (t.kind === "u32") {
+    // Every u32 is exact as an f64, and str_f64 prints it without a fraction.
+    state.body.push({ op: "f64.convert_i32_u" }, { op: "call_import", importKey: "env.str_f64" });
+  } else if (t.kind === "u64") emitStrU64(state);
   else if (t.kind === "f64") state.body.push({ op: "call_import", importKey: "env.str_f64" });
   else if (t.kind === "bool") state.body.push({ op: "call_import", importKey: "env.str_bool" });
   else err(`cannot stringify ${typeName(t)}`, expr.span);
+}
+
+/**
+ * Text for the u64 on the stack. Below 2^63 it prints like an i64. Above,
+ * print x / 10 as an i64 (now below 2^63, and never 0) and then the last digit.
+ */
+function emitStrU64(state) {
+  const { body } = state;
+  const x = state.addLocal(`$stru64_${state.locals.length}`, tyU64(), true);
+  body.push({ op: "local.tee", index: x }, { op: "i64.const", value: 0n }, { op: "i64.ge_s" });
+  body.push({ op: "if", result: "ref_extern" });
+  body.push({ op: "local.get", index: x }, { op: "call_import", importKey: "env.str_i64" });
+  body.push({ op: "else" });
+  body.push({ op: "local.get", index: x }, { op: "i64.const", value: 10n }, { op: "i64.div_u" });
+  body.push({ op: "call_import", importKey: "env.str_i64" });
+  body.push({ op: "local.get", index: x }, { op: "i64.const", value: 10n }, { op: "i64.rem_u" });
+  body.push({ op: "i32.wrap_i64" }, { op: "call_import", importKey: "env.str_i32" });
+  body.push({ op: "call_import", importKey: "wasm:js-string.concat" });
+  body.push({ op: "end" });
 }
 
 function emitPrint(expr, env, ctx, tools, state) {
@@ -2088,7 +2166,7 @@ function emitUpdate(stmt, env, ctx, tools, state) {
     if (!isNumeric(placeT)) err(`${stmt.op} expects a number`, stmt.span);
   } else if (stmt.op === "+=" && placeT.kind === "string") {
     const rt = typeOfExpr(stmt.value, env, ctx, tools);
-    if (!["string", "i32", "i64", "f64", "bool"].includes(rt.kind)) {
+    if (!isNumeric(rt) && rt.kind !== "string" && rt.kind !== "bool") {
       err("+= on string expects a string, number, or bool", stmt.span);
     }
   } else if (["%=", "&=", "|=", "^=", "<<=", ">>=", ">>>="].includes(stmt.op)) {
@@ -2103,7 +2181,7 @@ function emitUpdate(stmt, env, ctx, tools, state) {
 
   place.load();
   if (stmt.op === "++" || stmt.op === "--") {
-    if (placeT.kind === "i64") body.push({ op: "i64.const", value: 1n });
+    if (isWide(placeT)) body.push({ op: "i64.const", value: 1n });
     else if (placeT.kind === "f64") body.push({ op: "f64.const", value: 1 });
     else body.push({ op: "i32.const", value: 1 });
   } else if (stmt.op === "+=" && placeT.kind === "string") {
@@ -2115,16 +2193,7 @@ function emitUpdate(stmt, env, ctx, tools, state) {
   if (placeT.kind === "string") {
     body.push({ op: "call_import", importKey: "wasm:js-string.concat" });
   } else {
-    const prefix = placeT.kind === "f64" ? "f64" : placeT.kind === "i64" ? "i64" : "i32";
-    const bits = { "&": "and", "|": "or", "^": "xor", "<<": "shl", ">>": "shr_s", ">>>": "shr_u" };
-    const map = {
-      "+": "add",
-      "-": "sub",
-      "*": "mul",
-      "/": placeT.kind === "f64" ? "div" : "div_s",
-      "%": "rem_s",
-    };
-    body.push({ op: `${prefix}.${bits[bin] || map[bin]}` });
+    body.push({ op: numberOp(bin, placeT) });
   }
   const val = addLocal(`$upd${state.locals.length}`, placeT, true);
   body.push({ op: "local.set", index: val });
@@ -2351,7 +2420,7 @@ function emitStmt(stmt, ctxx) {
       const t = annotation ?? initT;
       if (initT.kind === "void") err("initializer must produce a value", stmt.init.span);
       if (stmt.type && !isAssignable(initT, t)) {
-        err(`let type ${typeName(t)} != init ${typeName(initT)}`, stmt.span);
+        err(`let type ${typeName(t)} != init ${typeName(initT)}${conversionHint(initT, t)}`, stmt.span);
       }
       emitExpr(stmt.init, t);
       const idx = addLocal(stmt.name, t, !!stmt.mutable, stmt.span);
@@ -2374,7 +2443,7 @@ function emitStmt(stmt, ctxx) {
       if (stmt.target.kind === "GlobalRef" || (stmt.target.kind === "Ident" && lookupName(stmt.target.name, env, ctx)?.kind === "var") || (stmt.target.kind === "Member" && stmt.target.object.kind === "Ident" && moduleRecord(stmt.target.object.name, env, ctx))) {
         const rec = assignableVar(stmt.target, env, ctx);
         const vt = typeExpr(stmt.value, rec.type);
-        if (!isAssignable(vt, rec.type)) err("assign type mismatch", stmt.span);
+        if (!isAssignable(vt, rec.type)) err(`assign type mismatch: ${typeName(vt)} into ${typeName(rec.type)}${conversionHint(vt, rec.type)}`, stmt.span);
         emitExpr(stmt.value, rec.type);
         body.push({ op: "global.set", gid: rec.gid });
         break;
@@ -2391,7 +2460,7 @@ function emitStmt(stmt, ctxx) {
         }
         const t = env.types.get(stmt.target.name);
         const vt = typeExpr(stmt.value, t);
-        if (!isAssignable(vt, t)) err("assign type mismatch", stmt.span);
+        if (!isAssignable(vt, t)) err(`assign type mismatch: ${typeName(vt)} into ${typeName(t)}${conversionHint(vt, t)}`, stmt.span);
         emitExpr(stmt.value, t);
         body.push({ op: "local.set", index: localIndex.get(stmt.target.name) });
         break;
@@ -2404,13 +2473,13 @@ function emitStmt(stmt, ctxx) {
         if (isLinearView(objT)) {
           const el = memViewElementType(objT);
           const vt = typeExpr(stmt.value, el);
-          if (!isAssignable(vt, el)) err("index assign type mismatch", stmt.span);
+          if (!isAssignable(vt, el)) err(`index assign type mismatch: ${typeName(vt)} into ${typeName(el)}${conversionHint(vt, el)}`, stmt.span);
           emitMemViewStore(objT, stmt.target.object, stmt.target.index, stmt.value, env, ctx, tools, state);
           break;
         }
         if (objT.kind !== "array") err("can only assign to array or memory view index", stmt.span);
         const vt = typeExpr(stmt.value, objT.element);
-        if (!isAssignable(vt, objT.element)) err("index assign type mismatch", stmt.span);
+        if (!isAssignable(vt, objT.element)) err(`index assign type mismatch: ${typeName(vt)} into ${typeName(objT.element)}${conversionHint(vt, objT.element)}`, stmt.span);
         const typeIdx = tools.ensureArrayHeap(objT.element);
         emitExpr(stmt.target.object);
         emitExpr(stmt.target.index);
@@ -2428,7 +2497,7 @@ function emitStmt(stmt, ctxx) {
         heap.fields[fieldIdx].mutable = true;
         const ft = s.fields[fieldIdx].type;
         const vt = typeExpr(stmt.value, ft);
-        if (!isAssignable(vt, ft)) err("field assign type mismatch", stmt.span);
+        if (!isAssignable(vt, ft)) err(`field assign type mismatch: ${typeName(vt)} into ${typeName(ft)}${conversionHint(vt, ft)}`, stmt.span);
         emitExpr(stmt.target.object);
         emitExpr(stmt.value, ft);
         body.push({
@@ -2445,7 +2514,7 @@ function emitStmt(stmt, ctxx) {
       if (stmt.value) {
         const t = typeExpr(stmt.value, expectedReturn);
         if (!isAssignable(t, expectedReturn)) {
-          err(`return ${typeName(t)} but expected ${typeName(expectedReturn)}`, stmt.span);
+          err(`return ${typeName(t)} but expected ${typeName(expectedReturn)}${conversionHint(t, expectedReturn)}`, stmt.span);
         }
         if (emitTailReturn(stmt.value, ctxx, state)) return true;
         emitExpr(stmt.value, expectedReturn);
@@ -2537,8 +2606,8 @@ function emitStmt(stmt, ctxx) {
     }
     case "Match": {
       const et = typeExpr(stmt.expr);
-      if (!typeEquals(et, tyI32()) && !typeEquals(et, tyBool())) {
-        err("match currently supports i32 (or bool)", stmt.expr.span);
+      if (et.kind !== "i32" && et.kind !== "u32" && et.kind !== "bool") {
+        err("match currently supports i32, u32, or bool", stmt.expr.span);
       }
       const tmp = addLocal(`$match${ctxx.locals.length}`, tyI32(), true);
       emitExpr(stmt.expr);
@@ -2559,7 +2628,7 @@ function emitStmt(stmt, ctxx) {
         let first = true;
         for (const p of arm.patterns) {
           body.push({ op: "local.get", index: tmp });
-          body.push({ op: "i32.const", value: p.value });
+          body.push({ op: "i32.const", value: p.value | 0 });
           body.push({ op: "i32.eq" });
           if (!first) body.push({ op: "i32.or" });
           first = false;
@@ -2670,8 +2739,8 @@ function planTailRecursion(fn, self, returnType, ctx) {
   const ops = new Set(found.filter((s) => s.op).map((s) => s.op));
   if (ops.size > 1) return null;
   const op = ops.size ? [...ops][0] : null;
-  if (op && returnType.kind !== "i32" && returnType.kind !== "i64") return null;
-  return { self, op, wasmOp: op ? `${returnType.kind}.${ACC_OPS[op]}` : null };
+  if (op && !isInt(returnType)) return null;
+  return { self, op, wasmOp: op ? `${wasmKind(returnType)}.${ACC_OPS[op]}` : null };
 }
 
 /** Emit a planned tail call as a jump. False when expr has another shape. */

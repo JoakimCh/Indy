@@ -19,6 +19,8 @@ function isBuiltinTypeName(name) {
   return (
     name === "i32" ||
     name === "i64" ||
+    name === "u32" ||
+    name === "u64" ||
     name === "f64" ||
     name === "bool" ||
     name === "string" ||
