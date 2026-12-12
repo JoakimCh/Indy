@@ -37,7 +37,8 @@ import {
   binaryTypes,
   checkIndex,
   checkMatch,
-  enumHooks,
+  enumOf,
+  variantRef,
   intOpTypes,
   isCatchAll,
   matchIsExhaustive,
@@ -141,6 +142,33 @@ function analyze(program) {
   const structs = new Map();
   for (const s of program.structs) {
     if (structs.has(s.name)) err(`duplicate struct '${s.name}'`, s.span);
+    if (s.variants) {
+      if (!s.variants.length) err(`enum ${s.shortName || s.name} needs at least one variant`, s.span);
+      const seen = new Set();
+      const variants = s.variants.map((v, tag) => {
+        if (seen.has(v.name)) err(`duplicate variant '${v.name}'`, v.span);
+        seen.add(v.name);
+        const names = new Set();
+        const vfields = v.fields.map((f) => {
+          if (names.has(f.name)) err(`duplicate value '${f.name}' in ${v.name}`, f.span);
+          names.add(f.name);
+          return { name: f.name, type: null, ast: f, slot: -1 };
+        });
+        return { name: v.name, tag, fields: vfields };
+      });
+      const unitEnum = variants.every((v) => !v.fields.length);
+      structs.set(s.name, {
+        name: s.name,
+        fields: [],
+        span: s.span,
+        pub: !!s.pub,
+        moduleName: s.moduleName || null,
+        shortName: s.shortName || s.name,
+        enum: { variants },
+        unitEnum,
+      });
+      continue;
+    }
     const names = new Set();
     const fields = s.fields.map((f) => {
       if (names.has(f.name)) err(`duplicate field '${f.name}'`, f.span);
@@ -169,6 +197,20 @@ function analyze(program) {
   for (const s of structs.values()) {
     for (const f of s.fields) {
       f.type = resolveAstType(f.ast.type, structs, aliases, profile);
+    }
+  }
+  // An enum with values is one struct: a tag, then every variant's values.
+  // Values of other variants hold zero or null.
+  for (const s of structs.values()) {
+    if (!s.enum) continue;
+    if (!s.unitEnum) s.fields.push({ name: "$tag", type: tyI32() });
+    for (const v of s.enum.variants) {
+      for (const f of v.fields) {
+        f.type = resolveAstType(f.ast.type, structs, aliases, profile);
+        f.slot = s.fields.length;
+        const storage = isRefType(f.type) ? asNullable(f.type) : f.type;
+        s.fields.push({ name: `${v.name}.${f.name}`, type: storage });
+      }
     }
   }
 
@@ -777,20 +819,9 @@ function lower(program, ctx, optimize) {
     definedOrder.push(fn.name);
   }
 
-  const lowerDefinedFunction = (fn) =>
-    funcIris.push(
-      lowerFunction(fn, ctx, {
-        intern,
-        ensureStructHeap,
-        ensureArrayHeap,
-        funcIndex,
-        importIndex,
-        heapTypes,
-        funcs: ctx.funcs,
-        optimize,
-      })
-    );
-  const toolsFor = () => ({
+  // Functions the compiler writes itself, such as the text of an enum.
+  const generated = new Set();
+  const helperTools = () => ({
     intern,
     ensureStructHeap,
     ensureArrayHeap,
@@ -799,7 +830,29 @@ function lower(program, ctx, optimize) {
     heapTypes,
     funcs: ctx.funcs,
     optimize,
+    helper,
   });
+  function helper(name, params, returnType, build) {
+    if (generated.has(name)) return name;
+    generated.add(name);
+    const locals = params.map((type, i) => ({ name: `p${i}`, type, mutable: false }));
+    const body = [];
+    const state = {
+      body,
+      locals,
+      addLocal: (lname, type, mutable = true) => {
+        locals.push({ name: lname, type, mutable });
+        return locals.length - 1;
+      },
+    };
+    const ir = { name, params, returnType, locals: [], allLocals: locals, body };
+    funcIris.push(ir);
+    build(state, helperTools());
+    ir.locals = locals.slice(params.length);
+    return name;
+  }
+  const lowerDefinedFunction = (fn) => funcIris.push(lowerFunction(fn, ctx, helperTools()));
+  const toolsFor = helperTools;
   for (const fn of program.funcs) {
     // An inline fn is expanded where it is called. Lower it once on its own
     // anyway, so its body is checked even when unused.
@@ -929,6 +982,7 @@ function wasmValType(t) {
     case "u32":
     case "bool":
     case "memview":
+    case "enum":
       return "i32";
     case "i64":
     case "u64":
@@ -1277,6 +1331,11 @@ function emitExpression(expr, env, ctx, tools, state, expected = null) {
       break;
     }
     case "Member": {
+      const variant = variantRef(expr, env, ctx);
+      if (variant) {
+        emitVariant({ ...variant, args: [] }, env, ctx, tools, state);
+        break;
+      }
       if (expr.object.kind === "Ident") {
         const mod = moduleRecord(expr.object.name, env, ctx);
         if (mod) {
@@ -1346,9 +1405,13 @@ function emitExpression(expr, env, ctx, tools, state, expected = null) {
       emitSliceRange(expr, t, env, ctx, tools, state);
       break;
     case "Call": {
-      const { constructorExpr, fn, receiver } = tools.calls.get(expr);
+      const { constructorExpr, fn, receiver, variant } = tools.calls.get(expr);
       if (constructorExpr) {
         emitExpression(constructorExpr, env, ctx, tools, state);
+        break;
+      }
+      if (variant) {
+        emitVariant(variant, env, ctx, tools, state);
         break;
       }
       const { name } = fn;
@@ -1605,7 +1668,7 @@ function isCheap(expr, depth = 0) {
 function emitArmTest(arm, tmp, subject, env, ctx, tools, state) {
   const { body } = state;
   arm.patterns.forEach((p, i) => {
-    emitPatternTest(p, tmp, subject, tools, state);
+    emitPatternTest(p, tmp, subject, ctx, tools, state);
     if (i) body.push({ op: "i32.or" });
   });
   if (arm.guard) {
@@ -1617,7 +1680,7 @@ function emitArmTest(arm, tmp, subject, env, ctx, tools, state) {
   }
 }
 
-function emitPatternTest(p, tmp, subject, tools, state) {
+function emitPatternTest(p, tmp, subject, ctx, tools, state) {
   const { body } = state;
   const kind = wasmKind(subject);
   const literal = (v) => ({ op: `${kind}.const`, value: isWide(subject) ? BigInt.asIntN(64, v) : Number(BigInt.asIntN(32, v)) });
@@ -1648,9 +1711,12 @@ function emitPatternTest(p, tmp, subject, tools, state) {
       body.push({ op: "local.get", index: tmp }, { op: "string.const", value: tools.intern(p.value) });
       body.push({ op: "call_import", importKey: "wasm:js-string.equals" });
       return;
-    case "variant":
-      enumHooks.emitVariantTest(p, tmp, subject, tools, state);
+    case "variant": {
+      const def = ctx.structs.get(subject.name);
+      emitEnumTag(tmp, def, def.unitEnum ? null : tools.ensureStructHeap(def.name), body);
+      body.push({ op: "i32.const", value: p.variant.tag }, { op: "i32.eq" });
       return;
+    }
     default:
       err("unknown pattern", null);
   }
@@ -1670,8 +1736,24 @@ function withArm(arm, tmp, subject, env, ctx, tools, state, f) {
       restoreBinding(env, state.localIndex, state.mutableLocals, p.name, saved);
     }
   }
-  if (p?.kind === "variant" && p.bindings && enumHooks.emitBind) {
-    return enumHooks.emitBind(p, tmp, subject, env, ctx, tools, state, f);
+  if (p?.kind === "variant" && p.bindings?.length) {
+    const typeIdx = tools.ensureStructHeap(subject.name);
+    const names = p.bindings.filter((name) => name !== "_");
+    const saved = names.map((name) => saveBinding(env, state.localIndex, state.mutableLocals, name));
+    p.bindings.forEach((name, i) => {
+      if (name === "_") return;
+      const field = p.variant.fields[i];
+      const idx = state.addLocal(name, field.type, false);
+      state.body.push({ op: "local.get", index: tmp }, { op: "struct.get", typeIdx, fieldIdx: field.slot });
+      if (isRefType(field.type)) state.body.push({ op: "ref.as_non_null" });
+      state.body.push({ op: "local.set", index: idx });
+      env.types.set(name, field.type);
+    });
+    try {
+      return f(env);
+    } finally {
+      names.forEach((name, i) => restoreBinding(env, state.localIndex, state.mutableLocals, name, saved[i]));
+    }
   }
   return f(env);
 }
@@ -2420,16 +2502,107 @@ function emitStr(expr, env, ctx, tools, state) {
     emitExpression(expr, env, ctx, tools, state);
     return;
   }
+  if (!canStringify(t, ctx)) err(`cannot stringify ${typeName(t)}`, expr.span);
   emitExpression(expr, env, ctx, tools, state);
-  if (t.kind === "i32") state.body.push({ op: "call_import", importKey: "env.str_i32" });
-  else if (t.kind === "i64") state.body.push({ op: "call_import", importKey: "env.str_i64" });
+  emitStrOfTop(t, ctx, tools, state);
+}
+
+function canStringify(t, ctx, seen = new Set()) {
+  if (isNumeric(t) || t.kind === "bool" || t.kind === "string") return true;
+  const info = enumOf(t, ctx);
+  if (!info) return false;
+  if (seen.has(t.name)) return true;
+  seen.add(t.name);
+  return info.variants.every((v) => v.fields.every((f) => canStringify(f.type, ctx, seen)));
+}
+
+/** Replaces the value of type t on the stack with its text. */
+function emitStrOfTop(t, ctx, tools, state) {
+  const { body } = state;
+  if (t.kind === "string") return;
+  if (t.kind === "i32") body.push({ op: "call_import", importKey: "env.str_i32" });
+  else if (t.kind === "i64") body.push({ op: "call_import", importKey: "env.str_i64" });
   else if (t.kind === "u32") {
     // Every u32 is exact as an f64, and str_f64 prints it without a fraction.
-    state.body.push({ op: "f64.convert_i32_u" }, { op: "call_import", importKey: "env.str_f64" });
+    body.push({ op: "f64.convert_i32_u" }, { op: "call_import", importKey: "env.str_f64" });
   } else if (t.kind === "u64") emitStrU64(state);
-  else if (t.kind === "f64") state.body.push({ op: "call_import", importKey: "env.str_f64" });
-  else if (t.kind === "bool") state.body.push({ op: "call_import", importKey: "env.str_bool" });
-  else err(`cannot stringify ${typeName(t)}`, expr.span);
+  else if (t.kind === "f64") body.push({ op: "call_import", importKey: "env.str_f64" });
+  else if (t.kind === "bool") body.push({ op: "call_import", importKey: "env.str_bool" });
+  else emitEnumStr(t, ctx, tools, state);
+}
+
+/** `Red`, or `Circle(2.5)` for a variant with values: a call to a generated function. */
+function emitEnumStr(t, ctx, tools, state) {
+  const name = tools.helper(`$str.${t.name}`, [t], tyString(), (helperState, helperTools) => {
+    helperState.body.push({ op: "local.get", index: 0 });
+    emitEnumStrBody(t, ctx, helperTools, helperState);
+    helperState.body.push({ op: "return" });
+  });
+  state.body.push({ op: "call", func: name });
+}
+
+function emitEnumStrBody(t, ctx, tools, state) {
+  const { body } = state;
+  const def = ctx.structs.get(t.name);
+  const { variants } = def.enum;
+  const tmp = state.addLocal(`$enumstr${state.locals.length}`, def.unitEnum ? t : asNullable(t), true);
+  const typeIdx = def.unitEnum ? null : tools.ensureStructHeap(t.name);
+  body.push({ op: "local.set", index: tmp });
+  const text = (value) => body.push({ op: "string.const", value: tools.intern(value) });
+  const concat = () => body.push({ op: "call_import", importKey: "wasm:js-string.concat" });
+  const emitVariant = (v) => {
+    if (!v.fields.length) return text(v.name);
+    text(`${v.name}(`);
+    v.fields.forEach((f, i) => {
+      if (i > 0) {
+        text(", ");
+        concat();
+      }
+      body.push({ op: "local.get", index: tmp }, { op: "struct.get", typeIdx, fieldIdx: f.slot });
+      if (isRefType(f.type)) body.push({ op: "ref.as_non_null" });
+      emitStrOfTop(f.type, ctx, tools, state);
+      concat();
+    });
+    text(")");
+    concat();
+  };
+  variants.forEach((v, i) => {
+    if (i === variants.length - 1) return emitVariant(v);
+    emitEnumTag(tmp, def, typeIdx, body);
+    body.push({ op: "i32.const", value: v.tag }, { op: "i32.eq" }, { op: "if", result: "externref" });
+    emitVariant(v);
+    body.push({ op: "else" });
+  });
+  for (let i = 1; i < variants.length; i++) body.push({ op: "end" });
+}
+
+function emitEnumTag(tmp, def, typeIdx, body) {
+  body.push({ op: "local.get", index: tmp });
+  if (!def.unitEnum) body.push({ op: "struct.get", typeIdx, fieldIdx: 0 });
+}
+
+/** The zero value of a field slot: 0, false, or null. */
+function emitZero(t, tools, body) {
+  if (isRefType(t)) return emitNull(asNullable(t), tools, body);
+  const kind = wasmKind(t.kind === "bool" ? "i32" : t);
+  body.push({ op: `${kind}.const`, value: kind === "i64" ? 0n : 0 });
+}
+
+/** A variant value: the tag for a plain enum, or a new struct. */
+function emitVariant(ref, env, ctx, tools, state) {
+  const { body } = state;
+  const { def, variant } = ref;
+  if (def.unitEnum) {
+    body.push({ op: "i32.const", value: variant.tag });
+    return;
+  }
+  body.push({ op: "i32.const", value: variant.tag });
+  for (let slot = 1; slot < def.fields.length; slot++) {
+    const i = variant.fields.findIndex((f) => f.slot === slot);
+    if (i >= 0) emitExpression(ref.args[i], env, ctx, tools, state, variant.fields[i].type);
+    else emitZero(def.fields[slot].type, tools, body);
+  }
+  body.push({ op: "struct.new", typeIdx: tools.ensureStructHeap(def.name) });
 }
 
 /**
@@ -3141,7 +3314,7 @@ function emitStmt(stmt, ctxx) {
       }
       body.push({ op: "end" });
       popLabel(state);
-      return armsReturn && matchIsExhaustive(stmt.arms, subject);
+      return armsReturn && matchIsExhaustive(stmt.arms, subject, ctx);
     }
     default:
       err(`unknown stmt ${stmt.kind}`, stmt.span);

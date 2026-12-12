@@ -158,7 +158,7 @@ function qualifyNode(node, known) {
   for (const key of ["type", "returnType", "left", "right", "expr", "init", "value", "cond", "object", "index", "start", "end", "callee", "target", "length"]) {
     if (node[key]) qualifyNode(node[key], known);
   }
-  for (const key of ["args", "elements", "stmts", "params", "fields", "arms"]) {
+  for (const key of ["args", "elements", "stmts", "params", "fields", "arms", "variants"]) {
     if (Array.isArray(node[key])) node[key].forEach((child) => qualifyNode(child, known));
   }
   if (node.body) qualifyNode(node.body, known);

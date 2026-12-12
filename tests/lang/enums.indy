@@ -1,0 +1,107 @@
+enum Color
+  Red
+  Green
+  Blue
+
+enum Shape
+  Circle(radius: f64)
+  Rect(w: f64, h: f64)
+  Label(text: string)
+  Empty
+
+# A tree of expressions, built from its own type.
+enum Expr
+  Num(i64)
+  Add(Expr, Expr)
+  Mul(Expr, Expr)
+  Neg(Expr)
+
+module traffic
+  pub enum Light
+    Stop
+    Go(seconds: i32)
+
+  pub fn wait(l: Light) -> i32
+    match l
+      Stop => 0
+      Go(s) => s
+
+struct Pixel
+  color: Color
+  x: i32
+
+fn area(s: Shape) -> f64
+  match s
+    Circle(r) => 3.0 * r * r
+    Rect(w, h) => w * h
+    Label(_), Empty => 0.0
+
+fn next(c: Color) -> Color
+  match c
+    Color.Red => Color.Green
+    Green => Color.Blue
+    Blue => Color.Red
+
+fn eval(e: Expr) -> i64
+  match e
+    Num(n) => n
+    Add(a, b) => eval(a) + eval(b)
+    Mul(a, b) => eval(a) * eval(b)
+    Neg(a) => -eval(a)
+
+fn show(e: Expr) -> string
+  match e
+    Num(n) => str(n)
+    Add(a, b) => "(" + show(a) + " + " + show(b) + ")"
+    Mul(a, b) => show(a) + " * " + show(b)
+    Neg(a) => "-" + show(a)
+
+fn describe(s: Shape) -> string
+  match s
+    Circle(r) if r > 10.0 => "big circle"
+    Circle(_) => "circle"
+    Shape.Rect(w, h) if w == h => "square"
+    _ => "something"
+
+fn main()
+  let c = Color.Red
+  print(c)
+  print(next(next(c)))
+  print(next(c) == Color.Green)
+  print(c != Color.Blue)
+
+  let shapes = [Shape.Circle(2.0), Shape.Rect(w: 3.0, h: 4.0), Shape.Label("hi"), Shape.Empty, Shape.Rect(5.0, 5.0), Shape.Circle(11.0)]
+  for s in shapes
+    print("\{s}: \{area(s)} \{describe(s)}")
+
+  mut total = 0.0
+  for s in shapes
+    match s
+      Circle(r) if r > 1.0 => total += r
+      Rect(w, h)
+        total += w
+        total += h
+      _ => total += 100.0
+  print(total)
+
+  let e = Expr.Add(Expr.Num(2), Expr.Mul(Expr.Num(3), Expr.Neg(Expr.Num(4))))
+  print(show(e) + " = " + str(eval(e)))
+  print(e)
+
+  let lights = [traffic.Light.Go(30), traffic.Light.Stop]
+  for l in lights
+    print("\{l} waits \{traffic.wait(l)}")
+
+  mut p = Pixel(color: Color.Blue, x: 1)
+  p.color = next(p.color)
+  print(p.color)
+
+  let palette = Color[3]
+  palette[2] = Color.Blue
+  print(palette[0])
+  print(palette[2])
+
+  mut maybe: Shape? = null
+  maybe = Shape.Circle(1.0)
+  if let s = maybe
+    print(area(s))

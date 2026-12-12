@@ -71,6 +71,64 @@ export function typeOfExpr(expr, env, ctx, tools, expected = null) {
   return type;
 }
 
+/** The enum a type is, or null. A plain enum is an `enum` type; one with values is a struct. */
+export function enumOf(type, ctx) {
+  if (!type || (type.kind !== "enum" && type.kind !== "struct")) return null;
+  return ctx.structs.get(type.name)?.enum ?? null;
+}
+
+export function enumType(name, ctx) {
+  return ctx.structs.get(name).unitEnum ? { kind: "enum", name } : tyStruct(name);
+}
+
+/** `Color.Red` or `geo.Shape.Circle`: the enum and variant a member names, or null. */
+export function variantRef(expr, env, ctx) {
+  if (expr?.kind !== "Member") return null;
+  const obj = expr.object;
+  let hit = null;
+  if (obj.kind === "Ident") {
+    if (env.types.has(obj.name)) return null;
+    hit = lookupName(obj.name, env, ctx);
+  } else if (obj.kind === "Member" && obj.object.kind === "Ident" && !env.types.has(obj.object.name)) {
+    const mod = moduleRecord(obj.object.name, env, ctx);
+    if (mod) hit = visibleMember(mod, obj.name, ctx, obj.span);
+  }
+  if (hit?.kind !== "struct") return null;
+  const def = ctx.structs.get(hit.structName);
+  if (!def?.enum) return null;
+  const variant = def.enum.variants.find((v) => v.name === expr.name);
+  if (!variant) err(`${def.shortName} has no variant '${expr.name}'. It has ${def.enum.variants.map((v) => v.name).join(", ")}.`, expr.span);
+  return { name: hit.structName, def, variant };
+}
+
+/** Checks a variant's values and puts them in field order on ref.args. */
+function checkVariantArgs(ref, expr, env, ctx, tools) {
+  const { def, variant } = ref;
+  const label = `${def.shortName}.${variant.name}`;
+  if (!variant.fields.length) err(`${label} has no values; write it without ()`, expr.span);
+  if (expr.args.length !== variant.fields.length) {
+    err(`${label} takes ${variant.fields.length} value${variant.fields.length === 1 ? "" : "s"}, got ${expr.args.length}`, expr.span);
+  }
+  const labeled = expr.args.every((a) => a.kind === "LabeledArg");
+  if (!labeled && expr.args.some((a) => a.kind === "LabeledArg")) err("mix of labeled and positional values", expr.span);
+  const ordered = variant.fields.map((f, i) => {
+    if (!labeled) return expr.args[i];
+    const arg = expr.args.find((a) => a.name === f.name);
+    if (!arg) err(`${label} needs ${f.name}`, expr.span);
+    return arg.value;
+  });
+  ordered.forEach((arg, i) => {
+    const field = variant.fields[i];
+    if (arg.kind === "MutArg") err("a variant's value cannot be mut", arg.span);
+    const t = typeOfExpr(arg, env, ctx, tools, field.type);
+    if (!isAssignable(t, field.type)) {
+      err(`${label} ${field.name} expects ${typeName(field.type)}, got ${typeName(t)}${conversionHint(t, field.type)}`, arg.span);
+    }
+  });
+  ref.args = ordered;
+  return enumType(ref.name, ctx);
+}
+
 /** Where methods of a type are registered: a struct's name, or a built-in type's. */
 export function methodKey(type) {
   if (type.kind === "struct") return type.name;
@@ -86,6 +144,8 @@ function resolveCall(expr, env, ctx, tools) {
     hit = lookupName(callee.name, env, ctx);
     if (!hit) err(`unknown function '${callee.name}'`, callee.span);
   } else if (callee.kind === "Member") {
+    const variant = variantRef(callee, env, ctx);
+    if (variant) return { variant };
     const mod = callee.object.kind === "Ident" && moduleRecord(callee.object.name, env, ctx);
     if (mod) {
       hit = visibleMember(mod, callee.name, ctx, expr.span);
@@ -196,6 +256,7 @@ function checkExpression(expr, env, ctx, tools, expected) {
       const name = mod?.structs.get(expr.name) ?? expr.name;
       const s = ctx.structs.get(name);
       if (!s) err(`unknown struct '${expr.name}'`, expr.span);
+      if (s.enum) err(`${s.shortName} is an enum; make a value with ${s.shortName}.${s.enum.variants[0].name}`, expr.span);
       if (expr.args.length !== s.fields.length) {
         err(`struct ${expr.name} expects ${s.fields.length} fields`, expr.span);
       }
@@ -231,6 +292,14 @@ function checkExpression(expr, env, ctx, tools, expected) {
       return tyStruct(name);
     }
     case "Member": {
+      const variant = variantRef(expr, env, ctx);
+      if (variant) {
+        if (variant.variant.fields.length) {
+          const names = variant.variant.fields.map((f) => f.name).join(", ");
+          err(`${variant.def.shortName}.${expr.name} carries values: write ${variant.def.shortName}.${expr.name}(${names})`, expr.span);
+        }
+        return enumType(variant.name, ctx);
+      }
       if (expr.object.kind === "Ident") {
         const mod = moduleRecord(expr.object.name, env, ctx);
         if (mod) {
@@ -286,6 +355,7 @@ function checkExpression(expr, env, ctx, tools, expected) {
       if (target.constructorExpr) {
         return typeOfExpr(target.constructorExpr, env, ctx, tools, expected);
       }
+      if (target.variant) return checkVariantArgs(target.variant, expr, env, ctx, tools);
       const { fn, receiver } = target;
       const { name } = fn;
       for (const arg of expr.args) {
@@ -431,6 +501,8 @@ function checkExpression(expr, env, ctx, tools, expected) {
         if (!typeEquals(lt, rt) && !(isNullable(lt) && typeEquals(unwrapNullable(lt), rt)) && !(isNullable(rt) && typeEquals(unwrapNullable(rt), lt))) {
           err(`comparison type mismatch: ${typeName(lt)} and ${typeName(rt)}${conversionHint(rt, lt)}`, expr.span);
         }
+        if (lt.kind === "enum" && expr.op !== "==" && expr.op !== "!=") err(`${typeName(lt)} values support only == and !=`, expr.span);
+        if (lt.kind === "struct" && enumOf(lt, ctx)) err(`compare ${typeName(lt)} values with match`, expr.span);
         if (isRefType(lt) && expr.op !== "==" && expr.op !== "!=" && !(lt.kind === "string" && rt.kind === "string")) {
           err("reference values support only == and !=", expr.span);
         }
@@ -459,7 +531,7 @@ function checkExpression(expr, env, ctx, tools, expected) {
       const subject = checkMatch(expr, env, ctx, tools);
       const t = unifyBranches(expr.arms.map((arm) => arm.value), env, ctx, tools, expected, expr.span,
         expr.arms.map((arm) => armScope(arm, subject, env, ctx)));
-      if (t.kind !== "void" && !matchIsExhaustive(expr.arms, subject)) {
+      if (t.kind !== "void" && !matchIsExhaustive(expr.arms, subject, ctx)) {
         err("this match gives a value, so it needs a `_ =>` arm for the cases the others miss", expr.span);
       }
       return t;
@@ -501,14 +573,14 @@ const MATCHABLE = new Set(["i32", "u32", "i64", "u64", "bool", "string"]);
 export function checkMatch(node, env, ctx, tools) {
   const subjectExpr = node.subject ?? node.expr;
   const subject = typeOfExpr(subjectExpr, env, ctx, tools);
-  const isEnum = subject.kind === "enum";
+  const isEnum = !!enumOf(subject, ctx);
   if (!MATCHABLE.has(subject.kind) && !isEnum) {
     err(`match works on integers, bool, string, and enums, not ${typeName(subject)}`, subjectExpr.span);
   }
   node.subjectType = subject;
   for (const arm of node.arms) {
     for (const p of arm.patterns) checkPattern(p, subject, ctx, arm.span);
-    if (arm.patterns.length > 1 && arm.patterns.some((p) => p.kind === "bind")) {
+    if (arm.patterns.length > 1 && arm.patterns.some((p) => p.kind === "bind" || p.bindings?.some((name) => name !== "_"))) {
       err("a pattern that names the value must be the arm's only pattern", arm.span);
     }
     if (arm.guard) {
@@ -536,7 +608,7 @@ function checkPattern(p, subject, ctx, span) {
       if (subject.kind !== "string") fail("string");
       return;
     case "variant":
-      if (subject.kind !== "enum" && !p.bindings && !p.name.includes(".")) {
+      if (!enumOf(subject, ctx) && !p.bindings && !p.name.includes(".")) {
         // A plain name matches anything and names the value.
         p.kind = "bind";
         return;
@@ -550,14 +622,38 @@ function checkPattern(p, subject, ctx, span) {
   }
 }
 
-/** Overridden when enums are available. */
-export const enumHooks = { checkVariantPattern: null, bindVariant: null };
-
 function checkVariantPattern(p, subject, ctx, span) {
-  if (subject.kind !== "enum" || !enumHooks.checkVariantPattern) {
-    err(`'${p.name}' is not a pattern here; match ${typeName(subject)} against literals or _`, p.span ?? span);
+  const info = enumOf(subject, ctx);
+  if (!info) err(`'${p.name}' is not a pattern here; match ${typeName(subject)} against literals or _`, p.span ?? span);
+  const def = ctx.structs.get(subject.name);
+  const parts = p.name.split(".");
+  const name = parts.pop();
+  const prefix = parts.join(".");
+  if (prefix && prefix !== def.shortName && prefix !== def.name && !def.name.endsWith(`.${prefix}`)) {
+    err(`'${p.name}' is not a ${def.shortName}`, p.span ?? span);
   }
-  enumHooks.checkVariantPattern(p, subject, ctx);
+  const variant = info.variants.find((v) => v.name === name);
+  if (!variant) err(`${def.shortName} has no variant '${name}'. It has ${info.variants.map((v) => v.name).join(", ")}.`, p.span ?? span);
+  if (p.bindings && p.bindings.length !== variant.fields.length) {
+    err(`${def.shortName}.${name} has ${variant.fields.length} value${variant.fields.length === 1 ? "" : "s"}; the pattern names ${p.bindings.length}`, p.span ?? span);
+  }
+  p.variant = variant;
+}
+
+/** Runs f with the names a variant pattern binds set to its field types. */
+function bindVariantTypes(p, env, f) {
+  const saved = p.bindings.map((name) => [name, env.types.has(name), env.types.get(name)]);
+  p.bindings.forEach((name, i) => {
+    if (name !== "_") env.types.set(name, p.variant.fields[i].type);
+  });
+  try {
+    return f(env);
+  } finally {
+    for (const [name, had, before] of saved) {
+      if (had) env.types.set(name, before);
+      else env.types.delete(name);
+    }
+  }
 }
 
 /**
@@ -580,22 +676,21 @@ export function armScope(arm, subject, env, ctx) {
     };
   }
   const bound = arm.patterns.length === 1 && arm.patterns[0].kind === "variant" && arm.patterns[0].bindings;
-  if (!bound || !enumHooks.bindVariant) return (f) => f(env);
-  return (f) => enumHooks.bindVariant(arm.patterns[0], subject, env, ctx, f);
+  if (!bound) return (f) => f(env);
+  return (f) => bindVariantTypes(arm.patterns[0], env, f);
 }
 
 export function isCatchAll(p) {
   return p.kind === "wildcard" || p.kind === "bind";
 }
 
-export function matchIsExhaustive(arms, subject) {
+export function matchIsExhaustive(arms, subject, ctx) {
   const open = arms.filter((arm) => !arm.guard);
   if (open.some((arm) => arm.patterns.some(isCatchAll))) return true;
   const seen = new Set(open.flatMap((arm) => arm.patterns.map((p) => (p.kind === "bool" ? String(p.value) : p.kind === "variant" ? p.name.split(".").pop() : null))));
   if (subject.kind === "bool") return seen.has("true") && seen.has("false");
-  if (subject.kind === "enum" && enumHooks.variantNames) {
-    return enumHooks.variantNames(subject).every((name) => seen.has(name));
-  }
+  const info = enumOf(subject, ctx);
+  if (info) return info.variants.every((v) => seen.has(v.name));
   return false;
 }
 

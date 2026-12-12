@@ -1,0 +1,9 @@
+enum Color
+  Red
+  Green
+  Blue
+
+fn name(c: Color) -> string
+  match c
+    Red => "red"
+    Green => "green"

@@ -133,7 +133,7 @@ export function canBeNullable(t) {
 export function typeEquals(a, b) {
   if (!a || !b) return false;
   if (a.kind !== b.kind) return false;
-  if (a.kind === "struct") return a.name === b.name;
+  if (a.kind === "struct" || a.kind === "enum") return a.name === b.name;
   if (a.kind === "array") return typeEquals(a.element, b.element);
   if (a.kind === "nullable") return typeEquals(a.inner, b.inner);
   if (isLinearView(a)) return a.storage === b.storage;
@@ -149,7 +149,7 @@ export function isAssignable(from, to) {
 
 export function typeName(t) {
   if (!t) return "?";
-  if (t.kind === "struct") return t.name;
+  if (t.kind === "struct" || t.kind === "enum") return t.name;
   if (t.kind === "array") return `${typeName(t.element)}[]`;
   if (t.kind === "nullable") return `${typeName(t.inner)}?`;
   if (t.kind === "memview") return `view_${t.storage}`;
@@ -214,7 +214,8 @@ export function resolveAstType(node, structs, aliases = new Map(), profile = "st
         if (!structs.has(node.name)) {
           throw new TypeError(`unknown type '${node.name}'`, node.span);
         }
-        return tyStruct(node.name);
+        // An enum whose variants carry no values is a plain number.
+        return structs.get(node.name).unitEnum ? { kind: "enum", name: node.name } : tyStruct(node.name);
     }
   }
   if (node.kind === "TypeArray") {
@@ -256,6 +257,7 @@ export function isWide(t) {
  */
 export function wasmKind(t) {
   const kind = typeof t === "string" ? t : t.kind;
+  if (kind === "enum") return "i32";
   return INT_KINDS[kind] ?? kind;
 }
 

@@ -18,6 +18,7 @@ function valTypeWat(t) {
     case "u32":
     case "bool":
     case "memview":
+    case "enum":
       return "i32";
     case "i64":
     case "u64":

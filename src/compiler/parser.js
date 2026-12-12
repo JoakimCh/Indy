@@ -745,6 +745,44 @@ class Parser {
     return ast.structDef(name.value, fields, spanOf(start));
   }
 
+  /**
+   * enum Shape
+   *   Circle(radius: f64)
+   *   Empty
+   * A variant's values may be named or not: `Pair(i32, i32)`.
+   */
+  parseEnum() {
+    const start = this.advance();
+    const name = this.expect("IDENT", "expected enum name");
+    this.expect("NEWLINE", "expected newline after the enum name");
+    this.expect("INDENT", "expected the enum's variants, indented, one per line");
+    const variants = [];
+    this.skipNewlines();
+    while (!this.at("DEDENT") && !this.at("EOF")) {
+      const vname = this.expect("IDENT", "expected a variant name");
+      const fields = [];
+      if (this.at("LPAREN")) {
+        this.advance();
+        while (!this.at("RPAREN")) {
+          const named = this.at("IDENT") && this.tokens[this.pos + 1]?.kind === "COLON";
+          const fname = named ? this.advance().value : `${fields.length}`;
+          if (named) this.advance();
+          const ftype = this.parseType();
+          fields.push(ast.fieldDef(fname, ftype, spanOf(vname)));
+          if (!this.at("RPAREN")) this.expect("COMMA", "expected , or ) in the variant's values");
+        }
+        this.advance();
+      }
+      this.expect("NEWLINE", "expected newline after the variant");
+      variants.push({ kind: "Variant", name: vname.value, fields, span: spanOf(vname) });
+      this.skipNewlines();
+    }
+    this.expect("DEDENT");
+    const def = ast.structDef(name.value, [], spanOf(start));
+    def.variants = variants;
+    return def;
+  }
+
   parseTypeAlias() {
     const start = this.expect("TYPE");
     const name = this.expect("IDENT", "expected type alias name");
@@ -993,8 +1031,9 @@ class Parser {
       bucket.vars.push(v);
       return;
     }
-    if (this.at("STRUCT")) {
-      const s = this.parseStruct();
+    const isEnum = this.at("IDENT") && this.peek().value === "enum" && this.tokens[this.pos + 1]?.kind === "IDENT";
+    if (this.at("STRUCT") || isEnum) {
+      const s = isEnum ? this.parseEnum() : this.parseStruct();
       s.pub = isPub;
       s.globalNs = globalNs;
       if (globalNs) {

@@ -1,0 +1,19 @@
+Red
+Blue
+true
+true
+Circle(2): 12 circle
+Rect(3, 4): 12 something
+Label(hi): 0 something
+Empty: 0 something
+Rect(5, 5): 25 square
+Circle(11): 363 big circle
+230
+(2 + 3 * -4) = -10
+Add(Num(2), Mul(Num(3), Neg(Num(4))))
+Go(30) waits 30
+Stop waits 0
+Red
+Red
+Blue
+3

@@ -782,6 +782,65 @@ Mutating `self.x` changes the struct value the caller holds, because a struct is
 
 A field's type can name any struct in the same file, earlier or later. That is how `Node` can contain `next: Node?`. A `type` alias is stricter: it can only mention structs and aliases that are already declared above it.
 
+## Enums
+
+An enum is a value that is one of a fixed set of variants.
+
+```text
+enum Color
+  Red
+  Green
+  Blue
+
+let c = Color.Green
+if c == Color.Green
+  print(c)            # Green
+```
+
+A variant can carry values. Each variant has its own:
+
+```text
+enum Shape
+  Circle(radius: f64)
+  Rect(w: f64, h: f64)
+  Empty
+
+let shapes = [Shape.Circle(2.0), Shape.Rect(w: 3.0, h: 4.0), Shape.Empty]
+```
+
+Give the values in order, or by name like a struct. The names are optional: `Pair(i32, i32)` is fine.
+
+`match` is how you look inside. A pattern names the variant, and names for its values in parentheses. `_` skips a value.
+
+```text
+fn area(s: Shape) -> f64
+  match s
+    Circle(r) => 3.14159 * r * r
+    Rect(w, h) => w * h
+    Empty => 0.0
+```
+
+A match that gives a value must cover every variant, or end with `_ =>`. If you add a variant later, the compiler points at every match that misses it. A pattern may also be written in full, `Shape.Circle(r)`, and an arm can add a guard: `Circle(r) if r > 10.0 => "big"`.
+
+An enum can contain itself, which makes trees:
+
+```text
+enum Expr
+  Num(i64)
+  Add(Expr, Expr)
+  Neg(Expr)
+
+fn eval(e: Expr) -> i64
+  match e
+    Num(n) => n
+    Add(a, b) => eval(a) + eval(b)
+    Neg(a) => -eval(a)
+```
+
+`print` and `str` show a variant by name, with its values: `Circle(2)`, `Add(Num(1), Num(2))`.
+
+An enum without values is stored as a number, so it costs nothing, and `==` compares it. An enum with values is a reference, like a struct. Compare those with `match`, not `==`. Enums can be `pub` in a module, and used as `module.Enum.Variant`.
+
 ## Missing values
 
 Some values might not be there: the next node in a list, an optional string. The type `T?` means "a `T`, or nothing". `null` is the nothing value. `null` is only allowed where a nullable type is expected, so write the type when the context is not already nullable: `let empty: Node? = null`.

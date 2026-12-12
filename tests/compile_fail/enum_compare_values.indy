@@ -1,0 +1,6 @@
+enum Shape
+  Circle(radius: f64)
+  Empty
+
+fn main()
+  print(Shape.Empty == Shape.Empty)
