@@ -361,7 +361,21 @@ else
 
 The condition must be a `bool`. `elif` means "else if". You can also write `else if`. `else` is optional.
 
-`if` is a statement. It does not produce a value, so you cannot write `let x = if cond`. Put the assignment inside the branches.
+A short `if` fits on one line with `then`. When both sides are values, it gives a value:
+
+```text
+let grade = if score >= 90 then "A" elif score >= 80 then "B" else "C"
+let sign = if n < 0 then -1 else 1
+```
+
+An `if` that gives a value needs an `else`, and both sides must have the same type. On one line, each side can also be one simple statement:
+
+```text
+if i % 2 == 0 then continue
+if done then break else total += i
+```
+
+When both sides are cheap and can't fail, such as names, literals, or arithmetic without `/` and `%`, the optimized build computes both and picks one without a branch.
 
 ### if let
 
@@ -402,20 +416,49 @@ for i, x in xs
 
 ### match
 
-`match` compares an `i32` or `u32` against arms. A `bool` is allowed too: `false` is `0` and `true` is `1`.
+`match` compares a value against arms, from top to bottom. The first arm that fits runs. An arm with `=>` holds one expression on the same line. An arm without it holds an indented block.
 
 ```text
-fn word(n: i32) -> string
+fn size(n: i32) -> string
   match n
-    0
-      return "zero"
-    1, 2
-      return "small"
-    _
-      return "big"
+    0 => "zero"
+    1, 2, 3 => "small"
+    4..10 => "medium"
+    _ => "large"
+
+fn react(cmd: string)
+  match cmd
+    "stop" => print("stopping")
+    "go", "run"
+      print("going")
+      steps += 1
+    _ => print("unknown command")
 ```
 
-Each arm is a value, or several values separated by commas, then an indented body. `_` matches anything that earlier arms did not, and it has to be the last arm you write. Arms do not fall through. If nothing matches and there is no `_`, `match` does nothing.
+You can match an integer, a `bool`, or a `string`. Patterns:
+
+| Pattern | Matches |
+|---|---|
+| `0`, `-1`, `0xff` | that number |
+| `4..10`, `1..=9` | a range: `..` leaves out the end, `..=` includes it |
+| `true`, `false` | that `bool` |
+| `"stop"` | that string |
+| `a, b, c` | any of them |
+| `_` | anything |
+| `n` | anything, and names the value `n` in that arm |
+
+An arm can add a condition with `if`: `n if n < 0 => "negative"`. The arm only matches when its pattern fits and the condition is `true`.
+
+When every arm uses `=>`, the match gives a value. It can be a function's last line, or the right side of a `let`:
+
+```text
+let label = match key
+  "w", "up" => 0
+  "s", "down" => 1
+  _ => -1
+```
+
+A match that gives a value must cover every case, so it needs a `_` arm, or both `true` and `false` for a `bool`. A match used as a statement may skip cases; then nothing happens when no arm fits. Arms do not fall through.
 
 ## Operators
 

@@ -232,6 +232,7 @@ export function lex(source, { line = 1, col = 1, fragment = false, indentTabWidt
     const three = ch + peek(1) + peek(2);
     const threeOps = {
       ">>>": "USHR",
+      "..=": "DOTDOTEQ",
       "<<=": "SHL_EQ",
       ">>=": "SHR_EQ",
     };
@@ -250,6 +251,7 @@ export function lex(source, { line = 1, col = 1, fragment = false, indentTabWidt
       "<=": "LE",
       ">=": "GE",
       "->": "ARROW",
+      "=>": "FATARROW",
       "..": "DOTDOT",
       "??": "QQ",
       "<<": "SHL",

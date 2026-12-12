@@ -423,9 +423,157 @@ function checkExpression(expr, env, ctx, tools, expected) {
     case "MutArg":
       err("mut arguments are only for functions with mut parameters", expr.span);
       break;
+    case "IfExpr": {
+      if (typeOfExpr(expr.cond, env, ctx, tools).kind !== "bool") err("if condition must be bool", expr.cond.span);
+      if (!expr.else) {
+        const t = typeOfExpr(expr.then, env, ctx, tools);
+        if (t.kind !== "void") err("an if that gives a value needs an else", expr.span);
+        return t;
+      }
+      return unifyBranches([expr.then, expr.else], env, ctx, tools, expected, expr.span);
+    }
+    case "MatchExpr": {
+      const subject = checkMatch(expr, env, ctx, tools);
+      const t = unifyBranches(expr.arms.map((arm) => arm.value), env, ctx, tools, expected, expr.span,
+        expr.arms.map((arm) => armScope(arm, subject, env, ctx)));
+      if (t.kind !== "void" && !matchIsExhaustive(expr.arms, subject)) {
+        err("this match gives a value, so it needs a `_ =>` arm for the cases the others miss", expr.span);
+      }
+      return t;
+    }
     default:
       err(`cannot type ${expr.kind}`, expr.span);
   }
+}
+
+/**
+ * The common type of the branches of an if or match expression. Literals
+ * and `null` take their type from the other branches.
+ */
+function unifyBranches(exprs, env, ctx, tools, expected, span, scopes = null) {
+  const scoped = (i, f) => (scopes?.[i] ? scopes[i](f) : f(env));
+  const typeAt = (i, hint) => scoped(i, (e) => typeOfExpr(exprs[i], e, ctx, tools, hint));
+  let hint = expected && expected.kind !== "void" ? expected : null;
+  if (!hint) {
+    const types = exprs.map((e, i) => (e.kind === "NullLit" ? null : typeAt(i, null))).filter(Boolean);
+    if (!types.length) err("null needs a type; give one branch a value or annotate the binding", span);
+    hint = types.find((t) => isInt(t) && t.kind !== "i32") ?? types.find((t) => isNullable(t)) ?? types[0];
+    if (exprs.some((e) => e.kind === "NullLit") && canBeNullable(hint)) hint = asNullable(hint);
+  }
+  let result = hint;
+  exprs.forEach((e, i) => {
+    const t = typeAt(i, hint);
+    if (typeEquals(t, result)) return;
+    if (isNullable(t) && typeEquals(t.inner, result)) result = t;
+    else if (!isAssignable(t, result)) {
+      err(`branches give different types: ${typeName(result)} and ${typeName(t)}${conversionHint(t, result)}`, e.span ?? span);
+    }
+  });
+  return result;
+}
+
+const MATCHABLE = new Set(["i32", "u32", "i64", "u64", "bool", "string"]);
+
+/** Checks the subject, patterns, and guards of a match; returns the subject type. */
+export function checkMatch(node, env, ctx, tools) {
+  const subjectExpr = node.subject ?? node.expr;
+  const subject = typeOfExpr(subjectExpr, env, ctx, tools);
+  const isEnum = subject.kind === "enum";
+  if (!MATCHABLE.has(subject.kind) && !isEnum) {
+    err(`match works on integers, bool, string, and enums, not ${typeName(subject)}`, subjectExpr.span);
+  }
+  node.subjectType = subject;
+  for (const arm of node.arms) {
+    for (const p of arm.patterns) checkPattern(p, subject, ctx, arm.span);
+    if (arm.patterns.length > 1 && arm.patterns.some((p) => p.kind === "bind")) {
+      err("a pattern that names the value must be the arm's only pattern", arm.span);
+    }
+    if (arm.guard) {
+      armScope(arm, subject, env, ctx)((e) => {
+        if (typeOfExpr(arm.guard, e, ctx, tools).kind !== "bool") err("a match guard must be bool", arm.guard.span);
+      });
+    }
+  }
+  return subject;
+}
+
+function checkPattern(p, subject, ctx, span) {
+  const fail = (what) => err(`a ${what} pattern cannot match ${typeName(subject)}`, p.span ?? span);
+  switch (p.kind) {
+    case "wildcard":
+      return;
+    case "int":
+    case "range":
+      if (!isInt(subject)) fail(p.kind === "int" ? "number" : "range");
+      return;
+    case "bool":
+      if (subject.kind !== "bool") fail("true/false");
+      return;
+    case "string":
+      if (subject.kind !== "string") fail("string");
+      return;
+    case "variant":
+      if (subject.kind !== "enum" && !p.bindings && !p.name.includes(".")) {
+        // A plain name matches anything and names the value.
+        p.kind = "bind";
+        return;
+      }
+      checkVariantPattern(p, subject, ctx, span);
+      return;
+    case "bind":
+      return;
+    default:
+      err("unknown pattern", span);
+  }
+}
+
+/** Overridden when enums are available. */
+export const enumHooks = { checkVariantPattern: null, bindVariant: null };
+
+function checkVariantPattern(p, subject, ctx, span) {
+  if (subject.kind !== "enum" || !enumHooks.checkVariantPattern) {
+    err(`'${p.name}' is not a pattern here; match ${typeName(subject)} against literals or _`, p.span ?? span);
+  }
+  enumHooks.checkVariantPattern(p, subject, ctx);
+}
+
+/**
+ * Runs f with the environment an arm's guard and value see: the enum fields
+ * the pattern names, when it has any.
+ */
+export function armScope(arm, subject, env, ctx) {
+  const only = arm.patterns.length === 1 ? arm.patterns[0] : null;
+  if (only?.kind === "bind") {
+    return (f) => {
+      const had = env.types.has(only.name);
+      const before = env.types.get(only.name);
+      env.types.set(only.name, subject);
+      try {
+        return f(env);
+      } finally {
+        if (had) env.types.set(only.name, before);
+        else env.types.delete(only.name);
+      }
+    };
+  }
+  const bound = arm.patterns.length === 1 && arm.patterns[0].kind === "variant" && arm.patterns[0].bindings;
+  if (!bound || !enumHooks.bindVariant) return (f) => f(env);
+  return (f) => enumHooks.bindVariant(arm.patterns[0], subject, env, ctx, f);
+}
+
+export function isCatchAll(p) {
+  return p.kind === "wildcard" || p.kind === "bind";
+}
+
+export function matchIsExhaustive(arms, subject) {
+  const open = arms.filter((arm) => !arm.guard);
+  if (open.some((arm) => arm.patterns.some(isCatchAll))) return true;
+  const seen = new Set(open.flatMap((arm) => arm.patterns.map((p) => (p.kind === "bool" ? String(p.value) : p.kind === "variant" ? p.name.split(".").pop() : null))));
+  if (subject.kind === "bool") return seen.has("true") && seen.has("false");
+  if (subject.kind === "enum" && enumHooks.variantNames) {
+    return enumHooks.variantNames(subject).every((name) => seen.has(name));
+  }
+  return false;
 }
 
 /**

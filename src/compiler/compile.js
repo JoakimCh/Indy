@@ -33,13 +33,35 @@ import {
   asNullable,
   isRefType,
 } from "./types.js";
-import { binaryTypes, checkIndex, intOpTypes, subscriptAsIndex, typeOfExpr } from "./check-expressions.js";
+import {
+  binaryTypes,
+  checkIndex,
+  checkMatch,
+  enumHooks,
+  intOpTypes,
+  isCatchAll,
+  matchIsExhaustive,
+  subscriptAsIndex,
+  typeOfExpr,
+} from "./check-expressions.js";
 import { lookupName, moduleRecord, visibleMember } from "./resolve-names.js";
 import { optimizeFunctions } from "./optimize.js";
 import { ARENA_MODULE } from "./arena.js";
 import { SIMD_ARITHMETIC, SIMD_BUILTINS } from "./simd.js";
 import { emitWat } from "./emit_wat.js";
 import { assemble } from "../wasm/assemble.js";
+
+/** JavaScript string builtins (the `wasm:js-string` module), imported when used. */
+const JS_STRING_IMPORTS = [
+  ["equals", ["externref", "externref"], ["i32"]],
+  ["compare", ["externref", "externref"], ["i32"]],
+  ["length", ["externref"], ["i32"]],
+  ["charCodeAt", ["externref", "i32"], ["i32"]],
+  ["codePointAt", ["externref", "i32"], ["i32"]],
+  ["substring", ["externref", "i32", "i32"], ["ref_extern"]],
+  ["fromCharCode", ["i32"], ["ref_extern"]],
+  ["fromCodePoint", ["i32"], ["ref_extern"]],
+].map(([name, params, results]) => ({ module: "wasm:js-string", name, params, results, builtin: true }));
 
 /**
  * Conversions the compiler emits as Wasm instructions, not host calls. Each
@@ -700,6 +722,7 @@ function lower(program, ctx, optimize) {
       results: ["ref_extern"],
       builtin: true,
     },
+    ...JS_STRING_IMPORTS,
   ];
 
   for (const fn of program.funcs) {
@@ -1392,10 +1415,156 @@ function emitExpression(expr, env, ctx, tools, state, expected = null) {
       body.push({ op: numberOp(expr.op, lt) });
       break;
     }
+    case "IfExpr": {
+      const result = t.kind === "void" ? null : t;
+      if (result && tools.optimize && isCheap(expr.then) && isCheap(expr.else) && (isNumeric(t) || t.kind === "bool")) {
+        // Both sides are cheap and cannot trap: compute both, pick one.
+        emitExpression(expr.then, env, ctx, tools, state, t);
+        emitExpression(expr.else, env, ctx, tools, state, t);
+        emitExpression(expr.cond, env, ctx, tools, state);
+        body.push({ op: "select", type: t });
+        break;
+      }
+      emitExpression(expr.cond, env, ctx, tools, state);
+      body.push({ op: "if", result });
+      pushLabel(state, "if");
+      emitExpression(expr.then, env, ctx, tools, state, result);
+      if (expr.else) {
+        body.push({ op: "else" });
+        emitExpression(expr.else, env, ctx, tools, state, result);
+      }
+      body.push({ op: "end" });
+      popLabel(state);
+      break;
+    }
+    case "MatchExpr": {
+      const subject = expr.subjectType;
+      const result = t.kind === "void" ? null : t;
+      const tmp = state.addLocal(`$match${state.locals.length}`, subject, true);
+      emitExpression(expr.subject, env, ctx, tools, state);
+      body.push({ op: "local.set", index: tmp });
+      let opened = 0;
+      let closed = false;
+      for (const arm of expr.arms) {
+        const value = () => withArm(arm, tmp, subject, env, ctx, tools, state, (e) => {
+          emitExpression(arm.value, e, ctx, tools, state, result);
+        });
+        if (!arm.guard && arm.patterns.some(isCatchAll)) {
+          value();
+          closed = true;
+          break;
+        }
+        emitArmTest(arm, tmp, subject, env, ctx, tools, state);
+        body.push({ op: "if", result });
+        pushLabel(state, "if");
+        opened++;
+        value();
+        body.push({ op: "else" });
+      }
+      if (!closed && result) body.push({ op: "unreachable" });
+      for (let i = 0; i < opened; i++) {
+        body.push({ op: "end" });
+        popLabel(state);
+      }
+      break;
+    }
     default:
       err(`cannot emit ${expr.kind}`, expr.span);
   }
   return t;
+}
+
+/** Literals, names, and arithmetic that cannot trap: safe to compute even when not chosen. */
+function isCheap(expr, depth = 0) {
+  if (!expr || depth > 4) return false;
+  switch (expr.kind) {
+    case "IntLit":
+    case "FloatLit":
+    case "BoolLit":
+    case "Ident":
+      return true;
+    case "Unary":
+      return isCheap(expr.expr, depth + 1);
+    case "Binary":
+      return !["/", "%", "??", "and", "or"].includes(expr.op) && isCheap(expr.left, depth + 1) && isCheap(expr.right, depth + 1);
+    default:
+      return false;
+  }
+}
+
+/** Pushes an i32: 1 when one of the arm's patterns matches the subject in local tmp and its guard holds. */
+function emitArmTest(arm, tmp, subject, env, ctx, tools, state) {
+  const { body } = state;
+  arm.patterns.forEach((p, i) => {
+    emitPatternTest(p, tmp, subject, tools, state);
+    if (i) body.push({ op: "i32.or" });
+  });
+  if (arm.guard) {
+    body.push({ op: "if", result: "i32" });
+    pushLabel(state, "if");
+    withArm(arm, tmp, subject, env, ctx, tools, state, (e) => emitExpression(arm.guard, e, ctx, tools, state));
+    body.push({ op: "else" }, { op: "i32.const", value: 0 }, { op: "end" });
+    popLabel(state);
+  }
+}
+
+function emitPatternTest(p, tmp, subject, tools, state) {
+  const { body } = state;
+  const kind = wasmKind(subject);
+  const literal = (v) => ({ op: `${kind}.const`, value: isWide(subject) ? BigInt.asIntN(64, v) : Number(BigInt.asIntN(32, v)) });
+  switch (p.kind) {
+    case "wildcard":
+    case "bind":
+      body.push({ op: "i32.const", value: 1 });
+      return;
+    case "int":
+      body.push({ op: "local.get", index: tmp }, literal(p.raw ?? BigInt(p.value)), { op: `${kind}.eq` });
+      return;
+    case "range": {
+      // lo <= x < hi as one unsigned comparison: (x - lo) < (hi - lo).
+      const width = p.hi - p.lo + (p.inclusive ? 1n : 0n);
+      if (width <= 0n) {
+        body.push({ op: "i32.const", value: 0 });
+        return;
+      }
+      body.push({ op: "local.get", index: tmp }, literal(p.lo), { op: `${kind}.sub` });
+      body.push(literal(width), { op: `${kind}.lt_u` });
+      return;
+    }
+    case "bool":
+      body.push({ op: "local.get", index: tmp });
+      if (!p.value) body.push({ op: "i32.eqz" });
+      return;
+    case "string":
+      body.push({ op: "local.get", index: tmp }, { op: "string.const", value: tools.intern(p.value) });
+      body.push({ op: "call_import", importKey: "wasm:js-string.equals" });
+      return;
+    case "variant":
+      enumHooks.emitVariantTest(p, tmp, subject, tools, state);
+      return;
+    default:
+      err("unknown pattern", null);
+  }
+}
+
+/** Runs f inside the scope of an arm: with the enum fields it binds, if any. */
+function withArm(arm, tmp, subject, env, ctx, tools, state, f) {
+  const p = arm.patterns.length === 1 ? arm.patterns[0] : null;
+  if (p?.kind === "bind") {
+    const saved = saveBinding(env, state.localIndex, state.mutableLocals, p.name);
+    const idx = state.addLocal(p.name, subject, false);
+    state.body.push({ op: "local.get", index: tmp }, { op: "local.set", index: idx });
+    env.types.set(p.name, subject);
+    try {
+      return f(env);
+    } finally {
+      restoreBinding(env, state.localIndex, state.mutableLocals, p.name, saved);
+    }
+  }
+  if (p?.kind === "variant" && p.bindings && enumHooks.emitBind) {
+    return enumHooks.emitBind(p, tmp, subject, env, ctx, tools, state, f);
+  }
+  return f(env);
 }
 
 const NUMBER_OPS = {
@@ -2820,45 +2989,33 @@ function emitStmt(stmt, ctxx) {
       break;
     }
     case "Match": {
-      const et = typeExpr(stmt.expr);
-      if (et.kind !== "i32" && et.kind !== "u32" && et.kind !== "bool") {
-        err("match currently supports i32, u32, or bool", stmt.expr.span);
-      }
-      const tmp = addLocal(`$match${ctxx.locals.length}`, tyI32(), true);
+      const subject = checkMatch(stmt, env, ctx, tools);
+      const tmp = addLocal(`$match${ctxx.locals.length}`, subject, true);
       emitExpr(stmt.expr);
       body.push({ op: "local.set", index: tmp });
       body.push({ op: "block" });
       pushLabel(state, "match");
-      let hasWildcard = false;
       let armsReturn = true;
       for (const arm of stmt.arms) {
-        if (arm.patterns.some((p) => p.kind === "wildcard")) {
-          hasWildcard = true;
-          const armReturns = checkBlock(arm.body, expectedReturn);
-          armsReturn &&= armReturns;
+        const always = !arm.guard && arm.patterns.some(isCatchAll);
+        if (always) {
+          const returns = withArm(arm, tmp, subject, env, ctx, tools, state, () => checkBlock(arm.body, expectedReturn));
+          armsReturn &&= returns;
           body.push({ op: "br", depth: 0 });
           break;
         }
-        // if any pattern matches
-        let first = true;
-        for (const p of arm.patterns) {
-          body.push({ op: "local.get", index: tmp });
-          body.push({ op: "i32.const", value: p.value | 0 });
-          body.push({ op: "i32.eq" });
-          if (!first) body.push({ op: "i32.or" });
-          first = false;
-        }
+        emitArmTest(arm, tmp, subject, env, ctx, tools, state);
         body.push({ op: "if", result: null });
         pushLabel(state, "if");
-        const armReturns = checkBlock(arm.body, expectedReturn);
-        armsReturn &&= armReturns;
+        const returns = withArm(arm, tmp, subject, env, ctx, tools, state, () => checkBlock(arm.body, expectedReturn));
+        armsReturn &&= returns;
         body.push({ op: "br", depth: 1 }); // exit match
         body.push({ op: "end" });
         popLabel(state);
       }
       body.push({ op: "end" });
       popLabel(state);
-      return armsReturn && hasWildcard;
+      return armsReturn && matchIsExhaustive(stmt.arms, subject);
     }
     default:
       err(`unknown stmt ${stmt.kind}`, stmt.span);

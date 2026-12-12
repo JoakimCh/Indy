@@ -28,6 +28,20 @@ function isBuiltinTypeName(name) {
   );
 }
 
+const COMPOUND_OPS = {
+  PLUS_EQ: "+=",
+  MINUS_EQ: "-=",
+  STAR_EQ: "*=",
+  SLASH_EQ: "/=",
+  PERCENT_EQ: "%=",
+  AMP_EQ: "&=",
+  PIPE_EQ: "|=",
+  CARET_EQ: "^=",
+  SHL_EQ: "<<=",
+  SHR_EQ: ">>=",
+  USHR_EQ: ">>>=",
+};
+
 /** `f64(n)` and the like are conversions, called like functions. */
 const NUMBER_TYPE_NAMES = new Set(["i32", "i64", "u32", "u64", "f64"]);
 
@@ -169,6 +183,20 @@ class Parser {
       this.expect("RPAREN", "expected )");
       return e;
     }
+    if (this.at("IF")) {
+      const start = this.advance();
+      return this.parseIfExprRest(start);
+    }
+    if (this.at("MATCH")) {
+      const start = this.advance();
+      const subject = this.parseExpr();
+      this.expect("NEWLINE", "expected newline after match");
+      const arms = this.parseMatchArms(true);
+      // The arms end with a dedent; the statement around this expression
+      // still wants its newline.
+      this.tokens.splice(this.pos, 0, { kind: "NEWLINE", line: start.line, col: start.col });
+      return { kind: "MatchExpr", subject, arms, span: spanOf(start) };
+    }
     if (this.at("GLOBAL")) {
       const g = this.advance();
       this.expect("DOT", "expected .name after global");
@@ -192,6 +220,124 @@ class Parser {
       return ast.ident(id.value, spanOf(id));
     }
     throw new ParseError(`unexpected token ${t.kind}`, t.line, t.col);
+  }
+
+  atWord(word) {
+    return this.at("IDENT") && this.peek().value === word;
+  }
+
+  /** `if` already read: `cond then a else b`, with `elif` as a shorthand. */
+  parseIfExprRest(start) {
+    const cond = this.parseExpr();
+    if (!this.atWord("then")) {
+      const t = this.peek();
+      throw new ParseError("an if inside an expression is written `if cond then a else b`", t.line, t.col);
+    }
+    this.advance();
+    const then = this.parseExpr();
+    let otherwise = null;
+    if (this.at("ELIF")) {
+      const elif = this.advance();
+      otherwise = this.parseIfExprRest(elif);
+    } else if (this.at("ELSE")) {
+      this.advance();
+      otherwise = this.parseExpr();
+    }
+    return { kind: "IfExpr", cond, then, else: otherwise, span: spanOf(start) };
+  }
+
+  /** One pattern of a match arm. */
+  parsePattern() {
+    const t = this.peek();
+    if (this.atWord("_")) {
+      this.advance();
+      return { kind: "wildcard" };
+    }
+    if (this.at("TRUE") || this.at("FALSE")) {
+      this.advance();
+      return { kind: "bool", value: t.kind === "TRUE" };
+    }
+    if (this.at("STRING")) {
+      this.advance();
+      if (t.value.some((p) => p.kind !== "text")) throw new ParseError("a pattern string cannot interpolate", t.line, t.col);
+      return { kind: "string", value: t.value.map((p) => p.value).join("") };
+    }
+    const number = () => {
+      let sign = 1n;
+      if (this.at("MINUS")) {
+        this.advance();
+        sign = -1n;
+      }
+      const n = this.expect("INT", "expected a match pattern: a number, a range, true, false, a string, or _");
+      return sign * BigInt(n.raw);
+    };
+    if (this.at("INT") || this.at("MINUS")) {
+      const lo = number();
+      if (this.at("DOTDOT") || this.at("DOTDOTEQ")) {
+        const inclusive = this.advance().kind === "DOTDOTEQ";
+        const hi = number();
+        return { kind: "range", lo, hi, inclusive };
+      }
+      return { kind: "int", raw: lo, value: Number(BigInt.asIntN(32, lo)) };
+    }
+    if (this.at("IDENT")) {
+      // An enum variant, optionally with names for its fields.
+      const name = this.advance();
+      let path = name.value;
+      while (this.at("DOT")) {
+        this.advance();
+        path += "." + this.expect("IDENT", "expected variant name").value;
+      }
+      let bindings = null;
+      if (this.at("LPAREN")) {
+        this.advance();
+        bindings = [];
+        while (!this.at("RPAREN")) {
+          bindings.push(this.expect("IDENT", "expected a name for the variant's field").value);
+          if (!this.at("COMMA")) break;
+          this.advance();
+        }
+        this.expect("RPAREN", "expected )");
+      }
+      return { kind: "variant", name: path, bindings, span: spanOf(name) };
+    }
+    throw new ParseError("expected a match pattern: a number, a range, true, false, a string, or _", t.line, t.col);
+  }
+
+  /**
+   * Arms of a match. `pattern => expr` puts the arm on one line; a pattern
+   * followed by an indented block is a statement arm.
+   */
+  parseMatchArms(expressionOnly) {
+    this.expect("INDENT", "expected match arms");
+    const arms = [];
+    this.skipNewlines();
+    while (!this.at("DEDENT") && !this.at("EOF")) {
+      const armStart = this.peek();
+      const patterns = [this.parsePattern()];
+      while (this.at("COMMA")) {
+        this.advance();
+        patterns.push(this.parsePattern());
+      }
+      let guard = null;
+      if (this.at("IF")) {
+        this.advance();
+        guard = this.parseExpr();
+      }
+      if (this.at("FATARROW")) {
+        this.advance();
+        const value = this.parseExpr();
+        this.expect("NEWLINE", "expected newline after match arm");
+        arms.push({ patterns, guard, value, span: spanOf(armStart) });
+      } else {
+        if (expressionOnly) this.expect("FATARROW", "expected => after the pattern");
+        this.expect("NEWLINE", "expected => or a newline after match pattern");
+        arms.push({ patterns, guard, body: this.parseBlock(), span: spanOf(armStart) });
+      }
+      this.skipNewlines();
+    }
+    this.expect("DEDENT", "expected dedent after match");
+    return arms;
   }
 
   parseSubscript(object, arrayType = null) {
@@ -360,6 +506,70 @@ class Parser {
     return ast.letStmt(name.value, type, init, spanOf(start), mutable);
   }
 
+  /**
+   * `if cond then a else b` on one line, as a statement. When both sides are
+   * expressions it is an if expression, so it can be a function's result;
+   * otherwise each side is one simple statement such as `x += 1` or `break`.
+   */
+  parseInlineIf(start) {
+    const cond = this.parseExpr();
+    if (!this.atWord("then")) {
+      const t = this.peek();
+      throw new ParseError("expected then", t.line, t.col);
+    }
+    this.advance();
+    const then = this.parseInlineStmt();
+    let otherwise = null;
+    if (this.at("ELIF")) {
+      otherwise = { stmt: this.parseInlineIf(this.advance()) };
+      if (otherwise.stmt.kind === "ExprStmt") otherwise.expr = otherwise.stmt.expr;
+    } else if (this.at("ELSE")) {
+      this.advance();
+      if (this.at("IF")) otherwise = { stmt: this.parseInlineIf(this.advance()) };
+      else otherwise = this.parseInlineStmt();
+      if (otherwise.stmt.kind === "ExprStmt") otherwise.expr = otherwise.stmt.expr;
+    }
+    if (then.expr && (!otherwise || otherwise.expr)) {
+      const expr = { kind: "IfExpr", cond, then: then.expr, else: otherwise?.expr ?? null, span: spanOf(start) };
+      return ast.exprStmt(expr, spanOf(start));
+    }
+    const block = (part) => ast.block([part.stmt], part.stmt.span);
+    return ast.ifStmt(cond, block(then), otherwise ? block(otherwise) : null, spanOf(start));
+  }
+
+  /** One statement inside a line, without its newline. */
+  parseInlineStmt() {
+    const start = this.peek();
+    if (this.at("RETURN")) {
+      this.advance();
+      const value = this.at("NEWLINE") || this.at("ELSE") || this.at("ELIF") ? null : this.parseExpr();
+      return { stmt: ast.returnStmt(value, spanOf(start)) };
+    }
+    if (this.at("BREAK")) return { stmt: ast.breakStmt(spanOf(this.advance())) };
+    if (this.at("CONTINUE")) return { stmt: ast.continueStmt(spanOf(this.advance())) };
+    const expr = this.parseExpr();
+    if (this.at("EQ")) {
+      this.advance();
+      return { stmt: ast.assignStmt(expr, this.parseExpr(), spanOf(start)) };
+    }
+    const compound = COMPOUND_OPS[this.peek()?.kind];
+    if (compound) {
+      this.advance();
+      return { stmt: ast.updateStmt(expr, compound, this.parseExpr(), spanOf(start)) };
+    }
+    if (this.at("PLUSPLUS") || this.at("MINUSMINUS")) {
+      const op = this.advance();
+      return { stmt: ast.updateStmt(expr, op.kind === "PLUSPLUS" ? "++" : "--", null, spanOf(start)) };
+    }
+    return { stmt: ast.exprStmt(expr, spanOf(start)), expr };
+  }
+
+  tokensUntilNewline() {
+    const out = [];
+    for (let i = this.pos; i < this.tokens.length && this.tokens[i].kind !== "NEWLINE"; i++) out.push(this.tokens[i]);
+    return out;
+  }
+
   parseStmt() {
     this.skipNewlines();
     if (this.at("LET")) return this.parseBinding(false);
@@ -396,6 +606,11 @@ class Parser {
         const thenBlock = this.parseBlock();
         const elseBlock = this.parseElseChain();
         return ast.ifLetStmt(name.value, init, thenBlock, elseBlock, spanOf(start));
+      }
+      if (this.tokensUntilNewline().some((t) => t.kind === "IDENT" && t.value === "then")) {
+        const stmt = this.parseInlineIf(start);
+        this.expect("NEWLINE", "expected newline after if");
+        return stmt;
       }
       const cond = this.parseExpr();
       this.expect("NEWLINE", "expected newline after if");
@@ -458,30 +673,16 @@ class Parser {
       const start = this.advance();
       const expr = this.parseExpr();
       this.expect("NEWLINE", "expected newline after match");
-      this.expect("INDENT", "expected match arms");
-      const arms = [];
-      this.skipNewlines();
-      while (!this.at("DEDENT") && !this.at("EOF")) {
-        const armStart = this.peek();
-        const patterns = [];
-        if (this.at("IDENT") && this.peek().value === "_") {
-          this.advance();
-          patterns.push({ kind: "wildcard" });
-        } else {
-          for (;;) {
-            const n = this.expect("INT", "expected match pattern (int or _)");
-            patterns.push({ kind: "int", value: Number(BigInt.asIntN(32, BigInt(n.raw))) });
-            if (!this.at("COMMA")) break;
-            this.advance();
-          }
-        }
-        this.expect("NEWLINE", "expected newline after match pattern");
-        const body = this.parseBlock();
-        arms.push(ast.matchArm(patterns, body, spanOf(armStart)));
-        this.skipNewlines();
+      const arms = this.parseMatchArms(false);
+      // A match whose arms are all `pattern => expr` is an expression; as
+      // the last line of a function it gives the result.
+      if (arms.every((arm) => arm.value)) {
+        return ast.exprStmt({ kind: "MatchExpr", subject: expr, arms, span: spanOf(start) }, spanOf(start));
       }
-      this.expect("DEDENT", "expected dedent after match");
-      return ast.matchStmt(expr, arms, spanOf(start));
+      for (const arm of arms) {
+        if (arm.value) arm.body = ast.block([ast.exprStmt(arm.value, arm.value.span)], arm.span);
+      }
+      return ast.matchStmt(expr, arms.map((arm) => ({ ...ast.matchArm(arm.patterns, arm.body, arm.span), guard: arm.guard })), spanOf(start));
     }
 
     const start = this.peek();
@@ -498,19 +699,7 @@ class Parser {
       this.expect("NEWLINE", "expected newline");
       return ast.assignStmt(expr, value, spanOf(start));
     }
-    const compound = {
-      PLUS_EQ: "+=",
-      MINUS_EQ: "-=",
-      STAR_EQ: "*=",
-      SLASH_EQ: "/=",
-      PERCENT_EQ: "%=",
-      AMP_EQ: "&=",
-      PIPE_EQ: "|=",
-      CARET_EQ: "^=",
-      SHL_EQ: "<<=",
-      SHR_EQ: ">>=",
-      USHR_EQ: ">>>=",
-    }[this.peek()?.kind];
+    const compound = COMPOUND_OPS[this.peek()?.kind];
     if (compound) {
       this.advance();
       const value = this.parseExpr();

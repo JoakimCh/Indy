@@ -107,7 +107,23 @@ function walkExpr(node, fn) {
       }
       break;
     default:
+      // Newer expression kinds (if and match expressions, ...): visit every
+      // child node.
+      for (const [key, value] of Object.entries(node)) {
+        if (key === "span" || !value || typeof value !== "object") continue;
+        if (Array.isArray(value)) value.forEach((v) => walkChild(v, fn));
+        else walkChild(value, fn);
+      }
       break;
+  }
+}
+
+function walkChild(value, fn) {
+  if (value?.kind) walkExpr(value, fn);
+  else if (value && typeof value === "object") {
+    for (const [key, v] of Object.entries(value)) {
+      if (key !== "span" && v && typeof v === "object") walkChild(v, fn);
+    }
   }
 }
 

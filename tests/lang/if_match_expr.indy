@@ -1,0 +1,50 @@
+fn grade(score: i32) -> string
+  if score >= 90 then "A" elif score >= 80 then "B" else "C"
+
+fn size(n: i32) -> string
+  match n
+    0 => "zero"
+    1, 2, 3 => "small"
+    4..10 => "medium"
+    -5..=-1 => "negative"
+    _ => "large"
+
+fn word(b: bool) -> i32
+  match b
+    true => 1
+    false => 0
+
+fn kind(s: string) -> i32
+  let k = match s
+    "cat", "dog" => 1
+    "fish" => 2
+    _ => 0
+  k * 10
+
+fn main()
+  print(grade(95))
+  print(grade(85))
+  print(grade(10))
+  for n in [0, 2, 7, -3, 99, -9]
+    print(size(n))
+  print(word(true) + word(false))
+  print(kind("dog") + kind("fish") + kind("cow"))
+  let x = 5
+  let y = if x > 3 then x * 2 else 0
+  print(y)
+  let big: u32 = if x > 3 then 0xFFFF_FFFF else 1
+  print(big)
+  mut total = 0
+  for i in 0..10
+    if i % 2 == 0 then continue
+    if i > 7 then break else total += i
+  print(total)
+  if x == 5 then print("five") else print("other")
+  match x
+    5 if y > 100 => print("never")
+    5 => print("guarded fallthrough")
+    _ => print("no")
+  let label = match x
+    n if n < 0 => "neg"
+    _ => "pos"
+  print(label)

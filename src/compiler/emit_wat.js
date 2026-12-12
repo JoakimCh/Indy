@@ -216,7 +216,7 @@ function formatInstr(ins, ir, funcImports) {
     case "loop":
       return "loop";
     case "if":
-      return ins.result ? `if (result ${ins.result})` : "if";
+      return ins.result ? `if (result ${typeof ins.result === "string" ? ins.result : valTypeWat(ins.result)})` : "if";
     case "else":
       return "else";
     case "end":
