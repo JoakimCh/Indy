@@ -43,14 +43,14 @@ fn abs_diff(a: f64, b: f64) -> f64
     return a - b
   b - a
 
-fn heat_r(t: f64) -> i32
-  f64_i32(floor(clamp01(1.5 - abs_diff(t, 0.75) * 4.0) * 255.0))
+fn heat_r(t: f64) -> u32
+  f64_u32(floor(clamp01(1.5 - abs_diff(t, 0.75) * 4.0) * 255.0))
 
-fn heat_g(t: f64) -> i32
-  f64_i32(floor(clamp01(1.5 - abs_diff(t, 0.5) * 4.0) * 255.0))
+fn heat_g(t: f64) -> u32
+  f64_u32(floor(clamp01(1.5 - abs_diff(t, 0.5) * 4.0) * 255.0))
 
-fn heat_b(t: f64) -> i32
-  f64_i32(floor(clamp01(1.5 - abs_diff(t, 0.25) * 4.0) * 255.0))
+fn heat_b(t: f64) -> u32
+  f64_u32(floor(clamp01(1.5 - abs_diff(t, 0.25) * 4.0) * 255.0))
 
 fn fft(re: f64[], im: f64[])
   mut i = 0

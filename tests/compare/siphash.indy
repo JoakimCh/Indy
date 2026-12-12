@@ -47,7 +47,7 @@ export fn run(len: i32)
   mut b = i32_i64(len) << 56
   let tail = INPUT + full * 8
   for i in 0..len & 7
-    b |= i32_i64(load_u8(tail + i)) << i32_i64(8 * i)
+    b |= u32_i64(load_u8(tail + i)) << i32_i64(8 * i)
   absorb(mut v0, mut v1, mut v2, mut v3, b)
   v2 ^= 0xff
   for i in 0..4

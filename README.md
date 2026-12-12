@@ -84,7 +84,7 @@ Indy also has one byte buffer, exported to JavaScript as Wasm memory. Use it whe
 ```text
 memory 1
 
-fn paint(px: view_u8, i: i32, r: i32, g: i32, b: i32)
+fn paint(px: view_u8, i: i32, r: u32, g: u32, b: u32)
   let o = i * 4
   px[o] = r
   px[o + 1] = g

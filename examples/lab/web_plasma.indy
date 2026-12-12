@@ -12,13 +12,13 @@ extern fn i32_f64(n: i32) -> f64
 extern fn f64_i32(x: f64) -> i32
 extern fn floor(x: f64) -> f64
 
-fn byte(v: f64) -> i32
+fn byte(v: f64) -> u32
   let x = (v + 1.0) * 0.5
   if x <= 0.0
     return 0
   if x >= 1.0
     return 255
-  f64_i32(floor(x * 255.0))
+  f64_u32(floor(x * 255.0))
 
 export fn width() -> i32
   W

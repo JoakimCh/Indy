@@ -30,11 +30,11 @@ export fn run(len: i32)
   mut k: u32 = 0
   let rest = len & 3
   if rest == 3
-    k ^= i32_u32(load_u8(tail + 2)) << 16
+    k ^= load_u8(tail + 2) << 16
   if rest >= 2
-    k ^= i32_u32(load_u8(tail + 1)) << 8
+    k ^= load_u8(tail + 1) << 8
   if rest >= 1
-    k ^= i32_u32(load_u8(tail))
+    k ^= load_u8(tail)
     h ^= mix(k)
   h ^= i32_u32(len)
   h ^= h >> 16

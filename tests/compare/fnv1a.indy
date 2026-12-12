@@ -16,7 +16,7 @@ export fn input_ptr() -> i32
 
 export fn run(len: i32)
   let bytes = view_u8(INPUT)
-  mut h = 0x811c9dc5
+  mut h: u32 = 0x811c9dc5
   for i in 0..len
     h = (h ^ bytes[i]) * 16777619
-  store_i32(OUTPUT, h)
+  store_u32(OUTPUT, h)

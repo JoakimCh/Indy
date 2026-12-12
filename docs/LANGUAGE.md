@@ -123,7 +123,7 @@ Float-to-integer conversions saturate instead of trapping: a value past the inte
 
 `bool` is not a number. `if 1` is an error. Write `if n != 0`.
 
-There is no separate 8-bit or 16-bit number type. Byte-sized data lives in linear memory; see [Memory views](#memory-views). `view_u8` reads and writes one byte as an `i32` from 0 through 255, and `view_u16` two bytes as an `i32` from 0 through 65535.
+There is no separate 8-bit or 16-bit number type. Byte-sized data lives in linear memory; see [Memory views](#memory-views). `view_u8` reads and writes one byte as a `u32` from 0 through 255, and `view_u16` two bytes as a `u32` from 0 through 65535.
 
 ### Naming a type
 
@@ -699,8 +699,8 @@ memory_grow(1)               # add one page, or fail if that would pass the max
 | `load_i64(ptr)` / `store_i64(ptr, n)` | 8-byte integer |
 | `load_u32(ptr)` / `store_u32(ptr, n)` | 4-byte `u32` |
 | `load_u64(ptr)` / `store_u64(ptr, n)` | 8-byte `u64` |
-| `load_u16(ptr)` / `store_u16(ptr, n)` | 2 bytes, value 0..65535, held in an `i32` |
-| `load_u8(ptr)` / `store_u8(ptr, byte)` | 1 byte, value 0..255, held in an `i32` |
+| `load_u16(ptr)` / `store_u16(ptr, n)` | 2 bytes, value 0..65535, held in a `u32` |
+| `load_u8(ptr)` / `store_u8(ptr, byte)` | 1 byte, value 0..255, held in a `u32` |
 | `load_f64(ptr)` / `store_f64(ptr, v)` | 8-byte float |
 | `load_f32(ptr)` / `store_f32(ptr, v)` | 4-byte float; Indy still uses `f64` |
 | `memory_size()` | page count |
@@ -806,8 +806,8 @@ fn main()
 | `view_i64(ptr)` | `i64` | 8 |
 | `view_u32(ptr)` | `u32` | 4 |
 | `view_u64(ptr)` | `u64` | 8 |
-| `view_u16(ptr)` | `i32` in 0..65535 | 2 |
-| `view_u8(ptr)` | `i32` in 0..255 | 1 |
+| `view_u16(ptr)` | `u32` in 0..65535 | 2 |
+| `view_u8(ptr)` | `u32` in 0..255 | 1 |
 | `view_f32(ptr)` | `f64`, stored as `f32` | 4 |
 | `view_f64(ptr)` | `f64` | 8 |
 
@@ -835,7 +835,7 @@ fn main()
   print(px[32])
 ```
 
-`view_u8` stores the low 8 bits, so the value you assign is an `i32` from 0 through 255. There is no `i8` or `i16` local. A byte in memory is an `i32` of that width, read back through `view_u8` or `load_u8`.
+`view_u8` stores the low 8 bits, so the value you assign is a `u32` from 0 through 255. There is no `u8` or `u16` local. A byte read through `view_u8` or `load_u8` is a `u32`, so it combines with other unsigned values without a conversion: `h = (h ^ bytes[i]) * 16777619`. To use one with an `i32`, convert it with `u32_i32(...)`.
 
 ```text
 memory_fill(16, 0, 8)

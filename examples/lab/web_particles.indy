@@ -26,7 +26,7 @@ export fn particle_count() -> i32
 export fn pixel_offset() -> i32
   PIX_OFF
 
-fn put_px(px: view_u8, w: i32, h: i32, x: i32, y: i32, r: i32, g: i32, b: i32)
+fn put_px(px: view_u8, w: i32, h: i32, x: i32, y: i32, r: u32, g: u32, b: u32)
   if x < 0 or y < 0 or x >= w or y >= h
     return
   let o = (y * w + x) * 4
@@ -35,7 +35,7 @@ fn put_px(px: view_u8, w: i32, h: i32, x: i32, y: i32, r: i32, g: i32, b: i32)
   px[o + 2] = b
   px[o + 3] = 255
 
-fn stamp(px: view_u8, w: i32, h: i32, cx: i32, cy: i32, r: i32, g: i32, b: i32)
+fn stamp(px: view_u8, w: i32, h: i32, cx: i32, cy: i32, r: u32, g: u32, b: u32)
   mut dy = 0 - 2
   while dy <= 2
     mut dx = 0 - 2
@@ -92,9 +92,9 @@ export fn step(dt: f64, w: i32, h: i32)
     p[base + 2] = vx
     p[base + 3] = vy
     let t = i32_f64(i) / i32_f64(COUNT)
-    let r = f64_i32(floor(80.0 + t * 160.0))
-    let g = f64_i32(floor(200.0 - t * 80.0))
-    let b = f64_i32(floor(140.0 + t * 100.0))
+    let r = f64_u32(floor(80.0 + t * 160.0))
+    let g = f64_u32(floor(200.0 - t * 80.0))
+    let b = f64_u32(floor(140.0 + t * 100.0))
     stamp(px, w, h, f64_i32(floor(x)), f64_i32(floor(y)), r, g, b)
     i = i + 1
 

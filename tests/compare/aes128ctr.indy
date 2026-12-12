@@ -10,7 +10,7 @@ const RK: i32 = 256       # 44 round-key words
 const INPUT: i32 = 4096
 const TABLES: i32 = 1056768  # Te0..Te3, then the S-box as bytes
 
-const SBOX: i32[] = [
+const SBOX: u32[] = [
   0x63, 0x7c, 0x77, 0x7b, 0xf2, 0x6b, 0x6f, 0xc5, 0x30, 0x01, 0x67, 0x2b, 0xfe, 0xd7, 0xab, 0x76,
   0xca, 0x82, 0xc9, 0x7d, 0xfa, 0x59, 0x47, 0xf0, 0xad, 0xd4, 0xa2, 0xaf, 0x9c, 0xa4, 0x72, 0xc0,
   0xb7, 0xfd, 0x93, 0x26, 0x36, 0x3f, 0xf7, 0xcc, 0x34, 0xa5, 0xe5, 0xf1, 0x71, 0xd8, 0x31, 0x15,
@@ -28,7 +28,7 @@ const SBOX: i32[] = [
   0xe1, 0xf8, 0x98, 0x11, 0x69, 0xd9, 0x8e, 0x94, 0x9b, 0x1e, 0x87, 0xe9, 0xce, 0x55, 0x28, 0xdf,
   0x8c, 0xa1, 0x89, 0x0d, 0xbf, 0xe6, 0x42, 0x68, 0x41, 0x99, 0x2d, 0x0f, 0xb0, 0x54, 0xbb, 0x16,
 ]
-const RCON: i32[] = [0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40, 0x80, 0x1b, 0x36]
+const RCON: u32[] = [0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40, 0x80, 0x1b, 0x36]
 
 mut ready: bool = false
 
@@ -42,7 +42,7 @@ export fn input_ptr() -> i32
   INPUT
 
 fn init_tables()
-  let te = view_i32(TABLES)
+  let te = view_u32(TABLES)
   let sb = view_u8(TABLES + 4096)
   for i in 0..256
     let s = SBOX[i]
@@ -52,56 +52,56 @@ fn init_tables()
     s2 &= 0xff
     let w = (s2 << 24) | (s << 16) | (s << 8) | (s2 ^ s)
     te[i] = w
-    te[256 + i] = rotr(w, 8)
-    te[512 + i] = rotr(w, 16)
-    te[768 + i] = rotr(w, 24)
+    te[256 + i] = rotate_right(w, 8)
+    te[512 + i] = rotate_right(w, 16)
+    te[768 + i] = rotate_right(w, 24)
     sb[i] = s
   ready = true
 
-fn sub_word(w: i32) -> i32
+fn sub_word(w: u32) -> u32
   let sb = view_u8(TABLES + 4096)
-  (sb[w >>> 24] << 24) | (sb[(w >>> 16) & 255] << 16) | (sb[(w >>> 8) & 255] << 8) | sb[w & 255]
+  (sb[w >> 24] << 24) | (sb[(w >> 16) & 255] << 16) | (sb[(w >> 8) & 255] << 8) | sb[w & 255]
 
 fn expand_key()
-  let rk = view_i32(RK)
+  let rk = view_u32(RK)
   for i in 0..4
-    rk[i] = bswap(load_i32(KEY + 4 * i))
+    rk[i] = swap_bytes(load_u32(KEY + 4 * i))
   for i in 4..44
     mut t = rk[i - 1]
     if i & 3 == 0
-      t = sub_word(rotl(t, 8)) ^ (RCON[i / 4 - 1] << 24)
+      t = sub_word(rotate_left(t, 8)) ^ (RCON[i / 4 - 1] << 24)
     rk[i] = rk[i - 4] ^ t
 
-fn last_word(a: i32, b: i32, c: i32, d: i32, k: i32) -> i32
+fn last_word(a: u32, b: u32, c: u32, d: u32, k: u32) -> u32
   let sb = view_u8(TABLES + 4096)
-  let w = (sb[a >>> 24] << 24) | (sb[(b >>> 16) & 255] << 16) | (sb[(c >>> 8) & 255] << 8) | sb[d & 255]
-  bswap(w ^ k)
+  let w = (sb[a >> 24] << 24) | (sb[(b >> 16) & 255] << 16) | (sb[(c >> 8) & 255] << 8) | sb[d & 255]
+  swap_bytes(w ^ k)
 
 fn encrypt_block(src: i32, dst: i32)
-  let rk = view_i32(RK)
-  let te0 = view_i32(TABLES)
-  let te1 = view_i32(TABLES + 1024)
-  let te2 = view_i32(TABLES + 2048)
-  let te3 = view_i32(TABLES + 3072)
-  mut s0 = bswap(load_i32(src)) ^ rk[0]
-  mut s1 = bswap(load_i32(src + 4)) ^ rk[1]
-  mut s2 = bswap(load_i32(src + 8)) ^ rk[2]
-  mut s3 = bswap(load_i32(src + 12)) ^ rk[3]
+  let rk = view_u32(RK)
+  let te0 = view_u32(TABLES)
+  let te1 = view_u32(TABLES + 1024)
+  let te2 = view_u32(TABLES + 2048)
+  let te3 = view_u32(TABLES + 3072)
+  mut s0 = swap_bytes(load_u32(src)) ^ rk[0]
+  mut s1 = swap_bytes(load_u32(src + 4)) ^ rk[1]
+  mut s2 = swap_bytes(load_u32(src + 8)) ^ rk[2]
+  mut s3 = swap_bytes(load_u32(src + 12)) ^ rk[3]
   mut k = 4
   for r in 1..10
-    let t0 = te0[s0 >>> 24] ^ te1[(s1 >>> 16) & 255] ^ te2[(s2 >>> 8) & 255] ^ te3[s3 & 255] ^ rk[k]
-    let t1 = te0[s1 >>> 24] ^ te1[(s2 >>> 16) & 255] ^ te2[(s3 >>> 8) & 255] ^ te3[s0 & 255] ^ rk[k + 1]
-    let t2 = te0[s2 >>> 24] ^ te1[(s3 >>> 16) & 255] ^ te2[(s0 >>> 8) & 255] ^ te3[s1 & 255] ^ rk[k + 2]
-    let t3 = te0[s3 >>> 24] ^ te1[(s0 >>> 16) & 255] ^ te2[(s1 >>> 8) & 255] ^ te3[s2 & 255] ^ rk[k + 3]
+    let t0 = te0[s0 >> 24] ^ te1[(s1 >> 16) & 255] ^ te2[(s2 >> 8) & 255] ^ te3[s3 & 255] ^ rk[k]
+    let t1 = te0[s1 >> 24] ^ te1[(s2 >> 16) & 255] ^ te2[(s3 >> 8) & 255] ^ te3[s0 & 255] ^ rk[k + 1]
+    let t2 = te0[s2 >> 24] ^ te1[(s3 >> 16) & 255] ^ te2[(s0 >> 8) & 255] ^ te3[s1 & 255] ^ rk[k + 2]
+    let t3 = te0[s3 >> 24] ^ te1[(s0 >> 16) & 255] ^ te2[(s1 >> 8) & 255] ^ te3[s2 & 255] ^ rk[k + 3]
     s0 = t0
     s1 = t1
     s2 = t2
     s3 = t3
     k += 4
-  store_i32(dst, last_word(s0, s1, s2, s3, rk[40]))
-  store_i32(dst + 4, last_word(s1, s2, s3, s0, rk[41]))
-  store_i32(dst + 8, last_word(s2, s3, s0, s1, rk[42]))
-  store_i32(dst + 12, last_word(s3, s0, s1, s2, rk[43]))
+  store_u32(dst, last_word(s0, s1, s2, s3, rk[40]))
+  store_u32(dst + 4, last_word(s1, s2, s3, s0, rk[41]))
+  store_u32(dst + 8, last_word(s2, s3, s0, s1, rk[42]))
+  store_u32(dst + 12, last_word(s3, s0, s1, s2, rk[43]))
 
 export fn run(len: i32)
   if not ready
@@ -115,8 +115,8 @@ export fn run(len: i32)
     encrypt_block(CTR, STREAM)
     let p = INPUT + pos
     if len - pos >= 16
-      let words = view_i32(p)
-      let stream = view_i32(STREAM)
+      let words = view_u32(p)
+      let stream = view_u32(STREAM)
       for i in 0..4
         words[i] ^= stream[i]
     else

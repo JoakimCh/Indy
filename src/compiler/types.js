@@ -91,12 +91,12 @@ export function memViewElementType(t) {
   switch (t.storage) {
     case "u8":
     case "u16":
+    case "u32":
+      return tyU32();
     case "i32":
       return tyI32();
     case "i64":
       return tyI64();
-    case "u32":
-      return tyU32();
     case "u64":
       return tyU64();
     case "f32":
