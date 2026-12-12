@@ -1,1 +1,1 @@
-range slicing requires a slice_f32 or slice_f64
+range slicing works on a string, slice_f32, or slice_f64

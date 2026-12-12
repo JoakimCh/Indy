@@ -71,6 +71,14 @@ export function typeOfExpr(expr, env, ctx, tools, expected = null) {
   return type;
 }
 
+/** Where methods of a type are registered: a struct's name, or a built-in type's. */
+export function methodKey(type) {
+  if (type.kind === "struct") return type.name;
+  if (type.kind === "string") return "string";
+  if (type.kind === "array" && type.element.kind === "string") return "string[]";
+  return null;
+}
+
 function resolveCall(expr, env, ctx, tools) {
   const { callee } = expr;
   let hit;
@@ -84,7 +92,7 @@ function resolveCall(expr, env, ctx, tools) {
     } else {
       const type = typeOfExpr(callee.object, env, ctx, tools);
       if (isNullable(type)) err("dereference nullable with if let or ?? first", callee.span);
-      const method = type.kind === "struct" && ctx.methods.get(type.name)?.get(callee.name);
+      const method = ctx.methods.get(methodKey(type))?.get(callee.name);
       if (method) {
         if (!method.pub && method.moduleName && method.moduleName !== ctx.currentModule) {
           err(`'${callee.name}' is private`, expr.span);
@@ -236,7 +244,10 @@ function checkExpression(expr, env, ctx, tools, expected) {
       }
       const objT = typeOfExpr(expr.object, env, ctx, tools);
       if (isNullable(objT)) err("dereference nullable with if let or ?? first", expr.span);
-      if (expr.name === "len" && (objT.kind === "array" || objT.kind === "memslice")) return tyI32();
+      if (expr.name === "len" && (objT.kind === "array" || objT.kind === "memslice" || objT.kind === "string")) return tyI32();
+      if (objT.kind === "string" && ctx.methods.get("string")?.has(expr.name)) {
+        err(`'${expr.name}' is a method; call it with parentheses`, expr.span);
+      }
       if (objT.kind !== "struct") err(`cannot access field on ${typeName(objT)}`, expr.span);
       const s = ctx.structs.get(objT.name);
       const field = s.fields.find((f) => f.name === expr.name);
@@ -251,12 +262,15 @@ function checkExpression(expr, env, ctx, tools, expected) {
       if (isNullable(objT)) err("index through nullable requires if let or ??. Unwrap it or provide a fallback before indexing.", expr.span);
       checkIndex(expr.index, env, ctx, tools);
       if (isLinearView(objT)) return memViewElementType(objT);
+      if (objT.kind === "string") return tyI32();
       if (objT.kind !== "array") err("index requires an array or memory view", expr.span);
       return objT.element;
     }
     case "SliceRange": {
       const object = typeOfExpr(expr.object, env, ctx, tools);
-      if (object.kind !== "memslice") err("range slicing requires a slice_f32 or slice_f64", expr.span);
+      if (object.kind !== "memslice" && object.kind !== "string") {
+        err("range slicing works on a string, slice_f32, or slice_f64", expr.span);
+      }
       if (typeOfExpr(expr.start, env, ctx, tools).kind !== "i32" ||
           typeOfExpr(expr.end, env, ctx, tools).kind !== "i32") {
         err("slice range bounds must be i32", expr.span);
@@ -278,6 +292,8 @@ function checkExpression(expr, env, ctx, tools, expected) {
         if (arg.kind === "LabeledArg") err("argument labels are only for struct constructors", arg.span);
       }
       if (fn.convert) {
+        const parsed = parseTarget(expr, fn, env, ctx, tools);
+        if (parsed) return parsed;
         if (expr.args.length !== 1 || expr.args[0].kind === "LabeledArg" || expr.args[0].kind === "MutArg") {
           err(`${name}(...) converts one number`, expr.span);
         }
@@ -296,7 +312,14 @@ function checkExpression(expr, env, ctx, tools, expected) {
         if ((fn.arena || fn.simd.memory) && !ctx.memory) {
           err(`${name} requires a top-level \`memory N\` declaration`, expr.span);
         }
-      } else if (fn.builtin) {
+      } else if (fn.assert) {
+        if (expr.args.length < 1 || expr.args.length > 2) err("assert takes a condition and an optional message", expr.span);
+        if (typeOfExpr(expr.args[0], env, ctx, tools).kind !== "bool") err("assert expects a bool condition", expr.args[0].span);
+        if (expr.args[1] && typeOfExpr(expr.args[1], env, ctx, tools, tyString()).kind !== "string") {
+          err("the assert message must be a string", expr.args[1].span);
+        }
+        return tyVoid();
+      } else if (fn.builtin && !fn.typed) {
         if (fn.memory) {
           if (!ctx.memory) err(`${name} requires a top-level \`memory N\` declaration`, expr.span);
           if (expr.args.length !== fn.params.length) {
@@ -408,7 +431,7 @@ function checkExpression(expr, env, ctx, tools, expected) {
         if (!typeEquals(lt, rt) && !(isNullable(lt) && typeEquals(unwrapNullable(lt), rt)) && !(isNullable(rt) && typeEquals(unwrapNullable(rt), lt))) {
           err(`comparison type mismatch: ${typeName(lt)} and ${typeName(rt)}${conversionHint(rt, lt)}`, expr.span);
         }
-        if (isRefType(lt) && expr.op !== "==" && expr.op !== "!=") {
+        if (isRefType(lt) && expr.op !== "==" && expr.op !== "!=" && !(lt.kind === "string" && rt.kind === "string")) {
           err("reference values support only == and !=", expr.span);
         }
         return tyBool();
@@ -608,6 +631,34 @@ export function intOpTypes(expr, fn, env, ctx, tools, expected) {
     }
   }
   return { width, result: fn.intOp?.bool ? tyBool() : width };
+}
+
+// `i32(text)` parses; `i32(text, fallback)` gives fallback for bad text.
+const PARSERS = { i32: "parse_i32", u32: "parse_u32", i64: "parse_i64", f64: "parse_f64" };
+
+/** The parse a conversion call stands for, or null when it converts a number. */
+export function parseCall(expr, fn, env, ctx, tools) {
+  const arg = expr.args[0];
+  if (!arg || arg.kind === "MutArg" || expr.args.length > 2) return null;
+  if (typeOfExpr(arg, env, ctx, tools).kind !== "string") return null;
+  const parser = PARSERS[fn.convert.kind];
+  if (!parser) err(`${fn.name}(text) is not available; parse an i64 and convert it`, expr.span);
+  return expr.args.length === 2 ? `${parser}_or` : parser;
+}
+
+function parseTarget(expr, fn, env, ctx, tools) {
+  const parser = parseCall(expr, fn, env, ctx, tools);
+  if (!parser) {
+    if (expr.args.length === 2) err(`${fn.name}(text, fallback) needs text, not ${typeName(typeOfExpr(expr.args[0], env, ctx, tools))}`, expr.args[0].span);
+    return null;
+  }
+  if (expr.args.length === 2) {
+    const fallback = typeOfExpr(expr.args[1], env, ctx, tools, fn.convert);
+    if (!typeEquals(fallback, fn.convert)) {
+      err(`the fallback of ${fn.name}(text, fallback) must be ${typeName(fn.convert)}, got ${typeName(fallback)}`, expr.args[1].span);
+    }
+  }
+  return fn.convert;
 }
 
 function checkMutArg(arg, param, fn, env, ctx) {

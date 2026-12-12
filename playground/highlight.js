@@ -80,6 +80,16 @@ export function highlightIndy(source) {
       continue;
     }
 
+    if (ch === "'") {
+      // A character literal: 'a' or '\n'.
+      const m = /^'(\\.|[^'\\\n]{1,2})'/u.exec(s.slice(i));
+      if (m) {
+        out += span("number", m[0]);
+        i += m[0].length;
+        continue;
+      }
+    }
+
     if (ch === '"') {
       let j = i + 1;
       while (j < s.length) {

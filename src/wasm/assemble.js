@@ -459,8 +459,14 @@ function encodeInstr(ins, ctx) {
       return bytes(0xfb, 0x02, ...u32(ins.typeIdx), ...u32(ins.fieldIdx));
     case "struct.set":
       return bytes(0xfb, 0x05, ...u32(ins.typeIdx), ...u32(ins.fieldIdx));
+    case "array.new":
+      return bytes(0xfb, 0x06, ...u32(ins.typeIdx));
     case "array.new_default":
       return bytes(0xfb, 0x07, ...u32(ins.typeIdx));
+    case "array.fill":
+      return bytes(0xfb, 0x10, ...u32(ins.typeIdx));
+    case "array.copy":
+      return bytes(0xfb, 0x11, ...u32(ins.typeIdx), ...u32(ins.srcTypeIdx ?? ins.typeIdx));
     case "array.new_fixed":
       return bytes(0xfb, 0x08, ...u32(ins.typeIdx), ...u32(ins.arity));
     case "array.get":

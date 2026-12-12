@@ -285,6 +285,20 @@ print(true)
 print(str(3) + " points")
 ```
 
+### panic and assert
+
+`panic(message)` stops the program with a message. Use it when something has gone wrong that the program cannot recover from.
+
+`assert(condition)` stops the program when the condition is false, with the line of the assert in the message. `assert(condition, message)` uses your message instead. Asserts check what you believe is true, and catch the mistake close to where it happened.
+
+```text
+fn average(xs: f64[]) -> f64
+  assert(xs.len > 0, "average of no numbers")
+  ...
+```
+
+The command line prints `panic: ` and the message. A page that calls into Indy sees a JavaScript `IndyPanic` error.
+
 ## Modules and shared names
 
 A program can be split into named groups. Names in one group do not collide with the same names in another. You reach them with a dot.
@@ -449,7 +463,7 @@ The step is a constant other than `0`. With a negative step the range counts dow
 
 ### match
 
-`match` compares a value against arms, from top to bottom. The first arm that fits runs. An arm with `=>` holds one expression on the same line. An arm without it holds an indented block.
+`match` compares a value against arms, from top to bottom. The first arm that fits runs. An arm with `=>` holds one expression or one statement (such as `count += 1` or `return x`) on the same line. An arm without it holds an indented block.
 
 ```text
 fn size(n: i32) -> string
@@ -517,7 +531,7 @@ The two sides of `+ - * / %` must be the same numeric type. `"ab" + "c"` is the 
 
 `==` equal, `!=` not equal, `<` `>` `<=` `>=` ordered.
 
-The result is a `bool`. Compare values of the same type. `==` and `!=` can also compare a nullable value with a value of its inner type or with `null`. Strings compare by text. Structs and arrays compare by identity. An `Extern` value uses JavaScript strict equality. Reference types support equality comparisons.
+The result is a `bool`. Compare values of the same type. `==` and `!=` can also compare a nullable value with a value of its inner type or with `null`. Strings compare by text, and `<` puts them in dictionary order. Structs and arrays compare by identity. An `Extern` value uses JavaScript strict equality. Reference types support equality comparisons.
 
 ### and, or, not
 
@@ -648,6 +662,57 @@ A string is written in double quotes. Inside a string:
 | `\{expr}` | the value of `expr`, turned into text |
 
 `+` joins strings. If either side is a string, the other side is converted when it is a number or a bool.
+
+### Characters
+
+`'a'` is the number of one character, an `i32` (`'a'` is `97`). It takes the same escapes as a string, plus `\'` and `\0`. Use it to compare and compute with characters:
+
+```text
+if c >= 'a' and c <= 'z'
+  out += chr(c - 'a' + 'A')
+```
+
+`chr(n)` is the one-character string for a number.
+
+### Working with text
+
+| Expression | Result |
+|---|---|
+| `s.len` | number of UTF-16 units (letters, for most text) |
+| `s[i]` | the unit at `i`, an `i32`. Past the end stops the program. |
+| `s[a..b]` | the text from `a` up to but not including `b` |
+| `for c in s` | each unit in turn, as an `i32` |
+| `s.find(part)` | first index of `part`, or `-1` |
+| `s.find_from(part, i)` | first index at or after `i`, or `-1` |
+| `s.find_last(part)` | last index, or `-1` |
+| `s.contains(part)` | `true` if `part` appears |
+| `s.starts_with(part)`, `s.ends_with(part)` | `true` or `false` |
+| `s.upper()`, `s.lower()` | the text in upper or lower case |
+| `s.trim()`, `s.trim_start()`, `s.trim_end()` | without spaces and line breaks at the ends |
+| `s.replace(old, new)` | every `old` replaced with `new` |
+| `s.repeat(n)` | `n` copies joined |
+| `s.split(sep)` | a `string[]` of the pieces between each `sep`. `""` splits into characters. |
+| `s.lines()` | the lines, without `\n` or `\r\n` |
+| `parts.join(sep)` | a `string[]` joined with `sep` between |
+| `a < b`, `a <= b`, ... | dictionary order by unit |
+
+```text
+for row in "x 1\ny 2".lines()
+  let cells = row.split(" ")
+  print(cells[0] + " = " + str(i32(cells[1]) * 10))
+```
+
+A string cannot be changed in place. Every method gives a new string.
+
+### Reading numbers from text
+
+The number conversions also read text. `i32("42")` is `42`. Spaces at the ends, a sign, `_` between digits, and `0x`, `0b`, `0o` prefixes are allowed. When the text is not a number, or the number does not fit, the program stops with a message:
+
+```text
+panic: "12x" is not an i32
+```
+
+Give a second value to get that value instead: `i32(text, -1)` is `-1` for bad text. This works for `i32`, `u32`, `i64`, and `f64`. `f64` also reads `2.5`, `1e3`, and `Infinity`.
 
 ## Arrays
 

@@ -1,0 +1,74 @@
+fn count_vowels(s: string) -> i32
+  mut n = 0
+  for c in s.lower()
+    match c
+      'a', 'e', 'i', 'o', 'u' => n += 1
+  n
+
+fn caesar(s: string, shift: i32) -> string
+  mut out = ""
+  for c in s
+    if c >= 'a' and c <= 'z'
+      out += chr('a' + (c - 'a' + shift) % 26)
+    else
+      out += chr(c)
+  out
+
+fn main()
+  let s = "Hello, World"
+  print(s.len)
+  print(s[0])
+  print(s[0] == 'H')
+  print(s[7..12])
+  print(s[0..0] + "|")
+  print(s.find("World"))
+  print(s.find("xyz"))
+  print(s.find_from("o", 5))
+  print(s.find_last("o"))
+  print(s.contains("lo,"))
+  print(s.starts_with("Hell"))
+  print(s.ends_with("World"))
+  print(s.ends_with("Hello, World!"))
+  print(s.upper())
+  print(s.lower())
+  print("[" + "  pad  ".trim() + "]")
+  print("[" + "  pad  ".trim_start() + "]")
+  print("[" + "  pad  ".trim_end() + "]")
+  print(s.replace("l", "L"))
+  print("ab".repeat(3) + "|" + "x".repeat(0) + "|")
+
+  let parts = "a,b,,c".split(",")
+  print(parts.len)
+  print(parts.join(" + "))
+  print("abc".split("").join("-"))
+  print("one::two".split("::").join(" "))
+  let rows = "x 1\r\ny 2\nz 3\n".lines()
+  print(rows.len)
+  for row in rows
+    let cells = row.split(" ")
+    print(cells[0] + "=" + str(i32(cells[1]) * 10))
+
+  print(i32("42") + 1)
+  print(i32(" -17 "))
+  print(i32("0xff"))
+  print(i32("0b1010"))
+  print(i32("1_000"))
+  print(i32("12x", -1))
+  print(i32("2147483648", -1))
+  print(i32("-2147483648"))
+  print(i64("-9223372036854775808"))
+  print(u32("4294967295"))
+  print(u32("-1", 7))
+  print(f64("2.5") * 2.0)
+  print(f64("1e3"))
+  print(f64("abc", -1.0))
+
+  print("abc" < "abd")
+  print("b" > "abc")
+  print("abc" <= "abc")
+  print(chr(65) + chr('b'))
+  print(chr(0x1F600).len)
+  print(count_vowels("Programming In Indy"))
+  print(caesar("hello, world", 3))
+  print('\n')
+  print('\'')

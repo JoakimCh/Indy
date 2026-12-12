@@ -127,6 +127,27 @@ export function lex(source, { line = 1, col = 1, fragment = false, indentTabWidt
     const startLine = line;
     const startCol = col;
 
+    if (ch === "'") {
+      // 'a' is the number of one character (its Unicode code point).
+      advance();
+      let text = "";
+      if (peek() === "\\") {
+        advance();
+        const esc = advance();
+        const map = { n: "\n", t: "\t", r: "\r", 0: "\0", "'": "'", '"': '"', "\\": "\\" };
+        if (!(esc in map)) throw new LexError(`unknown escape '\\${esc}' in a character`, startLine, startCol);
+        text = map[esc];
+      } else {
+        while (peek() && peek() !== "'" && peek() !== "\n") text += advance();
+      }
+      if (peek() !== "'") throw new LexError("a character is written like 'a', with one character between single quotes", startLine, startCol);
+      advance();
+      const points = [...text];
+      if (points.length !== 1) throw new LexError("a character is written like 'a', with one character between single quotes", startLine, startCol);
+      const code = points[0].codePointAt(0);
+      push("INT", code, startLine, startCol, String(code));
+      continue;
+    }
     if (ch === '"') {
       advance();
       const parts = [];

@@ -82,6 +82,10 @@ function writeMeta(metaPath, meta) {
 
 function report(error, inputFile) {
   const { line, col, endCol, file = error.file ?? inputFile } = error.span ?? error;
+  if (error.name === "IndyPanic") {
+    console.error(`panic: ${error.message}`);
+    return;
+  }
   if (!file || line == null || col == null) {
     console.error(error.message);
     return;

@@ -43,10 +43,12 @@ import {
   matchIsExhaustive,
   subscriptAsIndex,
   typeOfExpr,
+  parseCall,
 } from "./check-expressions.js";
 import { lookupName, moduleRecord, visibleMember } from "./resolve-names.js";
 import { optimizeFunctions } from "./optimize.js";
 import { ARENA_MODULE } from "./arena.js";
+import { STD_MODULE } from "./std.js";
 import { SIMD_ARITHMETIC, SIMD_BUILTINS } from "./simd.js";
 import { emitWat } from "./emit_wat.js";
 import { assemble } from "../wasm/assemble.js";
@@ -214,6 +216,24 @@ function analyze(program) {
     params: [{ name: "v", type: null }],
     returnType: tyString(),
   });
+  // Builtins with fixed parameter types whose code is a fixed sequence.
+  const typedBuiltins = [
+    ["chr", [["code", tyI32()]], tyString(), [{ op: "call_import", importKey: "wasm:js-string.fromCodePoint" }]],
+    ["panic", [["message", tyString()]], tyVoid(), [{ op: "call_import", importKey: "env.__indy_panic" }, { op: "unreachable" }]],
+    ["__substring", [["s", tyString()], ["start", tyI32()], ["end", tyI32()]], tyString(),
+      [{ op: "call_import", importKey: "wasm:js-string.substring" }]],
+  ];
+  for (const [name, params, returnType, ops] of typedBuiltins) {
+    funcs.set(name, {
+      name,
+      builtin: true,
+      typed: true,
+      ops,
+      params: params.map(([pname, type]) => ({ name: pname, type })),
+      returnType,
+    });
+  }
+  funcs.set("assert", { name: "assert", builtin: true, assert: true, params: [], returnType: tyVoid() });
   for (const [name, intr] of Object.entries(INTRINSICS)) {
     funcs.set(name, {
       name,
@@ -407,6 +427,15 @@ function analyze(program) {
       hasMut,
     };
     funcs.set(fn.name, info);
+    if (fn.moduleName === STD_MODULE) {
+      // std `string_split` is the method `s.split`; `strings_join` is `parts.join`.
+      const [, owner, method] = info.shortName.match(/^(strings?)_(.+)$/) ?? [];
+      if (owner) {
+        const key = owner === "string" ? "string" : "string[]";
+        if (!methods.has(key)) methods.set(key, new Map());
+        methods.get(key).set(method, info);
+      }
+    }
     if (fn.methodOf) {
       if (!methods.has(fn.methodOf)) methods.set(fn.methodOf, new Map());
       const table = methods.get(fn.methodOf);
@@ -714,6 +743,7 @@ function lower(program, ctx, optimize) {
     { module: "env", name: "str_f64", params: ["f64"], results: ["ref_extern"] },
     { module: "env", name: "str_bool", params: ["i32"], results: ["ref_extern"] },
     { module: "env", name: "__indy_ref_eq", params: ["externref", "externref"], results: ["i32"] },
+    { module: "env", name: "__indy_panic", params: ["externref"], results: [] },
     {
       module: "wasm:js-string",
       name: "concat",
@@ -775,21 +805,26 @@ function lower(program, ctx, optimize) {
     // anyway, so its body is checked even when unused.
     if (!fn.extern && isInline(fn)) lowerFunction(fn, ctx, toolsFor());
   }
+  // Library functions (the arena and std modules) are lowered only when
+  // something calls them, then the unused ones are dropped.
+  const isLibrary = (fn) => fn.moduleName === ARENA_MODULE || fn.moduleName === STD_MODULE;
+  const libraryFns = new Map(program.funcs.filter((fn) => !fn.extern && isLibrary(fn)).map((fn) => [fn.name, fn]));
   for (const fn of program.funcs) {
-    if (!fn.extern && !isInline(fn) && fn.moduleName !== ARENA_MODULE) lowerDefinedFunction(fn);
+    if (!fn.extern && !isInline(fn) && !isLibrary(fn)) lowerDefinedFunction(fn);
   }
-  const usesArena = ctx.profile === "systems" && funcIris.some(
-    (fn) => fn.body.some((ins) => ins.op === "call" && ins.func.startsWith(`${ARENA_MODULE}.`))
-  );
-  if (usesArena) {
-    for (const fn of program.funcs) {
-      if (fn.moduleName === ARENA_MODULE) lowerDefinedFunction(fn);
+  for (let scanned = 0; scanned < funcIris.length; scanned++) {
+    for (const ins of funcIris[scanned].body) {
+      if (ins.op !== "call" || !libraryFns.has(ins.func)) continue;
+      const fn = libraryFns.get(ins.func);
+      libraryFns.delete(ins.func);
+      lowerDefinedFunction(fn);
     }
   }
+  const usesArena = funcIris.some((fn) => fn.name.startsWith(`${ARENA_MODULE}.`));
 
   if (optimize) optimizeFunctions(funcIris);
-  if (usesArena) {
-    funcIris = retainUsedArenaFunctions(funcIris);
+  {
+    funcIris = retainUsedLibraryFunctions(funcIris);
     funcIris.forEach(({ name }, index) => funcIndex.set(name, index));
     for (const fn of funcIris) {
       for (const ins of fn.body) {
@@ -868,8 +903,8 @@ function lower(program, ctx, optimize) {
   };
 }
 
-function retainUsedArenaFunctions(functions) {
-  const isHelper = (name) => name.startsWith(`${ARENA_MODULE}.`);
+function retainUsedLibraryFunctions(functions) {
+  const isHelper = (name) => name.startsWith(`${ARENA_MODULE}.`) || name.startsWith(`${STD_MODULE}.`);
   const helpers = new Map(functions.filter((fn) => isHelper(fn.name)).map((fn) => [fn.name, fn]));
   const used = new Set();
   function followCalls(fn) {
@@ -1201,6 +1236,13 @@ function emitExpression(expr, env, ctx, tools, state, expected = null) {
     case "ArrayNew": {
       const el = t.element;
       const typeIdx = tools.ensureArrayHeap(el);
+      if (el.kind === "string") {
+        // Text slots start as "" rather than null.
+        body.push({ op: "string.const", value: tools.intern("") });
+        emitExpression(expr.length, env, ctx, tools, state);
+        body.push({ op: "array.new", typeIdx });
+        break;
+      }
       emitExpression(expr.length, env, ctx, tools, state);
       body.push({ op: "array.new_default", typeIdx });
       break;
@@ -1245,6 +1287,11 @@ function emitExpression(expr, env, ctx, tools, state, expected = null) {
         }
       }
       const objT = typeOfExpr(expr.object, env, ctx, tools);
+      if (expr.name === "len" && objT.kind === "string") {
+        emitExpression(expr.object, env, ctx, tools, state);
+        body.push({ op: "call_import", importKey: "wasm:js-string.length" });
+        break;
+      }
       if (expr.name === "len" && objT.kind === "array") {
         emitExpression(expr.object, env, ctx, tools, state);
         body.push({ op: "array.len" });
@@ -1268,6 +1315,13 @@ function emitExpression(expr, env, ctx, tools, state, expected = null) {
         emitMemViewLoad(objT, expr.object, expr.index, env, ctx, tools, state);
         break;
       }
+      if (objT.kind === "string") {
+        // The UTF-16 code unit; out of range traps.
+        emitExpression(expr.object, env, ctx, tools, state);
+        emitExpression(expr.index, env, ctx, tools, state);
+        body.push({ op: "call_import", importKey: "wasm:js-string.charCodeAt" });
+        break;
+      }
       if (tools.optimize) {
         // A const table read at a known index is the literal itself.
         const table = constTableOf(expr.object, env, ctx);
@@ -1284,6 +1338,11 @@ function emitExpression(expr, env, ctx, tools, state, expected = null) {
       break;
     }
     case "SliceRange":
+      if (t.kind === "string") {
+        for (const part of [expr.object, expr.start, expr.end]) emitExpression(part, env, ctx, tools, state);
+        body.push(stdCall("slice"));
+        break;
+      }
       emitSliceRange(expr, t, env, ctx, tools, state);
       break;
     case "Call": {
@@ -1305,6 +1364,21 @@ function emitExpression(expr, env, ctx, tools, state, expected = null) {
         emitMemoryBuiltin(name, expr, env, ctx, tools, state);
         break;
       }
+      if (fn.typed) {
+        expr.args.forEach((arg, i) => emitExpression(arg, env, ctx, tools, state, fn.params[i].type));
+        body.push(...fn.ops.map((ins) => ({ ...ins })));
+        break;
+      }
+      if (fn.assert) {
+        emitExpression(expr.args[0], env, ctx, tools, state);
+        body.push({ op: "i32.eqz" }, { op: "if", result: null });
+        if (expr.args[1]) emitExpression(expr.args[1], env, ctx, tools, state, tyString());
+        else {
+          body.push({ op: "string.const", value: tools.intern(`assertion failed at line ${expr.span.line}`) });
+        }
+        body.push({ op: "call_import", importKey: "env.__indy_panic" }, { op: "unreachable" }, { op: "end" });
+        break;
+      }
       if (fn.simd) {
         emitSimdCall(fn.simd, expr.args, env, ctx, tools, state);
         break;
@@ -1324,6 +1398,13 @@ function emitExpression(expr, env, ctx, tools, state, expected = null) {
         break;
       }
       if (fn.convert) {
+        const parser = parseCall(expr, fn, env, ctx, tools);
+        if (parser) {
+          emitExpression(expr.args[0], env, ctx, tools, state);
+          if (expr.args[1]) emitExpression(expr.args[1], env, ctx, tools, state, fn.convert);
+          body.push(stdCall(parser));
+          break;
+        }
         const from = convertSource(expr, fn, env, ctx, tools);
         emitExpression(expr.args[0], env, ctx, tools, state, from);
         const op = conversionOp(from.kind, fn.convert.kind);
@@ -1425,6 +1506,12 @@ function emitExpression(expr, env, ctx, tools, state, expected = null) {
       emitExpression(expr.right, env, ctx, tools, state, isInt(rt) ? rt : null);
       if (t.kind === "f32x4") {
         body.push({ op: `f32x4.${SIMD_ARITHMETIC.get(expr.op)}` });
+        break;
+      }
+      if (lt.kind === "string" && rt.kind === "string" && expr.op !== "==" && expr.op !== "!=") {
+        // compare gives -1, 0, or 1 in UTF-16 code unit order.
+        body.push({ op: "call_import", importKey: "wasm:js-string.compare" }, { op: "i32.const", value: 0 });
+        body.push({ op: numberOp(expr.op, tyI32()) });
         break;
       }
       if (isRefType(lt)) {
@@ -3094,6 +3181,11 @@ function mutArgLocal(arg, fn, taken, state) {
   return index;
 }
 
+/** A call to a std library function; lowering adds the function when used. */
+function stdCall(name) {
+  return { op: "call", func: `${STD_MODULE}.${name}` };
+}
+
 /** The value, if any, is on the stack. */
 function emitReturn(state) {
   const target = state.fnState?.inlineReturn;
@@ -3533,8 +3625,9 @@ function emitForEach(stmt, ctxx, state) {
   const { body, env, addLocal, localIndex, mutableLocals, typeExpr, emitExpr } = ctxx;
   const iterT = typeExpr(stmt.header.iter);
   const isSlice = iterT.kind === "memslice";
-  if (iterT.kind !== "array" && !isSlice) err("for-in expects an array or slice", stmt.header.iter.span);
-  const element = isSlice ? memViewElementType(iterT) : iterT.element;
+  const isText = iterT.kind === "string";
+  if (iterT.kind !== "array" && !isSlice && !isText) err("for-in expects an array, slice, or string", stmt.header.iter.span);
+  const element = isSlice ? memViewElementType(iterT) : isText ? tyI32() : iterT.element;
   const arrLocal = addLocal(`$arr${ctxx.locals.length}`, iterT, false);
   const iLocal = addLocal(`$i${ctxx.locals.length}`, tyI32(), true);
   emitExpr(stmt.header.iter);
@@ -3562,6 +3655,7 @@ function emitForEach(stmt, ctxx, state) {
   body.push({ op: "local.get", index: iLocal });
   body.push({ op: "local.get", index: arrLocal });
   if (isSlice) emitSliceLength(body);
+  else if (isText) body.push({ op: "call_import", importKey: "wasm:js-string.length" });
   else body.push({ op: "array.len" });
   body.push({ op: "i32.ge_s" });
   body.push({ op: "br_if", depth: 1 });
@@ -3575,6 +3669,9 @@ function emitForEach(stmt, ctxx, state) {
     body.push({ op: "i32.wrap_i64" }, { op: "local.get", index: iLocal });
     body.push({ op: "i32.const", value: memViewStride(iterT) }, { op: "i32.mul" }, { op: "i32.add" });
     emitViewLoad(iterT, body, 0);
+  } else if (isText) {
+    body.push({ op: "local.get", index: iLocal });
+    body.push({ op: "call_import", importKey: "wasm:js-string.charCodeAt" });
   } else {
     body.push({ op: "local.get", index: iLocal });
     body.push({ op: "array.get", typeIdx: ctxx.tools.ensureArrayHeap(element) });

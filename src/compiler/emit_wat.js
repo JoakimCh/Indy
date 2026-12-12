@@ -201,8 +201,14 @@ function formatInstr(ins, ir, funcImports) {
       return `struct.get ${typeRef(ir, ins.typeIdx)} ${ins.fieldIdx}`;
     case "struct.set":
       return `struct.set ${typeRef(ir, ins.typeIdx)} ${ins.fieldIdx}`;
+    case "array.new":
+      return `array.new ${typeRef(ir, ins.typeIdx)}`;
     case "array.new_default":
       return `array.new_default ${typeRef(ir, ins.typeIdx)}`;
+    case "array.fill":
+      return `array.fill ${typeRef(ir, ins.typeIdx)}`;
+    case "array.copy":
+      return `array.copy ${typeRef(ir, ins.typeIdx)} ${typeRef(ir, ins.srcTypeIdx ?? ins.typeIdx)}`;
     case "array.new_fixed":
       return `array.new_fixed ${typeRef(ir, ins.typeIdx)} ${ins.arity}`;
     case "array.get":

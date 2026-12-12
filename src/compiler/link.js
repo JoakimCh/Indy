@@ -5,6 +5,7 @@
 import { parseSource } from "./parser.js";
 import { TypeError } from "./types.js";
 import { ARENA_MODULE, ARENA_SOURCE } from "./arena.js";
+import { STD_MODULE, STD_SOURCE } from "./std.js";
 
 const RESERVED_MODULES = new Set(["global", "env"]);
 
@@ -364,6 +365,9 @@ export function linkProgram(program, options = {}) {
     mangleModule(arena, ARENA_MODULE);
     modules.push({ ...arena, name: ARENA_MODULE });
   }
+  const std = parseSource(STD_SOURCE);
+  mangleModule(std, STD_MODULE);
+  modules.push({ ...std, name: STD_MODULE });
   const structs = [...program.structs];
   const aliases = [...program.aliases];
   const consts = [...program.consts];

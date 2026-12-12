@@ -1,2 +1,7 @@
+struct Box
+  n: i32
+
 fn main()
-  print("a" < "b")
+  let a = Box(n: 1)
+  let b = Box(n: 2)
+  print(a < b)

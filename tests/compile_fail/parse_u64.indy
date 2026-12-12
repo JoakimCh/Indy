@@ -1,0 +1,2 @@
+fn main()
+  let n = u64("5")

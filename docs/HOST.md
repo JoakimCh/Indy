@@ -31,6 +31,10 @@ Always available to the compiler host:
 - `print_str` — receives a JS string (Indy `print`)
 - `str_i32` / `str_i64` / `str_f64` / `str_bool` — number/bool → string
 - `__indy_ref_eq` — string and `Extern` equality for modules that use it
+- `__indy_panic` — throws an `IndyPanic` error (exported from `indy-runtime.js`) for `panic` and failed `assert`
+- `__indy_str_*` — string methods that JavaScript already does well (`find`, `upper`, `trim`, `replace`, reading an `f64`)
+
+A module imports only the ones it uses.
 
 Declare your own imports with `extern fn` in Indy; pass matching functions as `extraEnv` / `options.env`.
 

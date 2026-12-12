@@ -326,9 +326,17 @@ class Parser {
       }
       if (this.at("FATARROW")) {
         this.advance();
-        const value = this.parseExpr();
-        this.expect("NEWLINE", "expected newline after match arm");
-        arms.push({ patterns, guard, value, span: spanOf(armStart) });
+        if (expressionOnly) {
+          const value = this.parseExpr();
+          this.expect("NEWLINE", "expected newline after match arm");
+          arms.push({ patterns, guard, value, span: spanOf(armStart) });
+        } else {
+          // A statement match also takes `pattern => n += 1` or `=> return x`.
+          const part = this.parseInlineStmt();
+          this.expect("NEWLINE", "expected newline after match arm");
+          if (part.expr) arms.push({ patterns, guard, value: part.expr, span: spanOf(armStart) });
+          else arms.push({ patterns, guard, body: ast.block([part.stmt], part.stmt.span), span: spanOf(armStart) });
+        }
       } else {
         if (expressionOnly) this.expect("FATARROW", "expected => after the pattern");
         this.expect("NEWLINE", "expected => or a newline after match pattern");
