@@ -98,6 +98,9 @@ function walkExpr(node, fn) {
     case "ArrayLit":
       node.elements.forEach((e) => walkExpr(e, fn));
       break;
+    case "MutArg":
+      walkExpr(node.target, fn);
+      break;
     case "StringLit":
       for (const p of node.parts) {
         if (p.kind === "expr") walkExpr(p.value, fn);

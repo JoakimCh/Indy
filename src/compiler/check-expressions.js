@@ -322,6 +322,10 @@ function checkExpression(expr, env, ctx, tools, expected) {
       }
       expr.args.forEach((a, i) => {
         const p = fn.params[i + offset];
+        if (a.kind === "MutArg" || p.mutable) {
+          checkMutArg(a, p, fn, env, ctx);
+          return;
+        }
         const at = typeOfExpr(a, env, ctx, tools, p.type);
         if (!isAssignable(at, p.type) && !(fn.anySlice && at.kind === "memslice")) {
           err(`arg ${i} expects ${typeName(p.type)}, got ${typeName(at)}`, a.span);
@@ -402,6 +406,9 @@ function checkExpression(expr, env, ctx, tools, expected) {
       err(`unknown operator ${expr.op}`, expr.span);
       break;
     }
+    case "MutArg":
+      err("mut arguments are only for functions with mut parameters", expr.span);
+      break;
     default:
       err(`cannot type ${expr.kind}`, expr.span);
   }
@@ -439,6 +446,24 @@ export function intOpTypes(expr, fn, env, ctx, tools, expected) {
     }
   }
   return { width, result: fn.intOp?.bool ? tyBool() : width };
+}
+
+function checkMutArg(arg, param, fn, env, ctx) {
+  const callee = fn.shortName || fn.name;
+  if (arg.kind !== "MutArg") {
+    err(`'${param.name}' is a mut parameter of ${callee}. Pass a mutable local as \`mut name\`.`, arg.span);
+  }
+  if (!param.mutable) {
+    err(`'${param.name}' is not a mut parameter of ${callee}; drop mut`, arg.span);
+  }
+  const target = arg.target;
+  if (target.kind !== "Ident" || lookupName(target.name, env, ctx)?.kind !== "local") {
+    err("a mut argument must name a local variable", arg.span);
+  }
+  const type = env.types.get(target.name);
+  if (!typeEquals(type, param.type)) {
+    err(`mut ${param.name} expects ${typeName(param.type)}, got ${typeName(type)}`, arg.span);
+  }
 }
 
 export function checkIndex(index, env, ctx, tools) {

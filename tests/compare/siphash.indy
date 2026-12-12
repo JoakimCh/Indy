@@ -14,17 +14,8 @@ export fn output_ptr() -> i32
 export fn input_ptr() -> i32
   INPUT
 
-struct Sip
-  v0: i64
-  v1: i64
-  v2: i64
-  v3: i64
-
-fn Sip.round(self)
-  mut v0 = self.v0
-  mut v1 = self.v1
-  mut v2 = self.v2
-  mut v3 = self.v3
+# The state words are the caller's locals, as in the C macro.
+fn sip_round(mut v0: i64, mut v1: i64, mut v2: i64, mut v3: i64)
   v0 += v1
   v1 = rotl(v1, 13) ^ v0
   v0 = rotl(v0, 32)
@@ -35,38 +26,30 @@ fn Sip.round(self)
   v2 += v1
   v1 = rotl(v1, 17) ^ v2
   v2 = rotl(v2, 32)
-  self.v0 = v0
-  self.v1 = v1
-  self.v2 = v2
-  self.v3 = v3
 
-fn Sip.absorb(self, m: i64)
-  self.v3 ^= m
-  self.round()
-  self.round()
-  self.v0 ^= m
+fn absorb(mut v0: i64, mut v1: i64, mut v2: i64, mut v3: i64, m: i64)
+  v3 ^= m
+  sip_round(mut v0, mut v1, mut v2, mut v3)
+  sip_round(mut v0, mut v1, mut v2, mut v3)
+  v0 ^= m
 
 export fn run(len: i32)
   let k0 = load_i64(KEY)
   let k1 = load_i64(KEY + 8)
-  let s = Sip(
-    k0 ^ 0x736f6d6570736575,
-    k1 ^ 0x646f72616e646f6d,
-    k0 ^ 0x6c7967656e657261,
-    k1 ^ 0x7465646279746573,
-  )
+  mut v0 = k0 ^ 0x736f6d6570736575
+  mut v1 = k1 ^ 0x646f72616e646f6d
+  mut v2 = k0 ^ 0x6c7967656e657261
+  mut v3 = k1 ^ 0x7465646279746573
   let words = view_i64(INPUT)
   let full = len >> 3
   for i in 0..full
-    s.absorb(words[i])
+    absorb(mut v0, mut v1, mut v2, mut v3, words[i])
   mut b = i32_i64(len) << 56
   let tail = INPUT + full * 8
   for i in 0..len & 7
     b |= i32_i64(load_u8(tail + i)) << i32_i64(8 * i)
-  s.absorb(b)
-  s.v2 ^= 0xff
-  s.round()
-  s.round()
-  s.round()
-  s.round()
-  store_i64(OUTPUT, s.v0 ^ s.v1 ^ s.v2 ^ s.v3)
+  absorb(mut v0, mut v1, mut v2, mut v3, b)
+  v2 ^= 0xff
+  for i in 0..4
+    sip_round(mut v0, mut v1, mut v2, mut v3)
+  store_i64(OUTPUT, v0 ^ v1 ^ v2 ^ v3)

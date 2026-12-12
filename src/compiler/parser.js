@@ -99,7 +99,10 @@ class Parser {
     const args = [];
     if (this.at("RPAREN")) return args;
     for (;;) {
-      if (this.at("IDENT") && this.tokens[this.pos + 1]?.kind === "COLON") {
+      if (this.at("MUT")) {
+        const mutTok = this.advance();
+        args.push({ kind: "MutArg", target: this.parseExpr(), span: spanOf(mutTok) });
+      } else if (this.at("IDENT") && this.tokens[this.pos + 1]?.kind === "COLON") {
         const nameTok = this.advance();
         this.advance();
         args.push(ast.labeledArg(nameTok.value, this.parseExpr(), spanOf(nameTok)));
@@ -615,6 +618,8 @@ class Parser {
     const params = [];
     if (!this.at("RPAREN")) {
       for (;;) {
+        const mutable = this.at("MUT");
+        if (mutable) this.advance();
         const pname = this.expect("IDENT");
         let ptype = null;
         if (this.at("COLON")) {
@@ -623,7 +628,14 @@ class Parser {
         } else if (!(methodOf && params.length === 0 && pname.value === "self")) {
           throw new ParseError(`expected : and a type after '${pname.value}'`, pname.line, pname.col);
         }
-        params.push(ast.param(pname.value, ptype, spanOf(pname)));
+        const param = ast.param(pname.value, ptype, spanOf(pname));
+        if (mutable) {
+          if (methodOf && params.length === 0) {
+            throw new ParseError("self is already shared with the caller; drop mut", pname.line, pname.col);
+          }
+          param.mutable = true;
+        }
+        params.push(param);
         if (!this.at("COMMA")) break;
         this.advance();
         if (this.at("RPAREN")) break;

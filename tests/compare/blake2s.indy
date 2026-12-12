@@ -4,7 +4,6 @@ memory 18
 const KEY: i32 = 0
 const OUTPUT: i32 = 64
 const H: i32 = 256
-const V: i32 = 320
 const M: i32 = 384
 const TAIL: i32 = 512
 const INPUT: i32 = 4096
@@ -34,38 +33,56 @@ export fn output_ptr() -> i32
 export fn input_ptr() -> i32
   INPUT
 
-fn g(v: view_i32, a: i32, b: i32, c: i32, d: i32, x: i32, y: i32)
-  v[a] = v[a] + v[b] + x
-  v[d] = rotr(v[d] ^ v[a], 16)
-  v[c] = v[c] + v[d]
-  v[b] = rotr(v[b] ^ v[c], 12)
-  v[a] = v[a] + v[b] + y
-  v[d] = rotr(v[d] ^ v[a], 8)
-  v[c] = v[c] + v[d]
-  v[b] = rotr(v[b] ^ v[c], 7)
+# The four state words are the caller's locals, so v stays out of memory.
+fn g(mut a: i32, mut b: i32, mut c: i32, mut d: i32, x: i32, y: i32)
+  a += b + x
+  d = rotr(d ^ a, 16)
+  c += d
+  b = rotr(b ^ c, 12)
+  a += b + y
+  d = rotr(d ^ a, 8)
+  c += d
+  b = rotr(b ^ c, 7)
 
 fn compress(p: i32, t: i32, last: bool)
   let h = view_i32(H)
-  let v = view_i32(V)
   let m = view_i32(p)
-  for i in 0..8
-    v[i] = h[i]
-    v[i + 8] = IV[i]
-  v[12] ^= t
+  mut v0 = h[0]
+  mut v1 = h[1]
+  mut v2 = h[2]
+  mut v3 = h[3]
+  mut v4 = h[4]
+  mut v5 = h[5]
+  mut v6 = h[6]
+  mut v7 = h[7]
+  mut v8 = IV[0]
+  mut v9 = IV[1]
+  mut v10 = IV[2]
+  mut v11 = IV[3]
+  mut v12 = IV[4] ^ t
+  mut v13 = IV[5]
+  mut v14 = IV[6]
+  mut v15 = IV[7]
   if last
-    v[14] = ~v[14]
+    v14 = ~v14
   for r in 0..10
     let s = r * 16
-    g(v, 0, 4, 8, 12, m[SIGMA[s]], m[SIGMA[s + 1]])
-    g(v, 1, 5, 9, 13, m[SIGMA[s + 2]], m[SIGMA[s + 3]])
-    g(v, 2, 6, 10, 14, m[SIGMA[s + 4]], m[SIGMA[s + 5]])
-    g(v, 3, 7, 11, 15, m[SIGMA[s + 6]], m[SIGMA[s + 7]])
-    g(v, 0, 5, 10, 15, m[SIGMA[s + 8]], m[SIGMA[s + 9]])
-    g(v, 1, 6, 11, 12, m[SIGMA[s + 10]], m[SIGMA[s + 11]])
-    g(v, 2, 7, 8, 13, m[SIGMA[s + 12]], m[SIGMA[s + 13]])
-    g(v, 3, 4, 9, 14, m[SIGMA[s + 14]], m[SIGMA[s + 15]])
-  for i in 0..8
-    h[i] ^= v[i] ^ v[i + 8]
+    g(mut v0, mut v4, mut v8, mut v12, m[SIGMA[s]], m[SIGMA[s + 1]])
+    g(mut v1, mut v5, mut v9, mut v13, m[SIGMA[s + 2]], m[SIGMA[s + 3]])
+    g(mut v2, mut v6, mut v10, mut v14, m[SIGMA[s + 4]], m[SIGMA[s + 5]])
+    g(mut v3, mut v7, mut v11, mut v15, m[SIGMA[s + 6]], m[SIGMA[s + 7]])
+    g(mut v0, mut v5, mut v10, mut v15, m[SIGMA[s + 8]], m[SIGMA[s + 9]])
+    g(mut v1, mut v6, mut v11, mut v12, m[SIGMA[s + 10]], m[SIGMA[s + 11]])
+    g(mut v2, mut v7, mut v8, mut v13, m[SIGMA[s + 12]], m[SIGMA[s + 13]])
+    g(mut v3, mut v4, mut v9, mut v14, m[SIGMA[s + 14]], m[SIGMA[s + 15]])
+  h[0] ^= v0 ^ v8
+  h[1] ^= v1 ^ v9
+  h[2] ^= v2 ^ v10
+  h[3] ^= v3 ^ v11
+  h[4] ^= v4 ^ v12
+  h[5] ^= v5 ^ v13
+  h[6] ^= v6 ^ v14
+  h[7] ^= v7 ^ v15
 
 export fn run(len: i32)
   let h = view_i32(H)
