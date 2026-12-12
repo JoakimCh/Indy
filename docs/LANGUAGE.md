@@ -410,6 +410,17 @@ for i, x in xs
 
 `0..n` is the integers `0, 1, …, n - 1`. The end is not included, so `0..3` is `0`, `1`, `2`. `n` is an `i32`.
 
+Write `..=` to include the end, and `by` to take bigger steps or count down:
+
+```text
+for i in 1..=3          # 1, 2, 3
+for i in 0..10 by 3     # 0, 3, 6, 9
+for i in 10..0 by -2    # 10, 8, 6, 4, 2
+for i in 3..=0 by -1    # 3, 2, 1, 0
+```
+
+The step is a constant other than `0`. With a negative step the range counts down, and it is empty unless the start is above the end (or equal, with `..=`). A range never runs past its end, even near the largest `i32`.
+
 `for x in xs` walks an array or a systems-profile slice from the first element to the last. `for i, x in xs` also gives you the index, starting at `0`. The collection expression is evaluated once before the loop starts.
 
 `break` and `continue` work in `for` the same way as in `while`.

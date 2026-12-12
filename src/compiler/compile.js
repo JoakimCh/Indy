@@ -3306,8 +3306,15 @@ function tryUnrollRange(stmt, ctxx, state) {
   const first = constValue(stmt.header.start, env, ctx, state);
   const last = constValue(stmt.header.end, env, ctx, state);
   if (first === null || last === null) return false;
-  const trips = last - first;
-  if (trips < 1 || trips > UNROLL_MAX_TRIPS) return false;
+  const step = stmt.header.step ? constValue(stmt.header.step, env, ctx, state) : 1;
+  if (!step) return false;
+  const values = [];
+  for (let k = first; step > 0 ? k < last || (stmt.header.inclusive && k === last) : k > last || (stmt.header.inclusive && k === last); k += step) {
+    values.push(k);
+    if (values.length > UNROLL_MAX_TRIPS) return false;
+  }
+  const trips = values.length;
+  if (trips < 1) return false;
   if (exitsLoop(stmt.body.stmts)) return false;
   const assigned = new Set();
   collectAssigned(stmt.body.stmts, assigned);
@@ -3318,7 +3325,7 @@ function tryUnrollRange(stmt, ctxx, state) {
   const saved = saveBinding(env, localIndex, mutableLocals, stmt.name);
   const idx = addLocal(stmt.name, tyI32(), false, stmt.span);
   env.types.set(stmt.name, tyI32());
-  for (let k = first; k < last; k++) {
+  for (const k of values) {
     body.push({ op: "i32.const", value: k }, { op: "local.set", index: idx });
     fnState.constLocals.set(idx, k);
     ctxx.checkBlock(stmt.body, ctxx.expectedReturn, [stmt.name]);
@@ -3334,7 +3341,12 @@ function emitForRange(stmt, ctxx, state) {
   if (typeExpr(start).kind !== "i32" || typeExpr(end).kind !== "i32") {
     err("for range expects i32", stmt.span);
   }
+  const step = rangeStep(stmt, ctxx, state);
   if (ctxx.tools.optimize && tryUnrollRange(stmt, ctxx, state)) return;
+  if (step !== 1 || stmt.header.inclusive) {
+    emitSteppedRange(stmt, ctxx, state, step);
+    return;
+  }
   const sliceRange = getSliceRange(stmt, ctxx);
   const saved = saveBinding(env, localIndex, mutableLocals, stmt.name);
   const endLocal = addLocal(`$end${ctxx.locals.length}`, tyI32(), false);
@@ -3382,6 +3394,64 @@ function emitForRange(stmt, ctxx, state) {
   body.push({ op: "end" });
   body.push({ op: "end" });
   popLabel(state);
+  popLabel(state);
+  restoreBinding(env, localIndex, mutableLocals, stmt.name, saved);
+}
+
+/** The step of a `for` range: 1, or the constant after `by`. */
+function rangeStep(stmt, ctxx, state) {
+  const step = stmt.header.step;
+  if (!step) return 1;
+  if (ctxx.typeExpr(step).kind !== "i32") err("the step after by must be an i32", step.span);
+  const value = constValue(step, ctxx.env, ctxx.ctx, state);
+  if (value === null || value === 0) err("the step after by must be a constant other than 0, such as 2 or -1", step.span);
+  return value;
+}
+
+/**
+ * `for i in a..b by s` and `a..=b`. The loop stops before the counter would
+ * pass the end, comparing the distance left instead of the next value, so
+ * a range that ends near the largest i32 does not overflow.
+ */
+function emitSteppedRange(stmt, ctxx, state, step) {
+  const { body, env, addLocal, localIndex, mutableLocals, emitExpr } = ctxx;
+  const { start, end, inclusive } = stmt.header;
+  const up = step > 0;
+  const size = Math.abs(step);
+  const saved = saveBinding(env, localIndex, mutableLocals, stmt.name);
+  const endLocal = addLocal(`$end${ctxx.locals.length}`, tyI32(), false);
+  emitExpr(start);
+  emitExpr(end);
+  body.push({ op: "local.set", index: endLocal });
+  const idx = addLocal(stmt.name, tyI32(), true, stmt.span);
+  env.types.set(stmt.name, tyI32());
+  body.push({ op: "local.set", index: idx });
+  if (ctxx.tools.optimize) {
+    const assigned = new Set();
+    collectAssigned(stmt.body.stmts, assigned);
+    const bound = up ? start : end;
+    if (!assigned.has(stmt.name) && nonNegative(bound, env, ctxx.ctx, ctxx.tools, state)) ctxx.fnState.nonNegLocals.add(idx);
+  }
+  body.push({ op: "block" });
+  pushLabel(state, "break");
+  // Skip the loop when the range is empty.
+  body.push({ op: "local.get", index: idx }, { op: "local.get", index: endLocal });
+  body.push({ op: up ? (inclusive ? "i32.gt_s" : "i32.ge_s") : (inclusive ? "i32.lt_s" : "i32.le_s") });
+  body.push({ op: "br_if", depth: 0 });
+  body.push({ op: "loop" });
+  pushLabel(state, "loop");
+  emitForBody(stmt, ctxx, state, null);
+  // Stop when the distance left is smaller than one step (or equal, when
+  // the end itself is excluded).
+  const [a, b] = up ? [endLocal, idx] : [idx, endLocal];
+  body.push({ op: "local.get", index: a }, { op: "local.get", index: b }, { op: "i32.sub" });
+  body.push({ op: "i32.const", value: size }, { op: inclusive ? "i32.lt_u" : "i32.le_u" });
+  body.push({ op: "br_if", depth: 1 });
+  body.push({ op: "local.get", index: idx }, { op: "i32.const", value: step }, { op: "i32.add" });
+  body.push({ op: "local.set", index: idx }, { op: "br", depth: 0 });
+  body.push({ op: "end" });
+  popLabel(state);
+  body.push({ op: "end" });
   popLabel(state);
   restoreBinding(env, localIndex, mutableLocals, stmt.name, saved);
 }

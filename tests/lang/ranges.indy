@@ -1,0 +1,44 @@
+const K = [10, 11, 12, 13, 14, 15, 16, 17]
+
+fn line(a: i32, b: i32, s: i32) -> string
+  mut out = ""
+  for i in a..b by 3
+    out += "\{i} "
+  out
+
+fn main()
+  mut s = ""
+  for i in 0..=5
+    s += "\{i}"
+  print(s)
+  s = ""
+  for i in 10..0 by -2
+    s += "\{i} "
+  print(s)
+  s = ""
+  for i in 10..=0 by -5
+    s += "\{i} "
+  print(s)
+  print(line(0, 10, 3))
+  print(line(5, 5, 3))
+  s = ""
+  for i in 2147483640..=2147483647 by 3
+    s += "\{i} "
+  print(s)
+  s = ""
+  for i in -2147483647..=-2147483648 by -1
+    s += "\{i} "
+  print(s)
+  mut t = 0
+  for i in 0..8 by 2
+    t += K[i]
+  print(t)
+  for i in 7..=0 by -1
+    if i == 5 then continue
+    if i == 2 then break
+    t += i
+  print(t)
+  mut n = 0
+  for i in 0..=2147483647 by 1073741824
+    n += 1
+  print(n)

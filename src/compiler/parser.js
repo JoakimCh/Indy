@@ -649,16 +649,19 @@ class Parser {
       }
       this.expect("IN", "expected in");
       const first = this.parseExpr();
-      if (this.at("DOTDOT")) {
-        this.advance();
+      if (this.at("DOTDOT") || this.at("DOTDOTEQ")) {
+        const inclusive = this.advance().kind === "DOTDOTEQ";
         const end = this.parseExpr();
+        let step = null;
+        if (this.atWord("by")) {
+          this.advance();
+          step = this.parseExpr();
+        }
         this.expect("NEWLINE", "expected newline after for");
-        return ast.forStmt(
-          name.value,
-          { kind: "range", start: first, end },
-          this.parseBlock(),
-          spanOf(start)
-        );
+        const header = { kind: "range", start: first, end };
+        if (inclusive) header.inclusive = true;
+        if (step) header.step = step;
+        return ast.forStmt(name.value, header, this.parseBlock(), spanOf(start));
       }
       this.expect("NEWLINE", "expected newline after for");
       return ast.forStmt(
