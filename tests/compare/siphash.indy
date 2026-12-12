@@ -1,0 +1,72 @@
+# SipHash-2-4 with a 128-bit key, 64-bit output. Twin of siphash.c.
+memory 18
+
+const KEY: i32 = 0
+const OUTPUT: i32 = 64
+const INPUT: i32 = 4096
+
+export fn key_ptr() -> i32
+  KEY
+
+export fn output_ptr() -> i32
+  OUTPUT
+
+export fn input_ptr() -> i32
+  INPUT
+
+struct Sip
+  v0: i64
+  v1: i64
+  v2: i64
+  v3: i64
+
+fn Sip.round(self)
+  mut v0 = self.v0
+  mut v1 = self.v1
+  mut v2 = self.v2
+  mut v3 = self.v3
+  v0 += v1
+  v1 = rotl(v1, 13) ^ v0
+  v0 = rotl(v0, 32)
+  v2 += v3
+  v3 = rotl(v3, 16) ^ v2
+  v0 += v3
+  v3 = rotl(v3, 21) ^ v0
+  v2 += v1
+  v1 = rotl(v1, 17) ^ v2
+  v2 = rotl(v2, 32)
+  self.v0 = v0
+  self.v1 = v1
+  self.v2 = v2
+  self.v3 = v3
+
+fn Sip.absorb(self, m: i64)
+  self.v3 ^= m
+  self.round()
+  self.round()
+  self.v0 ^= m
+
+export fn run(len: i32)
+  let k0 = load_i64(KEY)
+  let k1 = load_i64(KEY + 8)
+  let s = Sip(
+    k0 ^ 0x736f6d6570736575,
+    k1 ^ 0x646f72616e646f6d,
+    k0 ^ 0x6c7967656e657261,
+    k1 ^ 0x7465646279746573,
+  )
+  let words = view_i64(INPUT)
+  let full = len >> 3
+  for i in 0..full
+    s.absorb(words[i])
+  mut b = i32_i64(len) << 56
+  let tail = INPUT + full * 8
+  for i in 0..len & 7
+    b |= i32_i64(load_u8(tail + i)) << i32_i64(8 * i)
+  s.absorb(b)
+  s.v2 ^= 0xff
+  s.round()
+  s.round()
+  s.round()
+  s.round()
+  store_i64(OUTPUT, s.v0 ^ s.v1 ^ s.v2 ^ s.v3)

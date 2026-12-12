@@ -1,0 +1,87 @@
+# SHA-1 (FIPS 180-4). Twin of sha1.c.
+memory 18
+
+const KEY: i32 = 0
+const OUTPUT: i32 = 64
+const STATE: i32 = 256
+const TAIL: i32 = 512
+const W: i32 = 1024
+const INPUT: i32 = 4096
+
+export fn key_ptr() -> i32
+  KEY
+
+export fn output_ptr() -> i32
+  OUTPUT
+
+export fn input_ptr() -> i32
+  INPUT
+
+# Big-endian 32-bit load.
+fn load_be(p: i32) -> i32
+  bswap(load_i32(p))
+
+fn block(p: i32)
+  let w = view_i32(W)
+  for i in 0..16
+    w[i] = load_be(p + 4 * i)
+  for i in 16..80
+    w[i] = rotl(w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16], 1)
+  let st = view_i32(STATE)
+  mut a = st[0]
+  mut b = st[1]
+  mut c = st[2]
+  mut d = st[3]
+  mut e = st[4]
+  for i in 0..80
+    mut f = 0
+    mut k = 0
+    if i < 20
+      f = (b & c) | (~b & d)
+      k = 0x5a827999
+    elif i < 40
+      f = b ^ c ^ d
+      k = 0x6ed9eba1
+    elif i < 60
+      f = (b & c) | (b & d) | (c & d)
+      k = 0x8f1bbcdc
+    else
+      f = b ^ c ^ d
+      k = 0xca62c1d6
+    let t = rotl(a, 5) + f + e + k + w[i]
+    e = d
+    d = c
+    c = rotl(b, 30)
+    b = a
+    a = t
+  st[0] += a
+  st[1] += b
+  st[2] += c
+  st[3] += d
+  st[4] += e
+
+export fn run(len: i32)
+  let st = view_i32(STATE)
+  st[0] = 0x67452301
+  st[1] = 0xefcdab89
+  st[2] = 0x98badcfe
+  st[3] = 0x10325476
+  st[4] = 0xc3d2e1f0
+  let full = len & ~63
+  mut pos = 0
+  while pos < full
+    block(INPUT + pos)
+    pos += 64
+  let rest = len - full
+  memory_fill(TAIL, 0, 128)
+  memory_copy(TAIL, INPUT + full, rest)
+  store_u8(TAIL + rest, 0x80)
+  mut n = 128
+  if rest < 56
+    n = 64
+  store_i64(TAIL + n - 8, bswap(i32_i64(len) * 8))
+  block(TAIL)
+  if n == 128
+    block(TAIL + 64)
+  for i in 0..5
+    store_i32(OUTPUT + 4 * i, bswap(st[i]))

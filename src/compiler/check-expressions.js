@@ -27,7 +27,35 @@ import {
 import { currentMod, lookupName, moduleRecord, visibleMember } from "./resolve-names.js";
 import { SIMD_ARITHMETIC } from "./simd.js";
 
+const BUILTIN_TYPE_NAMES = new Set([
+  "i32", "i64", "f64", "bool", "string", "Extern",
+  "view_i32", "view_u8", "view_u16", "view_i64", "view_f32", "view_f64",
+  "slice_f32", "slice_f64", "f32x4", "mask32x4",
+]);
+
+/**
+ * `K[i]` parses as "new array of K" because a capitalized name usually is a
+ * type. When `K` is a value (a const table or a local) it is indexing.
+ */
+export function subscriptAsIndex(expr, env, ctx) {
+  if (expr?.kind !== "ArrayNew" || expr.elementType?.kind !== "TypeNamed") return expr;
+  const name = expr.elementType.name;
+  const mod = currentMod(ctx);
+  if (BUILTIN_TYPE_NAMES.has(name) || ctx.structs.has(name) || ctx.aliases.has(name) ||
+      mod?.structs.has(name) || mod?.aliases.has(name)) return expr;
+  const hit = lookupName(name, env, ctx);
+  if (hit?.kind !== "local" && hit?.kind !== "const" && hit?.kind !== "var") return expr;
+  const index = expr.length;
+  expr.kind = "Index";
+  expr.object = { kind: "Ident", name, span: expr.elementType.span };
+  expr.index = index;
+  delete expr.elementType;
+  delete expr.length;
+  return expr;
+}
+
 export function typeOfExpr(expr, env, ctx, tools, expected = null) {
+  subscriptAsIndex(expr, env, ctx);
   // Each expression node belongs to one lexical scope. Unrolled copies may
   // use different Wasm locals, but retain the same source types and callees.
   const key = expected && typeName(expected);
@@ -77,7 +105,7 @@ function resolveCall(expr, env, ctx, tools) {
   err("expected a function or method name", callee.span);
 }
 
-const INTEGER_BINARY = new Set(["+", "-", "*", "/", "%", "&", "|", "^", "<<", ">>"]);
+const INTEGER_BINARY = new Set(["+", "-", "*", "/", "%", "&", "|", "^", "<<", ">>", ">>>"]);
 const COMPARISONS = new Set(["==", "!=", "<", ">", "<=", ">="]);
 
 export function binaryTypes(expr, env, ctx, tools, expected) {
@@ -246,6 +274,9 @@ function checkExpression(expr, env, ctx, tools, expected) {
       for (const arg of expr.args) {
         if (arg.kind === "LabeledArg") err("argument labels are only for struct constructors", arg.span);
       }
+      if (fn.intOp || fn.select) {
+        return intOpTypes(expr, fn, env, ctx, tools, expected).result;
+      }
       if (fn.arena || fn.simd) {
         if (ctx.profile !== "systems") err(`${name} requires 'profile systems'`, expr.span);
         if ((fn.arena || fn.simd.memory) && !ctx.memory) {
@@ -340,7 +371,7 @@ function checkExpression(expr, env, ctx, tools, expected) {
         if (lt.kind === "f32x4" && rt.kind === "f32x4") return lt;
         err(`vector ${expr.op} requires two f32x4 values. Use f32x4_splat to broadcast a scalar.`, expr.span);
       }
-      if (["&", "|", "^", "<<", ">>"].includes(expr.op)) {
+      if (["&", "|", "^", "<<", ">>", ">>>"].includes(expr.op)) {
         if (!isInt(lt) || !typeEquals(lt, rt)) err(`${expr.op} expects matching integers`, expr.span);
         return lt;
       }
@@ -374,6 +405,40 @@ function checkExpression(expr, env, ctx, tools, expected) {
     default:
       err(`cannot type ${expr.kind}`, expr.span);
   }
+}
+
+/**
+ * Width and result of a generic integer builtin (rotl, clz, div_u, lt_u...)
+ * or of select. The first value argument sets the width unless it is a
+ * literal and the other one is wider.
+ */
+export function intOpTypes(expr, fn, env, ctx, tools, expected) {
+  const name = fn.name;
+  const arity = fn.select ? 3 : fn.intOp.arity;
+  if (expr.args.length !== arity) err(`${name} expects ${arity} args`, expr.span);
+  for (const arg of expr.args) {
+    if (arg.kind === "LabeledArg") err("argument labels are only for struct constructors", arg.span);
+  }
+  const values = fn.select ? expr.args.slice(1) : expr.args;
+  if (fn.select) {
+    const cond = typeOfExpr(expr.args[0], env, ctx, tools);
+    if (cond.kind !== "bool") err("select condition must be bool", expr.args[0].span);
+  }
+  const accepts = fn.select ? (t) => isNumeric(t) || t.kind === "bool" : isInt;
+  const what = fn.select ? "numbers or bools" : "integers";
+  const context = !fn.intOp?.bool && expected && accepts(expected) ? expected : null;
+  let width = typeOfExpr(values[0], env, ctx, tools, context);
+  if (!accepts(width)) err(`${name} expects ${what}, got ${typeName(width)}`, values[0].span);
+  if (values.length === 2) {
+    const other = typeOfExpr(values[1], env, ctx, tools, width);
+    if (width.kind === "i32" && other.kind === "i64") {
+      width = typeOfExpr(values[0], env, ctx, tools, other);
+    }
+    if (!typeEquals(width, other)) {
+      err(`${name} expects matching ${what}, got ${typeName(width)} and ${typeName(other)}`, expr.span);
+    }
+  }
+  return { width, result: fn.intOp?.bool ? tyBool() : width };
 }
 
 export function checkIndex(index, env, ctx, tools) {

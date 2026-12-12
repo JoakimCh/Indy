@@ -1,0 +1,22 @@
+# FNV-1a, 32-bit. Twin of fnv1a.c.
+memory 18
+
+const KEY: i32 = 0
+const OUTPUT: i32 = 64
+const INPUT: i32 = 4096
+
+export fn key_ptr() -> i32
+  KEY
+
+export fn output_ptr() -> i32
+  OUTPUT
+
+export fn input_ptr() -> i32
+  INPUT
+
+export fn run(len: i32)
+  let bytes = view_u8(INPUT)
+  mut h = 0x811c9dc5
+  for i in 0..len
+    h = (h ^ bytes[i]) * 16777619
+  store_i32(OUTPUT, h)

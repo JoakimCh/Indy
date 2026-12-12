@@ -257,7 +257,7 @@ class Parser {
   }
 
   parseShift() {
-    return this.parseBinary(this.parseAdd, ["SHL", "SHR"], { SHL: "<<", SHR: ">>" });
+    return this.parseBinary(this.parseAdd, ["SHL", "SHR", "USHR"], { SHL: "<<", SHR: ">>", USHR: ">>>" });
   }
 
   parseBitAnd() {
@@ -501,6 +501,7 @@ class Parser {
       CARET_EQ: "^=",
       SHL_EQ: "<<=",
       SHR_EQ: ">>=",
+      USHR_EQ: ">>>=",
     }[this.peek()?.kind];
     if (compound) {
       this.advance();

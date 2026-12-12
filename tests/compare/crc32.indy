@@ -1,0 +1,54 @@
+# CRC-32 (IEEE, reflected, as in zlib), slicing-by-4 tables. Twin of crc32.c.
+memory 18
+
+const KEY: i32 = 0
+const OUTPUT: i32 = 64
+const INPUT: i32 = 4096
+const TABLES: i32 = 1056768   # four tables of 256 i32, after the input
+
+mut ready: bool = false
+
+export fn key_ptr() -> i32
+  KEY
+
+export fn output_ptr() -> i32
+  OUTPUT
+
+export fn input_ptr() -> i32
+  INPUT
+
+fn init()
+  let t = view_i32(TABLES)
+  for n in 0..256
+    mut c = n
+    for k in 0..8
+      if c & 1 != 0
+        c = 0xedb88320 ^ (c >>> 1)
+      else
+        c = c >>> 1
+    t[n] = c
+  for n in 0..256
+    mut c = t[n]
+    for k in 1..4
+      c = t[c & 0xff] ^ (c >>> 8)
+      t[k * 256 + n] = c
+  ready = true
+
+export fn run(len: i32)
+  if not ready
+    init()
+  let t0 = view_i32(TABLES)
+  let t1 = view_i32(TABLES + 1024)
+  let t2 = view_i32(TABLES + 2048)
+  let t3 = view_i32(TABLES + 3072)
+  let bytes = view_u8(INPUT)
+  mut c = -1
+  mut i = 0
+  while i + 4 <= len
+    c ^= load_i32(INPUT + i)
+    c = t3[c & 0xff] ^ t2[(c >>> 8) & 0xff] ^ t1[(c >>> 16) & 0xff] ^ t0[c >>> 24]
+    i += 4
+  while i < len
+    c = t0[(c ^ bytes[i]) & 0xff] ^ (c >>> 8)
+    i += 1
+  store_i32(OUTPUT, ~c)

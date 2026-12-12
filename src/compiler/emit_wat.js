@@ -164,7 +164,11 @@ function formatInstr(ins, ir, funcImports) {
     case "f32x4.replace_lane":
       return `${ins.op} ${ins.lane}`;
     case "i32.load8_u":
-      return `i32.load8_u offset=${ins.offset ?? 0}`;
+    case "i32.load16_u":
+    case "i64.load":
+    case "i32.store16":
+    case "i64.store":
+      return `${ins.op} offset=${ins.offset ?? 0}`;
     case "f32.load":
       return `f32.load offset=${ins.offset ?? 0}`;
     case "f64.load":

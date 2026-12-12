@@ -1,0 +1,62 @@
+# ChaCha20 (RFC 8439 layout: 32-bit counter, 96-bit nonce), in place. Twin of chacha20.c.
+memory 18
+
+const KEY: i32 = 0        # 32-byte key, then a 16-byte IV: counter, nonce
+const OUTPUT: i32 = 64
+const STATE: i32 = 256    # the input block
+const X: i32 = 320        # the working block
+const INPUT: i32 = 4096
+
+export fn key_ptr() -> i32
+  KEY
+
+export fn output_ptr() -> i32
+  OUTPUT
+
+export fn input_ptr() -> i32
+  INPUT
+
+fn qr(x: view_i32, a: i32, b: i32, c: i32, d: i32)
+  x[a] += x[b]
+  x[d] = rotl(x[d] ^ x[a], 16)
+  x[c] += x[d]
+  x[b] = rotl(x[b] ^ x[c], 12)
+  x[a] += x[b]
+  x[d] = rotl(x[d] ^ x[a], 8)
+  x[c] += x[d]
+  x[b] = rotl(x[b] ^ x[c], 7)
+
+export fn run(len: i32)
+  let s = view_i32(STATE)
+  let x = view_i32(X)
+  s[0] = 0x61707865
+  s[1] = 0x3320646e
+  s[2] = 0x79622d32
+  s[3] = 0x6b206574
+  memory_copy(STATE + 16, KEY, 48)
+  mut pos = 0
+  while pos < len
+    memory_copy(X, STATE, 64)
+    for r in 0..10
+      qr(x, 0, 4, 8, 12)
+      qr(x, 1, 5, 9, 13)
+      qr(x, 2, 6, 10, 14)
+      qr(x, 3, 7, 11, 15)
+      qr(x, 0, 5, 10, 15)
+      qr(x, 1, 6, 11, 12)
+      qr(x, 2, 7, 8, 13)
+      qr(x, 3, 4, 9, 14)
+    for i in 0..16
+      x[i] += s[i]
+    let p = INPUT + pos
+    if len - pos >= 64
+      let out = view_i32(p)
+      for i in 0..16
+        out[i] ^= x[i]
+    else
+      let out = view_u8(p)
+      let ks = view_u8(X)
+      for i in 0..len - pos
+        out[i] ^= ks[i]
+    s[12] += 1
+    pos += 64

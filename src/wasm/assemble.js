@@ -180,6 +180,12 @@ export function assemble(ir) {
       if (g.literal.kind === "i32") init = bytes(0x41, ...s32(g.literal.value));
       else if (g.literal.kind === "i64") init = bytes(0x42, ...s64(g.literal.value));
       else if (g.literal.kind === "f64") init = bytes(0x44, ...f64(g.literal.value));
+      else if (g.literal.kind === "array") {
+        const { element, values, typeIdx } = g.literal;
+        const enc = (v) => element === "i32" ? bytes(0x41, ...s32(v))
+          : element === "i64" ? bytes(0x42, ...s64(v)) : bytes(0x44, ...f64(v));
+        init = bytes(...values.flatMap(enc), 0xfb, 0x08, ...u32(typeIdx), ...u32(values.length));
+      }
       else init = bytes(0x23, ...u32(stringGlobalIndex.get(g.literal.value)));
       return bytes(...encodeValType(g.type, heapTypes), mut, ...init, 0x0b);
     });
@@ -245,7 +251,29 @@ const NUMERIC_OPCODES = {
   "i32.ge_s": 0x4e,
   "i32.ge_u": 0x4f,
   "i32.gt_u": 0x4b,
+  "i32.lt_u": 0x49,
+  "i32.le_u": 0x4d,
   "i32.eqz": 0x45,
+  "i32.clz": 0x67,
+  "i32.ctz": 0x68,
+  "i32.popcnt": 0x69,
+  "i32.div_u": 0x6e,
+  "i32.rem_u": 0x70,
+  "i32.shr_u": 0x76,
+  "i32.rotl": 0x77,
+  "i32.rotr": 0x78,
+  "i64.eqz": 0x50,
+  "i64.clz": 0x79,
+  "i64.ctz": 0x7a,
+  "i64.popcnt": 0x7b,
+  "i64.div_u": 0x80,
+  "i64.rem_u": 0x82,
+  "i64.shr_u": 0x88,
+  "i64.rotl": 0x89,
+  "i64.rotr": 0x8a,
+  "i64.lt_u": 0x54,
+  "i64.le_u": 0x58,
+  "i64.ge_u": 0x5a,
   "i64.add": 0x7c,
   "i64.sub": 0x7d,
   "i64.mul": 0x7e,
@@ -320,6 +348,8 @@ function encodeInstr(ins, ctx) {
       return bytes(0x22, ...u32(ins.index));
     case "drop":
       return [0x1a];
+    case "select":
+      return [0x1b];
     case "return":
       return [0x0f];
     case "call":
@@ -358,6 +388,14 @@ function encodeInstr(ins, ctx) {
       return bytes(0x28, ...u32(ins.align ?? 2), ...u32(ins.offset ?? 0));
     case "i32.load8_u":
       return bytes(0x2d, ...u32(ins.align ?? 0), ...u32(ins.offset ?? 0));
+    case "i32.load16_u":
+      return bytes(0x2f, ...u32(ins.align ?? 1), ...u32(ins.offset ?? 0));
+    case "i64.load":
+      return bytes(0x29, ...u32(ins.align ?? 3), ...u32(ins.offset ?? 0));
+    case "i32.store16":
+      return bytes(0x3b, ...u32(ins.align ?? 1), ...u32(ins.offset ?? 0));
+    case "i64.store":
+      return bytes(0x37, ...u32(ins.align ?? 3), ...u32(ins.offset ?? 0));
     case "f32.load":
       return bytes(0x2a, ...u32(ins.align ?? 2), ...u32(ins.offset ?? 0));
     case "f64.load":
@@ -378,6 +416,12 @@ function encodeInstr(ins, ctx) {
       return [0xb7];
     case "f64.convert_i64_s":
       return [0xb9];
+    case "f64.convert_i32_u":
+      return [0xb8];
+    case "f64.convert_i64_u":
+      return [0xba];
+    case "i32.trunc_sat_f64_u":
+      return bytes(0xfc, 0x03);
     case "i64.extend_i32_s":
       return [0xac];
     case "i64.extend_i32_u":

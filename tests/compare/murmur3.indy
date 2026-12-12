@@ -1,0 +1,45 @@
+# MurmurHash3 x86_32, seed from the first four key bytes. Twin of murmur3.c.
+memory 18
+
+const KEY: i32 = 0
+const OUTPUT: i32 = 64
+const INPUT: i32 = 4096
+
+const C1: i32 = 0xcc9e2d51
+const C2: i32 = 0x1b873593
+
+export fn key_ptr() -> i32
+  KEY
+
+export fn output_ptr() -> i32
+  OUTPUT
+
+export fn input_ptr() -> i32
+  INPUT
+
+fn mix(k: i32) -> i32
+  rotl(k * C1, 15) * C2
+
+export fn run(len: i32)
+  let words = view_i32(INPUT)
+  mut h = load_i32(KEY)
+  let blocks = len >> 2
+  for i in 0..blocks
+    h = rotl(h ^ mix(words[i]), 13) * 5 + 0xe6546b64
+  let tail = INPUT + blocks * 4
+  mut k = 0
+  let rest = len & 3
+  if rest == 3
+    k ^= load_u8(tail + 2) << 16
+  if rest >= 2
+    k ^= load_u8(tail + 1) << 8
+  if rest >= 1
+    k ^= load_u8(tail)
+    h ^= mix(k)
+  h ^= len
+  h ^= h >>> 16
+  h *= 0x85ebca6b
+  h ^= h >>> 13
+  h *= 0xc2b2ae35
+  h ^= h >>> 16
+  store_i32(OUTPUT, h)

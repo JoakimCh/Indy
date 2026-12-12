@@ -1,0 +1,112 @@
+# SHA-512 (FIPS 180-4). Twin of sha512.c.
+memory 18
+
+const KEY: i32 = 0
+const OUTPUT: i32 = 64
+const STATE: i32 = 256
+const TAIL: i32 = 512
+const W: i32 = 1024
+const INPUT: i32 = 4096
+
+const K: i64[] = [
+  0x428a2f98_d728ae22, 0x71374491_23ef65cd, 0xb5c0fbcf_ec4d3b2f, 0xe9b5dba5_8189dbbc,
+  0x3956c25b_f348b538, 0x59f111f1_b605d019, 0x923f82a4_af194f9b, 0xab1c5ed5_da6d8118,
+  0xd807aa98_a3030242, 0x12835b01_45706fbe, 0x243185be_4ee4b28c, 0x550c7dc3_d5ffb4e2,
+  0x72be5d74_f27b896f, 0x80deb1fe_3b1696b1, 0x9bdc06a7_25c71235, 0xc19bf174_cf692694,
+  0xe49b69c1_9ef14ad2, 0xefbe4786_384f25e3, 0x0fc19dc6_8b8cd5b5, 0x240ca1cc_77ac9c65,
+  0x2de92c6f_592b0275, 0x4a7484aa_6ea6e483, 0x5cb0a9dc_bd41fbd4, 0x76f988da_831153b5,
+  0x983e5152_ee66dfab, 0xa831c66d_2db43210, 0xb00327c8_98fb213f, 0xbf597fc7_beef0ee4,
+  0xc6e00bf3_3da88fc2, 0xd5a79147_930aa725, 0x06ca6351_e003826f, 0x14292967_0a0e6e70,
+  0x27b70a85_46d22ffc, 0x2e1b2138_5c26c926, 0x4d2c6dfc_5ac42aed, 0x53380d13_9d95b3df,
+  0x650a7354_8baf63de, 0x766a0abb_3c77b2a8, 0x81c2c92e_47edaee6, 0x92722c85_1482353b,
+  0xa2bfe8a1_4cf10364, 0xa81a664b_bc423001, 0xc24b8b70_d0f89791, 0xc76c51a3_0654be30,
+  0xd192e819_d6ef5218, 0xd6990624_5565a910, 0xf40e3585_5771202a, 0x106aa070_32bbd1b8,
+  0x19a4c116_b8d2d0c8, 0x1e376c08_5141ab53, 0x2748774c_df8eeb99, 0x34b0bcb5_e19b48a8,
+  0x391c0cb3_c5c95a63, 0x4ed8aa4a_e3418acb, 0x5b9cca4f_7763e373, 0x682e6ff3_d6b2b8a3,
+  0x748f82ee_5defb2fc, 0x78a5636f_43172f60, 0x84c87814_a1f0ab72, 0x8cc70208_1a6439ec,
+  0x90befffa_23631e28, 0xa4506ceb_de82bde9, 0xbef9a3f7_b2c67915, 0xc67178f2_e372532b,
+  0xca273ece_ea26619c, 0xd186b8c7_21c0c207, 0xeada7dd6_cde0eb1e, 0xf57d4f7f_ee6ed178,
+  0x06f067aa_72176fba, 0x0a637dc5_a2c898a6, 0x113f9804_bef90dae, 0x1b710b35_131c471b,
+  0x28db77f5_23047d84, 0x32caab7b_40c72493, 0x3c9ebe0a_15c9bebc, 0x431d67c4_9c100d4c,
+  0x4cc5d4be_cb3e42b6, 0x597f299c_fc657e2a, 0x5fcb6fab_3ad6faec, 0x6c44198c_4a475817,
+]
+
+export fn key_ptr() -> i32
+  KEY
+
+export fn output_ptr() -> i32
+  OUTPUT
+
+export fn input_ptr() -> i32
+  INPUT
+
+fn block(p: i32)
+  let w = view_i64(W)
+  for i in 0..16
+    w[i] = bswap(load_i64(p + 8 * i))
+  for i in 16..80
+    let x = w[i - 15]
+    let y = w[i - 2]
+    let s0 = rotr(x, 1) ^ rotr(x, 8) ^ (x >>> 7)
+    let s1 = rotr(y, 19) ^ rotr(y, 61) ^ (y >>> 6)
+    w[i] = w[i - 16] + s0 + w[i - 7] + s1
+  let st = view_i64(STATE)
+  mut a = st[0]
+  mut b = st[1]
+  mut c = st[2]
+  mut d = st[3]
+  mut e = st[4]
+  mut f = st[5]
+  mut g = st[6]
+  mut h = st[7]
+  for i in 0..80
+    let s1 = rotr(e, 14) ^ rotr(e, 18) ^ rotr(e, 41)
+    let ch = (e & f) ^ (~e & g)
+    let t1 = h + s1 + ch + K[i] + w[i]
+    let s0 = rotr(a, 28) ^ rotr(a, 34) ^ rotr(a, 39)
+    let maj = (a & b) ^ (a & c) ^ (b & c)
+    h = g
+    g = f
+    f = e
+    e = d + t1
+    d = c
+    c = b
+    b = a
+    a = t1 + s0 + maj
+  st[0] += a
+  st[1] += b
+  st[2] += c
+  st[3] += d
+  st[4] += e
+  st[5] += f
+  st[6] += g
+  st[7] += h
+
+export fn run(len: i32)
+  let st = view_i64(STATE)
+  st[0] = 0x6a09e667_f3bcc908
+  st[1] = 0xbb67ae85_84caa73b
+  st[2] = 0x3c6ef372_fe94f82b
+  st[3] = 0xa54ff53a_5f1d36f1
+  st[4] = 0x510e527f_ade682d1
+  st[5] = 0x9b05688c_2b3e6c1f
+  st[6] = 0x1f83d9ab_fb41bd6b
+  st[7] = 0x5be0cd19_137e2179
+  let full = len & ~127
+  mut pos = 0
+  while pos < full
+    block(INPUT + pos)
+    pos += 128
+  let rest = len - full
+  memory_fill(TAIL, 0, 256)
+  memory_copy(TAIL, INPUT + full, rest)
+  store_u8(TAIL + rest, 0x80)
+  mut n = 256
+  if rest < 112
+    n = 128
+  store_i64(TAIL + n - 8, bswap(i32_i64(len) * 8))
+  block(TAIL)
+  if n == 256
+    block(TAIL + 128)
+  for i in 0..8
+    store_i64(OUTPUT + 8 * i, bswap(st[i]))

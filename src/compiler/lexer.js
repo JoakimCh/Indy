@@ -169,14 +169,39 @@ export function lex(source, { line = 1, col = 1, fragment = false, indentTabWidt
       continue;
     }
 
+    if (ch === "0" && /[xXbBoO]/.test(peek(1))) {
+      const base = peek(1).toLowerCase();
+      const digit = base === "x" ? /[0-9A-Fa-f_]/ : base === "b" ? /[01_]/ : /[0-7_]/;
+      advance();
+      advance();
+      let digits = "";
+      while (digit.test(peek())) digits += advance();
+      if (/[0-9A-Za-z]/.test(peek())) {
+        throw new LexError(`invalid digit '${peek()}' in ${base === "x" ? "hex" : base === "b" ? "binary" : "octal"} literal`, line, col);
+      }
+      const clean = digits.replace(/_/g, "");
+      if (!clean.length || digits.startsWith("_") || digits.endsWith("_")) {
+        throw new LexError("expected digits after the number prefix", startLine, startCol);
+      }
+      const raw = `0${base}${clean}`;
+      push("INT", Number(BigInt(raw)), startLine, startCol, raw);
+      continue;
+    }
+
     if (/[0-9]/.test(ch) || (ch === "." && /[0-9]/.test(peek(1)))) {
       let raw = "";
       let isFloat = false;
-      while (/[0-9]/.test(peek())) raw += advance();
+      const digitRun = () => {
+        while (/[0-9]/.test(peek()) || (peek() === "_" && /[0-9]/.test(peek(1)) && /[0-9]/.test(source[i - 1] ?? ""))) {
+          const c = advance();
+          if (c !== "_") raw += c;
+        }
+      };
+      digitRun();
       if (peek() === "." && /[0-9]/.test(peek(1))) {
         isFloat = true;
         raw += advance();
-        while (/[0-9]/.test(peek())) raw += advance();
+        digitRun();
       }
       if (peek() === "e" || peek() === "E") {
         isFloat = true;
@@ -197,8 +222,16 @@ export function lex(source, { line = 1, col = 1, fragment = false, indentTabWidt
       continue;
     }
 
+    const four = ch + peek(1) + peek(2) + peek(3);
+    if (four === ">>>=") {
+      for (let k = 0; k < 4; k++) advance();
+      push("USHR_EQ", four, startLine, startCol);
+      continue;
+    }
+
     const three = ch + peek(1) + peek(2);
     const threeOps = {
+      ">>>": "USHR",
       "<<=": "SHL_EQ",
       ">>=": "SHR_EQ",
     };
