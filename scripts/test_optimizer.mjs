@@ -287,6 +287,54 @@ for (const n of [-1, 0, 1, 3, 5, 8]) {
   }
 }
 
+// Rotates written with shifts become one rotate instruction; division and
+// remainder of values that cannot be negative become shifts, masks, or
+// unsigned division. Results must match the unoptimized build.
+{
+  const src = `
+export fn r1(x: u32) -> u32
+  (x << 7) | (x >> 25)
+export fn r2(x: i32) -> i32
+  (x >>> 20) ^ (x << 12)
+export fn r3(x: u32, n: u32) -> u32
+  (x << n) | (x >> (32 - n))
+export fn r4(x: u64, n: u64) -> u64
+  (x >> n) | (x << (64 - n))
+export fn r5(x: u32, n: u32) -> u32
+  (x << n) | (x >> (-n & 31))
+export fn arith(x: i32) -> i32
+  (x << 7) | (x >> 25)
+export fn mixed(x: i32) -> i32
+  (x << 7) + (x >>> 25)
+export fn counters(n: i32) -> i32
+  mut s = 0
+  for i in 0..n
+    s += i % 8 + i / 4 + i / 3 + i % 10
+  s
+export fn signed(x: i32) -> i32
+  x / 4 + x % 8 + (x & 0xff) / 16
+`;
+  const wat = compile(src).wat;
+  const ops = (name) => wat.split(`(func $${name} `)[1].split("(func ")[0];
+  for (const name of ["r1", "r2", "r3", "r5", "mixed"]) assert.match(ops(name), /i32\.rotl/, name);
+  assert.match(ops("r4"), /i64\.rotr/);
+  assert.doesNotMatch(ops("arith"), /rot/, "an arithmetic right shift is not a rotate");
+  assert.doesNotMatch(ops("counters"), /div_s|rem_s/);
+  assert.match(ops("signed"), /div_s/, "x / 4 must round toward zero for negative x");
+  const fast = await instantiate(src, true);
+  const slow = await instantiate(src, false);
+  const values = [0, 1, -1, 7, 25, 31, 32, 33, 63, 64, 65, 0x12345678, -0x7fffffff, -12345];
+  for (const x of values) {
+    for (const name of ["r1", "r2", "arith", "mixed", "signed"]) assert.equal(fast[name](x), slow[name](x), `${name}(${x})`);
+    for (const n of values) {
+      assert.equal(fast.r3(x, n), slow.r3(x, n), `r3(${x}, ${n})`);
+      assert.equal(fast.r5(x, n), slow.r5(x, n), `r5(${x}, ${n})`);
+      assert.equal(fast.r4(BigInt(x), BigInt(n)), slow.r4(BigInt(x), BigInt(n)), `r4(${x}, ${n})`);
+    }
+  }
+  for (const n of [0, 1, 9, 100, 1001]) assert.equal(fast.counters(n), slow.counters(n));
+}
+
 // Tail calls become loops: a million-deep accumulation runs in constant stack.
 {
   const src = `

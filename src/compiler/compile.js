@@ -914,7 +914,7 @@ function lowerFunction(fn, ctx, tools) {
   // expanded in this one; null means a real Wasm return.
   // constLocals: local index -> i32 value, for `let` bindings whose value is
   // known at compile time. Addresses built on them fold into memory offsets.
-  const fnState = { inlineReturn: null, inlining: [], expandInline: null, constLocals: new Map() };
+  const fnState = { inlineReturn: null, inlining: [], expandInline: null, constLocals: new Map(), nonNegLocals: new Set() };
 
   const typeExpr = (expr, expected = null) =>
     typeOfExpr(expr, env, ctx, tools, expected);
@@ -1357,6 +1357,7 @@ function emitExpression(expr, env, ctx, tools, state, expected = null) {
         break;
       }
       const { left: lt, right: rt } = binaryTypes(expr, env, ctx, tools, expected);
+      if (tools.optimize && isInt(lt) && emitIdiom(expr, lt, env, ctx, tools, state)) break;
       emitExpression(expr.left, env, ctx, tools, state, isInt(lt) ? lt : null);
       emitExpression(expr.right, env, ctx, tools, state, isInt(rt) ? rt : null);
       if (t.kind === "f32x4") {
@@ -1609,6 +1610,172 @@ function constValue(expr, env, ctx, state) {
     }
     default:
       return null;
+  }
+}
+
+/**
+ * Rewrites for integer expressions that the operators spell out the long
+ * way, applied in optimized builds:
+ *
+ * - `(x << k) | (x >> (32 - k))` and its variants become one rotate.
+ * - `/` and `%` by a positive constant, when the left side can never be
+ *   negative, become a shift, a mask, or unsigned division.
+ */
+function emitIdiom(expr, t, env, ctx, tools, state) {
+  const rotate = rotateIdiom(expr, t, env, ctx, tools, state);
+  if (rotate) {
+    emitExpression(rotate.value, env, ctx, tools, state, t);
+    if (rotate.amount === null) {
+      body(state).push({ op: `${wasmKind(t)}.const`, value: isWide(t) ? BigInt(rotate.constant) : rotate.constant });
+    } else {
+      emitExpression(rotate.amount, env, ctx, tools, state, t);
+    }
+    body(state).push({ op: `${wasmKind(t)}.${rotate.op}` });
+    return true;
+  }
+  if ((expr.op === "/" || expr.op === "%") && !isUnsigned(t)) {
+    const d = intConstant(expr.right, t, env, ctx, state);
+    if (d === null || d <= 0 || !nonNegative(expr.left, env, ctx, tools, state)) return false;
+    emitExpression(expr.left, env, ctx, tools, state, t);
+    const kind = wasmKind(t);
+    const literal = (v) => ({ op: `${kind}.const`, value: isWide(t) ? BigInt(v) : v });
+    if (Number.isInteger(Math.log2(d))) {
+      if (expr.op === "/") body(state).push(literal(Math.log2(d)), { op: `${kind}.shr_u` });
+      else body(state).push(literal(d - 1), { op: `${kind}.and` });
+    } else {
+      body(state).push(literal(d), { op: `${kind}.${expr.op === "/" ? "div_u" : "rem_u"}` });
+    }
+    return true;
+  }
+  return false;
+}
+
+function body(state) {
+  return state.body;
+}
+
+/** A small integer constant (below 2^31), or null. */
+function intConstant(expr, t, env, ctx, state) {
+  if (expr.kind === "IntLit") {
+    const v = BigInt(expr.raw ?? expr.value);
+    return v < 2n ** 31n ? Number(v) : null;
+  }
+  return isWide(t) ? null : constValue(expr, env, ctx, state);
+}
+
+/** Reading expr twice gives the same value and has no other effect. */
+function isPure(expr, env, ctx) {
+  switch (expr?.kind) {
+    case "IntLit":
+    case "Ident":
+    case "GlobalRef":
+      return true;
+    case "Member":
+      return isPure(expr.object, env, ctx);
+    case "Index":
+      return isPure(expr.object, env, ctx) && isPure(expr.index, env, ctx);
+    case "Unary":
+      return isPure(expr.expr, env, ctx);
+    case "Binary":
+      return isPure(expr.left, env, ctx) && isPure(expr.right, env, ctx);
+    case "Call": {
+      if (expr.callee.kind !== "Ident") return false;
+      const fn = lookupName(expr.callee.name, env, ctx)?.fn;
+      return !!(fn && (fn.intOp || fn.intrinsic)) && expr.args.every((a) => isPure(a, env, ctx));
+    }
+    default:
+      return false;
+  }
+}
+
+/** Structural equality of two expressions, ignoring source positions. */
+function sameExpr(a, b) {
+  const key = (node) => JSON.stringify(node, (k, v) => (k === "span" ? undefined : v));
+  return key(a) === key(b);
+}
+
+/**
+ * `x << a` combined with a logical `x >> b`, where a + b is the width:
+ * the bits do not overlap, so this is a rotate. With constant amounts the
+ * combining operator can be |, ^, or +. With a variable amount it must be |,
+ * because for a shift of 0 both halves are x.
+ */
+function rotateIdiom(expr, t, env, ctx, tools, state) {
+  if (!["|", "^", "+"].includes(expr.op)) return null;
+  const width = isWide(t) ? 64 : 32;
+  const logicalRight = (e) => e.kind === "Binary" && (e.op === ">>>" || (e.op === ">>" && isUnsigned(t)));
+  let shl = expr.left;
+  let shr = expr.right;
+  if (logicalRight(shl)) [shl, shr] = [shr, shl];
+  if (shl.kind !== "Binary" || shl.op !== "<<" || !logicalRight(shr)) return null;
+  if (!sameExpr(shl.left, shr.left) || !isPure(shl.left, env, ctx)) return null;
+  const a = intConstant(shl.right, t, env, ctx, state);
+  const b = intConstant(shr.right, t, env, ctx, state);
+  if (a !== null && b !== null) {
+    if (a < 1 || b < 1 || a + b !== width) return null;
+    return { value: shl.left, op: "rotl", amount: null, constant: a };
+  }
+  if (expr.op !== "|") return null;
+  // `width - n` on one side and `n` on the other, or `-n & (width - 1)`.
+  const complement = (e, n) => isPure(n, env, ctx) && e.kind === "Binary" && (
+    (e.op === "-" && intConstant(e.left, t, env, ctx, state) === width && sameExpr(e.right, n)) ||
+    (e.op === "&" && intConstant(e.right, t, env, ctx, state) === width - 1 &&
+      e.left.kind === "Unary" && e.left.op === "-" && sameExpr(e.left.expr, n)));
+  if (complement(shr.right, shl.right)) return { value: shl.left, op: "rotl", amount: shl.right };
+  if (complement(shl.right, shr.right)) return { value: shl.left, op: "rotr", amount: shr.right };
+  return null;
+}
+
+/**
+ * True if a signed integer expression can never be negative: non-negative
+ * literals and constants, array lengths, counters of `for` ranges that start
+ * at zero or above, immutable names bound to such values, and masks, shifts,
+ * remainders, and bit counts of them.
+ */
+function nonNegative(expr, env, ctx, tools, state) {
+  const self = (e) => nonNegative(e, env, ctx, tools, state);
+  switch (expr?.kind) {
+    case "IntLit":
+      return BigInt(expr.raw ?? expr.value) < 2n ** 31n;
+    case "Ident": {
+      const idx = state.localIndex?.get(expr.name);
+      if (idx !== undefined && lookupName(expr.name, env, ctx)?.kind === "local") {
+        if (state.fnState?.nonNegLocals?.has(idx)) return true;
+      }
+      const v = constValue(expr, env, ctx, state);
+      return v !== null && v >= 0;
+    }
+    case "Member":
+      return expr.name === "len" && ["array", "memslice"].includes(typeOfExpr(expr.object, env, ctx, tools).kind);
+    case "Binary":
+      switch (expr.op) {
+        case "&": return self(expr.left) || self(expr.right);
+        case "|":
+        case "^": return self(expr.left) && self(expr.right);
+        case ">>": return self(expr.left);
+        case ">>>": {
+          const k = constValue(expr.right, env, ctx, state);
+          return (k !== null && (k & 31) > 0) || self(expr.left);
+        }
+        case "%": return self(expr.left);
+        case "/": {
+          const d = constValue(expr.right, env, ctx, state);
+          return d !== null && d > 0 && self(expr.left);
+        }
+        default: {
+          const v = constValue(expr, env, ctx, state);
+          return v !== null && v >= 0;
+        }
+      }
+    case "Call": {
+      if (expr.callee.kind !== "Ident") return false;
+      const fn = lookupName(expr.callee.name, env, ctx)?.fn;
+      if (fn?.intOp && ["clz", "ctz", "popcnt"].includes(fn.intOp.op)) return true;
+      if (fn?.intrinsic && fn.name === "u32_i64") return true;
+      return false;
+    }
+    default:
+      return false;
   }
 }
 
@@ -2200,7 +2367,21 @@ function emitUpdate(stmt, env, ctx, tools, state) {
   place.store(val);
 }
 
+/** Names passed as `mut name` anywhere inside node. */
+function collectMutArgs(node, set) {
+  if (!node || typeof node !== "object") return;
+  if (Array.isArray(node)) {
+    for (const n of node) collectMutArgs(n, set);
+    return;
+  }
+  if (node.kind === "MutArg" && node.target?.kind === "Ident") set.add(node.target.name);
+  for (const [key, value] of Object.entries(node)) {
+    if (key !== "span" && value && typeof value === "object") collectMutArgs(value, set);
+  }
+}
+
 function collectAssigned(stmts, set) {
+  collectMutArgs(stmts, set);
   for (const s of stmts) {
     if (s.kind === "Let") set.add(s.name);
     if ((s.kind === "Assign" || s.kind === "Update") && s.target?.kind === "Ident") set.add(s.target.name);
@@ -2427,6 +2608,10 @@ function emitStmt(stmt, ctxx) {
       if (tools.optimize && !stmt.mutable && (t.kind === "i32" || t.kind === "memview")) {
         const value = constValue(stmt.init, env, ctx, state);
         if (value !== null) fnState.constLocals.set(idx, value);
+      }
+      if (tools.optimize && !stmt.mutable && (t.kind === "i32" || t.kind === "i64") &&
+          nonNegative(stmt.init, env, ctx, tools, state)) {
+        fnState.nonNegLocals.add(idx);
       }
       env.types.set(stmt.name, t);
       declared.add(stmt.name);
@@ -2973,6 +3158,13 @@ function emitForRange(stmt, ctxx, state) {
   env.types.set(stmt.name, tyI32());
   body.push({ op: "local.set", index: idx });
   const rotate = ctxx.tools.optimize;
+  if (rotate && nonNegative(start, env, ctxx.ctx, ctxx.tools, state)) {
+    // The counter runs from start up to end, so it stays non-negative
+    // unless the body assigns it.
+    const assigned = new Set();
+    collectAssigned(stmt.body.stmts, assigned);
+    if (!assigned.has(stmt.name)) ctxx.fnState.nonNegLocals.add(idx);
+  }
   body.push({ op: "block" });
   pushLabel(state, "break");
   if (rotate) {

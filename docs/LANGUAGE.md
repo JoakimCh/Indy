@@ -431,6 +431,8 @@ On `i32` and `i64`, `/` divides and drops the fractional part toward zero (`7 / 
 
 On `f64`, `/` is ordinary division. `%` is not available.
 
+Rounding toward zero costs a few extra instructions when the left side might be negative. In an optimized build, the compiler drops them when it can see the value is never negative. Examples are a `for` counter that starts at zero or above, an array's `.len`, and a `let` bound to one of those. Then `i % 8` becomes a bit mask and `i / 4` a shift.
+
 The two sides of `+ - * / %` must be the same numeric type. `"ab" + "c"` is the exception: `+` joins strings, and if one side is a string the other side is turned into text (`"n=" + 3` is `"n=3"`).
 
 ### Comparisons
@@ -509,6 +511,8 @@ These calls are single WebAssembly instructions or short sequences of them, for 
 | `trailing_zeros(x)` | `ctz` | count of zero bits below the lowest set bit |
 | `count_ones(x)` | `popcnt` | count of set bits |
 | `swap_bytes(x)` | `bswap` | bytes in reverse order, for big-endian data |
+
+You don't have to use the rotate builtins. An optimized build recognizes a rotate written with shifts, such as `(x << 7) | (x >> 25)` on a `u32` or `(x << n) | (x >>> (32 - n))` on an `i32`, and emits one rotate instruction.
 
 `select(c, a, b)` is `a` when `c` is true and `b` otherwise. It is the same choice as an `if` that gives a value, but it evaluates both `a` and `b` and then picks one, without a branch. That is faster in a tight loop when the condition is unpredictable. Use `if` when one side is expensive or has an effect.
 

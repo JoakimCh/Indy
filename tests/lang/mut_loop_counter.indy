@@ -1,0 +1,12 @@
+const T = [10, 20, 30, 40, 50, 60]
+
+fn skip(mut i: i32)
+  i += 1
+
+fn main()
+  for i in 0..4
+    print(T[i])
+    skip(mut i)
+  for i in 0..6
+    print(i / 2)
+    skip(mut i)
