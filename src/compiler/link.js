@@ -40,6 +40,7 @@ function typeText(node) {
   if (node.kind === "TypeNamed") return node.name;
   if (node.kind === "TypeArray") return `${typeText(node.element)}[]`;
   if (node.kind === "TypeNullable") return `${typeText(node.inner)}?`;
+  if (node.kind === "TypeTuple") return `(${node.elements.map(typeText).join(",")})`;
   return "";
 }
 
@@ -55,6 +56,7 @@ function walkTypes(node, visit) {
   }
   if (node.kind === "TypeArray") walkTypes(node.element, visit);
   if (node.kind === "TypeNullable") walkTypes(node.inner, visit);
+  if (node.kind === "TypeTuple") node.elements.forEach((e) => walkTypes(e, visit));
 }
 
 function qualifyType(node, known) {
@@ -147,7 +149,7 @@ function walkStmt(stmt, fn) {
 
 function qualifyNode(node, known) {
   if (!node || typeof node !== "object") return;
-  if (node.kind === "TypeNamed" || node.kind === "TypeArray" || node.kind === "TypeNullable") {
+  if (node.kind === "TypeNamed" || node.kind === "TypeArray" || node.kind === "TypeNullable" || node.kind === "TypeTuple") {
     qualifyType(node, known);
     return;
   }

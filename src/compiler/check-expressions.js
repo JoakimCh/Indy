@@ -313,6 +313,14 @@ function checkExpression(expr, env, ctx, tools, expected) {
       }
       const objT = typeOfExpr(expr.object, env, ctx, tools);
       if (isNullable(objT)) err("dereference nullable with if let or ?? first", expr.span);
+      if (objT.kind === "tuple") {
+        const i = Number(expr.name);
+        if (!/^[0-9]+$/.test(expr.name) || i >= objT.elements.length) {
+          err(`a ${typeName(objT)} has fields .0 to .${objT.elements.length - 1}`, expr.span);
+        }
+        return objT.elements[i];
+      }
+      if (/^[0-9]+$/.test(expr.name)) err(`.${expr.name} is for tuples, not ${typeName(objT)}`, expr.span);
       if (expr.name === "len" && (objT.kind === "array" || objT.kind === "memslice" || objT.kind === "string")) return tyI32();
       if (objT.kind === "string" && ctx.methods.get("string")?.has(expr.name)) {
         err(`'${expr.name}' is a method; call it with parentheses`, expr.span);
@@ -518,6 +526,16 @@ function checkExpression(expr, env, ctx, tools, expected) {
     case "MutArg":
       err("mut arguments are only for functions with mut parameters", expr.span);
       break;
+    case "TupleLit": {
+      const hint = expected?.kind === "tuple" && expected.elements.length === expr.elements.length ? expected.elements : [];
+      const elements = expr.elements.map((e, i) => {
+        const t = typeOfExpr(e, env, ctx, tools, hint[i] ?? null);
+        if (t.kind === "void") err("a tuple needs a value here", e.span);
+        if (t.kind === "tuple") err("a tuple cannot hold another tuple", e.span);
+        return t;
+      });
+      return { kind: "tuple", elements };
+    }
     case "IfExpr": {
       if (typeOfExpr(expr.cond, env, ctx, tools).kind !== "bool") err("if condition must be bool", expr.cond.span);
       if (!expr.else) {

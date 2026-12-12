@@ -197,6 +197,7 @@ function analyze(program) {
   for (const s of structs.values()) {
     for (const f of s.fields) {
       f.type = resolveAstType(f.ast.type, structs, aliases, profile);
+      if (f.type.kind === "tuple") err(`field '${f.name}' cannot be a tuple; use two fields or a struct`, f.ast.span);
     }
   }
   // An enum with values is one struct: a tag, then every variant's values.
@@ -207,6 +208,7 @@ function analyze(program) {
     for (const v of s.enum.variants) {
       for (const f of v.fields) {
         f.type = resolveAstType(f.ast.type, structs, aliases, profile);
+        if (f.type.kind === "tuple") err(`a variant's value cannot be a tuple`, f.ast.span);
         f.slot = s.fields.length;
         const storage = isRefType(f.type) ? asNullable(f.type) : f.type;
         s.fields.push({ name: `${v.name}.${f.name}`, type: storage });
@@ -418,7 +420,9 @@ function analyze(program) {
     const params = fn.params.map((p) => {
       if (names.has(p.name)) err(`duplicate parameter '${p.name}'`, p.span);
       names.add(p.name);
-      return { name: p.name, type: resolveAstType(p.type, structs, aliases, profile), mutable: !!p.mutable };
+      const type = resolveAstType(p.type, structs, aliases, profile);
+      if (type.kind === "tuple") err(`parameter '${p.name}' cannot be a tuple; take its values as separate parameters`, p.span);
+      return { name: p.name, type, mutable: !!p.mutable };
     });
     const hasMut = params.some((p) => p.mutable);
     const inline = !!fn.inline;
@@ -1162,10 +1166,11 @@ function lowerFunction(fn, ctx, tools) {
     ctx.currentModule = callee.moduleName || ctx.entryModule;
 
     const resultType = info.returnType;
-    const refResult = resultType.kind === "struct" || resultType.kind === "array";
+    const isRef = (t) => t.kind === "struct" || t.kind === "array";
+    const resultParts = resultType.kind === "void" ? [] : resultType.kind === "tuple" ? resultType.elements : [resultType];
     const result = resultType.kind === "void"
       ? null
-      : addLocal(`$${name}.result${locals.length}`, refResult ? asNullable(resultType) : resultType, true);
+      : resultParts.map((t) => addLocal(`$${name}.result${locals.length}`, isRef(t) ? asNullable(t) : t, true));
     body.push({ op: "block" });
     pushLabel({ labelStack }, "inline");
     fnState.inlineReturn = { labelIdx: labelStack.length - 1, result };
@@ -1185,8 +1190,10 @@ function lowerFunction(fn, ctx, tools) {
     ctx.currentModule = saved.module;
     fnState.inlineReturn = saved.inlineReturn;
     if (result !== null) {
-      body.push({ op: "local.get", index: result });
-      if (refResult) body.push({ op: "ref.as_non_null" });
+      result.forEach((index, i) => {
+        body.push({ op: "local.get", index });
+        if (isRef(resultParts[i])) body.push({ op: "ref.as_non_null" });
+      });
     }
   };
 
@@ -1265,6 +1272,12 @@ function emitExpression(expr, env, ctx, tools, state, expected = null) {
       }
       if (hit?.kind === "var") {
         body.push({ op: "global.get", gid: hit.v.gid });
+        break;
+      }
+      if (t.kind === "tuple") {
+        // A tuple lives in one local per value.
+        const base = state.localIndex.get(expr.name);
+        t.elements.forEach((_, i) => body.push({ op: "local.get", index: base + i }));
         break;
       }
       {
@@ -1346,6 +1359,19 @@ function emitExpression(expr, env, ctx, tools, state, expected = null) {
         }
       }
       const objT = typeOfExpr(expr.object, env, ctx, tools);
+      if (objT.kind === "tuple") {
+        const i = Number(expr.name);
+        if (expr.object.kind === "Ident" && state.localIndex.has(expr.object.name)) {
+          body.push({ op: "local.get", index: state.localIndex.get(expr.object.name) + i });
+          break;
+        }
+        // Keep value i, drop the others.
+        emitExpression(expr.object, env, ctx, tools, state);
+        const keep = state.addLocal(`$tuple${state.locals.length}`, objT.elements[i], true);
+        for (let j = objT.elements.length - 1; j >= 0; j--) body.push(j === i ? { op: "local.set", index: keep } : { op: "drop" });
+        body.push({ op: "local.get", index: keep });
+        break;
+      }
       if (expr.name === "len" && objT.kind === "string") {
         emitExpression(expr.object, env, ctx, tools, state);
         body.push({ op: "call_import", importKey: "wasm:js-string.length" });
@@ -1396,6 +1422,9 @@ function emitExpression(expr, env, ctx, tools, state, expected = null) {
       body.push({ op: "array.get", typeIdx });
       break;
     }
+    case "TupleLit":
+      expr.elements.forEach((e, i) => emitExpression(e, env, ctx, tools, state, t.elements[i]));
+      break;
     case "SliceRange":
       if (t.kind === "string") {
         for (const part of [expr.object, expr.start, expr.end]) emitExpression(part, env, ctx, tools, state);
@@ -2509,6 +2538,7 @@ function emitStr(expr, env, ctx, tools, state) {
 
 function canStringify(t, ctx, seen = new Set()) {
   if (isNumeric(t) || t.kind === "bool" || t.kind === "string") return true;
+  if (t.kind === "tuple") return t.elements.every((e) => canStringify(e, ctx, seen));
   const info = enumOf(t, ctx);
   if (!info) return false;
   if (seen.has(t.name)) return true;
@@ -2528,7 +2558,29 @@ function emitStrOfTop(t, ctx, tools, state) {
   } else if (t.kind === "u64") emitStrU64(state);
   else if (t.kind === "f64") body.push({ op: "call_import", importKey: "env.str_f64" });
   else if (t.kind === "bool") body.push({ op: "call_import", importKey: "env.str_bool" });
+  else if (t.kind === "tuple") emitTupleStr(t, ctx, tools, state);
   else emitEnumStr(t, ctx, tools, state);
+}
+
+/** `(1, 2)` */
+function emitTupleStr(t, ctx, tools, state) {
+  const { body } = state;
+  const temps = t.elements.map((e) => state.addLocal(`$tuplestr${state.locals.length}`, e, true));
+  for (const index of [...temps].reverse()) body.push({ op: "local.set", index });
+  const text = (value) => body.push({ op: "string.const", value: tools.intern(value) });
+  const concat = () => body.push({ op: "call_import", importKey: "wasm:js-string.concat" });
+  text("(");
+  t.elements.forEach((e, i) => {
+    if (i > 0) {
+      text(", ");
+      concat();
+    }
+    body.push({ op: "local.get", index: temps[i] });
+    emitStrOfTop(e, ctx, tools, state);
+    concat();
+  });
+  text(")");
+  concat();
 }
 
 /** `Red`, or `Circle(2.5)` for a variant with values: a call to a generated function. */
@@ -2708,6 +2760,26 @@ function bindPlace(target, env, ctx, tools, state) {
       store(val) {
         body.push({ op: "local.get", index: val });
         body.push({ op: "global.set", gid: rec.gid });
+      },
+    };
+  }
+  if (target.kind === "Member" && /^[0-9]+$/.test(target.name) && target.object.kind === "Ident" &&
+      env.types.get(target.object.name)?.kind === "tuple") {
+    // One value of a tuple local is a local of its own.
+    const name = target.object.name;
+    if (!state.mutableLocals.get(name)) err(`'${name}' is not mutable — did you mean \`mut ${name}\`?`, target.span);
+    const tupleT = env.types.get(name);
+    const i = Number(target.name);
+    if (i >= tupleT.elements.length) err(`a ${typeName(tupleT)} has fields .0 to .${tupleT.elements.length - 1}`, target.span);
+    const index = state.localIndex.get(name) + i;
+    return {
+      type: tupleT.elements[i],
+      capture() {},
+      load() {
+        body.push({ op: "local.get", index });
+      },
+      store(val) {
+        body.push({ op: "local.get", index: val }, { op: "local.set", index });
       },
     };
   }
@@ -3093,6 +3165,27 @@ function emitStmt(stmt, ctxx) {
 
   switch (stmt.kind) {
     case "Let": {
+      if (stmt.names) {
+        // let (q, r) = divmod(a, b)
+        const initT = typeExpr(stmt.init);
+        const n = stmt.names.length;
+        if (initT.kind !== "tuple" || initT.elements.length !== n) {
+          err(`let (${stmt.names.join(", ")}) needs a tuple of ${n} values, got ${typeName(initT)}`, stmt.init.span);
+        }
+        emitExpr(stmt.init, initT);
+        const indices = stmt.names.map((name, i) => {
+          if (name === "_") return null;
+          if (declared.has(name) || stmt.names.indexOf(name) !== i) err(`redeclaration of '${name}'`, stmt.span);
+          return addLocal(name, initT.elements[i], !!stmt.mutable, stmt.span);
+        });
+        for (let i = n - 1; i >= 0; i--) body.push(indices[i] === null ? { op: "drop" } : { op: "local.set", index: indices[i] });
+        stmt.names.forEach((name, i) => {
+          if (name === "_") return;
+          env.types.set(name, initT.elements[i]);
+          declared.add(name);
+        });
+        break;
+      }
       if (declared.has(stmt.name)) err(`redeclaration of '${stmt.name}'`, stmt.span);
       const annotation = stmt.type ? resolve(stmt.type) : null;
       const initT = typeExpr(stmt.init, annotation);
@@ -3102,6 +3195,16 @@ function emitStmt(stmt, ctxx) {
         err(`let type ${typeName(t)} != init ${typeName(initT)}${conversionHint(initT, t)}`, stmt.span);
       }
       emitExpr(stmt.init, t);
+      if (t.kind === "tuple") {
+        const base = ctxx.locals.length;
+        t.elements.forEach((e, i) => addLocal(`${stmt.name}.${i}`, e, !!stmt.mutable, stmt.span));
+        for (let i = t.elements.length - 1; i >= 0; i--) body.push({ op: "local.set", index: base + i });
+        localIndex.set(stmt.name, base);
+        mutableLocals.set(stmt.name, !!stmt.mutable);
+        env.types.set(stmt.name, t);
+        declared.add(stmt.name);
+        break;
+      }
       const idx = addLocal(stmt.name, t, !!stmt.mutable, stmt.span);
       if (tools.optimize && !stmt.mutable && (t.kind === "i32" || t.kind === "memview")) {
         const value = constValue(stmt.init, env, ctx, state);
@@ -3122,6 +3225,21 @@ function emitStmt(stmt, ctxx) {
       break;
     }
     case "Assign": {
+      if (stmt.target.kind === "TupleLit") {
+        emitTupleAssign(stmt, ctxx, state);
+        break;
+      }
+      if (stmt.target.kind === "Member" && /^[0-9]+$/.test(stmt.target.name) && stmt.target.object.kind === "Ident" &&
+          env.types.get(stmt.target.object.name)?.kind === "tuple") {
+        const name = stmt.target.object.name;
+        if (!mutableLocals.get(name)) err(`'${name}' is not mutable — did you mean \`mut ${name}\`?`, stmt.span);
+        const ft = typeExpr(stmt.target);
+        const vt = typeExpr(stmt.value, ft);
+        if (!isAssignable(vt, ft)) err(`assign type mismatch: ${typeName(vt)} into ${typeName(ft)}${conversionHint(vt, ft)}`, stmt.span);
+        emitExpr(stmt.value, ft);
+        body.push({ op: "local.set", index: localIndex.get(name) + Number(stmt.target.name) });
+        break;
+      }
       subscriptAsIndex(stmt.target, env, ctx);
       if (stmt.target.kind === "GlobalRef" || (stmt.target.kind === "Ident" && lookupName(stmt.target.name, env, ctx)?.kind === "var") || (stmt.target.kind === "Member" && stmt.target.object.kind === "Ident" && moduleRecord(stmt.target.object.name, env, ctx))) {
         const rec = assignableVar(stmt.target, env, ctx);
@@ -3145,6 +3263,11 @@ function emitStmt(stmt, ctxx) {
         const vt = typeExpr(stmt.value, t);
         if (!isAssignable(vt, t)) err(`assign type mismatch: ${typeName(vt)} into ${typeName(t)}${conversionHint(vt, t)}`, stmt.span);
         emitExpr(stmt.value, t);
+        if (t.kind === "tuple") {
+          const base = localIndex.get(stmt.target.name);
+          for (let i = t.elements.length - 1; i >= 0; i--) body.push({ op: "local.set", index: base + i });
+          break;
+        }
         body.push({ op: "local.set", index: localIndex.get(stmt.target.name) });
         break;
       }
@@ -3229,7 +3352,8 @@ function emitStmt(stmt, ctxx) {
         return true;
       }
       emitExpr(stmt.expr, implicitResult ? expectedReturn : null);
-      if (t.kind !== "void") body.push({ op: "drop" });
+      if (t.kind === "tuple") t.elements.forEach(() => body.push({ op: "drop" }));
+      else if (t.kind !== "void") body.push({ op: "drop" });
       break;
     }
     case "If": {
@@ -3354,6 +3478,33 @@ function mutArgLocal(arg, fn, taken, state) {
   return index;
 }
 
+/** `(a, b) = (b, a)`: the right side is computed in full, then stored. */
+function emitTupleAssign(stmt, ctxx, state) {
+  const { env, body, typeExpr, emitExpr, mutableLocals, localIndex } = ctxx;
+  const targets = stmt.target.elements;
+  const types = targets.map((tg) => {
+    if (tg.kind !== "Ident") err("each place in (a, b) = ... must be a mut local or _", tg.span);
+    if (tg.name === "_") return null;
+    if (!env.types.has(tg.name)) err(`undefined '${tg.name}'`, tg.span);
+    if (!mutableLocals.get(tg.name)) err(`'${tg.name}' is not mutable — did you mean \`mut ${tg.name}\`?`, tg.span);
+    const t = env.types.get(tg.name);
+    if (t.kind === "tuple") err("a tuple cannot hold another tuple", tg.span);
+    return t;
+  });
+  const hint = types.every(Boolean) ? { kind: "tuple", elements: types } : null;
+  const vt = typeExpr(stmt.value, hint);
+  if (vt.kind !== "tuple" || vt.elements.length !== targets.length) {
+    err(`assigning ${targets.length} places needs a tuple of ${targets.length} values, got ${typeName(vt)}`, stmt.value.span);
+  }
+  types.forEach((t, i) => {
+    if (t && !isAssignable(vt.elements[i], t)) err(`assign type mismatch: ${typeName(vt.elements[i])} into ${typeName(t)}`, targets[i].span);
+  });
+  emitExpr(stmt.value, hint ?? vt);
+  for (let i = targets.length - 1; i >= 0; i--) {
+    body.push(types[i] ? { op: "local.set", index: localIndex.get(targets[i].name) } : { op: "drop" });
+  }
+}
+
 /** A call to a std library function; lowering adds the function when used. */
 function stdCall(name) {
   return { op: "call", func: `${STD_MODULE}.${name}` };
@@ -3371,7 +3522,9 @@ function emitReturn(state) {
     state.body.push({ op: "return" });
     return;
   }
-  if (target.result !== null) state.body.push({ op: "local.set", index: target.result });
+  if (target.result !== null) {
+    for (const index of [...target.result].reverse()) state.body.push({ op: "local.set", index });
+  }
   state.body.push({ op: "br", depth: branchDepth(state, target.labelIdx) });
 }
 

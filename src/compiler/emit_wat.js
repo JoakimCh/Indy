@@ -97,7 +97,8 @@ export function emitWat(ir) {
 
   ir.functions.forEach((fn, fi) => {
     const params = fn.params.map((p, i) => `(param $${fn.allLocals[i].name} ${valTypeWat(p)})`).join(" ");
-    const resultTypes = [...(fn.returnType.kind === "void" ? [] : [fn.returnType]), ...(fn.extraResults ?? [])];
+    const returned = fn.returnType.kind === "void" ? [] : fn.returnType.kind === "tuple" ? fn.returnType.elements : [fn.returnType];
+    const resultTypes = [...returned, ...(fn.extraResults ?? [])];
     const result = resultTypes.length ? ` (result ${resultTypes.map(valTypeWat).join(" ")})` : "";
     lines.push(`  (func $${fn.name} ${params}${result}`);
     for (let i = fn.params.length; i < fn.allLocals.length; i++) {
@@ -223,6 +224,7 @@ function formatInstr(ins, ir, funcImports) {
     case "loop":
       return "loop";
     case "if":
+      if (ins.result?.kind === "tuple") return `if (result ${ins.result.elements.map(valTypeWat).join(" ")})`;
       return ins.result ? `if (result ${typeof ins.result === "string" ? ins.result : valTypeWat(ins.result)})` : "if";
     case "else":
       return "else";

@@ -209,6 +209,22 @@ export function lex(source, { line = 1, col = 1, fragment = false, indentTabWidt
       continue;
     }
 
+    // `t.0` is a tuple field: after a name, `)`, `]`, or a field number, `.`
+    // is a dot and the digits after it are a whole number.
+    const prev = tokens[tokens.length - 1]?.kind;
+    const afterValue = prev === "IDENT" || prev === "RPAREN" || prev === "RBRACK" || (prev === "INT" && tokens[tokens.length - 2]?.kind === "DOT");
+    if (ch === "." && afterValue && /[0-9]/.test(peek(1))) {
+      advance();
+      push("DOT", ".", startLine, startCol);
+      continue;
+    }
+    if (prev === "DOT" && /[0-9]/.test(ch)) {
+      let raw = "";
+      while (/[0-9]/.test(peek())) raw += advance();
+      push("INT", Number(raw), startLine, startCol, raw);
+      continue;
+    }
+
     if (/[0-9]/.test(ch) || (ch === "." && /[0-9]/.test(peek(1)))) {
       let raw = "";
       let isFloat = false;

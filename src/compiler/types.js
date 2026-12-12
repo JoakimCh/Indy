@@ -136,6 +136,7 @@ export function typeEquals(a, b) {
   if (a.kind === "struct" || a.kind === "enum") return a.name === b.name;
   if (a.kind === "array") return typeEquals(a.element, b.element);
   if (a.kind === "nullable") return typeEquals(a.inner, b.inner);
+  if (a.kind === "tuple") return a.elements.length === b.elements.length && a.elements.every((e, i) => typeEquals(e, b.elements[i]));
   if (isLinearView(a)) return a.storage === b.storage;
   return true;
 }
@@ -152,6 +153,7 @@ export function typeName(t) {
   if (t.kind === "struct" || t.kind === "enum") return t.name;
   if (t.kind === "array") return `${typeName(t.element)}[]`;
   if (t.kind === "nullable") return `${typeName(t.inner)}?`;
+  if (t.kind === "tuple") return `(${t.elements.map(typeName).join(", ")})`;
   if (t.kind === "memview") return `view_${t.storage}`;
   if (t.kind === "memslice") return `slice_${t.storage}`;
   return t.kind;
@@ -219,7 +221,14 @@ export function resolveAstType(node, structs, aliases = new Map(), profile = "st
     }
   }
   if (node.kind === "TypeArray") {
-    return tyArray(resolveAstType(node.element, structs, aliases, profile));
+    const element = resolveAstType(node.element, structs, aliases, profile);
+    if (element.kind === "tuple") typeError("an array cannot hold tuples; use a struct", node.span);
+    return tyArray(element);
+  }
+  if (node.kind === "TypeTuple") {
+    const elements = node.elements.map((e) => resolveAstType(e, structs, aliases, profile));
+    if (elements.some((e) => e.kind === "tuple")) typeError("a tuple cannot hold another tuple", node.span);
+    return { kind: "tuple", elements };
   }
   throw new TypeError("invalid type", node.span);
 }

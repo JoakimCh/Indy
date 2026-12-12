@@ -89,9 +89,14 @@ export function assemble(ir) {
   for (const im of ir.imports) {
     im.typeIdx = addFuncTypeAtEnd(im.params, im.results);
   }
+  const flat = (t) => (t.kind === "void" ? [] : t.kind === "tuple" ? t.elements : [t]);
   for (const fn of ir.functions) {
-    const results = [...(fn.returnType.kind === "void" ? [] : [fn.returnType]), ...(fn.extraResults ?? [])];
+    const results = [...flat(fn.returnType), ...(fn.extraResults ?? [])];
     fn.typeIdx = addFuncTypeAtEnd(fn.params, results);
+    // An if that gives a tuple names a function type for its results.
+    for (const ins of fn.body) {
+      if (ins.op === "if" && ins.result?.kind === "tuple") ins.blockTypeIdx = addFuncTypeAtEnd([], ins.result.elements);
+    }
   }
 
   // --- Import section ---
@@ -377,6 +382,7 @@ function encodeInstr(ins, ctx) {
     case "loop":
       return bytes(0x03, 0x40);
     case "if":
+      if (ins.blockTypeIdx !== undefined) return bytes(0x04, ...s32(ins.blockTypeIdx));
       return bytes(0x04, ins.result ? encodeValType(ins.result, ctx.heapTypes) : 0x40);
     case "else":
       return [0x05];

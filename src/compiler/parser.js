@@ -92,6 +92,24 @@ class Parser {
   }
 
   parseType() {
+    if (this.at("LPAREN")) {
+      // (i32, string): a tuple of values.
+      const start = this.advance();
+      const elements = [this.parseType()];
+      while (this.at("COMMA")) {
+        this.advance();
+        elements.push(this.parseType());
+      }
+      this.expect("RPAREN", "expected ) after the tuple's types");
+      if (elements.length < 2) throw new ParseError("a tuple type has two or more types: (i32, i32)", start.line, start.col);
+      const tuple = { kind: "TypeTuple", elements, span: spanOf(start) };
+      if (this.at("LBRACK") && this.tokens[this.pos + 1]?.kind === "RBRACK") {
+        this.advance();
+        this.advance();
+        return ast.typeArray(tuple, spanOf(start));
+      }
+      return tuple;
+    }
     const t = this.expect("IDENT", "expected type");
     let typeName = t.value;
     if (this.at("DOT")) {
@@ -178,8 +196,17 @@ class Parser {
       return ast.arrayLit(elements, spanOf(start));
     }
     if (this.at("LPAREN")) {
-      this.advance();
+      const start = this.advance();
       const e = this.parseExpr();
+      if (this.at("COMMA")) {
+        const elements = [e];
+        while (this.at("COMMA")) {
+          this.advance();
+          elements.push(this.parseExpr());
+        }
+        this.expect("RPAREN", "expected ) after the tuple");
+        return { kind: "TupleLit", elements, span: spanOf(start) };
+      }
       this.expect("RPAREN", "expected )");
       return e;
     }
@@ -378,8 +405,8 @@ class Parser {
       }
       if (this.at("DOT")) {
         this.advance();
-        const name = this.expect("IDENT", "expected member name");
-        expr = ast.member(expr, name.value, spanOf(name));
+        const name = this.at("INT") ? this.advance() : this.expect("IDENT", "expected member name");
+        expr = ast.member(expr, String(name.value), spanOf(name));
         continue;
       }
       break;
@@ -502,6 +529,23 @@ class Parser {
   parseBinding(mutable) {
     const start = this.peek();
     this.advance(); // LET or MUT
+    if (this.at("LPAREN")) {
+      // let (q, r) = divmod(a, b)
+      this.advance();
+      const names = [];
+      for (;;) {
+        names.push(this.expect("IDENT", "expected a name in the tuple").value);
+        if (!this.at("COMMA")) break;
+        this.advance();
+      }
+      this.expect("RPAREN", "expected ) after the names");
+      this.expect("EQ", "expected =");
+      const init = this.parseExpr();
+      this.expect("NEWLINE", "expected newline after binding");
+      const stmt = ast.letStmt(null, null, init, spanOf(start), mutable);
+      stmt.names = names;
+      return stmt;
+    }
     const name = this.expect("IDENT", "expected name");
     let type = null;
     if (this.at("COLON")) {

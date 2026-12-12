@@ -1,0 +1,66 @@
+fn divmod(a: i32, b: i32) -> (i32, i32)
+  (a / b, a % b)
+
+fn minmax(xs: f64[]) -> (f64, f64)
+  mut lo = xs[0]
+  mut hi = xs[0]
+  for x in xs
+    lo = min(lo, x)
+    hi = max(hi, x)
+  return (lo, hi)
+
+fn fib(n: i32) -> (i64, i64)
+  if n == 0
+    return (0, 1)
+  let (a, b) = fib(n - 1)
+  (b, a + b)
+
+fn main()
+  let (q, r) = divmod(17, 5)
+  print("\{q} \{r}")
+  let t = divmod(9, 4)
+  print(t)
+  print(t.0 + t.1)
+  print(divmod(100, 7).1)
+  let (lo, hi) = minmax([3.5, -1.0, 8.25])
+  print("\{lo}..\{hi}")
+  mut a = 1
+  mut b = 2
+  (a, b) = (b, a)
+  print("\{a} \{b}")
+  print(fib(50).0)
+  mut p = (1, "x")
+  p.0 += 0
+  p.0 = 5
+  p = (p.0 + 1, p.1 + "y")
+  print(p)
+  let pick = if a > b then (a, "a") else (b, "b")
+  print(pick)
+  let (_, rest) = divmod(7, 2)
+  print(rest)
+  print(split_word("key=value"))
+  mut count = 0
+  let (lo2, hi2) = bounds(mut count, 4, 9)
+  print("\{lo2} \{hi2} \{count}")
+  print(swap_inline(1.5, 2.5))
+  print(classify(-3))
+  print(classify(0))
+
+fn split_word(s: string) -> (string, string)
+  let at = s.find("=")
+  if at < 0
+    return (s, "")
+  (s[0..at], s[at + 1..s.len])
+
+fn bounds(mut calls: i32, a: i32, b: i32) -> (i32, i32)
+  calls += 1
+  (min(a, b), max(a, b))
+
+inline fn swap_inline(a: f64, b: f64) -> (f64, f64)
+  (b, a)
+
+fn classify(n: i32) -> (string, bool)
+  match n
+    0 => ("zero", false)
+    x if x < 0 => ("negative", true)
+    _ => ("positive", false)

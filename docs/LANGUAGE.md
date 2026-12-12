@@ -271,6 +271,24 @@ inline fn square(x: f64) -> f64
 
 An inline function cannot call itself, directly or through another inline function, and cannot be `export`. Without `inline`, an optimized build still copies small functions into their callers when that pays off, so most code does not need it.
 
+### Several results
+
+A function can give back more than one value as a tuple. Write the types in parentheses, and the values the same way:
+
+```text
+fn divmod(a: i32, b: i32) -> (i32, i32)
+  (a / b, a % b)
+
+let (q, r) = divmod(17, 5)    # q = 3, r = 2
+let t = divmod(9, 4)
+print(t.0 + t.1)              # 3
+print(t)                      # (2, 1)
+```
+
+`let (a, b) = ...` names each value; `_` skips one. A tuple can also be kept whole and read with `.0`, `.1`, and so on. With `mut`, `t.0 = 5` and `t.0 += 1` change one value. `(a, b) = (b, a)` swaps two `mut` locals, because the right side is computed before anything is stored.
+
+A tuple is not stored anywhere on its own: each value is a local, and a function returns them all at once (WebAssembly multi-value). So a tuple costs nothing more than the values in it. It also means a tuple cannot be a parameter, a struct field, an array element, or contain another tuple. Use a struct for data that stays together. JavaScript receives a returned tuple as an array.
+
 ### Recursion
 
 A call is a real call. A deep recursion can run out of stack. In an optimized build, a function that returns a call to itself (`return gcd(b, a % b)`) jumps back to its start instead. So does one whose result is `x + self(...)`, `x * self(...)`, or the same with `&`, `|`, or `^`, for `i32` and `i64`. `count(n - 1) + 1` then runs in constant stack for any `n`.
