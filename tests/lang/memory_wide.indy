@@ -1,0 +1,23 @@
+memory 1
+
+const BASE = 64
+
+fn main()
+  let v = view_u16(BASE)
+  for i in 0..8
+    v[i] = i * 0x1001
+  mut s = 0
+  for i in 0..8
+    s += v[i]
+  print(s)
+  print(load_u16(BASE + 14))
+  print(bswap(0x11223344))
+  let w: i64 = 0x0102030405060708
+  print(bswap(w))
+  let q = view_i64(256)
+  q[0] = w
+  q[3] = -1
+  print(q[0] + q[3])
+  print(load_i64(256 + 24))
+  print(u64_f64(-1))
+  print(f64_u32(4000000000.0))

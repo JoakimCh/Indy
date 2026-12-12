@@ -1,0 +1,31 @@
+fn fib(n: i32) -> i32
+  if n < 2
+    return n
+  fib(n - 1) + fib(n - 2)
+
+fn fact(n: i64) -> i64
+  if n <= 1
+    return 1
+  n * fact(n - 1)
+
+fn gcd(a: i32, b: i32) -> i32
+  if b == 0
+    return a
+  gcd(b, a % b)
+
+fn count(n: i32) -> i32
+  if n == 0
+    return 0
+  count(n - 1) + 1
+
+fn sum_to(n: i32, acc: i32) -> i32
+  if n == 0
+    return acc
+  return sum_to(n - 1, acc + n)
+
+fn main()
+  print(fib(20))
+  print(fact(20))
+  print(gcd(1071, 462))
+  print(count(10000))
+  print(sum_to(5000, 0))

@@ -1,0 +1,5 @@
+struct P
+  x: i32
+
+fn P.bump(mut self)
+  self.x += 1

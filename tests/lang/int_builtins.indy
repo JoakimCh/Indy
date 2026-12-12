@@ -1,0 +1,36 @@
+memory 1
+fn main()
+  let a = 0xFFFF_FFFF
+  print(a)
+  print(0b1010)
+  print(1_000_000)
+  print(a >>> 28)
+  print(-16 >> 2)
+  print(-16 >>> 28)
+  let w: i64 = 0x8000_0000_0000_0000
+  print(w >>> 63)
+  print(rotl(0x8000_0001, 1))
+  print(rotr(1, 1))
+  print(rotl(w, 1))
+  print(clz(1))
+  print(ctz(w))
+  print(popcnt(-1))
+  print(div_u(-1, 2))
+  print(rem_u(-1, 10))
+  print(lt_u(1, -1))
+  print(u32_i64(-1))
+  print(u32_f64(-1))
+  print(min_u(5, -1))
+  print(max_u(5, -1))
+  print(select(true, 1, 2))
+  store_i64(8, w + 1)
+  print(load_i64(8))
+  store_u16(0, 0x12345)
+  print(load_u16(0))
+  let v = view_i64(16)
+  v[1] = 42
+  v[1] += 1
+  print(v[1])
+  mut z = -1
+  z >>>= 4
+  print(z)

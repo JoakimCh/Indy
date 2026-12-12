@@ -42,51 +42,55 @@ for (const file of cases) {
     continue;
   }
 
-  try {
-    const { bytes, neededEnv, exports } = compile(source, {
-      file: join(dir, file),
-      readFile: (p) => readFileSync(p, "utf8"),
-    });
-    if (!WebAssembly.validate(bytes, COMPILE_OPTIONS)) {
-      throw new Error("WebAssembly.validate failed");
-    }
-    const lines = [];
-    const extraEnv = EXTRA_ENV[file] ?? {};
-    const instance = await instantiateIndy(
-      bytes,
-      (s) => lines.push(String(s)),
-      neededEnv,
-      extraEnv
-    );
+  for (const optimize of [true, false]) {
+    const label = optimize ? file : `${file} (unoptimized)`;
+    try {
+      const { bytes, neededEnv, exports } = compile(source, {
+        file: join(dir, file),
+        readFile: (p) => readFileSync(p, "utf8"),
+        optimize,
+      });
+      if (!WebAssembly.validate(bytes, COMPILE_OPTIONS)) {
+        throw new Error("WebAssembly.validate failed");
+      }
+      const lines = [];
+      const extraEnv = EXTRA_ENV[file] ?? {};
+      const instance = await instantiateIndy(
+        bytes,
+        (s) => lines.push(String(s)),
+        neededEnv,
+        extraEnv
+      );
 
-    if (file === "export_only.indy") {
-      if (typeof instance.exports.visible !== "function") {
-        throw new Error("expected export 'visible'");
+      if (file === "export_only.indy") {
+        if (typeof instance.exports.visible !== "function") {
+          throw new Error("expected export 'visible'");
+        }
+        if (typeof instance.exports.hidden === "function") {
+          throw new Error("helper 'hidden' must not be exported");
+        }
+        if (!exports.includes("visible") || !exports.includes("main")) {
+          throw new Error(`bad export list: ${exports}`);
+        }
       }
-      if (typeof instance.exports.hidden === "function") {
-        throw new Error("helper 'hidden' must not be exported");
-      }
-      if (!exports.includes("visible") || !exports.includes("main")) {
-        throw new Error(`bad export list: ${exports}`);
-      }
-    }
 
-    if (typeof instance.exports.main === "function") runMain(instance);
-    const actual = normalize(lines.join("\n"));
-    if (actual !== expected) {
+      if (typeof instance.exports.main === "function") runMain(instance);
+      const actual = normalize(lines.join("\n"));
+      if (actual !== expected) {
+        failed++;
+        console.error(`FAIL ${label}`);
+        console.error("  expected:");
+        console.error(expected.replace(/^/gm, "    "));
+        console.error("  actual:");
+        console.error(actual.replace(/^/gm, "    "));
+      } else if (optimize) {
+        console.log(`OK  ${file}`);
+      }
+    } catch (e) {
       failed++;
-      console.error(`FAIL ${file}`);
-      console.error("  expected:");
-      console.error(expected.replace(/^/gm, "    "));
-      console.error("  actual:");
-      console.error(actual.replace(/^/gm, "    "));
-    } else {
-      console.log(`OK  ${file}`);
+      console.error(`FAIL ${label}`);
+      console.error(" ", e.message || e);
     }
-  } catch (e) {
-    failed++;
-    console.error(`FAIL ${file}`);
-    console.error(" ", e.message || e);
   }
 }
 

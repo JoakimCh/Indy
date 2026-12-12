@@ -91,7 +91,12 @@ export function highlightIndy(source) {
 
     if (/[0-9]/.test(ch) || (ch === "." && /[0-9]/.test(s[i + 1] ?? ""))) {
       let j = i;
-      while (j < s.length && /[0-9._]/.test(s[j])) j++;
+      if (ch === "0" && /[xXbBoO]/.test(s[i + 1] ?? "")) {
+        j += 2;
+        while (j < s.length && /[0-9a-fA-F_]/.test(s[j])) j++;
+      } else {
+        while (j < s.length && /[0-9._]/.test(s[j])) j++;
+      }
       out += span("number", s.slice(i, j));
       i = j;
       continue;

@@ -1,0 +1,22 @@
+const K: i32[] = [0x428a2f98, 0x71374491, -5]
+const W = [1.5, -2.0]
+const L: i64[] = [0xFFFF_FFFF_FFFF_FFFF, 3]
+module m
+  pub const T = [7, 8, 9]
+
+fn pick(i: i32) -> i32
+  K[i]
+
+fn main()
+  print(K[0])
+  print(K.len)
+  print(W[1])
+  print(L[0])
+  print(m.T[2])
+  print(pick(2))
+  for k in K
+    print(k)
+  mut sum = 0
+  for i in 0..3
+    sum += K[i] >>> 24
+  print(sum)

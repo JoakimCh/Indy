@@ -33,6 +33,8 @@ In a run on Node 26.14 with Clang 23 and Binaryen 133, these variants all matche
 
 Run `node scripts/bench_particles.mjs --c-simd --wasm-opt` to compare the current builds. [Performance notes](PERFORMANCE.md) describe the earlier scalar kernels and their limitations. Node timings measure the simulation kernel. Browser frame time also includes rendering, scheduling, and any data transfer into the host.
 
+The [hash and cipher comparison](COMPARE.md) puts thirteen kernels next to C written the same way. The first run showed where Indy lacked a way to say what C says: rotations, unsigned arithmetic, 64-bit and 16-bit memory access, lookup tables, and a helper that updates several of the caller's values. Each of those became a builtin or a small language feature: `const` arrays and `mut` parameters. The optimizer then gained full unrolling for loops that index tables or memory, address-offset folding, loop rotation, and tail-call elimination. Every kernel now runs within about 10% of Clang `-O3`, and several run faster. That costs code size where Indy unrolls rounds that Clang keeps as loops. Unrolling is limited to loops whose counter selects a table entry, a view slot, or an address, so ordinary programs stay small.
+
 ## What to stabilize next
 
 1. **Make compatibility checks routine.** Run the playground check page against the checkout in Chromium and Firefox. Check rendered examples, diagnostics, and Wasm downloads. Treat WAT as a compiler listing until representative output round-trips through an independent assembler.

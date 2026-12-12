@@ -1,0 +1,2 @@
+export fn inc(mut x: i32)
+  x += 1

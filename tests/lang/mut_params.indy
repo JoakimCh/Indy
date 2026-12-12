@@ -1,0 +1,36 @@
+fn swap(mut a: i32, mut b: i32)
+  let t = a
+  a = b
+  b = t
+
+fn qr(mut a: i32, mut b: i32, mut c: i32, mut d: i32)
+  a += b
+  d = rotl(d ^ a, 16)
+  c += d
+  b = rotl(b ^ c, 12)
+
+fn bump(mut x: i32, by: i32) -> i32
+  if by == 0
+    return x
+  x += by
+  x * 2
+
+fn main()
+  mut x = 1
+  mut y = 2
+  swap(mut x, mut y)
+  print(x)
+  print(y)
+  mut a = 0x61707865
+  mut b = 0x3320646e
+  mut c = 0x79622d32
+  mut d = 0x6b206574
+  qr(mut a, mut b, mut c, mut d)
+  print(a)
+  print(b)
+  print(c)
+  print(d)
+  mut n = 5
+  print(bump(mut n, 3))
+  print(n)
+  print(bump(mut n, 0))

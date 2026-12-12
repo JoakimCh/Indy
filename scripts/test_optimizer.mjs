@@ -174,6 +174,128 @@ for (const n of [-1, 0, 1, 3, 5, 8]) {
   for (const optimize of [true, false]) assert.deepEqual(await runControl(n, optimize), expected);
 }
 
+// Integer builtins against BigInt references, for both widths and modes.
+{
+  const ops = {
+    rotl: (x, y, b) => { const n = y & BigInt(b - 1); return BigInt.asUintN(b, (x << n) | (x >> ((BigInt(b) - n) % BigInt(b)))); },
+    rotr: (x, y, b) => { const n = y & BigInt(b - 1); return BigInt.asUintN(b, (x >> n) | (x << ((BigInt(b) - n) % BigInt(b)))); },
+    div_u: (x, y) => (y === 0n ? null : x / y),
+    rem_u: (x, y) => (y === 0n ? null : x % y),
+    min_u: (x, y) => (x < y ? x : y),
+    max_u: (x, y) => (x > y ? x : y),
+    shr: (x, y, b) => x >> (y & BigInt(b - 1)),
+  };
+  const unary = {
+    clz: (x, b) => BigInt(b - (x === 0n ? 0 : x.toString(2).length)),
+    ctz: (x, b) => (x === 0n ? BigInt(b) : BigInt(x.toString(2).length - x.toString(2).lastIndexOf("1") - 1)),
+    popcnt: (x) => BigInt([...x.toString(2)].filter((c) => c === "1").length),
+    bswap: (x, b) => { let r = 0n; for (let i = 0; i < b / 8; i++) r = (r << 8n) | ((x >> BigInt(8 * i)) & 255n); return r; },
+  };
+  let src = "";
+  for (const b of [32, 64]) {
+    const t = `i${b}`;
+    for (const name of Object.keys(ops)) {
+      const body = name === "shr" ? "x >>> y" : `${name}(x, y)`;
+      src += `export fn ${name}${b}(x: ${t}, y: ${t}) -> ${t}\n  ${body}\n`;
+    }
+    for (const name of Object.keys(unary)) src += `export fn ${name}${b}(x: ${t}) -> ${t}\n  ${name}(x)\n`;
+    src += `export fn lt_u${b}(x: ${t}, y: ${t}) -> bool\n  lt_u(x, y)\n`;
+    src += `export fn sel${b}(c: bool, x: ${t}, y: ${t}) -> ${t}\n  select(c, x, y)\n`;
+  }
+  for (const optimize of [true, false]) {
+    const mod = await instantiate(src, optimize);
+    for (const b of [32, 64]) {
+      const signed = (v) => (b === 32 ? Number(BigInt.asIntN(32, v)) : BigInt.asIntN(64, v));
+      const unsigned = (v) => BigInt.asUintN(b, BigInt(v));
+      const sample = cases.map((c) => BigInt.asUintN(b, c));
+      for (const x of sample) {
+        for (const [name, f] of Object.entries(unary)) {
+          assert.equal(mod[`${name}${b}`](signed(x)), signed(f(x, b)), `${name}${b}(${x})`);
+        }
+        for (const y of sample.slice(0, 24).concat([1n, 5n, BigInt(b - 1), BigInt(b)])) {
+          for (const [name, f] of Object.entries(ops)) {
+            const expected = f(x, y, b);
+            if (expected === null) continue;
+            assert.equal(unsigned(mod[`${name}${b}`](signed(x), signed(y))), BigInt.asUintN(b, expected), `${name}${b}(${x}, ${y})`);
+          }
+          assert.equal(mod[`lt_u${b}`](signed(x), signed(y)), x < y ? 1 : 0);
+        }
+      }
+      assert.equal(mod[`sel${b}`](1, signed(3n), signed(4n)), signed(3n));
+      assert.equal(mod[`sel${b}`](0, signed(3n), signed(4n)), signed(4n));
+    }
+  }
+}
+
+// Tail calls become loops: a million-deep accumulation runs in constant stack.
+{
+  const src = `
+export fn count(n: i32) -> i32
+  if n == 0
+    return 0
+  count(n - 1) + 1
+
+export fn sum_to(n: i64, acc: i64) -> i64
+  if n == 0
+    return acc
+  sum_to(n - 1, acc + n)
+
+export fn fib(n: i32) -> i32
+  if n < 2
+    return n
+  fib(n - 1) + fib(n - 2)
+
+export fn tri(n: i32) -> i32
+  if n <= 0
+    return 7
+  if n == 5
+    return tri(n - 1) * 1
+  n + tri(n - 1)
+`;
+  const fast = await instantiate(src, true);
+  assert.equal(fast.count(1_000_000), 1_000_000);
+  assert.equal(fast.sum_to(1_000_000n, 0n), 500_000_500_000n);
+  const slow = await instantiate(src, false);
+  for (let n = 0; n < 25; n++) {
+    assert.equal(fast.fib(n), slow.fib(n));
+    assert.equal(fast.tri(n), slow.tri(n), `tri(${n})`);
+    assert.equal(fast.count(n), n);
+  }
+}
+
+// Unrolled loops agree with the rolled form, and loops that do not index a
+// table, view, or address stay rolled.
+{
+  const src = `
+memory 1
+const K: i32[] = [3, 1, 4, 1, 5, 9, 2, 6, 5, 3, 5, 8, 9, 7, 9, 3]
+
+export fn mixk(x0: i32) -> i32
+  mut x = x0
+  for r in 0..16
+    x = rotl(x ^ K[r], 5) + K[15 - r]
+  x
+
+export fn mem(n: i32) -> i32
+  let v = view_i32(64)
+  for i in 0..16
+    v[i] = n * i
+  mut s = 0
+  for i in 0..16
+    s += v[i] ^ i
+  s
+`;
+  const fast = await instantiate(src, true);
+  const slow = await instantiate(src, false);
+  for (const x of [0, 1, -1, 12345, 0x7fffffff]) {
+    assert.equal(fast.mixk(x), slow.mixk(x));
+    assert.equal(fast.mem(x), slow.mem(x));
+  }
+  const plain = `export fn spin(n: i32) -> i32\n  mut s = n\n  for i in 0..64\n    s = s * 31 + i\n  s\n`;
+  const rolled = compile(plain).bytes.length;
+  assert(rolled < 120, `a loop that indexes nothing should stay rolled (${rolled} bytes)`);
+}
+
 const fanout = ["fn level0(x: i32) -> i32\n  x\n"];
 for (let i = 1; i <= 40; i++) {
   fanout.push(`export fn level${i}(x: i32) -> i32\n  level${i - 1}(x) + level${i - 1}(x + 1)\n`);

@@ -139,7 +139,9 @@ fn main()
 node scripts/test_all.mjs
 ```
 
-The suite covers language behavior, compiler diagnostics, the Wasm encoder, host wiring, the CLI, and every lab example.
+The suite covers language behavior, compiler diagnostics, the Wasm encoder, host wiring, the CLI, the hash and cipher comparison, and every lab example.
+
+[tests/compare](tests/compare) holds thirteen hashes and ciphers, each written twice, once in Indy and once in C: FNV-1a, CRC-32, MurmurHash3, xxHash32, SipHash, MD5, SHA-1, SHA-256, SHA-512, SHA3-256, BLAKE2s, ChaCha20, and AES-128-CTR. `node scripts/test_compare.mjs` checks both versions against `node:crypto`, `zlib`, or a JavaScript reference at 35 input lengths. The C side runs when Clang and `wasm-ld` are installed. `node scripts/bench_compare.mjs` measures their throughput; see [the comparison](docs/COMPARE.md).
 
 `node scripts/bench.mjs` times the same kernels in Indy, JavaScript, and, when the Wasm linker is installed, C. See [performance notes](docs/PERFORMANCE.md) for the scalar kernels and [design notes](docs/DESIGN.md) for the language decisions, benchmark findings, and release priorities.
 

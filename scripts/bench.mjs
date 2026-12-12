@@ -300,7 +300,9 @@ md += `
 
 Indy and JavaScript land in the same order of magnitude on numeric work. On this machine the tight integer loop takes Indy ${ratio(sum.indy, sum.js)} as long as JavaScript${sum.c ? `, and C ${ratio(sum.c, sum.js)}` : ""}. The sieve, which allocates a fresh array every call in Indy and JavaScript, is ${ratio(sieve.indy, sieve.js)} for Indy${sieve.c ? ` and ${ratio(sieve.c, sieve.js)} for C, which only clears a static buffer` : ""}. The Mandelbrot escape loop takes Indy ${ratio(mb.indy, mb.js)} as long as JavaScript${mb.c ? `, and C ${ratio(mb.c, mb.js)}` : ""}.
 
-Recursive Fibonacci is where Wasm pulls ahead of JavaScript: Indy takes ${ratio(fib.indy, fib.js)} as long, C ${fib.c ? ratio(fib.c, fib.js) : "was not measured"}. That kernel is almost nothing but calls, and a Wasm call is cheaper here than a JavaScript call.
+Recursive Fibonacci is where Wasm pulls ahead of JavaScript: Indy takes ${ratio(fib.indy, fib.js)} as long, C ${fib.c ? ratio(fib.c, fib.js) : "was not measured"}. That kernel is almost nothing but calls, and a Wasm call is cheaper here than a JavaScript call. Both compilers turn the second call, \`fib(n - 1) + fib(n - 2)\`, into a loop that adds into an accumulator, so only half the calls remain.
+
+The integer mix is where C stays ahead. Each step is \`s = s * 33 + i\`, so every step waits for the one before it. Clang rewrites the recurrence algebraically to compute several steps at once from \`33^k\` and partial sums of \`i\`. That breaks the dependency chain. Indy keeps the steps in order and is bound by the latency of one multiply and one add per step. The [hash and cipher comparison](COMPARE.md) is closer to real code: there Indy and C are within a few percent of each other.
 
 None of this is a frame of a game. It does not include painting pixels, calling back into the host, or waiting on the microphone. It is the cost of the computation once it is already inside one function.
 

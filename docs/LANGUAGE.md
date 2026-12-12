@@ -80,6 +80,8 @@ A whole-number literal such as `1` or `42` has type `i32`. A literal with a deci
 
 Integer literals use the low 32 or 64 bits of the written value, interpreted as signed. For example, `4294967295` as an `i32` is `-1`.
 
+Integers can also be written in hexadecimal (`0xff`), binary (`0b1010`), or octal (`0o17`). An underscore between digits is ignored, so `1_000_000` and `0xFFFF_FFFF` are easier to read. `0xFFFF_FFFF` as an `i32` is `-1`, the same bits.
+
 When you do want a conversion, these functions are instructions, not host calls:
 
 ```text
@@ -89,11 +91,20 @@ let wide = i32_i64(40)
 let back = i64_i32(wide)
 ```
 
+Four more conversions treat an integer as unsigned:
+
+| Call | Result |
+|---|---|
+| `u32_i64(n)` | `i64` from 0 through 4294967295; `u32_i64(-1)` is `4294967295` |
+| `u32_f64(n)` | the same value as an `f64` |
+| `u64_f64(n)` | an `i64` read as unsigned, as an `f64` |
+| `f64_u32(x)` | an `f64` truncated to 0 through 4294967295, saturating, as `i32` bits |
+
 `f64_i32` and `f64_i64` saturate instead of trapping: a value past the integer range becomes the minimum or maximum, and `NaN` becomes `0`. `i32_f64` is exact for every `i32`. `i64_f64` rounds integers that an `f64` cannot represent exactly, such as `9007199254740993`. You can still write `extern fn i32_f64(n: i32) -> f64` so older examples keep compiling. The call is the same instruction either way.
 
 `bool` is not a number. `if 1` is an error. Write `if n != 0`.
 
-There is no separate 8-bit or 16-bit number type. Byte-sized data lives in linear memory; see [Memory views](#memory-views). `view_u8` reads and writes one byte as an `i32` from 0 through 255.
+There is no separate 8-bit or 16-bit number type. Byte-sized data lives in linear memory; see [Memory views](#memory-views). `view_u8` reads and writes one byte as an `i32` from 0 through 255, and `view_u16` two bytes as an `i32` from 0 through 65535.
 
 ### Naming a type
 
@@ -133,6 +144,18 @@ score = 10
 const LIMIT: i32 = 10
 const GREETING = "hello"
 ```
+
+A `const` can also be an array of number literals. It is built once, when the program starts, and nothing can write into it. Use it for lookup tables such as round constants or S-boxes.
+
+```text
+const K: i32[] = [0x428a2f98, 0x71374491, 0xb5c0fbcf]
+const STEPS = [0.5, 0.25]
+
+fn round_key(i: i32) -> i32
+  K[i]
+```
+
+`K[0] = 1` is an error. In an optimized build, `K[i]` with a known `i` becomes the number itself. A const array holds at most 10,000 numbers.
 
 A name exists from the line where it is declared until the end of that indented block. A name declared inside `if` is gone after the `if`. Declaring the same name twice in one block is an error. A name in an inner block can hide a name from an outer block; inside the inner block, the outer one is not visible.
 
@@ -178,6 +201,36 @@ fn abs(n: i32) -> i32
 export fn add(a: i32, b: i32) -> i32
   a + b
 ```
+
+### mut parameters
+
+A parameter marked `mut` is the caller's variable, not a copy of it. The call says so too: the argument is written `mut name` and must be a `mut` local.
+
+```text
+fn swap(mut a: i32, mut b: i32)
+  let t = a
+  a = b
+  b = t
+
+fn main()
+  mut x = 1
+  mut y = 2
+  swap(mut x, mut y)
+  print(x)        # 2
+```
+
+A function with `mut` parameters is expanded at each call site, so its variables become the caller's own locals. Use one for a small step that updates several values in place, such as a quarter round of a cipher over 16 local words. The rules follow from the expansion:
+
+- It cannot call itself, directly or through another function with `mut` parameters.
+- It cannot be `export` or `extern`.
+- The same variable cannot be passed to two `mut` parameters of one call.
+- `self` is already shared with the caller, so it cannot be `mut`.
+
+Other parameters of the same function are ordinary values.
+
+### Recursion
+
+A call is a real call. A deep recursion can run out of stack. In an optimized build, a function that returns a call to itself (`return gcd(b, a % b)`) jumps back to its start instead. So does one whose result is `x + self(...)`, `x * self(...)`, or the same with `&`, `|`, or `^`, for `i32` and `i64`. `count(n - 1) + 1` then runs in constant stack for any `n`.
 
 ### print and str
 
@@ -417,10 +470,30 @@ These operators are for `i32` and `i64` only. They work on the bits of the numbe
 | `a ^ b` | Bits set in one but not both |
 | `a << n` | Shift bits left, filling with zeros |
 | `a >> n` | Shift bits right, keeping the sign |
+| `a >>> n` | Shift bits right, filling with zeros |
 
 `>>` is an arithmetic shift: the sign bit fills the left side, so `-8 >> 1` is `-4`. The shift count uses the low bits of `n` (5 bits for `i32`, 6 bits for `i64`), which is how WebAssembly defines shifts. `1 << 32` on an `i32` is `1 << 0`, which is `1`.
 
 A literal on the right adopts the type of the left when the left is `i64`: `a << 1` is an `i64` shift when `a` is an `i64`.
+
+`>>>` is a logical shift: `-16 >>> 28` is `15`.
+
+### Integer builtins
+
+These calls are single WebAssembly instructions or short sequences of them, for `i32` and `i64`. The result has the type of the arguments.
+
+| Call | Result |
+|---|---|
+| `rotl(x, n)` / `rotr(x, n)` | `x` rotated left or right by `n` bits |
+| `clz(x)` / `ctz(x)` | count of leading or trailing zero bits |
+| `popcnt(x)` | count of set bits |
+| `bswap(x)` | bytes in reverse order, for big-endian data |
+| `div_u(a, b)` / `rem_u(a, b)` | division and remainder treating both as unsigned |
+| `min_u(a, b)` / `max_u(a, b)` | smaller or larger, treating both as unsigned |
+| `lt_u`, `le_u`, `gt_u`, `ge_u` | unsigned comparisons; the result is a `bool` |
+| `select(c, a, b)` | `a` when `c` is true, else `b`, without a branch |
+
+`select` evaluates both `a` and `b`. Use `if` when one of them is expensive or has an effect.
 
 ### Updating a value
 
@@ -436,6 +509,7 @@ x %= 5
 
 mut bits = 1
 bits <<= 2
+bits >>>= 1
 bits |= 1
 bits &= 7
 bits ^= 1
@@ -445,7 +519,7 @@ x++             # add 1
 x--             # subtract 1
 ```
 
-`+= -= *= /= %=` follow the same type rules as `+ - * / %`. `&= |= ^= <<= >>=` are integers only. `s += "!"` appends text when `s` is a string, and `s += 3` appends `"3"`.
+`+= -= *= /= %=` follow the same type rules as `+ - * / %`. `&= |= ^= <<= >>= >>>=` are integers only. `s += "!"` appends text when `s` is a string, and `s += 3` appends `"3"`.
 
 `++` and `--` are statements, not expressions. `x++` and `++x` both mean "add one". You cannot write `print(x++)`. Write `x++` on its own line, then `print(x)`.
 
@@ -603,6 +677,8 @@ memory_grow(1)               # add one page, or fail if that would pass the max
 | Call | What it does |
 |---|---|
 | `load_i32(ptr)` / `store_i32(ptr, n)` | 4-byte signed integer |
+| `load_i64(ptr)` / `store_i64(ptr, n)` | 8-byte integer |
+| `load_u16(ptr)` / `store_u16(ptr, n)` | 2 bytes, value 0..65535, held in an `i32` |
 | `load_u8(ptr)` / `store_u8(ptr, byte)` | 1 byte, value 0..255, held in an `i32` |
 | `load_f64(ptr)` / `store_f64(ptr, v)` | 8-byte float |
 | `load_f32(ptr)` / `store_f32(ptr, v)` | 4-byte float; Indy still uses `f64` |
@@ -613,7 +689,9 @@ memory_grow(1)               # add one page, or fail if that would pass the max
 
 `f32` is only a way to store a float in 4 bytes. Expressions have no `f32` type. `store_f32` and `view_f32` narrow on the way in and widen on the way out.
 
-A load or store that falls outside the buffer traps the WebAssembly instance.
+Memory is little-endian. Use `bswap` to read big-endian words.
+
+A load or store that falls outside the buffer traps the WebAssembly instance. Do not rely on an address wrapping around past 4 GiB: an optimized build moves a constant part of the address, such as `+ 16`, into the instruction, and then the access traps instead of wrapping.
 
 ### Systems profile and arena allocation
 
@@ -704,6 +782,8 @@ fn main()
 | Constructor | Element type you read and write | Bytes per element |
 |---|---|---|
 | `view_i32(ptr)` | `i32` | 4 |
+| `view_i64(ptr)` | `i64` | 8 |
+| `view_u16(ptr)` | `i32` in 0..65535 | 2 |
 | `view_u8(ptr)` | `i32` in 0..255 | 1 |
 | `view_f32(ptr)` | `f64`, stored as `f32` | 4 |
 | `view_f64(ptr)` | `f64` | 8 |
@@ -777,5 +857,7 @@ A small math and time library lives in `src/indy-stdlib.js` (`sin`, `floor`, `ra
 | `n.value` when `n` is `Node?` | Use `if let` or `??` first. |
 | `memory` missing | `load_*`, `store_*`, and views need a `memory` line. |
 | An unknown name | It is misspelled, or it was declared in a block that has ended. |
+| `inc(x)` when `inc` takes `mut x` | Write `inc(mut x)`, and declare `x` with `mut`. |
+| `K[0] = 1` for a const array | Const arrays are read-only. Copy into a `mut` array first. |
 
 The message starts with `line:column:` so an editor can jump there.
