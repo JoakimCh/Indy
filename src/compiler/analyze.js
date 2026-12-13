@@ -464,15 +464,18 @@ export function analyze(program) {
       const vector = [returnType, ...params.map((p) => p.type)].find(isVector);
       if (vector) err(`${typeName(vector)} cannot cross the JavaScript boundary directly. Share a buffer offset and length instead.`, fn.span);
       for (const type of [returnType, ...params.map((p) => p.type)]) assertBoundaryFunc(type, fn.span);
+      // A missing number has no JavaScript form: a T? crosses only as a reference that may be null.
+      const boxed = [returnType, ...params.map((p) => p.type)].find((type) => type.kind === "struct" && type.name.startsWith("$std.Option[") && reprType(type) === type);
+      if (boxed) err(`${typeName(boxed)} cannot cross the JavaScript boundary; only a string, struct, array, function value, or Extern can be missing there`, fn.span);
     }
     if (fn.extern) {
-      for (const p of params) assertHostType(unwrapNullable(p.type), p.name, fn.span);
+      for (const p of params) assertHostType(unwrapNullable(reprType(p.type)), p.name, fn.span);
       if (returnType.kind !== "void") {
-        assertHostType(unwrapNullable(returnType), "return", fn.span);
+        assertHostType(unwrapNullable(reprType(returnType)), "return", fn.span);
       }
     }
     // A function value goes to JavaScript as a JS function, and comes back as one.
-    const crossesFn = (exported || fn.extern) && [returnType, ...params.map((p) => p.type)].some((type) => unwrapNullable(type).kind === "func");
+    const crossesFn = (exported || fn.extern) && [returnType, ...params.map((p) => p.type)].some((type) => unwrapNullable(reprType(type)).kind === "func");
     const info = {
       name: fn.name,
       params,
@@ -802,22 +805,22 @@ export function typeOfConstInit(expr, expected = null) {
  * function value, a tuple, a slice, a view, or a vector.
  */
 export function assertBoundaryFunc(t, span) {
-  const u = unwrapNullable(t);
+  const u = unwrapNullable(reprType(t));
   if (u.kind !== "func") return;
   const fits = (x) => isNumeric(x) || ["bool", "string", "Extern", "enum", "struct", "array"].includes(x.kind);
-  const bad = [...u.params, u.ret].map(unwrapNullable).find((x) => x.kind !== "void" && !fits(x));
+  const bad = [...u.params, u.ret].map((x) => unwrapNullable(reprType(x))).find((x) => x.kind !== "void" && !fits(x));
   if (bad) err(`a function value (${typeName(t)}) cannot cross to JavaScript: it takes or gives ${typeName(bad)}, and only numbers, bools, strings, Extern, enums, structs, and arrays can`, span);
 }
 
 /** A value of a function value's signature, as the indy:fn import passes it: host types as hostWasmParam, structs and arrays as themselves. */
 export function boundaryWasmType(t) {
-  const u = unwrapNullable(t);
+  const u = unwrapNullable(reprType(t));
   if (isNumeric(u) || ["bool", "string", "Extern"].includes(u.kind)) return hostWasmParam(t);
   return t;
 }
 
 export function assertHostType(t, label, span) {
-  if (unwrapNullable(t).kind === "func") return assertBoundaryFunc(t, span);
+  if (unwrapNullable(reprType(t)).kind === "func") return assertBoundaryFunc(t, span);
   const ok =
     isNumeric(t) ||
     t.kind === "bool" ||
@@ -832,7 +835,7 @@ export function assertHostType(t, label, span) {
 }
 
 export function hostWasmParam(t) {
-  const u = unwrapNullable(t);
+  const u = unwrapNullable(reprType(t));
   switch (u.kind) {
     case "i32":
     case "u32":

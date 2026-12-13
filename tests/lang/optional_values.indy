@@ -1,0 +1,65 @@
+# T? for every type: it is Option[T], null is None, and if let, ??, and == null work.
+struct Reading
+  label: string
+  value: f64?
+
+fn half(n: i32) -> i32?
+  if n % 2 != 0
+    return null
+  n / 2
+
+fn quarter(n: i32) -> i32?
+  let h = half(n)?
+  half(h)
+
+fn first_even(xs: i32[]) -> Option[i32]
+  for x in xs
+    if x % 2 == 0
+      return x
+  None
+
+mut best: i32? = null
+
+fn main()
+  let a: i32? = 7
+  let b: i32? = null
+  print(a ?? 0)
+  print(b ?? -1)
+  print(a == null)
+  print(b == null)
+  print(b != null)
+  if let v = a
+    print(v + 1)
+  if let v = b
+    print(v)
+  else
+    print("b is missing")
+  match a
+    Some(v) => print("some \{v}")
+    None => print("none")
+  print(a)
+  print(b)
+  print(a.unwrap_or(3))
+  print(a.map(fn(x) => x * 10))
+  print(quarter(12))
+  print(quarter(6))
+  print(first_even([3, 5, 8, 9]))
+  let r = Reading("temp", 21.5)
+  let s = Reading("wind", null)
+  print(r.value ?? 0.0)
+  print(s.value ?? 0.0)
+  best = 4
+  best = best ?? 0 + 1
+  print(best)
+  let fallback: i32? = b ?? half(10)
+  print(fallback)
+  mut n: i32? = 20
+  mut steps = 0
+  while let k = n
+    steps += 1
+    n = half(k)
+  print(steps)
+  let same: Option[i32] = a
+  print(same == a)
+  let names: string?[] = ["x", null]
+  print(names[1] ?? "nobody")

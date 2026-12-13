@@ -37,6 +37,13 @@ import {
 } from "./rewrite.js";
 import { cloneTree } from "./ast.js";
 
+/** T, when t is an Option[T] (which T? also is). */
+export function optionArg(t, ctx) {
+  if (t?.kind !== "struct") return null;
+  const def = ctx.structs.get(t.name);
+  return def?.template?.name === "$std.Option" ? def.typeArgs[0] : null;
+}
+
 const BUILTIN_TYPE_NAMES = new Set([
   "i32", "i64", "u32", "u64", "f64", "bool", "string", "Extern",
   "view_i32", "view_u8", "view_u16", "view_i64", "view_u32", "view_u64", "view_f32", "view_f64",
@@ -76,6 +83,19 @@ export function typeOfExpr(expr, env, ctx, tools, expected = null) {
   }
   if (checked.has(key)) return checked.get(key);
   const type = checkExpression(expr, env, ctx, tools, expected);
+  // A T where a T? is wanted is Some(value); for a reference, the same bits.
+  const inner = expected && optionArg(expected, ctx);
+  if (inner && expr.kind !== "NullLit" && !isAssignable(type, expected) && type.kind !== "void" && !optionArg(type, ctx) && isAssignable(type, inner)) {
+    const value = { ...expr };
+    // What the checker learned about the node now belongs to the value.
+    if (tools.calls.has(expr)) tools.calls.set(value, tools.calls.get(expr));
+    tools.expressionTypes.set(value, checked);
+    tools.calls.delete(expr);
+    for (const k of Object.keys(expr)) delete expr[k];
+    Object.assign(expr, { kind: "Call", callee: { kind: "Ident", name: "Some", span: value.span }, args: [value], span: value.span });
+    tools.expressionTypes.delete(expr);
+    return typeOfExpr(expr, env, ctx, tools, expected);
+  }
   checked.set(key, type);
   if ((expr.kind === "Ident" || expr.kind === "Member") && checked.size === 1) {
     noteType(ctx, expr.span, { name: expr.name, type: typeName(type), ...(expr.memberOf ? { owner: expr.memberOf } : {}) });
@@ -644,7 +664,9 @@ export function methodKey(type) {
 }
 
 function closureTarget(type, callee) {
-  if (isNullable(type)) err("this function value might be null; check it with if let first", callee.span);
+  if (isNullable(type) || (type?.kind === "struct" && type.name.startsWith("$std.Option["))) {
+    err("this function value might be missing; check it with if let first", callee.span);
+  }
   if (type?.kind !== "func") err(`${typeName(type)} is not a function, so it cannot be called`, callee.span);
   return { closure: type };
 }
@@ -723,7 +745,7 @@ function resolveCall(expr, env, ctx, tools) {
       // self.on_click(): a field that holds a function.
       if (type?.kind === "struct") {
         const field = ctx.structs.get(type.name)?.fields.find((f) => f.name === callee.name);
-        if (field && unwrapNullable(field.type).kind === "func") return closureTarget(field.type, callee);
+        if (field && (unwrapNullable(field.type).kind === "func" || optionArg(field.type, ctx)?.kind === "func")) return closureTarget(field.type, callee);
         const def = ctx.structs.get(type.name);
         if (def?.placeholder) err(`${def.shortName} has no method '${callee.name}': ${def.promise}`, callee.span);
         if (def && !def.enum && !field) err(`${typeName(type)} has no method '${callee.name}'${didYouMean(callee.name, memberNames(type, ctx))}`, callee.span);
@@ -737,10 +759,10 @@ function resolveCall(expr, env, ctx, tools) {
   if (hit?.kind === "struct") {
     return { constructorExpr: { kind: "StructNew", name: hit.structName, args: expr.args, span: expr.span } };
   }
-  if (hit?.kind === "local" && unwrapNullable(env.types.get(callee.name))?.kind === "func") {
+  if (hit?.kind === "local" && (unwrapNullable(env.types.get(callee.name))?.kind === "func" || optionArg(env.types.get(callee.name), ctx)?.kind === "func")) {
     return closureTarget(env.types.get(callee.name), callee);
   }
-  if (hit?.kind === "var" && unwrapNullable(hit.v.type)?.kind === "func") return closureTarget(hit.v.type, callee);
+  if (hit?.kind === "var" && (unwrapNullable(hit.v.type)?.kind === "func" || optionArg(hit.v.type, ctx)?.kind === "func")) return closureTarget(hit.v.type, callee);
   if (hit?.kind === "local") {
     const span = env.declarationOf(callee.name);
     const where = span ? ` at ${span.line}:${span.col}` : "";
@@ -785,9 +807,16 @@ function checkExpression(expr, env, ctx, tools, expected) {
     case "BoolLit":
       return tyBool();
     case "NullLit": {
+      // null is None: the empty value of a T?, which is an Option[T].
+      if (expected && optionArg(expected, ctx)) {
+        for (const k of Object.keys(expr)) if (k !== "span") delete expr[k];
+        expr.kind = "Ident";
+        expr.name = "None";
+        return checkExpression(expr, env, ctx, tools, expected);
+      }
       if (expected && isNullable(expected)) return expected;
       if (expected && canBeNullable(expected)) return asNullable(expected);
-      err("null requires a nullable type context", expr.span);
+      err("null needs a type to be missing from: write the type, as in let x: i32? = null", expr.span);
       break;
     }
     case "StringLit": {
@@ -974,6 +1003,9 @@ function checkExpression(expr, env, ctx, tools, expected) {
       }
       const objT = typeOfExpr(expr.object, env, ctx, tools);
       if (isNullable(objT)) err("dereference nullable with if let or ?? first", expr.span);
+      if (optionArg(objT, ctx) && expr.name !== "len") {
+        err(`${typeName(objT)} might be missing; reach .${expr.name} with if let or ?? first`, expr.span);
+      }
       if (objT.kind === "tuple") {
         const i = Number(expr.name);
         if (!/^[0-9]+$/.test(expr.name) || i >= objT.elements.length) {
@@ -1008,7 +1040,7 @@ function checkExpression(expr, env, ctx, tools, expected) {
         }
       }
       const objT = typeOfExpr(expr.object, env, ctx, tools);
-      if (isNullable(objT)) err("index through nullable requires if let or ??. Unwrap it or provide a fallback before indexing.", expr.span);
+      if (isNullable(objT) || optionArg(objT, ctx)) err("index through nullable requires if let or ??. Unwrap it or provide a fallback before indexing.", expr.span);
       if (objT.kind !== "struct") checkIndex(expr.index, env, ctx, tools);
       if (isLinearView(objT)) return memViewElementType(objT);
       if (objT.kind === "string") return tyI32();
@@ -1205,6 +1237,24 @@ function checkExpression(expr, env, ctx, tools, expected) {
     }
     case "Binary": {
       if (expr.op === "??") {
+        const leftType = typeOfExpr(expr.left, env, ctx, tools);
+        const inner = optionArg(leftType, ctx);
+        if (inner) {
+          // a ?? b: the value in a, or else b, evaluated only then. When b is
+          // itself a T?, so is the result.
+          const name = `$or${tools.expressionTypes.size}`;
+          const span = expr.span;
+          const rightType = typeOfExpr(expr.right, env, ctx, tools, expected && optionArg(expected, ctx) ? expected : inner);
+          const keep = optionArg(rightType, ctx) ? { kind: "Call", callee: { kind: "Ident", name: "Some", span }, args: [{ kind: "Ident", name, span }], span } : { kind: "Ident", name, span };
+          const arms = [
+            { patterns: [{ kind: "variant", name: "Some", bindings: [name], span }], guard: null, value: keep, span },
+            { patterns: [{ kind: "wildcard" }], guard: null, value: expr.right, span },
+          ];
+          const subject = expr.left;
+          for (const k of Object.keys(expr)) delete expr[k];
+          Object.assign(expr, { kind: "MatchExpr", subject, arms, span });
+          return checkExpression(expr, env, ctx, tools, optionArg(rightType, ctx) ? leftType : expected ?? inner);
+        }
         const lt = typeOfExpr(expr.left, env, ctx, tools, expected);
         if (!isRefType(lt)) err("?? left side must be a reference", expr.span);
         const leftT = asNullable(lt);
@@ -1217,6 +1267,12 @@ function checkExpression(expr, env, ctx, tools, expected) {
       if ((expr.op === "==" || expr.op === "!=") && (expr.left.kind === "NullLit" || expr.right.kind === "NullLit")) {
         const other = expr.left.kind === "NullLit" ? expr.right : expr.left;
         const ot = typeOfExpr(other, env, ctx, tools);
+        // x == null on a T? asks whether it is None.
+        if (optionArg(ot, ctx)) {
+          becomeMethodCall(expr, other, expr.op === "==" ? "is_none" : "is_some", []);
+          tools.expressionTypes.delete(expr);
+          return checkExpression(expr, env, ctx, tools, expected);
+        }
         if (!isNullable(ot) && !canBeNullable(ot)) {
           err("null comparison requires a reference type", expr.span);
         }

@@ -244,7 +244,7 @@ export function lower(program, ctx, optimize, checkOnly = false) {
     },
     /** The JS function (externref) on the stack, as a closure of type t. */
     fromJs(t, state) {
-      const ft = unwrapNullable(t);
+      const ft = unwrapNullable(reprType(t));
       const key = typeName(ft);
       ensureImport({ module: "indy:fn", name: `apply:${key}`, params: ["externref", ...ft.params.map(boundaryWasmType)], results: ft.ret.kind === "void" ? [] : [boundaryWasmType(ft.ret)] });
       const js = jsClosure(ft);
@@ -259,7 +259,7 @@ export function lower(program, ctx, optimize, checkOnly = false) {
       const held = state.addLocal(`$in${state.locals.length}`, tyExtern());
       state.body.push({ op: "local.set", index: held });
       const make = () => state.body.push({ op: "ref.func", func: code }, { op: "local.get", index: held }, { op: "struct.new", typeIdx: js });
-      if (!isNullable(t)) return make();
+      if (!isNullable(reprType(t))) return make();
       const { baseIdx } = ensureClosureHeap(ft);
       state.body.push({ op: "local.get", index: held }, { op: "ref.is_null" }, { op: "if", result: t });
       state.body.push({ op: "ref.null", heap: "struct", typeIdx: baseIdx }, { op: "else" });
@@ -269,20 +269,20 @@ export function lower(program, ctx, optimize, checkOnly = false) {
     /** fn as JavaScript sees it: function values as JS functions. */
     adapter(info, direction) {
       const out = direction === "export";
-      const hostType = (t) => (unwrapNullable(t).kind === "func" ? tyExtern() : t);
+      const hostType = (t) => (unwrapNullable(reprType(t)).kind === "func" ? tyExtern() : t);
       const params = info.params.map((p) => (out ? hostType(p.type) : p.type));
       const ret = out ? hostType(info.returnType) : info.returnType;
       return helper(`$${direction}.${info.name}`, params, ret, (h) => {
         info.params.forEach((p, i) => {
           h.body.push({ op: "local.get", index: i });
-          if (unwrapNullable(p.type).kind !== "func") return;
+          if (unwrapNullable(reprType(p.type)).kind !== "func") return;
           if (out) boundary.fromJs(p.type, h);
-          else boundary.toJs(unwrapNullable(p.type), h);
+          else boundary.toJs(unwrapNullable(reprType(p.type)), h);
         });
         if (out) h.body.push({ op: "call", func: info.name });
         else h.body.push({ op: "call_import", importKey: `${info.importModule}.${info.name}` });
-        if (unwrapNullable(info.returnType).kind !== "func") return;
-        if (out) boundary.toJs(unwrapNullable(info.returnType), h);
+        if (unwrapNullable(reprType(info.returnType)).kind !== "func") return;
+        if (out) boundary.toJs(unwrapNullable(reprType(info.returnType)), h);
         else boundary.fromJs(info.returnType, h);
       });
     },

@@ -1,1 +1,1 @@
-this function value might be null; check it with if let first
+this function value might be missing; check it with if let first

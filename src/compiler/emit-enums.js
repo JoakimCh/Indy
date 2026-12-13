@@ -219,7 +219,7 @@ export function emitValueEq(t, ctx, tools, state) {
       return;
     }
   }
-  if (t.kind === "string") return body.push({ op: "call_import", importKey: "env.__indy_ref_eq" });
+  if (t.kind === "string" || t.kind === "Extern") return body.push({ op: "call_import", importKey: "env.__indy_ref_eq" });
   if (isRefType(t)) return body.push({ op: "ref.eq" });
   if (t.kind === "f64") return body.push({ op: "f64.eq" });
   body.push({ op: `${wasmKind(t.kind === "bool" ? "i32" : t)}.eq` });

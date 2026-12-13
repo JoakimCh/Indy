@@ -167,6 +167,8 @@ export function typeName(t) {
   if (!t) return "?";
   // $param:3:T is the stand-in for a type parameter T while its function is checked.
   if (t.kind === "struct" && t.name.startsWith("$param:")) return t.name.slice(t.name.indexOf(":", 7) + 1);
+  // Option[T] is written T?, except around a function type, where ? would be read as part of its result.
+  if (t.kind === "struct" && t.name.startsWith("$std.Option[") && !t.name.startsWith("$std.Option[fn(")) return `${t.name.slice("$std.Option[".length, -1)}?`;
   if (t.kind === "struct" || t.kind === "enum") return t.name.startsWith("$std.") ? t.name.slice(5) : t.name;
   if (t.kind === "array") return `${typeName(t.element)}[]`;
   if (t.kind === "nullable") return `${typeName(t.inner)}?`;
@@ -179,7 +181,11 @@ export function typeName(t) {
 
 export function resolveAstType(node, structs, aliases = new Map()) {
   if (node.kind === "TypeNullable") {
+    // T? is Option[T]. For a string, struct, array, function value, or
+    // Extern, that is stored as a reference that may be null.
     const inner = resolveAstType(node.inner, structs, aliases);
+    const option = structs.get("$std.Option");
+    if (option) return instantiateStruct(option, [inner], structs, node.span);
     if (!canBeNullable(inner)) {
       throw new TypeError(`type ${typeName(inner)} cannot be nullable`, node.span);
     }
@@ -317,7 +323,7 @@ export function reprType(t) {
 }
 
 function canBeNullRep(t, structs) {
-  if (t.kind === "array" || t.kind === "string") return true;
+  if (t.kind === "array" || t.kind === "string" || t.kind === "Extern" || t.kind === "func") return true;
   return t.kind === "struct" && !nullReps.has(t.name) && !structs.get(t.name)?.interface;
 }
 

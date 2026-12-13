@@ -48,7 +48,7 @@ extern fn scale(x: i32) -> i32
 await load("./app.wasm", { scale: (x) => x * 32 });
 ```
 
-Allowed host types: `i32`, `i64`, `u32`, `u64`, `f64`, `bool`, `string`, `Extern` (`externref`), and function values. A `u32` or `u64` crosses as the signed Wasm value with the same bits. A function value crosses as a plain JavaScript function; [LANGUAGE.md](LANGUAGE.md#calling-javascript-and-being-called) says what it can take and give, and what code that instantiates a module itself must pass as `"indy:fn"`.
+Allowed host types: `i32`, `i64`, `u32`, `u64`, `f64`, `bool`, `string`, `Extern` (`externref`), and function values. A `u32` or `u64` crosses as the signed Wasm value with the same bits. A `string?`, `Extern?`, or function value that may be missing crosses as the value or `null`; a missing number (`i32?`) cannot cross. A function value crosses as a plain JavaScript function; [LANGUAGE.md](LANGUAGE.md#calling-javascript-and-being-called) says what it can take and give, and what code that instantiates a module itself must pass as `"indy:fn"`.
 
 ## Optional stdlib
 

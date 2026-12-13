@@ -216,16 +216,20 @@ class Parser {
       }
       this.expect("RBRACK", "expected ] after the type arguments");
     }
-    if (this.at("LBRACK")) {
-      this.advance();
-      this.expect("RBRACK", "expected ] in array type");
-      ty = ast.typeArray(ty, spanOf(t));
+    // Suffixes apply left to right: i32?[] is an array of i32?, i32[]? a
+    // missing or present array.
+    for (;;) {
+      if (this.at("LBRACK")) {
+        this.advance();
+        this.expect("RBRACK", "expected ] in array type");
+        ty = ast.typeArray(ty, spanOf(t));
+      } else if (this.at("QUESTION")) {
+        const q = this.advance();
+        ty = ast.typeNullable(ty, spanOf(q));
+      } else {
+        return ty;
+      }
     }
-    if (this.at("QUESTION")) {
-      const q = this.advance();
-      ty = ast.typeNullable(ty, spanOf(q));
-    }
-    return ty;
   }
 
   /** [T, U] after a name that declares a generic. */

@@ -1,6 +1,6 @@
 /** Wasm for statements: let, assignment, if, match, return, and calls expanded in place. */
 import { typeError as err, typeEquals, isAssignable, typeName, tyI32, isLinearView, memViewElementType, isNumeric, isInt, isWide, conversionHint, wasmKind, isNullable, asNullable, refNeedsInit, nullReps } from "./types.js";
-import { NO_VALUE_HINT, checkIndex, checkMatch, enumOf, isCatchAll, matchIsExhaustive, indexMethod, freeNames, subscriptAsIndex, typeOfExpr, noteType } from "./check-expressions.js";
+import { optionArg, NO_VALUE_HINT, checkIndex, checkMatch, enumOf, isCatchAll, matchIsExhaustive, indexMethod, freeNames, subscriptAsIndex, typeOfExpr, noteType } from "./check-expressions.js";
 import { becomeMethodCall } from "./rewrite.js";
 import { lookupName, moduleRecord, visibleMember } from "./resolve-names.js";
 import { pushGlobalGet } from "./emit-expr.js";
@@ -583,6 +583,18 @@ export function emitStmtCode(stmt, ctxx) {
     }
     case "IfLet": {
       const initT = typeExpr(stmt.init);
+      // if let x = value, with a T?: the match on Some(x).
+      if (optionArg(initT, ctx)) {
+        const span = stmt.span;
+        const arms = [
+          { kind: "MatchArm", patterns: [{ kind: "variant", name: "Some", bindings: [stmt.name], span }], guard: null, body: stmt.thenBlock, span },
+          { kind: "MatchArm", patterns: [{ kind: "wildcard" }], guard: null, body: stmt.elseBlock ?? { kind: "Block", stmts: [], span }, span },
+        ];
+        const init = stmt.init;
+        for (const k of Object.keys(stmt)) delete stmt[k];
+        Object.assign(stmt, { kind: "Match", expr: init, arms, span });
+        return emitStmt(stmt, ctxx);
+      }
       if (!isNullable(initT)) err("if let expects a nullable value", stmt.init.span);
       const inner = initT.inner;
       const tmp = addLocal(`$iflet${ctxx.locals.length}`, initT, true);

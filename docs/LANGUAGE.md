@@ -501,7 +501,7 @@ mut scale: fn(f64) -> f64 = fn(x) => x * 2.0
 mut limit: i32 = default_limit()
 ```
 
-A starting value that reads a variable written further down sees that variable before it is set: zero for a number, `null` for a `T?`, and a trap for a string, struct, array, or function value, which cannot be missing. Put a variable after the ones it reads.
+A starting value that reads a variable written further down sees that variable before it is set: zero for a number, `null` for a `T?` of a string, struct, array, or function value, and a trap for a string, struct, array, or function value that cannot be missing. Put a variable after the ones it reads.
 
 ### A module in another file
 
@@ -1423,13 +1423,25 @@ fn load(text: string) -> Result[i32, AppError]
 
 A `None` on its own does not say which `Option` it is. Give it a place with a type, as in `let o: Option[string] = None`, or return it from a function. The same goes for an `Ok` or `Err` that carries only one of its two types.
 
-`Option[T]` works for any `T`, including numbers. When `T` is a `string`, an array, or a struct (`List` and `Map` included), an `Option[T]` costs nothing extra: it is stored as a reference that may be null, so `Some(x)` is just `x` and `None` is null. It runs as fast as `T?`, and it still prints as `Some(...)` and works with `match`, `if let`, and `?`. `Option[i32]` and other `Option`s of numbers are a small struct. `T?` is a reference that may be `null`, but only `string`, `Extern`, arrays, and structs can be nullable.
+`Option[T]` works for any `T`, including numbers, and `T?` is a shorter way to write it: see [Missing values](#missing-values). When `T` is a `string`, an array, a struct (`List` and `Map` included), a function value, or an `Extern`, an `Option[T]` costs nothing extra: it is stored as a reference that may be null, so `Some(x)` is just `x` and `None` is null. `Option[i32]` and other `Option`s of numbers are a small struct, which the optimizer often keeps in locals instead.
 
 ## Missing values
 
-Some values might not be there: the next node in a list, an optional string. The type `T?` means "a `T`, or nothing". `null` is the nothing value. `null` is only allowed where a nullable type is expected, so write the type when the context is not already nullable: `let empty: Node? = null`.
+Some values might not be there: the next node in a list, an optional string, a reading that was never taken. The type `T?` means "a `T`, or nothing", for any type: `i32?`, `string?`, `Node?`. `null` is the nothing value. `null` is only allowed where a `T?` is expected, so write the type when the context does not say it: `let empty: Node? = null`.
 
-Only `string`, `Extern`, arrays, and structs can be nullable. `i32?` is not a type.
+`T?` is another way to write `Option[T]`, from [Errors: Option and Result](#errors-option-and-result), and `null` is another way to write `None`. Everything that works on one works on the other: `match` with `Some` and `None`, `?`, and methods such as `unwrap_or` and `map`. A `T` can go wherever a `T?` is wanted, and becomes `Some` of it:
+
+```text
+fn half(n: i32) -> i32?
+  if n % 2 != 0
+    return null
+  n / 2                  # Some(n / 2)
+
+fn main()
+  print(half(10) ?? 0)   # 5
+  print(half(3) ?? 0)    # 0
+  print(half(8))         # Some(4)
+```
 
 ```text
 struct Node
@@ -1447,7 +1459,7 @@ You cannot read a field or index through a `T?`. `n.value` is an error when `n` 
 
 `if let x = n` runs the indented block only when `n` is present. Inside that block, `x` has type `Node`, not `Node?`.
 
-`a ?? b` is `a` when `a` is present, and evaluates `b` otherwise. If both sides are nullable, the result is nullable too. A non-null fallback gives you a non-null result.
+`a ?? b` is the value inside `a` when `a` is present, and evaluates `b` otherwise. If `b` is a `T?` too, so is the result. A fallback that is a plain `T` gives you a plain `T`.
 
 ```text
 let leaf: Node? = null
@@ -1455,7 +1467,9 @@ let a = Node(1, leaf)
 print((leaf ?? a).value)     # 1
 ```
 
-`== null` and `!= null` test presence. They do not unlock the fields. Follow them with `if let` when you need the value.
+`== null` and `!= null` test presence, as `is_none()` and `is_some()` do. They do not unlock the fields. Follow them with `if let` when you need the value.
+
+A `T?` of a string, struct, array, function value, or `Extern` is stored as a reference that may be null, so it costs nothing over the `T`. A `T?` of a number is a small struct, unless the optimizer can keep it in locals. Only the reference kinds can cross to JavaScript, where a missing value is `null`.
 
 ## Memory
 

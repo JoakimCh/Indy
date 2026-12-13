@@ -9,7 +9,7 @@ What is planned next, as a checklist. A box is ticked in the commit that finishe
 - [x] **A block `if` or `match` can be a function's result.** When a function ends in an indented `if`, `if let`, or `match`, the last line of each branch is its result, with tail calls in those lines optimized like any other.
 - [x] **Slices of every number type.** `slice_u8`, `slice_u16`, `slice_i32`, `slice_u32`, `slice_i64` and `slice_u64` join `slice_f32` and `slice_f64`, from `arena_u8(n)` and so on.
 - [x] **Slice methods.** `s.sub(start, n)` and `s.offset` work on every slice type. The old `subslice_f32(s, start, n)` and `slice_offset(s)` still work.
-- [ ] **`T?` for every type.** `T?` becomes the short form of `Option[T]`, so `i32?` is a type and there is one idea of a missing value. `null` is its empty value (`None`), `if let` and `??` work on both spellings, and `T?` for strings, structs and arrays keeps compiling to a nullable reference, so nothing gets slower.
+- [x] **`T?` for every type.** `T?` is the short form of `Option[T]`, so `i32?` is a type and there is one idea of a missing value. `null` is `None`, a `T` becomes `Some` where a `T?` is wanted, `if let`, `??` and `== null` work on both spellings, and `T?` of a reference type is still a nullable reference.
 - [ ] **A step after `by` that is known only at run time.** Today it must be a constant, because its sign decides the direction. Allow any expression, checked once before the loop: a step of 0 panics, and the sign is read then.
 
 ## WebAssembly features
