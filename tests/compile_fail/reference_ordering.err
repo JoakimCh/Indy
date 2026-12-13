@@ -1,1 +1,1 @@
-reference values support only == and !=
+Box has no order for <; give it a cmp(self, other: Box) -> i32 method (see Ord)
