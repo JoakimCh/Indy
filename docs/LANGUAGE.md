@@ -340,7 +340,7 @@ fn main()
 
 A lambda's parameter types come from where it is used: `apply` says it wants `fn(i32) -> i32`, so `x` is an `i32`. Where nothing says, write them: `let f = fn(x: i32) => x + 1`. The result type is worked out from the value after `=>`. A lambda with a body on its own lines gives nothing unless its type says it does, as in `fn(x: i32) -> i32` followed by the body.
 
-A lambda can use the names around it. A `let` value is copied into the lambda when it is made, so each lambda made in a loop keeps its own `i`. A `mut` variable is shared: when the lambda changes it, the function sees the change, and the other way round.
+A lambda can use the names around it. A `let` value is copied into the lambda when it is made, so each lambda made in a loop keeps its own `i`. A `mut` variable is shared: when the lambda changes it, the function sees the change, and the other way round. It lives in a small box on the heap for that, unless every lambda that uses it is expanded in place by the optimizer (see below); then it stays a plain local.
 
 ```text
 mut clicks = 0

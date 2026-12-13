@@ -454,6 +454,34 @@ export fn printed(n: i32) -> i32
   }
 }
 
+// A mut variable used only by lambdas that are expanded in place needs no box.
+{
+  const src = `export fn sum(n: i32) -> i32
+  let xs = List[i32]()
+  for i in 0..n
+    xs.push(i)
+  mut total = 0
+  xs.each(fn(x)
+    total += x
+  )
+  total
+export fn kept(n: i32) -> i32
+  mut hits = 0
+  let f = fn()
+    hits += 1
+  for i in 0..n
+    f()
+  hits
+`;
+  const wat = compile(src).wat;
+  const ops = (name) => wat.split(`(func $${name} `)[1].split("(func ")[0];
+  assert.doesNotMatch(ops("sum"), /\$box/, "total is a plain local once each is expanded");
+  assert.match(ops("kept"), /\$box/, "a closure kept in a variable still shares hits");
+  const fast = await instantiate(src, true);
+  assert.equal(fast.sum(10), 45);
+  assert.equal(fast.kept(4), 4);
+}
+
 const large = await instantiate(manyFunctions + `export fn text() -> string\n  "${longString}"\n`, true);
 assert.equal(large.f0(), 0);
 assert.equal(large.f2999(), 2999);

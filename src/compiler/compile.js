@@ -1109,9 +1109,11 @@ function lower(program, ctx, optimize, checkOnly = false) {
 
   const ensureLambdaHeap = (name, funcType, captureTypes) => {
     const { baseIdx } = ensureClosureHeap(funcType);
-    const idx = heapTypes.length;
+    // A function lowered twice (see lowerFunctionBody) makes its lambdas
+    // again under the same names: the entry is reused.
+    const idx = heapIndex.get(`struct:${name}`) ?? heapTypes.length;
     heapIndex.set(`struct:${name}`, idx);
-    heapTypes.push({
+    heapTypes[idx] = {
       kind: "struct",
       name,
       supertype: baseIdx,
@@ -1119,7 +1121,7 @@ function lower(program, ctx, optimize, checkOnly = false) {
         { name: "code", type: { kind: "sigref", key: typeName(funcType) }, mutable: false },
         ...captureTypes.map((type, i) => ({ name: `c${i}`, type, mutable: false })),
       ],
-    });
+    };
     captureTypes.forEach(ensureTypeHeap);
     return idx;
   };
@@ -1547,7 +1549,26 @@ function lowerFunction(fn, ctx, tools) {
   }
 }
 
+/**
+ * A mut variable that a lambda uses lives in a box both can reach. When
+ * every such lambda was expanded in place instead, no closure holds the box,
+ * so the function is lowered again with that variable in a plain local; the
+ * lambdas made the first time are dropped, and made again if still needed.
+ */
 function lowerFunctionBody(fn, ctx, tools) {
+  const lambdaCount = ctx.lambdaCount;
+  const pending = ctx.pendingInstances.length;
+  const report = {};
+  const first = lowerFunctionOnce(fn, ctx, tools, null, report);
+  const { boxedNames, capturedBoxes } = report.fnState;
+  if (!tools.optimize || [...boxedNames].every((name) => capturedBoxes.has(name))) return first;
+  ctx.lambdaCount = lambdaCount;
+  const queued = ctx.pendingInstances.splice(pending);
+  ctx.pendingInstances.push(...queued.filter((node) => !node.lambda));
+  return lowerFunctionOnce(fn, ctx, tools, new Set([...boxedNames].filter((name) => capturedBoxes.has(name))), {});
+}
+
+function lowerFunctionOnce(fn, ctx, tools, boxedNames, report) {
   ctx.currentModule = fn.moduleName || ctx.entryModule;
   tools.calls = new WeakMap();
   tools.expressionTypes = new WeakMap();
@@ -1596,9 +1617,12 @@ function lowerFunctionBody(fn, ctx, tools) {
     self: fn.name,
     mutResults: fn.params.flatMap((p, i) => (p.mutable ? [i] : [])),
     // mut variables a lambda uses: by name, then by local once declared.
-    boxedNames: capturedMutNames(fn.body),
+    boxedNames: boxedNames ?? capturedMutNames(fn.body),
     boxedLocals: new Set(),
+    // The boxed names a closure made here holds on to.
+    capturedBoxes: new Set(),
   };
+  report.fnState = fnState;
   if (fn.lambda) {
     // The closure comes in as its general type; read the values it carries
     // into locals of the names the body uses.
@@ -3468,6 +3492,7 @@ function emitLambda(expr, ft, env, ctx, tools, state) {
   const stored = captures.map((c) => (c.boxed ? asNullable(boxType(c.type)) : c.type));
   const closureIdx = tools.ensureLambdaHeap(`$closure:${name}`, ft, stored);
   for (const c of captures) if (c.boxed) tools.ensureBoxHeap(c.type);
+  for (const c of captures) if (c.boxed) state.fnState?.capturedBoxes.add(c.name);
   const resolved = (type) => ({ kind: "TypeResolved", type });
   ctx.pendingInstances.push({
     kind: "FnDef",
