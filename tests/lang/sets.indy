@@ -1,0 +1,44 @@
+struct P
+  x: i32
+  y: i32
+
+fn P.hash(self) -> i32
+  self.x * 31 + self.y
+
+fn P.eq(self, other: P) -> bool
+  self.x == other.x and self.y == other.y
+
+fn P.to_str(self) -> string
+  "(\{self.x}, \{self.y})"
+
+fn main()
+  let s: Set[i32] = [5, 1, 5, 3]
+  print(s)
+  print(s.len)
+  print(s.add(1))
+  print(s.add(7))
+  print(s.has(3))
+  print(s.remove(3))
+  print(s.remove(3))
+  print(s)
+  mut total = 0
+  for v in s
+    total += v
+  print(total)
+  let t: Set[i32] = [1, 2, 7]
+  print(s.union(t))
+  print(s.intersect(t))
+  print(s.difference(t))
+  let words = Set[string]()
+  for w in "a b a c b".split(" ")
+    words.add(w)
+  print(words)
+  print(words.values().len)
+  let seen = Set[P]()
+  seen.add(P(1, 2))
+  seen.add(P(1, 2))
+  seen.add(P(2, 1))
+  print(seen)
+  s.clear()
+  print(s.len)
+  print(s)

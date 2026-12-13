@@ -45,6 +45,26 @@ const COMPOUND_OPS = {
 /** `f64(n)` and the like are conversions, called like functions. */
 const NUMBER_TYPE_NAMES = new Set(["i32", "i64", "u32", "u64", "f64"]);
 
+function isLiteralDefault(e) {
+  switch (e.kind) {
+    case "IntLit":
+    case "FloatLit":
+    case "BoolLit":
+    case "NullLit":
+      return true;
+    case "StringLit":
+      return e.parts.every((part) => part.kind === "text");
+    case "Unary":
+      return e.op === "-" && (e.expr.kind === "IntLit" || e.expr.kind === "FloatLit");
+    case "ArrayLit":
+      return e.elements.length === 0;
+    case "Ident":
+      return e.name === "None";
+    default:
+      return false;
+  }
+}
+
 /** True if a parsed type is surely a type, not a variable: xs.map[string] but not fs[i]. */
 function surelyType(t) {
   return t.kind !== "TypeNamed" || looksLikeTypeName(t.name.split(".").pop());
@@ -520,10 +540,11 @@ class Parser {
 
   parseSubscript(object, arrayType = null) {
     const bracket = this.expect("LBRACK");
-    const first = this.parseExpr();
+    // xs[a..b], or with an end left open: xs[..b] from the start, xs[a..] to the end.
+    const first = this.at("DOTDOT") && !arrayType ? null : this.parseExpr();
     if (this.at("DOTDOT")) {
       this.advance();
-      const end = this.parseExpr();
+      const end = this.at("RBRACK") ? null : this.parseExpr();
       this.expect("RBRACK", "expected ] after slice range");
       return ast.sliceRange(object, first, end, spanOf(bracket));
     }
@@ -848,6 +869,25 @@ class Parser {
 
     if (this.at("WHILE")) {
       const start = this.advance();
+      if (this.at("LET")) {
+        // while let P = e: loop while e fits P, as `while true` around an
+        // if let whose else is break.
+        this.advance();
+        const pattern = this.at("IDENT") && this.tokens[this.pos + 1]?.kind === "EQ" ? null : this.parsePattern();
+        const name = pattern ? null : this.expect("IDENT", "expected name after while let");
+        this.expect("EQ", "expected = in while let");
+        const init = this.parseExpr();
+        this.expect("NEWLINE", "expected newline after while let");
+        const body = this.parseBlock();
+        const stop = ast.block([ast.breakStmt(spanOf(start))], spanOf(start));
+        const step = pattern
+          ? ast.matchStmt(init, [
+            { ...ast.matchArm([pattern], body, spanOf(start)), guard: null },
+            { ...ast.matchArm([{ kind: "wildcard" }], stop, spanOf(start)), guard: null },
+          ], spanOf(start))
+          : ast.ifLetStmt(name.value, init, body, stop, spanOf(start));
+        return ast.whileStmt({ kind: "BoolLit", value: true, span: spanOf(start) }, ast.block([step], spanOf(start)), spanOf(start));
+      }
       const cond = this.parseExpr();
       this.expect("NEWLINE", "expected newline after while");
       return ast.whileStmt(cond, this.parseBlock(), spanOf(start));
@@ -1170,6 +1210,17 @@ class Parser {
             throw new ParseError("self is already shared with the caller; drop mut", pname.line, pname.col);
           }
           param.mutable = true;
+        }
+        if (this.at("EQ")) {
+          // size: i32 = 10: the value a call that leaves it out gets.
+          const eq = this.advance();
+          param.default = this.parseExpr();
+          if (mutable) throw new ParseError("a mut parameter cannot have a default value", eq.line, eq.col);
+          if (!isLiteralDefault(param.default)) {
+            throw new ParseError("a default value must be a literal: a number, string, bool, null, None, or []", eq.line, eq.col);
+          }
+        } else if (params.some((p) => p.default)) {
+          throw new ParseError(`'${pname.value}' comes after a parameter with a default, so it needs one too`, pname.line, pname.col);
         }
         params.push(param);
         if (!this.at("COMMA")) break;

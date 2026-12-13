@@ -216,6 +216,20 @@ fn abs(n: i32) -> i32
   n
 ```
 
+A parameter can have a default value, used when a call leaves it out. Parameters after one with a default need one too. A call can also give values by name, after any it gives in order:
+
+```text
+fn greet(name: string, greeting: string = "Hello", times: i32 = 1) -> string
+  ...
+
+greet("ann")                         # greeting "Hello", times 1
+greet("bo", "Hi")                    # times 1
+greet("cy", times: 2)                # greeting "Hello"
+greet(times: 2, name: "dee")
+```
+
+A default must be a literal: a number, a string without `\{...}`, `true` or `false`, `null`, `None`, or `[]` (a new empty list each call). The default is put in at each call that leaves the value out, so it costs no more than writing it there. Methods and generic functions take defaults and names too. A `mut` parameter cannot have a default and is always passed in order.
+
 `fn main` is the entry point. It is exported to the host. Other functions stay inside the program unless you mark them `export fn`. The host (JavaScript, or `indy.mjs run`) can call an exported function by name.
 
 ```text
@@ -543,6 +557,18 @@ while n > 0
 
 The body runs again as long as the condition is `true`. `break` leaves the loop. `continue` jumps to the next check of the condition. Both apply to the innermost loop.
 
+`while let` runs as long as a value matches, like an `if let` that repeats. It takes a pattern, or a name for a value that may be `null`:
+
+```text
+while let Some(job) = queue.pop_job()
+  run(job)
+
+mut node: Node? = head
+while let n = node
+  print(n.value)
+  node = n.next
+```
+
 ### for
 
 Three forms:
@@ -795,7 +821,7 @@ if c >= 'a' and c <= 'z'
 |---|---|
 | `s.len` | number of UTF-16 units (letters, for most text) |
 | `s[i]` | the unit at `i`, an `i32`. Past the end stops the program. |
-| `s[a..b]` | the text from `a` up to but not including `b` |
+| `s[a..b]` | the text from `a` up to but not including `b`. `s[a..]` goes to the end and `s[..b]` starts at `0`. |
 | `for c in s` | each unit in turn, as an `i32` |
 | `s.find(part)` | first index of `part`, or `-1` |
 | `s.find_from(part, i)` | first index at or after `i`, or `-1` |
@@ -894,6 +920,8 @@ print(ages)              # {Ada: 37, Linus: 21}
 | `xs.reverse()` | reverses the order |
 | `xs.clear()` | removes every value |
 | `xs.to_array()` | a `T[]` with the values |
+| `xs[a..b]`, `xs.slice(a, b)` | a new `List` of the values from `a` up to but not including `b`. `xs[a..]` goes to the end and `xs[..b]` starts at `0`. Stops the program if the range is outside `0..xs.len`. |
+| `xs.to_set()` | a `Set` of the values |
 | `xs.sort_by(less)` | sorts so that `less(a, b)` is true when `a` goes before `b`. Equal values keep their order. |
 | `xs.each(f)` | calls `f` with each value |
 | `xs.map(f)` | a new `List` of `f(x)` for each value |
@@ -937,7 +965,29 @@ fn Point.eq(self, other: Point) -> bool
   self.x == other.x and self.y == other.y
 ```
 
-Both are written in Indy, as generic structs (see [Generics](#generics)). A `List[i32]` keeps its values in an `i32[]` that it replaces with a bigger one when full, so `push` is quick on average. A `Map` is a hash table: finding a key takes about the same time however many keys there are.
+`Set[T]` holds each value once, in the order they were first added. Its values can be anything a `Map` key can be. `[1, 2, 3]` makes a `Set` wherever one is expected, and `Set[string]()` an empty one.
+
+```text
+let seen: Set[i32] = [3, 1, 3]
+print(seen)              # {3, 1}
+seen.add(2)
+if seen.has(1)
+  print("got 1")
+for v in seen
+  print(v)
+```
+
+| Set | What it does |
+|---|---|
+| `s.len` | the number of values |
+| `s.add(v)` | adds `v`; `true` if it was new |
+| `s.has(v)` | whether `v` is there |
+| `s.remove(v)` | takes `v` out; `true` if it was there |
+| `s.clear()` | removes every value |
+| `s.values()` | a `List` of the values |
+| `s.union(t)`, `s.intersect(t)`, `s.difference(t)` | a new `Set` of the values in either, in both, or in `s` but not `t` |
+
+All three are written in Indy, as generic structs (see [Generics](#generics)). A `List[i32]` keeps its values in an `i32[]` that it replaces with a bigger one when full, so `push` is quick on average. A `Map` is a hash table: finding a key takes about the same time however many keys there are.
 
 ### Your own types in [ ] and for
 

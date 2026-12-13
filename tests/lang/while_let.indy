@@ -1,0 +1,24 @@
+struct Node
+  value: i32
+  next: Node?
+
+fn pop(xs: List[i32]) -> Option[i32]
+  if xs.len == 0
+    return None
+  let v = xs[xs.len - 1]
+  xs.len -= 1
+  Some(v)
+
+fn main()
+  let stack: List[i32] = [1, 2, 3, 4]
+  mut sum = 0
+  while let Some(v) = pop(stack)
+    if v == 2
+      continue
+    sum += v
+  print(sum)
+  let list = Node(1, Node(2, Node(3, null)))
+  mut cur: Node? = list
+  while let n = cur
+    print(n.value)
+    cur = n.next

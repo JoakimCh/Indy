@@ -20,6 +20,9 @@ pub fn slice(s: string, start: i32, end: i32) -> string
     panic("string slice \\{start}..\\{end} is outside 0..\\{s.len}")
   __substring(s, start, end)
 
+pub fn string_slice_from(s: string, start: i32) -> string
+  slice(s, start, s.len)
+
 pub fn string_find(s: string, part: string) -> i32
   __indy_str_index_of(s, part, 0)
 
@@ -730,4 +733,86 @@ pub fn Map[K, V].to_str(self) -> string
       first = false
       text += str(self._keys[i]) + ": " + str(self._values[i])
   text + "}"
+
+# A set of distinct values, kept in the order they were first added.
+# The values are the keys of a Map, so they can be anything a Map key can.
+
+pub struct Set[T]
+  _m: Map[T, bool] = Map[T, bool]()
+  len: i32 = 0
+
+# true if value was new.
+pub fn Set[T].add(self, value: T) -> bool
+  if self._m.has(value)
+    return false
+  self._m.set(value, true)
+  self.len += 1
+  true
+
+pub fn Set[T].has(self, value: T) -> bool
+  self._m.has(value)
+
+# true if value was there.
+pub fn Set[T].remove(self, value: T) -> bool
+  if not self._m.remove(value)
+    return false
+  self.len -= 1
+  true
+
+pub fn Set[T].clear(self)
+  self._m.clear()
+  self.len = 0
+
+pub fn Set[T].values(self) -> List[T]
+  self._m.keys()
+
+pub fn Set[T].union(self, other: Set[T]) -> Set[T]
+  let out = Set[T](Map[T, bool]())
+  for v in self._m.keys()
+    out.add(v)
+  for v in other._m.keys()
+    out.add(v)
+  out
+
+pub fn Set[T].intersect(self, other: Set[T]) -> Set[T]
+  let out = Set[T](Map[T, bool]())
+  for v in self._m.keys()
+    if other.has(v)
+      out.add(v)
+  out
+
+pub fn Set[T].difference(self, other: Set[T]) -> Set[T]
+  let out = Set[T](Map[T, bool]())
+  for v in self._m.keys()
+    if not other.has(v)
+      out.add(v)
+  out
+
+pub fn Set[T].to_str(self) -> string
+  mut text = "{"
+  mut first = true
+  for v in self._m.keys()
+    if not first
+      text += ", "
+    first = false
+    text += str(v)
+  text + "}"
+
+# xs[a..b]: a new List of the values from a up to b.
+pub fn List[T].slice(self, start: i32, end: i32) -> List[T]
+  if start < 0 or end < start or end > self.len
+    panic("list slice \\{start}..\\{end} is outside 0..\\{self.len}")
+  let out = List[T]()
+  for i in start..end
+    out.push(self.items[i])
+  out
+
+pub fn List[T].slice_from(self, start: i32) -> List[T]
+  self.slice(start, self.len)
+
+pub fn List[T].to_set(self) -> Set[T]
+  let out = Set[T](Map[T, bool]())
+  for i in 0..self.len
+    out.add(self.items[i])
+  out
 `;

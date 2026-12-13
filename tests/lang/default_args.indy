@@ -1,0 +1,30 @@
+struct Point
+  x: i32
+  y: i32
+
+fn Point.moved(self, dx: i32 = 0, dy: i32 = 0) -> Point
+  Point(self.x + dx, self.y + dy)
+
+fn greet(name: string, greeting: string = "Hello", times: i32 = 1) -> string
+  mut out = ""
+  for i in 0..times
+    out += "\{greeting}, \{name}! "
+  out.trim()
+
+fn pad[T](xs: List[T], fill: T, size: i32 = 3) -> List[T]
+  let out = xs[..]
+  while out.len < size
+    out.push(fill)
+  out
+
+fn main()
+  print(greet("ann"))
+  print(greet("bo", "Hi"))
+  print(greet("cy", times: 2))
+  print(greet(times: 2, greeting: "Yo", name: "dee"))
+  let p = Point(1, 2)
+  print(p.moved(dy: 5).y)
+  print(p.moved().x)
+  let xs: List[i32] = [1]
+  print(pad(xs, 0))
+  print(pad(xs, 7, size: 2))

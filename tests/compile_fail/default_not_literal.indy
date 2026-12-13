@@ -1,0 +1,5 @@
+fn f(a: i32, b: i32 = a)
+  print(b)
+
+fn main()
+  f(1)

@@ -117,6 +117,39 @@ function structInstance(def, expr, env, ctx, tools, expected) {
   return instantiateStruct(def, def.typeParams.map((p) => bindings.get(p)), ctx.structs, ctx.profile, expr.span);
 }
 
+/**
+ * f(1, size: 3): values given by name go to their parameters, and the
+ * parameters left out get their default values. Rewrites expr.args, once.
+ */
+function fillArgs(expr, fn, receiver) {
+  const params = fn?.node?.params?.slice(receiver ? 1 : 0);
+  if (expr.argsFilled || !params) return;
+  const named = expr.args.some((a) => a.kind === "LabeledArg");
+  if (!named && expr.args.length >= params.length) return;
+  const label = fn.shortName ?? fn.name;
+  const out = new Array(params.length).fill(null);
+  let i = 0;
+  for (; i < expr.args.length && expr.args[i].kind !== "LabeledArg"; i++) {
+    if (i >= params.length) err(`${label} takes ${params.length} value${params.length === 1 ? "" : "s"}, got ${expr.args.length}`, expr.span);
+    out[i] = expr.args[i];
+  }
+  for (const a of expr.args.slice(i)) {
+    if (a.kind !== "LabeledArg") err("a value without a name cannot come after a named one", a.span);
+    const at = params.findIndex((p) => p.name === a.name);
+    if (at < 0) err(`${label} has no parameter '${a.name}'; it has ${params.map((p) => p.name).join(", ")}`, a.span);
+    if (out[at]) err(`'${a.name}' is given twice`, a.span);
+    if (params[at].mutable) err(`'${a.name}' is a mut parameter: pass it in order, as mut x`, a.span);
+    out[at] = a.value;
+  }
+  params.forEach((p, j) => {
+    if (out[j]) return;
+    if (!p.default) err(`missing value for '${p.name}' in this call to ${label}`, expr.span);
+    out[j] = structuredClone(p.default);
+  });
+  expr.args = out;
+  expr.argsFilled = true;
+}
+
 /** A generic function filled in for this call's types. */
 function instantiateCall(template, expr, env, ctx, tools, expected, receiver) {
   const argType = (i, hint) => {
@@ -685,6 +718,17 @@ function checkExpression(expr, env, ctx, tools, expected) {
     }
     case "ArrayLit": {
       const context = unwrapNullable(expected);
+      const setDef = context?.kind === "struct" ? ctx.structs.get(context.name) : null;
+      if (setDef?.template?.name === "$std.Set") {
+        // [1, 2, 3] where a Set is wanted: the List of them, made a set.
+        const list = instantiateStruct(ctx.structs.get("$std.List"), setDef.typeArgs, ctx.structs, ctx.profile, expr.span);
+        const object = { kind: "ArrayLit", elements: expr.elements, span: expr.span };
+        const span = expr.span;
+        for (const key of Object.keys(expr)) delete expr[key];
+        Object.assign(expr, { kind: "Call", callee: { kind: "Member", object, name: "to_set", span, listType: list }, args: [], span });
+        typeOfExpr(object, env, ctx, tools, list);
+        return typeOfExpr(expr, env, ctx, tools, expected);
+      }
       if (context?.kind === "struct" && ctx.structs.get(context.name)?.template?.name === "$std.List") {
         // [1, 2, 3] where a List is wanted builds one: List(items: [1, 2, 3], len: 3).
         const span = expr.span;
@@ -841,9 +885,24 @@ function checkExpression(expr, env, ctx, tools, expected) {
     }
     case "SliceRange": {
       const object = typeOfExpr(expr.object, env, ctx, tools);
-      if (object.kind !== "memslice" && object.kind !== "string") {
-        err("range slicing works on a string, slice_f32, or slice_f64", expr.span);
+      expr.start ??= { kind: "IntLit", value: 0, raw: "0", span: expr.span };
+      const isList = object.kind === "struct" && ctx.structs.get(object.name)?.template?.name === "$std.List";
+      if (isList || (object.kind === "string" && !expr.end)) {
+        // xs[a..b] on a List is xs.slice(a, b), a new List; xs[a..] is xs.slice_from(a).
+        const { object: obj, start, end, span } = expr;
+        for (const key of Object.keys(expr)) delete expr[key];
+        Object.assign(expr, {
+          kind: "Call",
+          callee: { kind: "Member", object: obj, name: end ? "slice" : "slice_from", span },
+          args: end ? [start, end] : [start],
+          span,
+        });
+        return typeOfExpr(expr, env, ctx, tools, expected);
       }
+      if (object.kind !== "memslice" && object.kind !== "string") {
+        err("range slicing works on a string, List, slice_f32, or slice_f64", expr.span);
+      }
+      if (!expr.end) err("this slice needs an end: s[a..b]", expr.span);
       if (typeOfExpr(expr.start, env, ctx, tools).kind !== "i32" ||
           typeOfExpr(expr.end, env, ctx, tools).kind !== "i32") {
         err("slice range bounds must be i32", expr.span);
@@ -870,6 +929,7 @@ function checkExpression(expr, env, ctx, tools, expected) {
         });
         return ft.ret;
       }
+      fillArgs(expr, target.fn, target.receiver);
       if (target.fn?.generic) target.fn = instantiateCall(target.fn, expr, env, ctx, tools, expected, target.receiver);
       else if (expr.typeArgs && !target.fn?.instanceOf) err(`${target.fn?.shortName ?? "this"} takes no type arguments`, expr.span);
       const { fn, receiver } = target;

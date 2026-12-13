@@ -4962,6 +4962,12 @@ function emitForEachStruct(stmt, iterT, ctxx, state) {
   const { body, env, ctx, tools, addLocal, localIndex, mutableLocals, emitExpr } = ctxx;
   const def = ctx.structs.get(iterT.name);
   if (def.template?.name === "$std.Map") return emitForEachMap(stmt, iterT, ctxx, state);
+  if (def.template?.name === "$std.Set") {
+    // A Set's values are the keys of the Map inside it.
+    if (stmt.header.indexName) err("for over a Set gives one value at a time: for v in s", stmt.header.iter.span);
+    const iter = { kind: "Member", object: stmt.header.iter, name: "_m", span: stmt.header.iter.span };
+    return emitForEachMap({ ...stmt, header: { ...stmt.header, iter } }, def.fields.find((f) => f.name === "_m").type, ctxx, state);
+  }
   const lenField = def.fields.find((f) => f.name === "len");
   const get = indexMethod(iterT, "get", ctx);
   if (!lenField || lenField.type.kind !== "i32" || !get || get.params.length !== 2) {
