@@ -1,7 +1,7 @@
 {
   "name": "indy-language",
   "displayName": "Indy",
-  "description": "Indy: highlighting, errors as you type, hover, go to definition, and formatting",
+  "description": "Indy: highlighting, errors as you type, hover, go to definition, references, rename, signature help, inlay hints, and formatting",
   "version": "0.1.0",
   "private": true,
   "engines": { "vscode": "^1.75.0" },

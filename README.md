@@ -29,7 +29,7 @@ fn main()
 node scripts/indy.mjs run examples/lab/hello.indy
 ```
 
-Use `node scripts/indy.mjs check FILE` to validate a program without running it, `node scripts/indy.mjs test FILE` to run its `test` blocks, and `node scripts/indy.mjs fmt --write FILE` to format its block indentation.
+Use `node scripts/indy.mjs check FILE` to validate a program without running it, `node scripts/indy.mjs test FILE` to run its `test` blocks, and `node scripts/indy.mjs fmt --write FILE` to format it (indentation and spacing).
 
 Node.js 22 or newer, a recent Deno, or Chrome, Edge, or Firefox. Serve the repo over `http://` in the browser. The compiler is plain JavaScript.
 

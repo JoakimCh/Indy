@@ -9,6 +9,9 @@
  *   the comment written above them (List, Map, and string methods included);
  * - go to definition, for names in the file, its modules, and its imports;
  * - completion of keywords, names, and methods after a dot;
+ * - references and rename: of a local in its function, of a top-level name
+ *   in the file and the files it imports, of a field or method after any dot;
+ * - the parameters of the call being typed, and the types of let names;
  * - an outline of the file, and formatting (as indy fmt).
  */
 import { readFileSync, existsSync } from "node:fs";
@@ -18,6 +21,7 @@ import { compile } from "../compiler/compile.js";
 import { parseSource } from "../compiler/parser.js";
 import { formatIndy } from "../compiler/format.js";
 import { STD_SOURCE } from "../compiler/std.js";
+import { identTokens, enclosingItem, declaredIn, callAt, parameterRanges } from "./analysis.js";
 
 const KEYWORDS = [
   "fn", "let", "mut", "const", "struct", "enum", "interface", "type", "if", "elif", "else", "while",
@@ -267,6 +271,100 @@ export class IndyLanguageServer {
     return [];
   }
 
+  /**
+   * Where the name at a position is written: [{ uri, line, col }] (1-based),
+   * or null when it is not a name this file can rename.
+   */
+  occurrences(uri, position) {
+    const text = this.docs.get(uri) ?? "";
+    const { word, afterDot, qualifier } = wordAt(text, position.line, position.character);
+    if (!word || KEYWORDS.includes(word)) return null;
+    const symbols = this.index(uri);
+    const tokens = identTokens(text);
+    const at = (u) => (t) => ({ uri: u, line: t.line, col: t.col });
+    const line = position.line + 1;
+
+    // geo.area: the name in the imported file, and each geo.area here.
+    const imported = afterDot && qualifier ? symbols.find((s) => s.name === `${qualifier}.${word}` && s.uri !== uri) : null;
+    if (imported) {
+      const other = this.textOf(fileURLToPath(imported.uri));
+      return [
+        ...tokens.filter((t) => t.name === word && t.afterDot && t.qualifier === qualifier).map(at(uri)),
+        ...identTokens(other).filter((t) => t.name === word && !t.afterDot).map(at(imported.uri)),
+      ];
+    }
+
+    // A field, a method, or a variant: wherever it follows a dot, and where it is declared.
+    const memberDecls = symbols.filter((s) => s.member && s.name === word && s.uri === uri);
+    const onDecl = memberDecls.some((s) => s.line === line && s.col - 1 <= position.character && position.character < s.col - 1 + word.length);
+    if (afterDot || onDecl) {
+      if (!memberDecls.length) return null;
+      const variant = memberDecls.some((s) => s.kind === "variant");
+      const found = tokens.filter((t) => t.name === word && (t.afterDot || variant)).map(at(uri));
+      for (const d of memberDecls) if (!found.some((f) => f.line === d.line && f.col === d.col)) found.push({ uri, line: d.line, col: d.col });
+      return found;
+    }
+
+    // A local: in its own function only.
+    const item = enclosingItem(text, line);
+    if (declaredIn(text, word, item)) {
+      return tokens.filter((t) => t.name === word && !t.afterDot && t.line >= item.start && t.line <= item.end).map(at(uri));
+    }
+
+    // A top-level name of this file: everywhere it is not hidden by a local.
+    if (!symbols.some((s) => !s.member && s.name === word && s.uri === uri)) return null;
+    const hidden = new Map();
+    const shadowed = (t) => {
+      const it = enclosingItem(text, t.line);
+      if (!hidden.has(it.start)) hidden.set(it.start, declaredIn(text, word, it));
+      return hidden.get(it.start);
+    };
+    return tokens.filter((t) => t.name === word && !t.afterDot && !shadowed(t)).map(at(uri));
+  }
+
+  /** The signature of the call at a position, with the argument the cursor is at. */
+  signatureHelp(uri, position) {
+    const text = this.docs.get(uri) ?? "";
+    const call = callAt(text, position.line, position.character);
+    if (!call) return null;
+    const all = [...this.index(uri), ...standardSymbols()];
+    let label = null;
+    let doc = "";
+    const typed = this.typeAt(uri, { line: call.line, character: call.col });
+    if (typed?.signature && typed.name === call.name) label = typed.signature;
+    let found = null;
+    if (call.afterDot && call.qualifier) {
+      found = all.find((s) => s.name === `${call.qualifier}.${call.name}`);
+      if (!found) {
+        const known = this.receiverType(uri, position, call.qualifier);
+        const owner = known ? ownerName(known) : null;
+        found = all.find((s) => s.member && s.name === call.name && s.kind === "method" && (!owner || ownerName(s.owner) === owner))
+          ?? all.find((s) => s.member && s.name === call.name && s.kind === "method");
+      }
+    } else if (!call.afterDot) {
+      found = all.find((s) => !s.member && s.name === call.name);
+      if (found && ["struct", "enum"].includes(found.kind) && found.kind === "struct") {
+        // A struct is made by naming its fields in order.
+        const fields = found.detail.split("\n").slice(1).map((f) => f.trim());
+        label ??= `${call.name}(${fields.join(", ")})`;
+      }
+    }
+    if (found && !["struct", "enum", "interface"].includes(found.kind)) {
+      label ??= found.detail;
+      doc = found.doc ?? "";
+    }
+    if (!label && BUILTINS[call.name]) [label, doc] = BUILTINS[call.name];
+    if (!label || !label.includes("(")) return null;
+    const ranges = parameterRanges(label);
+    // A method's self is the value before the dot, not an argument.
+    const skip = call.afterDot && label.slice(...(ranges[0] ?? [0, 0])).trim() === "self" ? 1 : 0;
+    return {
+      signatures: [{ label, documentation: doc || undefined, parameters: ranges.slice(skip).map((r) => ({ label: r })) }],
+      activeSignature: 0,
+      activeParameter: Math.min(call.argument, Math.max(0, ranges.length - skip - 1)),
+    };
+  }
+
   check(uri) {
     const text = this.docs.get(uri);
     if (text === undefined) return;
@@ -330,6 +428,10 @@ export class IndyLanguageServer {
             documentSymbolProvider: true,
             documentFormattingProvider: true,
             completionProvider: { triggerCharacters: ["."] },
+            referencesProvider: true,
+            renameProvider: true,
+            signatureHelpProvider: { triggerCharacters: ["(", ","] },
+            inlayHintProvider: true,
           },
           serverInfo: { name: "indy-lsp" },
         });
@@ -425,6 +527,46 @@ export class IndyLanguageServer {
           for (const s of all) if (!s.member && !s.name.includes(".")) push(s.name, s.kind === "function" ? 3 : s.kind === "struct" ? 22 : 6, s.detail.split("\n")[0]);
         }
         return reply(items);
+      }
+      case "textDocument/references": {
+        const found = this.occurrences(params.textDocument.uri, params.position) ?? [];
+        const text = this.docs.get(params.textDocument.uri) ?? "";
+        const { word } = wordAt(text, params.position.line, params.position.character);
+        return reply(found.map((o) => ({
+          uri: o.uri,
+          range: { start: { line: o.line - 1, character: o.col - 1 }, end: { line: o.line - 1, character: o.col - 1 + word.length } },
+        })));
+      }
+      case "textDocument/rename": {
+        const uri = params.textDocument.uri;
+        const text = this.docs.get(uri) ?? "";
+        const { word } = wordAt(text, params.position.line, params.position.character);
+        const newName = params.newName;
+        if (!/^[A-Za-z_]\w*$/.test(newName) || KEYWORDS.includes(newName)) {
+          return this.send({ jsonrpc: "2.0", id, error: { code: -32602, message: `'${newName}' is not a name Indy allows` } });
+        }
+        const found = this.occurrences(uri, params.position);
+        if (!found?.length) {
+          return this.send({ jsonrpc: "2.0", id, error: { code: -32602, message: `'${word}' is not declared in this file, so it cannot be renamed here` } });
+        }
+        const changes = {};
+        for (const o of found) {
+          (changes[o.uri] ??= []).push({
+            range: { start: { line: o.line - 1, character: o.col - 1 }, end: { line: o.line - 1, character: o.col - 1 + word.length } },
+            newText: newName,
+          });
+        }
+        return reply({ changes });
+      }
+      case "textDocument/signatureHelp":
+        return reply(this.signatureHelp(params.textDocument.uri, params.position));
+      case "textDocument/inlayHint": {
+        // The type the compiler gave each let that does not say it.
+        const { start, end } = params.range;
+        const hints = (this.types.get(params.textDocument.uri) ?? [])
+          .filter((t) => t.decl === "let" && t.line - 1 >= start.line && t.line - 1 <= end.line)
+          .map((t) => ({ position: { line: t.line - 1, character: t.col - 1 + t.name.length }, label: `: ${t.type}`, kind: 1 }));
+        return reply(hints);
       }
       case "textDocument/formatting": {
         const text = this.docs.get(params.textDocument.uri) ?? "";

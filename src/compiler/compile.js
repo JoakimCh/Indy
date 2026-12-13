@@ -4418,7 +4418,7 @@ function emitStmtCode(stmt, ctxx) {
       const annotation = stmt.type ? resolve(stmt.type) : null;
       const initT = typeExpr(stmt.init, annotation);
       const t = annotation ?? initT;
-      noteType(ctx, stmt.nameSpan, { name: stmt.name, type: typeName(t) });
+      noteType(ctx, stmt.nameSpan, { name: stmt.name, type: typeName(t), decl: stmt.type ? "typed" : "let" });
       if (initT.kind === "void") err("initializer must produce a value", stmt.init.span);
       if (stmt.type && !isAssignable(initT, t)) {
         err(`let type ${typeName(t)} != init ${typeName(initT)}${conversionHint(initT, t)}`, stmt.span);

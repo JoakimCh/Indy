@@ -137,13 +137,54 @@ try {
   const pointItems = await request("textDocument/completion", { textDocument: { uri }, position: { line: 13, character: 10 } });
   assert.deepEqual(pointItems.map((i) => i.label).sort(), ["size", "x", "y"]);
 
+  // References of a local stay in its function.
+  const refs = await request("textDocument/references", { textDocument: { uri }, position: { line: 12, character: 6 } });
+  assert.deepEqual(refs.map((r) => r.range.start.line), [12, 13]);
+
+  // Rename a field: where it is declared and after each dot, not the lambda's x.
+  const field = await request("textDocument/rename", { textDocument: { uri }, position: { line: 9, character: 11 }, newName: "left" });
+  assert.deepEqual(field.changes[uri].map((e) => [e.range.start.line, e.range.start.character]).sort(), [[4, 2], [9, 11]]);
+
+  // Rename a struct: its declaration, its method's owner, and where it is made.
+  const struct2 = await request("textDocument/rename", { textDocument: { uri }, position: { line: 3, character: 8 }, newName: "Spot" });
+  assert.deepEqual(struct2.changes[uri].map((e) => e.range.start.line).sort((a, b) => a - b), [3, 8, 12]);
+
+  // Rename a function from an import: here, and in its own file.
+  const area = await request("textDocument/rename", { textDocument: { uri }, position: { line: 14, character: 16 }, newName: "surface" });
+  assert.equal(area.changes[uri].length, 1);
+  assert.equal(area.changes[pathToFileURL(shapes).href][0].range.start.line, 1);
+
+  // A library method is not this file's to rename.
+  const refused = await new Promise((resolve) => {
+    const id = nextId++;
+    waiting.push({ id, resolve });
+    send({ id, method: "textDocument/rename", params: { textDocument: { uri }, position: { line: 16, character: 12 }, newName: "fmap" } });
+  });
+  assert.match(refused.error.message, /not declared in this file/);
+
+  // Signature help: the parameters of the call being typed.
+  const sig = await request("textDocument/signatureHelp", { textDocument: { uri }, position: { line: 14, character: 20 } });
+  assert.equal(sig.signatures[0].label, "fn area(side: i32) -> i32");
+  assert.equal(sig.activeParameter, 0);
+  const make = await request("textDocument/signatureHelp", { textDocument: { uri }, position: { line: 12, character: 19 } });
+  assert.equal(make.signatures[0].label, "Point(x: i32, y: i32)");
+  assert.equal(make.activeParameter, 1);
+  const method = await request("textDocument/signatureHelp", { textDocument: { uri }, position: { line: 16, character: 15 } });
+  assert.match(method.signatures[0].label, /map/);
+  assert.equal(method.signatures[0].parameters.length, 1, "self is not an argument");
+
+  // Inlay hints: the type of a let that does not say it.
+  const hints = await request("textDocument/inlayHint", { textDocument: { uri }, range: { start: { line: 0, character: 0 }, end: { line: 20, character: 0 } } });
+  assert(hints.some((h) => h.label === ": Point" && h.position.line === 12 && h.position.character === 7));
+  assert(!hints.some((h) => h.position.line === 15), "xs says its type");
+
   // Outline, and formatting.
   const outline = await request("textDocument/documentSymbol", { textDocument: { uri } });
   assert.deepEqual(outline.map((s) => s.name), ["Point.size", "main", "Point"]);
-  const messy = "fn main()\n    print(1)   \n";
+  const messy = "fn main()\n    print(1)   \n\n\n    let x=[1,-2]\n";
   send({ method: "textDocument/didChange", params: { textDocument: { uri, version: 4 }, contentChanges: [{ text: messy }] } });
   const [edit] = await request("textDocument/formatting", { textDocument: { uri }, options: { tabSize: 2, insertSpaces: true } });
-  assert.equal(edit.newText, "fn main()\n  print(1)\n");
+  assert.equal(edit.newText, "fn main()\n  print(1)\n\n  let x = [1, -2]\n");
 
   await request("shutdown", null);
   console.log("all language server checks passed");

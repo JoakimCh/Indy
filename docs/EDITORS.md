@@ -8,8 +8,11 @@ It gives you:
 - **Hover** over a variable or field shows its type, as the compiler worked it out: `xs: List[i32]`. Over a call it shows the function as called, with the types filled in: `fn List[i32].map[string](self, f: fn(i32) -> string) -> List[string]`. Over a struct, enum, interface, or constant it shows the declaration. Each comes with the `#` comment written right above it, including for the methods of `List`, `Map`, `Option`, `Result`, and `string`.
 - **Go to definition** for names in the file, its modules, and the files it imports.
 - **Completion** of keywords and names, and after a `.` of what that value's type has: its fields and methods.
+- **Find references** and **rename**. A local is found in its own function only; a top-level name everywhere in the file that a local of the same name does not hide, and in the file it comes from when it is imported (`shapes.area`). A field, method, or variant is found where it is declared and after each dot. Names inside `"\{...}"` count too. Library names such as `map` cannot be renamed.
+- **Signature help**: while you type a call, the function's parameters, with the one you are at marked. A method's `self` is left out, and a struct shows its fields as the parameters it is made from.
+- **Inlay hints**: the type the compiler gave each `let` that does not write it, as `let p: Point`.
 - **An outline** of the file's functions, structs, and enums.
-- **Formatting**, the same as `indy fmt`.
+- **Formatting**, the same as `indy fmt`: two spaces per block, one space around binary operators and after commas and colons, none inside brackets or around `.` and `..`, and at most one blank line in a row. A line with a comment, or a statement that goes over several lines, keeps its own spacing and only gets its indent fixed.
 
 The server needs Node.js 22 or newer and an Indy checkout. Nothing has to be installed with npm. In the commands below, replace `/path/to/Indy` with where your checkout is.
 
