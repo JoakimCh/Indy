@@ -168,7 +168,7 @@ function loadC() {
     "clang",
     [
       "--target=wasm32-unknown-unknown",
-      "-O2",
+      "-O3",
       "-nostdlib",
       "-ffreestanding",
       "-fno-builtin",
@@ -283,7 +283,7 @@ let md = `# Performance
 
 Same kernels, one process, Node ${node} on ${host}, ${when}. Times are milliseconds per call after a short warmup. Lower is faster. The “× JS” columns divide that time by JavaScript’s time, so 0.50× means twice as fast as JavaScript and 2.00× means half as fast.
 
-Indy is the compiled Wasm from \`scripts/bench.mjs\`. JavaScript is the same algorithm in ordinary Node. C is Clang \`-O2\` to \`wasm32\`, instantiated in that same Node. All three must return the same checksum or the run stops.
+Indy is the compiled Wasm from \`scripts/bench.mjs\`. JavaScript is the same algorithm in ordinary Node. C is Clang \`-O3\` to \`wasm32\`, instantiated in that same Node. All three must return the same checksum or the run stops.
 
 | Task | JS ms | Indy ms | Indy × JS | C ms | C × JS |
 |---|---:|---:|---:|---:|---:|

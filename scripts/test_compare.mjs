@@ -10,7 +10,7 @@
  * The C column is skipped when clang or wasm-ld is not installed.
  */
 import {
-  CASES, INPUT_MAX, crc32, fnv1a32, hex, loadC, loadIndy, murmur3_32, siphash24, testBytes, testKey, xxh32,
+  CASES, INPUT_MAX, crc32, fnv1a32, hex, loadC, loadIndy, murmur3_32, siphash24, testBytes, testKey, toWat, xxh32,
 } from "./compare/cases.mjs";
 
 // The JS references must match published vectors before they can judge anyone.
@@ -66,6 +66,13 @@ for (const c of cases) {
   const cMod = loadC(c);
   if (cMod) impls.push(cMod);
   else cSkipped = true;
+  // scripts/compare_wat.mjs prints the C side as text: check that it can.
+  const cWat = cMod && (await toWat(cMod.wasm));
+  if (cWat === "" || (cWat && !cWat.includes("(func $run"))) {
+    failed++;
+    console.error(`FAIL ${c.name}: the C module did not print as text`);
+    continue;
+  }
   let bad = null;
   for (const len of LENGTHS) {
     const input = data.subarray(0, len);

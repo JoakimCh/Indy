@@ -114,7 +114,7 @@ Each Indy kernel is written in plain Indy, and the C twin in plain portable C. N
 
 Before these changes, SHA-3 took 3.7× as long as C, BLAKE2s 2.5×, and ChaCha20 4.5×. Where Indy now runs ahead, as on SHA-256 and BLAKE2s, it has unrolled round loops that Clang keeps rolled. The cost is size: compare the byte columns. Both sides run on the same V8 backend, so the differences come from the Wasm each compiler hands it.
 
-The sources are in [tests/compare](../tests/compare). Re-run with \`node scripts/bench_compare.mjs\`, or add \`--write docs/COMPARE.md\` to refresh this page.\n`;
+The sources are in [tests/compare](../tests/compare). Re-run with \`node scripts/bench_compare.mjs\`, or add \`--write docs/COMPARE.md\` to refresh this page. To see why one side is faster, \`node scripts/compare_wat.mjs\` writes both modules as WAT to \`dist/wat\` and counts their instructions, locals, loads, stores, branches, and calls.\n`;
   writeFileSync(writePath, md);
   console.log(`wrote ${writePath}`);
 }

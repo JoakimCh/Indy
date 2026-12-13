@@ -1,12 +1,13 @@
 {
   "name": "indy",
   "private": true,
-  "description": "Indy compiler, runtime, and tools. Nothing here is needed to use Indy; the dev dependency only lets the test suite drive the playground page.",
+  "description": "Indy compiler, runtime, and tools. Nothing here is needed to use Indy; the dev dependencies let the test suite drive the playground page and print C modules as WAT.",
   "type": "module",
   "scripts": {
     "test": "node scripts/test_all.mjs"
   },
   "devDependencies": {
-    "jsdom": "^26.1.0"
+    "jsdom": "^26.1.0",
+    "wabt": "^1.0.39"
   }
 }

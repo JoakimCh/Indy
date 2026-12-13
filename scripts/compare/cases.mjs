@@ -263,7 +263,37 @@ export function loadC(c, flags = C_FLAGS) {
   const { exports } = new WebAssembly.Instance(new WebAssembly.Module(bytes));
   const mod = wrap(exports, c, "C");
   mod.size = bytes.length;
+  mod.wasm = bytes;
   return mod;
 }
 
 export const hex = (b) => Buffer.from(b).toString("hex");
+
+let wabt;
+/**
+ * The text form of a Wasm binary, printed by WABT's wasm2wat so that the C
+ * and the Indy module read the same way. Null when the wabt package is not
+ * installed (npm install).
+ */
+export async function toWat(bytes) {
+  if (wabt === undefined) {
+    try {
+      wabt = await (await import("wabt")).default();
+    } catch {
+      wabt = null;
+    }
+  }
+  if (!wabt) return null;
+  // A copy: a small Node Buffer is a view into a shared pool, and WABT reads
+  // the whole backing store.
+  const mod = wabt.readWasm(new Uint8Array(bytes), {
+    readDebugNames: true, bulk_memory: true, simd: true, multi_value: true, reference_types: true,
+  });
+  try {
+    mod.generateNames();
+    mod.applyNames();
+    return mod.toText({ foldExprs: false, inlineExport: true });
+  } finally {
+    mod.destroy();
+  }
+}
