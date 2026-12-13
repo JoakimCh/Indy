@@ -288,6 +288,25 @@ export function instantiateStruct(def, args, structs, profile, span) {
     };
     // Registered before its fields, so a field can name the struct itself.
     structs.set(name, inst);
+    if (def.ast.variants) {
+      // Option[i32]: a tag, then each variant's values, as for any enum with values.
+      inst.unitEnum = false;
+      inst.fields = [{ name: "$tag", type: tyI32() }];
+      inst.enum = {
+        variants: def.ast.variants.map((v, tag) => ({
+          name: v.name,
+          tag,
+          fields: v.fields.map((f) => {
+            const type = resolveAstType(f.type, structs, scope, profile);
+            if (type.kind === "tuple") typeError("a variant's value cannot be a tuple", f.span);
+            const slot = inst.fields.length;
+            inst.fields.push({ name: `${v.name}.${f.name}`, type: isRefType(type) ? asNullable(type) : type });
+            return { name: f.name, type, ast: f, slot };
+          }),
+        })),
+      };
+      return tyStruct(name);
+    }
     inst.fields = def.ast.fields.map((f) => {
       const type = resolveAstType(f.type, structs, scope, profile);
       if (type.kind === "tuple") typeError(`field '${f.name}' cannot be a tuple; use two fields or a struct`, f.span);

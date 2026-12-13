@@ -224,6 +224,72 @@ pub fn parse_f64(s: string) -> f64
 pub fn parse_f64_or(s: string, fallback: f64) -> f64
   let x = __indy_str_parse_f64(s)
   if x != x then fallback else x
+# Option[T] is a value that might be missing; Result[T, E] is a value or
+# the error that stopped it. Some, None, Ok, and Err can be written alone.
+
+pub enum Option[T]
+  Some(value: T)
+  None
+
+pub enum Result[T, E]
+  Ok(value: T)
+  Err(error: E)
+
+pub fn Option[T].is_some(self) -> bool
+  match self
+    Some(_) => return true
+    None => return false
+
+pub fn Option[T].is_none(self) -> bool
+  not self.is_some()
+
+pub fn Option[T].unwrap(self) -> T
+  match self
+    Some(v) => return v
+    None => panic("unwrap of None")
+
+pub fn Option[T].unwrap_or(self, fallback: T) -> T
+  match self
+    Some(v) => return v
+    None => return fallback
+
+pub fn Result[T, E].is_ok(self) -> bool
+  match self
+    Ok(_) => return true
+    Err(_) => return false
+
+pub fn Result[T, E].is_err(self) -> bool
+  not self.is_ok()
+
+pub fn Result[T, E].unwrap(self) -> T
+  match self
+    Ok(v) => return v
+    Err(e) => panic("unwrap of Err(" + str(e) + ")")
+
+pub fn Result[T, E].unwrap_or(self, fallback: T) -> T
+  match self
+    Ok(v) => return v
+    Err(_) => return fallback
+
+pub fn string_parse_i32(s: string) -> Result[i32, string]
+  mut ok = false
+  let n = parse_int(s, -2147483648, 2147483647, mut ok)
+  if ok then Ok(i32(n)) else Err(number_error(s, "an i32"))
+
+pub fn string_parse_u32(s: string) -> Result[u32, string]
+  mut ok = false
+  let n = parse_int(s, 0, 4294967295, mut ok)
+  if ok then Ok(u32(n)) else Err(number_error(s, "a u32"))
+
+pub fn string_parse_i64(s: string) -> Result[i64, string]
+  mut ok = false
+  let n = parse_int(s, -9223372036854775808, 9223372036854775807, mut ok)
+  if ok then Ok(n) else Err(number_error(s, "an i64"))
+
+pub fn string_parse_f64(s: string) -> Result[f64, string]
+  let x = __indy_str_parse_f64(s)
+  if x != x then Err(number_error(s, "a number")) else Ok(x)
+
 # Hashing, for hash(x) and Map.
 
 pub fn hash_u32(x: u32) -> i32
@@ -419,6 +485,12 @@ pub fn List[T].find_index(self, test: fn(T) -> bool) -> i32
       return i
   -1
 
+pub fn List[T].find(self, test: fn(T) -> bool) -> Option[T]
+  for i in 0..self.len
+    if test(self.items[i])
+      return Some(self.items[i])
+  None
+
 pub fn List[T].any(self, test: fn(T) -> bool) -> bool
   self.find_index(test) >= 0
 
@@ -510,6 +582,10 @@ pub fn Map[K, V].set(self, key: K, value: V)
   self._count += 1
   self._slots[slot] = self._count
   self.len += 1
+
+pub fn Map[K, V].find(self, key: K) -> Option[V]
+  let e = self._entry(key)
+  if e < 0 then None else Some(self._values[e])
 
 pub fn Map[K, V].has(self, key: K) -> bool
   self._entry(key) >= 0

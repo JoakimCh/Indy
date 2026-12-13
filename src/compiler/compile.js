@@ -153,7 +153,7 @@ function analyze(program) {
   for (const s of program.structs) {
     if (structs.has(s.name)) err(`duplicate struct '${s.name}'`, s.span);
     if (s.typeParams) {
-      if (s.variants) err(`enum ${s.shortName || s.name} cannot take type parameters yet; use a generic struct or T?`, s.span);
+      if (s.variants && !s.variants.length) err(`enum ${s.shortName || s.name} needs at least one variant`, s.span);
       structs.set(s.name, {
         name: s.name,
         generic: true,
@@ -911,8 +911,11 @@ function lower(program, ctx, optimize) {
     return idx;
   };
 
-  for (const name of ctx.structs.keys()) ensureStructHeap(name);
-  for (const struct of ctx.structs.values()) {
+  // Templates never become types, and the standard library's types appear
+  // only once something uses them.
+  const eager = [...ctx.structs.values()].filter((s) => !s.typeParams?.length && !s.name.startsWith("$std."));
+  for (const struct of eager) ensureStructHeap(struct.name);
+  for (const struct of eager) {
     for (const field of struct.fields) ensureTypeHeap(field.type);
   }
 
@@ -1230,6 +1233,7 @@ function lowerFunctionBody(fn, ctx, tools) {
   const returnType = fn.returnType ? resolve(fn.returnType) : tyVoid();
   const body = [];
   const env = {
+    returnType,
     types: new Map(fn.params.map((p) => [p.name, resolve(p.type)])),
     declarationOf: (name) => locals[localIndex.get(name)]?.span,
   };
@@ -1372,8 +1376,10 @@ function lowerFunctionBody(fn, ctx, tools) {
       module: ctx.currentModule,
       inlineReturn: fnState.inlineReturn,
       aliases: ctx.aliases,
+      returnType: env.returnType,
     };
     if (info.typeScope) ctx.aliases = info.typeScope;
+    env.returnType = info.returnType;
     env.types.clear();
     localIndex.clear();
     mutableLocals.clear();
@@ -1408,6 +1414,7 @@ function lowerFunctionBody(fn, ctx, tools) {
     loops.push(...saved.loops);
     ctx.currentModule = saved.module;
     ctx.aliases = saved.aliases;
+    env.returnType = saved.returnType;
     fnState.inlineReturn = saved.inlineReturn;
     if (result !== null) {
       result.forEach((index, i) => {
@@ -1546,6 +1553,9 @@ function emitExpression(expr, env, ctx, tools, state, expected = null) {
     }
     case "Lambda":
       emitLambda(expr, t, env, ctx, tools, state);
+      break;
+    case "Try":
+      emitTry(expr, env, ctx, tools, state);
       break;
     case "ArrayLit": {
       const el = t.element;
@@ -2833,6 +2843,39 @@ function emitMemoryBuiltin(name, expr, env, ctx, tools, state) {
     default:
       err(`unknown memory builtin ${name}`, expr.span);
   }
+}
+
+/**
+ * x?: if x is an Err (or None), return it from this function as the
+ * function's own Result (or Option); otherwise x's value.
+ */
+function emitTry(expr, env, ctx, tools, state) {
+  const { body } = state;
+  const innerT = typeOfExpr(expr.expr, env, ctx, tools);
+  const def = ctx.structs.get(innerT.name);
+  const defIdx = tools.ensureStructHeap(def.name);
+  const held = state.addLocal(`$try${state.locals.length}`, asNullable(innerT), true);
+  emitExpression(expr.expr, env, ctx, tools, state, innerT);
+  body.push({ op: "local.set", index: held });
+  const [good, bad] = def.enum.variants;
+  body.push({ op: "local.get", index: held }, { op: "struct.get", typeIdx: defIdx, fieldIdx: 0 });
+  body.push({ op: "i32.const", value: bad.tag }, { op: "i32.eq" }, { op: "if", result: null });
+  const retDef = ctx.structs.get(env.returnType.name);
+  const retBad = retDef.enum.variants[1];
+  body.push({ op: "i32.const", value: retBad.tag });
+  for (let slot = 1; slot < retDef.fields.length; slot++) {
+    if (bad.fields.length && retBad.fields[0].slot === slot) {
+      body.push({ op: "local.get", index: held }, { op: "struct.get", typeIdx: defIdx, fieldIdx: bad.fields[0].slot });
+    } else {
+      emitZero(retDef.fields[slot].type, tools, body);
+    }
+  }
+  body.push({ op: "struct.new", typeIdx: tools.ensureStructHeap(retDef.name) });
+  emitReturn(state);
+  body.push({ op: "end" });
+  const value = good.fields[0];
+  body.push({ op: "local.get", index: held }, { op: "struct.get", typeIdx: defIdx, fieldIdx: value.slot });
+  if (refNeedsInit(value.type)) body.push({ op: "ref.as_non_null" });
 }
 
 /** The names of mut variables that a lambda in this body uses. */

@@ -264,7 +264,7 @@ function lambdaType(expr, env, ctx, tools, expected) {
   if (want && ret && want.ret.kind !== "infer" && !typeEquals(ret, want.ret)) {
     err(`this lambda gives ${typeName(ret)}, but ${typeName(want)} is expected here`, expr.span);
   }
-  const inner = { ...env, types: new Map([...env.types, ...expr.params.map((p, i) => [p.name, params[i]])]) };
+  const inner = { ...env, returnType: ret, types: new Map([...env.types, ...expr.params.map((p, i) => [p.name, params[i]])]) };
   if (expr.value) {
     const vt = typeOfExpr(expr.value, inner, ctx, tools, ret && ret.kind !== "void" ? ret : null);
     if (!ret) ret = vt;
@@ -336,25 +336,97 @@ export function enumType(name, ctx) {
 /** `Color.Red` or `geo.Shape.Circle`: the enum and variant a member names, or null. */
 export function variantRef(expr, env, ctx) {
   if (expr?.kind !== "Member") return null;
+  if (expr.$variant) return expr.$variant;
   const obj = expr.object;
   let hit = null;
   if (obj.kind === "Ident") {
     if (env.types.has(obj.name)) return null;
     hit = lookupName(obj.name, env, ctx);
+    // Option and Result come with Indy.
+    if (!hit && !moduleRecord(obj.name, env, ctx) && ctx.structs.get(`$std.${obj.name}`)?.ast?.variants) {
+      hit = { kind: "struct", structName: `$std.${obj.name}` };
+    }
   } else if (obj.kind === "Member" && obj.object.kind === "Ident" && !env.types.has(obj.object.name)) {
     const mod = moduleRecord(obj.object.name, env, ctx);
     if (mod) hit = visibleMember(mod, obj.name, ctx, obj.span);
   }
   if (hit?.kind !== "struct") return null;
   const def = ctx.structs.get(hit.structName);
+  if (def?.generic && def.ast.variants && !obj.typeArgs) {
+    // Option.None: which Option is found from its use.
+    const variant = def.ast.variants.find((v) => v.name === expr.name);
+    if (!variant) err(`${def.shortName} has no variant '${expr.name}'. It has ${def.ast.variants.map((v) => v.name).join(", ")}.`, expr.span);
+    return { template: def, variantName: expr.name, fields: variant.fields, span: expr.span };
+  }
+  if (obj.typeArgs) {
+    if (!def?.generic) err(`${def?.shortName ?? obj.name} takes no type arguments`, obj.span);
+    if (obj.typeArgs.length !== def.typeParams.length) {
+      err(`${def.shortName} takes ${def.typeParams.length} type argument${def.typeParams.length === 1 ? "" : "s"}, got ${obj.typeArgs.length}`, obj.span);
+    }
+    const args = obj.typeArgs.map((node) => resolveAstType(node, ctx.structs, ctx.aliases, ctx.profile));
+    const inst = ctx.structs.get(instantiateStruct(def, args, ctx.structs, ctx.profile, obj.span).name);
+    const variant = inst.enum.variants.find((v) => v.name === expr.name);
+    if (!variant) err(`${def.shortName} has no variant '${expr.name}'. It has ${inst.enum.variants.map((v) => v.name).join(", ")}.`, expr.span);
+    expr.$variant = { name: inst.name, def: inst, variant };
+    return expr.$variant;
+  }
   if (!def?.enum) return null;
   const variant = def.enum.variants.find((v) => v.name === expr.name);
   if (!variant) err(`${def.shortName} has no variant '${expr.name}'. It has ${def.enum.variants.map((v) => v.name).join(", ")}.`, expr.span);
   return { name: hit.structName, def, variant };
 }
 
+/** Variants of Option and Result that can be written without the enum's name. */
+const STD_VARIANTS = { Some: "Option", None: "Option", Ok: "Result", Err: "Result" };
+
+/** Turns a bare Some, None, Ok, or Err into Option.Some and so on, in place. */
+function qualifyStdVariant(node) {
+  const owner = STD_VARIANTS[node.name];
+  node.kind = "Member";
+  node.object = { kind: "Ident", name: owner, span: node.span };
+}
+
+/**
+ * A variant of a generic enum, made concrete: Option[i32].Some. The types
+ * come from where the value goes, or else from the values it carries.
+ */
+function concreteVariant(ref, args, env, ctx, tools, expected) {
+  const { template } = ref;
+  const want = unwrapNullable(expected);
+  let type;
+  if (want?.kind === "struct" && ctx.structs.get(want.name)?.template === template) {
+    type = want;
+  } else {
+    const labeled = args.length && args.every((a) => a.kind === "LabeledArg");
+    const ordered = ref.fields.map((f, i) => (labeled ? args.find((a) => a.name === f.name)?.value : args[i]));
+    const pseudo = {
+      typeParams: template.typeParams,
+      params: ref.fields.map((f) => ({ ast: f.type })),
+      shortName: `${template.shortName}.${ref.variantName}`,
+      node: { returnType: null },
+    };
+    const call = { args: ordered.filter(Boolean), span: ref.span };
+    let bindings;
+    try {
+      bindings = inferTypeArgs(pseudo, call, ctx, (i, hint) => typeOfExpr(call.args[i], env, ctx, tools, hint), isPlainLiteral, null);
+    } catch (e) {
+      if (!String(e.detail).startsWith("cannot tell")) throw e;
+      const missing = template.typeParams.join(", ");
+      err(`cannot tell which ${template.shortName} this ${ref.variantName} is; give it a type, as in let x: ${template.shortName}[${missing}] = ...`, ref.span);
+    }
+    type = instantiateStruct(template, template.typeParams.map((p) => bindings.get(p)), ctx.structs, ctx.profile, ref.span);
+  }
+  const def = ctx.structs.get(type.name);
+  return { name: type.name, def, variant: def.enum.variants.find((v) => v.name === ref.variantName) };
+}
+
 /** Checks a variant's values and puts them in field order on ref.args. */
-function checkVariantArgs(ref, expr, env, ctx, tools) {
+function checkVariantArgs(ref, expr, env, ctx, tools, expected) {
+  if (ref.template) {
+    const concrete = concreteVariant(ref, expr.args, env, ctx, tools, expected);
+    delete ref.template;
+    Object.assign(ref, concrete);
+  }
   const { def, variant } = ref;
   const label = `${def.shortName}.${variant.name}`;
   if (!variant.fields.length) err(`${label} has no values; write it without ()`, expr.span);
@@ -400,6 +472,10 @@ function resolveCall(expr, env, ctx, tools) {
   let hit;
   if (callee.kind === "Ident") {
     hit = lookupName(callee.name, env, ctx);
+    if (!hit && STD_VARIANTS[callee.name]) {
+      qualifyStdVariant(callee);
+      return resolveCall(expr, env, ctx, tools);
+    }
     if (!hit) err(`unknown function '${callee.name}'`, callee.span);
   } else if (callee.kind === "Member") {
     const variant = variantRef(callee, env, ctx);
@@ -486,6 +562,10 @@ function checkExpression(expr, env, ctx, tools, expected) {
       if (hit?.kind === "var") return hit.v.type;
       if (hit?.kind === "local") return env.types.get(expr.name);
       if (hit?.kind === "func") return functionValueType(hit.fn, expr);
+      if (!hit && STD_VARIANTS[expr.name]) {
+        qualifyStdVariant(expr);
+        return typeOfExpr(expr, env, ctx, tools, expected);
+      }
       err(`undefined variable '${expr.name}'`, expr.span);
       break;
     }
@@ -506,6 +586,23 @@ function checkExpression(expr, env, ctx, tools, expected) {
     }
     case "Lambda":
       return lambdaType(expr, env, ctx, tools, expected);
+    case "Try": {
+      const inner = typeOfExpr(expr.expr, env, ctx, tools);
+      const def = inner.kind === "struct" ? ctx.structs.get(inner.name) : null;
+      const kind = def?.template?.name;
+      if (kind !== "$std.Result" && kind !== "$std.Option") err(`? works on a Result or an Option, not ${typeName(inner)}`, expr.span);
+      const ret = env.returnType;
+      const retKind = ret?.kind === "struct" ? ctx.structs.get(ret.name)?.template?.name : null;
+      if (kind === "$std.Result") {
+        const errT = def.typeArgs[1];
+        if (retKind !== "$std.Result") err(`? hands an Err to the caller, so this function must return a Result[..., ${typeName(errT)}]`, expr.span);
+        const retErr = ctx.structs.get(ret.name).typeArgs[1];
+        if (!typeEquals(errT, retErr)) err(`? would hand on an error of type ${typeName(errT)}, but this function's errors are ${typeName(retErr)}`, expr.span);
+      } else if (retKind !== "$std.Option") {
+        err("? hands None to the caller, so this function must return an Option", expr.span);
+      }
+      return def.typeArgs[0];
+    }
     case "ArrayLit": {
       const context = unwrapNullable(expected);
       if (context?.kind === "struct" && ctx.structs.get(context.name)?.template?.name === "$std.List") {
@@ -542,6 +639,14 @@ function checkExpression(expr, env, ctx, tools, expected) {
       const mod = currentMod(ctx);
       const name = mod?.structs.get(expr.name) ?? expr.name;
       const found = ctx.structs.get(name) ?? ctx.structs.get(`$std.${name}`);
+      if (!found && STD_VARIANTS[expr.name] && !lookupName(expr.name, env, ctx)) {
+        // Some(3): a variant of Option, written alone.
+        const span = expr.span;
+        const args = expr.args;
+        for (const key of Object.keys(expr)) delete expr[key];
+        Object.assign(expr, { kind: "Call", callee: { kind: "Member", object: { kind: "Ident", name: STD_VARIANTS[name], span }, name, span }, args, span });
+        return typeOfExpr(expr, env, ctx, tools, expected);
+      }
       if (!found) err(`unknown struct '${expr.name}'`, expr.span);
       const s = found.generic ? ctx.structs.get(structInstance(found, expr, env, ctx, tools, expected).name) : found;
       if (expr.typeArgs && !found.generic) err(`${found.shortName} takes no type arguments`, expr.span);
@@ -591,7 +696,14 @@ function checkExpression(expr, env, ctx, tools, expected) {
       return tyStruct(s.name);
     }
     case "Member": {
-      const variant = variantRef(expr, env, ctx);
+      let variant = variantRef(expr, env, ctx);
+      if (variant?.template) {
+        if (variant.fields.length) {
+          err(`${variant.template.shortName}.${expr.name} carries values: write ${expr.name}(${variant.fields.map((f) => f.name).join(", ")})`, expr.span);
+        }
+        variant = concreteVariant(variant, [], env, ctx, tools, expected);
+        expr.$variant = variant;
+      }
       if (variant) {
         if (variant.variant.fields.length) {
           const names = variant.variant.fields.map((f) => f.name).join(", ");
@@ -667,7 +779,7 @@ function checkExpression(expr, env, ctx, tools, expected) {
       if (target.constructorExpr) {
         return typeOfExpr(target.constructorExpr, env, ctx, tools, expected);
       }
-      if (target.variant) return checkVariantArgs(target.variant, expr, env, ctx, tools);
+      if (target.variant) return checkVariantArgs(target.variant, expr, env, ctx, tools, expected);
       if (target.closure) {
         const ft = target.closure;
         if (expr.args.length !== ft.params.length) err(`this ${typeName(ft)} takes ${ft.params.length} value${ft.params.length === 1 ? "" : "s"}, got ${expr.args.length}`, expr.span);
@@ -985,7 +1097,7 @@ function checkVariantPattern(p, subject, ctx, span) {
   const parts = p.name.split(".");
   const name = parts.pop();
   const prefix = parts.join(".");
-  if (prefix && prefix !== def.shortName && prefix !== def.name && !def.name.endsWith(`.${prefix}`)) {
+  if (prefix && prefix !== def.shortName && prefix !== def.name && !def.name.endsWith(`.${prefix}`) && prefix !== def.template?.shortName) {
     err(`'${p.name}' is not a ${def.shortName}`, p.span ?? span);
   }
   const variant = info.variants.find((v) => v.name === name);

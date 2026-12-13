@@ -1,0 +1,5 @@
+fn f(s: string) -> i32
+  s.parse_i32()?
+
+fn main()
+  print(f("1"))

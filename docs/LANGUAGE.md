@@ -518,7 +518,7 @@ When both sides are cheap and can't fail, such as names, literals, or arithmetic
 
 ### if let
 
-Use `if let` when a value might be missing. See [Missing values](#missing-values).
+Use `if let` when a value might be missing. See [Missing values](#missing-values). `if let Some(x) = value` matches one enum pattern; see [Enums](#enums).
 
 ### while
 
@@ -817,6 +817,8 @@ panic: "12x" is not an i32
 
 Give a second value to get that value instead: `i32(text, -1)` is `-1` for bad text. This works for `i32`, `u32`, `i64`, and `f64`. `f64` also reads `2.5`, `1e3`, and `Infinity`.
 
+To handle bad text yourself, use `s.parse_i32()`, `s.parse_u32()`, `s.parse_i64()`, or `s.parse_f64()`. Each gives a `Result`: `Ok(42)`, or `Err` with the message above. See [Errors: Option and Result](#errors-option-and-result).
+
 ## Arrays
 
 An array is a fixed-length list. The first index is `0`. The last index is `xs.len - 1`. Reading or writing past the end traps.
@@ -885,6 +887,7 @@ print(ages)              # {Ada: 37, Linus: 21}
 | `xs.map(f)` | a new `List` of `f(x)` for each value |
 | `xs.filter(keep)` | a new `List` of the values where `keep(x)` is true |
 | `xs.reduce(start, f)` | `f(f(start, xs[0]), xs[1])`, and so on through the list |
+| `xs.find(test)` | `Some(x)` for the first value where `test(x)` is true, or `None` |
 | `xs.find_index(test)` | the index of the first value where `test(x)` is true, or `-1` |
 | `xs.any(test)`, `xs.all(test)` | whether `test(x)` is true for some value, or for every value |
 | `xs.count(test)` | how many values pass `test` |
@@ -899,6 +902,7 @@ A `Map` remembers the order keys were first set in. Printing it, `m.keys()`, and
 | `m[k] = v`, `m.set(k, v)` | sets the value for `k` |
 | `m[k]`, `m.get(k)` | the value for `k`. Stops the program if `k` is not there. |
 | `m.get_or(k, fallback)` | the value for `k`, or `fallback` |
+| `m.find(k)` | `Some(value)` for `k`, or `None` |
 | `m.has(k)` | whether `k` is there |
 | `m.remove(k)` | takes `k` out; `false` if it was not there |
 | `m.keys()`, `m.values()` | a `List` of the keys or the values |
@@ -1053,7 +1057,7 @@ Each set of types gets its own copy of the function, compiled as if you had writ
 operator + type mismatch: bool and bool (in add[bool], used at line 5:9)
 ```
 
-There are no constraints (such as "T must be a number") yet, and an enum cannot take type parameters. A generic function cannot be `export`ed, because JavaScript has no way to say which copy it wants.
+There are no constraints (such as "T must be a number") yet. Enums can take type parameters too; see [Enums](#enums). A generic function cannot be `export`ed, because JavaScript has no way to say which copy it wants.
 
 ## Enums
 
@@ -1113,6 +1117,71 @@ fn eval(e: Expr) -> i64
 `print` and `str` show a variant by name, with its values: `Circle(2)`, `Add(Num(1), Num(2))`.
 
 An enum without values is stored as a number, so it costs nothing, and `==` compares it. An enum with values is a reference, like a struct. Compare those with `match`, not `==`. Enums can be `pub` in a module, and used as `module.Enum.Variant`.
+
+An enum can take type parameters, as a struct can (see [Generics](#generics)):
+
+```text
+enum Tree[T]
+  Leaf
+  Node(left: Tree[T], value: T, right: Tree[T])
+
+let t: Tree[i32] = Tree.Node(Tree.Leaf, 5, Tree.Leaf)
+let empty = Tree[string].Leaf
+```
+
+`Tree.Node(...)` works out `T` from the values it carries, or from where it goes. A variant with no values, such as `Tree.Leaf`, has nothing to go on by itself, so it needs a place that says the type, or the type written out: `Tree[string].Leaf`.
+
+`if let` also takes a pattern. The block runs only when the value matches, with the names bound:
+
+```text
+if let Circle(r) = shape
+  print(r)
+else
+  print("not a circle")
+```
+
+## Errors: Option and Result
+
+Two generic enums come with Indy:
+
+```text
+enum Option[T]
+  Some(value: T)
+  None
+
+enum Result[T, E]
+  Ok(value: T)
+  Err(error: E)
+```
+
+An `Option` is a value that may be missing. A `Result` is a value, or the reason there is none. Their variants can be written alone, as `Some(5)`, `None`, `Ok(x)`, and `Err("too big")`. Use `match` or `if let` to look inside, or these methods:
+
+| Method | What it gives |
+|---|---|
+| `o.is_some()`, `o.is_none()` | whether the `Option` holds a value |
+| `r.is_ok()`, `r.is_err()` | whether the `Result` is `Ok` |
+| `o.unwrap()`, `r.unwrap()` | the value. Stops the program on `None` or `Err`. |
+| `o.unwrap_or(v)`, `r.unwrap_or(v)` | the value, or `v` |
+
+```text
+fn parse_size(text: string) -> Result[Size, string]
+  let parts = text.split("x")
+  if parts.len != 2
+    return Err("expected WxH, got \{text}")
+  let w = parts[0].parse_i32()?
+  let h = parts[1].parse_i32()?
+  Ok(Size(w, h))
+
+match parse_size("3x4")
+  Ok(s) => print(s.w * s.h)
+  Err(e) => print("error: \{e}")
+```
+
+`x?` is the value inside `x` when `x` is `Ok` or `Some`. When `x` is `Err` or `None`, the function returns it straight away. So `?` only works in a function that returns a `Result` with the same error type, or an `Option`. In a lambda, it returns from the lambda.
+
+A `None` on its own does not say which `Option` it is. Give it a place with a type, as in `let o: Option[string] = None`, or return it from a function. The same goes for an `Ok` or `Err` that carries only one of its two types.
+
+`Option[T]` works for any `T`, including numbers. `T?` is lighter, a reference that may be `null`, but only `string`, `Extern`, arrays, and structs can be nullable.
 
 ## Missing values
 

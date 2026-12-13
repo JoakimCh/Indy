@@ -178,7 +178,7 @@ class Parser {
   }
 
   /** `[i32, string]` followed by `(`: type arguments of a call. Otherwise nothing is consumed. */
-  tryTypeArgs() {
+  tryTypeArgs(allowDot = false) {
     if (!this.at("LBRACK")) return null;
     const save = this.pos;
     try {
@@ -189,7 +189,7 @@ class Parser {
         args.push(this.parseType());
       }
       this.expect("RBRACK");
-      if (this.at("LPAREN")) return args;
+      if (this.at("LPAREN") || (allowDot && this.at("DOT") && /^[A-Z]/.test(this.tokens[this.pos + 1]?.value ?? ""))) return args;
     } catch (error) {
       if (!(error instanceof ParseError)) throw error;
     }
@@ -343,7 +343,11 @@ class Parser {
     }
     if (this.at("IDENT")) {
       const id = this.advance();
-      const typeArgs = this.tryTypeArgs();
+      const typeArgs = this.tryTypeArgs(looksLikeTypeName(id.value));
+      if (typeArgs && this.at("DOT")) {
+        // Tree[i32].Leaf: a variant of a generic enum, with its types given.
+        return { ...ast.ident(id.value, spanOf(id)), typeArgs };
+      }
       if (typeArgs) {
         this.expect("LPAREN");
         const args = this.parseArgs();
@@ -513,6 +517,12 @@ class Parser {
 
   parseSuffix(expr) {
     while (true) {
+      if (this.at("QUESTION")) {
+        // n.parse_i32()?: the value, or return the error from this function.
+        const q = this.advance();
+        expr = { kind: "Try", expr, span: spanOf(q) };
+        continue;
+      }
       if (this.at("LPAREN")) {
         const start = this.peek();
         this.advance();
@@ -773,6 +783,20 @@ class Parser {
       const start = this.advance();
       if (this.at("LET")) {
         this.advance();
+        if (!(this.at("IDENT") && this.tokens[this.pos + 1]?.kind === "EQ")) {
+          // if let Some(x) = value: a match with one arm and else.
+          const pattern = this.parsePattern();
+          this.expect("EQ", "expected = in if let");
+          const init = this.parseExpr();
+          this.expect("NEWLINE", "expected newline after if let");
+          const thenBlock = this.parseBlock();
+          const elseBlock = this.parseElseChain() ?? ast.block([], spanOf(start));
+          const arms = [
+            { ...ast.matchArm([pattern], thenBlock, spanOf(start)), guard: null },
+            { ...ast.matchArm([{ kind: "wildcard" }], elseBlock, spanOf(start)), guard: null },
+          ];
+          return ast.matchStmt(init, arms, spanOf(start));
+        }
         const name = this.expect("IDENT", "expected name after if let");
         this.expect("EQ", "expected = in if let");
         const init = this.parseExpr();
@@ -931,6 +955,7 @@ class Parser {
   parseEnum() {
     const start = this.advance();
     const name = this.expect("IDENT", "expected enum name");
+    const typeParams = this.parseTypeParams();
     this.expect("NEWLINE", "expected newline after the enum name");
     this.expect("INDENT", "expected the enum's variants, indented, one per line");
     const variants = [];
@@ -957,6 +982,7 @@ class Parser {
     this.expect("DEDENT");
     const def = ast.structDef(name.value, [], spanOf(start));
     def.variants = variants;
+    if (typeParams) def.typeParams = typeParams;
     return def;
   }
 

@@ -1,0 +1,18 @@
+16
+true
+Some(2)
+None
+Ok(42)
+Err(negative: -1)
+Ok(12)
+Err("x" is not an i32)
+none
+2
+7
+24
+true
+true
+found x
+3 is odd
+first over 5: 9
+31

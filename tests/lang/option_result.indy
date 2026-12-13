@@ -1,0 +1,73 @@
+fn half(n: i32) -> Option[i32]
+  if n % 2 == 0
+    return Some(n / 2)
+  None
+
+fn quarter(n: i32) -> Option[i32]
+  Some(half(half(n)?)?)
+
+fn read(text: string) -> Result[i32, string]
+  let n = text.parse_i32()?
+  if n < 0
+    return Err("negative: \{n}")
+  Ok(n * 2)
+
+fn total(texts: string[]) -> Result[i32, string]
+  mut sum = 0
+  for t in texts
+    sum += read(t)?
+  Ok(sum)
+
+fn main()
+  tree_main()
+  print(quarter(8))
+  print(quarter(6))
+  print(read("21"))
+  print(read("-1"))
+  print(total(["1", "2", "3"]))
+  print(total(["1", "x", "3"]))
+  let o: Option[string] = None
+  print(o.unwrap_or("none"))
+  let names = ["ann", "bo"].len
+  print(names)
+  match "7".parse_f64()
+    Ok(v) => print(v)
+    Err(e) => print(e)
+  print("12".parse_i64().unwrap() * 2)
+  print("4000000000".parse_u32().is_ok())
+  print("-1".parse_u32().is_err())
+  let found = Some("x")
+  if let Some(s) = found
+    print("found \{s}")
+  if let Some(s) = half(3)
+    print("odd half \{s}")
+  else
+    print("3 is odd")
+  let xs: List[i32] = [4, 9, 16]
+  if let Some(i) = xs.find(fn(x) => x > 5)
+    print("first over 5: \{i}")
+  let ages = Map[string, i32]()
+  ages["ann"] = 31
+  print(ages.find("ann").unwrap_or(0) + ages.find("bo").unwrap_or(0))
+
+enum Tree[T]
+  Leaf
+  Node(left: Tree[T], value: T, right: Tree[T])
+
+fn insert(t: Tree[i32], v: i32) -> Tree[i32]
+  match t
+    Leaf => Tree.Node(Tree[i32].Leaf, v, Tree.Leaf)
+    Node(l, x, r) => if v < x then Tree.Node(insert(l, v), x, r) else Tree.Node(l, x, insert(r, v))
+
+fn sum(t: Tree[i32]) -> i32
+  match t
+    Leaf => 0
+    Node(l, x, r) => sum(l) + x + sum(r)
+
+fn tree_main()
+  mut t = Tree[i32].Leaf
+  for v in [5, 2, 8, 1]
+    t = insert(t, v)
+  print(sum(t))
+  let none = Option[string].None
+  print(none.is_none())
