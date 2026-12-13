@@ -1,5 +1,5 @@
 import { u32, s32, s64, f64, bytes, vec, name, section, concatBytes } from "./encode.js";
-import { typeName, isNullable, isVector } from "../compiler/types.js";
+import { typeName, isNullable, isVector, reprType } from "../compiler/types.js";
 import { heapTypeKey, heapTypeGroups, heapTypeIndices } from "./heap-types.js";
 
 const TYPE_I32 = 0x7f;
@@ -28,6 +28,7 @@ function encodeValType(t, heapTypes) {
         throw new Error(`bad valtype ${t}`);
     }
   }
+  t = reprType(t);
   if (t.kind === "i32" || t.kind === "u32" || t.kind === "bool" || t.kind === "memview" || t.kind === "enum") return [TYPE_I32];
   if (t.kind === "i64" || t.kind === "u64" || t.kind === "memslice") return [TYPE_I64];
   if (t.kind === "f64") return [TYPE_F64];
@@ -226,6 +227,7 @@ export function assemble(ir, options = {}) {
 
 function typeKey(t) {
   if (typeof t === "string") return t;
+  t = reprType(t);
   if (t.kind === "struct") return `struct:${t.name}`;
   if (t.kind === "array") return `array:${typeName(t.element)}`;
   if (t.kind === "nullable") return `null:${typeKey(t.inner)}`;

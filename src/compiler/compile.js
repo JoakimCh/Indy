@@ -34,6 +34,8 @@ import {
   refNeedsInit,
   isRefType,
   boundChecks,
+  nullReps,
+  reprType,
 } from "./types.js";
 import {
   binaryTypes,
@@ -147,6 +149,7 @@ function intrinsicSigOk(intr, params, returnType) {
  *   browser DevTools finds it.
  */
 export function compile(source, options = {}) {
+  nullReps.clear();
   // The text of each file, so the source map can carry it.
   const baseName = (path) => String(path).split(/[\\/]/).pop();
   const sources = new Map([[options.file ? baseName(options.file) : "", source]]);
@@ -292,7 +295,9 @@ function analyze(program) {
     aliases.set(a.name, resolveAstType(a.type, structs, aliases, profile));
   }
 
-  for (const s of structs.values()) {
+  // Instances made along the way (a field of type List[Item]) resolve their own fields.
+  for (const s of [...structs.values()]) {
+    if (s.template) continue;
     for (const f of s.fields) {
       f.type = resolveAstType(f.ast.type, structs, aliases, profile);
       if (f.type.kind === "tuple") err(`field '${f.name}' cannot be a tuple; use two fields or a struct`, f.ast.span);
@@ -300,8 +305,8 @@ function analyze(program) {
   }
   // An enum with values is one struct: a tag, then every variant's values.
   // Values of other variants hold zero or null.
-  for (const s of structs.values()) {
-    if (!s.enum) continue;
+  for (const s of [...structs.values()]) {
+    if (!s.enum || s.template) continue;
     if (!s.unitEnum) s.fields.push({ name: "$tag", type: tyI32() });
     for (const v of s.enum.variants) {
       for (const f of v.fields) {
@@ -928,7 +933,7 @@ function lower(program, ctx, optimize) {
   };
 
   const ensureTypeHeap = (type) => {
-    const inner = unwrapNullable(type);
+    const inner = unwrapNullable(reprType(type));
     if (inner.kind === "array") ensureArrayHeap(inner.element);
     if (inner.kind === "func") ensureClosureHeap(inner);
   };
@@ -1263,6 +1268,7 @@ function retainUsedLibraryFunctions(functions) {
 }
 
 function wasmValType(t) {
+  t = reprType(t);
   if (isNullable(t)) {
     const inner = t.inner;
     if (inner.kind === "struct" || inner.kind === "array") return { ref: inner, nullable: true };
@@ -2157,7 +2163,7 @@ function emitPatternTest(p, tmp, subject, ctx, tools, state) {
       return;
     case "variant": {
       const def = ctx.structs.get(subject.name);
-      emitEnumTag(tmp, def, def.unitEnum ? null : tools.ensureStructHeap(def.name), body);
+      emitEnumTag(tmp, def, enumHeap(def, tools), body);
       body.push({ op: "i32.const", value: p.variant.tag }, { op: "i32.eq" });
       return;
     }
@@ -2181,15 +2187,17 @@ function withArm(arm, tmp, subject, env, ctx, tools, state, f) {
     }
   }
   if (p?.kind === "variant" && p.bindings?.length) {
-    const typeIdx = tools.ensureStructHeap(subject.name);
+    const typeIdx = enumHeap(ctx.structs.get(subject.name), tools);
     const names = p.bindings.filter((name) => name !== "_");
     const saved = names.map((name) => saveBinding(env, state.localIndex, state.mutableLocals, name));
     p.bindings.forEach((name, i) => {
       if (name === "_") return;
       const field = p.variant.fields[i];
       const idx = state.addLocal(name, field.type, false);
-      state.body.push({ op: "local.get", index: tmp }, { op: "struct.get", typeIdx, fieldIdx: field.slot });
-      if (isRefType(field.type)) state.body.push({ op: "ref.as_non_null" });
+      state.body.push({ op: "local.get", index: tmp });
+      if (typeIdx === null) state.body.push({ op: "ref.as_non_null" });
+      else state.body.push({ op: "struct.get", typeIdx, fieldIdx: field.slot });
+      if (typeIdx !== null && refNeedsInit(field.type)) state.body.push({ op: "ref.as_non_null" });
       state.body.push({ op: "local.set", index: idx });
       env.types.set(name, field.type);
     });
@@ -2310,7 +2318,7 @@ function emitConstValue(c, tools, body) {
 }
 
 function emitNull(nullableType, tools, body) {
-  const inner = unwrapNullable(nullableType);
+  const inner = unwrapNullable(reprType(nullableType));
   if (inner.kind === "struct") {
     body.push({ op: "ref.null", heap: "struct", typeIdx: tools.ensureStructHeap(inner.name) });
   } else if (inner.kind === "array") {
@@ -2950,15 +2958,22 @@ function emitTry(expr, env, ctx, tools, state) {
   const { body } = state;
   const innerT = typeOfExpr(expr.expr, env, ctx, tools);
   const def = ctx.structs.get(innerT.name);
-  const defIdx = tools.ensureStructHeap(def.name);
+  const defIdx = enumHeap(def, tools);
   const held = state.addLocal(`$try${state.locals.length}`, asNullable(innerT), true);
   emitExpression(expr.expr, env, ctx, tools, state, innerT);
   body.push({ op: "local.set", index: held });
   const [good, bad] = def.enum.variants;
-  body.push({ op: "local.get", index: held }, { op: "struct.get", typeIdx: defIdx, fieldIdx: 0 });
+  emitEnumTag(held, def, defIdx, body);
   body.push({ op: "i32.const", value: bad.tag }, { op: "i32.eq" }, { op: "if", result: null });
   const retDef = ctx.structs.get(env.returnType.name);
   const retBad = retDef.enum.variants[1];
+  if (nullReps.has(retDef.name)) {
+    emitNull(nullReps.get(retDef.name), tools, body);
+    emitReturn(state);
+    body.push({ op: "end" });
+    body.push({ op: "local.get", index: held }, { op: "ref.as_non_null" });
+    return;
+  }
   body.push({ op: "i32.const", value: retBad.tag });
   for (let slot = 1; slot < retDef.fields.length; slot++) {
     if (bad.fields.length && retBad.fields[0].slot === slot) {
@@ -2971,7 +2986,9 @@ function emitTry(expr, env, ctx, tools, state) {
   emitReturn(state);
   body.push({ op: "end" });
   const value = good.fields[0];
-  body.push({ op: "local.get", index: held }, { op: "struct.get", typeIdx: defIdx, fieldIdx: value.slot });
+  body.push({ op: "local.get", index: held });
+  if (defIdx === null) return body.push({ op: "ref.as_non_null" });
+  body.push({ op: "struct.get", typeIdx: defIdx, fieldIdx: value.slot });
   if (refNeedsInit(value.type)) body.push({ op: "ref.as_non_null" });
 }
 
@@ -3123,7 +3140,7 @@ function emitEnumStrBody(t, ctx, tools, state) {
   const def = ctx.structs.get(t.name);
   const { variants } = def.enum;
   const tmp = state.addLocal(`$enumstr${state.locals.length}`, def.unitEnum ? t : asNullable(t), true);
-  const typeIdx = def.unitEnum ? null : tools.ensureStructHeap(t.name);
+  const typeIdx = enumHeap(def, tools);
   body.push({ op: "local.set", index: tmp });
   const text = (value) => body.push({ op: "string.const", value: tools.intern(value) });
   const concat = () => body.push({ op: "call_import", importKey: "wasm:js-string.concat" });
@@ -3135,8 +3152,10 @@ function emitEnumStrBody(t, ctx, tools, state) {
         text(", ");
         concat();
       }
-      body.push({ op: "local.get", index: tmp }, { op: "struct.get", typeIdx, fieldIdx: f.slot });
-      if (isRefType(f.type)) body.push({ op: "ref.as_non_null" });
+      body.push({ op: "local.get", index: tmp });
+      if (typeIdx === null) body.push({ op: "ref.as_non_null" });
+      else body.push({ op: "struct.get", typeIdx, fieldIdx: f.slot });
+      if (typeIdx !== null && refNeedsInit(f.type)) body.push({ op: "ref.as_non_null" });
       emitStrOfTop(f.type, ctx, tools, state);
       concat();
     });
@@ -3153,9 +3172,16 @@ function emitEnumStrBody(t, ctx, tools, state) {
   for (let i = 1; i < variants.length; i++) body.push({ op: "end" });
 }
 
+/** The heap type of an enum's struct: null for a plain enum and for an Option stored as a nullable value. */
+function enumHeap(def, tools) {
+  return def.unitEnum || nullReps.has(def.name) ? null : tools.ensureStructHeap(def.name);
+}
+
+/** The tag of the enum value in local tmp. For an Option stored as a nullable value, None (tag 1) is null. */
 function emitEnumTag(tmp, def, typeIdx, body) {
   body.push({ op: "local.get", index: tmp });
-  if (!def.unitEnum) body.push({ op: "struct.get", typeIdx, fieldIdx: 0 });
+  if (nullReps.has(def.name)) body.push({ op: "ref.is_null" });
+  else if (!def.unitEnum) body.push({ op: "struct.get", typeIdx, fieldIdx: 0 });
 }
 
 /** The zero value of a field slot: 0, false, or null. */
@@ -3171,6 +3197,11 @@ function emitVariant(ref, env, ctx, tools, state) {
   const { def, variant } = ref;
   if (def.unitEnum) {
     body.push({ op: "i32.const", value: variant.tag });
+    return;
+  }
+  if (nullReps.has(def.name)) {
+    if (variant.fields.length) emitExpression(ref.args[0], env, ctx, tools, state, variant.fields[0].type);
+    else emitNull(nullReps.get(def.name), tools, body);
     return;
   }
   body.push({ op: "i32.const", value: variant.tag });

@@ -1,0 +1,86 @@
+# Option of a reference type is stored as a nullable value: no allocation.
+
+struct Item
+  id: i32
+  name: string
+
+fn Item.to_str(self) -> string
+  "#\{self.id} \{self.name}"
+
+struct Shelf
+  best: Option[Item]
+  items: List[Item]
+
+fn find(xs: Item[], id: i32) -> Option[Item]
+  for x in xs
+    if x.id == id
+      return Some(x)
+  None
+
+fn name_of(xs: Item[], id: i32) -> Option[string]
+  let it = find(xs, id)?
+  Some(it.name)
+
+fn len_of(xs: Item[], id: i32) -> Option[i32]
+  Some(find(xs, id)?.name.len)
+
+fn first_word(s: string) -> Option[string]
+  if s.len == 0
+    return None
+  Some(s.split(" ")[0])
+
+fn evens(n: i32) -> Option[List[i32]]
+  if n < 0
+    return None
+  let out: List[i32] = []
+  for i in 0..n
+    if i % 2 == 0
+      out.push(i)
+  Some(out)
+
+fn parse_all(texts: string[]) -> Result[Option[Item], string]
+  if texts.len == 0
+    return Ok(None)
+  Ok(Some(Item(texts[0].parse_i32()?, texts[0])))
+
+fn main()
+  let xs = [Item(1, "one"), Item(2, "two")]
+  print(find(xs, 2))
+  print(find(xs, 5))
+  print(name_of(xs, 1))
+  print(name_of(xs, 3))
+  print(len_of(xs, 2))
+  print(len_of(xs, 9))
+  print(first_word("hello there"))
+  print(first_word(""))
+  print(evens(5))
+  print(evens(-1).is_none())
+  print(find(xs, 1).unwrap().name)
+  print(find(xs, 4).unwrap_or(Item(0, "zero")).name)
+  match find(xs, 2)
+    Some(it) => print("match \{it.name}")
+    None => print("missing")
+  match find(xs, 7)
+    Some(it) => print("match \{it.name}")
+    None => print("missing")
+  let nested: Option[Option[Item]] = Some(None)
+  print(nested)
+  print(nested.unwrap().is_none())
+  let shelf = Shelf(find(xs, 1), [])
+  print(shelf.best)
+  let opts: List[Option[Item]] = [find(xs, 1), find(xs, 3)]
+  for o in opts
+    print(o.is_some())
+  let arr: Option[Item][] = [None, Some(Item(5, "five"))]
+  print(arr[1])
+  print(parse_all(["7"]))
+  print(parse_all([]))
+  print(parse_all(["x"]))
+  mut cur: Option[Item] = None
+  for x in xs
+    cur = Some(x)
+  print(cur)
+  let words = Map[string, Item]()
+  words["a"] = Item(3, "three")
+  print(words.find("a"))
+  print(words.find("b"))

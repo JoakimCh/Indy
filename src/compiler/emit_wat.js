@@ -1,4 +1,4 @@
-import { typeName } from "./types.js";
+import { typeName, reprType } from "./types.js";
 import { closureName, heapTypeGroups } from "../wasm/heap-types.js";
 
 function refTypeName(t, nullable = false) {
@@ -15,6 +15,7 @@ function sanitize(s) {
 }
 
 function valTypeWat(t) {
+  t = reprType(t);
   switch (t.kind) {
     case "i32":
     case "u32":

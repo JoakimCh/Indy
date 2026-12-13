@@ -1,0 +1,26 @@
+Some(#2 two)
+None
+Some(one)
+None
+Some(3)
+None
+Some(hello)
+None
+Some([0, 2, 4])
+true
+one
+zero
+match two
+missing
+Some(None)
+true
+Some(#1 one)
+true
+false
+Some(#5 five)
+Ok(Some(#7 7))
+Ok(None)
+Err("x" is not an i32)
+Some(#2 two)
+Some(#3 three)
+None

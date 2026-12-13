@@ -268,6 +268,29 @@ export function resolveAstType(node, structs, aliases = new Map(), profile = "st
 /** Struct instances whose type parameters have interfaces still to check. */
 export const boundChecks = [];
 
+/**
+ * Option[T] for a reference type T is stored as a nullable T: Some(x) is x
+ * and None is null, so it costs no allocation. Its name maps to T here.
+ */
+export const nullReps = new Map();
+
+/** T, if t is an Option[T] stored as a nullable T. */
+export function nullRepInner(t) {
+  const u = unwrapNullable(t);
+  return u?.kind === "struct" ? nullReps.get(u.name) ?? null : null;
+}
+
+/** The type a value of t is stored as: a nullable T for such an Option[T]. */
+export function reprType(t) {
+  const inner = nullRepInner(t);
+  return inner ? asNullable(inner) : t;
+}
+
+function canBeNullRep(t, structs) {
+  if (t.kind === "array" || t.kind === "string") return true;
+  return t.kind === "struct" && !nullReps.has(t.name) && !structs.get(t.name)?.interface;
+}
+
 export function instantiateStruct(def, args, structs, profile, span) {
   if (args.length !== def.typeParams.length) {
     typeError(`${def.shortName} takes ${def.typeParams.length} type argument${def.typeParams.length === 1 ? "" : "s"}, got ${args.length}`, span);
@@ -301,6 +324,7 @@ export function instantiateStruct(def, args, structs, profile, span) {
     };
     // Registered before its fields, so a field can name the struct itself.
     structs.set(name, inst);
+    if (def.name === "$std.Option" && canBeNullRep(args[0], structs)) nullReps.set(name, args[0]);
     if (def.ast.variants) {
       // Option[i32]: a tag, then each variant's values, as for any enum with values.
       inst.unitEnum = false;
@@ -376,6 +400,7 @@ export function isRefType(t) {
 
 export function refNeedsInit(t) {
   if (!t) return false;
+  if (nullRepInner(t)) return false;
   if (t.kind === "struct" || t.kind === "array" || t.kind === "func") return true;
   return false;
 }
