@@ -5,9 +5,13 @@
  * node, so every later pass sees a const exactly as if its value had been
  * written out.
  */
-import { typeError as err, typeName, typeEquals, tyI32, tyI64, tyU32, tyU64, tyF64, tyBool, tyString, isInt, isUnsigned, isWide } from "./types.js";
+import { typeError as err, typeName, typeEquals, tyI32, tyI64, tyU32, tyU64, tyF32, tyF64, tyBool, tyString, isInt, isUnsigned, isWide } from "./types.js";
 
 const INT_TYPES = { i32: tyI32, i64: tyI64, u32: tyU32, u64: tyU64 };
+const FLOAT_TYPES = { f32: tyF32, f64: tyF64 };
+const isFloatType = (t) => t?.kind === "f32" || t?.kind === "f64";
+/** A float value rounded to the precision of t. */
+const roundTo = (t, v) => (t.kind === "f32" ? Math.fround(v) : v);
 
 function wrap(value, t) {
   const bits = isWide(t) ? 64 : 32;
@@ -28,7 +32,9 @@ function evaluate(expr, want, lookup) {
       return { type: t, value: wrap(BigInt(expr.raw ?? expr.value), t), literal: true };
     }
     case "FloatLit":
-      return { type: tyF64(), value: expr.value };
+      // A float literal is an f32 when one is wanted, and an f64 otherwise.
+      if (want?.kind === "f32") return { type: tyF32(), value: Math.fround(expr.value), literal: true };
+      return { type: tyF64(), value: expr.value, literal: true };
     case "BoolLit":
       return { type: tyBool(), value: expr.value };
     case "StringLit":
@@ -61,7 +67,7 @@ function unary(expr, want, lookup) {
     if (a.type.kind !== "bool") err("not expects a bool", expr.span);
     return { type: a.type, value: !a.value };
   }
-  if (expr.op === "-" && a.type.kind === "f64") return { type: a.type, value: -a.value };
+  if (expr.op === "-" && isFloatType(a.type)) return { type: a.type, value: -a.value, literal: a.literal };
   if (!isInt(a.type)) err(`${expr.op} expects a number`, expr.span);
   return { type: a.type, value: wrap(expr.op === "-" ? -a.value : ~a.value, a.type), literal: a.literal };
 }
@@ -78,8 +84,9 @@ function binary(expr, want, lookup) {
   // Integer literals take the type of the other side.
   let a = evaluate(expr.left, compare ? null : want, lookup);
   let b = evaluate(expr.right, compare ? null : want, lookup);
-  if (a.literal && !b.literal && isInt(b.type)) a = evaluate(expr.left, b.type, lookup);
-  else if (b.literal && !a.literal && isInt(a.type)) b = evaluate(expr.right, a.type, lookup);
+  const adopts = (t) => isInt(t) || t.kind === "f32";
+  if (a.literal && !b.literal && adopts(b.type)) a = evaluate(expr.left, b.type, lookup);
+  else if (b.literal && !a.literal && adopts(a.type)) b = evaluate(expr.right, a.type, lookup);
   const shift = op === "<<" || op === ">>" || op === ">>>";
   if (!shift && !typeEquals(a.type, b.type)) {
     err(`${op} needs both sides of one type, not ${typeName(a.type)} and ${typeName(b.type)}`, expr.span);
@@ -97,13 +104,14 @@ function binary(expr, want, lookup) {
     if (op !== "+") err(`${op} does not work on strings`, expr.span);
     return { type: t, value: a.value + b.value };
   }
-  if (t.kind === "f64") {
+  if (isFloatType(t)) {
     const x = a.value;
     const y = b.value;
-    const value = op === "+" ? x + y : op === "-" ? x - y : op === "*" ? x * y : op === "/" ? x / y : null;
-    if (value === null) err(`${op} does not work on f64`, expr.span);
+    const exact = op === "+" ? x + y : op === "-" ? x - y : op === "*" ? x * y : op === "/" ? x / y : null;
+    if (exact === null) err(`${op} does not work on ${t.kind}`, expr.span);
+    const value = roundTo(t, exact);
     if (!Number.isFinite(value)) err("this const is not a finite number", expr.span);
-    return { type: t, value };
+    return { type: t, value, literal };
   }
   if (!isInt(t)) err(`${op} expects numbers`, expr.span);
   if (shift && !isInt(b.type)) err(`${op} expects an integer shift`, expr.span);
@@ -134,15 +142,16 @@ function binary(expr, want, lookup) {
 
 function conversion(expr, lookup) {
   const name = expr.callee.kind === "Ident" ? expr.callee.name : null;
-  if (!(name in INT_TYPES) && name !== "f64") err("a const can only call the number conversions, such as f64(N)", expr.span);
+  if (!(name in INT_TYPES) && !(name in FLOAT_TYPES)) err("a const can only call the number conversions, such as f64(N)", expr.span);
   if (expr.args.length !== 1) err(`${name}(...) takes one value`, expr.span);
   const a = evaluate(expr.args[0], null, lookup);
-  if (name === "f64") {
-    if (!isInt(a.type) && a.type.kind !== "f64") err(`f64 cannot convert ${typeName(a.type)}`, expr.span);
-    return { type: tyF64(), value: Number(a.value) };
+  if (name in FLOAT_TYPES) {
+    if (!isInt(a.type) && !isFloatType(a.type)) err(`${name} cannot convert ${typeName(a.type)}`, expr.span);
+    const t = FLOAT_TYPES[name]();
+    return { type: t, value: roundTo(t, Number(a.value)) };
   }
   const t = INT_TYPES[name]();
-  if (a.type.kind === "f64") {
+  if (isFloatType(a.type)) {
     // As at run time: truncate toward zero, saturate at the ends, NaN is 0.
     const bits = BigInt(isWide(t) ? 64 : 32);
     const lo = isUnsigned(t) ? 0n : -(1n << (bits - 1n));

@@ -76,12 +76,12 @@ const slices = `
 memory 1..2
 extern fn index(n: i32) -> i32
 
-fn put_and_read(samples: slice_f32, i: i32) -> f64
+fn put_and_read(samples: slice_f32, i: i32) -> f32
   samples[0] = 1.00000001
   samples[index(i)] += 0.25
   samples[0]
 
-export fn access(i: i32) -> f64
+export fn access(i: i32) -> f32
   arena_init(1)
   arena_reset()
   let one = arena_f32(1)
@@ -158,15 +158,15 @@ export fn segment(start: i32, count: i32) -> i32
     return -1
   slice_offset(part) - slice_offset(all) + 1
 
-export fn folded() -> f64
+export fn folded() -> f32
   arena_reset()
   let s = arena_f32(12)
   for i in 0..s.len
     s[i] = 0.0
   for i in 0..s.len / 4
-    s[i * 4 + 3] = f64(i)
+    s[i * 4 + 3] = f32(i)
     s[i * 4 + 3] += 2.0
-  mut sum = 0.0
+  mut sum: f32 = 0.0
   for i in 1..s.len - 1
     sum += s[i + 1]
   sum
@@ -270,7 +270,7 @@ export fn check_${i}(length: i32) -> i32
   arena_reset()
   let s = arena_f32(length)
   for j in 0..s.len
-    s[j] = f64(j + 1)
+    s[j] = f32(j + 1)
   mut total = 0
   for i in ${c.start}..${c.bound}
     total += i32(s[i * ${c.stride} + ${c.lane}])
@@ -311,11 +311,11 @@ export fn select(start: i32, end: i32) -> f64
   arena_reset()
   let samples = arena_f32(5)
   for i in 0..samples.len
-    samples[i] = f64(i + 1)
+    samples[i] = f32(i + 1)
   let view = source(samples)[note(start)..note(end)]
   mut total = 0.0
   for value in view
-    total += value
+    total += f64(value)
   total
 
 export fn capture() -> f64
@@ -328,7 +328,7 @@ export fn capture() -> f64
   mut total = 0.0
   for i, value in items
     items = items[0..0]
-    total += value * f64(i + 1)
+    total += f64(value) * f64(i + 1)
   total
 `;
 for (const optimize of [true, false]) {

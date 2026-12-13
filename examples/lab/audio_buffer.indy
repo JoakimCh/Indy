@@ -10,9 +10,9 @@ fn main()
     return
 
   for i in 0..samples.len
-    samples[i] = game.lerp(-1.0, 0.75, f64(i) / 7.0)
+    samples[i] = f32(game.lerp(-1.0, 0.75, f64(i) / 7.0))
   let window = samples[2..6]
   buffers.gain_f32(window, 2.0)
   for i, sample in window
-    window[i] = game.clamp(sample, -1.0, 1.0)
+    window[i] = f32(game.clamp(f64(sample), -1.0, 1.0))
   print("peak \{buffers.peak_f32(window)}")

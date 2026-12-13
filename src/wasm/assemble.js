@@ -1,9 +1,10 @@
-import { u32, s32, s64, f64, bytes, vec, name, section, concatBytes } from "./encode.js";
+import { u32, s32, s64, f32, f64, bytes, vec, name, section, concatBytes } from "./encode.js";
 import { typeName, isNullable, isVector, reprType } from "../compiler/types.js";
 import { heapTypeKey, heapTypeGroups, heapTypeIndices } from "./heap-types.js";
 
 const TYPE_I32 = 0x7f;
 const TYPE_I64 = 0x7e;
+const TYPE_F32 = 0x7d;
 const TYPE_F64 = 0x7c;
 const TYPE_V128 = 0x7b;
 const TYPE_EXTERNREF = 0x6f;
@@ -18,6 +19,8 @@ function encodeValType(t, heapTypes) {
         return [TYPE_I32];
       case "i64":
         return [TYPE_I64];
+      case "f32":
+        return [TYPE_F32];
       case "f64":
         return [TYPE_F64];
       case "externref":
@@ -32,6 +35,7 @@ function encodeValType(t, heapTypes) {
   if (t.kind === "i32" || t.kind === "u32" || t.kind === "bool" || t.kind === "memview" || t.kind === "enum") return [TYPE_I32];
   if (t.kind === "i64" || t.kind === "u64" || t.kind === "memslice") return [TYPE_I64];
   if (t.kind === "f64") return [TYPE_F64];
+  if (t.kind === "f32") return [TYPE_F32];
   if (isVector(t)) return [TYPE_V128];
   if (t.kind === "string" || t.kind === "Extern") return [TYPE_EXTERNREF];
   const heapKey = heapTypeKey(t);
@@ -192,6 +196,7 @@ export function assemble(ir, options = {}) {
       if (g.literal.kind === "i32") init = bytes(0x41, ...s32(g.literal.value));
       else if (g.literal.kind === "i64") init = bytes(0x42, ...s64(g.literal.value));
       else if (g.literal.kind === "f64") init = bytes(0x44, ...f64(g.literal.value));
+      else if (g.literal.kind === "f32") init = bytes(0x43, ...f32(g.literal.value));
       else if (g.literal.kind === "null") {
         const key = heapTypeKey(g.storeType ?? g.type);
         init = key === null ? bytes(0xd0, HEAP_EXTERN) : bytes(0xd0, ...s32(heapTypes.get(key)));
@@ -199,7 +204,7 @@ export function assemble(ir, options = {}) {
       else if (g.literal.kind === "array") {
         const { element, values, typeIdx } = g.literal;
         const enc = (v) => element === "i32" ? bytes(0x41, ...s32(v))
-          : element === "i64" ? bytes(0x42, ...s64(v)) : bytes(0x44, ...f64(v));
+          : element === "i64" ? bytes(0x42, ...s64(v)) : element === "f32" ? bytes(0x43, ...f32(v)) : bytes(0x44, ...f64(v));
         init = bytes(...values.flatMap(enc), 0xfb, 0x08, ...u32(typeIdx), ...u32(values.length));
       }
       else init = bytes(0x23, ...u32(stringGlobalIndex.get(g.literal.value)));
@@ -385,6 +390,33 @@ const NUMERIC_OPCODES = {
   "i64.gt_u": 0x56,
   "i64.le_s": 0x57,
   "i64.ge_s": 0x59,
+  "f32.add": 0x92,
+  "f32.sub": 0x93,
+  "f32.mul": 0x94,
+  "f32.div": 0x95,
+  "f32.eq": 0x5b,
+  "f32.ne": 0x5c,
+  "f32.lt": 0x5d,
+  "f32.gt": 0x5e,
+  "f32.le": 0x5f,
+  "f32.ge": 0x60,
+  "f32.abs": 0x8b,
+  "f32.neg": 0x8c,
+  "f32.ceil": 0x8d,
+  "f32.floor": 0x8e,
+  "f32.trunc": 0x8f,
+  "f32.nearest": 0x90,
+  "f32.sqrt": 0x91,
+  "f32.min": 0x96,
+  "f32.max": 0x97,
+  "f32.copysign": 0x98,
+  "f32.convert_i32_s": 0xb2,
+  "f32.convert_i32_u": 0xb3,
+  "f32.convert_i64_s": 0xb4,
+  "f32.convert_i64_u": 0xb5,
+  "i32.reinterpret_f32": 0xbc,
+  "f32.reinterpret_i32": 0xbe,
+  "f64.reinterpret_i64": 0xbf,
   "f64.add": 0xa0,
   "f64.sub": 0xa1,
   "f64.mul": 0xa2,
@@ -452,6 +484,16 @@ function encodeInstr(ins, ctx) {
       return bytes(0x42, ...s64(ins.value));
     case "f64.const":
       return bytes(0x44, ...f64(ins.value));
+    case "f32.const":
+      return bytes(0x43, ...f32(ins.value));
+    case "i32.trunc_sat_f32_s":
+      return bytes(0xfc, 0x00);
+    case "i32.trunc_sat_f32_u":
+      return bytes(0xfc, 0x01);
+    case "i64.trunc_sat_f32_s":
+      return bytes(0xfc, 0x04);
+    case "i64.trunc_sat_f32_u":
+      return bytes(0xfc, 0x05);
     case "global.get":
       return bytes(0x23, ...u32(ctx.globalIndex.get(ins.gid)));
     case "global.set":
@@ -467,7 +509,7 @@ function encodeInstr(ins, ctx) {
     case "select": {
       // Numbers use the plain form; references need the typed one.
       const t = ins.type;
-      const numeric = !t || typeof t === "string" || ["i32", "u32", "i64", "u64", "f64", "bool", "enum", "memview", "memslice"].includes(t.kind);
+      const numeric = !t || typeof t === "string" || ["i32", "u32", "i64", "u64", "f32", "f64", "bool", "enum", "memview", "memslice"].includes(t.kind);
       if (numeric) return [0x1b];
       return bytes(0x1c, 0x01, ...encodeValType(t, ctx.heapTypes));
     }

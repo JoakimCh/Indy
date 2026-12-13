@@ -14,7 +14,7 @@ What is planned next, as a checklist. A box is ticked in the commit that finishe
 
 ## WebAssembly features
 
-- [ ] **Scalar `f32`.** A real `f32` type with arithmetic at 32-bit precision, so reading a `slice_f32` no longer widens to `f64` and back. Literals take the type from context, as integers do.
+- [x] **Scalar `f32`.** A real `f32` type with arithmetic at 32-bit precision. Reading a `slice_f32`, a `view_f32` or an `f32x4` lane gives an `f32`, so float buffers no longer widen to `f64` and back. Float literals take `f32` from context.
 - [ ] **More SIMD shapes.** `i32x4`, `i16x8`, `i8x16`, `i64x2` and `f64x2`, with loads from the matching slices, lane arithmetic, comparisons, shifts and shuffles. Also integer and byte-oriented operations such as saturating add, `avgr` and `dot`.
 - [ ] **Relaxed SIMD.** Fused multiply-add (`f32x4_fma`) and the relaxed lane operations, where the result may differ in the last bit between machines. Opt-in by name, never chosen by the optimizer.
 - [ ] **Signed narrow loads.** `load_i8`, `load_i16` and the matching views, using Wasm's sign-extending loads, next to the existing `load_u8` and `load_u16`.

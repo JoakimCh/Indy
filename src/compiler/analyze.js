@@ -1,5 +1,5 @@
 /** The program's names and types before any code is made: structs, enums, functions, constants, and what crosses to JavaScript. */
-import { TypeError, typeError as err, resolveAstType, typeEquals, isAssignable, typeName, tyI32, tyI64, tyU32, tyU64, tyF64, tyBool, tyString, tyVoid, tyMemView, tyMemSlice, tyArray, isVector, isNumeric, isInt, isWide, wasmKind, unwrapNullable, asNullable, isRefType, reprType, boundChecks, SLICE_STORAGES } from "./types.js";
+import { TypeError, typeError as err, resolveAstType, typeEquals, isAssignable, typeName, tyI32, tyI64, tyU32, tyU64, tyF32, tyF64, tyBool, tyString, tyVoid, tyMemView, tyMemSlice, tyArray, isVector, isNumeric, isInt, isWide, wasmKind, unwrapNullable, asNullable, isRefType, reprType, boundChecks, SLICE_STORAGES } from "./types.js";
 import { lookupName, moduleRecord, visibleMember } from "./resolve-names.js";
 import { ARENA_MODULE } from "./arena.js";
 import { STD_MODULE } from "./std.js";
@@ -13,16 +13,18 @@ import { fnDef, assignStmt, ident, globalRef } from "./ast.js";
  * the same; widening extends by the source's sign; narrowing keeps the low
  * 32 bits; float to integer saturates.
  */
-export const NUMBER_TYPES = { i32: tyI32, i64: tyI64, u32: tyU32, u64: tyU64, f64: tyF64 };
+export const NUMBER_TYPES = { i32: tyI32, i64: tyI64, u32: tyU32, u64: tyU64, f32: tyF32, f64: tyF64 };
 
 export function conversionOp(from, to) {
   if (from === to) return null;
   const src = wasmKind(from);
   const dst = wasmKind(to);
   const sign = from === "u32" || from === "u64" ? "u" : "s";
-  if (dst === "f64") return `f64.convert_${src}_${sign}`;
+  if (dst === "f64" && src === "f32") return "f64.promote_f32";
+  if (dst === "f32" && src === "f64") return "f32.demote_f64";
+  if (dst === "f32" || dst === "f64") return `${dst}.convert_${src}_${sign}`;
   const toSign = to === "u32" || to === "u64" ? "u" : "s";
-  if (src === "f64") return `${dst}.trunc_sat_f64_${toSign}`;
+  if (src === "f32" || src === "f64") return `${dst}.trunc_sat_${src}_${toSign}`;
   if (src === dst) return "nop";
   return dst === "i64" ? `i64.extend_i32_${sign}` : "i32.wrap_i64";
 }
@@ -45,10 +47,16 @@ export const INT_OPS = new Map([
   ["trailing_zeros", { op: "ctz", arity: 1 }],
   ["count_ones", { op: "popcnt", arity: 1 }],
   ["swap_bytes", { op: "bswap", arity: 1 }],
-  // These also take f64, and compare u32/u64 as unsigned.
+  // These also take f32 and f64, and compare u32/u64 as unsigned.
   ["min", { op: "min", arity: 2, numeric: true }],
   ["max", { op: "max", arity: 2, numeric: true }],
   ["abs", { op: "abs", arity: 1, numeric: true }],
+  // Rounding and square root take f32 or f64: each is one Wasm instruction.
+  ["sqrt", { op: "sqrt", arity: 1, float: true }],
+  ["floor", { op: "floor", arity: 1, float: true }],
+  ["ceil", { op: "ceil", arity: 1, float: true }],
+  ["trunc", { op: "trunc", arity: 1, float: true }],
+  ["round", { op: "nearest", arity: 1, float: true }],
 ]);
 
 export function analyze(program) {
@@ -248,12 +256,6 @@ export function analyze(program) {
     ["panic", [["message", tyString()]], tyVoid(), [{ op: "call_import", importKey: "env.__indy_panic" }, { op: "unreachable" }]],
     ["__substring", [["s", tyString()], ["start", tyI32()], ["end", tyI32()]], tyString(),
       [{ op: "call_import", importKey: "wasm:js-string.substring" }]],
-    // f64 rounding and square root are single Wasm instructions.
-    ["sqrt", [["x", tyF64()]], tyF64(), [{ op: "f64.sqrt" }]],
-    ["floor", [["x", tyF64()]], tyF64(), [{ op: "f64.floor" }]],
-    ["ceil", [["x", tyF64()]], tyF64(), [{ op: "f64.ceil" }]],
-    ["trunc", [["x", tyF64()]], tyF64(), [{ op: "f64.trunc" }]],
-    ["round", [["x", tyF64()]], tyF64(), [{ op: "f64.nearest" }]],
   ];
   for (const [name, params, returnType, ops] of typedBuiltins) {
     funcs.set(name, {
@@ -318,8 +320,8 @@ export function analyze(program) {
     ["store_u32", [{ name: "ptr", type: tyI32() }, { name: "v", type: tyU32() }], tyVoid()],
     ["load_u64", [{ name: "ptr", type: tyI32() }], tyU64()],
     ["store_u64", [{ name: "ptr", type: tyI32() }, { name: "v", type: tyU64() }], tyVoid()],
-    ["load_f32", [{ name: "ptr", type: tyI32() }], tyF64()],
-    ["store_f32", [{ name: "ptr", type: tyI32() }, { name: "v", type: tyF64() }], tyVoid()],
+    ["load_f32", [{ name: "ptr", type: tyI32() }], tyF32()],
+    ["store_f32", [{ name: "ptr", type: tyI32() }, { name: "v", type: tyF32() }], tyVoid()],
     ["load_f64", [{ name: "ptr", type: tyI32() }], tyF64()],
     ["store_f64", [{ name: "ptr", type: tyI32() }, { name: "v", type: tyF64() }], tyVoid()],
     ["view_i32", [{ name: "ptr", type: tyI32() }], tyMemView("i32")],
@@ -714,7 +716,7 @@ function needsRuntimeInit(v, folding, structs, aliases) {
 function zeroInit(t) {
   const r = reprType(t);
   if (isRefType(r) || r.kind === "nullable") return { kind: "null" };
-  const kind = r.kind === "f64" ? "f64" : r.kind === "i64" || r.kind === "u64" || r.kind === "memslice" ? "i64" : "i32";
+  const kind = r.kind === "f64" || r.kind === "f32" ? r.kind : r.kind === "i64" || r.kind === "u64" || r.kind === "memslice" ? "i64" : "i32";
   return { kind, value: kind === "i64" ? 0n : 0 };
 }
 
@@ -733,9 +735,13 @@ export function integerLiteral(expr, type, sign = 1n) {
   return Number(BigInt.asIntN(32, value));
 }
 
+function floatInit(value, type) {
+  return type?.kind === "f32" ? { kind: "f32", value: Math.fround(value) } : { kind: "f64", value };
+}
+
 export function literalInit(expr, type, span) {
   if (expr.kind === "BoolLit") return { kind: "i32", value: expr.value ? 1 : 0 };
-  if (expr.kind === "FloatLit") return { kind: "f64", value: expr.value };
+  if (expr.kind === "FloatLit") return floatInit(expr.value, type);
   if (expr.kind === "StringLit") {
     return { kind: "string", value: expr.parts.map((p) => p.value).join("") };
   }
@@ -746,7 +752,7 @@ export function literalInit(expr, type, span) {
     return { kind: wasmKind(type), value: integerLiteral(expr.expr, type, -1n) };
   }
   if (expr.kind === "Unary" && expr.op === "-" && expr.expr.kind === "FloatLit") {
-    return { kind: "f64", value: -expr.expr.value };
+    return floatInit(-expr.expr.value, type);
   }
   err("global and module variables must start as a literal", span);
 }
@@ -773,7 +779,7 @@ export function typeOfConstInit(expr, expected = null) {
       if (isInt(expected)) return expected;
       return tyI32();
     case "FloatLit":
-      return tyF64();
+      return expected?.kind === "f32" ? expected : tyF64();
     case "BoolLit":
       return tyBool();
     case "StringLit":
@@ -789,7 +795,7 @@ export function typeOfConstInit(expr, expected = null) {
         if (isInt(expected)) return expected;
         return tyI32();
       }
-      if (expr.op === "-" && expr.expr.kind === "FloatLit") return tyF64();
+      if (expr.op === "-" && expr.expr.kind === "FloatLit") return expected?.kind === "f32" ? expected : tyF64();
       err("const init must be a literal", expr.span);
       break;
     default:
@@ -845,8 +851,9 @@ export function hostWasmParam(t) {
     case "u64":
     case "memslice":
       return "i64";
+    case "f32":
     case "f64":
-      return "f64";
+      return u.kind;
     case "string":
     case "Extern":
     case "func":

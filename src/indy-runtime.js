@@ -9,6 +9,14 @@ export const indyStrings = {
   str_i32: (n) => String(n | 0),
   str_i64: (n) => String(typeof n === "bigint" ? n : BigInt(n)),
   str_f64: (n) => String(n),
+  // The shortest decimal that reads back as the same f32.
+  str_f32: (n) => {
+    for (let digits = 1; digits <= 9 && Number.isFinite(n); digits++) {
+      const near = Number(n.toPrecision(digits));
+      if (Math.fround(near) === n) return String(near);
+    }
+    return String(n);
+  },
   str_bool: (n) => (n ? "true" : "false"),
   __indy_str_index_of: (s, part, from) => s.indexOf(part, from),
   __indy_str_last_index_of: (s, part) => s.lastIndexOf(part),

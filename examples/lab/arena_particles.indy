@@ -17,10 +17,10 @@ export fn create() -> Particles?
   let vx = arena_f32(COUNT)
   let vy = arena_f32(COUNT)
   for i in 0..x.len
-    x[i] = f64(i & 1023)
-    y[i] = f64((i * 3) & 1023)
-    vx[i] = f64((i & 7) - 4) * 0.25
-    vy[i] = f64(((i >> 3) & 7) - 4) * 0.25
+    x[i] = f32(i & 1023)
+    y[i] = f32((i * 3) & 1023)
+    vx[i] = f32((i & 7) - 4) * 0.25
+    vy[i] = f32(((i >> 3) & 7) - 4) * 0.25
   Particles(x, y, vx, vy)
 
 export fn step(particles: Particles)
@@ -47,7 +47,7 @@ export fn checksum(particles: Particles) -> f64
   let y = particles.y
   mut total = 0.0
   for i in 0..x.len
-    total += x[i] + 3.0 * y[i]
+    total += f64(x[i]) + 3.0 * f64(y[i])
   total
 
 fn main()

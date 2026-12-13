@@ -85,7 +85,7 @@ export fn analyze(width: i32) -> i32
   for i in 0..N
     let t = f64(i) / f64(N)
     let w = 0.5 - 0.5 * cos(2.0 * PI * t)
-    re[i] = samples[i] * w
+    re[i] = f64(samples[i]) * w
 
   fft(re, im)
 

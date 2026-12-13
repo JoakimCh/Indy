@@ -154,6 +154,7 @@ export function lower(program, ctx, optimize, checkOnly = false) {
     { module: "env", name: "str_i32", params: ["i32"], results: ["ref_extern"] },
     { module: "env", name: "str_i64", params: ["i64"], results: ["ref_extern"] },
     { module: "env", name: "str_f64", params: ["f64"], results: ["ref_extern"] },
+    { module: "env", name: "str_f32", params: ["f32"], results: ["ref_extern"] },
     { module: "env", name: "str_bool", params: ["i32"], results: ["ref_extern"] },
     { module: "env", name: "__indy_ref_eq", params: ["externref", "externref"], results: ["i32"] },
     { module: "env", name: "__indy_panic", params: ["externref"], results: [] },
@@ -530,8 +531,9 @@ export function wasmValType(t) {
     case "i64":
     case "u64":
       return "i64";
+    case "f32":
     case "f64":
-      return "f64";
+      return t.kind;
     case "string":
     case "Extern":
       return "externref";

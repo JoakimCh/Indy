@@ -43,6 +43,7 @@ const INDENT_TYPES = new Set([
   "i64",
   "u32",
   "u64",
+  "f32",
   "f64",
   "bool",
   "string",
@@ -55,6 +56,16 @@ const INDENT_TYPES = new Set([
   "view_u64",
   "view_f32",
   "view_f64",
+  "slice_u8",
+  "slice_u16",
+  "slice_i32",
+  "slice_u32",
+  "slice_i64",
+  "slice_u64",
+  "slice_f32",
+  "slice_f64",
+  "f32x4",
+  "mask32x4",
 ]);
 
 function esc(s) {

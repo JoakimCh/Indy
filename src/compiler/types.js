@@ -1,7 +1,7 @@
 import { didYouMean } from "./suggest.js";
 import { cloneTree } from "./ast.js";
 
-const BUILTIN_TYPE_NAMES = ["i32", "i64", "u32", "u64", "f64", "bool", "string", "Extern", "List", "Map", "Set", "Option", "Result"];
+const BUILTIN_TYPE_NAMES = ["i32", "i64", "u32", "u64", "f32", "f64", "bool", "string", "Extern", "List", "Map", "Set", "Option", "Result"];
 
 export class TypeError extends Error {
   constructor(message, span) {
@@ -27,6 +27,9 @@ export function tyU32() {
 }
 export function tyU64() {
   return { kind: "u64" };
+}
+export function tyF32() {
+  return { kind: "f32" };
 }
 export function tyF64() {
   return { kind: "f64" };
@@ -94,7 +97,7 @@ export function memViewStride(t) {
   }
 }
 
-/** Language value type of one element (f32 storage still surfaces as f64). */
+/** Language value type of one element. */
 export function memViewElementType(t) {
   switch (t.storage) {
     case "u8":
@@ -108,6 +111,7 @@ export function memViewElementType(t) {
     case "u64":
       return tyU64();
     case "f32":
+      return tyF32();
     case "f64":
       return tyF64();
     default:
@@ -204,6 +208,8 @@ export function resolveAstType(node, structs, aliases = new Map()) {
         return tyU32();
       case "u64":
         return tyU64();
+      case "f32":
+        return tyF32();
       case "f64":
         return tyF64();
       case "bool":
@@ -414,7 +420,12 @@ function fillInstance(def, args, structs, name, label) {
 
 export function isNumeric(t) {
   const u = unwrapNullable(t);
-  return u && (isInt(u) || u.kind === "f64");
+  return u && (isInt(u) || isFloat(u));
+}
+
+/** True for f32 and f64. */
+export function isFloat(t) {
+  return t?.kind === "f32" || t?.kind === "f64";
 }
 
 const INT_KINDS = { i32: "i32", i64: "i64", u32: "i32", u64: "i64" };

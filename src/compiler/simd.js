@@ -1,4 +1,4 @@
-import { tyBool, tyF64, tyI32, tyMemSlice, tyVoid } from "./types.js";
+import { tyBool, tyF32, tyI32, tyMemSlice, tyVoid } from "./types.js";
 
 const vector = { kind: "f32x4" };
 const mask = { kind: "mask32x4" };
@@ -6,10 +6,10 @@ const mask = { kind: "mask32x4" };
 export const SIMD_BUILTINS = new Map([
   ["f32x4_load", { op: "v128.load", params: [tyMemSlice("f32"), tyI32()], returnType: vector, memory: true }],
   ["f32x4_store", { op: "v128.store", params: [tyMemSlice("f32"), tyI32(), vector], returnType: tyVoid(), memory: true }],
-  ["f32x4_splat", { op: "f32x4.splat", params: [tyF64()], returnType: vector }],
-  ["f32x4_extract_lane", { op: "f32x4.extract_lane", params: [vector, tyI32()], returnType: tyF64(), lane: true }],
+  ["f32x4_splat", { op: "f32x4.splat", params: [tyF32()], returnType: vector }],
+  ["f32x4_extract_lane", { op: "f32x4.extract_lane", params: [vector, tyI32()], returnType: tyF32(), lane: true }],
   ["f32x4_replace_lane", {
-    op: "f32x4.replace_lane", params: [vector, tyI32(), tyF64()], returnType: vector, lane: true,
+    op: "f32x4.replace_lane", params: [vector, tyI32(), tyF32()], returnType: vector, lane: true,
   }],
   ["f32x4_select", { op: "v128.bitselect", params: [vector, vector, mask], returnType: vector }],
 ]);

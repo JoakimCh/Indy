@@ -36,6 +36,7 @@ export function emitStrOfTop(t, ctx, tools, state) {
     body.push({ op: "f64.convert_i32_u" }, { op: "call_import", importKey: "env.str_f64" });
   } else if (t.kind === "u64") emitStrU64(state);
   else if (t.kind === "f64") body.push({ op: "call_import", importKey: "env.str_f64" });
+  else if (t.kind === "f32") body.push({ op: "call_import", importKey: "env.str_f32" });
   else if (t.kind === "bool") body.push({ op: "call_import", importKey: "env.str_bool" });
   else if (t.kind === "tuple") emitTupleStr(t, ctx, tools, state);
   else if (t.kind === "array") emitArrayStr(t, ctx, tools, state);
@@ -214,7 +215,7 @@ export function emitFormatted(value, format, env, ctx, tools, state) {
     body.push({ op: "i32.const", value: base }, { op: "i32.const", value: format.radix === "X" ? 1 : 0 }, stdCall("fmt_radix"));
   } else if (format.precision != null) {
     emitExpression(value, env, ctx, tools, state, t);
-    const toF64 = { i32: "f64.convert_i32_s", u32: "f64.convert_i32_u", i64: "f64.convert_i64_s", u64: "f64.convert_i64_u" }[t.kind];
+    const toF64 = { i32: "f64.convert_i32_s", u32: "f64.convert_i32_u", i64: "f64.convert_i64_s", u64: "f64.convert_i64_u", f32: "f64.promote_f32" }[t.kind];
     if (toF64) body.push({ op: toF64 });
     body.push({ op: "i32.const", value: format.precision }, stdCall("fmt_fixed"));
   } else {

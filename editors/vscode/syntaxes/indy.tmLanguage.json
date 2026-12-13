@@ -65,7 +65,7 @@
     },
     "type": {
       "patterns": [
-        { "name": "support.type.primitive.indy", "match": "\\b(i32|i64|u32|u64|f64|f32|bool|string|Extern|view_(i32|u8|u16|u32|i64|u64|f32|f64)|slice_(f32|f64)|f32x4|mask32x4)\\b" },
+        { "name": "support.type.primitive.indy", "match": "\\b(i32|i64|u32|u64|f64|f32|bool|string|Extern|view_(i32|u8|u16|u32|i64|u64|f32|f64)|slice_(i32|u8|u16|u32|i64|u64|f32|f64)|f32x4|mask32x4)\\b" },
         { "name": "entity.name.type.indy", "match": "\\b[A-Z]\\w*\\b" }
       ]
     },

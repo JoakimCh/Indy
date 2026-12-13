@@ -24,7 +24,7 @@ export function emitExpression(expr, env, ctx, tools, state, expected = null) {
       body.push({ op: `${wasmKind(t)}.const`, value: integerLiteral(expr, t) });
       break;
     case "FloatLit":
-      body.push({ op: "f64.const", value: expr.value });
+      body.push({ op: `${t.kind}.const`, value: t.kind === "f32" ? Math.fround(expr.value) : expr.value });
       break;
     case "BoolLit":
       body.push({ op: "i32.const", value: expr.value ? 1 : 0 });
@@ -276,8 +276,9 @@ export function emitExpression(expr, env, ctx, tools, state, expected = null) {
         const t = typeOfExpr(expr.args[0], env, ctx, tools);
         emitExpression(expr.args[0], env, ctx, tools, state, t);
         if (t.kind === "string") body.push(stdCall("hash_string"));
-        else if (t.kind === "f64") {
+        else if (t.kind === "f64" || t.kind === "f32") {
           // 0.0 and -0.0 are equal, so they must hash the same: adding 0.0 makes -0.0 into 0.0.
+          if (t.kind === "f32") body.push({ op: "f64.promote_f32" });
           body.push({ op: "f64.const", value: 0 }, { op: "f64.add" }, { op: "i64.reinterpret_f64" }, stdCall("hash_u64"));
         } else if (t.kind === "i64" || t.kind === "u64") body.push(stdCall("hash_u64"));
         else body.push(stdCall("hash_u32"));
@@ -368,6 +369,12 @@ export function emitExpression(expr, env, ctx, tools, state, expected = null) {
           break;
         }
         const from = convertSource(expr, fn, env, ctx, tools);
+        const folded = floatOfLiteral(expr.args[0], fn.convert);
+        if (folded !== null) {
+          // f32(2.5) and f64(3) are constants: no conversion at run time.
+          body.push(floatConst(fn.convert, folded));
+          break;
+        }
         emitExpression(expr.args[0], env, ctx, tools, state, from);
         const op = conversionOp(from.kind, fn.convert.kind);
         if (op && op !== "nop") body.push({ op });
@@ -417,7 +424,7 @@ export function emitExpression(expr, env, ctx, tools, state, expected = null) {
       break;
     }
     case "Unary": {
-      const innerExpected = (expr.op === "-" || expr.op === "~") && isInt(t) ? t : null;
+      const innerExpected = (expr.op === "-" || expr.op === "~") && isNumeric(t) ? t : null;
       if (expr.op === "-" && isInt(t)) {
         const op = `${wasmKind(t)}.const`;
         if (expr.expr.kind === "IntLit") {
@@ -433,7 +440,7 @@ export function emitExpression(expr, env, ctx, tools, state, expected = null) {
       if (expr.op === "not") {
         body.push({ op: "i32.eqz" });
       } else if (expr.op === "-") {
-        body.push({ op: "f64.neg" });
+        body.push({ op: `${t.kind}.neg` });
       } else if (expr.op === "~") {
         if (isWide(t)) body.push({ op: "i64.const", value: -1n });
         else body.push({ op: "i32.const", value: -1 });
@@ -470,7 +477,7 @@ export function emitExpression(expr, env, ctx, tools, state, expected = null) {
       }
       const { left: lt, right: rt } = binaryTypes(expr, env, ctx, tools, expected);
       if (tools.optimize && isInt(lt) && emitIdiom(expr, lt, env, ctx, tools, state)) break;
-      const hinted = (x) => (isInt(x) || x.kind === "struct" ? x : null);
+      const hinted = (x) => (isNumeric(x) || x.kind === "struct" ? x : null);
       emitExpression(expr.left, env, ctx, tools, state, hinted(lt));
       emitExpression(expr.right, env, ctx, tools, state, hinted(rt));
       if (t.kind === "f32x4") {
@@ -592,7 +599,7 @@ export const SIGNED_OPS = new Set(["div", "rem", "shr", "lt", "gt", "le", "ge"])
 export function numberOp(op, t) {
   const name = NUMBER_OPS[op];
   if (!name) throw new Error(`no number operator ${op}`);
-  if (t.kind === "f64") return `f64.${name}`;
+  if (t.kind === "f64" || t.kind === "f32") return `${t.kind}.${name}`;
   const suffix = SIGNED_OPS.has(name) ? (isUnsigned(t) ? "_u" : "_s") : "";
   return `${wasmKind(t)}.${name}${suffix}`;
 }
@@ -612,8 +619,8 @@ export function convertSource(expr, fn, env, ctx, tools) {
 export function emitIntOp(op, width, state) {
   const { body } = state;
   const kind = wasmKind(width);
-  if (width.kind === "f64") {
-    body.push({ op: `f64.${op}` });
+  if (width.kind === "f64" || width.kind === "f32") {
+    body.push({ op: `${width.kind}.${op}` });
     return;
   }
   if (op === "bswap") {
@@ -664,6 +671,27 @@ export function emitIntOp(op, width, state) {
   body.push({ op: `${kind}.${op}` });
 }
 
+/**
+ * The value of a literal converted to a float type t, or null. An integer
+ * literal folds only when an f64 holds it exactly, so it is rounded once,
+ * as the conversion instruction would.
+ */
+function floatOfLiteral(arg, t) {
+  if (t.kind !== "f32" && t.kind !== "f64") return null;
+  const negative = arg.kind === "Unary" && arg.op === "-";
+  const lit = negative ? arg.expr : arg;
+  if (lit.kind === "FloatLit") return negative ? -lit.value : lit.value;
+  if (lit.kind !== "IntLit") return null;
+  // Integers negate before converting, so -0 is 0.0.
+  const n = BigInt(lit.raw ?? lit.value);
+  if (n > 2n ** 53n) return null;
+  return Number(negative ? -n : n);
+}
+
+function floatConst(t, value) {
+  return t?.kind === "f32" ? { op: "f32.const", value: Math.fround(value) } : { op: "f64.const", value };
+}
+
 export function emitConstValue(c, tools, body) {
   const init = c.init;
   if (c.tableGid) {
@@ -672,7 +700,7 @@ export function emitConstValue(c, tools, body) {
   }
   if (init.kind === "IntLit") {
     body.push({ op: `${wasmKind(c.type)}.const`, value: integerLiteral(init, c.type) });
-  } else if (init.kind === "FloatLit") body.push({ op: "f64.const", value: init.value });
+  } else if (init.kind === "FloatLit") body.push(floatConst(c.type, init.value));
   else if (init.kind === "BoolLit") body.push({ op: "i32.const", value: init.value ? 1 : 0 });
   else if (init.kind === "StringLit") {
     const text = init.parts.map((p) => p.value).join("");
@@ -680,7 +708,7 @@ export function emitConstValue(c, tools, body) {
   } else if (init.kind === "Unary" && init.op === "-" && init.expr.kind === "IntLit") {
     body.push({ op: `${wasmKind(c.type)}.const`, value: integerLiteral(init.expr, c.type, -1n) });
   } else if (init.kind === "Unary" && init.op === "-" && init.expr.kind === "FloatLit") {
-    body.push({ op: "f64.const", value: -init.expr.value });
+    body.push(floatConst(c.type, -init.expr.value));
   } else err("bad const", c.span);
 }
 

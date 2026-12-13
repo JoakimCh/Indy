@@ -46,23 +46,25 @@ export fn init(w: i32, h: i32)
     let t = f64(i) / f64(COUNT)
     let a = t * 6.283185307179586
     let base = i * FLOATS_PER
-    p[base] = wf * 0.5 + cos(a) * (40.0 + t * 60.0)
-    p[base + 1] = hf * 0.5 + sin(a) * (30.0 + t * 40.0)
-    p[base + 2] = cos(a * 1.7) * 1.8
-    p[base + 3] = sin(a * 1.3) * 1.8
+    p[base] = f32(wf * 0.5 + cos(a) * (40.0 + t * 60.0))
+    p[base + 1] = f32(hf * 0.5 + sin(a) * (30.0 + t * 40.0))
+    p[base + 2] = f32(cos(a * 1.7) * 1.8)
+    p[base + 3] = f32(sin(a * 1.3) * 1.8)
   memory_fill(PIX_OFF, 0, w * h * 4)
 
 export fn step(dt: f64, w: i32, h: i32)
   let p = view_f32(0)
   let px = view_u8(PIX_OFF)
-  let wf = f64(w)
-  let hf = f64(h)
+  # The particles are f32, and so is the arithmetic on them.
+  let wf = f32(w)
+  let hf = f32(h)
+  let speed = f32(dt) * 60.0
   memory_fill(PIX_OFF, 0, w * h * 4)
 
   for i in 0..COUNT
     let base = i * FLOATS_PER
-    mut x = p[base] + p[base + 2] * dt * 60.0
-    mut y = p[base + 1] + p[base + 3] * dt * 60.0
+    mut x = p[base] + p[base + 2] * speed
+    mut y = p[base + 1] + p[base + 3] * speed
     mut vx = p[base + 2]
     mut vy = p[base + 3]
     # Bounce off the edges.

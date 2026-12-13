@@ -10,10 +10,10 @@ fn main()
 
   for row in 0..3
     let cells = grid[row * 4..(row + 1) * 4]
-    buffers.fill_f32(cells, f64(row))
+    buffers.fill_f32(cells, f32(row))
   let row = grid[4..8]
   row[1] = 10.0
-  mut total = 0.0
+  mut total: f32 = 0.0
   for cell in grid
     total += cell
   print("grid sum \{total}")

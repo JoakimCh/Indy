@@ -6,6 +6,7 @@ import {
   typeName,
   tyI32,
   tyI64,
+  tyF32,
   tyF64,
   tyBool,
   tyString,
@@ -18,6 +19,7 @@ import {
   isVector,
   isNumeric,
   isInt,
+  isFloat,
   conversionHint,
   isNullable,
   unwrapNullable,
@@ -45,7 +47,7 @@ export function optionArg(t, ctx) {
 }
 
 const BUILTIN_TYPE_NAMES = new Set([
-  "i32", "i64", "u32", "u64", "f64", "bool", "string", "Extern",
+  "i32", "i64", "u32", "u64", "f32", "f64", "bool", "string", "Extern",
   "view_i32", "view_u8", "view_u16", "view_i64", "view_u32", "view_u64", "view_f32", "view_f64",
   "slice_f32", "slice_f64", "f32x4", "mask32x4",
 ]);
@@ -653,7 +655,7 @@ function checkVariantArgs(ref, expr, env, ctx, tools, expected) {
 }
 
 /** Where methods of a type are registered: a struct's name, or a built-in type's. */
-const METHOD_KINDS = new Set(["i32", "i64", "u32", "u64", "f64", "bool"]);
+const METHOD_KINDS = new Set(["i32", "i64", "u32", "u64", "f32", "f64", "bool"]);
 
 export function methodKey(type) {
   if (type.kind === "struct") return type.name;
@@ -778,10 +780,10 @@ const COMPARISONS = new Set(["==", "!=", "<", ">", "<=", ">="]);
 export function binaryTypes(expr, env, ctx, tools, expected) {
   // An integer literal takes its type from the other operand, or from the
   // surrounding expression when both sides are literals.
-  const context = INTEGER_BINARY.has(expr.op) && isInt(expected) ? expected : null;
+  const context = INTEGER_BINARY.has(expr.op) && (isInt(expected) || expected?.kind === "f32") ? expected : null;
   const matching = INTEGER_BINARY.has(expr.op) || COMPARISONS.has(expr.op);
   // opt == None: a bare None or Err takes its type from the other side.
-  const hint = (t) => (matching && (isInt(t) || (COMPARISONS.has(expr.op) && t.kind === "struct")) ? t : context);
+  const hint = (t) => (matching && (isInt(t) || t.kind === "f32" || (COMPARISONS.has(expr.op) && t.kind === "struct")) ? t : context);
   let left;
   try {
     left = typeOfExpr(expr.left, env, ctx, tools, context);
@@ -791,7 +793,8 @@ export function binaryTypes(expr, env, ctx, tools, expected) {
     return { left: typeOfExpr(expr.left, env, ctx, tools, right), right };
   }
   const right = typeOfExpr(expr.right, env, ctx, tools, hint(left));
-  if (matching && left.kind === "i32" && isInt(right) && right.kind !== "i32") {
+  // A float literal on the left of an f32 is an f32 too.
+  if (matching && ((left.kind === "i32" && isInt(right) && right.kind !== "i32") || (left.kind === "f64" && right.kind === "f32"))) {
     left = typeOfExpr(expr.left, env, ctx, tools, right);
   }
   return { left, right };
@@ -803,6 +806,8 @@ function checkExpression(expr, env, ctx, tools, expected) {
       if (isInt(expected)) return unwrapNullable(expected);
       return tyI32();
     case "FloatLit":
+      // A float literal is an f64 unless an f32 is expected.
+      if (unwrapNullable(expected)?.kind === "f32") return tyF32();
       return tyF64();
     case "BoolLit":
       return tyBool();
@@ -1218,7 +1223,7 @@ function checkExpression(expr, env, ctx, tools, expected) {
       return fn.returnType;
     }
     case "Unary": {
-      const innerExpected = (expr.op === "-" || expr.op === "~") && isInt(expected) ? expected : null;
+      const innerExpected = (expr.op === "-" || expr.op === "~") && (isInt(expected) || expected?.kind === "f32") ? expected : null;
       const t = typeOfExpr(expr.expr, env, ctx, tools, innerExpected);
       if (expr.op === "not") {
         if (!typeEquals(t, tyBool())) err("not expects bool", expr.span);
@@ -1631,14 +1636,14 @@ export function intOpTypes(expr, fn, env, ctx, tools, expected) {
     const cond = typeOfExpr(expr.args[0], env, ctx, tools);
     if (cond.kind !== "bool") err("select condition must be bool", expr.args[0].span);
   }
-  const accepts = fn.select ? (t) => isNumeric(t) || t.kind === "bool" : fn.intOp.numeric ? isNumeric : isInt;
-  const what = fn.select ? "numbers or bools" : fn.intOp.numeric ? "numbers" : "integers";
+  const accepts = fn.select ? (t) => isNumeric(t) || t.kind === "bool" : fn.intOp.float ? isFloat : fn.intOp.numeric ? isNumeric : isInt;
+  const what = fn.select ? "numbers or bools" : fn.intOp.float ? "f32 or f64" : fn.intOp.numeric ? "numbers" : "integers";
   const context = !fn.intOp?.bool && expected && accepts(expected) ? expected : null;
   let width = typeOfExpr(values[0], env, ctx, tools, context);
   if (!accepts(width)) err(`${name} expects ${what}, got ${typeName(width)}`, values[0].span);
   if (values.length === 2) {
     const other = typeOfExpr(values[1], env, ctx, tools, width);
-    if (width.kind === "i32" && isInt(other) && other.kind !== "i32") {
+    if ((width.kind === "i32" && isInt(other) && other.kind !== "i32") || (width.kind === "f64" && other.kind === "f32")) {
       width = typeOfExpr(values[0], env, ctx, tools, other);
     }
     if (!typeEquals(width, other)) {

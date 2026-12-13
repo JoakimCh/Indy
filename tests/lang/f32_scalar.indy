@@ -1,0 +1,40 @@
+const HALF: f32 = 0.5
+const TWICE: f32 = HALF * 4.0
+
+fn area(r: f32) -> f32
+  3.14159 * r * r
+
+fn main()
+  let a: f32 = 0.1
+  let b = a + 0.2
+  print(b)
+  print(f64(b))
+  print(0.1 + 0.2)
+  print(area(2.0))
+  print(TWICE)
+  print(sqrt(a * 4.0))
+  print(round(f32(2.5)))
+  print(min(a, 0.05))
+  print(i32(f32(-7.9)))
+  print(f32(16777217))
+  mut s: f32 = 1.0
+  s += 0.5
+  s++
+  print(s)
+  print("\{a:.3} and \{b}")
+  print(a == 0.1)
+  print(-a)
+  print(abs(-a))
+  let xs: f32[] = [1.5, 2.5]
+  print(xs)
+  print(hash(a) == hash(f32(0.1)))
+  # Every f32 reads back from its shortest decimal.
+  print(f32(16777216) + 1.0)
+  print(f32(1) / 3.0)
+  print(f32(3.4e38) * 10.0)
+  print(sqrt(f32(-1.0)))
+  print(trunc(f32(-1.7)))
+  let big: f32 = 123456789.0
+  print(big)
+  print(u32(big))
+  print(f32(0.1) < 0.2)

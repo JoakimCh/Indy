@@ -30,6 +30,8 @@ function valTypeWat(t) {
     case "f32x4":
     case "mask32x4":
       return "v128";
+    case "f32":
+      return "f32";
     case "f64":
       return "f64";
     case "string":
@@ -185,6 +187,8 @@ function formatInstr(ins, ir, funcImports) {
       return `i64.const ${ins.value}`;
     case "f64.const":
       return `f64.const ${ins.value}`;
+    case "f32.const":
+      return `f32.const ${ins.value}`;
     case "global.get":
       return `global.get $${ins.gid}`;
     case "global.set":

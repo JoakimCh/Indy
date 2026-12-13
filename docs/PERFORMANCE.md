@@ -84,16 +84,16 @@ Re-run with `node scripts/bench.mjs`, or add `--write docs/PERFORMANCE.md` to re
 
 | Build | Wasm bytes | Median time per step |
 |---|---:|---:|
-| Indy, checked `f32` slices | 1,315 | 0.112 ms |
-| Indy, packed `f32` slices | 1,011 | 0.102 ms |
-| Indy, packed `f64` slices | 1,001 | 0.081 ms |
-| Indy, raw `f64` views | 1,084 | 0.067 ms |
-| Indy, GC `f64` arrays | 872 | 0.090 ms |
-| Indy, explicit SIMD over `f32` | 1,419 | 0.033 ms |
+| Indy, checked `f32` slices | 1,275 | 0.090 ms |
+| Indy, packed `f32` slices | 971 | 0.073 ms |
+| Indy, packed `f64` slices | 1,011 | 0.077 ms |
+| Indy, raw `f64` views | 1,094 | 0.063 ms |
+| Indy, GC `f64` arrays | 882 | 0.089 ms |
+| Indy, explicit SIMD over `f32` | 1,401 | 0.030 ms |
 | Clang `-O3`, scalar `f32` | 727 | 0.081 ms |
-| Clang `-O3`, SIMD `f32` | 923 | 0.032 ms |
+| Clang `-O3`, SIMD `f32` | 923 | 0.028 ms |
 
-Packed `f64` slices keep up with GC arrays. Storing the particles as `f32` halves the bytes, but the scalar loop gets no faster, since each access converts to and from `f64`. The scalar `f32` loop is where Clang is ahead, by a quarter to a third. Explicit four-lane SIMD is about three times as fast as the scalar loop and level with Clang's own vectorized build.
+Packed `f64` slices keep up with GC arrays. With `f32` arithmetic, the packed `f32` loop is as fast as the `f64` one and a little ahead of Clang's scalar build. Before Indy had a scalar `f32`, each access converted to and from `f64`, and that loop took 0.102 ms. Explicit four-lane SIMD is about two and a half times as fast as the scalar loop and level with Clang's own vectorized build.
 
 `--c-simd` adds Clang's SIMD build. `--wasm-opt` also measures Indy builds after Binaryen's optimizer, when `wasm-opt` is installed. In an earlier run Binaryen made the SIMD module a quarter smaller but each step slower, so measure before using it on code where speed matters.
 
@@ -107,9 +107,11 @@ These are times for the simulation kernel alone. A frame in the browser also inc
 
 | Particles | Indy | JavaScript | JavaScript / Indy |
 |---:|---:|---:|---:|
-| 4,096 | 0.96 ms | 2.28 ms | 2.4× |
-| 16,384 | 3.68 ms | 9.64 ms | 2.6× |
-| 32,768 | 8.01 ms | 19.57 ms | 2.4× |
-| 65,536 | 14.55 ms | 38.67 ms | 2.7× |
+| 4,096 | 0.76 ms | 2.28 ms | 3.0× |
+| 16,384 | 3.44 ms | 12.25 ms | 3.6× |
+| 32,768 | 6.26 ms | 23.82 ms | 3.8× |
+| 65,536 | 12.34 ms | 38.04 ms | 3.1× |
+
+The JavaScript times vary by a fifth from run to run on this machine. Indy's are steadier, and about a fifth lower than before the swarm's force math moved to `f32`.
 
 The page also has a WebGL2 engine. A fragment shader can only write its own pixel, so it cannot scatter particles into grid cells; it compares every pair, n² work against Indy's n. Its time depends on the GPU, so the page measures it live: press "Race all three". On small swarms a fast GPU can keep up. Each doubling of the swarm makes the shader's work four times as large, and Indy's twice.

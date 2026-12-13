@@ -43,6 +43,12 @@ export function s64(n) {
   return out;
 }
 
+export function f32(n) {
+  const buf = new ArrayBuffer(4);
+  new DataView(buf).setFloat32(0, n, true);
+  return [...new Uint8Array(buf)];
+}
+
 export function f64(n) {
   const buf = new ArrayBuffer(8);
   new DataView(buf).setFloat64(0, n, true);

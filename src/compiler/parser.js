@@ -21,6 +21,7 @@ function isBuiltinTypeName(name) {
     name === "i64" ||
     name === "u32" ||
     name === "u64" ||
+    name === "f32" ||
     name === "f64" ||
     name === "bool" ||
     name === "string" ||
@@ -43,7 +44,7 @@ const COMPOUND_OPS = {
 };
 
 /** `f64(n)` and the like are conversions, called like functions. */
-const NUMBER_TYPE_NAMES = new Set(["i32", "i64", "u32", "u64", "f64"]);
+const NUMBER_TYPE_NAMES = new Set(["i32", "i64", "u32", "u64", "f32", "f64"]);
 
 /**
  * "\\{price:.2}": an interpolation may end in a format after a colon that

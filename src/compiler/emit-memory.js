@@ -460,16 +460,11 @@ export function emitSimdCall(simd, args, env, ctx, tools, state) {
   }
   if (simd.lane) {
     emitExpression(args[0], env, ctx, tools, state);
-    if (op === "f32x4.replace_lane") {
-      emitExpression(args[2], env, ctx, tools, state);
-      state.body.push({ op: "f32.demote_f64" });
-    }
+    if (op === "f32x4.replace_lane") emitExpression(args[2], env, ctx, tools, state, params[2]);
     state.body.push({ op, lane: args[1].value });
-    if (op === "f32x4.extract_lane") state.body.push({ op: "f64.promote_f32" });
     return;
   }
   args.forEach((arg, i) => emitExpression(arg, env, ctx, tools, state, params[i]));
-  if (op === "f32x4.splat") state.body.push({ op: "f32.demote_f64" });
   state.body.push({ op });
 }
 
@@ -504,7 +499,6 @@ export function emitViewLoad(viewT, body, offset) {
       break;
     case "f32":
       body.push({ op: "f32.load", ...memarg(2) });
-      body.push({ op: "f64.promote_f32" });
       break;
     case "f64":
       body.push({ op: "f64.load", ...memarg(3) });
@@ -536,7 +530,6 @@ export function emitViewStoreAt(viewT, addrIndex, valueIndex, body, offset) {
       body.push({ op: "i32.store", ...memarg(2) });
       break;
     case "f32":
-      body.push({ op: "f32.demote_f64" });
       body.push({ op: "f32.store", ...memarg(2) });
       break;
     case "f64":
@@ -571,7 +564,6 @@ export function emitMemViewStore(viewT, viewExpr, indexExpr, valueExpr, env, ctx
       body.push({ op: "i32.store", ...memarg(2) });
       break;
     case "f32":
-      body.push({ op: "f32.demote_f64" });
       body.push({ op: "f32.store", ...memarg(2) });
       break;
     case "f64":
@@ -607,11 +599,9 @@ export function emitMemoryBuiltin(name, expr, env, ctx, tools, state) {
     const offset = emitAddress(expr.args[0], env, ctx, tools, state);
     if (name.startsWith("store_")) {
       const valueType = ctx.funcs.get(name).params[1].type;
-      emitExpression(expr.args[1], env, ctx, tools, state, isInt(valueType) ? valueType : null);
-      if (name === "store_f32") body.push({ op: "f32.demote_f64" });
+      emitExpression(expr.args[1], env, ctx, tools, state, isInt(valueType) || valueType.kind === "f32" ? valueType : null);
     }
     body.push({ op, align, offset });
-    if (name === "load_f32") body.push({ op: "f64.promote_f32" });
     return;
   }
   switch (name) {

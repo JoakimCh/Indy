@@ -1,6 +1,6 @@
 memory 1
 
-fn fill_f32(v: view_f32, n: i32, x: f64)
+fn fill_f32(v: view_f32, n: i32, x: f32)
   for i in 0..n
     v[i] = x
 

@@ -265,12 +265,12 @@ export function emitUpdate(stmt, env, ctx, tools, state) {
   place.load();
   if (stmt.op === "++" || stmt.op === "--") {
     if (isWide(placeT)) body.push({ op: "i64.const", value: 1n });
-    else if (placeT.kind === "f64") body.push({ op: "f64.const", value: 1 });
+    else if (placeT.kind === "f64" || placeT.kind === "f32") body.push({ op: `${placeT.kind}.const`, value: 1 });
     else body.push({ op: "i32.const", value: 1 });
   } else if (stmt.op === "+=" && placeT.kind === "string") {
     emitStr(stmt.value, env, ctx, tools, state);
   } else {
-    emitExpression(stmt.value, env, ctx, tools, state, isInt(placeT) ? placeT : null);
+    emitExpression(stmt.value, env, ctx, tools, state, isNumeric(placeT) ? placeT : null);
   }
 
   if (placeT.kind === "string") {

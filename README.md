@@ -111,7 +111,7 @@ Float slices support `samples[start..end]` and `for sample in samples`. Try the 
 
 Run `node scripts/bench_particles.mjs` to compare the [particle kernel](examples/lab/arena_particles.indy) with checked slices, [packed records](examples/lab/arena_particles_packed.indy), [Indy SIMD](examples/lab/arena_particles_simd.indy), raw memory views, GC arrays, and C compiled to Wasm when Clang is available. Add `--c-simd` to compare Clang's scalar and SIMD-enabled `-O3` builds. Add `--wasm-opt` to measure selected Indy builds before and after Binaryen optimization. The benchmark measures warmed-up updates and verifies the checksums. [Performance](docs/PERFORMANCE.md#particles-layout-and-simd) has a recent run.
 
-Run `node scripts/bench_swarm.mjs` to time the [swarm](examples/lab/web_swarm.indy) step, particle life over a neighbor grid with SIMD, against the same step in [JavaScript](examples/lab/web_swarm.js). Indy is about 2.5 times as fast. The [page](examples/lab/web_swarm.html) adds a WebGL2 shader to the race; [Performance](docs/PERFORMANCE.md#swarm-indy-javascript-and-a-shader) explains why the shader falls behind as the swarm grows.
+Run `node scripts/bench_swarm.mjs` to time the [swarm](examples/lab/web_swarm.indy) step, particle life over a neighbor grid with SIMD, against the same step in [JavaScript](examples/lab/web_swarm.js). Indy is about three times as fast. The [page](examples/lab/web_swarm.html) adds a WebGL2 shader to the race; [Performance](docs/PERFORMANCE.md#swarm-indy-javascript-and-a-shader) explains why the shader falls behind as the swarm grows.
 
 ## Editors
 

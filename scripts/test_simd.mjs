@@ -14,7 +14,7 @@ global fn data() -> slice_f32
   arena_reset()
   arena_f32(12)
 
-export fn combine(op: i32, a: f64, b: f64, lane: i32) -> f64
+export fn combine(op: i32, a: f32, b: f32, lane: i32) -> f32
   let slice = data()
   let x = f32x4_splat(a)
   let y = f32x4_replace_lane(f32x4_splat(b), 1, 8.0)
@@ -27,7 +27,7 @@ ${operations.map((name, i) => {
 }).join("\n")}
   slice[lane + 1]
 
-export fn load_at(n: i32, i: i32) -> f64
+export fn load_at(n: i32, i: i32) -> f32
   let slice = subslice_f32(data(), 0, n)
   f32x4_extract_lane(f32x4_load(slice, i), 3)
 
@@ -35,7 +35,7 @@ export fn store_at(n: i32, i: i32)
   let slice = subslice_f32(data(), 0, n)
   f32x4_store(slice, i, f32x4_splat(10.0))
 
-export fn complete_groups() -> f64
+export fn complete_groups() -> f32
   let slice = subslice_f32(data(), 0, 7)
   for i in 0..slice.len / 4
     f32x4_store(slice, i * 4, f32x4_splat(3.0))
@@ -55,7 +55,7 @@ const scalar = [
 const inputs = [NaN, -Infinity, Infinity, -0, 0, -7, 1.00000003, 9.5];
 const particle = readFileSync(new URL("../examples/lab/arena_particles_simd.indy", import.meta.url), "utf8");
 const tailSource = particle + `
-export fn tail(length: i32, at: i32) -> f64
+export fn tail(length: i32, at: i32) -> f32
   arena_init(1)
   arena_reset()
   let pos = arena_f32(length)
@@ -102,12 +102,12 @@ for (const optimize of [false, true]) {
 }
 
 assert.throws(() => compile("export fn run(x: f32x4) -> i32\n  1\n"), /cannot cross the JavaScript boundary/);
-assert.throws(() => compile("fn f(i: i32) -> f64\n  f32x4_extract_lane(f32x4_splat(1.0), i)\n"), /lane must be an integer literal/);
-assert.throws(() => compile("fn f() -> f64\n  f32x4_extract_lane(f32x4_splat(1.0), 4)\n"), /lane must be an integer literal/);
+assert.throws(() => compile("fn f(i: i32) -> f32\n  f32x4_extract_lane(f32x4_splat(1.0), i)\n"), /lane must be an integer literal/);
+assert.throws(() => compile("fn f() -> f32\n  f32x4_extract_lane(f32x4_splat(1.0), 4)\n"), /lane must be an integer literal/);
 assert.throws(() => compile("fn f() -> bool\n  f32x4_splat(1.0) == f32x4_splat(1.0)\n"), /use f32x4 comparison functions/);
 assert.throws(() => compile("fn f()\n  let x = f32x4_splat(1.0)\n  f32x4_select(x, x, x)\n"), /expects mask32x4/);
-assert.equal((await Indy("export fn f() -> f64\n  f32x4_extract_lane(f32x4_splat(1.25), 2)\n")).f(), 1.25);
-const shorthand = await Indy(`export fn f() -> f64
+assert.equal((await Indy("export fn f() -> f32\n  f32x4_extract_lane(f32x4_splat(1.25), 2)\n")).f(), 1.25);
+const shorthand = await Indy(`export fn f() -> f32
   let a = f32x4_splat(1.5)
   let b = f32x4_splat(2.0)
   f32x4_extract_lane((a + b) * b / b - a, 2)

@@ -14,7 +14,7 @@ fn main()
   let window = samples[0..2]
   window[0] = 2.5
   window[1] = 4.5
-  mut sum = 0.0
+  mut sum: f32 = 0.0
   for value in window
     sum += value
   print(sum)

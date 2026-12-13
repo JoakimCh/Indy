@@ -110,6 +110,8 @@ const PURE_BINARY = new Set([
   ...Object.keys(COMPARE_I64),
   "f64.add", "f64.sub", "f64.mul", "f64.div", "f64.min", "f64.max", "f64.copysign",
   "f64.eq", "f64.ne", "f64.lt", "f64.gt", "f64.le", "f64.ge",
+  "f32.add", "f32.sub", "f32.mul", "f32.div", "f32.min", "f32.max", "f32.copysign",
+  "f32.eq", "f32.ne", "f32.lt", "f32.gt", "f32.le", "f32.ge",
 ]);
 const PURE_UNARY = new Set([
   "i32.eqz", "i32.clz", "i32.ctz", "i32.popcnt", "i64.eqz", "i64.clz", "i64.ctz", "i64.popcnt",
@@ -117,6 +119,9 @@ const PURE_UNARY = new Set([
   "f64.convert_i32_s", "f64.convert_i32_u", "f64.convert_i64_s", "f64.convert_i64_u",
   "f64.promote_f32", "f32.demote_f64",
   "f64.abs", "f64.neg", "f64.ceil", "f64.floor", "f64.trunc", "f64.nearest", "f64.sqrt",
+  "f32.convert_i32_s", "f32.convert_i32_u", "f32.convert_i64_s", "f32.convert_i64_u",
+  "i32.reinterpret_f32", "f32.reinterpret_i32",
+  "f32.abs", "f32.neg", "f32.ceil", "f32.floor", "f32.trunc", "f32.nearest", "f32.sqrt",
 ]);
 const PUSHES = new Set(["i32.const", "i64.const", "f32.const", "f64.const", "local.get", "global.get"]);
 
@@ -566,7 +571,7 @@ function dropZeroInits(fn) {
   for (const ins of fn.body) {
     const prev = out.at(-1);
     if (depth === 0 && ins.op === "local.set" && ins.index >= fn.params.length && !touched.has(ins.index) &&
-        prev && (prev.op === "i32.const" || prev.op === "i64.const" || prev.op === "f64.const") &&
+        prev && (prev.op === "i32.const" || prev.op === "i64.const" || prev.op === "f32.const" || prev.op === "f64.const") &&
         (prev.op === "i64.const" ? BigInt(prev.value) === 0n : Object.is(Number(prev.value), 0))) {
       out.pop();
       touched.add(ins.index);

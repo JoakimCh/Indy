@@ -12,18 +12,21 @@ const simdSource = readFileSync(new URL("../examples/lab/arena_particles_simd.in
 const packedF64Source = packedSource.replace("memory 1..9", "memory 1..17")
   .replace("memory_size() < 9 and not arena_init(8)", "memory_size() < 17 and not arena_init(16)")
   .replaceAll("slice_f32", "slice_f64")
-  .replaceAll("arena_f32", "arena_f64");
+  .replaceAll("arena_f32", "arena_f64")
+  .replaceAll("] = f32(", "] = f64(");
 const gcSource = arenaSource.replace("memory 1..9\n", "")
   .replace("  if memory_size() < 9 and not arena_init(8)\n    return null\n  arena_reset()\n", "")
   .replaceAll("slice_f32", "f64[]")
-  .replaceAll("arena_f32(COUNT)", "f64[COUNT]");
+  .replaceAll("arena_f32(COUNT)", "f64[COUNT]")
+  .replaceAll("] = f32(", "] = f64(");
 const viewSource = arenaSource.replaceAll("slice_f32", "view_f32")
   .replaceAll("arena_f32(COUNT)", "view_f32(arena_alloc(COUNT * 4, 4))")
   .replaceAll("x.len", "COUNT");
 const viewF64Source = viewSource.replace("memory 1..9", "memory 1..17")
   .replace("memory_size() < 9 and not arena_init(8)", "memory_size() < 17 and not arena_init(16)")
   .replaceAll("view_f32", "view_f64")
-  .replaceAll("arena_alloc(COUNT * 4, 4)", "arena_alloc(COUNT * 8, 8)");
+  .replaceAll("arena_alloc(COUNT * 4, 4)", "arena_alloc(COUNT * 8, 8)")
+  .replaceAll("] = f32(", "] = f64(");
 
 async function loadIndy(bytes) {
   const { exports } = await instantiateIndy(bytes, () => {});

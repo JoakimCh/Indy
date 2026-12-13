@@ -69,6 +69,7 @@ Every value has a **type**: a promise about what kind of thing it is and what yo
 | `u32` | Whole number from 0 through about 4 billion | `let h: u32 = 0xFFFF_FFFF` |
 | `u64` | Whole number from 0 through about 18 × 10¹⁸ | `let n: u64 = 1` |
 | `f64` | Fractional number (double precision) | `1.5`, `2.0`, `1e-3` |
+| `f32` | Fractional number (single precision) | `let x: f32 = 1.5` |
 | `bool` | Yes or no | `true`, `false` |
 | `string` | Text | `"hello"` |
 | `T[]` | A list of values of type `T` | `[1, 2, 3]`, an `i32[]` |
@@ -76,7 +77,7 @@ Every value has a **type**: a promise about what kind of thing it is and what yo
 | `T?` | A `T` that might be missing | `null`, or a real value |
 | `Extern` | An opaque value owned by JavaScript | only via `extern fn` |
 
-A whole-number literal such as `1` or `42` has type `i32`. A literal with a decimal point or an exponent (`1.5`, `2.0`, `1e3`) has type `f64`. Write `2.0` when you need a float; `2` is an `i32`.
+A whole-number literal such as `1` or `42` has type `i32`. A literal with a decimal point or an exponent (`1.5`, `2.0`, `1e3`) has type `f64`, or `f32` where an `f32` is expected. Write `2.0` when you need a float; `2` is an `i32`.
 
 Number types do not convert into each other automatically. An integer literal defaults to `i32` and can take its type from the surrounding expression. For example, `let mask: i64 = 1 << (30 + 10)` evaluates the integer expression at 64 bits. With an `i64` variable `x`, both `x + 1` and `1 + x` use an `i64` literal. The same goes for `u32` and `u64`: with a `u32` variable `h`, `h * 33` multiplies by a `u32` literal. Values whose types are already declared keep their types. Use `i64(some_i32)` to widen an existing `i32`.
 
@@ -98,6 +99,20 @@ print(h + 1)      # 0: it wraps around
 
 A `u32` can index an array or a view.
 
+### Single precision
+
+`f32` is a 32-bit float: about 7 significant digits instead of about 16, in half the space. Arithmetic on it runs at 32-bit precision, which is what GPUs, audio buffers, and SIMD lanes use. Reading a `slice_f32` or a `view_f32` gives an `f32`, so a loop over float buffers never widens and narrows.
+
+```text
+let a: f32 = 0.1
+let b = a + 0.2      # an f32: the literal takes the type of a
+print(b)             # 0.3
+print(f64(b))        # 0.30000001192092896, the same value as an f64
+print(0.1 + 0.2)     # 0.30000000000000004: f64
+```
+
+A float literal is an `f32` wherever an `f32` is expected: in `let x: f32 = 1.5`, as an argument to an `f32` parameter, and next to an `f32` in arithmetic or a comparison. `f32` and `f64` do not mix: `a * x` with an `f32` `a` and an `f64` `x` is an error. Convert one side with `f32(x)` or `f64(a)`. `print` and `\{a}` show the shortest decimal that reads back as the same `f32`.
+
 Integers can also be written in hexadecimal (`0xff`), binary (`0b1010`), or octal (`0o17`). An underscore between digits is ignored, so `1_000_000` and `0xFFFF_FFFF` are easier to read. `0xFFFF_FFFF` as an `i32` is `-1`, the same bits.
 
 To convert, call the type you want. These are single instructions, not host calls:
@@ -116,8 +131,8 @@ A conversion works from any number type:
 | Same width, other sign | `u32(-1)` is `4294967295` | The bits stay the same. It costs nothing. |
 | Wider | `i64(x)`, `u64(x)` | Extends by the sign of the source: a `u32` gains zeros, an `i32` copies its sign bit. |
 | Narrower | `u32(x)` with an `i64` `x` | Keeps the low 32 bits. |
-| To `f64` | `f64(x)` | The nearest `f64`. |
-| From `f64` | `u32(x)` with an `f64` `x` | Toward zero, saturating at the target's range. |
+| To `f64` or `f32` | `f64(x)`, `f32(x)` | The nearest value of that type. `f64(x)` is exact for an `f32`. |
+| From `f64` or `f32` | `u32(x)` with an `f64` `x` | Toward zero, saturating at the target's range. |
 
 Float-to-integer conversions saturate instead of trapping: a value past the integer range becomes the minimum or maximum, and `NaN` becomes `0`. `f64(x)` is exact for every `i32` and `u32`. For an `i64`, it rounds integers that an `f64` cannot represent exactly, such as `9007199254740993`. A literal is read at the target type, so `u64(0x1_0000_0000)` keeps every bit.
 
@@ -787,9 +802,9 @@ You don't have to use the rotate builtins. An optimized build recognizes a rotat
 
 `select(c, a, b)` is `a` when `c` is true and `b` otherwise. It is the same choice as an `if` that gives a value, but it evaluates both `a` and `b` and then picks one, without a branch. That is faster in a tight loop when the condition is unpredictable. Use `if` when one side is expensive or has an effect.
 
-`min(a, b)`, `max(a, b)`, and `abs(x)` work on every number type, `f64` included. They compare `u32` and `u64` as unsigned. `abs` of the smallest `i32` is itself, because its positive value does not fit.
+`min(a, b)`, `max(a, b)`, and `abs(x)` work on every number type, `f64` and `f32` included. They compare `u32` and `u64` as unsigned. `abs` of the smallest `i32` is itself, because its positive value does not fit.
 
-`sqrt(x)`, `floor(x)`, `ceil(x)`, `trunc(x)`, and `round(x)` take and give an `f64`, and each is one WebAssembly instruction. `trunc` drops the fraction, so `trunc(-1.7)` is `-1.0`. `round` goes to the nearest whole number, and a half goes to the even one: `round(2.5)` is `2.0` and `round(3.5)` is `4.0`. `sin`, `cos`, `exp`, `log`, and `pow` have no instruction; they come from JavaScript (see [Calling JavaScript](#calling-javascript-and-being-called)).
+`sqrt(x)`, `floor(x)`, `ceil(x)`, `trunc(x)`, and `round(x)` take an `f64` or an `f32` and give the same type, and each is one WebAssembly instruction. `trunc` drops the fraction, so `trunc(-1.7)` is `-1.0`. `round` goes to the nearest whole number, and a half goes to the even one: `round(2.5)` is `2.0` and `round(3.5)` is `4.0`. `sin`, `cos`, `exp`, `log`, and `pow` have no instruction; they come from JavaScript (see [Calling JavaScript](#calling-javascript-and-being-called)).
 
 To read an `i32` or `i64` as unsigned for one operation, convert it: `u32(x) / u32(y)`, `u32(a) < u32(b)`. When a value is always unsigned, declare it `u32` or `u64` and use the ordinary operators.
 
@@ -1493,7 +1508,7 @@ print(load_i32(HEADER))
 
 store_u8(PIXELS, 255)        # one byte, 0..255
 store_f64(PIXELS + 16, 1.5)
-store_f32(PIXELS + 32, 1.5)  # stored as 32-bit float; the Indy value is still f64
+store_f32(PIXELS + 32, 1.5)  # a 4-byte f32
 
 print(memory_size())         # current page count
 memory_grow(1)               # add one page, or fail if that would pass the max
@@ -1508,13 +1523,11 @@ memory_grow(1)               # add one page, or fail if that would pass the max
 | `load_u16(ptr)` / `store_u16(ptr, n)` | 2 bytes, value 0..65535, held in a `u32` |
 | `load_u8(ptr)` / `store_u8(ptr, byte)` | 1 byte, value 0..255, held in a `u32` |
 | `load_f64(ptr)` / `store_f64(ptr, v)` | 8-byte float |
-| `load_f32(ptr)` / `store_f32(ptr, v)` | 4-byte float; Indy still uses `f64` |
+| `load_f32(ptr)` / `store_f32(ptr, v)` | 4-byte `f32` |
 | `memory_size()` | page count |
 | `memory_grow(pages)` | add pages |
 | `memory_fill(dst, byte, n)` | set `n` bytes at `dst` to the low 8 bits of `byte` |
 | `memory_copy(dst, src, n)` | copy `n` bytes; overlapping regions are safe |
-
-`f32` is only a way to store a float in 4 bytes. Expressions have no `f32` type. `store_f32` and `view_f32` narrow on the way in and widen on the way out.
 
 Memory is little-endian. Use `bswap` to read big-endian words.
 
@@ -1556,9 +1569,10 @@ A slice is a run of numbers of one type in the arena, with its length. `arena_f3
 | `arena_u8(n)`, `arena_u16(n)`, `arena_u32(n)` | `slice_u8`, `slice_u16`, `slice_u32` | `u32` |
 | `arena_i32(n)` | `slice_i32` | `i32` |
 | `arena_i64(n)`, `arena_u64(n)` | `slice_i64`, `slice_u64` | `i64`, `u64` |
-| `arena_f32(n)`, `arena_f64(n)` | `slice_f32`, `slice_f64` | `f64` |
+| `arena_f32(n)` | `slice_f32` | `f32` |
+| `arena_f64(n)` | `slice_f64` | `f64` |
 
-An invalid size, allocation failure, or zero-length request returns an empty slice. Its `.len` is the number of elements. Indexing outside that range traps, even if the address would be inside the same Wasm memory. Writing keeps the bits that fit: a `slice_u8` stores the low 8 bits, and a `slice_f32` rounds the value to 32 bits.
+An invalid size, allocation failure, or zero-length request returns an empty slice. Its `.len` is the number of elements. Indexing outside that range traps, even if the address would be inside the same Wasm memory. Writing keeps the bits that fit: a `slice_u8` stores the low 8 bits.
 
 ```text
 fn fill_first(samples: slice_f32)
@@ -1601,7 +1615,7 @@ Use `+`, `-`, `*`, and `/` between two `f32x4` values. To combine a vector with 
 |---|---|
 | `f32x4_load(samples, index)` | Loads four elements starting at the given element index in a `slice_f32`. |
 | `f32x4_store(samples, index, value)` | Stores four elements at that index. |
-| `f32x4_splat(value)` | Rounds a scalar to `f32` and copies it to all four lanes. |
+| `f32x4_splat(value)` | Copies an `f32` to all four lanes. |
 | `f32x4_add`, `f32x4_sub`, `f32x4_mul`, `f32x4_div` | Perform arithmetic independently in each lane at `f32` precision. |
 | `f32x4_eq`, `f32x4_ne`, `f32x4_lt`, `f32x4_le`, `f32x4_gt`, `f32x4_ge` | Compare two vectors and return a `mask32x4`. |
 | `f32x4_sqrt`, `f32x4_abs`, `f32x4_neg`, `f32x4_floor`, `f32x4_ceil`, `f32x4_trunc` | Apply the function to each lane. |
@@ -1609,7 +1623,7 @@ Use `+`, `-`, `*`, and `/` between two `f32x4` values. To combine a vector with 
 | `f32x4_select(yes, no, mask)` | Chooses a lane from `yes` where the mask is true and from `no` elsewhere. |
 | `mask32x4_and(a, b)`, `mask32x4_or(a, b)`, `mask32x4_not(m)` | Combine masks lane by lane. |
 | `mask32x4_any(m)`, `mask32x4_all(m)` | `true` when any lane, or every lane, of the mask is true. Use `any` to skip work no lane needs. |
-| `f32x4_extract_lane(v, lane)` / `f32x4_replace_lane(v, lane, x)` | Extracts a lane as `f64`, or returns a vector with one lane replaced. The lane must be an integer literal from 0 to 3. |
+| `f32x4_extract_lane(v, lane)` / `f32x4_replace_lane(v, lane, x)` | Extracts a lane as an `f32`, or returns a vector with one lane replaced. The lane must be an integer literal from 0 to 3. |
 
 Loads and stores check that all four elements fit. The index does not need to be a multiple of four. Process complete groups in a vector loop and handle any remaining elements separately, as in the [SIMD particle example](../examples/lab/arena_particles_simd.indy).
 
@@ -1637,7 +1651,7 @@ fn main()
 | `view_u64(ptr)` | `u64` | 8 |
 | `view_u16(ptr)` | `u32` in 0..65535 | 2 |
 | `view_u8(ptr)` | `u32` in 0..255 | 1 |
-| `view_f32(ptr)` | `f64`, stored as `f32` | 4 |
+| `view_f32(ptr)` | `f32` | 4 |
 | `view_f64(ptr)` | `f64` | 8 |
 
 You can name these types on parameters and `let` annotations: `px: view_u8`. Indexing past the buffer traps, the same as `load_*`.
