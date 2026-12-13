@@ -186,6 +186,21 @@ export function hashable(t, ctx) {
   return isNumeric(t) || t.kind === "bool" || t.kind === "string" || t.kind === "enum" || !!keyMethods(t, ctx);
 }
 
+/**
+ * The method an operator on two values of struct type t means: cmp for <,
+ * <=, > and >= when t has cmp(self, other: Self) -> i32; eq for == and !=
+ * when t has eq(self, other: Self) -> bool. Otherwise null.
+ */
+function operatorMethod(lt, rt, op, ctx) {
+  if (lt?.kind !== "struct" || !typeEquals(lt, rt) || enumOf(lt, ctx)) return null;
+  const name = op === "==" || op === "!=" ? "eq" : "cmp";
+  const m = findMethod(lt, name, ctx);
+  const ret = name === "eq" ? tyBool() : tyI32();
+  if (!m || m.generic || m.params.length !== 2 || !typeEquals(m.params[1].type, lt) || !typeEquals(m.returnType, ret)) return null;
+  (ctx.interfaceMethods ??= new Set()).add(m);
+  return name;
+}
+
 /** A struct's hash(self) -> i32 and eq(self, other: Self) -> bool, if it has both. */
 function keyMethods(t, ctx) {
   if (t?.kind !== "struct" || enumOf(t, ctx)) return null;
@@ -217,6 +232,8 @@ export function checkBounds(bounds, params, args, ctx, span, label) {
       if (!def?.interface) err(`'${node.name}' is not an interface`, node.span ?? span);
       // A number, bool, string or plain enum is a Key as it is.
       if (def.name === "$std.Key" && hashable(type, ctx) && !keyMethods(type, ctx)) continue;
+      // A plain enum has == as it is.
+      if (def.name === "$std.Eq" && type.kind === "enum") continue;
       const scope = new Map([...ctx.baseAliases, ["Self", type]]);
       for (const m of def.methods) {
         const want = {
@@ -562,8 +579,11 @@ function checkVariantArgs(ref, expr, env, ctx, tools, expected) {
 }
 
 /** Where methods of a type are registered: a struct's name, or a built-in type's. */
+const METHOD_KINDS = new Set(["i32", "i64", "u32", "u64", "f64", "bool"]);
+
 export function methodKey(type) {
   if (type.kind === "struct") return type.name;
+  if (METHOD_KINDS.has(type.kind)) return type.kind;
   if (type.kind === "string") return "string";
   if (type.kind === "array" && type.element.kind === "string") return "string[]";
   return null;
@@ -1122,8 +1142,26 @@ function checkExpression(expr, env, ctx, tools, expected) {
           err(`comparison type mismatch: ${typeName(lt)} and ${typeName(rt)}${conversionHint(rt, lt)}`, expr.span);
         }
         if (lt.kind === "enum" && expr.op !== "==" && expr.op !== "!=") err(`${typeName(lt)} values support only == and !=`, expr.span);
+        const ordered = operatorMethod(lt, rt, expr.op, ctx);
+        if (ordered) {
+          // a < b on a struct with cmp is a.cmp(b) < 0; a == b with eq is a.eq(b).
+          const call = { kind: "Call", callee: { kind: "Member", object: expr.left, name: ordered, span: expr.span }, args: [expr.right], span: expr.span };
+          if (ordered === "cmp") {
+            expr.left = call;
+            expr.right = { kind: "IntLit", value: 0, raw: "0", span: expr.span };
+          } else if (expr.op === "==") {
+            becomeMethodCall(expr, call.callee.object, "eq", call.args);
+          } else {
+            for (const key of Object.keys(expr)) if (key !== "span") delete expr[key];
+            Object.assign(expr, { kind: "Unary", op: "not", expr: call });
+          }
+          return typeOfExpr(expr, env, ctx, tools, expected);
+        }
         if (lt.kind === "struct" && enumOf(lt, ctx)) err(`compare ${typeName(lt)} values with match`, expr.span);
         if (isRefType(lt) && expr.op !== "==" && expr.op !== "!=" && !(lt.kind === "string" && rt.kind === "string")) {
+          const def = lt.kind === "struct" ? ctx.structs.get(lt.name) : null;
+          if (def?.placeholder) err(`${def.shortName} has no order for ${expr.op}: ${def.promise}. Ord gives one.`, expr.span);
+          if (def) err(`${typeName(lt)} has no order for ${expr.op}; give it a cmp(self, other: ${typeName(lt)}) -> i32 method (see Ord)`, expr.span);
           err("reference values support only == and !=", expr.span);
         }
         return tyBool();

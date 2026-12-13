@@ -755,10 +755,11 @@ function analyze(program) {
     };
     funcs.set(fn.name, info);
     if (fn.moduleName === STD_MODULE) {
-      // std `string_split` is the method `s.split`; `strings_join` is `parts.join`.
-      const [, owner, method] = info.shortName.match(/^(strings?)_(.+)$/) ?? [];
+      // std `string_split` is the method `s.split`; `strings_join` is `parts.join`;
+      // `i32_cmp` is `n.cmp`.
+      const [, owner, method] = info.shortName.match(/^(strings?|i32|i64|u32|u64|f64|bool)_(.+)$/) ?? [];
       if (owner) {
-        const key = owner === "string" ? "string" : "string[]";
+        const key = owner === "strings" ? "string[]" : owner;
         if (!methods.has(key)) methods.set(key, new Map());
         methods.get(key).set(method, info);
       }

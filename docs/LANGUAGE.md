@@ -1173,6 +1173,32 @@ Copies are still made for each type, so an interface costs nothing at run time. 
 
 `Key` comes with Indy. It is what a `Map` key needs, and you can use it too: `fn count[K: Key](xs: List[K])`. Numbers, `bool`, `string`, and plain enums are keys already.
 
+`Ord` and `Eq` come with Indy too. They are what `<` and `==` need:
+
+```text
+interface Ord
+  fn cmp(self, other: Self) -> i32     # negative: self goes first; 0: equal; positive: other goes first
+
+interface Eq
+  fn eq(self, other: Self) -> bool
+```
+
+Numbers and `string` have `cmp` and `eq` already (`5.cmp(9)` is `-1`), and `bool` has `eq`. Give a struct `cmp` and it can use `<`, `<=`, `>`, and `>=`, and `xs.sort()` sorts a `List` of it. Give it `eq` and `==` and `!=` use it; without `eq`, `==` on two structs asks whether they are the same struct, not two equal ones.
+
+```text
+fn Version.cmp(self, other: Version) -> i32
+  if self.major != other.major
+    return self.major.cmp(other.major)
+  self.minor.cmp(other.minor)
+
+fn biggest[T: Ord](xs: List[T]) -> T    # works for numbers, strings, and Version
+  mut best = xs[0]
+  for x in xs
+    if x > best
+      best = x
+  best
+```
+
 ```text
 interface Key
   fn hash(self) -> i32

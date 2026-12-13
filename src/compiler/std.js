@@ -734,6 +734,55 @@ pub fn Map[K, V].to_str(self) -> string
       text += str(self._keys[i]) + ": " + str(self._values[i])
   text + "}"
 
+# Ord: values that can be put in order. a.cmp(b) is negative when a goes
+# first, 0 when they are equal, and positive when b goes first. A struct
+# with cmp can use <, <=, > and >=, and be sorted.
+pub interface Ord
+  fn cmp(self, other: Self) -> i32
+
+# Eq: values that can be compared with ==. A struct with eq uses it for ==.
+pub interface Eq
+  fn eq(self, other: Self) -> bool
+
+pub fn i32_cmp(a: i32, b: i32) -> i32
+  if a < b then -1 else if a > b then 1 else 0
+
+pub fn i64_cmp(a: i64, b: i64) -> i32
+  if a < b then -1 else if a > b then 1 else 0
+
+pub fn u32_cmp(a: u32, b: u32) -> i32
+  if a < b then -1 else if a > b then 1 else 0
+
+pub fn u64_cmp(a: u64, b: u64) -> i32
+  if a < b then -1 else if a > b then 1 else 0
+
+pub fn f64_cmp(a: f64, b: f64) -> i32
+  if a < b then -1 else if a > b then 1 else 0
+
+pub fn string_cmp(a: string, b: string) -> i32
+  if a < b then -1 else if a > b then 1 else 0
+
+pub fn i32_eq(a: i32, b: i32) -> bool
+  a == b
+
+pub fn i64_eq(a: i64, b: i64) -> bool
+  a == b
+
+pub fn u32_eq(a: u32, b: u32) -> bool
+  a == b
+
+pub fn u64_eq(a: u64, b: u64) -> bool
+  a == b
+
+pub fn f64_eq(a: f64, b: f64) -> bool
+  a == b
+
+pub fn bool_eq(a: bool, b: bool) -> bool
+  a == b
+
+pub fn string_eq(a: string, b: string) -> bool
+  a == b
+
 # A set of distinct values, kept in the order they were first added.
 # The values are the keys of a Map, so they can be anything a Map key can.
 

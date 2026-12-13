@@ -1,0 +1,39 @@
+struct Version
+  major: i32
+  minor: i32
+
+fn Version.cmp(self, other: Version) -> i32
+  if self.major != other.major
+    return self.major.cmp(other.major)
+  self.minor.cmp(other.minor)
+
+fn Version.eq(self, other: Version) -> bool
+  self.major == other.major and self.minor == other.minor
+
+fn Version.to_str(self) -> string
+  "\{self.major}.\{self.minor}"
+
+fn biggest[T: Ord](xs: List[T]) -> T
+  mut best = xs[0]
+  for x in xs
+    if x > best
+      best = x
+  best
+
+fn same[T: Eq](a: T, b: T) -> bool
+  a == b
+
+fn main()
+  let vs: List[Version] = [Version(1, 4), Version(0, 9), Version(1, 2)]
+  vs.sort()
+  print(vs)
+  print(biggest(vs))
+  print(biggest([3, 8, 1]))
+  print(biggest(["b", "c", "a"]))
+  print(Version(1, 2) == Version(1, 2))
+  print(Version(1, 2) != Version(1, 3))
+  print(Version(1, 2) < Version(1, 3))
+  print(same(2, 2))
+  print(same(Version(0, 1), Version(0, 2)))
+  print(5.cmp(9))
+  print("a".cmp("a"))

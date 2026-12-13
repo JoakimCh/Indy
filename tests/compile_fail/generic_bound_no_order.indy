@@ -1,0 +1,8 @@
+interface Named
+  fn name(self) -> string
+
+fn first[T: Named](a: T, b: T) -> T
+  if a < b then a else b
+
+fn main()
+  print(1)
