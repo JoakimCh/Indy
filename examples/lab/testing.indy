@@ -1,0 +1,24 @@
+# test blocks check your code. Run them with: indy test testing.indy
+# Run (main) leaves them out, so they cost nothing in the program.
+fn double(n: i32) -> i32
+  n * 2
+
+fn average(xs: List[f64]) -> f64
+  assert(xs.len > 0, "average of no numbers")
+  xs.reduce(0.0, fn(sum, x) => sum + x) / f64(xs.len)
+
+test "double"
+  assert_eq(double(21), 42)
+  assert_eq(double(-1), -2)
+
+test "average"
+  let xs: List[f64] = [1.0, 2.0, 6.0]
+  assert(average(xs) == 3.0)
+
+fn main()
+  print(double(4))
+  let xs: List[f64] = [2.0, 4.0]
+  print(average(xs))
+  # assert_eq says both values, and the line, when they differ.
+  assert_eq(double(2), 4)
+  print("all good")

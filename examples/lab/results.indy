@@ -1,0 +1,31 @@
+# Result says what went wrong; ? hands an Err on to the caller.
+struct Size
+  w: i32
+  h: i32
+
+fn parse_size(text: string) -> Result[Size, string]
+  let parts = text.split("x")
+  if parts.len != 2
+    return Err("expected WxH, got '\{text}'")
+  let w = parts[0].parse_i32()?
+  let h = parts[1].parse_i32()?
+  if w <= 0 or h <= 0
+    return Err("a size must be positive")
+  Ok(Size(w, h))
+
+# Option is a value that may be missing.
+fn first_long(words: List[string]) -> Option[string]
+  words.find(fn(w) => w.len > 5)
+
+fn main()
+  for text in ["3x4", "3x", "ax4", "0x9", "20x30"]
+    match parse_size(text)
+      Ok(s) => print("\{text}: area \{s.w * s.h}")
+      Err(e) => print("\{text}: \{e}")
+
+  print(first_long(["a", "banana"]))
+  print(first_long(["a", "b"]).unwrap_or("none"))
+
+  # unwrap stops the program, and says which line asked.
+  let n = "12".parse_i32().unwrap()
+  print(n * 2)

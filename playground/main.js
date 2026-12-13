@@ -28,6 +28,7 @@ const workspace = document.getElementById("workspace");
 const focusPanel = document.getElementById("focus-panel");
 const btnRun = document.getElementById("btn-run");
 const btnRunAlt = document.getElementById("btn-run-alt");
+const btnTest = document.getElementById("btn-test");
 const btnDlWasm = document.getElementById("btn-dl-wasm");
 const btnCopyWat = document.getElementById("btn-copy-wat");
 const btnRevert = document.getElementById("btn-revert");
@@ -187,6 +188,7 @@ function prefersPageRun() {
 function syncRunButtons() {
   btnRun.disabled = loadingExample;
   btnRunAlt.disabled = loadingExample;
+  btnTest.disabled = loadingExample;
   const pageFirst = prefersPageRun();
   btnRun.textContent = "Run";
   btnRun.title = pageFirst
@@ -628,6 +630,41 @@ async function runPagePreview() {
   }
 }
 
+/** Runs each test "name" block, as indy test does: ok or FAIL with why. */
+async function runIndyTests() {
+  let bytes;
+  try {
+    clearIndyError();
+    const result = compile(indyEl.value, { tests: true });
+    bytes = result.bytes;
+    setConsole("");
+    applyFocusPanel("console");
+    if (!result.tests.length) {
+      appendConsole('no tests found; write one as test "name" with an indented body');
+      setGlobal("No tests");
+      return;
+    }
+    const instance = await instantiateIndy(bytes, (line) => appendConsole(line), result.neededEnv, indyStdlib);
+    let failed = 0;
+    for (const test of result.tests) {
+      try {
+        instance.exports[test.export]();
+        appendConsole(`ok    ${test.name}`);
+      } catch (e) {
+        failed++;
+        appendConsole(`FAIL  ${test.name}: ${describeError(e, bytes).replace(/^panic: /, "")}`);
+      }
+    }
+    appendConsole(`${result.tests.length - failed} passed, ${failed} failed`);
+    consoleOut.classList.toggle("is-error", failed > 0);
+    setGlobal(failed ? `Tests · ${failed} failed` : "Tests passed");
+  } catch (e) {
+    showIndyError(e);
+    setConsole(String(e.message || e), true);
+    setGlobal("Tests failed to compile");
+  }
+}
+
 function runPrimary() {
   if (loadingExample) return;
   return prefersPageRun() ? runPagePreview() : runIndyMain();
@@ -643,6 +680,9 @@ btnRun.addEventListener("click", () => {
 });
 btnRunAlt.addEventListener("click", () => {
   runAlternate();
+});
+btnTest.addEventListener("click", () => {
+  runIndyTests();
 });
 
 document.getElementById("btn-wrap").addEventListener("click", () => {

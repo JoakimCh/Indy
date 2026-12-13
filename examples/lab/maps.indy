@@ -1,0 +1,16 @@
+# Count words with a Map. Keys keep the order they were first set in.
+fn main()
+  let text = "the cat and the hat and the bat"
+  let counts = Map[string, i32]()
+  for word in text.split(" ")
+    counts[word] = counts.get_or(word, 0) + 1
+
+  for word, n in counts
+    print("\{word}: \{n}")
+
+  print(counts)
+  print("the: \{counts["the"]}")
+  print(counts.find("dog"))     # None
+
+  counts.remove("the")
+  print(counts.keys())

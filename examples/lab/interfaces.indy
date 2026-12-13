@@ -1,0 +1,60 @@
+# Generics work for many types; an interface says which methods they need.
+interface Shape
+  fn area(self) -> f64
+  fn name(self) -> string
+
+struct Circle
+  r: f64
+
+fn Circle.area(self) -> f64
+  3.14159 * self.r * self.r
+
+fn Circle.name(self) -> string
+  "circle"
+
+struct Square
+  side: f64
+
+fn Square.area(self) -> f64
+  self.side * self.side
+
+fn Square.name(self) -> string
+  "square"
+
+fn biggest[T: Shape](xs: List[T]) -> string
+  mut best = xs[0]
+  for x in xs
+    if x.area() > best.area()
+      best = x
+  "\{best.name()} with area \{best.area()}"
+
+fn largest[T](xs: List[T]) -> T
+  mut best = xs[0]
+  for x in xs
+    if x > best
+      best = x
+  best
+
+# A struct with hash and eq can be a Map key.
+struct Point
+  x: i32
+  y: i32
+
+fn Point.hash(self) -> i32
+  hash(self.x * 31 + self.y)
+
+fn Point.eq(self, other: Point) -> bool
+  self.x == other.x and self.y == other.y
+
+fn main()
+  let circles: List[Circle] = [Circle(1.0), Circle(2.5)]
+  let squares: List[Square] = [Square(3.0), Square(1.0)]
+  print(biggest(circles))
+  print(biggest(squares))
+  print(largest([3, 9, 2]))
+  print(largest(["pear", "zoo", "apple"]))
+
+  let visited = Map[Point, bool]()
+  visited[Point(1, 2)] = true
+  print(visited.has(Point(1, 2)))
+  print(visited.has(Point(2, 1)))

@@ -1,0 +1,39 @@
+# An enum is one of several variants, each with values of its own.
+enum Shape
+  Circle(radius: f64)
+  Rect(w: f64, h: f64)
+  Dot
+
+fn area(s: Shape) -> f64
+  match s
+    Circle(r) => 3.14159 * r * r
+    Rect(w, h) => w * h
+    Dot => 0.0
+
+# A generic enum: a tree of any type.
+enum Tree[T]
+  Leaf
+  Node(left: Tree[T], value: T, right: Tree[T])
+
+fn insert(t: Tree[i32], v: i32) -> Tree[i32]
+  match t
+    Leaf => Tree.Node(Tree.Leaf, v, Tree.Leaf)
+    Node(l, x, r) => if v < x then Tree.Node(insert(l, v), x, r) else Tree.Node(l, x, insert(r, v))
+
+fn in_order(t: Tree[i32], out: List[i32])
+  if let Node(l, x, r) = t
+    in_order(l, out)
+    out.push(x)
+    in_order(r, out)
+
+fn main()
+  let shapes = [Shape.Circle(1.0), Shape.Rect(w: 2.0, h: 3.0), Shape.Dot]
+  for s in shapes
+    print("\{s}: \{area(s)}")
+
+  mut t = Tree[i32].Leaf
+  for v in [5, 2, 8, 1, 9]
+    t = insert(t, v)
+  let sorted = List[i32]()
+  in_order(t, sorted)
+  print(sorted)
