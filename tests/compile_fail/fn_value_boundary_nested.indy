@@ -1,0 +1,5 @@
+export fn give() -> fn(fn(i32) -> i32) -> i32
+  fn(f) => f(1)
+
+fn main()
+  print(1)

@@ -722,12 +722,25 @@ export function typeOfConstInit(expr, expected = null) {
 }
 
 /** A function value can cross to JavaScript when what it takes and gives can. */
+/**
+ * What a function value that crosses to JavaScript can take and give: what an
+ * exported function can, numbers, bools, strings, Extern, plain enums, and
+ * structs and arrays, which JavaScript holds as opaque references. Not another
+ * function value, a tuple, a slice, a view, or a vector.
+ */
 export function assertBoundaryFunc(t, span) {
   const u = unwrapNullable(t);
   if (u.kind !== "func") return;
-  const plain = (x) => isNumeric(x) || x.kind === "bool" || x.kind === "string" || x.kind === "Extern";
-  const bad = [...u.params, u.ret].map(unwrapNullable).find((x) => x.kind !== "void" && !plain(x));
-  if (bad) err(`a function value (${typeName(t)}) crosses to JavaScript only when it takes and gives numbers, bools, strings, or Extern, not ${typeName(bad)}`, span);
+  const fits = (x) => isNumeric(x) || ["bool", "string", "Extern", "enum", "struct", "array"].includes(x.kind);
+  const bad = [...u.params, u.ret].map(unwrapNullable).find((x) => x.kind !== "void" && !fits(x));
+  if (bad) err(`a function value (${typeName(t)}) cannot cross to JavaScript: it takes or gives ${typeName(bad)}, and only numbers, bools, strings, Extern, enums, structs, and arrays can`, span);
+}
+
+/** A value of a function value's signature, as the indy:fn import passes it: host types as hostWasmParam, structs and arrays as themselves. */
+export function boundaryWasmType(t) {
+  const u = unwrapNullable(t);
+  if (isNumeric(u) || ["bool", "string", "Extern"].includes(u.kind)) return hostWasmParam(t);
+  return t;
 }
 
 export function assertHostType(t, label, span) {

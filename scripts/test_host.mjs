@@ -134,5 +134,68 @@ fn main()
   }
 }
 
+// A function value that takes or gives structs, enums, and arrays: JavaScript
+// holds those as opaque references and hands them back.
+{
+  const source = `struct Point
+  x: i32
+  y: i32
+
+enum Dir
+  North
+  South
+
+export fn origin(x: i32) -> Point
+  Point(x: x, y: 2)
+
+export fn getter() -> fn(Point) -> i32
+  fn(p) => p.x * 10 + p.y
+
+export fn mover(dx: i32) -> fn(Point) -> Point
+  fn(p) => Point(x: p.x + dx, y: p.y)
+
+export fn flip() -> fn(Dir) -> Dir
+  fn(d) => match d
+    Dir.North => Dir.South
+    Dir.South => Dir.North
+
+export fn summer() -> fn(i32[]) -> i32
+  fn(xs)
+    mut s = 0
+    for x in xs
+      s += x
+    s
+
+export fn through(f: fn(Point) -> Point, p: Point) -> i32
+  let q = f(p)
+  q.x + q.y
+
+export fn total() -> i32
+  summer()([1, 2, 3])
+
+fn main()
+  print("hi")
+`;
+  for (const optimize of [true, false]) {
+    const { bytes, neededEnv } = compile(source, { optimize });
+    const instance = await instantiateIndy(bytes, () => {}, neededEnv);
+    const e = instance.exports;
+    const mode = optimize ? "optimized" : "unoptimized";
+    const p = e.origin(3);
+    assert(`a struct goes to a function value from JS (${mode})`, e.getter()(p) === 32);
+    assert(`a struct comes back from a function value (${mode})`, e.getter()(e.mover(4)(p)) === 72);
+    assert(`a JS function takes and gives a struct (${mode})`, e.through((q) => e.mover(1)(q), p) === 6);
+    assert(`an enum crosses as a number (${mode})`, e.flip()(0) === 1);
+    assert(`an array crosses inside Indy (${mode})`, e.total() === 6);
+    let threw = false;
+    try {
+      e.through(() => 5, p);
+    } catch {
+      threw = true;
+    }
+    assert(`a JS function that gives a non-struct traps (${mode})`, threw);
+  }
+}
+
 console.log(failed ? `\n${failed} failed` : "\nall host tests passed");
 process.exit(failed ? 1 : 0);

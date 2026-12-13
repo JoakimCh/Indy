@@ -90,12 +90,9 @@ export function emitWat(ir) {
   }
 
   for (const im of ir.imports) {
-    const params = im.params
-      .map((p) => (p === "ref_extern" ? "(ref extern)" : p))
-      .join(" ");
-    const results = im.results
-      .map((r) => (r === "ref_extern" ? "(ref extern)" : r === "externref" ? "externref" : r))
-      .join(" ");
+    const imType = (x) => (x === "ref_extern" ? "(ref extern)" : typeof x === "string" ? x : valTypeWat(x));
+    const params = im.params.map(imType).join(" ");
+    const results = im.results.map(imType).join(" ");
     const paramPart = params ? ` (param ${params})` : "";
     const resultPart = results ? ` (result ${results})` : "";
     lines.push(`  (import "${im.module}" "${im.name}" (func ${paramPart}${resultPart}))`);

@@ -1620,7 +1620,7 @@ Parameter and result types on an `extern fn` must be a number type, `bool`, `str
 
 `Extern` is an opaque JavaScript value (`externref`). Indy can receive one, hold it, and pass it back. It cannot inspect it.
 
-A function value can cross too, when what it takes and gives are those types. An Indy function reaches JavaScript as a plain JS function, and a JS function reaches Indy as a function value. One that came from JavaScript goes back as the same function, so `removeEventListener` still finds it.
+A function value can cross too. An Indy function reaches JavaScript as a plain JS function, and a JS function reaches Indy as a function value. One that came from JavaScript goes back as the same function, so `removeEventListener` still finds it. What a function value takes and gives can be any of those types, a plain enum (a number), or a struct or array: JavaScript holds a struct as an opaque object it can keep and pass back, not look inside, just as with an exported function that returns one. A JavaScript function that should give a `Point` and gives something else stops the program with a TypeError. A function value cannot take or give another function value or a tuple.
 
 ```text
 extern fn every(ms: i32, tick: fn(f64))

@@ -5,7 +5,7 @@ import { optimizeFunctions } from "./optimize.js";
 import { ARENA_MODULE } from "./arena.js";
 import { STD_MODULE } from "./std.js";
 import { closureName } from "../wasm/heap-types.js";
-import { hostWasmParam, hostWasmResult } from "./analyze.js";
+import { boundaryWasmType, hostWasmParam, hostWasmResult } from "./analyze.js";
 import { checkGenericBodies, checkPendingBounds, combinedError, compile } from "./compile.js";
 import { boxName, capturedMutNames, emitExpression, popLabel, pushLabel } from "./emit-expr.js";
 import { ACC_IDENTITY, emitStmt, planTailRecursion } from "./emit-stmt.js";
@@ -246,7 +246,7 @@ export function lower(program, ctx, optimize, checkOnly = false) {
     fromJs(t, state) {
       const ft = unwrapNullable(t);
       const key = typeName(ft);
-      ensureImport({ module: "indy:fn", name: `apply:${key}`, params: ["externref", ...ft.params.map(hostWasmParam)], results: hostWasmResult(ft.ret) });
+      ensureImport({ module: "indy:fn", name: `apply:${key}`, params: ["externref", ...ft.params.map(boundaryWasmType)], results: ft.ret.kind === "void" ? [] : [boundaryWasmType(ft.ret)] });
       const js = jsClosure(ft);
       const code = helper(`$jsfn.code:${key}`, [ft, ...ft.params], ft.ret, {
         sigKey: `sig:${key}`,
