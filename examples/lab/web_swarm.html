@@ -1,0 +1,610 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Indy swarm</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #07090f;
+      --panel: #0e131d;
+      --line: #222b3b;
+      --text: #dbe4f0;
+      --dim: #8a97ab;
+      --accent: #6ee7b7;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 1.25rem;
+      background: var(--bg);
+      color: var(--text);
+      font: 15px/1.5 system-ui, sans-serif;
+    }
+    h1 { margin: 0; font-size: 1.5rem; letter-spacing: 0.01em; }
+    h2 { font-size: 1.05rem; margin: 0 0 0.5rem; }
+    .lede { margin: 0.25rem 0 1rem; color: var(--dim); max-width: 60rem; }
+    .layout { display: flex; flex-wrap: wrap; gap: 1.25rem; align-items: flex-start; }
+    canvas {
+      display: block;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      background: #04060a;
+      touch-action: none;
+    }
+    aside {
+      flex: 1 1 18rem;
+      max-width: 24rem;
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      padding: 1rem;
+      display: grid;
+      gap: 0.9rem;
+    }
+    .label { display: block; font-size: 0.8rem; color: var(--dim); margin-bottom: 0.3rem; text-transform: uppercase; letter-spacing: 0.06em; }
+    .seg { display: flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+    .seg button { flex: 1; border: 0; border-radius: 0; }
+    .seg button + button { border-left: 1px solid var(--line); }
+    button, select {
+      font: inherit;
+      color: var(--text);
+      background: #151c29;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      padding: 0.45rem 0.7rem;
+      cursor: pointer;
+    }
+    button:hover { background: #1b2434; }
+    button.on { background: #173a2e; color: var(--accent); }
+    button:disabled { opacity: 0.45; cursor: default; }
+    button.primary { background: #1d5a45; border-color: #2c7d61; color: #eafff6; font-weight: 600; }
+    .row { display: flex; gap: 0.5rem; flex-wrap: wrap; }
+    .readout { display: flex; align-items: baseline; gap: 0.6rem; }
+    .big { font-size: 2.2rem; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--accent); }
+    table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+    th, td { text-align: left; padding: 0.3rem 0.2rem; border-bottom: 1px solid var(--line); }
+    th { font-weight: 500; color: var(--dim); font-size: 0.85rem; }
+    td.num, th.num { text-align: right; }
+    #verdict { margin: 0; min-height: 3em; }
+    .note { color: var(--dim); font-size: 0.85rem; margin: 0; }
+    .why { max-width: 60rem; margin-top: 1.5rem; color: #c3cedd; }
+    .why p { margin: 0 0 0.75rem; }
+    code { color: var(--accent); }
+  </style>
+</head>
+<body>
+  <h1>Swarm</h1>
+  <p class="lede">
+    Particle life: six species, each drawn to some and pushed away from others. Nobody tells them to form cells, membranes,
+    and crawling things; it falls out of the rules. Indy computes each step, and WebGL2 draws it straight from Indy's memory.
+  </p>
+  <div class="layout">
+    <canvas id="view"></canvas>
+    <aside>
+      <div>
+        <span class="label">Each step is computed by</span>
+        <div class="seg" id="engines">
+          <button data-engine="indy" class="on">Indy</button>
+          <button data-engine="js">JavaScript</button>
+          <button data-engine="gpu">WebGL2 shader</button>
+        </div>
+      </div>
+      <div class="row">
+        <label><span class="label">Particles</span>
+          <select id="count">
+            <option value="4096">4,096</option>
+            <option value="16384">16,384</option>
+            <option value="32768" selected>32,768</option>
+            <option value="65536">65,536</option>
+          </select>
+        </label>
+      </div>
+      <div class="row">
+        <button id="rules">New rules</button>
+        <button id="scatter">Scatter</button>
+        <button id="pause">Pause</button>
+      </div>
+      <div class="readout"><span class="big" id="ms">–</span><span id="msLabel">ms per step</span></div>
+      <button id="race" class="primary">Race all three</button>
+      <table>
+        <thead><tr><th>Step computed by</th><th class="num">ms per step</th><th class="num">compared with Indy</th></tr></thead>
+        <tbody id="results"></tbody>
+      </table>
+      <p id="verdict"></p>
+      <p class="note" id="gpuNote"></p>
+    </aside>
+  </div>
+
+  <section class="why">
+    <h2>Why Indy wins</h2>
+    <p>
+      <strong>Against JavaScript.</strong> Both run the same algorithm on the same memory: each step sorts the particles into a
+      grid of cells with a counting sort, so a particle only looks at the cells around it. Indy then compares each particle with
+      four neighbors at once, using <code>f32x4</code> SIMD. JavaScript has no SIMD, so it goes one pair at a time.
+    </p>
+    <p>
+      <strong>Against the shader.</strong> A GPU is very fast at simple, independent work, but a WebGL2 fragment shader can only
+      write its own pixel. It cannot drop particles into grid cells, so the shader here compares every particle with every other
+      one: n² pairs instead of a few dozen per particle. At a few thousand particles a good GPU keeps up anyway; double the swarm
+      and its work grows four times, while Indy's only doubles. (A shader could sort with a long series of passes, such as a
+      bitonic sort, or build the grid with the compute shaders of WebGPU. WebGL2 has neither shortcut, and Indy needs no GPU at all.)
+    </p>
+    <p>
+      <strong>Nothing is copied.</strong> The page hands Indy's memory to WebGL as it is: one <code>bufferSubData</code> per frame,
+      and no JavaScript loop over the particles.
+    </p>
+  </section>
+
+  <script type="module">
+    import { compile, instantiateIndy } from "../../src/indy.js";
+    import { createJsStep } from "./web_swarm.js";
+
+    const NAMES = { indy: "Indy", js: "JavaScript", gpu: "WebGL2 shader" };
+    const PALETTE = [
+      [1.0, 0.36, 0.45], [1.0, 0.7, 0.28], [0.98, 0.95, 0.45],
+      [0.29, 0.87, 0.5], [0.22, 0.74, 0.97], [0.65, 0.55, 0.98],
+    ];
+
+    const source =
+      globalThis.__INDY_SOURCE__ ??
+      (await fetch(new URL("./web_swarm.indy", import.meta.url)).then((r) => r.text()));
+    const { bytes, neededEnv } = compile(source);
+    const e = (await instantiateIndy(bytes, console.log, neededEnv)).exports;
+
+    // ---- the simulation, as Indy holds it ----
+
+    let seed = 7;
+    let sim = null;
+
+    function makeSim(n, keepRules) {
+      const rules = sim && keepRules ? matrixView().slice() : null;
+      const swarm = e.create(n, seed++);
+      if (!swarm) throw new Error("Indy could not reserve memory for the swarm");
+      const layout = {
+        count: e.count(swarm),
+        stride: e.stride(swarm),
+        world: e.world_size(swarm),
+        stateOffset: e.state_offset(swarm),
+        matrixOffset: e.matrix_offset(swarm),
+      };
+      sim = { swarm, layout, jsStep: createJsStep(e.memory, layout) };
+      if (rules) matrixView().set(rules);
+    }
+    const stateView = () => new Float32Array(e.memory.buffer, sim.layout.stateOffset, 5 * sim.layout.stride);
+    const matrixView = () => new Float32Array(e.memory.buffer, sim.layout.matrixOffset, 36);
+
+    // ---- WebGL2 ----
+
+    const canvas = document.getElementById("view");
+    const gl = canvas.getContext("webgl2", { antialias: false, alpha: false });
+    if (!gl) {
+      document.querySelector(".lede").textContent = "This page needs WebGL2, which this browser does not offer.";
+      throw new Error("no WebGL2");
+    }
+    const floatTargets = !!gl.getExtension("EXT_color_buffer_float");
+
+    function program(vs, fs) {
+      const p = gl.createProgram();
+      for (const [type, text] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]]) {
+        const s = gl.createShader(type);
+        gl.shaderSource(s, text);
+        gl.compileShader(s);
+        if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+        gl.attachShader(p, s);
+      }
+      gl.linkProgram(p);
+      if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+      const u = {};
+      const n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS);
+      for (let i = 0; i < n; i++) {
+        const name = gl.getActiveUniform(p, i).name.replace(/\[0\]$/, "");
+        u[name] = gl.getUniformLocation(p, name);
+      }
+      return { p, u };
+    }
+
+    const DOT = `#version 300 es
+      precision mediump float;
+      in vec3 v_color;
+      out vec4 o;
+      void main() {
+        vec2 d = gl_PointCoord - 0.5;
+        float r2 = dot(d, d) * 4.0;
+        if (r2 > 1.0) discard;
+        o = vec4(v_color * (1.0 - r2) * 0.85, 1.0);
+      }`;
+    const PLACE = `
+      uniform float u_world;
+      uniform float u_size;
+      uniform vec3 u_palette[6];
+      out vec3 v_color;
+      void place(vec2 p, float kind) {
+        gl_Position = vec4(p.x / u_world * 2.0 - 1.0, 1.0 - p.y / u_world * 2.0, 0.0, 1.0);
+        gl_PointSize = u_size;
+        v_color = u_palette[int(kind)];
+      }`;
+    // Points from Indy's memory: x, y, and kind are three arrays in one buffer.
+    const drawCpu = program(`#version 300 es
+      in float a_x;
+      in float a_y;
+      in float a_kind;
+      ${PLACE}
+      void main() { place(vec2(a_x, a_y), a_kind); }`, DOT);
+    // Points from the shader's own state texture.
+    const drawGpu = program(`#version 300 es
+      precision highp sampler2D;
+      uniform sampler2D u_state;
+      uniform sampler2D u_kind;
+      uniform int u_tex;
+      ${PLACE}
+      void main() {
+        ivec2 p = ivec2(gl_VertexID % u_tex, gl_VertexID / u_tex);
+        place(texelFetch(u_state, p, 0).xy, texelFetch(u_kind, p, 0).r);
+      }`, DOT);
+
+    const vbo = gl.createBuffer();
+    const vao = gl.createVertexArray();
+    let vboFloats = 0;
+
+    function bindCpuBuffer() {
+      const floats = 5 * sim.layout.stride;
+      gl.bindVertexArray(vao);
+      gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+      if (floats !== vboFloats) {
+        gl.bufferData(gl.ARRAY_BUFFER, floats * 4, gl.DYNAMIC_DRAW);
+        vboFloats = floats;
+      }
+      const stride = sim.layout.stride;
+      [["a_x", 0], ["a_y", 1], ["a_kind", 4]].forEach(([name, k]) => {
+        const at = gl.getAttribLocation(drawCpu.p, name);
+        gl.enableVertexAttribArray(at);
+        gl.vertexAttribPointer(at, 1, gl.FLOAT, false, 0, k * stride * 4);
+      });
+    }
+
+    // ---- the shader engine: every particle against every other ----
+
+    const FULL = `#version 300 es
+      void main() {
+        vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);
+        gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
+      }`;
+    const HEAD = `#version 300 es
+      precision highp float;
+      precision highp int;
+      precision highp sampler2D;
+      out vec4 o;
+      const float BETA = 0.3;
+      const float FORCE = 10.0;
+      const float DT = 0.02;
+      const float FRICTION = 0.7071067811865476;`;
+    const CHUNK = 4096; // pairs per pass, so no single draw runs long enough to stall the GPU
+
+    let gpu = null;
+    if (floatTargets) {
+      const forces = program(FULL, `${HEAD}
+        uniform sampler2D u_state;
+        uniform sampler2D u_kind;
+        uniform sampler2D u_force;
+        uniform int u_tex;
+        uniform int u_count;
+        uniform int u_from;
+        uniform int u_to;
+        uniform float u_world;
+        uniform float u_matrix[36];
+        void main() {
+          ivec2 p = ivec2(gl_FragCoord.xy);
+          vec4 acc = texelFetch(u_force, p, 0);
+          if (p.y * u_tex + p.x >= u_count) { o = acc; return; }
+          vec2 xi = texelFetch(u_state, p, 0).xy;
+          int row = int(texelFetch(u_kind, p, 0).r) * 6;
+          vec2 f = vec2(0.0);
+          for (int j = u_from; j < u_to; j++) {
+            ivec2 q = ivec2(j % u_tex, j / u_tex);
+            vec2 d = texelFetch(u_state, q, 0).xy - xi;
+            d -= u_world * floor(d / u_world + 0.5);
+            float d2 = dot(d, d);
+            if (d2 < 1.0 && d2 > 0.0) {
+              float r = sqrt(d2);
+              float a = u_matrix[row + int(texelFetch(u_kind, q, 0).r)];
+              float k = r < BETA ? r / BETA - 1.0 : a * (1.0 - abs(2.0 * r - 1.0 - BETA) / (1.0 - BETA));
+              f += k * d / r;
+            }
+          }
+          o = acc + vec4(f, 0.0, 0.0);
+        }`);
+      const integrate = program(FULL, `${HEAD}
+        uniform sampler2D u_state;
+        uniform sampler2D u_force;
+        uniform float u_world;
+        void main() {
+          ivec2 p = ivec2(gl_FragCoord.xy);
+          vec4 s = texelFetch(u_state, p, 0);
+          vec2 v = s.zw * FRICTION + texelFetch(u_force, p, 0).xy * FORCE * DT;
+          vec2 x = s.xy + v * DT;
+          o = vec4(x - u_world * floor(x / u_world), v);
+        }`);
+      gpu = { forces, integrate, tex: 0, textures: null };
+    }
+
+    function texture(size, internal, format) {
+      const t = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, t);
+      gl.texStorage2D(gl.TEXTURE_2D, 1, internal, size, size);
+      for (const p of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, p, gl.NEAREST);
+      const fb = gl.createFramebuffer();
+      gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      return { t, fb, format };
+    }
+
+    /** Copy the swarm from Indy's memory into the shader's textures. */
+    function gpuUpload() {
+      const { count, stride } = sim.layout;
+      const size = Math.ceil(Math.sqrt(count));
+      if (gpu.tex !== size) {
+        if (gpu.textures) for (const x of Object.values(gpu.textures).flat()) { gl.deleteTexture(x.t); gl.deleteFramebuffer(x.fb); }
+        gpu.textures = {
+          state: [texture(size, gl.RGBA32F), texture(size, gl.RGBA32F)],
+          force: [texture(size, gl.RGBA32F), texture(size, gl.RGBA32F)],
+          kind: [texture(size, gl.R32F)],
+        };
+        gpu.tex = size;
+      }
+      const s = stateView();
+      const packed = new Float32Array(size * size * 4);
+      const kinds = new Float32Array(size * size);
+      for (let i = 0; i < count; i++) {
+        packed[i * 4] = s[i];
+        packed[i * 4 + 1] = s[stride + i];
+        packed[i * 4 + 2] = s[2 * stride + i];
+        packed[i * 4 + 3] = s[3 * stride + i];
+        kinds[i] = s[4 * stride + i];
+      }
+      gl.bindTexture(gl.TEXTURE_2D, gpu.textures.state[0].t);
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, size, size, gl.RGBA, gl.FLOAT, packed);
+      gl.bindTexture(gl.TEXTURE_2D, gpu.textures.kind[0].t);
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, size, size, gl.RED, gl.FLOAT, kinds);
+      gpu.current = 0;
+    }
+
+    /** Copy the shader's state back into Indy's memory. */
+    function gpuDownload() {
+      const { count, stride } = sim.layout;
+      const size = gpu.tex;
+      const packed = new Float32Array(size * size * 4);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, gpu.textures.state[gpu.current].fb);
+      gl.readPixels(0, 0, size, size, gl.RGBA, gl.FLOAT, packed);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      const s = stateView();
+      for (let i = 0; i < count; i++) {
+        s[i] = packed[i * 4];
+        s[stride + i] = packed[i * 4 + 1];
+        s[2 * stride + i] = packed[i * 4 + 2];
+        s[3 * stride + i] = packed[i * 4 + 3];
+      }
+    }
+
+    function bindTex(unit, tex, location) {
+      gl.activeTexture(gl.TEXTURE0 + unit);
+      gl.bindTexture(gl.TEXTURE_2D, tex.t);
+      gl.uniform1i(location, unit);
+    }
+
+    function gpuStep() {
+      const { count, world } = sim.layout;
+      const T = gpu.textures;
+      const size = gpu.tex;
+      gl.viewport(0, 0, size, size);
+      gl.disable(gl.BLEND);
+      gl.bindVertexArray(null);
+      let acc = 0;
+      gl.bindFramebuffer(gl.FRAMEBUFFER, T.force[0].fb);
+      gl.clearBufferfv(gl.COLOR, 0, [0, 0, 0, 0]);
+      const f = gpu.forces;
+      gl.useProgram(f.p);
+      gl.uniform1i(f.u.u_tex, size);
+      gl.uniform1i(f.u.u_count, count);
+      gl.uniform1f(f.u.u_world, world);
+      gl.uniform1fv(f.u.u_matrix, matrixView());
+      bindTex(0, T.state[gpu.current], f.u.u_state);
+      bindTex(1, T.kind[0], f.u.u_kind);
+      for (let from = 0; from < count; from += CHUNK) {
+        gl.bindFramebuffer(gl.FRAMEBUFFER, T.force[1 - acc].fb);
+        bindTex(2, T.force[acc], f.u.u_force);
+        gl.uniform1i(f.u.u_from, from);
+        gl.uniform1i(f.u.u_to, Math.min(count, from + CHUNK));
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+        acc = 1 - acc;
+      }
+      const g = gpu.integrate;
+      gl.useProgram(g.p);
+      gl.uniform1f(g.u.u_world, world);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, T.state[1 - gpu.current].fb);
+      bindTex(0, T.state[gpu.current], g.u.u_state);
+      bindTex(1, T.force[acc], g.u.u_force);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      gpu.current = 1 - gpu.current;
+      // Wait for the GPU, so the time measured is the time the step took.
+      gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.FLOAT, gpuSync);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    }
+    const gpuSync = new Float32Array(4);
+
+    // ---- drawing ----
+
+    function resize() {
+      const side = Math.max(240, Math.min(window.innerWidth - 40, window.innerHeight - 40, 900));
+      const dpr = Math.min(2, window.devicePixelRatio || 1);
+      canvas.style.width = canvas.style.height = `${side}px`;
+      canvas.width = canvas.height = Math.round(side * dpr);
+    }
+    window.addEventListener("resize", resize);
+    resize();
+
+    function setPlace(prog) {
+      const { world } = sim.layout;
+      gl.uniform1f(prog.u.u_world, world);
+      gl.uniform1f(prog.u.u_size, Math.max(2, (canvas.width / world) * 0.3));
+      gl.uniform3fv(prog.u.u_palette, PALETTE.flat());
+    }
+
+    function draw() {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.viewport(0, 0, canvas.width, canvas.height);
+      gl.clearColor(0.016, 0.024, 0.04, 1);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.ONE, gl.ONE);
+      if (engine === "gpu") {
+        gl.useProgram(drawGpu.p);
+        setPlace(drawGpu);
+        gl.bindVertexArray(null);
+        bindTex(0, gpu.textures.state[gpu.current], drawGpu.u.u_state);
+        bindTex(1, gpu.textures.kind[0], drawGpu.u.u_kind);
+        gl.uniform1i(drawGpu.u.u_tex, gpu.tex);
+      } else {
+        gl.useProgram(drawCpu.p);
+        setPlace(drawCpu);
+        bindCpuBuffer();
+        gl.bufferSubData(gl.ARRAY_BUFFER, 0, stateView());
+      }
+      gl.drawArrays(gl.POINTS, 0, sim.layout.count);
+      gl.bindVertexArray(null);
+    }
+
+    // ---- engines, timing, and the page ----
+
+    let engine = "indy";
+    let paused = false;
+    let racing = false;
+    const average = {}; // "engine:count" -> ms per step, smoothed
+    const raced = {}; // "engine:count" -> median ms from a race
+
+    function step(which) {
+      const t0 = performance.now();
+      if (which === "indy") e.step(sim.swarm);
+      else if (which === "js") sim.jsStep();
+      else gpuStep();
+      return performance.now() - t0;
+    }
+
+    function switchEngine(next) {
+      if (next === engine) return;
+      if (engine === "gpu") gpuDownload();
+      if (next === "gpu") gpuUpload();
+      engine = next;
+      for (const b of document.querySelectorAll("#engines button")) b.classList.toggle("on", b.dataset.engine === engine);
+      showResults();
+    }
+
+    const $ = (id) => document.getElementById(id);
+    const fmt = (ms) => (ms >= 100 ? ms.toFixed(0) : ms >= 10 ? ms.toFixed(1) : ms.toFixed(2));
+
+    function showResults() {
+      const n = sim.layout.count;
+      const best = (name) => raced[`${name}:${n}`] ?? average[`${name}:${n}`];
+      const indy = best("indy");
+      $("results").innerHTML = ["indy", "js", "gpu"]
+        .map((name) => {
+          const ms = best(name);
+          const unavailable = name === "gpu" && !gpu;
+          const ratio = ms && indy ? ms / indy : 0;
+          const vs =
+            name === "indy" ? (ms ? "—" : "") : !ratio ? "" : ratio >= 1 ? `${ratio.toFixed(1)}× slower` : `${(1 / ratio).toFixed(1)}× faster`;
+          const shown = unavailable ? "not available" : ms ? fmt(ms) : "–";
+          const style = name === engine ? ' style="color: var(--accent)"' : "";
+          return `<tr${style}><td>${NAMES[name]}</td><td class="num">${shown}</td><td class="num">${unavailable ? "" : vs}</td></tr>`;
+        })
+        .join("");
+    }
+
+    function verdict() {
+      const n = sim.layout.count;
+      const ms = (name) => raced[`${name}:${n}`];
+      const indy = ms("indy");
+      const parts = [];
+      for (const name of ["js", "gpu"]) {
+        const other = ms(name);
+        if (!other) continue;
+        parts.push(other >= indy ? `${(other / indy).toFixed(1)}× as fast as ${NAMES[name]}` : `${NAMES[name]} was ${(indy / other).toFixed(1)}× faster`);
+      }
+      $("verdict").textContent = `With ${n.toLocaleString("en-US")} particles, Indy took ${fmt(indy)} ms per step: ${parts.join(", and ")}.`;
+    }
+
+    async function race() {
+      racing = true;
+      $("race").disabled = true;
+      const before = engine;
+      if (engine === "gpu") gpuDownload();
+      const start = stateView().slice();
+      const n = sim.layout.count;
+      for (const name of ["indy", "js", "gpu"]) {
+        if (name === "gpu" && !gpu) continue;
+        $("verdict").textContent = `Timing ${NAMES[name]}…`;
+        await new Promise(requestAnimationFrame);
+        stateView().set(start);
+        if (name === "gpu") gpuUpload();
+        const times = [];
+        const until = performance.now() + 4000;
+        step(name);
+        for (let t = 0; t < 30 && performance.now() < until; t++) times.push(step(name));
+        times.sort((a, b) => a - b);
+        raced[`${name}:${n}`] = times[times.length >> 1];
+        showResults();
+      }
+      stateView().set(start);
+      if (before === "gpu") gpuUpload();
+      verdict();
+      racing = false;
+      $("race").disabled = false;
+    }
+
+    let shown = 0;
+    function frame() {
+      if (!paused && !racing) {
+        const ms = step(engine);
+        const key = `${engine}:${sim.layout.count}`;
+        average[key] = average[key] ? average[key] * 0.9 + ms * 0.1 : ms;
+        if (performance.now() - shown > 250) {
+          shown = performance.now();
+          $("ms").textContent = fmt(average[key]);
+          showResults();
+        }
+      }
+      draw();
+      requestAnimationFrame(frame);
+    }
+
+    function restart(keepRules) {
+      makeSim(Number($("count").value), keepRules);
+      if (engine === "gpu") gpuUpload();
+      $("verdict").textContent = "";
+      showResults();
+    }
+
+    for (const b of document.querySelectorAll("#engines button")) b.addEventListener("click", () => !racing && switchEngine(b.dataset.engine));
+    $("count").addEventListener("change", () => restart(true));
+    $("scatter").addEventListener("click", () => restart(true));
+    $("rules").addEventListener("click", () => e.new_rules(sim.swarm, seed++));
+    $("pause").addEventListener("click", () => {
+      paused = !paused;
+      $("pause").textContent = paused ? "Run" : "Pause";
+    });
+    $("race").addEventListener("click", race);
+    if (!gpu) {
+      document.querySelector('[data-engine="gpu"]').disabled = true;
+      $("gpuNote").textContent = "This browser cannot render to float textures (EXT_color_buffer_float), so the shader engine is off.";
+    } else {
+      $("gpuNote").textContent = "The shader's time includes waiting for the GPU to finish the step.";
+    }
+
+    makeSim(Number($("count").value), false);
+    showResults();
+    requestAnimationFrame(frame);
+  </script>
+</body>
+</html>

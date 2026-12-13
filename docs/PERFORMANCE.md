@@ -1,10 +1,11 @@
 # Performance
 
-Three benchmarks, each run in Node. C is compiled by Clang to `wasm32` and run in the same Node, so both languages reach the same V8 backend, and the differences come from the Wasm each compiler hands it.
+Four benchmarks, each run in Node. C is compiled by Clang to `wasm32` and run in the same Node, so both languages reach the same V8 backend, and the differences come from the Wasm each compiler hands it.
 
 - [Hashes and ciphers against C](#hashes-and-ciphers-against-c): thirteen real kernels, written the same way in Indy and in C.
 - [Small kernels against JavaScript and C](#small-kernels-against-javascript-and-c): four loops, one of them almost nothing but calls.
 - [Particles: layout and SIMD](#particles-layout-and-simd): one simulation step, in several data layouts and with SIMD.
+- [Swarm: Indy, JavaScript, and a shader](#swarm-indy-javascript-and-a-shader): particle life with a neighbor grid, against the same code in JavaScript and an all-pairs WebGL2 shader.
 
 The first two sections are written by their scripts, between the comments that mark them. Compile time is measured on its own, with `node scripts/bench_compile.mjs`.
 
@@ -97,3 +98,18 @@ Packed `f64` slices keep up with GC arrays. Storing the particles as `f32` halve
 `--c-simd` adds Clang's SIMD build. `--wasm-opt` also measures Indy builds after Binaryen's optimizer, when `wasm-opt` is installed. In an earlier run Binaryen made the SIMD module a quarter smaller but each step slower, so measure before using it on code where speed matters.
 
 These are times for the simulation kernel alone. A frame in the browser also includes drawing, scheduling, and moving data into the host.
+
+## Swarm: Indy, JavaScript, and a shader
+
+[`examples/lab/web_swarm`](../examples/lab/web_swarm.html) is particle life: six species that attract or repel each other within a radius of 1. Each step sorts the particles into a grid of unit cells with a counting sort, then each particle visits only the 3×3 cells around it. Indy compares four neighbors at a time with `f32x4`, branch-free. [`web_swarm.js`](../examples/lab/web_swarm.js) is the same algorithm in plain JavaScript over the same Wasm memory, one pair at a time, so the page can switch engines mid-run.
+
+`node scripts/bench_swarm.mjs` warms a swarm up, checks that one step of each lands in the same place, and times the median of 40 steps. One run on Node v22.23.5, 2026-12-13:
+
+| Particles | Indy | JavaScript | JavaScript / Indy |
+|---:|---:|---:|---:|
+| 4,096 | 0.96 ms | 2.28 ms | 2.4× |
+| 16,384 | 3.68 ms | 9.64 ms | 2.6× |
+| 32,768 | 8.01 ms | 19.57 ms | 2.4× |
+| 65,536 | 14.55 ms | 38.67 ms | 2.7× |
+
+The page also has a WebGL2 engine. A fragment shader can only write its own pixel, so it cannot scatter particles into grid cells; it compares every pair, n² work against Indy's n. Its time depends on the GPU, so the page measures it live: press "Race all three". On small swarms a fast GPU can keep up. Each doubling of the swarm makes the shader's work four times as large, and Indy's twice.

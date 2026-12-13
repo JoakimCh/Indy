@@ -1,0 +1,244 @@
+# Particle life. Thousands of particles in six species: each species is
+# drawn to some species and pushed away from others, and the swarm
+# organizes itself into cells, membranes, and things that crawl.
+#
+# Every step sorts the particles by grid cell (a counting sort), so a
+# particle only looks at the 9 cells around it, and it compares itself
+# with 4 neighbors at a time in SIMD. The page draws the result with
+# WebGL2, straight from this module's memory.
+
+memory 1..96
+
+const SPECIES: i32 = 6
+const MAX_COUNT: i32 = 65536
+const ARENA_PAGES: i32 = 80
+const DENSITY: f64 = 6.0          # particles per square unit; a unit is the reach of a force
+const BETA: f64 = 0.3             # closer than this, every particle pushes
+const FORCE: f64 = 10.0
+const DT: f64 = 0.02
+const FRICTION: f64 = 0.7071067811865476   # speed halves every 0.04 s: 0.5 ^ (DT / 0.04)
+
+struct Swarm
+  count: i32
+  world: f64          # side of the square world, which wraps around at its edges
+  grid: i32           # cells per side; a cell is at least one unit wide
+  stride: i32         # count + 4, so a 4-wide load never runs off an array
+  state: slice_f32    # x, y, vx, vy, kind: five arrays of stride, sorted by cell
+  spare: slice_f32    # the same five, for the sort to write into
+  coef: slice_f32     # SPECIES rows: coef[s * stride + j] = how species s feels particle j
+  matrix: slice_f32   # SPECIES x SPECIES attractions, -1 to 1
+  cells: i32          # byte offset of grid * grid + 1 i32s: where each cell's particles start
+  cell_of: i32        # byte offset of count i32s: each particle's cell
+
+global mut arena_ready: bool = false
+global mut rng: u32 = 1
+
+fn random() -> f64
+  rng ^= rng << 13
+  rng ^= rng >> 17
+  rng ^= rng << 5
+  f64(rng) / 4294967296.0
+
+fn array(s: Swarm, k: i32) -> slice_f32
+  subslice_f32(s.state, k * s.stride, s.stride)
+
+export fn create(n: i32, seed: i32) -> Swarm?
+  if not arena_ready
+    arena_ready = arena_init(ARENA_PAGES)
+    if not arena_ready
+      return null
+  arena_reset()
+  let count = min(max(n, 256), MAX_COUNT)
+  let world = sqrt(f64(count) / DENSITY)
+  let grid = i32(world)
+  let stride = count + 4
+  let state = arena_f32(5 * stride)
+  let spare = arena_f32(5 * stride)
+  let coef = arena_f32(SPECIES * stride)
+  let matrix = arena_f32(SPECIES * SPECIES)
+  let cells = arena_alloc((grid * grid + 1) * 4, 4)
+  let cell_of = arena_alloc(count * 4, 4)
+  if cell_of == 0
+    return null
+  let s = Swarm(count, world, grid, stride, state, spare, coef, matrix, cells, cell_of)
+  rng = u32(seed) * 2654435761 | 1
+  let x = array(s, 0)
+  let y = array(s, 1)
+  let kind = array(s, 4)
+  for i in 0..count
+    x[i] = random() * world
+    y[i] = random() * world
+    kind[i] = floor(random() * f64(SPECIES))
+  new_rules(s, seed)
+  s
+
+# A new attraction between every pair of species.
+export fn new_rules(s: Swarm, seed: i32)
+  rng = u32(seed) * 2246822519 | 1
+  for i in 0..SPECIES * SPECIES
+    s.matrix[i] = random() * 2.0 - 1.0
+
+export fn step(s: Swarm)
+  sort_by_cell(s)
+  fill_coefficients(s)
+  apply_forces(s)
+  move(s)
+
+# Counting sort: count each cell, add the counts up into where each cell
+# starts, then copy every particle to its place.
+fn sort_by_cell(s: Swarm)
+  let n = s.count
+  let g = s.grid
+  let scale = f64(g) / s.world
+  let x = array(s, 0)
+  let y = array(s, 1)
+  let cells = view_i32(s.cells)
+  let cell_of = view_i32(s.cell_of)
+  memory_fill(s.cells, 0, (g * g + 1) * 4)
+  for i in 0..n
+    let c = min(i32(y[i] * scale), g - 1) * g + min(i32(x[i] * scale), g - 1)
+    cell_of[i] = c
+    cells[c + 1] += 1
+  for c in 0..g * g
+    cells[c + 1] += cells[c]
+
+  let stride = s.stride
+  let from = s.state
+  let to = s.spare
+  for i in 0..n
+    let c = cell_of[i]
+    let j = cells[c]
+    cells[c] = j + 1
+    for k in 0..5
+      to[k * stride + j] = from[k * stride + i]
+  memory_copy(slice_offset(from), slice_offset(to), 5 * stride * 4)
+  # Each cell's counter now holds where the next cell starts: shift them back.
+  memory_copy(s.cells + 4, s.cells, g * g * 4)
+  cells[0] = 0
+
+# A row per species of how it feels each particle, so the force loop
+# reads four attractions at once instead of looking each one up.
+fn fill_coefficients(s: Swarm)
+  let kind = array(s, 4)
+  for a in 0..SPECIES
+    let row = a * s.stride
+    for j in 0..s.count
+      s.coef[row + j] = s.matrix[a * SPECIES + i32(kind[j])]
+
+fn sum(v: f32x4) -> f64
+  f32x4_extract_lane(v, 0) + f32x4_extract_lane(v, 1) + f32x4_extract_lane(v, 2) + f32x4_extract_lane(v, 3)
+
+fn apply_forces(s: Swarm)
+  let n = s.count
+  let g = s.grid
+  let scale = f64(g) / s.world
+  let x = array(s, 0)
+  let y = array(s, 1)
+  let vx = array(s, 2)
+  let vy = array(s, 3)
+  let kind = array(s, 4)
+  let coef = s.coef
+  let cells = view_i32(s.cells)
+
+  let zero = f32x4_splat(0.0)
+  let one = f32x4_splat(1.0)
+  let beta = f32x4_splat(BETA)
+  let over_beta = f32x4_splat(1.0 / BETA)
+  let peak = f32x4_splat(1.0 + BETA)
+  let over_rest = f32x4_splat(1.0 / (1.0 - BETA))
+  let four = f32x4_splat(4.0)
+  let lanes = f32x4_replace_lane(f32x4_replace_lane(f32x4_replace_lane(zero, 1, 1.0), 2, 2.0), 3, 3.0)
+
+  for i in 0..n
+    let row = i32(kind[i]) * s.stride
+    let cx = min(i32(x[i] * scale), g - 1)
+    let cy = min(i32(y[i] * scale), g - 1)
+    mut fx = zero
+    mut fy = zero
+    for oy in -1..=1
+      # The world wraps around. For a neighbor across the edge, this
+      # particle moves by one world instead, so every distance comes out right.
+      let r = cy + oy
+      let py = f32x4_splat(y[i] + (if r < 0 then s.world elif r >= g then -s.world else 0.0))
+      let row_start = (r + g) % g * g
+      # The three cells of a row sit next to each other in the sorted
+      # order, so they are one run, unless the row wraps at the edge.
+      let wraps = cx == 0 or cx == g - 1
+      for piece in 0..(if wraps then 3 else 1)
+        let c = cx + piece - 1
+        let px = f32x4_splat(x[i] + (if not wraps then 0.0 elif c < 0 then s.world elif c >= g then -s.world else 0.0))
+        let first = if wraps then row_start + (c + g) % g else row_start + cx - 1
+        let end = cells[if wraps then first + 1 else row_start + cx + 2]
+        let last = f32x4_splat(f64(end))
+        mut j = cells[first]
+        mut index = f32x4_splat(f64(j)) + lanes
+        while j < end
+          let dx = f32x4_load(x, j) - px
+          let dy = f32x4_load(y, j) - py
+          let d2 = dx * dx + dy * dy
+          let real = f32x4_lt(index, last)
+          let near = mask32x4_and(mask32x4_and(f32x4_lt(d2, one), f32x4_gt(d2, zero)), real)
+          # Most groups have a near lane, so it is faster to always compute
+          # and zero the lanes that are not near than to test and skip.
+          let d = f32x4_sqrt(d2)
+          # Push apart when close; further out, attract or repel by species.
+          let push = d * over_beta - one
+          let pull = f32x4_load(coef, row + j) * (one - f32x4_abs(d + d - peak) * over_rest)
+          let f = f32x4_select(push, pull, f32x4_lt(d, beta))
+          let k = f32x4_select(f / d, zero, near)
+          fx = fx + k * dx
+          fy = fy + k * dy
+          j += 4
+          index = index + four
+    vx[i] = vx[i] * FRICTION + sum(fx) * FORCE * DT
+    vy[i] = vy[i] * FRICTION + sum(fy) * FORCE * DT
+
+# Move every particle, four at a time, and wrap it back into the world.
+fn move(s: Swarm)
+  let x = array(s, 0)
+  let y = array(s, 1)
+  let vx = array(s, 2)
+  let vy = array(s, 3)
+  let zero = f32x4_splat(0.0)
+  let world = f32x4_splat(s.world)
+  let dt = f32x4_splat(DT)
+  for group in 0..(s.count + 3) / 4
+    let i = group * 4
+    let nx = f32x4_load(x, i) + f32x4_load(vx, i) * dt
+    let wx = f32x4_select(nx - world, nx, f32x4_ge(nx, world))
+    f32x4_store(x, i, f32x4_select(wx + world, wx, f32x4_lt(wx, zero)))
+    let ny = f32x4_load(y, i) + f32x4_load(vy, i) * dt
+    let wy = f32x4_select(ny - world, ny, f32x4_ge(ny, world))
+    f32x4_store(y, i, f32x4_select(wy + world, wy, f32x4_lt(wy, zero)))
+
+# Where the page finds things, in bytes and counts.
+export fn count(s: Swarm) -> i32
+  s.count
+
+export fn world_size(s: Swarm) -> f64
+  s.world
+
+export fn stride(s: Swarm) -> i32
+  s.stride
+
+export fn state_offset(s: Swarm) -> i32
+  slice_offset(s.state)
+
+export fn matrix_offset(s: Swarm) -> i32
+  slice_offset(s.matrix)
+
+export fn species() -> i32
+  SPECIES
+
+fn main()
+  if let s = create(4096, 7)
+    for t in 0..5
+      step(s)
+    let x = array(s, 0)
+    mut total = 0.0
+    for i in 0..s.count
+      total += x[i]
+    print("swarm of \{s.count} in a world \{floor(s.world)} wide")
+    print(total > 0.0)
+  else
+    print("could not reserve memory")

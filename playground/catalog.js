@@ -50,6 +50,7 @@ export const EXAMPLES = [
   { id: "web_life", title: "life", group: "Web", blurb: "Conway, click a cell", web: true },
   { id: "web_mandelbrot", title: "mandelbrot", group: "Web", blurb: "drag, wheel, and arrow keys", web: true },
   { id: "web_spectrum", title: "spectrum", group: "Web", blurb: "FFT waterfall, tone or mic", web: true },
+  { id: "web_swarm", title: "swarm", group: "Web", blurb: "particle life: Indy SIMD vs JS vs WebGL2", web: true },
   { id: "extern_demo", title: "extern", group: "Web", blurb: "extern fn supplied by the page", web: true },
 ];
 

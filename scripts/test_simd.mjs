@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import Indy, { compile, instantiateIndy } from "../src/indy.js";
+import { createJsStep } from "../examples/lab/web_swarm.js";
 
 const operations = ["add", "sub", "mul", "div", "eq", "ne", "lt", "le", "gt", "ge"];
 const source = `
@@ -113,4 +114,36 @@ const shorthand = await Indy(`export fn f() -> f64
 `);
 assert.equal(shorthand.f(), 2);
 assert.throws(() => compile("fn f()\n  f32x4_splat(1.0) + 2.0\n"), /Use f32x4_splat to broadcast a scalar/);
+// The swarm example: one SIMD step in Indy and one scalar step in JavaScript,
+// from the same state, land in the same place. 1001 is not a multiple of 4,
+// so the lanes past the end of each run are masked off.
+const swarmSource = readFileSync(new URL("../examples/lab/web_swarm.indy", import.meta.url), "utf8");
+for (const optimize of [false, true]) {
+  const built = compile(swarmSource, { optimize });
+  const { exports: e } = await instantiateIndy(built.bytes, () => {}, built.neededEnv);
+  for (const n of [256, 1001, 5000]) {
+    const swarm = e.create(n, 3);
+    for (let t = 0; t < 10; t++) e.step(swarm);
+    const layout = {
+      count: e.count(swarm),
+      stride: e.stride(swarm),
+      world: e.world_size(swarm),
+      stateOffset: e.state_offset(swarm),
+      matrixOffset: e.matrix_offset(swarm),
+    };
+    assert.equal(layout.count, n);
+    const view = () => new Float32Array(e.memory.buffer, layout.stateOffset, 5 * layout.stride);
+    const start = view().slice();
+    e.step(swarm);
+    const indy = view().slice();
+    view().set(start);
+    createJsStep(e.memory, layout)();
+    const js = view();
+    for (let i = 0; i < 4 * layout.stride; i++) {
+      if (i % layout.stride >= n) continue;
+      assert.ok(Math.abs(indy[i] - js[i]) < 1e-3, `swarm of ${n}: value ${i} is ${indy[i]} in Indy, ${js[i]} in JavaScript`);
+      assert.ok(Number.isFinite(indy[i]));
+    }
+  }
+}
 console.log("all SIMD arithmetic, masks, memory bounds, and tail checks passed");

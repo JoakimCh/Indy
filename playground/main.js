@@ -760,7 +760,10 @@ function preparePreviewHtml(html, indySource) {
   const srcRoot = srcRootUrl();
   doc = doc.replace(/(from\s+["'])(?:\.\.\/)+src\//g, `$1${srcRoot}`);
   const literal = JSON.stringify(indySource).replace(/</g, "\\u003c");
-  const inject = `<script>globalThis.__INDY_SOURCE__ = ${literal};</script>\n`;
+  // A page's own files, such as a JavaScript module beside it, resolve as
+  // they would in examples/lab.
+  const base = /<base\s/i.test(doc) ? "" : `<base href="${new URL("../examples/lab/", import.meta.url).href}">\n`;
+  const inject = `${base}<script>globalThis.__INDY_SOURCE__ = ${literal};</script>\n`;
   if (/<head[^>]*>/i.test(doc)) {
     doc = doc.replace(/<head[^>]*>/i, (m) => `${m}\n${inject}`);
   } else {

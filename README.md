@@ -4,7 +4,7 @@ Indy is a programming language that compiles to WebAssembly. The blocks are inde
 
 People use it for tools, pages, simulations, and games. Anything that wants a readable language on one side and a Wasm module on the other.
 
-**[Open the playground](https://joakimch.github.io/Indy/playground/)** · [examples](examples/index.html) · [particles](https://joakimch.github.io/Indy/playground/?e=web_particles) · [spectrum](https://joakimch.github.io/Indy/playground/?e=web_spectrum) · [hello](https://joakimch.github.io/Indy/playground/)
+**[Open the playground](https://joakimch.github.io/Indy/playground/)** · [examples](examples/index.html) · [swarm](https://joakimch.github.io/Indy/examples/lab/web_swarm.html) · [particles](https://joakimch.github.io/Indy/playground/?e=web_particles) · [spectrum](https://joakimch.github.io/Indy/playground/?e=web_spectrum) · [hello](https://joakimch.github.io/Indy/playground/)
 
 ![Indy playground running the particles example](docs/images/playground-particles.png)
 
@@ -103,13 +103,15 @@ fn main()
   print(px[0])
 ```
 
-`view_u8` and `view_f32` are typed windows onto that buffer. The [examples](examples/index.html) open the same programs outside the editor: [particles](examples/lab/web_particles.html), a [spectrum](examples/lab/web_spectrum.html) (tone first, microphone if you want it), [plasma](examples/lab/web_plasma.html), and [Life](examples/lab/web_life.html). The page calls whatever you exported. The name is yours.
+`view_u8` and `view_f32` are typed windows onto that buffer. The [examples](examples/index.html) open the same programs outside the editor: a [swarm](examples/lab/web_swarm.html) that races Indy against JavaScript and a WebGL2 shader, [particles](examples/lab/web_particles.html), a [spectrum](examples/lab/web_spectrum.html) (tone first, microphone if you want it), [plasma](examples/lab/web_plasma.html), and [Life](examples/lab/web_life.html). The page calls whatever you exported. The name is yours.
 
 A program with a `memory` declaration can use [arena allocation](docs/LANGUAGE.md#arena-allocation). The allocator runs inside the Wasm and works with the same JavaScript runtime.
 
 Float slices support `samples[start..end]` and `for sample in samples`. Try the [audio buffer](examples/lab/audio_buffer.indy) or [grid buffer](examples/lab/grid_buffer.indy) examples with the CLI to see the shared `buffers` library in use.
 
 Run `node scripts/bench_particles.mjs` to compare the [particle kernel](examples/lab/arena_particles.indy) with checked slices, [packed records](examples/lab/arena_particles_packed.indy), [Indy SIMD](examples/lab/arena_particles_simd.indy), raw memory views, GC arrays, and C compiled to Wasm when Clang is available. Add `--c-simd` to compare Clang's scalar and SIMD-enabled `-O3` builds. Add `--wasm-opt` to measure selected Indy builds before and after Binaryen optimization. The benchmark measures warmed-up updates and verifies the checksums. [Performance](docs/PERFORMANCE.md#particles-layout-and-simd) has a recent run.
+
+Run `node scripts/bench_swarm.mjs` to time the [swarm](examples/lab/web_swarm.indy) step, particle life over a neighbor grid with SIMD, against the same step in [JavaScript](examples/lab/web_swarm.js). Indy is about 2.5 times as fast. The [page](examples/lab/web_swarm.html) adds a WebGL2 shader to the race; [Performance](docs/PERFORMANCE.md#swarm-indy-javascript-and-a-shader) explains why the shader falls behind as the swarm grows.
 
 ## Editors
 
