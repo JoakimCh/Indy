@@ -253,6 +253,41 @@ pub fn Option[T].unwrap_or(self, fallback: T) -> T
     Some(v) => return v
     None => return fallback
 
+pub fn Option[T].unwrap_or_else(self, make: fn() -> T) -> T
+  match self
+    Some(v) => return v
+    None => return make()
+
+pub fn Option[T].expect(self, message: string) -> T
+  match self
+    Some(v) => return v
+    None => panic(message)
+
+pub fn Option[T].map[U](self, f: fn(T) -> U) -> Option[U]
+  match self
+    Some(v) => return Some(f(v))
+    None => return None
+
+pub fn Option[T].and_then[U](self, f: fn(T) -> Option[U]) -> Option[U]
+  match self
+    Some(v) => return f(v)
+    None => return None
+
+pub fn Option[T].filter(self, keep: fn(T) -> bool) -> Option[T]
+  match self
+    Some(v) => return if keep(v) then self else None
+    None => return None
+
+pub fn Option[T].or_else(self, make: fn() -> Option[T]) -> Option[T]
+  match self
+    Some(_) => return self
+    None => return make()
+
+pub fn Option[T].ok_or[E](self, error: E) -> Result[T, E]
+  match self
+    Some(v) => return Ok(v)
+    None => return Err(error)
+
 pub fn Result[T, E].is_ok(self) -> bool
   match self
     Ok(_) => return true
@@ -270,6 +305,41 @@ pub fn Result[T, E].unwrap_or(self, fallback: T) -> T
   match self
     Ok(v) => return v
     Err(_) => return fallback
+
+pub fn Result[T, E].unwrap_or_else(self, make: fn(E) -> T) -> T
+  match self
+    Ok(v) => return v
+    Err(e) => return make(e)
+
+pub fn Result[T, E].expect(self, message: string) -> T
+  match self
+    Ok(v) => return v
+    Err(e) => panic(message + ": " + str(e))
+
+pub fn Result[T, E].unwrap_err(self) -> E
+  match self
+    Ok(_) => panic("unwrap_err of Ok")
+    Err(e) => return e
+
+pub fn Result[T, E].map[U](self, f: fn(T) -> U) -> Result[U, E]
+  match self
+    Ok(v) => return Ok(f(v))
+    Err(e) => return Err(e)
+
+pub fn Result[T, E].map_err[F](self, f: fn(E) -> F) -> Result[T, F]
+  match self
+    Ok(v) => return Ok(v)
+    Err(e) => return Err(f(e))
+
+pub fn Result[T, E].and_then[U](self, f: fn(T) -> Result[U, E]) -> Result[U, E]
+  match self
+    Ok(v) => return f(v)
+    Err(e) => return Err(e)
+
+pub fn Result[T, E].ok(self) -> Option[T]
+  match self
+    Ok(v) => return Some(v)
+    Err(_) => return None
 
 pub fn string_parse_i32(s: string) -> Result[i32, string]
   mut ok = false

@@ -1224,6 +1224,20 @@ An `Option` is a value that may be missing. A `Result` is a value, or the reason
 | `r.is_ok()`, `r.is_err()` | whether the `Result` is `Ok` |
 | `o.unwrap()`, `r.unwrap()` | the value. Stops the program on `None` or `Err`. |
 | `o.unwrap_or(v)`, `r.unwrap_or(v)` | the value, or `v` |
+| `o.unwrap_or_else(f)`, `r.unwrap_or_else(f)` | the value, or what `f()` (for a `Result`, `f(error)`) gives; `f` runs only when needed |
+| `o.expect("why")`, `r.expect("why")` | the value. Stops the program with your message on `None` or `Err`. |
+| `o.map(f)`, `r.map(f)` | `f` applied to the value inside, if there is one: `Some(2).map(fn(x) => x * 10)` is `Some(20)` |
+| `o.and_then(f)`, `r.and_then(f)` | like `map`, for an `f` that gives an `Option` (or `Result`) itself, so it is not wrapped twice |
+| `o.filter(keep)` | the `Option`, or `None` if `keep(value)` is false |
+| `o.or_else(f)` | the `Option` if it is `Some`, or else `f()` |
+| `o.ok_or(e)` | `Ok(value)`, or `Err(e)` for `None` |
+| `r.map_err(f)` | the `Result` with `f` applied to its error |
+| `r.ok()` | `Some(value)` for `Ok`, `None` for `Err` |
+| `r.unwrap_err()` | the error. Stops the program on `Ok`. |
+
+The lambdas these take are expanded in place, so `find(id).map(fn(u) => u.name)` costs no more than the `match` it stands for.
+
+When the branches of an `if` or `match` are a bare `Ok` and `Err` (or `Some` and `None`), each tells part of the type and together they give all of it: `if n < 0 then Err("negative") else Ok(n)` is a `Result[i32, string]`.
 
 ```text
 fn parse_size(text: string) -> Result[Size, string]

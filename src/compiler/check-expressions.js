@@ -1117,7 +1117,23 @@ function unifyBranches(exprs, env, ctx, tools, expected, span, scopes = null) {
   const typeAt = (i, hint) => scoped(i, (e) => typeOfExpr(exprs[i], e, ctx, tools, hint));
   let hint = expected && expected.kind !== "void" ? expected : null;
   if (!hint) {
-    const types = exprs.map((e, i) => (e.kind === "NullLit" ? null : typeAt(i, null))).filter(Boolean);
+    // A branch that cannot be typed alone (a bare None or Err) takes its type from the others.
+    let unsure = null;
+    const types = exprs.map((e, i) => {
+      if (e.kind === "NullLit") return null;
+      try {
+        return typeAt(i, null);
+      } catch (error) {
+        if (!String(error.detail).startsWith("cannot tell which")) throw error;
+        unsure ??= error;
+        return null;
+      }
+    }).filter(Boolean);
+    if (!types.length && unsure) {
+      const joined = joinStdVariants(exprs, (i, hint) => typeAt(i, hint), env, ctx, tools);
+      if (!joined) throw unsure;
+      types.push(joined);
+    }
     if (!types.length) err("null needs a type; give one branch a value or annotate the binding", span);
     hint = types.find((t) => isInt(t) && t.kind !== "i32") ?? types.find((t) => isNullable(t)) ?? types[0];
     if (exprs.some((e) => e.kind === "NullLit") && canBeNullable(hint)) hint = asNullable(hint);
@@ -1132,6 +1148,31 @@ function unifyBranches(exprs, env, ctx, tools, expected, span, scopes = null) {
     }
   });
   return result;
+}
+
+/**
+ * if c then Err("bad") else Ok(n): neither branch says the whole Result, but
+ * together they do. The type the bare Some, None, Ok, and Err branches make
+ * together, or null.
+ */
+function joinStdVariants(exprs, typeAt, env, ctx, tools) {
+  const found = new Map();
+  let owner = null;
+  for (const e of exprs) {
+    if (e.kind === "NullLit") return null;
+    const callee = e.kind === "Call" ? e.callee : e;
+    const name = callee.kind === "Ident" ? callee.name : callee.kind === "Member" && callee.object?.kind === "Ident" ? callee.name : null;
+    const from = callee.kind === "Member" ? callee.object.name : STD_VARIANTS[name];
+    if (!STD_VARIANTS[name] || STD_VARIANTS[name] !== from || (owner && owner !== from)) return null;
+    owner = from;
+    if (e.kind !== "Call") continue;
+    if (e.args.length !== 1 || e.args[0].kind === "LabeledArg") return null;
+    const param = name === "Err" ? "E" : "T";
+    if (!found.has(param)) found.set(param, typeOfExpr(e.args[0], env, ctx, tools));
+  }
+  const template = ctx.structs.get(`$std.${owner}`);
+  if (!template || !template.typeParams.every((p) => found.has(p))) return null;
+  return instantiateStruct(template, template.typeParams.map((p) => found.get(p)), ctx.structs, ctx.profile, exprs[0].span);
 }
 
 const MATCHABLE = new Set(["i32", "u32", "i64", "u64", "bool", "string"]);

@@ -1,0 +1,22 @@
+Some(31)
+None
+None
+Some(ann)
+Err(no cy)
+Ok(bo)
+nobody
+31
+true
+Some(bo)
+Some(4)
+Ok(12)
+Err(negative)
+Err("x" is not an i32)
+Err(17)
+Ok(80)
+19
+negative
+Some(5)
+None
+9
+Some(9)

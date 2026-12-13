@@ -1,0 +1,36 @@
+struct User
+  name: string
+  age: i32
+
+fn find(users: List[User], name: string) -> Option[User]
+  users.find(fn(u) => u.name == name)
+
+fn parse_age(text: string) -> Result[i32, string]
+  text.parse_i32().and_then(fn(n) => if n < 0 then Err("negative") else Ok(n))
+
+fn main()
+  let users: List[User] = [User("ann", 31), User("bo", 7)]
+  print(find(users, "ann").map(fn(u) => u.age))
+  print(find(users, "cy").map(fn(u) => u.age))
+  print(find(users, "bo").and_then(fn(u) => if u.age > 18 then Some(u.name) else None))
+  print(find(users, "ann").and_then(fn(u) => if u.age > 18 then Some(u.name) else None))
+  print(find(users, "cy").ok_or("no cy").map(fn(u) => u.age))
+  print(find(users, "bo").ok_or("no bo").map(fn(u) => u.name))
+  print(find(users, "cy").map(fn(u) => u.name).unwrap_or_else(fn() => "nobody"))
+  print(find(users, "ann").expect("ann is there").age)
+  print(find(users, "ann").filter(fn(u) => u.age < 10).is_none())
+  print(find(users, "cy").or_else(fn() => find(users, "bo")).map(fn(u) => u.name))
+  let half: Option[i32] = Some(8)
+  print(half.map(fn(n) => n / 2).filter(fn(n) => n % 2 == 0))
+  print(parse_age("12"))
+  print(parse_age("-3"))
+  print(parse_age("x"))
+  print(parse_age("x").map_err(fn(e) => e.len))
+  print(parse_age("40").map(fn(n) => n * 2))
+  print(parse_age("bad").unwrap_or_else(fn(e) => e.len))
+  print(parse_age("-1").unwrap_err())
+  print(parse_age("5").ok())
+  print(parse_age("q").ok())
+  print(parse_age("9").expect("a number"))
+  let f = fn(n: i32) -> i32 => n + 1
+  print(half.map(f))
