@@ -62,7 +62,7 @@ export function tyMemView(storage) {
 }
 
 /** The element types a slice or a view can hold, and the bytes each takes. */
-export const SLICE_STORAGES = { u8: 1, u16: 2, i32: 4, u32: 4, i64: 8, u64: 8, f32: 4, f64: 8 };
+export const SLICE_STORAGES = { i8: 1, u8: 1, i16: 2, u16: 2, i32: 4, u32: 4, i64: 8, u64: 8, f32: 4, f64: 8 };
 
 /** The low 32 bits hold the byte offset, the high 32 bits the element count. */
 export function tyMemSlice(storage) {
@@ -79,8 +79,10 @@ export function isVector(t) {
 
 export function memViewStride(t) {
   switch (t.storage) {
+    case "i8":
     case "u8":
       return 1;
+    case "i16":
     case "u16":
       return 2;
     case "i64":
@@ -104,6 +106,8 @@ export function memViewElementType(t) {
     case "u16":
     case "u32":
       return tyU32();
+    case "i8":
+    case "i16":
     case "i32":
       return tyI32();
     case "i64":
@@ -224,6 +228,10 @@ export function resolveAstType(node, structs, aliases = new Map()) {
         return tyMemView("u8");
       case "view_u16":
         return tyMemView("u16");
+      case "view_i8":
+        return tyMemView("i8");
+      case "view_i16":
+        return tyMemView("i16");
       case "view_i64":
         return tyMemView("i64");
       case "view_u32":
@@ -234,6 +242,8 @@ export function resolveAstType(node, structs, aliases = new Map()) {
         return tyMemView("f32");
       case "view_f64":
         return tyMemView("f64");
+      case "slice_i8":
+      case "slice_i16":
       case "slice_u8":
       case "slice_u16":
       case "slice_i32":

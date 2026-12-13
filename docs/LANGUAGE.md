@@ -138,7 +138,7 @@ Float-to-integer conversions saturate instead of trapping: a value past the inte
 
 `bool` is not a number. `if 1` is an error. Write `if n != 0`.
 
-There is no separate 8-bit or 16-bit number type. Byte-sized data lives in linear memory; see [Memory views](#memory-views). `view_u8` reads and writes one byte as a `u32` from 0 through 255, and `view_u16` two bytes as a `u32` from 0 through 65535.
+There is no separate 8-bit or 16-bit number type. Byte-sized data lives in linear memory; see [Memory views](#memory-views). `view_u8` reads and writes one byte as a `u32` from 0 through 255, and `view_u16` two bytes as a `u32` from 0 through 65535. `view_i8` and `view_i16` read the same bytes as a signed `i32`: from -128 through 127, and from -32768 through 32767.
 
 ### Naming a type
 
@@ -1522,6 +1522,8 @@ memory_grow(1)               # add one page, or fail if that would pass the max
 | `load_u64(ptr)` / `store_u64(ptr, n)` | 8-byte `u64` |
 | `load_u16(ptr)` / `store_u16(ptr, n)` | 2 bytes, value 0..65535, held in a `u32` |
 | `load_u8(ptr)` / `store_u8(ptr, byte)` | 1 byte, value 0..255, held in a `u32` |
+| `load_i16(ptr)` / `store_i16(ptr, n)` | 2 bytes, value -32768..32767, held in an `i32` |
+| `load_i8(ptr)` / `store_i8(ptr, n)` | 1 byte, value -128..127, held in an `i32` |
 | `load_f64(ptr)` / `store_f64(ptr, v)` | 8-byte float |
 | `load_f32(ptr)` / `store_f32(ptr, v)` | 4-byte `f32` |
 | `memory_size()` | page count |
@@ -1567,12 +1569,12 @@ A slice is a run of numbers of one type in the arena, with its length. `arena_f3
 | Call | Gives | An element reads as |
 |---|---|---|
 | `arena_u8(n)`, `arena_u16(n)`, `arena_u32(n)` | `slice_u8`, `slice_u16`, `slice_u32` | `u32` |
-| `arena_i32(n)` | `slice_i32` | `i32` |
+| `arena_i8(n)`, `arena_i16(n)`, `arena_i32(n)` | `slice_i8`, `slice_i16`, `slice_i32` | `i32` |
 | `arena_i64(n)`, `arena_u64(n)` | `slice_i64`, `slice_u64` | `i64`, `u64` |
 | `arena_f32(n)` | `slice_f32` | `f32` |
 | `arena_f64(n)` | `slice_f64` | `f64` |
 
-An invalid size, allocation failure, or zero-length request returns an empty slice. Its `.len` is the number of elements. Indexing outside that range traps, even if the address would be inside the same Wasm memory. Writing keeps the bits that fit: a `slice_u8` stores the low 8 bits.
+An invalid size, allocation failure, or zero-length request returns an empty slice. Its `.len` is the number of elements. Indexing outside that range traps, even if the address would be inside the same Wasm memory. Writing keeps the bits that fit: a `slice_u8` or `slice_i8` stores the low 8 bits, so 200 written to a `slice_i8` reads back as -56.
 
 ```text
 fn fill_first(samples: slice_f32)
@@ -1651,6 +1653,8 @@ fn main()
 | `view_u64(ptr)` | `u64` | 8 |
 | `view_u16(ptr)` | `u32` in 0..65535 | 2 |
 | `view_u8(ptr)` | `u32` in 0..255 | 1 |
+| `view_i16(ptr)` | `i32` in -32768..32767 | 2 |
+| `view_i8(ptr)` | `i32` in -128..127 | 1 |
 | `view_f32(ptr)` | `f32` | 4 |
 | `view_f64(ptr)` | `f64` | 8 |
 

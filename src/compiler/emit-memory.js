@@ -490,6 +490,12 @@ export function emitViewLoad(viewT, body, offset) {
     case "u16":
       body.push({ op: "i32.load16_u", ...memarg(1) });
       break;
+    case "i8":
+      body.push({ op: "i32.load8_s", ...memarg(0) });
+      break;
+    case "i16":
+      body.push({ op: "i32.load16_s", ...memarg(1) });
+      break;
     case "i64":
     case "u64":
       body.push({ op: "i64.load", ...memarg(3) });
@@ -516,9 +522,11 @@ export function emitViewStoreAt(viewT, addrIndex, valueIndex, body, offset) {
     case "i32":
       body.push({ op: "i32.store", ...memarg(2) });
       break;
+    case "i8":
     case "u8":
       body.push({ op: "i32.store8", ...memarg(0) });
       break;
+    case "i16":
     case "u16":
       body.push({ op: "i32.store16", ...memarg(1) });
       break;
@@ -550,9 +558,11 @@ export function emitMemViewStore(viewT, viewExpr, indexExpr, valueExpr, env, ctx
     case "i32":
       body.push({ op: "i32.store", ...memarg(2) });
       break;
+    case "i8":
     case "u8":
       body.push({ op: "i32.store8", ...memarg(0) });
       break;
+    case "i16":
     case "u16":
       body.push({ op: "i32.store16", ...memarg(1) });
       break;
@@ -580,6 +590,8 @@ export function emitMemoryBuiltin(name, expr, env, ctx, tools, state) {
     load_i32: ["i32.load", 2],
     load_u8: ["i32.load8_u", 0],
     load_u16: ["i32.load16_u", 1],
+    load_i8: ["i32.load8_s", 0],
+    load_i16: ["i32.load16_s", 1],
     load_i64: ["i64.load", 3],
     load_u32: ["i32.load", 2],
     load_u64: ["i64.load", 3],
@@ -588,6 +600,8 @@ export function emitMemoryBuiltin(name, expr, env, ctx, tools, state) {
     store_i32: ["i32.store", 2],
     store_u8: ["i32.store8", 0],
     store_u16: ["i32.store16", 1],
+    store_i8: ["i32.store8", 0],
+    store_i16: ["i32.store16", 1],
     store_i64: ["i64.store", 3],
     store_u32: ["i32.store", 2],
     store_u64: ["i64.store", 3],
@@ -608,6 +622,8 @@ export function emitMemoryBuiltin(name, expr, env, ctx, tools, state) {
     case "view_i32":
     case "view_u8":
     case "view_u16":
+    case "view_i8":
+    case "view_i16":
     case "view_i64":
     case "view_u32":
     case "view_u64":

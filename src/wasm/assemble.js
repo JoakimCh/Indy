@@ -562,6 +562,10 @@ function encodeInstr(ins, ctx) {
       return [0x00];
     case "i32.load":
       return bytes(0x28, ...u32(ins.align ?? 2), ...u32(ins.offset ?? 0));
+    case "i32.load8_s":
+      return bytes(0x2c, ...u32(ins.align ?? 0), ...u32(ins.offset ?? 0));
+    case "i32.load16_s":
+      return bytes(0x2e, ...u32(ins.align ?? 1), ...u32(ins.offset ?? 0));
     case "i32.load8_u":
       return bytes(0x2d, ...u32(ins.align ?? 0), ...u32(ins.offset ?? 0));
     case "i32.load16_u":

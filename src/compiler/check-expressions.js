@@ -48,7 +48,7 @@ export function optionArg(t, ctx) {
 
 const BUILTIN_TYPE_NAMES = new Set([
   "i32", "i64", "u32", "u64", "f32", "f64", "bool", "string", "Extern",
-  "view_i32", "view_u8", "view_u16", "view_i64", "view_u32", "view_u64", "view_f32", "view_f64",
+  "view_i32", "view_i8", "view_u8", "view_i16", "view_u16", "view_i64", "view_u32", "view_u64", "view_f32", "view_f64",
   "slice_f32", "slice_f64", "f32x4", "mask32x4",
 ]);
 

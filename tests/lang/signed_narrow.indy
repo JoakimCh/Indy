@@ -1,0 +1,33 @@
+memory 1..2
+
+fn main()
+  store_i8(0, -5)
+  print(load_i8(0))
+  print(load_u8(0))
+  store_i16(2, -300)
+  print(load_i16(2))
+  print(load_u16(2))
+  store_i8(4, 200)
+  print(load_i8(4))
+  let bytes = view_i8(8)
+  bytes[0] = 127
+  bytes[1] = 128
+  print(bytes[0])
+  print(bytes[1])
+  let words = view_i16(16)
+  words[1] = 40000
+  print(words[1])
+  arena_init(1)
+  let pcm = arena_i16(4)
+  for i in 0..pcm.len
+    pcm[i] = (i - 2) * 10000
+  print(pcm[0])
+  print(pcm[3])
+  mut total = 0
+  for sample in pcm
+    total += sample
+  print(total)
+  let deltas = arena_i8(3)
+  deltas[0] = -1
+  print(deltas[0] + deltas[1])
+  print(deltas.sub(1, 2).len)
