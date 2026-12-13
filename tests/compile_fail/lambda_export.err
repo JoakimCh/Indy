@@ -1,0 +1,1 @@
+a function value (fn(i32) -> i32) cannot cross the JavaScript boundary yet

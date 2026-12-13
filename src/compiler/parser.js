@@ -92,6 +92,29 @@ class Parser {
   }
 
   parseType() {
+    if (this.at("FN")) {
+      // fn(i32, i32) -> bool: a function value's type. No arrow means no result.
+      const start = this.advance();
+      this.expect("LPAREN", "expected ( after fn in a type");
+      const params = [];
+      while (!this.at("RPAREN")) {
+        params.push(this.parseType());
+        if (!this.at("COMMA")) break;
+        this.advance();
+      }
+      this.expect("RPAREN", "expected ) after the parameter types");
+      let returnType = null;
+      if (this.at("ARROW")) {
+        this.advance();
+        returnType = this.parseType();
+      }
+      let ty = { kind: "TypeFn", params, returnType, span: spanOf(start) };
+      if (!returnType && this.at("QUESTION")) {
+        const q = this.advance();
+        ty = ast.typeNullable(ty, spanOf(q));
+      }
+      return ty;
+    }
     if (this.at("LPAREN")) {
       // (i32, string): a tuple of values.
       const start = this.advance();
@@ -195,8 +218,54 @@ class Parser {
     return args;
   }
 
+  /**
+   * fn(a, b) => a + b, or fn(x) followed by an indented body. A parameter's
+   * type can be left out where the lambda's type is known from its use.
+   */
+  parseLambda() {
+    const start = this.expect("FN");
+    this.expect("LPAREN", "expected ( after fn");
+    const params = [];
+    while (!this.at("RPAREN")) {
+      const pname = this.expect("IDENT", "expected a parameter name");
+      let ptype = null;
+      if (this.at("COLON")) {
+        this.advance();
+        ptype = this.parseType();
+      }
+      params.push(ast.param(pname.value, ptype, spanOf(pname)));
+      if (!this.at("COMMA")) break;
+      this.advance();
+    }
+    this.expect("RPAREN", "expected ) after the lambda's parameters");
+    let returnType = null;
+    if (this.at("ARROW")) {
+      this.advance();
+      returnType = this.parseType();
+    }
+    if (this.at("FATARROW")) {
+      this.advance();
+      const value = this.parseExpr();
+      return { kind: "Lambda", params, returnType, value, body: null, span: spanOf(start) };
+    }
+    if (this.at("NEWLINE") && this.tokens[this.pos + 1]?.kind === "INDENT") {
+      this.advance();
+      const body = this.parseBlock();
+      return { kind: "Lambda", params, returnType, value: null, body, span: spanOf(start) };
+    }
+    const t = this.peek();
+    throw new ParseError("expected => and a value, or a new line and an indented body, after the lambda's parameters", t.line, t.col);
+  }
+
+  /** The end of a simple statement: a new line, or a lambda's body that just ended. */
+  endStatement(msg) {
+    if (this.tokens[this.pos - 1]?.kind === "DEDENT" && !this.at("NEWLINE")) return;
+    this.expect("NEWLINE", msg);
+  }
+
   parsePrimary() {
     const t = this.peek();
+    if (this.at("FN")) return this.parseLambda();
     if (this.at("INT")) {
       this.advance();
       return ast.intLit(t.value, spanOf(t), t.raw);
@@ -594,7 +663,7 @@ class Parser {
       this.expect("RPAREN", "expected ) after the names");
       this.expect("EQ", "expected =");
       const init = this.parseExpr();
-      this.expect("NEWLINE", "expected newline after binding");
+      this.endStatement("expected newline after binding");
       const stmt = ast.letStmt(null, null, init, spanOf(start), mutable);
       stmt.names = names;
       return stmt;
@@ -607,7 +676,7 @@ class Parser {
     }
     this.expect("EQ", "expected =");
     const init = this.parseExpr();
-    this.expect("NEWLINE", "expected newline after binding");
+    this.endStatement("expected newline after binding");
     return ast.letStmt(name.value, type, init, spanOf(start), mutable);
   }
 
@@ -684,7 +753,7 @@ class Parser {
       const start = this.advance();
       let value = null;
       if (!this.at("NEWLINE")) value = this.parseExpr();
-      this.expect("NEWLINE", "expected newline after return");
+      this.endStatement("expected newline after return");
       return ast.returnStmt(value, spanOf(start));
     }
 
@@ -797,29 +866,29 @@ class Parser {
     if (this.at("PLUSPLUS") || this.at("MINUSMINUS")) {
       const op = this.advance();
       const target = this.parseExpr();
-      this.expect("NEWLINE", "expected newline");
+      this.endStatement("expected newline");
       return ast.updateStmt(target, op.kind === "PLUSPLUS" ? "++" : "--", null, spanOf(start));
     }
     const expr = this.parseExpr();
     if (this.at("EQ")) {
       this.advance();
       const value = this.parseExpr();
-      this.expect("NEWLINE", "expected newline");
+      this.endStatement("expected newline");
       return ast.assignStmt(expr, value, spanOf(start));
     }
     const compound = COMPOUND_OPS[this.peek()?.kind];
     if (compound) {
       this.advance();
       const value = this.parseExpr();
-      this.expect("NEWLINE", "expected newline");
+      this.endStatement("expected newline");
       return ast.updateStmt(expr, compound, value, spanOf(start));
     }
     if (this.at("PLUSPLUS") || this.at("MINUSMINUS")) {
       const op = this.advance();
-      this.expect("NEWLINE", "expected newline");
+      this.endStatement("expected newline");
       return ast.updateStmt(expr, op.kind === "PLUSPLUS" ? "++" : "--", null, spanOf(start));
     }
-    this.expect("NEWLINE", "expected newline");
+    this.endStatement("expected newline");
     return ast.exprStmt(expr, spanOf(start));
   }
 
@@ -968,10 +1037,11 @@ class Parser {
       name = method.value;
       // fn Stack[T].push(...): T belongs to the struct.
       ownerParams = typeParams;
-      typeParams = null;
-      if (this.at("LBRACK")) {
+      // fn List[T].map[U](...): U is the method's own.
+      typeParams = this.parseTypeParams();
+      if (typeParams && !ownerParams) {
         const t = this.peek();
-        throw new ParseError("a method takes the type parameters of its struct, not its own", t.line, t.col);
+        throw new ParseError("a method's own type parameters need a generic struct, as in fn List[T].map[U]", t.line, t.col);
       }
     }
     this.expect("LPAREN");

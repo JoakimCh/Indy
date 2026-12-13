@@ -126,8 +126,14 @@ export function canBeNullable(t) {
     t.kind === "struct" ||
     t.kind === "array" ||
     t.kind === "string" ||
-    t.kind === "Extern"
+    t.kind === "Extern" ||
+    t.kind === "func"
   );
+}
+
+/** fn(A, B) -> R: the type of a function value (a closure). ret is void for none. */
+export function tyFunc(params, ret) {
+  return { kind: "func", params, ret };
 }
 
 export function typeEquals(a, b) {
@@ -137,6 +143,7 @@ export function typeEquals(a, b) {
   if (a.kind === "array") return typeEquals(a.element, b.element);
   if (a.kind === "nullable") return typeEquals(a.inner, b.inner);
   if (a.kind === "tuple") return a.elements.length === b.elements.length && a.elements.every((e, i) => typeEquals(e, b.elements[i]));
+  if (a.kind === "func") return a.params.length === b.params.length && a.params.every((p, i) => typeEquals(p, b.params[i])) && typeEquals(a.ret, b.ret);
   if (isLinearView(a)) return a.storage === b.storage;
   return true;
 }
@@ -156,6 +163,7 @@ export function typeName(t) {
   if (t.kind === "tuple") return `(${t.elements.map(typeName).join(", ")})`;
   if (t.kind === "memview") return `view_${t.storage}`;
   if (t.kind === "memslice") return `slice_${t.storage}`;
+  if (t.kind === "func") return `fn(${t.params.map(typeName).join(", ")})${t.ret.kind === "void" ? "" : ` -> ${typeName(t.ret)}`}`;
   return t.kind;
 }
 
@@ -234,6 +242,14 @@ export function resolveAstType(node, structs, aliases = new Map(), profile = "st
     if (element.kind === "tuple") typeError("an array cannot hold tuples; use a struct", node.span);
     return tyArray(element);
   }
+  if (node.kind === "TypeFn") {
+    const params = node.params.map((p) => resolveAstType(p, structs, aliases, profile));
+    const ret = node.returnType ? resolveAstType(node.returnType, structs, aliases, profile) : { kind: "void" };
+    if ([...params, ret].some((t) => t.kind === "tuple")) typeError("a function value cannot take or give a tuple yet", node.span);
+    return tyFunc(params, ret);
+  }
+  // A type the compiler has already worked out, in a node it made itself.
+  if (node.kind === "TypeResolved") return node.type;
   if (node.kind === "TypeTuple") {
     const elements = node.elements.map((e) => resolveAstType(e, structs, aliases, profile));
     if (elements.some((e) => e.kind === "tuple")) typeError("a tuple cannot hold another tuple", node.span);
@@ -322,12 +338,12 @@ export function isRefType(t) {
   const u = unwrapNullable(t);
   return (
     u &&
-    (u.kind === "struct" || u.kind === "array" || u.kind === "string" || u.kind === "Extern")
+    (u.kind === "struct" || u.kind === "array" || u.kind === "string" || u.kind === "Extern" || u.kind === "func")
   );
 }
 
 export function refNeedsInit(t) {
   if (!t) return false;
-  if (t.kind === "struct" || t.kind === "array") return true;
+  if (t.kind === "struct" || t.kind === "array" || t.kind === "func") return true;
   return false;
 }

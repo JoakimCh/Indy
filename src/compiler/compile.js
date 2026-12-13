@@ -31,6 +31,7 @@ import {
   isNullable,
   unwrapNullable,
   asNullable,
+  refNeedsInit,
   isRefType,
 } from "./types.js";
 import {
@@ -48,6 +49,7 @@ import {
   becomeMethodCall,
   noTextError,
   toStrMethod,
+  freeNames,
   subscriptAsIndex,
   typeOfExpr,
   parseCall,
@@ -56,6 +58,7 @@ import { lookupName, moduleRecord, visibleMember } from "./resolve-names.js";
 import { optimizeFunctions } from "./optimize.js";
 import { ARENA_MODULE } from "./arena.js";
 import { STD_MODULE } from "./std.js";
+import { closureName } from "../wasm/heap-types.js";
 import { SIMD_ARITHMETIC, SIMD_BUILTINS } from "./simd.js";
 import { emitWat } from "./emit_wat.js";
 import { assemble } from "../wasm/assemble.js";
@@ -450,7 +453,7 @@ function analyze(program) {
     const info = {
       name: fn.name,
       generic: true,
-      typeParams: fn.typeParams ?? fn.ownerParams,
+      typeParams: [...(fn.ownerParams ?? []), ...(fn.typeParams ?? [])],
       node: fn,
       shortName: label,
       moduleName: fn.moduleName || null,
@@ -507,6 +510,8 @@ function analyze(program) {
       if (slice) err(`${typeName(slice)} cannot cross the JavaScript boundary directly`, fn.span);
       const vector = [returnType, ...params.map((p) => p.type)].find(isVector);
       if (vector) err(`${typeName(vector)} cannot cross the JavaScript boundary directly. Share a buffer offset and length instead.`, fn.span);
+      const func = [returnType, ...params.map((p) => p.type)].find((type) => unwrapNullable(type).kind === "func");
+      if (func) err(`a function value (${typeName(func)}) cannot cross the JavaScript boundary yet`, fn.span);
     }
     if (fn.extern) {
       for (const p of params) assertHostType(unwrapNullable(p.type), p.name, fn.span);
@@ -641,6 +646,7 @@ function analyze(program) {
     methods,
     genericMethods,
     pendingInstances: [],
+    lambdaCount: 0,
     baseAliases: aliases,
     makeInfo: (fn, scope) => {
       // The signature of a generic function's copy, with its types filled in.
@@ -851,6 +857,58 @@ function lower(program, ctx, optimize) {
   const ensureTypeHeap = (type) => {
     const inner = unwrapNullable(type);
     if (inner.kind === "array") ensureArrayHeap(inner.element);
+    if (inner.kind === "func") ensureClosureHeap(inner);
+  };
+
+  // A function value is a closure: a struct whose first field is the code,
+  // of the signature type (closure, params...) -> result. Each lambda's
+  // closure is a subtype that adds the values it captured.
+  const ensureClosureHeap = (funcType) => {
+    const key = typeName(funcType);
+    const base = `struct:${closureName(funcType)}`;
+    if (heapIndex.has(base)) return { baseIdx: heapIndex.get(base), sigIdx: heapIndex.get(`sig:${key}`) };
+    const sigIdx = heapTypes.length;
+    heapIndex.set(`sig:${key}`, sigIdx);
+    heapTypes.push({
+      kind: "func",
+      name: `sig:${key}`,
+      params: [funcType, ...funcType.params],
+      results: funcType.ret.kind === "void" ? [] : [funcType.ret],
+    });
+    const baseIdx = heapTypes.length;
+    heapIndex.set(base, baseIdx);
+    heapTypes.push({ kind: "struct", name: closureName(funcType), fields: [{ name: "code", type: { kind: "sigref", key }, mutable: false }] });
+    for (const t of [...funcType.params, funcType.ret]) ensureTypeHeap(t);
+    return { baseIdx, sigIdx };
+  };
+
+  const ensureLambdaHeap = (name, funcType, captureTypes) => {
+    const { baseIdx } = ensureClosureHeap(funcType);
+    const idx = heapTypes.length;
+    heapIndex.set(`struct:${name}`, idx);
+    heapTypes.push({
+      kind: "struct",
+      name,
+      supertype: baseIdx,
+      fields: [
+        { name: "code", type: { kind: "sigref", key: typeName(funcType) }, mutable: false },
+        ...captureTypes.map((type, i) => ({ name: `c${i}`, type, mutable: false })),
+      ],
+    });
+    captureTypes.forEach(ensureTypeHeap);
+    return idx;
+  };
+
+  // A mut variable that a lambda uses lives in a box, so the function and
+  // the lambda share it.
+  const ensureBoxHeap = (type) => {
+    const name = boxName(type);
+    if (heapIndex.has(`struct:${name}`)) return heapIndex.get(`struct:${name}`);
+    const idx = heapTypes.length;
+    heapIndex.set(`struct:${name}`, idx);
+    heapTypes.push({ kind: "struct", name, fields: [{ name: "value", type, mutable: true }] });
+    ensureTypeHeap(type);
+    return idx;
   };
 
   for (const name of ctx.structs.keys()) ensureStructHeap(name);
@@ -928,6 +986,9 @@ function lower(program, ctx, optimize) {
     intern,
     ensureStructHeap,
     ensureArrayHeap,
+    ensureClosureHeap,
+    ensureLambdaHeap,
+    ensureBoxHeap,
     funcIndex,
     importIndex,
     heapTypes,
@@ -949,6 +1010,10 @@ function lower(program, ctx, optimize) {
       },
     };
     const ir = { name, params, returnType, locals: [], allLocals: locals, body };
+    if (typeof build === "object") {
+      ir.sigKey = build.sigKey;
+      build = build.build;
+    }
     funcIris.push(ir);
     build(state, helperTools());
     ir.locals = locals.slice(params.length);
@@ -1131,7 +1196,7 @@ function wasmValType(t) {
 
 function lowerFunction(fn, ctx, tools) {
   // A copy of a generic function sees its type parameters as type names.
-  const scope = ctx.funcs.get(fn.name)?.typeScope;
+  const scope = ctx.funcs.get(fn.name)?.typeScope ?? fn.typeScope;
   if (!scope) return lowerFunctionBody(fn, ctx, tools);
   const saved = ctx.aliases;
   ctx.aliases = scope;
@@ -1186,7 +1251,23 @@ function lowerFunctionBody(fn, ctx, tools) {
     nonNegLocals: new Set(),
     self: fn.name,
     mutResults: fn.params.flatMap((p, i) => (p.mutable ? [i] : [])),
+    // mut variables a lambda uses: by name, then by local once declared.
+    boxedNames: capturedMutNames(fn.body),
+    boxedLocals: new Set(),
   };
+  if (fn.lambda) {
+    // The closure comes in as its general type; read the values it carries
+    // into locals of the names the body uses.
+    const { closureIdx, captures } = fn.lambda;
+    const self = addLocal("$self", asNullable({ kind: "struct", name: `$closure:${fn.name}` }), false);
+    body.push({ op: "local.get", index: 0 }, { op: "ref.cast", typeIdx: closureIdx }, { op: "local.set", index: self });
+    captures.forEach((c, i) => {
+      const index = addLocal(c.name, c.boxed ? c.stored : c.type, c.boxed, fn.span);
+      env.types.set(c.name, c.type);
+      body.push({ op: "local.get", index: self }, { op: "struct.get", typeIdx: closureIdx, fieldIdx: i + 1 }, { op: "local.set", index });
+      if (c.boxed) fnState.boxedLocals.add(index);
+    });
+  }
 
   const typeExpr = (expr, expected = null) =>
     typeOfExpr(expr, env, ctx, tools, expected);
@@ -1304,7 +1385,7 @@ function lowerFunctionBody(fn, ctx, tools) {
     ctx.currentModule = callee.moduleName || ctx.entryModule;
 
     const resultType = info.returnType;
-    const isRef = (t) => t.kind === "struct" || t.kind === "array";
+    const isRef = (t) => refNeedsInit(t);
     const resultParts = resultType.kind === "void" ? [] : resultType.kind === "tuple" ? resultType.elements : [resultType];
     const result = resultType.kind === "void"
       ? null
@@ -1376,6 +1457,7 @@ function lowerFunctionBody(fn, ctx, tools) {
     locals: locals.slice(fn.params.length),
     allLocals: locals,
     body,
+    ...(fn.sigKey ? { sigKey: fn.sigKey } : {}),
   };
 }
 
@@ -1409,6 +1491,15 @@ function emitExpression(expr, env, ctx, tools, state, expected = null) {
         emitConstValue(hit.c, tools, body);
         break;
       }
+      if (hit?.kind === "func") {
+        emitFunctionValue(hit.fn, t, tools, state);
+        break;
+      }
+      if (state.fnState?.boxedLocals?.has(state.localIndex.get(expr.name))) {
+        body.push({ op: "local.get", index: state.localIndex.get(expr.name) });
+        body.push({ op: "struct.get", typeIdx: tools.ensureBoxHeap(t), fieldIdx: 0 });
+        break;
+      }
       if (hit?.kind === "var") {
         body.push({ op: "global.get", gid: hit.v.gid });
         break;
@@ -1429,7 +1520,7 @@ function emitExpression(expr, env, ctx, tools, state, expected = null) {
           isNullable(storage) &&
           envT &&
           !isNullable(envT) &&
-          (envT.kind === "struct" || envT.kind === "array")
+          refNeedsInit(envT)
         ) {
           body.push({ op: "ref.as_non_null" });
         }
@@ -1453,6 +1544,9 @@ function emitExpression(expr, env, ctx, tools, state, expected = null) {
       body.push({ op: "array.new_default", typeIdx });
       break;
     }
+    case "Lambda":
+      emitLambda(expr, t, env, ctx, tools, state);
+      break;
     case "ArrayLit": {
       const el = t.element;
       const typeIdx = tools.ensureArrayHeap(el);
@@ -1491,6 +1585,7 @@ function emitExpression(expr, env, ctx, tools, state, expected = null) {
           const hit = visibleMember(mod, expr.name, ctx, expr.span);
           if (hit?.kind === "const") emitConstValue(hit.c, tools, body);
           else if (hit?.kind === "var") body.push({ op: "global.get", gid: hit.v.gid });
+          else if (hit?.kind === "func") emitFunctionValue(hit.fn, t, tools, state);
           break;
         }
       }
@@ -1570,7 +1665,18 @@ function emitExpression(expr, env, ctx, tools, state, expected = null) {
       emitSliceRange(expr, t, env, ctx, tools, state);
       break;
     case "Call": {
-      const { constructorExpr, fn, receiver, variant } = tools.calls.get(expr);
+      const { constructorExpr, fn, receiver, variant, closure } = tools.calls.get(expr);
+      if (closure) {
+        // The closure is the first argument; its first field is the code.
+        const { baseIdx, sigIdx } = tools.ensureClosureHeap(closure);
+        const held = state.addLocal(`$fn${state.locals.length}`, asNullable(closure), true);
+        emitExpression(expr.callee, env, ctx, tools, state, closure);
+        body.push({ op: "local.tee", index: held }, { op: "ref.as_non_null" });
+        expr.args.forEach((arg, i) => emitExpression(arg, env, ctx, tools, state, closure.params[i]));
+        body.push({ op: "local.get", index: held }, { op: "struct.get", typeIdx: baseIdx, fieldIdx: 0 });
+        body.push({ op: "call_ref", typeIdx: sigIdx });
+        break;
+      }
       if (constructorExpr) {
         emitExpression(constructorExpr, env, ctx, tools, state);
         break;
@@ -1707,6 +1813,11 @@ function emitExpression(expr, env, ctx, tools, state, expected = null) {
         if (fn.op !== "nop") body.push({ op: fn.op });
         break;
       }
+      for (const arg of expr.args) {
+        if (arg.kind === "MutArg" && arg.target.kind === "Ident" && state.fnState?.boxedLocals?.has(state.localIndex.get(arg.target.name))) {
+          err(`'${arg.target.name}' is used by a lambda, so it cannot be passed as mut; copy it into another local first`, arg.span);
+        }
+      }
       if (expandsAtCall(fn, state, tools)) {
         state.fnState.expandInline(fn, expr, receiver);
         break;
@@ -1805,7 +1916,7 @@ function emitExpression(expr, env, ctx, tools, state, expected = null) {
       }
       if (isRefType(lt)) {
         const kind = unwrapNullable(lt).kind;
-        if (kind === "struct" || kind === "array") body.push({ op: "ref.eq" });
+        if (kind === "struct" || kind === "array" || kind === "func") body.push({ op: "ref.eq" });
         else body.push({ op: "call_import", importKey: "env.__indy_ref_eq" });
         if (expr.op === "!=") body.push({ op: "i32.eqz" });
         break;
@@ -2097,6 +2208,8 @@ function emitNull(nullableType, tools, body) {
     body.push({ op: "ref.null", heap: "struct", typeIdx: tools.ensureStructHeap(inner.name) });
   } else if (inner.kind === "array") {
     body.push({ op: "ref.null", heap: "array", typeIdx: tools.ensureArrayHeap(inner.element) });
+  } else if (inner.kind === "func") {
+    body.push({ op: "ref.null", heap: "struct", typeIdx: tools.ensureClosureHeap(inner).baseIdx });
   } else {
     body.push({ op: "ref.null", heap: "extern" });
   }
@@ -2109,7 +2222,7 @@ function emitNullCoalesce(expr, env, ctx, tools, state, resultT) {
   // Non-nullable ref locals are non-defaultable; keep temps nullable.
   const tmp = state.addLocal(`$qq${state.locals.length}`, nullT, true);
   const outT =
-    resultT.kind === "struct" || resultT.kind === "array" ? asNullable(resultT) : resultT;
+    refNeedsInit(resultT) ? asNullable(resultT) : resultT;
   const out = state.addLocal(`$qqo${state.locals.length}`, outT, true);
   emitExpression(expr.left, env, ctx, tools, state, nullT);
   body.push({ op: "local.set", index: tmp });
@@ -2123,7 +2236,7 @@ function emitNullCoalesce(expr, env, ctx, tools, state, resultT) {
   body.push({ op: "local.set", index: out });
   body.push({ op: "end" });
   body.push({ op: "local.get", index: out });
-  if (resultT.kind === "struct" || resultT.kind === "array") {
+  if (refNeedsInit(resultT)) {
     body.push({ op: "ref.as_non_null" });
   }
 }
@@ -2722,6 +2835,89 @@ function emitMemoryBuiltin(name, expr, env, ctx, tools, state) {
   }
 }
 
+/** The names of mut variables that a lambda in this body uses. */
+function capturedMutNames(block) {
+  const used = new Set();
+  const muts = new Set();
+  const visit = (node) => {
+    if (!node || typeof node !== "object") return;
+    if (Array.isArray(node)) return node.forEach(visit);
+    if (node.kind === "Lambda") {
+      for (const name of freeNames(node)) used.add(name);
+      return;
+    }
+    if (node.kind === "Let" && node.mutable && node.name) muts.add(node.name);
+    for (const [key, value] of Object.entries(node)) if (key !== "span" && value && typeof value === "object") visit(value);
+  };
+  visit(block);
+  return new Set([...muts].filter((name) => used.has(name)));
+}
+
+/** `$box:i32`: the struct a mut variable lives in when a lambda uses it. */
+function boxName(type) {
+  return `$box:${typeName(type)}`;
+}
+
+function boxType(type) {
+  return { kind: "struct", name: boxName(type) };
+}
+
+/**
+ * A lambda: its body becomes a function of its own, queued to be compiled,
+ * and here a closure is made with the values it uses from around it. A mut
+ * variable is shared through its box; anything else is copied.
+ */
+function emitLambda(expr, ft, env, ctx, tools, state) {
+  const { body } = state;
+  const captures = [];
+  for (const name of freeNames(expr)) {
+    if (!env.types.has(name) || !state.localIndex.has(name)) continue;
+    const index = state.localIndex.get(name);
+    captures.push({ name, type: env.types.get(name), boxed: !!state.fnState?.boxedLocals?.has(index), index });
+  }
+  const name = `$lambda.${ctx.lambdaCount++}`;
+  const stored = captures.map((c) => (c.boxed ? asNullable(boxType(c.type)) : c.type));
+  const closureIdx = tools.ensureLambdaHeap(`$closure:${name}`, ft, stored);
+  for (const c of captures) if (c.boxed) tools.ensureBoxHeap(c.type);
+  const resolved = (type) => ({ kind: "TypeResolved", type });
+  ctx.pendingInstances.push({
+    kind: "FnDef",
+    name,
+    shortName: "lambda",
+    moduleName: ctx.currentModule,
+    typeScope: ctx.aliases,
+    params: [
+      { name: "$closure", type: resolved(ft), span: expr.span },
+      ...expr.params.map((p, i) => ({ name: p.name, type: resolved(ft.params[i]), span: p.span })),
+    ],
+    returnType: ft.ret.kind === "void" ? null : resolved(ft.ret),
+    body: expr.body ?? { kind: "Block", stmts: [{ kind: "ExprStmt", expr: expr.value, span: expr.value.span }], span: expr.span },
+    span: expr.span,
+    lambda: { closureIdx, captures: captures.map((c, i) => ({ ...c, stored: stored[i] })) },
+    sigKey: `sig:${typeName(ft)}`,
+  });
+  body.push({ op: "ref.func", func: name });
+  for (const c of captures) {
+    if (c.boxed) body.push({ op: "local.get", index: c.index });
+    else emitExpression({ kind: "Ident", name: c.name, span: expr.span }, env, ctx, tools, state, c.type);
+  }
+  body.push({ op: "struct.new", typeIdx: closureIdx });
+}
+
+/** A named function as a value: a closure around a small function that calls it. */
+function emitFunctionValue(fn, ft, tools, state) {
+  const { baseIdx } = tools.ensureClosureHeap(ft);
+  const name = tools.helper(`$fnref.${fn.name}`, [ft, ...ft.params], ft.ret, {
+    sigKey: `sig:${typeName(ft)}`,
+    build: (helperState) => {
+      ft.params.forEach((_, i) => helperState.body.push({ op: "local.get", index: i + 1 }));
+      if (fn.extern) helperState.body.push({ op: "call_import", importKey: `${fn.importModule}.${fn.name}` });
+      else helperState.body.push({ op: "call", func: fn.arena ?? fn.name });
+    },
+  });
+  state.body.push({ op: "ref.func", func: name }, { op: "struct.new", typeIdx: baseIdx });
+}
+
 function emitStr(expr, env, ctx, tools, state) {
   const t = typeOfExpr(expr, env, ctx, tools);
   if (t.kind === "string") {
@@ -2984,6 +3180,19 @@ function bindPlace(target, env, ctx, tools, state) {
     }
     const type = env.types.get(target.name);
     const index = state.localIndex.get(target.name);
+    if (state.fnState?.boxedLocals?.has(index)) {
+      const typeIdx = tools.ensureBoxHeap(type);
+      return {
+        type,
+        capture() {},
+        load() {
+          body.push({ op: "local.get", index }, { op: "struct.get", typeIdx, fieldIdx: 0 });
+        },
+        store(val) {
+          body.push({ op: "local.get", index }, { op: "local.get", index: val }, { op: "struct.set", typeIdx, fieldIdx: 0 });
+        },
+      };
+    }
     return {
       type,
       capture() {},
@@ -3410,6 +3619,9 @@ function emitStmt(stmt, ctxx) {
         break;
       }
       if (declared.has(stmt.name)) err(`redeclaration of '${stmt.name}'`, stmt.span);
+      if (stmt.init.kind === "Lambda" && !env.types.has(stmt.name) && freeNames(stmt.init).has(stmt.name) && !lookupName(stmt.name, env, ctx)) {
+        err(`a lambda cannot call itself by the name it is being given; write a named fn ${stmt.name}(...) instead`, stmt.init.span);
+      }
       const annotation = stmt.type ? resolve(stmt.type) : null;
       const initT = typeExpr(stmt.init, annotation);
       const t = annotation ?? initT;
@@ -3418,6 +3630,16 @@ function emitStmt(stmt, ctxx) {
         err(`let type ${typeName(t)} != init ${typeName(initT)}${conversionHint(initT, t)}`, stmt.span);
       }
       emitExpr(stmt.init, t);
+      if (stmt.mutable && fnState.boxedNames.has(stmt.name) && t.kind !== "tuple") {
+        // A lambda uses this variable: keep it in a box both can reach.
+        body.push({ op: "struct.new", typeIdx: tools.ensureBoxHeap(t) });
+        const idx = addLocal(stmt.name, asNullable(boxType(t)), true, stmt.span);
+        fnState.boxedLocals.add(idx);
+        env.types.set(stmt.name, t);
+        declared.add(stmt.name);
+        body.push({ op: "local.set", index: idx });
+        break;
+      }
       if (t.kind === "tuple") {
         const base = ctxx.locals.length;
         t.elements.forEach((e, i) => addLocal(`${stmt.name}.${i}`, e, !!stmt.mutable, stmt.span));
@@ -3485,6 +3707,12 @@ function emitStmt(stmt, ctxx) {
         const t = env.types.get(stmt.target.name);
         const vt = typeExpr(stmt.value, t);
         if (!isAssignable(vt, t)) err(`assign type mismatch: ${typeName(vt)} into ${typeName(t)}${conversionHint(vt, t)}`, stmt.span);
+        if (fnState.boxedLocals.has(localIndex.get(stmt.target.name))) {
+          body.push({ op: "local.get", index: localIndex.get(stmt.target.name) });
+          emitExpr(stmt.value, t);
+          body.push({ op: "struct.set", typeIdx: tools.ensureBoxHeap(t), fieldIdx: 0 });
+          break;
+        }
         emitExpr(stmt.value, t);
         if (t.kind === "tuple") {
           const base = localIndex.get(stmt.target.name);
@@ -3614,7 +3842,7 @@ function emitStmt(stmt, ctxx) {
       pushLabel(state, "if");
       const saved = saveBinding(env, localIndex, mutableLocals, stmt.name);
       const bindStorage =
-        inner.kind === "struct" || inner.kind === "array" ? asNullable(inner) : inner;
+        refNeedsInit(inner) ? asNullable(inner) : inner;
       const bindIdx = addLocal(stmt.name, bindStorage, false, stmt.span);
       env.types.set(stmt.name, inner);
       body.push({ op: "local.get", index: tmp });
@@ -3701,6 +3929,9 @@ function countNodes(node) {
 
 function mutArgLocal(arg, fn, taken, state) {
   const local = arg.target.name;
+  if (state.fnState?.boxedLocals?.has(state.localIndex.get(local))) {
+    err(`'${local}' is used by a lambda, so it cannot be passed as mut; copy it into another local first`, arg.span);
+  }
   if (!state.mutableLocals.get(local)) {
     err(`'${local}' is not mutable — did you mean \`mut ${local}\`?`, arg.target.span);
   }
@@ -3732,7 +3963,15 @@ function emitTupleAssign(stmt, ctxx, state) {
   });
   emitExpr(stmt.value, hint ?? vt);
   for (let i = targets.length - 1; i >= 0; i--) {
-    body.push(types[i] ? { op: "local.set", index: localIndex.get(targets[i].name) } : { op: "drop" });
+    const index = types[i] ? localIndex.get(targets[i].name) : null;
+    if (index !== null && state.fnState?.boxedLocals?.has(index)) {
+      // A variable a lambda shares: through its box.
+      const held = state.addLocal(`$val${state.locals.length}`, types[i], true);
+      body.push({ op: "local.set", index: held }, { op: "local.get", index }, { op: "local.get", index: held });
+      body.push({ op: "struct.set", typeIdx: ctxx.tools.ensureBoxHeap(types[i]), fieldIdx: 0 });
+      continue;
+    }
+    body.push(index !== null ? { op: "local.set", index } : { op: "drop" });
   }
 }
 

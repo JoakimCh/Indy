@@ -40,11 +40,42 @@ export class LexError extends Error {
   }
 }
 
+/**
+ * Whether the tokens of this line end with a lambda's header, `fn(a, b)` or
+ * `fn(a: i32) -> i32`, so that its body follows on the next lines.
+ */
+function endsWithLambdaHeader(tokens, from) {
+  let fn = -1;
+  for (let k = tokens.length - 1; k >= from; k--) {
+    if (tokens[k].kind === "FN") {
+      fn = k;
+      break;
+    }
+  }
+  if (fn < 0 || tokens[fn + 1]?.kind !== "LPAREN") return false;
+  let depth = 0;
+  let k = fn + 1;
+  for (; k < tokens.length; k++) {
+    if (tokens[k].kind === "LPAREN") depth++;
+    else if (tokens[k].kind === "RPAREN" && --depth === 0) break;
+  }
+  if (k >= tokens.length) return false;
+  if (k === tokens.length - 1) return true;
+  if (tokens[k + 1].kind !== "ARROW") return false;
+  return !tokens.slice(k + 2).some((t) => t.kind === "FATARROW");
+}
+
 export function lex(source, { line = 1, col = 1, fragment = false, indentTabWidth = 0 } = {}) {
   source = source.replace(/\r\n?/g, "\n");
   const tokens = [];
   const indents = [0];
+  // Open ( and [ (by their closing character). Inside them, line breaks and
+  // indentation mean nothing, except in a lambda's body: a line that ends
+  // with `fn(...)` pushes a block frame, and lines are read by indentation
+  // again until they come back to the frame's indent.
   const delimiters = [];
+  const layout = () => delimiters.length === 0 || typeof delimiters[delimiters.length - 1] === "object";
+  let lineStart = 0;
   let i = 0;
   let atLineStart = true;
 
@@ -69,7 +100,7 @@ export function lex(source, { line = 1, col = 1, fragment = false, indentTabWidt
   };
 
   while (i < source.length) {
-    if (atLineStart && !fragment && delimiters.length === 0) {
+    if (atLineStart && !fragment && layout()) {
       let spaces = 0;
       while (peek() === " " || peek() === "\t") {
         if (peek() === "\t" && !indentTabWidth) {
@@ -96,6 +127,12 @@ export function lex(source, { line = 1, col = 1, fragment = false, indentTabWidt
         while (spaces < indents[indents.length - 1]) {
           indents.pop();
           push("DEDENT", indents[indents.length - 1], line, 1);
+          const frame = delimiters[delimiters.length - 1];
+          if (typeof frame === "object" && indents[indents.length - 1] <= frame.base) {
+            // Back at the line that opened the lambda: the ( or [ around it resumes.
+            delimiters.pop();
+            break;
+          }
         }
         if (spaces !== indents[indents.length - 1]) {
           throw new LexError("inconsistent indentation", line, 1);
@@ -108,9 +145,13 @@ export function lex(source, { line = 1, col = 1, fragment = false, indentTabWidt
     if (ch === "") break;
 
     if (ch === "\n") {
-      if (!fragment && !delimiters.length) push("NEWLINE");
+      if (!fragment && !layout() && endsWithLambdaHeader(tokens, lineStart)) {
+        delimiters.push({ base: indents[indents.length - 1] });
+      }
+      if (!fragment && layout()) push("NEWLINE");
       advance();
       atLineStart = true;
+      lineStart = tokens.length;
       continue;
     }
     if (ch === " " || ch === "\t") {

@@ -361,6 +361,80 @@ pub fn List[T].sort(self)
     width *= 2
   self.items = src
 
+# Sorts by less(a, b): whether a goes before b. Equal values keep their order.
+pub fn List[T].sort_by(self, less: fn(T, T) -> bool)
+  let n = self.len
+  if n < 2
+    return
+  mut src = self.items
+  mut dst = __resize(self.items, self.items.len, self.items[0])
+  mut width = 1
+  while width < n
+    mut lo = 0
+    while lo < n
+      let mid = min(lo + width, n)
+      let hi = min(lo + 2 * width, n)
+      mut a = lo
+      mut b = mid
+      for k in lo..hi
+        if a < mid and (b >= hi or not less(src[b], src[a]))
+          dst[k] = src[a]
+          a += 1
+        else
+          dst[k] = src[b]
+          b += 1
+      lo = hi
+    let t = src
+    src = dst
+    dst = t
+    width *= 2
+  self.items = src
+
+pub fn List[T].each(self, f: fn(T))
+  for i in 0..self.len
+    f(self.items[i])
+
+pub fn List[T].map[U](self, f: fn(T) -> U) -> List[U]
+  let out = List[U]()
+  for i in 0..self.len
+    out.push(f(self.items[i]))
+  out
+
+pub fn List[T].filter(self, keep: fn(T) -> bool) -> List[T]
+  let out = List[T]()
+  for i in 0..self.len
+    if keep(self.items[i])
+      out.push(self.items[i])
+  out
+
+pub fn List[T].reduce[A](self, start: A, f: fn(A, T) -> A) -> A
+  mut acc = start
+  for i in 0..self.len
+    acc = f(acc, self.items[i])
+  acc
+
+pub fn List[T].find_index(self, test: fn(T) -> bool) -> i32
+  for i in 0..self.len
+    if test(self.items[i])
+      return i
+  -1
+
+pub fn List[T].any(self, test: fn(T) -> bool) -> bool
+  self.find_index(test) >= 0
+
+pub fn List[T].all(self, test: fn(T) -> bool) -> bool
+  for i in 0..self.len
+    if not test(self.items[i])
+      return false
+  true
+
+pub fn List[T].count(self, test: fn(T) -> bool) -> i32
+  mut n = 0
+  for i in 0..self.len
+    if test(self.items[i])
+      n += 1
+  n
+
 pub fn List[T].to_str(self) -> string
   mut text = "["
   for i in 0..self.len

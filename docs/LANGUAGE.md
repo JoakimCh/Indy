@@ -289,6 +289,67 @@ print(t)                      # (2, 1)
 
 A tuple is not stored anywhere on its own: each value is a local, and a function returns them all at once (WebAssembly multi-value). So a tuple costs nothing more than the values in it. It also means a tuple cannot be a parameter, a struct field, an array element, or contain another tuple. Use a struct for data that stays together. JavaScript receives a returned tuple as an array.
 
+### Functions as values
+
+A lambda is a function written where it is used. `fn(x) => x * 2` takes `x` and gives `x * 2`. A longer one puts its body on the lines below:
+
+```text
+let people: List[Person] = [Person("Ada", 36), Person("Tim", 12)]
+people.sort_by(fn(a, b) => a.age < b.age)
+let adults = people.filter(fn(p) => p.age >= 18)
+let names = people.map(fn(p) => p.name)
+
+people.each(fn(p)
+  print(p.name)
+  print(p.age)
+)
+```
+
+The type of a function value is written `fn(i32, i32) -> bool`, or `fn(string)` when it gives nothing. A function can take one, return one, or keep one in a struct field or a list:
+
+```text
+fn apply(f: fn(i32) -> i32, x: i32) -> i32
+  f(x)
+
+fn make_adder(n: i32) -> fn(i32) -> i32
+  fn(x) => x + n
+
+fn double(x: i32) -> i32
+  x * 2
+
+fn main()
+  print(apply(fn(x) => x + 1, 41))   # 42
+  print(apply(double, 21))           # 42: a named function works as a value too
+  let add5 = make_adder(5)
+  print(add5(10))                    # 15
+```
+
+A lambda's parameter types come from where it is used: `apply` says it wants `fn(i32) -> i32`, so `x` is an `i32`. Where nothing says, write them: `let f = fn(x: i32) => x + 1`. The result type is worked out from the value after `=>`. A lambda with a body on its own lines gives nothing unless its type says it does, as in `fn(x: i32) -> i32` followed by the body.
+
+A lambda can use the names around it. A `let` value is copied into the lambda when it is made, so each lambda made in a loop keeps its own `i`. A `mut` variable is shared: when the lambda changes it, the function sees the change, and the other way round.
+
+```text
+mut clicks = 0
+button.on_click = fn()
+  clicks += 1
+```
+
+A struct field can hold a function, and `fn()?` is a function that might be missing:
+
+```text
+struct Button
+  label: string
+  on_click: fn()? = null
+
+fn Button.click(self)
+  if let f = self.on_click
+    f()
+```
+
+A lambda cannot call itself by the name it is being given; write a named function for that. A function value cannot be passed to or from JavaScript yet. A generic function is not a value on its own, so wrap it: `fn(x) => largest(x)`.
+
+Calling through a function value costs a little more than a direct call, because Indy does not know at compile time which function it will be. A lambda is still compiled to WebAssembly like any other function.
+
 ### Recursion
 
 A call is a real call. A deep recursion can run out of stack. In an optimized build, a function that returns a call to itself (`return gcd(b, a % b)`) jumps back to its start instead. So does one whose result is `x + self(...)`, `x * self(...)`, or the same with `&`, `|`, or `^`, for `i32` and `i64`. `count(n - 1) + 1` then runs in constant stack for any `n`.
@@ -819,6 +880,14 @@ print(ages)              # {Ada: 37, Linus: 21}
 | `xs.reverse()` | reverses the order |
 | `xs.clear()` | removes every value |
 | `xs.to_array()` | a `T[]` with the values |
+| `xs.sort_by(less)` | sorts so that `less(a, b)` is true when `a` goes before `b`. Equal values keep their order. |
+| `xs.each(f)` | calls `f` with each value |
+| `xs.map(f)` | a new `List` of `f(x)` for each value |
+| `xs.filter(keep)` | a new `List` of the values where `keep(x)` is true |
+| `xs.reduce(start, f)` | `f(f(start, xs[0]), xs[1])`, and so on through the list |
+| `xs.find_index(test)` | the index of the first value where `test(x)` is true, or `-1` |
+| `xs.any(test)`, `xs.all(test)` | whether `test(x)` is true for some value, or for every value |
+| `xs.count(test)` | how many values pass `test` |
 
 `for x in xs` visits each value; `for i, x in xs` also gives the index. The loop checks `xs.len` each time round, so values pushed inside the loop are visited too.
 
@@ -950,7 +1019,7 @@ fn main()
 
 Indy works out `T` from the arguments, and from the type the result goes into. When it cannot, write the types yourself: `largest[u32](...)`. A plain whole number like `200` takes the type the other values settle on, so for `fn bigger[T](a: T, b: T) -> T` with `n: i64`, `bigger(n, 200)` uses `i64`.
 
-A struct can have type parameters too, and so can its methods:
+A struct can have type parameters too, and so can its methods. A method can also have type parameters of its own, after its name: `fn List[T].map[U](self, f: fn(T) -> U) -> List[U]`.
 
 ```text
 struct Pair[A, B]

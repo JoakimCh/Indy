@@ -1,0 +1,6 @@
+struct B
+  f: fn()? = null
+
+fn main()
+  let b = B()
+  b.f()

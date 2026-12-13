@@ -62,8 +62,12 @@ function encodeFuncType(params, results, heapTypes) {
 }
 
 function encodeHeapDef(ht, indices) {
+  const supers = ht.supertype == null ? [0] : bytes(1, ...u32(ht.supertype));
   if (ht.kind === "struct") {
-    return bytes(0x50, 0, 0x5f, vec(ht.fields, (field) => encodeFieldType(field, indices)));
+    return bytes(0x50, ...supers, 0x5f, vec(ht.fields, (field) => encodeFieldType(field, indices)));
+  }
+  if (ht.kind === "func") {
+    return bytes(0x50, 0, ...encodeFuncType(ht.params, ht.results, indices));
   }
   return bytes(0x50, 0, 0x5e, encodeHeapValType(ht.element, indices), 1);
 }
@@ -92,7 +96,8 @@ export function assemble(ir) {
   const flat = (t) => (t.kind === "void" ? [] : t.kind === "tuple" ? t.elements : [t]);
   for (const fn of ir.functions) {
     const results = [...flat(fn.returnType), ...(fn.extraResults ?? [])];
-    fn.typeIdx = addFuncTypeAtEnd(fn.params, results);
+    // A lambda's code has the signature type its closures name.
+    fn.typeIdx = fn.sigKey ? heapTypes.get(fn.sigKey) : addFuncTypeAtEnd(fn.params, results);
     // An if that gives a tuple names a function type for its results.
     for (const ins of fn.body) {
       if (ins.op === "if" && ins.result?.kind === "tuple") ins.blockTypeIdx = addFuncTypeAtEnd([], ins.result.elements);
@@ -198,6 +203,12 @@ export function assemble(ir) {
   }
 
   parts.push(new Uint8Array(section(7, exportSection)));
+  // Functions used as values (ref.func) must be declared in an element segment.
+  const referenced = [...new Set(ir.functions.flatMap((fn) => fn.body.filter((ins) => ins.op === "ref.func").map((ins) => ins.func)))];
+  if (referenced.length) {
+    const declared = bytes(0x03, 0x00, ...vec(referenced, (f) => u32(context.funcIndex[f])));
+    parts.push(new Uint8Array(section(9, vec([declared], (b) => b))));
+  }
   parts.push(new Uint8Array(section(10, codeSection)));
 
   return concatBytes(parts);
@@ -208,6 +219,7 @@ function typeKey(t) {
   if (t.kind === "struct") return `struct:${t.name}`;
   if (t.kind === "array") return `array:${typeName(t.element)}`;
   if (t.kind === "nullable") return `null:${typeKey(t.inner)}`;
+  if (t.kind === "func") return `func:${typeName(t)}`;
   return t.kind;
 }
 
@@ -375,6 +387,12 @@ function encodeInstr(ins, ctx) {
       return bytes(0x10, ...u32(ctx.funcIndex[ins.func]));
     case "call_import":
       return bytes(0x10, ...u32(ctx.importIndex[ins.importKey]));
+    case "ref.func":
+      return bytes(0xd2, ...u32(ctx.funcIndex[ins.func]));
+    case "call_ref":
+      return bytes(0x14, ...u32(ins.typeIdx));
+    case "ref.cast":
+      return bytes(0xfb, ins.nullable ? 0x17 : 0x16, ...s32(ins.typeIdx));
     case "string.const":
       return bytes(0x23, ...u32(ctx.stringGlobalIndex.get(ins.value)));
     case "block":

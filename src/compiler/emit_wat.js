@@ -1,10 +1,12 @@
 import { typeName } from "./types.js";
-import { heapTypeGroups } from "../wasm/heap-types.js";
+import { closureName, heapTypeGroups } from "../wasm/heap-types.js";
 
 function refTypeName(t, nullable = false) {
   const nullTok = nullable ? "null " : "";
   if (t.kind === "struct") return `(ref ${nullTok}$${t.name})`;
   if (t.kind === "array") return `(ref ${nullTok}$arr_${sanitize(typeName(t.element))})`;
+  if (t.kind === "func") return `(ref ${nullTok}$${closureName(t)})`;
+  if (t.kind === "sigref") return `(ref ${nullTok}$sig:${t.key})`;
   return "externref";
 }
 
@@ -37,6 +39,8 @@ function valTypeWat(t) {
       return refTypeName(t.inner, true);
     case "struct":
     case "array":
+    case "func":
+    case "sigref":
       return refTypeName(t, false);
     default:
       return "i32";
@@ -58,7 +62,12 @@ export function emitWat(ir) {
             return `(field $${f.name} ${f.mutable ? `(mut ${type})` : type})`;
           })
           .join(" ");
-        lines.push(`${indent}(type $${ht.name} (struct ${fields}))`);
+        const sup = ht.supertype == null ? "" : ` $${ir.heapTypes[ht.supertype].name}`;
+        lines.push(`${indent}(type $${ht.name} (sub${sup} (struct ${fields})))`);
+      } else if (ht.kind === "func") {
+        const params = ht.params.map(valTypeWat).join(" ");
+        const results = ht.results.map(valTypeWat).join(" ");
+        lines.push(`${indent}(type $${ht.name} (func (param ${params})${results ? ` (result ${results})` : ""}))`);
       } else {
         const el = valTypeWat(ht.element);
         const name = `arr_${sanitize(typeName(ht.element))}`;
@@ -100,7 +109,8 @@ export function emitWat(ir) {
     const returned = fn.returnType.kind === "void" ? [] : fn.returnType.kind === "tuple" ? fn.returnType.elements : [fn.returnType];
     const resultTypes = [...returned, ...(fn.extraResults ?? [])];
     const result = resultTypes.length ? ` (result ${resultTypes.map(valTypeWat).join(" ")})` : "";
-    lines.push(`  (func $${fn.name} ${params}${result}`);
+    const typeUse = fn.sigKey ? ` (type $${fn.sigKey})` : "";
+    lines.push(`  (func $${fn.name}${typeUse} ${params}${result}`);
     for (let i = fn.params.length; i < fn.allLocals.length; i++) {
       const l = fn.allLocals[i];
       lines.push(`    (local $${l.name} ${valTypeWat(l.type)})`);
@@ -110,6 +120,9 @@ export function emitWat(ir) {
     }
     lines.push(`  )`);
   });
+
+  const referenced = [...new Set(ir.functions.flatMap((fn) => fn.body.filter((ins) => ins.op === "ref.func").map((ins) => ins.func)))];
+  if (referenced.length) lines.push(`  (elem declare func ${referenced.map((f) => `$${f}`).join(" ")})`);
 
   for (const ex of ir.exports) {
     if (ex.kind === "memory") continue; // already exported on (memory …)
@@ -199,6 +212,12 @@ function formatInstr(ins, ir, funcImports) {
       return "memory.fill";
     case "struct.new":
       return `struct.new ${typeRef(ir, ins.typeIdx)}`;
+    case "ref.func":
+      return `ref.func $${ins.func}`;
+    case "call_ref":
+      return `call_ref ${typeRef(ir, ins.typeIdx)}`;
+    case "ref.cast":
+      return `ref.cast (ref ${ins.nullable ? "null " : ""}${typeRef(ir, ins.typeIdx)})`;
     case "struct.get":
       return `struct.get ${typeRef(ir, ins.typeIdx)} ${ins.fieldIdx}`;
     case "struct.set":
@@ -242,6 +261,6 @@ function formatInstr(ins, ir, funcImports) {
 
 function typeRef(ir, idx) {
   const ht = ir.heapTypes[idx];
-  if (ht.kind === "struct") return `$${ht.name}`;
+  if (ht.kind === "struct" || ht.kind === "func") return `$${ht.name}`;
   return `$${ht.watName ?? "arr"}`;
 }

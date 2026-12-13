@@ -1,0 +1,1 @@
+give 'x' a type, as in fn(x: i32) => ...; nothing here says what it is

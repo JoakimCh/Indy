@@ -3,8 +3,23 @@ import { typeName, unwrapNullable } from "../compiler/types.js";
 export function heapTypeKey(type) {
   const inner = unwrapNullable(type);
   if (inner.kind === "struct") return `struct:${inner.name}`;
+  // A function value is a closure: a struct whose first field is the code.
+  if (inner.kind === "func") return `struct:${closureName(inner)}`;
+  if (inner.kind === "sigref") return `sig:${inner.key}`;
   if (inner.kind === "array") return `array:${typeName(inner.element)}`;
   return null;
+}
+
+/** The struct type every closure of this function type is a subtype of. */
+export function closureName(funcType) {
+  return `$closure:${typeName(funcType)}`;
+}
+
+/** The heap types a heap type names: its fields, element, parameters and results, and supertype. */
+function referencedTypes(heap) {
+  if (heap.kind === "struct") return heap.fields.map((field) => field.type);
+  if (heap.kind === "func") return [...heap.params, ...heap.results];
+  return [heap.element];
 }
 
 export function heapTypeIndices(heapTypes) {
@@ -23,8 +38,7 @@ export function heapTypeGroups(heapTypes, indices = heapTypeIndices(heapTypes)) 
     let end = index;
     for (; index <= end; index++) {
       const heap = heapTypes[index];
-      const types = heap.kind === "struct" ? heap.fields.map((field) => field.type) : [heap.element];
-      for (const type of types) {
+      for (const type of referencedTypes(heap)) {
         const key = heapTypeKey(type);
         if (key === null) continue;
         const target = indices.get(key);

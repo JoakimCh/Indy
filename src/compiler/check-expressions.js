@@ -25,6 +25,7 @@ import {
   canBeNullable,
   isRefType,
   refNeedsInit,
+  tyFunc,
 } from "./types.js";
 import { currentMod, lookupName, moduleRecord, visibleMember } from "./resolve-names.js";
 import { SIMD_ARITHMETIC } from "./simd.js";
@@ -97,12 +98,17 @@ function structInstance(def, expr, env, ctx, tools, expected) {
 }
 
 /** A generic function filled in for this call's types. */
-function instantiateCall(template, expr, env, ctx, tools, expected) {
+function instantiateCall(template, expr, env, ctx, tools, expected, receiver) {
   const argType = (i, hint) => {
     const a = expr.args[i];
     return typeOfExpr(a.kind === "MutArg" ? a.target : a.kind === "LabeledArg" ? a.value : a, env, ctx, tools, hint);
   };
-  const bindings = inferTypeArgs(template, expr, ctx, argType, isPlainLiteral, expected);
+  const call = receiver ? { ...expr, receiverType: typeOfExpr(receiver, env, ctx, tools) } : expr;
+  const bindings = inferTypeArgs(template, call, ctx, argType, isPlainLiteral, expected);
+  if (template.methodTemplate) {
+    for (const [k, v] of template.ownerBindings) bindings.set(k, v);
+    return instantiateFunction(template.methodTemplate, bindings, ctx, ctx.makeInfo, expr.span);
+  }
   return instantiateFunction(template, bindings, ctx, ctx.makeInfo, expr.span);
 }
 
@@ -142,6 +148,135 @@ export function becomeMethodCall(node, object, name, args) {
   for (const key of Object.keys(node)) delete node[key];
   Object.assign(node, { kind: "Call", callee: { kind: "Member", object, name, span }, args, span });
   return node;
+}
+
+/** The type of a named function used as a value, as in xs.sort_by(shorter). */
+export function functionValueType(fn, expr) {
+  const why = fn.builtin ? "is built in"
+    : fn.generic ? "is generic; pass a lambda that calls it, as in fn(x) => " + expr.name + "(x)"
+    : fn.inline ? "is an inline fn"
+    : fn.params.some((p) => p.mutable) ? "has mut parameters"
+    : fn.returnType?.kind === "tuple" || fn.params.some((p) => p.type?.kind === "tuple") ? "takes or gives a tuple"
+    : null;
+  if (why) err(`'${expr.name}' cannot be used as a value: it ${why}`, expr.span);
+  return tyFunc(fn.params.map((p) => p.type), fn.returnType);
+}
+
+/** The names a lambda reads from around it: free names, minus its own. */
+export function freeNames(lambda) {
+  const free = new Set();
+  const walkBlock = (stmts, bound) => {
+    const scope = new Set(bound);
+    for (const s of stmts) walkStmt(s, scope);
+  };
+  const walkStmt = (s, scope) => {
+    if (!s) return;
+    switch (s.kind) {
+      case "Let":
+        walk(s.init, scope);
+        if (s.names) s.names.forEach((n) => scope.add(n));
+        else scope.add(s.name);
+        return;
+      case "For": {
+        const h = s.header;
+        for (const key of ["start", "end", "step", "iter"]) walk(h[key], scope);
+        const inner = new Set(scope);
+        inner.add(s.name);
+        if (h.indexName) inner.add(h.indexName);
+        walkBlock(s.body.stmts, inner);
+        return;
+      }
+      case "IfLet": {
+        walk(s.init, scope);
+        const inner = new Set(scope);
+        inner.add(s.name);
+        walkBlock(s.thenBlock.stmts, inner);
+        if (s.elseBlock) walkAny(s.elseBlock, scope);
+        return;
+      }
+      case "Match":
+        walk(s.expr, scope);
+        for (const arm of s.arms) walkArm(arm, scope);
+        return;
+      default:
+        walkAny(s, scope);
+    }
+  };
+  const walkArm = (arm, scope) => {
+    const inner = new Set(scope);
+    for (const p of arm.patterns ?? []) for (const b of p.bindings ?? []) if (b && b !== "_") inner.add(typeof b === "string" ? b : b.name);
+    if (arm.guard) walk(arm.guard, inner);
+    if (arm.body?.stmts) walkBlock(arm.body.stmts, inner);
+    else walkAny(arm.body ?? arm.value, inner);
+  };
+  const walk = (node, scope) => {
+    if (!node || typeof node !== "object") return;
+    if (node.kind === "Ident") {
+      if (!scope.has(node.name)) free.add(node.name);
+      return;
+    }
+    if (node.kind === "Lambda") {
+      const inner = new Set(scope);
+      node.params.forEach((p) => inner.add(p.name));
+      if (node.body) walkBlock(node.body.stmts, inner);
+      else walk(node.value, inner);
+      return;
+    }
+    if (node.kind === "Block") return walkBlock(node.stmts, scope);
+    if (node.kind && /^(Let|For|IfLet|Match)$/.test(node.kind)) return walkStmt(node, scope);
+    if (node.kind === "MatchExpr" || node.arms) {
+      walk(node.expr ?? node.subject, scope);
+      for (const arm of node.arms) walkArm(arm, scope);
+      return;
+    }
+    walkAny(node, scope);
+  };
+  const walkAny = (node, scope) => {
+    if (Array.isArray(node)) return node.forEach((n) => walk(n, scope));
+    for (const [key, value] of Object.entries(node)) {
+      if (key === "span" || key === "type" || key === "returnType" || key === "elementType" || !value || typeof value !== "object") continue;
+      if (Array.isArray(value)) value.forEach((v) => (v?.kind === "Block" ? walk(v, scope) : v?.stmts ? walkBlock(v.stmts, scope) : walk(v, scope)));
+      else if (value.stmts && !value.kind) walkBlock(value.stmts, scope);
+      else walk(value, scope);
+    }
+  };
+  walk(lambda, new Set());
+  return free;
+}
+
+/** The types a lambda's parameters and result have, from what it says and what is expected. */
+function lambdaType(expr, env, ctx, tools, expected) {
+  const want = unwrapNullable(expected)?.kind === "func" ? unwrapNullable(expected) : null;
+  if (want && want.params.length !== expr.params.length) {
+    err(`this lambda takes ${expr.params.length} value${expr.params.length === 1 ? "" : "s"}, but ${typeName(want)} is expected here`, expr.span);
+  }
+  const params = expr.params.map((p, i) => {
+    if (p.type) {
+      const t = resolveAstType(p.type, ctx.structs, ctx.aliases, ctx.profile);
+      if (want && !typeEquals(t, want.params[i])) err(`'${p.name}' is ${typeName(t)}, but ${typeName(want)} is expected here`, p.span);
+      return t;
+    }
+    if (want) return want.params[i];
+    err(`give '${p.name}' a type, as in fn(${p.name}: i32) => ...; nothing here says what it is`, p.span ?? expr.span);
+  });
+  let ret = expr.returnType ? resolveAstType(expr.returnType, ctx.structs, ctx.aliases, ctx.profile)
+    : want && want.ret.kind !== "infer" ? want.ret : null;
+  if (want && ret && want.ret.kind !== "infer" && !typeEquals(ret, want.ret)) {
+    err(`this lambda gives ${typeName(ret)}, but ${typeName(want)} is expected here`, expr.span);
+  }
+  const inner = { ...env, types: new Map([...env.types, ...expr.params.map((p, i) => [p.name, params[i]])]) };
+  if (expr.value) {
+    const vt = typeOfExpr(expr.value, inner, ctx, tools, ret && ret.kind !== "void" ? ret : null);
+    if (!ret) ret = vt;
+    else if (ret.kind !== "void" && !isAssignable(vt, ret)) {
+      err(`this lambda should give ${typeName(ret)}, but its value is ${typeName(vt)}${conversionHint(vt, ret)}`, expr.value.span);
+    }
+  } else if (!ret) ret = tyVoid();
+  if (ret.kind === "tuple") err("a lambda cannot give a tuple yet; give a struct", expr.span);
+  for (const name of freeNames(expr)) {
+    if (env.types.get(name)?.kind === "tuple") err(`a lambda cannot use the tuple '${name}'; take its values out first`, expr.span);
+  }
+  return tyFunc(params, ret);
 }
 
 /** A struct's `to_str(self) -> string` method, which print and str use. */
@@ -254,6 +389,12 @@ export function methodKey(type) {
   return null;
 }
 
+function closureTarget(type, callee) {
+  if (isNullable(type)) err("this function value might be null; check it with if let first", callee.span);
+  if (type?.kind !== "func") err(`${typeName(type)} is not a function, so it cannot be called`, callee.span);
+  return { closure: type };
+}
+
 function resolveCall(expr, env, ctx, tools) {
   const { callee } = expr;
   let hit;
@@ -276,11 +417,22 @@ function resolveCall(expr, env, ctx, tools) {
         }
         return { fn: method, receiver: callee.object };
       }
+      // self.on_click(): a field that holds a function.
+      if (type?.kind === "struct") {
+        const field = ctx.structs.get(type.name)?.fields.find((f) => f.name === callee.name);
+        if (field && unwrapNullable(field.type).kind === "func") return closureTarget(field.type, callee);
+      }
     }
+  } else {
+    // make_adder(2)(3), handlers[i](x): any value that is a function.
+    return closureTarget(typeOfExpr(callee, env, ctx, tools), callee);
   }
   if (hit?.kind === "func") return { fn: hit.fn };
   if (hit?.kind === "struct") {
     return { constructorExpr: { kind: "StructNew", name: hit.structName, args: expr.args, span: expr.span } };
+  }
+  if (hit?.kind === "local" && unwrapNullable(env.types.get(callee.name))?.kind === "func") {
+    return closureTarget(env.types.get(callee.name), callee);
   }
   if (hit?.kind === "local") {
     const span = env.declarationOf(callee.name);
@@ -333,7 +485,7 @@ function checkExpression(expr, env, ctx, tools, expected) {
       if (hit?.kind === "const") return hit.c.type;
       if (hit?.kind === "var") return hit.v.type;
       if (hit?.kind === "local") return env.types.get(expr.name);
-      if (hit?.kind === "func") err(`'${expr.name}' is a function, not a value`, expr.span);
+      if (hit?.kind === "func") return functionValueType(hit.fn, expr);
       err(`undefined variable '${expr.name}'`, expr.span);
       break;
     }
@@ -352,6 +504,8 @@ function checkExpression(expr, env, ctx, tools, expected) {
       if (!typeEquals(lenT, tyI32())) err("array length must be i32", expr.length.span);
       return tyArray(el);
     }
+    case "Lambda":
+      return lambdaType(expr, env, ctx, tools, expected);
     case "ArrayLit": {
       const context = unwrapNullable(expected);
       if (context?.kind === "struct" && ctx.structs.get(context.name)?.template?.name === "$std.List") {
@@ -452,7 +606,7 @@ function checkExpression(expr, env, ctx, tools, expected) {
           if (!hit) err(`'${mod.name}' has no '${expr.name}'`, expr.span);
           if (hit.kind === "const") return hit.c.type;
           if (hit.kind === "var") return hit.v.type;
-          if (hit.kind === "func") err(`'${mod.name}.${expr.name}' is a function, not a value`, expr.span);
+          if (hit.kind === "func") return functionValueType(hit.fn, { ...expr, name: `${mod.name}.${expr.name}` });
           err(`'${mod.name}.${expr.name}' is a type, not a value`, expr.span);
         }
       }
@@ -514,7 +668,17 @@ function checkExpression(expr, env, ctx, tools, expected) {
         return typeOfExpr(target.constructorExpr, env, ctx, tools, expected);
       }
       if (target.variant) return checkVariantArgs(target.variant, expr, env, ctx, tools);
-      if (target.fn?.generic) target.fn = instantiateCall(target.fn, expr, env, ctx, tools, expected);
+      if (target.closure) {
+        const ft = target.closure;
+        if (expr.args.length !== ft.params.length) err(`this ${typeName(ft)} takes ${ft.params.length} value${ft.params.length === 1 ? "" : "s"}, got ${expr.args.length}`, expr.span);
+        expr.args.forEach((a, i) => {
+          if (a.kind === "MutArg" || a.kind === "LabeledArg") err("a function value takes plain values", a.span);
+          const at = typeOfExpr(a, env, ctx, tools, ft.params[i]);
+          if (!isAssignable(at, ft.params[i])) err(`arg ${i} expects ${typeName(ft.params[i])}, got ${typeName(at)}${conversionHint(at, ft.params[i])}`, a.span);
+        });
+        return ft.ret;
+      }
+      if (target.fn?.generic) target.fn = instantiateCall(target.fn, expr, env, ctx, tools, expected, target.receiver);
       else if (expr.typeArgs) err(`${target.fn?.shortName ?? "this"} takes no type arguments`, expr.span);
       const { fn, receiver } = target;
       const { name } = fn;

@@ -1,0 +1,1 @@
+this lambda should give i32, but its value is string
