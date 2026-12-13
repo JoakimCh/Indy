@@ -367,12 +367,21 @@ function reachable(functions, roots) {
  * Optimizes the functions and returns those still needed. `roots` names the
  * functions the module exports; without it, every function stays.
  */
-export function optimizeFunctions(functions, heapTypes = null, roots = null) {
+export function optimizeFunctions(functions, heapTypes = null, roots = null, valTypeOf = null) {
+  // Locals that may share a slot: those of one Wasm number type.
+  const slotType = valTypeOf && ((t) => {
+    try {
+      const v = valTypeOf(t);
+      return typeof v === "string" && ["i32", "i64", "f32", "f64", "v128"].includes(v) ? v : null;
+    } catch {
+      return null;
+    }
+  });
   // Cleaned first, so a callee is measured at its real size.
   for (const fn of functions) cleanupFunction(fn);
   inlineSmallFunctions(functions, roots);
   if (heapTypes) for (const fn of functions) scalarReplace(fn, heapTypes);
   for (const fn of functions) strengthReduce(fn);
-  for (const fn of functions) cleanupFunction(fn, { final: true });
+  for (const fn of functions) cleanupFunction(fn, { final: true, slotType });
   return roots ? reachable(functions, roots) : functions;
 }

@@ -1,0 +1,47 @@
+# Locals that share a slot in the optimized build must not see each other's values.
+
+fn carried(n: i32) -> i32
+  # `last` carries a value from one pass to the next; `tmp` lives inside one pass.
+  mut last = 0
+  mut total = 0
+  for i in 0..n
+    let tmp = i * 3
+    total += tmp + last
+    last = tmp
+  total
+
+fn early_exit(xs: List[i32]) -> i32
+  # `seen` is set late in the pass, and read after a break that skips the set.
+  mut seen = -1
+  for x in xs
+    let a = x + 1
+    if a > 10
+      break
+    let b = a * 2
+    seen = b
+  seen
+
+fn maybe(flag: bool) -> i32
+  # `v` is only set on one path, so the other path must read its zero.
+  let w = 7
+  mut v = 0
+  if flag
+    v = w + 1
+  v
+
+fn unrolled() -> i32
+  mut acc = 0
+  for i in 0..8
+    let sq = i * i
+    let cube = sq * i
+    acc += cube - sq
+  acc
+
+fn main()
+  print(carried(5))
+  print(early_exit([1, 2, 3]))
+  print(early_exit([1, 20, 3]))
+  print(early_exit([]))
+  print(maybe(true))
+  print(maybe(false))
+  print(unrolled())

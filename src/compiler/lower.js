@@ -398,7 +398,7 @@ export function lower(program, ctx, optimize, checkOnly = false) {
       const info = ctx.funcs.get(name);
       if (info.exported) roots.add(exportAs.get(name) ?? name);
     }
-    funcIris = optimizeFunctions(funcIris, heapTypes, roots);
+    funcIris = optimizeFunctions(funcIris, heapTypes, roots, wasmValType);
   }
   {
     funcIris = retainUsedLibraryFunctions(funcIris);

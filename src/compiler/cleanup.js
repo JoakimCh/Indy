@@ -134,7 +134,8 @@ function like(from, ins) {
   return { ...ins, line: from.line, col: from.col, ...(from.file ? { file: from.file } : {}) };
 }
 
-const isConst = (ins, kind) => ins?.op === `${kind}.const`;
+const CONST_OP = { i32: "i32.const", i64: "i64.const" };
+const isConst = (ins, kind) => ins !== undefined && ins.op === CONST_OP[kind];
 const constI32 = (ins) => i32(ins.value);
 const constI64 = (ins) => BigInt(ins.value);
 
@@ -253,13 +254,18 @@ function dropInto(out, drop) {
 const OPENS = new Set(["block", "loop", "if"]);
 const ENDS_FLOW = new Set(["br", "return", "unreachable"]);
 
+/**
+ * The tree of an instruction list. A branch becomes a leaf that points at the
+ * construct it leaves (`target`), and each construct counts the branches to
+ * it, so unwrapping a construct moves code without renumbering anything.
+ */
 function toTree(body) {
-  const root = { head: null, then: [] };
+  const root = { head: null, then: [], else: null, targets: 0 };
   const stack = [{ node: root, items: root.then }];
   for (const ins of body) {
     const top = stack.at(-1);
     if (OPENS.has(ins.op)) {
-      const node = { head: ins, then: [], else: null };
+      const node = { head: ins, then: [], else: null, targets: 0 };
       top.items.push(node);
       stack.push({ node, items: node.then });
     } else if (ins.op === "else") {
@@ -272,6 +278,11 @@ function toTree(body) {
       stack.pop().node.endIns = ins;
     } else if (ins.op === "br_table" || ins.op === "try" || ins.op === "delegate") {
       return null;
+    } else if (isBranch(ins)) {
+      const frame = stack[stack.length - 1 - ins.depth];
+      if (!frame) return null;
+      frame.node.targets++;
+      top.items.push({ op: ins.op, branch: ins, target: frame.node });
     } else {
       top.items.push(ins);
     }
@@ -279,79 +290,100 @@ function toTree(body) {
   return stack.length === 1 ? root : null;
 }
 
-function flatten(items, out = []) {
-  for (const it of items) {
-    if (!it.head) {
-      out.push(it);
-      continue;
+function flatten(root) {
+  const out = [];
+  const open = [root];
+  const walk = (items) => {
+    for (const it of items) {
+      if (it.target) {
+        const at = open.lastIndexOf(it.target);
+        if (at < 0) throw new Error("a branch lost its target");
+        const depth = open.length - 1 - at;
+        out.push(depth === it.branch.depth ? it.branch : { ...it.branch, depth });
+      } else if (!it.head) {
+        out.push(it);
+      } else {
+        out.push(it.head);
+        open.push(it);
+        walk(it.then);
+        if (it.else) {
+          out.push(it.elseIns ?? { op: "else" });
+          walk(it.else);
+        }
+        open.pop();
+        out.push(it.endIns ?? { op: "end" });
+      }
     }
-    out.push(it.head);
-    flatten(it.then, out);
-    if (it.else) {
-      out.push(it.elseIns ?? { op: "else" });
-      flatten(it.else, out);
-    }
-    out.push(it.endIns ?? { op: "end" });
-  }
+  };
+  walk(root.then);
   return out;
 }
 
 const isBranch = (ins) => ins.op === "br" || ins.op === "br_if";
 
-/** Whether code in items branches to the construct `depth` levels out. */
-function targets(items, depth) {
+/** Code that is going away: its branches no longer count for their targets. */
+function forget(items) {
   for (const it of items) {
-    if (it.head) {
-      if (targets(it.then, depth + 1) || (it.else && targets(it.else, depth + 1))) return true;
-    } else if (isBranch(it) && it.depth === depth) {
-      return true;
+    if (it.target) it.target.targets--;
+    else if (it.head) {
+      forget(it.then);
+      if (it.else) forget(it.else);
     }
   }
-  return false;
 }
 
-/** The items with the construct `depth` levels out gone: deeper branches move in by one. */
-function unwrap(items, depth = 0) {
-  return items.map((it) => {
-    if (it.head) {
-      return { ...it, then: unwrap(it.then, depth + 1), else: it.else && unwrap(it.else, depth + 1) };
-    }
-    return isBranch(it) && it.depth > depth ? { ...it, depth: it.depth - 1 } : it;
-  });
+/** How many branches in items go to node. */
+function branchesTo(items, node) {
+  let n = 0;
+  for (const it of items) {
+    if (it.target === node) n++;
+    else if (it.head) n += branchesTo(it.then, node) + (it.else ? branchesTo(it.else, node) : 0);
+  }
+  return n;
 }
 
-/** Cleans one arm of a construct (or the function body, for `owner` null). */
+/** Cleans one arm of `owner`, a construct or the function's root. */
 function cleanArm(items, owner) {
   const out = [];
-  for (const it of items) {
-    if (!it.head) {
-      out.push(it);
-      if (ENDS_FLOW.has(it.op)) break; // the rest cannot run
+  for (let k = 0; k < items.length; k++) {
+    const node = items[k];
+    if (!node.head) {
+      out.push(node);
+      if (ENDS_FLOW.has(node.op)) {
+        forget(items.slice(k + 1)); // the rest cannot run
+        break;
+      }
       continue;
     }
-    const node = { ...it, then: cleanArm(it.then, it), else: it.else && cleanArm(it.else, it) };
+    node.then = cleanArm(node.then, node);
+    if (node.else) node.else = cleanArm(node.else, node);
     const op = node.head.op;
     const valued = op === "if" && (node.head.result || node.head.blockTypeIdx !== undefined);
     if (op === "block" || op === "loop") {
-      if (!targets(node.then, 0)) {
-        out.push(...unwrap(node.then));
-        continue;
-      }
-      out.push(node);
+      if (node.targets === 0) out.push(...node.then);
+      else out.push(node);
       continue;
     }
     // if
     const cond = out.at(-1);
     if (cond && !cond.head && cond.op === "i32.const") {
-      const arm = constI32(cond) !== 0 ? node.then : (node.else ?? []);
-      if (!targets(arm, 0)) {
+      const taken = constI32(cond) !== 0;
+      const arm = taken ? node.then : (node.else ?? []);
+      const other = taken ? (node.else ?? []) : node.then;
+      if (node.targets === branchesTo(other, node)) {
+        forget(other);
         out.pop();
-        out.push(...unwrap(arm));
+        out.push(...arm);
         continue;
       }
       if (!valued) {
+        forget(other);
         out.pop();
-        out.push({ head: like(node.head, { op: "block" }), then: arm, else: null, endIns: node.endIns });
+        node.head = like(node.head, { op: "block" });
+        node.then = arm;
+        node.else = null;
+        node.elseIns = undefined;
+        out.push(node);
         continue;
       }
     }
@@ -371,15 +403,24 @@ function cleanArm(items, owner) {
   }
   // A branch to the end of the construct it is already at the end of.
   const last = out.at(-1);
-  if (last && !last.head && last.op === "br" && last.depth === 0 && owner?.head?.op !== "loop") out.pop();
-  if (!owner && last && !last.head && last.op === "return") out.pop();
+  if (last?.target === owner && last.op === "br" && owner.head?.op !== "loop") {
+    out.pop();
+    owner.targets--;
+  } else if (!owner.head && last && !last.head && last.op === "return") {
+    out.pop();
+  }
   return out;
 }
 
 function restructure(body) {
   const tree = toTree(body);
   if (!tree) return null;
-  return flatten(cleanArm(tree.then, null));
+  try {
+    tree.then = cleanArm(tree.then, tree);
+    return flatten(tree);
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -390,45 +431,68 @@ function restructure(body) {
  */
 function forwardLocals(fn) {
   const body = fn.body;
-  const isWrite = (ins) => ins.op === "local.set" || ins.op === "local.tee";
-  // The locals each loop writes, by the index of its header.
-  const loopWrites = new Map();
-  const open = [];
-  body.forEach((ins, i) => {
-    if (OPENS.has(ins.op)) open.push(ins.op === "loop" ? { at: i, writes: new Set() } : null);
-    else if (ins.op === "end") {
-      const loop = open.pop();
-      if (loop) loopWrites.set(loop.at, loop.writes);
-    } else if (isWrite(ins)) {
-      for (const loop of open) loop?.writes.add(ins.index);
+  const n = fn.allLocals.length;
+  // Arms: the function's root (0), each construct's arm, and each else arm.
+  const armOf = new Int32Array(body.length);
+  const arms = [{ end: body.length, parent: -1, loopWrites: null }];
+  const stack = [0];
+  const occurrences = Array.from({ length: n }, () => []);
+  const written = new Uint8Array(n);
+  for (let i = 0; i < body.length; i++) {
+    const ins = body[i];
+    const op = ins.op;
+    if (op === "else") {
+      const then = stack.pop();
+      arms[then].end = i;
+      stack.push(arms.push({ end: body.length, parent: arms[then].parent, loopWrites: null }) - 1);
+      armOf[i] = stack.at(-1);
+      continue;
     }
-  });
-  const written = new Set();
-  for (const ins of body) if (isWrite(ins)) written.add(ins.index);
+    if (op === "end") {
+      arms[stack.pop()].end = i;
+      armOf[i] = stack.at(-1);
+      continue;
+    }
+    armOf[i] = stack.at(-1);
+    if (OPENS.has(op)) {
+      stack.push(arms.push({ end: body.length, parent: stack.at(-1), loopWrites: op === "loop" ? new Set() : null }) - 1);
+    } else if (op === "local.get" || op === "local.set" || op === "local.tee") {
+      occurrences[ins.index].push(i);
+      if (op !== "local.get") {
+        written[ins.index] = 1;
+        for (const a of stack) arms[a].loopWrites?.add(ins.index);
+      }
+    }
+  }
+  const seen = new Int32Array(n); // occurrences of each local passed so far
   const replace = new Map(); // index of a local.get -> what it reads instead
-  for (let s = 1; s < body.length; s++) {
+  for (let s = 0; s < body.length; s++) {
     const set = body[s];
-    if (set.op !== "local.set" || set.index < fn.params.length) continue;
+    if (set.op !== "local.get" && set.op !== "local.set" && set.op !== "local.tee") continue;
+    const local = set.index;
+    const k = seen[local]++;
+    if (set.op !== "local.set" || local < fn.params.length || s === 0) continue;
     const source = replace.get(s - 1) ?? body[s - 1];
     const constant = source.op === "i32.const" || source.op === "i64.const";
     // (A copy of a local that is written elsewhere would keep both alive.)
-    const copy = source.op === "local.get" && !written.has(source.index);
+    const copy = source.op === "local.get" && !written[source.index];
     if (!constant && !copy) continue;
-    const watched = [set.index];
-    let depth = 0;
-    for (let j = s + 1; j < body.length; j++) {
-      const ins = body[j];
-      if (ins.op === "loop" && watched.some((l) => loopWrites.get(j).has(l))) break;
-      if (OPENS.has(ins.op)) depth++;
-      else if (ins.op === "end" || ins.op === "else") {
-        if (depth === 0) break;
-        // A nested if's else arm saw the set as well as its then arm did.
-        if (ins.op === "end") depth--;
-      } else if (isWrite(ins) && watched.includes(ins.index)) {
-        break;
-      } else if (ins.op === "local.get" && ins.index === set.index) {
-        replace.set(j, source);
+    const home = armOf[s];
+    const end = arms[home].end;
+    const at = occurrences[local];
+    for (let j = k + 1; j < at.length; j++) {
+      const g = at[j];
+      if (g >= end || body[g].op !== "local.get") break;
+      // A loop entered since the set that writes L: its next pass reads the new value.
+      let carried = false;
+      for (let a = armOf[g]; a !== home && a > 0; a = arms[a].parent) {
+        if (arms[a].loopWrites?.has(local)) {
+          carried = true;
+          break;
+        }
       }
+      if (carried) break;
+      replace.set(g, source);
     }
   }
   if (!replace.size) return false;
@@ -516,8 +580,102 @@ function dropZeroInits(fn) {
   fn.body = out;
 }
 
+/**
+ * Locals of one Wasm number type whose values are never needed at the same
+ * time share one slot. Unrolled and inlined code makes a local per copy; most
+ * live for a few instructions.
+ *
+ * A local's range runs from its first write to its last use, in code order.
+ * It starts at function entry instead when that first write might not run
+ * before a read (the read would see the zero every local starts with): only a
+ * write directly in the arm that holds every use of the local is sure to. A
+ * range that touches a loop covers the whole loop, so a value carried from
+ * one pass to the next survives, unless the local is written first thing on
+ * every pass: directly in the loop's own arm, before any use in it.
+ */
+function coalesceLocals(fn, slotType) {
+  const body = fn.body;
+  const n = fn.allLocals.length;
+  const keys = fn.allLocals.map((loc, i) => (i < fn.params.length ? null : slotType(loc.type)));
+  if (keys.filter(Boolean).length < 2) return;
+  // Each instruction's enclosing arms, innermost last; an arm is a header index (else arms are -index-1).
+  const arms = new Map();
+  const loops = []; // { start, end }
+  const stack = [];
+  const occurrences = Array.from({ length: n }, () => []);
+  body.forEach((ins, i) => {
+    if (ins.op === "else") stack[stack.length - 1] = -stack[stack.length - 1] - 1;
+    if (ins.op === "end") {
+      const open = stack.pop();
+      if (body[open]?.op === "loop") loops.push({ start: open, end: i });
+    }
+    if (OPENS.has(ins.op)) stack.push(i);
+    else if ((ins.op === "local.get" || ins.op === "local.set" || ins.op === "local.tee") && keys[ins.index]) {
+      arms.set(i, stack.slice());
+      occurrences[ins.index].push(i);
+    }
+  });
+  const innermost = (i) => arms.get(i).at(-1) ?? null;
+  const isWrite = (i) => body[i].op !== "local.get";
+  const ranges = [];
+  for (let local = 0; local < n; local++) {
+    const at = occurrences[local];
+    if (!keys[local] || !at.length) continue;
+    // The deepest arm holding every use.
+    let common = arms.get(at[0]);
+    for (const i of at) {
+      let k = 0;
+      const mine = arms.get(i);
+      while (k < common.length && k < mine.length && common[k] === mine[k]) k++;
+      common = common.slice(0, k);
+    }
+    const first = at[0];
+    let start = isWrite(first) && innermost(first) === (common.at(-1) ?? null) && arms.get(first).length === common.length ? first : -1;
+    let end = at.at(-1);
+    for (let changed = true; changed; ) {
+      changed = false;
+      for (const loop of loops) {
+        if (end < loop.start || start > loop.end) continue;
+        const inside = at.filter((i) => i > loop.start && i < loop.end);
+        const freshEachPass = inside.length > 0 && isWrite(inside[0]) && innermost(inside[0]) === loop.start &&
+          start > loop.start && end < loop.end;
+        if (freshEachPass) continue;
+        if (start > loop.start || end < loop.end) {
+          start = Math.min(start, loop.start);
+          end = Math.max(end, loop.end);
+          changed = true;
+        }
+      }
+    }
+    ranges.push({ local, key: keys[local], start, end });
+  }
+  // Linear scan: the earliest-starting range takes the slot freed longest ago.
+  ranges.sort((a, b) => a.start - b.start || a.local - b.local);
+  const slotOf = new Map();
+  const busy = []; // { end, slot, key }
+  const free = new Map(); // key -> [slot]
+  for (const r of ranges) {
+    for (let k = busy.length - 1; k >= 0; k--) {
+      if (busy[k].end < r.start) {
+        const [done] = busy.splice(k, 1);
+        if (!free.has(done.key)) free.set(done.key, []);
+        free.get(done.key).push(done.slot);
+      }
+    }
+    const slot = r.start >= 0 ? free.get(r.key)?.shift() : undefined;
+    slotOf.set(r.local, slot ?? r.local);
+    busy.push({ end: r.end, slot: slot ?? r.local, key: r.key });
+  }
+  if ([...slotOf].every(([local, slot]) => local === slot)) return;
+  fn.body = body.map((ins) =>
+    (ins.op === "local.get" || ins.op === "local.set" || ins.op === "local.tee") && slotOf.has(ins.index)
+      ? { ...ins, index: slotOf.get(ins.index) }
+      : ins);
+  dropUnusedLocals(fn);
+}
+
 /** `final`: no more inlining will copy this function elsewhere. */
-export function cleanupFunction(fn, { final = false } = {}) {
+export function cleanupFunction(fn, { final = false, slotType = null } = {}) {
   pinLines(fn);
   for (let round = 0; round < 12; round++) {
     let changed = forwardLocals(fn);
@@ -537,4 +695,5 @@ export function cleanupFunction(fn, { final = false } = {}) {
   }
   if (final) dropZeroInits(fn);
   dropUnusedLocals(fn);
+  if (final && slotType) coalesceLocals(fn, slotType);
 }
