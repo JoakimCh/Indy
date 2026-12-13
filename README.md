@@ -1,6 +1,6 @@
 # Indy
 
-Indy is a programming language that compiles to WebAssembly. The blocks are indented, so the structure of a program is the thing you see. You can learn the whole language from the [guide](docs/LANGUAGE.md), then load the `.wasm` from JavaScript with a small runtime and no npm packages.
+Indy is a programming language that compiles to WebAssembly. The blocks are indented, so the structure of a program is the thing you see. Start with the [tutorial](docs/TUTORIAL.md), learn the whole language from the [guide](docs/LANGUAGE.md), then load the `.wasm` from JavaScript with a small runtime and no npm packages.
 
 People use it for tools, pages, simulations, and games. Anything that wants a readable language on one side and a Wasm module on the other.
 

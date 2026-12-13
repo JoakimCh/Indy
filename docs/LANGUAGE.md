@@ -2,7 +2,7 @@
 
 Indy compiles to WebAssembly (Wasm 3.0, with garbage-collected arrays and structs, and JavaScript strings). A page can keep the canvas and call into Indy for the simulation. A program is one `.indy` file, indented the way the blocks nest. You can run it from the command line, in the [playground](https://joakimch.github.io/Indy/playground/), or embed the compiled `.wasm`. How JavaScript loads a module is in [HOST.md](HOST.md). This page is the language itself.
 
-You do not need to know another language to read this. Each section says what the idea is, then shows the syntax.
+You do not need to know another language to read this. Each section says what the idea is, then shows the syntax. For a guided path through the main ideas first, read the [tutorial](TUTORIAL.md).
 
 ## A first program
 

@@ -24,6 +24,8 @@ run("scripts/test_generated.mjs");
 run("scripts/test_host.mjs");
 run("scripts/test_cli.mjs");
 run("scripts/test_lsp.mjs");
+run("scripts/test_docs.mjs");
+run("scripts/test_playground.mjs");
 run("scripts/test_compare.mjs");
 run("scripts/smoke_all.mjs");
 console.log("\nall test suites passed");
