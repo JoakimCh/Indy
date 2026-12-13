@@ -1,0 +1,90 @@
+# Editors
+
+Indy comes with a language server: `node scripts/indy.mjs lsp`. An editor starts it and talks to it over stdin and stdout, so one server works in VS Code, Neovim, Helix, Zed, Emacs, and any other editor that speaks the Language Server Protocol.
+
+It gives you:
+
+- **Errors as you type**, from the compiler itself, with its exact words. An error in a file you import is shown in that file, with a note at the top of yours.
+- **Hover** over a function, method, struct, enum, interface, or constant: its signature, and the `#` comment written right above it. This covers the methods of `List`, `Map`, `Option`, `Result`, and `string` too.
+- **Go to definition** for names in the file, its modules, and the files it imports.
+- **Completion** of keywords and names, and of methods, fields, and variants after a `.`.
+- **An outline** of the file's functions, structs, and enums.
+- **Formatting**, the same as `indy fmt`.
+
+The server needs Node.js 22 or newer and an Indy checkout. Nothing has to be installed with npm. In the commands below, replace `/path/to/Indy` with where your checkout is.
+
+The server does not know the type of every expression. So hovering over `.find` shows each type's `find`: `string`, `List`, and `Map`.
+
+## VS Code
+
+The extension is in `editors/vscode`. It adds highlighting, indentation after `fn`, `if`, `for`, and other block starts, and `#` comments, and it starts the language server.
+
+```sh
+cd /path/to/Indy/editors/vscode
+npm install
+```
+
+Then link it into VS Code's extensions folder and restart VS Code:
+
+```sh
+# macOS and Linux
+ln -s /path/to/Indy/editors/vscode ~/.vscode/extensions/indy-language
+
+# Windows (PowerShell)
+New-Item -ItemType Junction -Path "$env:USERPROFILE\.vscode\extensions\indy-language" -Target "C:\path\to\Indy\editors\vscode"
+```
+
+Open any `.indy` file. Format it with Format Document (Shift+Alt+F).
+
+The extension finds `scripts/indy.mjs` in the checkout it sits in. If you copy the extension somewhere else, set `indy.cliPath` to the full path of `scripts/indy.mjs`. If `node` on your PATH is older than 22, set `indy.nodePath` to a newer one.
+
+## Neovim
+
+Neovim 0.11 or newer:
+
+```lua
+vim.filetype.add({ extension = { indy = "indy" } })
+
+vim.lsp.config("indy", {
+  cmd = { "node", "/path/to/Indy/scripts/indy.mjs", "lsp" },
+  filetypes = { "indy" },
+  root_markers = { ".git" },
+})
+vim.lsp.enable("indy")
+```
+
+On Neovim 0.10, start it from an autocommand instead:
+
+```lua
+vim.filetype.add({ extension = { indy = "indy" } })
+vim.api.nvim_create_autocmd("FileType", {
+  pattern = "indy",
+  callback = function()
+    vim.lsp.start({ name = "indy", cmd = { "node", "/path/to/Indy/scripts/indy.mjs", "lsp" } })
+  end,
+})
+```
+
+`K` shows the hover, `gd` or `<C-]>` goes to a definition, and `vim.lsp.buf.format()` formats.
+
+## Helix
+
+In `~/.config/helix/languages.toml`:
+
+```toml
+[language-server.indy]
+command = "node"
+args = ["/path/to/Indy/scripts/indy.mjs", "lsp"]
+
+[[language]]
+name = "indy"
+scope = "source.indy"
+file-types = ["indy"]
+comment-token = "#"
+indent = { tab-width = 2, unit = "  " }
+language-servers = ["indy"]
+```
+
+## Other editors
+
+Any LSP client works. The command is `node /path/to/Indy/scripts/indy.mjs lsp`, the file extension is `.indy`, and the language id is `indy`. The server takes whole-document updates.

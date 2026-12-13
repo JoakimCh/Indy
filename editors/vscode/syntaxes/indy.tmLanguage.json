@@ -1,0 +1,74 @@
+{
+  "name": "Indy",
+  "scopeName": "source.indy",
+  "patterns": [
+    { "include": "#comment" },
+    { "include": "#string" },
+    { "include": "#char" },
+    { "include": "#declaration" },
+    { "include": "#keyword" },
+    { "include": "#number" },
+    { "include": "#type" },
+    { "include": "#call" }
+  ],
+  "repository": {
+    "comment": { "name": "comment.line.number-sign.indy", "match": "#.*$" },
+    "string": {
+      "name": "string.quoted.double.indy",
+      "begin": "\"",
+      "end": "\"",
+      "patterns": [
+        {
+          "name": "meta.interpolation.indy",
+          "begin": "\\\\\\{",
+          "end": "\\}",
+          "beginCaptures": { "0": { "name": "punctuation.section.interpolation.begin.indy" } },
+          "endCaptures": { "0": { "name": "punctuation.section.interpolation.end.indy" } },
+          "patterns": [{ "include": "$self" }]
+        },
+        { "name": "constant.character.escape.indy", "match": "\\\\." }
+      ]
+    },
+    "char": { "name": "string.quoted.single.indy", "match": "'(\\\\.|[^'\\\\])'" },
+    "declaration": {
+      "patterns": [
+        {
+          "match": "\\b(fn)\\s+([A-Za-z_]\\w*)(?:\\[[^\\]]*\\])?\\.([A-Za-z_]\\w*)",
+          "captures": { "1": { "name": "keyword.declaration.function.indy" }, "2": { "name": "entity.name.type.indy" }, "3": { "name": "entity.name.function.indy" } }
+        },
+        {
+          "match": "\\b(fn)\\s+([A-Za-z_]\\w*)",
+          "captures": { "1": { "name": "keyword.declaration.function.indy" }, "2": { "name": "entity.name.function.indy" } }
+        },
+        {
+          "match": "\\b(struct|enum|interface|type|module)\\s+([A-Za-z_]\\w*)",
+          "captures": { "1": { "name": "keyword.declaration.indy" }, "2": { "name": "entity.name.type.indy" } }
+        },
+        {
+          "match": "\\b(test)\\s+(?=\")",
+          "captures": { "1": { "name": "keyword.declaration.indy" } }
+        }
+      ]
+    },
+    "keyword": {
+      "patterns": [
+        { "name": "keyword.control.indy", "match": "\\b(if|elif|else|while|for|in|by|match|return|break|continue|then)\\b" },
+        { "name": "keyword.operator.word.indy", "match": "\\b(and|or|not)\\b" },
+        { "name": "storage.modifier.indy", "match": "\\b(let|mut|const|pub|export|extern|inline|global|import|as|memory|profile|fn)\\b" },
+        { "name": "constant.language.indy", "match": "\\b(true|false|null|self)\\b" },
+        { "name": "keyword.operator.indy", "match": "=>|->|\\?\\?|\\.\\.=?|[-+*/%&|^~<>=!]=?|\\?" }
+      ]
+    },
+    "number": {
+      "name": "constant.numeric.indy",
+      "match": "\\b(0x[0-9A-Fa-f_]+|0b[01_]+|0o[0-7_]+|\\d[\\d_]*(\\.\\d[\\d_]*)?([eE][+-]?\\d+)?)\\b"
+    },
+    "type": {
+      "patterns": [
+        { "name": "support.type.primitive.indy", "match": "\\b(i32|i64|u32|u64|f64|f32|bool|string|Extern|view_(i32|u8|u16|u32|i64|u64|f32|f64)|slice_(f32|f64)|f32x4|mask32x4)\\b" },
+        { "name": "entity.name.type.indy", "match": "\\b[A-Z]\\w*\\b" }
+      ]
+    },
+    "call": { "name": "entity.name.function.call.indy", "match": "\\b[a-z_]\\w*(?=\\s*(\\[[^\\]]*\\])?\\()" }
+  }
+}

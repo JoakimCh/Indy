@@ -1,0 +1,42 @@
+{
+  "name": "indy-language",
+  "displayName": "Indy",
+  "description": "Indy: highlighting, errors as you type, hover, go to definition, and formatting",
+  "version": "0.1.0",
+  "private": true,
+  "engines": { "vscode": "^1.75.0" },
+  "categories": ["Programming Languages"],
+  "main": "./extension.js",
+  "activationEvents": ["onLanguage:indy"],
+  "contributes": {
+    "languages": [
+      {
+        "id": "indy",
+        "aliases": ["Indy", "indy"],
+        "extensions": [".indy"],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      { "language": "indy", "scopeName": "source.indy", "path": "./syntaxes/indy.tmLanguage.json" }
+    ],
+    "configuration": {
+      "title": "Indy",
+      "properties": {
+        "indy.cliPath": {
+          "type": "string",
+          "default": "",
+          "description": "Path to Indy's scripts/indy.mjs. Empty: the one in the Indy checkout this extension sits in."
+        },
+        "indy.nodePath": {
+          "type": "string",
+          "default": "node",
+          "description": "The Node.js to run the language server with (22 or newer)."
+        }
+      }
+    }
+  },
+  "dependencies": {
+    "vscode-languageclient": "^9.0.1"
+  }
+}

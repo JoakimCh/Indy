@@ -1,0 +1,412 @@
+/**
+ * A language server for Indy, over stdio (the Language Server Protocol).
+ *
+ *   node scripts/indy.mjs lsp
+ *
+ * It gives editors:
+ * - errors as you type, from the compiler itself;
+ * - hover: a function's signature, a struct's fields, an enum's variants, with
+ *   the comment written above them (List, Map, and string methods included);
+ * - go to definition, for names in the file, its modules, and its imports;
+ * - completion of keywords, names, and methods after a dot;
+ * - an outline of the file, and formatting (as indy fmt).
+ */
+import { readFileSync, existsSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { compile } from "../compiler/compile.js";
+import { parseSource } from "../compiler/parser.js";
+import { formatIndy } from "../compiler/format.js";
+import { STD_SOURCE } from "../compiler/std.js";
+
+const KEYWORDS = [
+  "fn", "let", "mut", "const", "struct", "enum", "interface", "type", "if", "elif", "else", "while",
+  "for", "in", "by", "match", "return", "break", "continue", "true", "false", "null", "and", "or",
+  "not", "then", "import", "module", "pub", "export", "extern", "inline", "test", "memory", "global",
+];
+
+const BUILTINS = {
+  print: ["fn print(value)", "Prints a value on its own line."],
+  str: ["fn str(value) -> string", "A value as text, as print shows it."],
+  panic: ["fn panic(message: string)", "Stops the program with a message."],
+  assert: ["fn assert(condition: bool, message: string = ...)", "Stops the program when the condition is false."],
+  assert_eq: ["fn assert_eq(actual, expected)", "Stops the program when the two differ, and says both."],
+  hash: ["fn hash(value) -> i32", "A well-mixed i32 for a number, bool, string, plain enum, or a struct with hash and eq methods."],
+  len: ["len", "The number of values in an array, List, or Map, or of UTF-16 units in a string."],
+  Some: ["Option.Some(value: T)", "An Option that holds a value."],
+  None: ["Option.None", "An Option with no value."],
+  Ok: ["Result.Ok(value: T)", "A Result that worked."],
+  Err: ["Result.Err(error: E)", "A Result that failed, with why."],
+};
+
+function typeText(node) {
+  if (!node) return "";
+  switch (node.kind) {
+    case "TypeNamed":
+      return node.args ? `${node.name}[${node.args.map(typeText).join(", ")}]` : node.name;
+    case "TypeArray":
+      return `${typeText(node.element)}[]`;
+    case "TypeNullable":
+      return `${typeText(node.inner)}?`;
+    case "TypeTuple":
+      return `(${node.elements.map(typeText).join(", ")})`;
+    case "TypeFn":
+      return `fn(${node.params.map(typeText).join(", ")})${node.returnType ? ` -> ${typeText(node.returnType)}` : ""}`;
+    default:
+      return "";
+  }
+}
+
+function typeParamText(params, bounds) {
+  if (!params?.length) return "";
+  return `[${params.map((p) => (bounds?.[p] ? `${p}: ${bounds[p].map(typeText).join(" + ")}` : p)).join(", ")}]`;
+}
+
+/** The comment lines right above line `line` (1-based), as text. */
+function commentAbove(lines, line) {
+  const out = [];
+  for (let i = line - 2; i >= 0; i--) {
+    const text = lines[i].trim();
+    if (!text.startsWith("#")) break;
+    out.unshift(text.replace(/^#\s?/, ""));
+  }
+  return out.join("\n");
+}
+
+function fnSignature(fn) {
+  const owner = fn.methodOf ? `${fn.methodOf.replace(/^\$std\./, "")}${fn.ownerParams ? `[${fn.ownerParams.join(", ")}]` : ""}.` : "";
+  const params = fn.params.map((p) => (p.name === "self" && fn.methodOf ? "self" : `${p.mutable ? "mut " : ""}${p.name}: ${typeText(p.type)}`));
+  const ret = fn.returnType ? ` -> ${typeText(fn.returnType)}` : "";
+  const short = fn.shortName ?? fn.name.split(".").pop();
+  return `fn ${owner}${short}${typeParamText(fn.typeParams, fn.typeBounds)}(${params.join(", ")})${ret}`;
+}
+
+function structSignature(s) {
+  const head = `${s.interface ? "interface" : s.variants ? "enum" : "struct"} ${s.shortName ?? s.name}${typeParamText(s.typeParams, s.typeBounds)}`;
+  if (s.interface) return `${head}\n${s.methods.map((m) => `  fn ${m.name}(${["self", ...m.params.map((p) => `${p.name}: ${typeText(p.type)}`)].join(", ")})${m.returnType ? ` -> ${typeText(m.returnType)}` : ""}`).join("\n")}`;
+  if (s.variants) return `${head}\n${s.variants.map((v) => `  ${v.name}${v.fields.length ? `(${v.fields.map((f) => (/^\d+$/.test(f.name) ? typeText(f.type) : `${f.name}: ${typeText(f.type)}`)).join(", ")})` : ""}`).join("\n")}`;
+  return `${head}\n${s.fields.filter((f) => !f.name.startsWith("_")).map((f) => `  ${f.name}: ${typeText(f.type)}`).join("\n")}`;
+}
+
+/**
+ * The names a file declares: { name, kind, detail, doc, line, col, uri,
+ * member }. `member` is set for what follows a dot: methods, fields, variants.
+ */
+function indexProgram(program, text, uri, prefix = "") {
+  const lines = text.split(/\r\n?|\n/);
+  const symbols = [];
+  const at = (span) => ({ line: span?.line ?? 1, col: span?.col ?? 1 });
+  const add = (s) => symbols.push({ uri, ...s });
+  const items = (bucket, pre) => {
+    for (const fn of bucket.funcs ?? []) {
+      if (fn.testName) continue;
+      const short = fn.shortName ?? fn.name.split(".").pop();
+      const loc = at(fn.span);
+      const detail = fnSignature(fn);
+      const doc = commentAbove(lines, loc.line);
+      if (fn.methodOf) add({ name: short, kind: "method", owner: fn.methodOf, detail, doc, ...loc, member: true });
+      else add({ name: pre + short, kind: "function", detail, doc, ...loc });
+    }
+    for (const s of bucket.structs ?? []) {
+      const short = s.shortName ?? s.name;
+      const loc = at(s.span);
+      const doc = commentAbove(lines, loc.line);
+      add({ name: pre + short, kind: s.interface ? "interface" : s.variants ? "enum" : "struct", detail: structSignature(s), doc, ...loc });
+      for (const f of s.fields ?? []) {
+        if (!f.name.startsWith("_")) add({ name: f.name, kind: "field", owner: short, detail: `${short}.${f.name}: ${typeText(f.type)}`, doc: "", ...at(f.span), member: true });
+      }
+      for (const v of s.variants ?? []) {
+        add({ name: v.name, kind: "variant", owner: short, detail: `${short}.${v.name}${v.fields.length ? `(${v.fields.map((f) => typeText(f.type)).join(", ")})` : ""}`, doc: "", ...at(v.span), member: true });
+      }
+    }
+    for (const a of bucket.aliases ?? []) add({ name: pre + a.name, kind: "type", detail: `type ${a.name} = ${typeText(a.type)}`, doc: commentAbove(lines, at(a.span).line), ...at(a.span) });
+    for (const c of bucket.consts ?? []) add({ name: pre + c.name, kind: "const", detail: `const ${c.name}${c.type ? `: ${typeText(c.type)}` : ""}`, doc: commentAbove(lines, at(c.span).line), ...at(c.span) });
+    for (const v of bucket.vars ?? []) add({ name: pre + v.name, kind: "variable", detail: `mut ${v.name}${v.type ? `: ${typeText(v.type)}` : ""}`, doc: commentAbove(lines, at(v.span).line), ...at(v.span) });
+  };
+  items(program, prefix);
+  for (const mod of program.modules ?? []) {
+    add({ name: prefix + mod.name, kind: "module", detail: `module ${mod.name}`, doc: "", ...at(mod.span) });
+    items(mod, `${prefix}${mod.name}.`);
+  }
+  return symbols;
+}
+
+/** List, Map, Option, Result, and string methods, from the standard library. */
+let stdSymbols = null;
+function standardSymbols() {
+  if (stdSymbols) return stdSymbols;
+  try {
+    const program = parseSource(STD_SOURCE, null);
+    const pub = { ...program, funcs: program.funcs.filter((f) => f.pub), structs: program.structs.filter((s) => s.pub) };
+    stdSymbols = indexProgram(pub, STD_SOURCE, null).map((s) => {
+      // string_find is s.find(...).
+      if (s.kind === "function" && s.name.startsWith("string_")) {
+        const name = s.name.slice("string_".length);
+        return { ...s, name, kind: "method", owner: "string", member: true, detail: s.detail.replace(/^fn string_\w+\(s: string,? ?/, `fn string.${name}(self, `).replace("(self, )", "(self)") };
+      }
+      return s;
+    }).filter((s) => !s.name.startsWith("_") && !s.name.startsWith("hash_"));
+  } catch {
+    stdSymbols = [];
+  }
+  return stdSymbols;
+}
+
+/** The identifier at a position, and whether a dot comes right before it. */
+function wordAt(text, line, character) {
+  const lineText = text.split(/\r\n?|\n/)[line] ?? "";
+  let start = character;
+  let end = character;
+  while (start > 0 && /\w/.test(lineText[start - 1])) start--;
+  while (end < lineText.length && /\w/.test(lineText[end])) end++;
+  const word = lineText.slice(start, end);
+  let before = start;
+  while (before > 0 && lineText[before - 1] === " ") before--;
+  const afterDot = lineText[before - 1] === ".";
+  // The name before the dot, for module members: geo.area.
+  let qualifier = null;
+  if (afterDot) {
+    let q = before - 1;
+    while (q > 0 && /\w/.test(lineText[q - 1])) q--;
+    qualifier = lineText.slice(q, before - 1);
+  }
+  return { word, afterDot, qualifier, start, end };
+}
+
+export class IndyLanguageServer {
+  constructor(send) {
+    this.send = send;
+    this.docs = new Map();
+    this.symbols = new Map();
+    this.timers = new Map();
+    this.published = new Map();
+  }
+
+  notify(method, params) {
+    this.send({ jsonrpc: "2.0", method, params });
+  }
+
+  textOf(path) {
+    const uri = pathToFileURL(path).href;
+    if (this.docs.has(uri)) return this.docs.get(uri);
+    return readFileSync(path, "utf8");
+  }
+
+  /** Symbols of a document and of the files it imports. */
+  index(uri) {
+    const text = this.docs.get(uri) ?? "";
+    let program;
+    try {
+      program = parseSource(text, null);
+    } catch {
+      return this.symbols.get(uri) ?? [];
+    }
+    const symbols = indexProgram(program, text, uri);
+    if (uri.startsWith("file:")) {
+      const dir = dirname(fileURLToPath(uri));
+      for (const im of program.imports ?? []) {
+        const path = join(dir, `${im.name}.indy`);
+        try {
+          const other = this.textOf(path);
+          symbols.push(...indexProgram(parseSource(other, null), other, pathToFileURL(path).href, `${im.alias}.`));
+        } catch {
+          // An import that does not parse yet: its names are left out.
+        }
+      }
+    }
+    this.symbols.set(uri, symbols);
+    return symbols;
+  }
+
+  lookup(uri, position) {
+    const text = this.docs.get(uri) ?? "";
+    const { word, afterDot, qualifier } = wordAt(text, position.line, position.character);
+    if (!word) return [];
+    const all = [...this.index(uri), ...standardSymbols()];
+    if (afterDot && qualifier) {
+      const qualified = all.filter((s) => s.name === `${qualifier}.${word}`);
+      if (qualified.length) return qualified;
+    }
+    const matches = all.filter((s) => s.name === word && (afterDot ? s.member : !s.member));
+    if (matches.length) return matches;
+    // Color.Red: a variant after its enum's name.
+    if (afterDot) return all.filter((s) => s.name === word);
+    return [];
+  }
+
+  check(uri) {
+    const text = this.docs.get(uri);
+    if (text === undefined) return;
+    const path = uri.startsWith("file:") ? fileURLToPath(uri) : null;
+    const byUri = new Map([[uri, []]]);
+    try {
+      compile(text, {
+        file: path ?? undefined,
+        readFile: (p) => this.textOf(p),
+        tests: true,
+        optimize: false,
+      });
+    } catch (error) {
+      const span = error.span ?? { line: error.line, col: error.col, file: error.file };
+      const message = error.detail ?? String(error.message ?? error);
+      const line = Math.max(0, (span.line ?? 1) - 1);
+      const col = Math.max(0, (span.col ?? 1) - 1);
+      const end = Math.max(col + 1, (span.endCol ?? col + 2) - 1);
+      const errorUri = span.file && path && span.file !== path && existsSync(span.file) ? pathToFileURL(span.file).href : uri;
+      const diagnostic = { range: { start: { line, character: col }, end: { line, character: end } }, severity: 1, source: "indy", message };
+      if (errorUri === uri) byUri.get(uri).push(diagnostic);
+      else {
+        byUri.set(errorUri, [diagnostic]);
+        // The importing file says where to look.
+        byUri.get(uri).push({ range: { start: { line: 0, character: 0 }, end: { line: 0, character: 1 } }, severity: 1, source: "indy", message: `in ${span.file.split(/[\\/]/).pop()}:${span.line}: ${message}` });
+      }
+    }
+    // Files that had an error last time and have none now are cleared.
+    for (const old of this.published.get(uri) ?? []) if (!byUri.has(old)) byUri.set(old, []);
+    for (const [target, diagnostics] of byUri) this.notify("textDocument/publishDiagnostics", { uri: target, diagnostics });
+    this.published.set(uri, [...byUri.keys()].filter((u) => byUri.get(u).length));
+  }
+
+  scheduleCheck(uri) {
+    clearTimeout(this.timers.get(uri));
+    this.timers.set(uri, setTimeout(() => this.check(uri), 150));
+  }
+
+  handle(message) {
+    const { id, method, params } = message;
+    const reply = (result) => id !== undefined && this.send({ jsonrpc: "2.0", id, result });
+    switch (method) {
+      case "initialize":
+        return reply({
+          capabilities: {
+            textDocumentSync: 1,
+            hoverProvider: true,
+            definitionProvider: true,
+            documentSymbolProvider: true,
+            documentFormattingProvider: true,
+            completionProvider: { triggerCharacters: ["."] },
+          },
+          serverInfo: { name: "indy-lsp" },
+        });
+      case "initialized":
+        return;
+      case "shutdown":
+        return reply(null);
+      case "exit":
+        process.exit(0);
+        return;
+      case "textDocument/didOpen":
+        this.docs.set(params.textDocument.uri, params.textDocument.text);
+        this.check(params.textDocument.uri);
+        return;
+      case "textDocument/didChange": {
+        const change = params.contentChanges[params.contentChanges.length - 1];
+        this.docs.set(params.textDocument.uri, change.text);
+        this.scheduleCheck(params.textDocument.uri);
+        return;
+      }
+      case "textDocument/didSave":
+        this.check(params.textDocument.uri);
+        return;
+      case "textDocument/didClose":
+        this.docs.delete(params.textDocument.uri);
+        this.notify("textDocument/publishDiagnostics", { uri: params.textDocument.uri, diagnostics: [] });
+        return;
+      case "textDocument/hover": {
+        const uri = params.textDocument.uri;
+        const text = this.docs.get(uri) ?? "";
+        const { word, afterDot } = wordAt(text, params.position.line, params.position.character);
+        const found = this.lookup(uri, params.position).slice(0, 4);
+        const builtin = !afterDot && !found.length && BUILTINS[word];
+        if (builtin) return reply({ contents: { kind: "markdown", value: `\`\`\`indy\n${builtin[0]}\n\`\`\`\n${builtin[1]}` } });
+        if (!found.length) return reply(null);
+        const value = found.map((s) => `\`\`\`indy\n${s.detail}\n\`\`\`${s.doc ? `\n${s.doc}` : ""}`).join("\n\n---\n\n");
+        return reply({ contents: { kind: "markdown", value } });
+      }
+      case "textDocument/definition": {
+        const found = this.lookup(params.textDocument.uri, params.position).filter((s) => s.uri);
+        return reply(found.map((s) => ({
+          uri: s.uri,
+          range: { start: { line: s.line - 1, character: s.col - 1 }, end: { line: s.line - 1, character: s.col - 1 } },
+        })));
+      }
+      case "textDocument/documentSymbol": {
+        const KIND = { function: 12, method: 6, struct: 23, enum: 10, interface: 11, type: 26, const: 14, variable: 13, module: 2 };
+        const symbols = this.index(params.textDocument.uri).filter((s) => s.uri === params.textDocument.uri && KIND[s.kind]);
+        return reply(symbols.map((s) => ({
+          name: s.kind === "method" ? `${s.owner}.${s.name}` : s.name,
+          detail: s.detail.split("\n")[0],
+          kind: KIND[s.kind],
+          location: { uri: s.uri, range: { start: { line: s.line - 1, character: s.col - 1 }, end: { line: s.line - 1, character: s.col - 1 } } },
+        })));
+      }
+      case "textDocument/completion": {
+        const uri = params.textDocument.uri;
+        const text = this.docs.get(uri) ?? "";
+        const pos = params.position;
+        const { afterDot, qualifier } = wordAt(text, pos.line, pos.character);
+        const all = [...this.index(uri), ...standardSymbols()];
+        const seen = new Set();
+        const items = [];
+        const push = (label, kind, detail) => {
+          if (seen.has(label)) return;
+          seen.add(label);
+          items.push({ label, kind, detail });
+        };
+        if (afterDot) {
+          for (const s of all) {
+            if (qualifier && s.name.startsWith(`${qualifier}.`)) push(s.name.slice(qualifier.length + 1), 3, s.detail.split("\n")[0]);
+            else if (s.member) push(s.name, s.kind === "field" ? 5 : s.kind === "variant" ? 20 : 2, s.detail.split("\n")[0]);
+          }
+        } else {
+          for (const k of KEYWORDS) push(k, 14);
+          for (const [name, [detail]] of Object.entries(BUILTINS)) push(name, 3, detail);
+          for (const s of all) if (!s.member && !s.name.includes(".")) push(s.name, s.kind === "function" ? 3 : s.kind === "struct" ? 22 : 6, s.detail.split("\n")[0]);
+        }
+        return reply(items);
+      }
+      case "textDocument/formatting": {
+        const text = this.docs.get(params.textDocument.uri) ?? "";
+        let formatted;
+        try {
+          formatted = formatIndy(text);
+        } catch {
+          return reply([]);
+        }
+        if (formatted === text) return reply([]);
+        const lines = text.split("\n");
+        return reply([{ range: { start: { line: 0, character: 0 }, end: { line: lines.length, character: 0 } }, newText: formatted }]);
+      }
+      default:
+        if (id !== undefined) this.send({ jsonrpc: "2.0", id, error: { code: -32601, message: `no method ${method}` } });
+    }
+  }
+}
+
+/** Runs the server on a pair of streams, as an editor starts it. */
+export function startServer(input = process.stdin, output = process.stdout) {
+  const server = new IndyLanguageServer((message) => {
+    const body = Buffer.from(JSON.stringify(message), "utf8");
+    output.write(`Content-Length: ${body.length}\r\n\r\n`);
+    output.write(body);
+  });
+  let buffer = Buffer.alloc(0);
+  input.on("data", (chunk) => {
+    buffer = Buffer.concat([buffer, chunk]);
+    for (;;) {
+      const headerEnd = buffer.indexOf("\r\n\r\n");
+      if (headerEnd < 0) return;
+      const header = buffer.subarray(0, headerEnd).toString("ascii");
+      const length = Number(/Content-Length: *(\d+)/i.exec(header)?.[1]);
+      if (buffer.length < headerEnd + 4 + length) return;
+      const body = buffer.subarray(headerEnd + 4, headerEnd + 4 + length).toString("utf8");
+      buffer = buffer.subarray(headerEnd + 4 + length);
+      try {
+        server.handle(JSON.parse(body));
+      } catch (error) {
+        process.stderr.write(`indy-lsp: ${error.stack ?? error}\n`);
+      }
+    }
+  });
+  return server;
+}

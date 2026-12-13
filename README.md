@@ -105,6 +105,10 @@ Systems-profile slices support `samples[start..end]` and `for sample in samples`
 
 Run `node scripts/bench_particles.mjs` to compare the [particle kernel](examples/lab/arena_particles.indy) with checked slices, [packed records](examples/lab/arena_particles_packed.indy), [Indy SIMD](examples/lab/arena_particles_simd.indy), raw memory views, GC arrays, and C compiled to Wasm when Clang is available. Add `--c-simd` to compare Clang's scalar and SIMD-enabled `-O3` builds. Add `--wasm-opt` to measure selected Indy builds before and after Binaryen optimization. The benchmark measures warmed-up updates and verifies the checksums.
 
+## Editors
+
+`node scripts/indy.mjs lsp` is a language server. It shows errors as you type, signatures and comments on hover, and it can go to a definition, complete names, and format. [docs/EDITORS.md](docs/EDITORS.md) sets it up for VS Code (the extension is in `editors/vscode`), Neovim, Helix, and other editors.
+
 ## From JavaScript
 
 A prebuilt module stays small. The page does not ship the compiler.
@@ -139,7 +143,7 @@ fn main()
 node scripts/test_all.mjs
 ```
 
-The suite covers language behavior, compiler diagnostics, the Wasm encoder, host wiring, the CLI, the hash and cipher comparison, and every lab example.
+The suite covers language behavior, compiler diagnostics, the Wasm encoder, host wiring, the CLI, the language server, the hash and cipher comparison, and every lab example.
 
 [tests/compare](tests/compare) holds thirteen hashes and ciphers, each written twice, once in Indy and once in C: FNV-1a, CRC-32, MurmurHash3, xxHash32, SipHash, MD5, SHA-1, SHA-256, SHA-512, SHA3-256, BLAKE2s, ChaCha20, and AES-128-CTR. `node scripts/test_compare.mjs` checks both versions against `node:crypto`, `zlib`, or a JavaScript reference at 35 input lengths. The C side runs when Clang and `wasm-ld` are installed. `node scripts/bench_compare.mjs` measures their throughput; see [the comparison](docs/COMPARE.md).
 
@@ -152,9 +156,11 @@ src/             compiler, runtime, host
 lib/game.indy    Vec2, clamp, lerp
 lib/buffers.indy Fill, gain, and peak for systems-profile float slices
 playground/      browser IDE
+editors/vscode/  VS Code extension
 examples/lab/    programs and web pages
 docs/LANGUAGE.md the language
 docs/HOST.md     JavaScript side
+docs/EDITORS.md  Editor setup
 docs/DESIGN.md   Design decisions and release priorities
 ```
 

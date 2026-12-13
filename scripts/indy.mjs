@@ -56,6 +56,9 @@ Commands:
   build <file.indy> [--out-dir <dir>] [--no-lines]
       Compile into a directory as <name>.wasm + <name>.json
 
+  lsp
+      Start the language server on stdin/stdout, for an editor (see docs/EDITORS.md)
+
   fmt <file.indy> [files...] [options]
       Format block indentation and trailing whitespace
       -w, --write             Write files in place
@@ -234,6 +237,12 @@ async function main([cmd, ...args]) {
   if (!cmd || cmd === "--help" || cmd === "-h") {
     usage();
     return cmd ? 0 : 1;
+  }
+  if (cmd === "lsp") {
+    // The language server runs until the editor closes it.
+    const { startServer } = await import("../src/lsp/server.js");
+    startServer();
+    return new Promise(() => {});
   }
   let file;
   try {
