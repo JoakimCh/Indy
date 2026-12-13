@@ -528,12 +528,18 @@ pub struct Map[K, V]
   _slots: i32[] = []
   len: i32 = 0
 
+# What a struct needs to be a Map key. A number, bool, string, or plain
+# enum is a key as it is.
+pub interface Key
+  fn hash(self) -> i32
+  fn eq(self, other: Self) -> bool
+
 # The slot holding key, or the empty slot where it would go.
 fn Map[K, V]._find(self, key: K) -> i32
   let mask = self._slots.len - 1
   mut i = __hash(key) & mask
   mut e = self._slots[i]
-  while e != 0 and self._keys[e - 1] != key
+  while e != 0 and not __same(self._keys[e - 1], key)
     i = (i + 1) & mask
     e = self._slots[i]
   i

@@ -33,6 +33,7 @@ import {
   asNullable,
   refNeedsInit,
   isRefType,
+  boundChecks,
 } from "./types.js";
 import {
   binaryTypes,
@@ -53,6 +54,7 @@ import {
   subscriptAsIndex,
   typeOfExpr,
   parseCall,
+  checkBounds,
 } from "./check-expressions.js";
 import { lookupName, moduleRecord, visibleMember } from "./resolve-names.js";
 import { optimizeFunctions } from "./optimize.js";
@@ -147,17 +149,45 @@ export function compile(source, options = {}) {
   return { program, ir, wat, bytes, neededEnv, exports: exportNames, profile: ctx.profile, tests };
 }
 
+/** Checks the interfaces of struct instances made since the last time. */
+function checkPendingBounds(ctx) {
+  while (boundChecks.length) {
+    const { bounds, params, args, span, label } = boundChecks.shift();
+    checkBounds(bounds, params, args, ctx, span, label);
+  }
+}
+
 function analyze(program) {
+  boundChecks.length = 0;
   const profile = program.profile?.name ?? "standard";
   const structs = new Map();
   for (const s of program.structs) {
     if (structs.has(s.name)) err(`duplicate struct '${s.name}'`, s.span);
+    if (s.interface) {
+      const seen = new Set();
+      for (const m of s.methods) {
+        if (seen.has(m.name)) err(`duplicate method '${m.name}' in interface ${s.shortName || s.name}`, m.span);
+        seen.add(m.name);
+      }
+      structs.set(s.name, {
+        name: s.name,
+        interface: true,
+        methods: s.methods,
+        fields: [],
+        span: s.span,
+        pub: !!s.pub,
+        moduleName: s.moduleName || null,
+        shortName: s.shortName || s.name,
+      });
+      continue;
+    }
     if (s.typeParams) {
       if (s.variants && !s.variants.length) err(`enum ${s.shortName || s.name} needs at least one variant`, s.span);
       structs.set(s.name, {
         name: s.name,
         generic: true,
         typeParams: s.typeParams,
+        bounds: s.typeBounds ?? null,
         ast: s,
         fields: [],
         span: s.span,
@@ -311,6 +341,8 @@ function analyze(program) {
   // hash(x): a well-mixed i32 for a number, bool, string or plain enum.
   // The library's Map calls it as __hash, which a program cannot replace.
   for (const name of ["hash", "__hash"]) funcs.set(name, { name, builtin: true, hash: true, params: [], returnType: tyI32() });
+  // __same(a, b): how the library's Map compares keys. a.eq(b) for a struct.
+  funcs.set("__same", { name: "__same", builtin: true, same: true, params: [], returnType: tyBool() });
   funcs.set("__resize", { name: "__resize", builtin: true, resize: true, params: [], returnType: null });
   for (const [name, intr] of Object.entries(INTRINSICS)) {
     funcs.set(name, {
@@ -913,7 +945,7 @@ function lower(program, ctx, optimize) {
 
   // Templates never become types, and the standard library's types appear
   // only once something uses them.
-  const eager = [...ctx.structs.values()].filter((s) => !s.typeParams?.length && !s.name.startsWith("$std."));
+  const eager = [...ctx.structs.values()].filter((s) => !s.typeParams?.length && !s.interface && !s.name.startsWith("$std."));
   for (const struct of eager) ensureStructHeap(struct.name);
   for (const struct of eager) {
     for (const field of struct.fields) ensureTypeHeap(field.type);
@@ -1054,12 +1086,17 @@ function lower(program, ctx, optimize) {
   // something calls them, then the unused ones are dropped.
   const isLibrary = (fn) => fn.moduleName === ARENA_MODULE || fn.moduleName === STD_MODULE;
   const libraryFns = new Map(program.funcs.filter((fn) => !fn.extern && isLibrary(fn)).map((fn) => [fn.name, fn]));
+  checkPendingBounds(ctx);
   for (const fn of program.funcs) {
     if (!fn.extern && !isInline(fn) && !isLibrary(fn) && !isTemplate(fn)) lowerDefinedFunction(fn);
   }
   // Library functions and copies of generic functions join as they are used.
   for (let scanned = 0; scanned < funcIris.length || ctx.pendingInstances.length; scanned++) {
-    while (ctx.pendingInstances.length) lowerDefinedFunction(ctx.pendingInstances.shift());
+    while (ctx.pendingInstances.length) {
+      checkPendingBounds(ctx);
+      lowerDefinedFunction(ctx.pendingInstances.shift());
+    }
+    checkPendingBounds(ctx);
     if (scanned >= funcIris.length) break;
     for (const ins of funcIris[scanned].body) {
       if (ins.op !== "call" || !libraryFns.has(ins.func)) continue;
@@ -1068,6 +1105,7 @@ function lower(program, ctx, optimize) {
       lowerDefinedFunction(fn);
     }
   }
+  checkPendingBounds(ctx);
   const usesArena = funcIris.some((fn) => fn.name.startsWith(`${ARENA_MODULE}.`));
 
   if (optimize) optimizeFunctions(funcIris);

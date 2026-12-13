@@ -130,7 +130,62 @@ export function inStructScope(def, ctx, f) {
 
 /** Whether hash() and Map keys accept a value of type t. */
 export function hashable(t, ctx) {
-  return isNumeric(t) || t.kind === "bool" || t.kind === "string" || t.kind === "enum";
+  return isNumeric(t) || t.kind === "bool" || t.kind === "string" || t.kind === "enum" || !!keyMethods(t, ctx);
+}
+
+/** A struct's hash(self) -> i32 and eq(self, other: Self) -> bool, if it has both. */
+function keyMethods(t, ctx) {
+  if (t?.kind !== "struct" || enumOf(t, ctx)) return null;
+  const hash = findMethod(t, "hash", ctx);
+  const eq = findMethod(t, "eq", ctx);
+  const fits = (m, params, ret) => m && !m.generic && m.params.length === params.length + 1 &&
+    params.every((p, i) => typeEquals(m.params[i + 1].type, p)) && typeEquals(m.returnType, ret);
+  if (!(fits(hash, [], tyI32()) && fits(eq, [t], tyBool()))) return null;
+  (ctx.interfaceMethods ??= new Set()).add(hash).add(eq);
+  return { hash, eq };
+}
+
+/** The text of an interface's method, as written: fn area(self) -> f64. */
+function methodText(m, self) {
+  const params = ["self", ...m.params.map((p, i) => `${p.name}: ${typeName(m.types[i])}`)];
+  return `fn ${m.name}(${params.join(", ")})${m.ret.kind === "void" ? "" : ` -> ${typeName(m.ret)}`}`;
+}
+
+/**
+ * Checks that each type parameter's type has the methods its interfaces
+ * list. `bounds` maps a parameter to the interfaces written after it.
+ */
+export function checkBounds(bounds, params, args, ctx, span, label) {
+  if (!bounds) return;
+  params.forEach((param, i) => {
+    const type = args[i];
+    for (const node of bounds[param] ?? []) {
+      const def = ctx.structs.get(node.name) ?? ctx.structs.get(`$std.${node.name}`);
+      if (!def?.interface) err(`'${node.name}' is not an interface`, node.span ?? span);
+      // A number, bool, string or plain enum is a Key as it is.
+      if (def.name === "$std.Key" && hashable(type, ctx) && !keyMethods(type, ctx)) continue;
+      const scope = new Map([...ctx.baseAliases, ["Self", type]]);
+      for (const m of def.methods) {
+        const want = {
+          name: m.name,
+          params: m.params,
+          types: m.params.map((p) => resolveAstType(p.type, ctx.structs, scope, ctx.profile)),
+          ret: m.returnType ? resolveAstType(m.returnType, ctx.structs, scope, ctx.profile) : tyVoid(),
+        };
+        const have = findMethod(type, m.name, ctx, span);
+        const fits = have && (have.generic || (have.params.length === want.types.length + 1 &&
+          want.types.every((t, j) => typeEquals(have.params[j + 1].type, t)) && typeEquals(have.returnType, want.ret)));
+        if (!fits) {
+          const has = have && !have.generic
+            ? `, but ${typeName(type)} has ${methodText({ name: m.name, params: have.params.slice(1), types: have.params.slice(1).map((p) => p.type), ret: have.returnType })}`
+            : `, which ${typeName(type)} does not have`;
+          const role = label === "Map" && param === "K" ? "a Map key" : `the ${param} in ${label}`;
+          err(`${typeName(type)} cannot be ${role}: ${def.shortName} needs ${methodText(want)}${has}`, span);
+        }
+        (ctx.interfaceMethods ??= new Set()).add(have);
+      }
+    }
+  });
 }
 
 /**
@@ -488,7 +543,9 @@ function resolveCall(expr, env, ctx, tools) {
       if (isNullable(type)) err("dereference nullable with if let or ?? first", callee.span);
       const method = findMethod(type, callee.name, ctx, callee.span ?? expr.span);
       if (method) {
-        if (!method.pub && method.moduleName && method.moduleName !== ctx.currentModule) {
+        // A method an interface asks for can be called by the generic code
+        // that asked, in whatever module.
+        if (!method.pub && method.moduleName && method.moduleName !== ctx.currentModule && !ctx.interfaceMethods?.has(method)) {
           err(`'${callee.name}' is private`, expr.span);
         }
         return { fn: method, receiver: callee.object };
@@ -821,8 +878,26 @@ function checkExpression(expr, env, ctx, tools, expected) {
       } else if (fn.hash) {
         if (expr.args.length !== 1) err("hash takes one value", expr.span);
         const t = typeOfExpr(expr.args[0], env, ctx, tools);
-        if (!hashable(t, ctx)) err(`hash works on numbers, bool, string, and plain enums, not ${typeName(t)}`, expr.args[0].span);
+        if (keyMethods(t, ctx)) {
+          // A struct with hash(self) -> i32 hashes itself.
+          tools.calls.delete(expr);
+          becomeMethodCall(expr, expr.args[0], "hash", []);
+          return typeOfExpr(expr, env, ctx, tools);
+        }
+        if (!hashable(t, ctx)) err(`hash works on numbers, bool, string, plain enums, and structs with hash and eq methods, not ${typeName(t)}`, expr.args[0].span);
         return tyI32();
+      } else if (fn.same) {
+        // __same(a, b): a.eq(b) for a struct that has it, otherwise a == b.
+        const [a, b] = expr.args;
+        const t = typeOfExpr(a, env, ctx, tools);
+        tools.calls.delete(expr);
+        if (keyMethods(t, ctx)) becomeMethodCall(expr, a, "eq", [b]);
+        else {
+          const span = expr.span;
+          for (const key of Object.keys(expr)) delete expr[key];
+          Object.assign(expr, { kind: "Binary", op: "==", left: a, right: b, span });
+        }
+        return typeOfExpr(expr, env, ctx, tools);
       } else if (fn.resize) {
         if (expr.args.length !== 3) err("__resize takes an array, a length, and a fill value", expr.span);
         const at = typeOfExpr(expr.args[0], env, ctx, tools, expected);

@@ -1,0 +1,12 @@
+15
+circle
+square
+2
+c
+true
+false
+{(1, 2): c, (3, 4): b}
+true
+box: square 4
+2
+2

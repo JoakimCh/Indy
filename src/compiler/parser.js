@@ -168,12 +168,24 @@ class Parser {
     if (!this.at("LBRACK")) return null;
     this.advance();
     const params = [];
+    // T: Shape + Named asks that T has the methods those interfaces list.
+    const bounds = {};
     for (;;) {
-      params.push(this.expect("IDENT", "expected a type parameter name").value);
+      const name = this.expect("IDENT", "expected a type parameter name").value;
+      params.push(name);
+      if (this.at("COLON")) {
+        this.advance();
+        bounds[name] = [this.parseType()];
+        while (this.at("PLUS")) {
+          this.advance();
+          bounds[name].push(this.parseType());
+        }
+      }
       if (!this.at("COMMA")) break;
       this.advance();
     }
     this.expect("RBRACK", "expected ] after the type parameters");
+    if (Object.keys(bounds).length) this.typeBounds = { ...this.typeBounds, ...bounds };
     return params;
   }
 
@@ -943,6 +955,7 @@ class Parser {
     this.expect("DEDENT");
     const def = ast.structDef(name.value, fields, spanOf(start));
     if (typeParams) def.typeParams = typeParams;
+    def.typeBounds = this.takeBounds();
     return def;
   }
 
@@ -983,6 +996,56 @@ class Parser {
     const def = ast.structDef(name.value, [], spanOf(start));
     def.variants = variants;
     if (typeParams) def.typeParams = typeParams;
+    def.typeBounds = this.takeBounds();
+    return def;
+  }
+
+  /** The bounds the type parameters just parsed asked for, if any. */
+  takeBounds() {
+    const bounds = this.typeBounds ?? null;
+    this.typeBounds = null;
+    return bounds;
+  }
+
+  /**
+   * interface Shape
+   *   fn area(self) -> f64
+   * The methods a type needs to stand for T in fn f[T: Shape].
+   */
+  parseInterface() {
+    const start = this.advance();
+    const name = this.expect("IDENT", "expected interface name");
+    this.expect("NEWLINE", "expected newline after the interface name");
+    this.expect("INDENT", "expected the interface's methods, indented, one per line");
+    const methods = [];
+    this.skipNewlines();
+    while (!this.at("DEDENT") && !this.at("EOF")) {
+      const fnTok = this.expect("FN", "expected fn and a method, as in fn area(self) -> f64");
+      const mname = this.expect("IDENT", "expected method name");
+      this.expect("LPAREN", "expected (");
+      const self = this.expect("IDENT", "expected self");
+      if (self.value !== "self") throw new ParseError("an interface method takes self first", self.line, self.col);
+      const params = [];
+      while (this.at("COMMA")) {
+        this.advance();
+        const pname = this.expect("IDENT", "expected a parameter name");
+        this.expect("COLON", `expected : and a type after '${pname.value}'`);
+        params.push(ast.param(pname.value, this.parseType(), spanOf(pname)));
+      }
+      this.expect("RPAREN", "expected )");
+      let returnType = null;
+      if (this.at("ARROW")) {
+        this.advance();
+        returnType = this.parseType();
+      }
+      this.expect("NEWLINE", "expected newline after the method");
+      methods.push({ kind: "InterfaceMethod", name: mname.value, params, returnType, span: spanOf(fnTok) });
+      this.skipNewlines();
+    }
+    this.expect("DEDENT");
+    const def = ast.structDef(name.value, [], spanOf(start));
+    def.interface = true;
+    def.methods = methods;
     return def;
   }
 
@@ -1112,7 +1175,7 @@ class Parser {
       this.advance();
       returnType = this.parseType();
     }
-    return { name, methodOf, params, returnType, typeParams, ownerParams };
+    return { name, methodOf, params, returnType, typeParams, ownerParams, typeBounds: this.takeBounds() };
   }
 
   parseFn(exported = false, extras = {}) {
@@ -1130,6 +1193,7 @@ class Parser {
       inline: !!extras.inline,
       typeParams: sig.typeParams,
       ownerParams: sig.ownerParams,
+      typeBounds: sig.typeBounds,
     });
   }
 
@@ -1269,8 +1333,9 @@ class Parser {
       return;
     }
     const isEnum = this.at("IDENT") && this.peek().value === "enum" && this.tokens[this.pos + 1]?.kind === "IDENT";
-    if (this.at("STRUCT") || isEnum) {
-      const s = isEnum ? this.parseEnum() : this.parseStruct();
+    const isInterface = this.at("IDENT") && this.peek().value === "interface" && this.tokens[this.pos + 1]?.kind === "IDENT";
+    if (this.at("STRUCT") || isEnum || isInterface) {
+      const s = isInterface ? this.parseInterface() : isEnum ? this.parseEnum() : this.parseStruct();
       s.pub = isPub;
       s.globalNs = globalNs;
       if (globalNs) {

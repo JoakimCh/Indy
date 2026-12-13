@@ -1,0 +1,23 @@
+module geo
+  pub interface Shape
+    fn area(self) -> f64
+
+  pub fn total[T: Shape](xs: List[T]) -> f64
+    mut sum = 0.0
+    for x in xs
+      sum += x.area()
+    sum
+
+struct Sq
+  s: f64
+
+fn Sq.area(self) -> f64
+  self.s * self.s
+
+fn twice[T: geo.Shape](x: T) -> f64
+  x.area() * 2.0
+
+fn main()
+  let xs: List[Sq] = [Sq(1.0), Sq(2.0)]
+  print(geo.total(xs))
+  print(twice(Sq(3.0)))

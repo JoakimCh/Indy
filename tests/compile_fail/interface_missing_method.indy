@@ -1,0 +1,12 @@
+interface Shape
+  fn area(self) -> f64
+
+struct Blob
+  size: i32
+
+fn total[T: Shape](xs: List[T]) -> f64
+  xs.reduce(0.0, fn(sum, x) => sum + x.area())
+
+fn main()
+  let bs: List[Blob] = [Blob(1)]
+  print(total(bs))

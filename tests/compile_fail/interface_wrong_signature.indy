@@ -1,0 +1,14 @@
+interface Shape
+  fn area(self) -> f64
+
+struct Blob
+  size: i32
+
+fn Blob.area(self) -> i32
+  self.size
+
+fn show[T: Shape](x: T)
+  print(x.area())
+
+fn main()
+  show(Blob(1))

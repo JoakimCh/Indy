@@ -1,4 +1,5 @@
 import { resolveAstType, typeEquals, typeName, unwrapNullable, typeError as err } from "./types.js";
+import { checkBounds } from "./check-expressions.js";
 
 /**
  * Generic functions are templates. A call works out the type arguments from
@@ -80,6 +81,10 @@ function unify(node, type, params, bindings, ctx, call, label, soft = false) {
         }
         return;
       }
+      if (node.args && type.kind === "array" && (node.name === "List" || node.name === "$std.List")) {
+        // [a, b] passed where a List[T] goes: T is the values' type.
+        return unify(node.args[0], type.element, params, bindings, ctx, call, label, soft);
+      }
       if (node.args) {
         const def = ctx.structs.get(type.name);
         if (type.kind !== "struct" || !def?.template) return fail();
@@ -130,6 +135,7 @@ function substitute(node, bindings, ctx) {
 export function instantiateFunction(template, bindings, ctx, makeInfo, span = null) {
   const label = template.typeParams.map((p) => typeName(bindings.get(p))).join(", ");
   if (template.instances.has(label)) return template.instances.get(label);
+  checkBounds(template.node.typeBounds, template.typeParams, template.typeParams.map((p) => bindings.get(p)), ctx, span, template.shortName);
   const node = structuredClone(template.node);
   const owner = template.methodOf ? ctx.structs.get(template.methodOf) : null;
   const scope = new Map(owner?.baseAliases ?? ctx.baseAliases);

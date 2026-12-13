@@ -80,6 +80,7 @@ export function fnDef(name, params, returnType, body, span, extras = {}) {
     inline: !!extras.inline,
     typeParams: extras.typeParams ?? null,
     ownerParams: extras.ownerParams ?? null,
+    typeBounds: extras.typeBounds ?? null,
   };
 }
 

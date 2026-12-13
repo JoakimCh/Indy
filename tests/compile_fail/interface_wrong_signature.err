@@ -1,0 +1,1 @@
+Shape needs fn area(self) -> f64, but Blob has fn area(self) -> i32

@@ -1,0 +1,8 @@
+struct Blob
+  size: i32
+
+fn show[T: Blob](x: T)
+  print(1)
+
+fn main()
+  show(Blob(1))

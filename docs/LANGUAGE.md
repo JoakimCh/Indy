@@ -422,7 +422,7 @@ fn main()
 
 `math.add` is the function `add` that belongs to `math`. `hidden` has no `pub`, so only code inside `math` can call it. `math.hidden` from `main` is an error.
 
-`pub` applies to `fn`, `const`, `mut`, `struct`, and `type`. A `pub struct Point` is named `math.Point` from outside the module, including in types and constructors: `let p: math.Point = math.Point(1, 2)`.
+`pub` applies to `fn`, `const`, `mut`, `struct`, `enum`, `interface`, and `type`. A `pub struct Point` is named `math.Point` from outside the module, including in types and constructors: `let p: math.Point = math.Point(1, 2)`.
 
 Inside `math`, you still write `add` and `Point`. The dot is for everyone else.
 
@@ -908,7 +908,15 @@ A `Map` remembers the order keys were first set in. Printing it, `m.keys()`, and
 | `m.keys()`, `m.values()` | a `List` of the keys or the values |
 | `m.clear()` | removes every key |
 
-`m[k] += 1` reads and writes the value once each, and works out `m` and `k` only once. A key can be a number, `bool`, `string`, or an enum without values. A struct cannot be a key, because two different structs with the same fields would still be different keys.
+`m[k] += 1` reads and writes the value once each, and works out `m` and `k` only once. A key can be a number, `bool`, `string`, or an enum without values. A struct can be a key when it says how: give it `hash(self) -> i32` and `eq(self, other: Self) -> bool` methods (see [Interfaces](#interfaces)). Two keys that are `eq` must have the same `hash`.
+
+```text
+fn Point.hash(self) -> i32
+  hash(self.x * 31 + self.y)
+
+fn Point.eq(self, other: Point) -> bool
+  self.x == other.x and self.y == other.y
+```
 
 Both are written in Indy, as generic structs (see [Generics](#generics)). A `List[i32]` keeps its values in an `i32[]` that it replaces with a bigger one when full, so `push` is quick on average. A `Map` is a hash table: finding a key takes about the same time however many keys there are.
 
@@ -932,7 +940,7 @@ fn Grid.set(self, i: i32, value: i32)
 
 ### hash
 
-`hash(x)` turns a number, `bool`, `string`, or enum without values into a well-mixed `i32`. Equal values give equal hashes. `Map` uses it. It is the same in every run, so do not use it where an attacker chooses the keys.
+`hash(x)` turns a number, `bool`, `string`, or enum without values into a well-mixed `i32`. Equal values give equal hashes. `Map` uses it. For a struct with a `hash` method (and `eq`), `hash(x)` calls that method. It is the same in every run, so do not use it where an attacker chooses the keys.
 
 ## Structs
 
@@ -1057,7 +1065,42 @@ Each set of types gets its own copy of the function, compiled as if you had writ
 operator + type mismatch: bool and bool (in add[bool], used at line 5:9)
 ```
 
-There are no constraints (such as "T must be a number") yet. Enums can take type parameters too; see [Enums](#enums). A generic function cannot be `export`ed, because JavaScript has no way to say which copy it wants.
+Enums can take type parameters too; see [Enums](#enums). A generic function cannot be `export`ed, because JavaScript has no way to say which copy it wants.
+
+### Interfaces
+
+An interface lists methods. Write it after a type parameter, `T: Shape`, to say that `T` must have them:
+
+```text
+interface Shape
+  fn area(self) -> f64
+  fn name(self) -> string
+
+fn biggest[T: Shape](xs: List[T]) -> string
+  mut best = xs[0]
+  for x in xs
+    if x.area() > best.area()
+      best = x
+  best.name()
+```
+
+Any type with those methods fits: there is nothing to declare on the type. `Self` in an interface's method stands for the type itself, as in `fn eq(self, other: Self) -> bool`. A type parameter can have several interfaces: `T: Shape + Named`. A struct's type parameters can have them too: `struct Labeled[T: Shape]`.
+
+The check happens where the generic is used, so a missing method is named at your call, not somewhere inside the function:
+
+```text
+Blob cannot be the T in biggest: Shape needs fn area(self) -> f64, which Blob does not have
+```
+
+Copies are still made for each type, so an interface costs nothing at run time. An interface is not a type of its own: `fn f(x: Shape)` is an error, and a `List` holds one type of value. A method an interface asks for can be called by the generic code that asked, even from another module, without `pub`.
+
+`Key` comes with Indy. It is what a `Map` key needs, and you can use it too: `fn count[K: Key](xs: List[K])`. Numbers, `bool`, `string`, and plain enums are keys already.
+
+```text
+interface Key
+  fn hash(self) -> i32
+  fn eq(self, other: Self) -> bool
+```
 
 ## Enums
 

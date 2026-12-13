@@ -226,6 +226,9 @@ export function resolveAstType(node, structs, aliases = new Map(), profile = "st
         if (!def) {
           throw new TypeError(`unknown type '${node.name}'`, node.span);
         }
+        if (def.interface) {
+          typeError(`${def.shortName} is an interface, not a type; take a type parameter instead, as in fn f[T: ${def.shortName}](x: T)`, node.span);
+        }
         if (def.generic) {
           if (!node.args) typeError(`${def.shortName} needs type arguments: ${def.shortName}[${def.typeParams.join(", ")}]`, node.span);
           const args = node.args.map((a) => resolveAstType(a, structs, aliases, profile));
@@ -262,17 +265,27 @@ export function resolveAstType(node, structs, aliases = new Map(), profile = "st
  * The struct `Pair[i32, string]` made from the template `Pair[A, B]`: its
  * fields with A and B replaced. Made once, then shared.
  */
+/** Struct instances whose type parameters have interfaces still to check. */
+export const boundChecks = [];
+
 export function instantiateStruct(def, args, structs, profile, span) {
   if (args.length !== def.typeParams.length) {
     typeError(`${def.shortName} takes ${def.typeParams.length} type argument${def.typeParams.length === 1 ? "" : "s"}, got ${args.length}`, span);
   }
   if (args.some((a) => a.kind === "tuple" || a.kind === "void")) typeError(`${typeName(args.find((a) => a.kind === "tuple" || a.kind === "void"))} cannot be a type argument`, span);
-  if (def.name === "$std.Map" && !(isNumeric(args[0]) || ["bool", "string", "enum"].includes(args[0].kind))) {
-    typeError(`a Map key must be a number, bool, string, or plain enum, not ${typeName(args[0])}`, span);
+  const key = args[0];
+  const structKey = key?.kind === "struct" && !structs.get(key.name)?.enum;
+  if (def.name === "$std.Map" && !(isNumeric(key) || ["bool", "string", "enum"].includes(key.kind) || structKey)) {
+    typeError(`a Map key must be a number, bool, string, plain enum, or struct with hash and eq methods, not ${typeName(key)}`, span);
   }
   const label = args.map(typeName).join(", ");
   const name = `${def.name}[${label}]`;
   if (!structs.has(name)) {
+    // Interfaces are checked once every method is known.
+    if (def.bounds) boundChecks.push({ bounds: def.bounds, params: def.typeParams, args, span, label: def.shortName });
+    if (def.name === "$std.Map" && structKey) {
+      boundChecks.push({ bounds: { K: [{ kind: "TypeNamed", name: "$std.Key" }] }, params: def.typeParams, args, span, label: "Map" });
+    }
     const scope = new Map(def.baseAliases);
     def.typeParams.forEach((p, i) => scope.set(p, args[i]));
     const inst = {

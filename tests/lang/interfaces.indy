@@ -1,0 +1,77 @@
+interface Shape
+  fn area(self) -> f64
+  fn name(self) -> string
+
+struct Circle
+  r: f64
+
+fn Circle.area(self) -> f64
+  3.0 * self.r * self.r
+
+fn Circle.name(self) -> string
+  "circle"
+
+struct Square
+  side: f64
+
+fn Square.area(self) -> f64
+  self.side * self.side
+
+fn Square.name(self) -> string
+  "square"
+
+fn total[T: Shape](xs: List[T]) -> f64
+  xs.reduce(0.0, fn(sum, x) => sum + x.area())
+
+fn biggest[T: Shape](xs: List[T]) -> string
+  mut best = xs[0]
+  for x in xs
+    if x.area() > best.area()
+      best = x
+  best.name()
+
+struct Point
+  x: i32
+  y: i32
+
+fn Point.hash(self) -> i32
+  hash(self.x * 31 + self.y)
+
+fn Point.eq(self, other: Point) -> bool
+  self.x == other.x and self.y == other.y
+
+fn Point.to_str(self) -> string
+  "(\{self.x}, \{self.y})"
+
+struct Labeled[T: Shape]
+  shape: T
+  label: string
+
+fn Labeled[T].describe(self) -> string
+  "\{self.label}: \{self.shape.name()} \{self.shape.area()}"
+
+fn count_keys[K: Key](xs: List[K]) -> i32
+  let m = Map[K, i32]()
+  for x in xs
+    m[x] = 1
+  m.len
+
+fn main()
+  let cs: List[Circle] = [Circle(1.0), Circle(2.0)]
+  print(total(cs))
+  print(biggest(cs))
+  let ss: List[Square] = [Square(3.0), Square(1.0)]
+  print(biggest(ss))
+  let seen = Map[Point, string]()
+  seen[Point(1, 2)] = "a"
+  seen[Point(3, 4)] = "b"
+  seen[Point(1, 2)] = "c"
+  print(seen.len)
+  print(seen[Point(1, 2)])
+  print(seen.has(Point(3, 4)))
+  print(seen.has(Point(4, 3)))
+  print(seen)
+  print(hash(Point(1, 2)) == hash(Point(1, 2)))
+  print(Labeled(Square(2.0), "box").describe())
+  print(count_keys([Point(1, 1), Point(1, 1), Point(2, 2)]))
+  print(count_keys(["a", "b", "a"]))

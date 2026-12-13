@@ -1,0 +1,9 @@
+interface Named
+  fn name(self) -> string
+
+struct Tag[T: Named]
+  item: T
+
+fn main()
+  let t = Tag(5)
+  print(t.item)

@@ -1,0 +1,9 @@
+struct P
+  x: i32
+
+fn P.hash(self) -> i32
+  self.x
+
+fn main()
+  let m = Map[P, i32]()
+  m[P(1)] = 2

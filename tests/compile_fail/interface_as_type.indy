@@ -1,0 +1,8 @@
+interface Shape
+  fn area(self) -> f64
+
+fn show(x: Shape)
+  print(x.area())
+
+fn main()
+  print(1)

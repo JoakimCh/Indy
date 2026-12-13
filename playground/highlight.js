@@ -33,6 +33,7 @@ const INDENT_KW = new Set([
   "as",
   "inline",
   "enum",
+  "interface",
   "then",
   "by",
 ]);

@@ -1,1 +1,1 @@
-a Map key must be a number, bool, string, or plain enum, not P
+P cannot be a Map key: Key needs fn hash(self) -> i32, which P does not have
