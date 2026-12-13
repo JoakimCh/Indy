@@ -55,6 +55,7 @@ import {
   typeOfExpr,
   parseCall,
   checkBounds,
+  noteType,
 } from "./check-expressions.js";
 import { lookupName, moduleRecord, visibleMember } from "./resolve-names.js";
 import { optimizeFunctions } from "./optimize.js";
@@ -156,6 +157,7 @@ export function compile(source, options = {}) {
   });
   const program = linkProgram(parseSource(source, options.file), { ...options, readFile });
   const ctx = analyze(program);
+  ctx.typeInfo = options.typeInfo ?? null;
   const ir = lower(program, ctx, options.optimize !== false);
   const wat = emitWat(ir);
   const lines = [];
@@ -1322,7 +1324,10 @@ function lowerFunctionBody(fn, ctx, tools) {
 
   const resolve = (node) => resolveAstType(node, ctx.structs, ctx.aliases, ctx.profile);
 
-  for (const p of fn.params) addLocal(p.name, resolve(p.type), !!p.mutable, p.span);
+  for (const p of fn.params) {
+    addLocal(p.name, resolve(p.type), !!p.mutable, p.span);
+    noteType(ctx, p.span, { name: p.name, type: typeName(resolve(p.type)) });
+  }
 
   const returnType = fn.returnType ? resolve(fn.returnType) : tyVoid();
   const body = [];
@@ -3783,6 +3788,7 @@ function emitStmtCode(stmt, ctxx) {
       const annotation = stmt.type ? resolve(stmt.type) : null;
       const initT = typeExpr(stmt.init, annotation);
       const t = annotation ?? initT;
+      noteType(ctx, stmt.nameSpan, { name: stmt.name, type: typeName(t) });
       if (initT.kind === "void") err("initializer must produce a value", stmt.init.span);
       if (stmt.type && !isAssignable(initT, t)) {
         err(`let type ${typeName(t)} != init ${typeName(initT)}${conversionHint(initT, t)}`, stmt.span);

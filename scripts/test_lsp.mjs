@@ -113,7 +113,14 @@ try {
   const struct = await request("textDocument/hover", { textDocument: { uri }, position: { line: 12, character: 11 } });
   assert.match(struct.contents.value, /struct Point\n  x: i32\n  y: i32/);
   const map = await request("textDocument/hover", { textDocument: { uri }, position: { line: 16, character: 12 } });
-  assert.match(map.contents.value, /fn List\[T\]\.map\[U\]\(self, f: fn\(T\) -> U\) -> List\[U\]/);
+  // The call as it is made here, with its types.
+  assert.match(map.contents.value, /fn List\[i32\]\.map\[i32\]\(self, f: fn\(i32\) -> i32\) -> List\[i32\]/);
+
+  // A variable's type, as the compiler worked it out.
+  const variable = await request("textDocument/hover", { textDocument: { uri }, position: { line: 13, character: 8 } });
+  assert.match(variable.contents.value, /p: Point/);
+  const list = await request("textDocument/hover", { textDocument: { uri }, position: { line: 16, character: 9 } });
+  assert.match(list.contents.value, /xs: List\[i32\]/);
 
   // Go to definition: in this file, and in an imported one.
   const [local] = await request("textDocument/definition", { textDocument: { uri }, position: { line: 12, character: 11 } });
@@ -123,9 +130,12 @@ try {
   assert.equal(imported.uri, pathToFileURL(shapes).href);
   assert.equal(imported.range.start.line, 1);
 
-  // Completion after a dot offers methods.
+  // Completion after a dot offers what that type has: a List's methods, not Point's.
   const items = await request("textDocument/completion", { textDocument: { uri }, position: { line: 16, character: 11 } });
   assert(items.some((i) => i.label === "filter"));
+  assert(!items.some((i) => i.label === "size" || i.label === "x"));
+  const pointItems = await request("textDocument/completion", { textDocument: { uri }, position: { line: 13, character: 10 } });
+  assert.deepEqual(pointItems.map((i) => i.label).sort(), ["size", "x", "y"]);
 
   // Outline, and formatting.
   const outline = await request("textDocument/documentSymbol", { textDocument: { uri } });

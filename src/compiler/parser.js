@@ -699,7 +699,9 @@ class Parser {
     this.expect("EQ", "expected =");
     const init = this.parseExpr();
     this.endStatement("expected newline after binding");
-    return ast.letStmt(name.value, type, init, spanOf(start), mutable);
+    const stmt = ast.letStmt(name.value, type, init, spanOf(start), mutable);
+    stmt.nameSpan = spanOf(name);
+    return stmt;
   }
 
   /**

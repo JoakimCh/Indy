@@ -5,15 +5,15 @@ Indy comes with a language server: `node scripts/indy.mjs lsp`. An editor starts
 It gives you:
 
 - **Errors as you type**, from the compiler itself, with its exact words. An error in a file you import is shown in that file, with a note at the top of yours.
-- **Hover** over a function, method, struct, enum, interface, or constant: its signature, and the `#` comment written right above it. This covers the methods of `List`, `Map`, `Option`, `Result`, and `string` too.
+- **Hover** over a variable or field shows its type, as the compiler worked it out: `xs: List[i32]`. Over a call it shows the function as called, with the types filled in: `fn List[i32].map[string](self, f: fn(i32) -> string) -> List[string]`. Over a struct, enum, interface, or constant it shows the declaration. Each comes with the `#` comment written right above it, including for the methods of `List`, `Map`, `Option`, `Result`, and `string`.
 - **Go to definition** for names in the file, its modules, and the files it imports.
-- **Completion** of keywords and names, and of methods, fields, and variants after a `.`.
+- **Completion** of keywords and names, and after a `.` of what that value's type has: its fields and methods.
 - **An outline** of the file's functions, structs, and enums.
 - **Formatting**, the same as `indy fmt`.
 
 The server needs Node.js 22 or newer and an Indy checkout. Nothing has to be installed with npm. In the commands below, replace `/path/to/Indy` with where your checkout is.
 
-The server does not know the type of every expression. So hovering over `.find` shows each type's `find`: `string`, `List`, and `Map`.
+Types come from the last time the file compiled far enough to say. While a line is half-written, the server uses what it learned before.
 
 ## VS Code
 

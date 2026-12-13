@@ -71,7 +71,27 @@ export function typeOfExpr(expr, env, ctx, tools, expected = null) {
   if (checked.has(key)) return checked.get(key);
   const type = checkExpression(expr, env, ctx, tools, expected);
   checked.set(key, type);
+  if ((expr.kind === "Ident" || expr.kind === "Member") && checked.size === 1) noteType(ctx, expr.span, { name: expr.name, type: typeName(type) });
   return type;
+}
+
+/**
+ * For editors: what a name at a place in the program's own code turned out
+ * to be. Recorded only when compile() is given a `typeInfo` array.
+ */
+export function noteType(ctx, span, info) {
+  if (!ctx.typeInfo || !span?.line) return;
+  if (ctx.currentModule === "$std" || ctx.currentModule === "$arena") return;
+  ctx.typeInfo.push({ line: span.line, col: span.col, endCol: span.endCol, file: span.file ?? null, ...info });
+}
+
+/** A function as it was called, with its types filled in: fn List[i32].map[string](self, f: fn(i32) -> string) -> List[string]. */
+function calledSignature(fn, receiverType) {
+  const params = fn.params.map((p, i) => (receiverType && i === 0 ? "self" : `${p.mutable ? "mut " : ""}${p.name}: ${typeName(p.type)}`));
+  const owner = receiverType ? `${typeName(receiverType)}.` : "";
+  const short = fn.shortName ?? fn.name;
+  const ret = fn.returnType && fn.returnType.kind !== "void" ? ` -> ${typeName(fn.returnType)}` : "";
+  return `fn ${owner}${short.startsWith("string_") && receiverType ? short.slice(7) : short}(${params.join(", ")})${ret}`;
 }
 
 const isPlainLiteral = (a) => a.kind === "IntLit" || a.kind === "FloatLit" ||
@@ -850,6 +870,10 @@ function checkExpression(expr, env, ctx, tools, expected) {
       if (target.fn?.generic) target.fn = instantiateCall(target.fn, expr, env, ctx, tools, expected, target.receiver);
       else if (expr.typeArgs) err(`${target.fn?.shortName ?? "this"} takes no type arguments`, expr.span);
       const { fn, receiver } = target;
+      if (ctx.typeInfo && fn.params?.every((p) => p.type)) {
+        const receiverType = receiver ? typeOfExpr(receiver, env, ctx, tools) : null;
+        noteType(ctx, expr.callee.span ?? expr.span, { name: expr.callee.name, signature: calledSignature(fn, receiverType), owner: receiverType ? typeName(receiverType) : null });
+      }
       const { name } = fn;
       for (const arg of expr.args) {
         if (arg.kind === "LabeledArg") err("argument labels are only for struct constructors", arg.span);

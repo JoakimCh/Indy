@@ -152,6 +152,11 @@ function standardSymbols() {
   return stdSymbols;
 }
 
+/** A type's name without its type arguments or module: List[i32] → List, geo.Point → Point. */
+function ownerName(type) {
+  return String(type ?? "").replace(/\?$/, "").replace(/\[.*$/, "").replace(/^\$std\./, "").split(".").pop();
+}
+
 /** The identifier at a position, and whether a dot comes right before it. */
 function wordAt(text, line, character) {
   const lineText = text.split(/\r\n?|\n/)[line] ?? "";
@@ -180,6 +185,9 @@ export class IndyLanguageServer {
     this.symbols = new Map();
     this.timers = new Map();
     this.published = new Map();
+    // What the compiler found each name to be, per document, from the last
+    // compile that got far enough to say.
+    this.types = new Map();
   }
 
   notify(method, params) {
@@ -218,6 +226,24 @@ export class IndyLanguageServer {
     return symbols;
   }
 
+  /** What the compiler found at a position: { name, type } or { name, signature, owner }. */
+  typeAt(uri, position) {
+    const hits = (this.types.get(uri) ?? []).filter((t) =>
+      t.line === position.line + 1 && t.col - 1 <= position.character && position.character < (t.endCol ?? t.col + 1) - 1);
+    // A call's signature says more than the type of the name.
+    return hits.find((t) => t.signature) ?? hits[0] ?? null;
+  }
+
+  /**
+   * The type of the value before a dot at a position: the type the compiler
+   * last found for that name, at or above this line.
+   */
+  receiverType(uri, position, qualifier) {
+    const seen = (this.types.get(uri) ?? []).filter((t) => t.name === qualifier && t.type && t.line <= position.line + 1);
+    seen.sort((a, b) => b.line - a.line || b.col - a.col);
+    return seen[0]?.type ?? null;
+  }
+
   lookup(uri, position) {
     const text = this.docs.get(uri) ?? "";
     const { word, afterDot, qualifier } = wordAt(text, position.line, position.character);
@@ -226,6 +252,13 @@ export class IndyLanguageServer {
     if (afterDot && qualifier) {
       const qualified = all.filter((s) => s.name === `${qualifier}.${word}`);
       if (qualified.length) return qualified;
+      // xs.find: only the find of the type xs has, when that is known.
+      const known = this.typeAt(uri, position)?.owner ?? this.receiverType(uri, position, qualifier);
+      if (known) {
+        const owner = ownerName(known);
+        const owned = all.filter((s) => s.name === word && s.member && ownerName(s.owner) === owner);
+        if (owned.length) return owned;
+      }
     }
     const matches = all.filter((s) => s.name === word && (afterDot ? s.member : !s.member));
     if (matches.length) return matches;
@@ -239,16 +272,20 @@ export class IndyLanguageServer {
     if (text === undefined) return;
     const path = uri.startsWith("file:") ? fileURLToPath(uri) : null;
     const byUri = new Map([[uri, []]]);
+    const typeInfo = [];
     try {
       compile(text, {
         file: path ?? undefined,
         readFile: (p) => this.textOf(p),
         tests: true,
         optimize: false,
+        typeInfo,
       });
     } catch (thrown) {
       for (const error of thrown.errors ?? [thrown]) this.addDiagnostic(error, uri, path, byUri);
     }
+    const mine = typeInfo.filter((t) => (t.file ?? null) === path && !t.name?.startsWith("$"));
+    if (mine.length) this.types.set(uri, mine);
     // Files that had an error last time and have none now are cleared.
     for (const old of this.published.get(uri) ?? []) if (!byUri.has(old)) byUri.set(old, []);
     for (const [target, diagnostics] of byUri) this.notify("textDocument/publishDiagnostics", { uri: target, diagnostics });
@@ -325,6 +362,16 @@ export class IndyLanguageServer {
         const text = this.docs.get(uri) ?? "";
         const { word, afterDot } = wordAt(text, params.position.line, params.position.character);
         const found = this.lookup(uri, params.position).slice(0, 4);
+        const typed = this.typeAt(uri, params.position);
+        if (typed?.signature) {
+          // The call as made, with its types filled in, and the comment above the method.
+          const doc = found.find((s) => s.doc && (s.kind === "method" || s.kind === "function"))?.doc;
+          return reply({ contents: { kind: "markdown", value: `\`\`\`indy\n${typed.signature}\n\`\`\`${doc ? `\n${doc}` : ""}` } });
+        }
+        if (typed?.type && !found.some((s) => ["function", "struct", "enum", "interface", "module", "type"].includes(s.kind))) {
+          const field = afterDot ? found.find((s) => s.kind === "field") : null;
+          return reply({ contents: { kind: "markdown", value: `\`\`\`indy\n${typed.name}: ${typed.type}\n\`\`\`${field?.doc ? `\n${field.doc}` : ""}` } });
+        }
         const builtin = !afterDot && !found.length && BUILTINS[word];
         if (builtin) return reply({ contents: { kind: "markdown", value: `\`\`\`indy\n${builtin[0]}\n\`\`\`\n${builtin[1]}` } });
         if (!found.length) return reply(null);
@@ -361,7 +408,13 @@ export class IndyLanguageServer {
           seen.add(label);
           items.push({ label, kind, detail });
         };
-        if (afterDot) {
+        const known = afterDot && qualifier ? this.receiverType(uri, pos, qualifier) : null;
+        if (known) {
+          // Only what a value of that type has.
+          const owner = ownerName(known);
+          if (/\[\]\??$/.test(known) || known === "string") push("len", 5, "len: i32");
+          for (const s of all) if (s.member && ownerName(s.owner) === owner) push(s.name, s.kind === "field" ? 5 : 2, s.detail.split("\n")[0]);
+        } else if (afterDot) {
           for (const s of all) {
             if (qualifier && s.name.startsWith(`${qualifier}.`)) push(s.name.slice(qualifier.length + 1), 3, s.detail.split("\n")[0]);
             else if (s.member) push(s.name, s.kind === "field" ? 5 : s.kind === "variant" ? 20 : 2, s.detail.split("\n")[0]);
