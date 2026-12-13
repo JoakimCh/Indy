@@ -1,0 +1,3 @@
+fn main()
+  let m = Map[string, i32]()
+  let window = m[0..1]

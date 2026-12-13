@@ -1984,7 +1984,8 @@ function emitExpression(expr, env, ctx, tools, state, expected = null) {
         body.push(stdCall("slice"));
         break;
       }
-      emitSliceRange(expr, t, env, ctx, tools, state);
+      if (t.kind === "array") emitArraySlice(expr, t, env, ctx, tools, state);
+      else emitSliceRange(expr, t, env, ctx, tools, state);
       break;
     case "Call": {
       const { constructorExpr, fn, receiver, variant, closure } = tools.calls.get(expr);
@@ -2389,10 +2390,64 @@ function emitPatternTest(p, tmp, subject, ctx, tools, state) {
       const def = ctx.structs.get(subject.name);
       emitEnumTag(tmp, def, enumHeap(def, tools), body);
       body.push({ op: "i32.const", value: p.variant.tag }, { op: "i32.eq" });
+      // Some(Circle(r)): each nested pattern is tried only once the ones before it matched.
+      p.subLocals = {};
+      for (const [i, sub] of Object.entries(p.sub ?? {})) {
+        const field = p.variant.fields[i];
+        // Nullable: Wasm cannot see that the if below always sets it.
+        const local = state.addLocal(`$sub${state.locals.length}`, refNeedsInit(field.type) ? asNullable(field.type) : field.type, true);
+        p.subLocals[i] = local;
+        body.push({ op: "if", result: "i32" });
+        loadVariantField(tmp, def, field, tools, body);
+        body.push({ op: "local.set", index: local });
+        emitPatternTest(sub, local, field.type, ctx, tools, state);
+        body.push({ op: "else" }, { op: "i32.const", value: 0 }, { op: "end" });
+      }
       return;
     }
     default:
       err("unknown pattern", null);
+  }
+}
+
+/** Pushes the value of a variant's field, read from the enum value in local tmp. */
+function loadVariantField(tmp, def, field, tools, body) {
+  const typeIdx = enumHeap(def, tools);
+  body.push({ op: "local.get", index: tmp });
+  if (typeIdx === null) return body.push({ op: "ref.as_non_null" });
+  body.push({ op: "struct.get", typeIdx, fieldIdx: field.slot });
+  if (refNeedsInit(field.type)) body.push({ op: "ref.as_non_null" });
+}
+
+/**
+ * Binds the names of a variant pattern that matched the value in local tmp,
+ * nested patterns' names too; each name and what it hid go on restores.
+ */
+function bindVariantPattern(p, tmp, subject, env, ctx, tools, state, restores) {
+  const def = ctx.structs.get(subject.name);
+  const bind = (name, type, load) => {
+    restores.push([name, saveBinding(env, state.localIndex, state.mutableLocals, name)]);
+    const idx = state.addLocal(name, type, false);
+    load();
+    state.body.push({ op: "local.set", index: idx });
+    env.types.set(name, type);
+  };
+  (p.bindings ?? []).forEach((name, i) => {
+    if (name === "_") return;
+    const field = p.variant.fields[i];
+    bind(name, field.type, () => loadVariantField(tmp, def, field, tools, state.body));
+  });
+  // A nested pattern's value was put in a local of its own by the test.
+  for (const [i, sub] of Object.entries(p.sub ?? {})) {
+    const field = p.variant.fields[i];
+    const local = p.subLocals[i];
+    if (sub.kind === "bind") {
+      bind(sub.name, field.type, () => {
+        state.body.push({ op: "local.get", index: local });
+        if (refNeedsInit(field.type)) state.body.push({ op: "ref.as_non_null" });
+      });
+    }
+    if (sub.kind === "variant" && (sub.bindings?.length || sub.sub)) bindVariantPattern(sub, local, field.type, env, ctx, tools, state, restores);
   }
 }
 
@@ -2410,25 +2465,13 @@ function withArm(arm, tmp, subject, env, ctx, tools, state, f) {
       restoreBinding(env, state.localIndex, state.mutableLocals, p.name, saved);
     }
   }
-  if (p?.kind === "variant" && p.bindings?.length) {
-    const typeIdx = enumHeap(ctx.structs.get(subject.name), tools);
-    const names = p.bindings.filter((name) => name !== "_");
-    const saved = names.map((name) => saveBinding(env, state.localIndex, state.mutableLocals, name));
-    p.bindings.forEach((name, i) => {
-      if (name === "_") return;
-      const field = p.variant.fields[i];
-      const idx = state.addLocal(name, field.type, false);
-      state.body.push({ op: "local.get", index: tmp });
-      if (typeIdx === null) state.body.push({ op: "ref.as_non_null" });
-      else state.body.push({ op: "struct.get", typeIdx, fieldIdx: field.slot });
-      if (typeIdx !== null && refNeedsInit(field.type)) state.body.push({ op: "ref.as_non_null" });
-      state.body.push({ op: "local.set", index: idx });
-      env.types.set(name, field.type);
-    });
+  if (p?.kind === "variant" && (p.bindings?.length || p.sub)) {
+    const restores = [];
+    bindVariantPattern(p, tmp, subject, env, ctx, tools, state, restores);
     try {
       return f(env);
     } finally {
-      names.forEach((name, i) => restoreBinding(env, state.localIndex, state.mutableLocals, name, saved[i]));
+      for (const [name, saved] of restores.reverse()) restoreBinding(env, state.localIndex, state.mutableLocals, name, saved);
     }
   }
   return f(env);
@@ -2582,6 +2625,55 @@ function emitNullCoalesce(expr, env, ctx, tools, state, resultT) {
 
 function emitSliceLength(body) {
   body.push({ op: "i64.const", value: 32n }, { op: "i64.shr_s" }, { op: "i32.wrap_i64" });
+}
+
+/** xs[a..b] on an array: a new array with a copy of those values. */
+function emitArraySlice(expr, type, env, ctx, tools, state) {
+  const { addLocal, body, locals } = state;
+  const typeIdx = tools.ensureArrayHeap(type.element);
+  const src = addLocal(`$arrSlice${locals.length}`, asNullable(type));
+  const start = addLocal(`$arrStart${locals.length}`, tyI32());
+  const end = addLocal(`$arrEnd${locals.length}`, tyI32());
+  emitExpression(expr.object, env, ctx, tools, state, type);
+  body.push({ op: "local.set", index: src });
+  emitExpression(expr.start, env, ctx, tools, state, tyI32());
+  body.push({ op: "local.set", index: start });
+  if (expr.end) emitExpression(expr.end, env, ctx, tools, state, tyI32());
+  else body.push({ op: "local.get", index: src }, { op: "array.len" });
+  body.push({ op: "local.set", index: end });
+  // 0 <= start <= end <= len, or stop with a message.
+  body.push({ op: "local.get", index: start }, { op: "local.get", index: end }, { op: "i32.gt_u" });
+  body.push({ op: "local.get", index: end }, { op: "local.get", index: src }, { op: "array.len" }, { op: "i32.gt_u" }, { op: "i32.or" });
+  body.push({ op: "if", result: null });
+  const text = (value) => body.push({ op: "string.const", value: tools.intern(value) });
+  const concat = () => body.push({ op: "call_import", importKey: "wasm:js-string.concat" });
+  const num = (index) => {
+    body.push({ op: "local.get", index });
+    emitStrOfTop(tyI32(), ctx, tools, state);
+    concat();
+  };
+  text("array slice ");
+  num(start);
+  text("..");
+  concat();
+  num(end);
+  text(" is outside 0..");
+  concat();
+  body.push({ op: "local.get", index: src }, { op: "array.len" });
+  emitStrOfTop(tyI32(), ctx, tools, state);
+  concat();
+  body.push({ op: "call_import", importKey: "env.__indy_panic" }, { op: "unreachable" }, { op: "end" });
+  // An empty slice needs no value to fill with; any other starts as copies of the first.
+  body.push({ op: "local.get", index: start }, { op: "local.get", index: end }, { op: "i32.eq" });
+  body.push({ op: "if", result: type });
+  body.push({ op: "array.new_fixed", typeIdx, arity: 0 });
+  body.push({ op: "else" });
+  const dst = addLocal(`$arrDst${locals.length}`, asNullable(type));
+  body.push({ op: "local.get", index: src }, { op: "local.get", index: start }, { op: "array.get", typeIdx });
+  body.push({ op: "local.get", index: end }, { op: "local.get", index: start }, { op: "i32.sub" }, { op: "array.new", typeIdx }, { op: "local.tee", index: dst });
+  body.push({ op: "i32.const", value: 0 }, { op: "local.get", index: src }, { op: "local.get", index: start });
+  body.push({ op: "local.get", index: end }, { op: "local.get", index: start }, { op: "i32.sub" }, { op: "array.copy", typeIdx, srcTypeIdx: typeIdx });
+  body.push({ op: "local.get", index: dst }, { op: "ref.as_non_null" }, { op: "end" });
 }
 
 function emitSliceRange(expr, type, env, ctx, tools, state) {
@@ -3324,8 +3416,42 @@ function emitStrOfTop(t, ctx, tools, state) {
   else if (t.kind === "f64") body.push({ op: "call_import", importKey: "env.str_f64" });
   else if (t.kind === "bool") body.push({ op: "call_import", importKey: "env.str_bool" });
   else if (t.kind === "tuple") emitTupleStr(t, ctx, tools, state);
+  else if (t.kind === "array") emitArrayStr(t, ctx, tools, state);
   else if (toStrMethod(t, ctx)) body.push({ op: "call", func: toStrMethod(t, ctx).name });
   else emitEnumStr(t, ctx, tools, state);
+}
+
+/** `[1, 2, 3]`: a call to a generated function. */
+function emitArrayStr(t, ctx, tools, state) {
+  const name = tools.helper(`$str.${typeName(t)}`, [t], tyString(), (helperState, helperTools) => {
+    const { body } = helperState;
+    const typeIdx = helperTools.ensureArrayHeap(t.element);
+    const i = helperState.addLocal("i", tyI32());
+    const text = helperState.addLocal("text", tyString());
+    const literal = (value) => body.push({ op: "string.const", value: helperTools.intern(value) });
+    const concat = () => body.push({ op: "call_import", importKey: "wasm:js-string.concat" });
+    literal("[");
+    body.push({ op: "local.set", index: text });
+    body.push({ op: "block" }, { op: "loop" });
+    body.push({ op: "local.get", index: i }, { op: "local.get", index: 0 }, { op: "array.len" }, { op: "i32.ge_s" }, { op: "br_if", depth: 1 });
+    body.push({ op: "local.get", index: i }, { op: "if", result: null });
+    body.push({ op: "local.get", index: text });
+    literal(", ");
+    concat();
+    body.push({ op: "local.set", index: text }, { op: "end" });
+    body.push({ op: "local.get", index: text });
+    body.push({ op: "local.get", index: 0 }, { op: "local.get", index: i }, { op: "array.get", typeIdx });
+    emitStrOfTop(t.element, ctx, helperTools, helperState);
+    concat();
+    body.push({ op: "local.set", index: text });
+    body.push({ op: "local.get", index: i }, { op: "i32.const", value: 1 }, { op: "i32.add" }, { op: "local.set", index: i });
+    body.push({ op: "br", depth: 0 }, { op: "end" }, { op: "end" });
+    body.push({ op: "local.get", index: text });
+    literal("]");
+    concat();
+    body.push({ op: "return" });
+  });
+  state.body.push({ op: "call", func: name });
 }
 
 /** `(1, 2)` */

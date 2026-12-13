@@ -1,0 +1,47 @@
+enum Shape
+  Circle(r: f64)
+  Rect(w: f64, h: f64)
+
+enum Tree
+  Leaf
+  Node(left: Tree, value: i32, right: Tree)
+
+fn describe(o: Option[Shape]) -> string
+  match o
+    Some(Circle(r)) => "circle \{r}"
+    Some(Rect(w, h)) if h == 1.0 => "strip \{w}"
+    Some(Rect(_, h)) => "rect of height \{h}"
+    None => "nothing"
+
+fn code(r: Result[Option[i32], string]) -> i32
+  match r
+    Ok(Some(0)) => 100
+    Ok(Some(n)) => n
+    Ok(None) => -1
+    Err("boom") => -2
+    Err(_) => -3
+
+fn leftmost(t: Tree) -> i32
+  match t
+    Node(Leaf, v, _) => v
+    Node(l, _, _) => leftmost(l)
+    Leaf => -1
+
+fn main()
+  print(describe(Some(Shape.Circle(2.0))))
+  print(describe(Some(Shape.Rect(3.0, 1.0))))
+  print(describe(Some(Shape.Rect(3.0, 4.0))))
+  print(describe(None))
+  print(code(Ok(Some(0))))
+  print(code(Ok(Some(7))))
+  print(code(Ok(None)))
+  print(code(Err("boom")))
+  print(code(Err("x")))
+  let t = Tree.Node(Tree.Node(Tree.Leaf, 1, Tree.Leaf), 5, Tree.Leaf)
+  print(leftmost(t))
+  if let Some(Circle(r)) = Some(Shape.Circle(9.5))
+    print("if let \{r}")
+  let words: List[Option[string]] = [Some("a"), None, Some("b")]
+  for w in words
+    if let Some("b") = w
+      print("found b")

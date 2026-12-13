@@ -329,7 +329,7 @@ export function freeNames(lambda) {
   };
   const walkArm = (arm, scope) => {
     const inner = new Set(scope);
-    for (const p of arm.patterns ?? []) for (const b of p.bindings ?? []) if (b && b !== "_") inner.add(typeof b === "string" ? b : b.name);
+    for (const p of arm.patterns ?? []) for (const b of patternNames(p)) inner.add(b);
     if (arm.guard) walk(arm.guard, inner);
     if (arm.body?.stmts) walkBlock(arm.body.stmts, inner);
     else walkAny(arm.body ?? arm.value, inner);
@@ -430,6 +430,7 @@ export function noTextError(t, ctx) {
 export function canStringify(t, ctx, seen = new Set()) {
   if (isNumeric(t) || t.kind === "bool" || t.kind === "string") return true;
   if (t.kind === "tuple") return t.elements.every((e) => canStringify(e, ctx, seen));
+  if (t.kind === "array") return canStringify(t.element, ctx, seen);
   const def = t.kind === "struct" ? ctx.structs.get(t.name) : null;
   // A library List or Map prints its values, so they must print too.
   if (def?.template?.moduleName === "$std" && !def.typeArgs.every((a) => canStringify(a, ctx, seen))) return false;
@@ -928,12 +929,12 @@ function checkExpression(expr, env, ctx, tools, expected) {
         });
         return typeOfExpr(expr, env, ctx, tools, expected);
       }
-      if (object.kind !== "memslice" && object.kind !== "string") {
-        err("range slicing works on a string, List, slice_f32, or slice_f64", expr.span);
+      if (object.kind !== "memslice" && object.kind !== "string" && object.kind !== "array") {
+        err("range slicing works on a string, array, List, slice_f32, or slice_f64", expr.span);
       }
-      if (!expr.end) err("this slice needs an end: s[a..b]", expr.span);
+      if (!expr.end && object.kind !== "array") err("this slice needs an end: s[a..b]", expr.span);
       if (typeOfExpr(expr.start, env, ctx, tools).kind !== "i32" ||
-          typeOfExpr(expr.end, env, ctx, tools).kind !== "i32") {
+          (expr.end && typeOfExpr(expr.end, env, ctx, tools).kind !== "i32")) {
         err("slice range bounds must be i32", expr.span);
       }
       return object;
@@ -1298,7 +1299,7 @@ export function checkMatch(node, env, ctx, tools) {
   node.subjectType = subject;
   for (const arm of node.arms) {
     for (const p of arm.patterns) checkPattern(p, subject, ctx, arm.span);
-    if (arm.patterns.length > 1 && arm.patterns.some((p) => p.kind === "bind" || p.bindings?.some((name) => name !== "_"))) {
+    if (arm.patterns.length > 1 && arm.patterns.some((p) => patternNames(p).length)) {
       err("a pattern that names the value must be the arm's only pattern", arm.span);
     }
     if (arm.guard) {
@@ -1356,14 +1357,32 @@ function checkVariantPattern(p, subject, ctx, span) {
     err(`${def.shortName}.${name} has ${variant.fields.length} value${variant.fields.length === 1 ? "" : "s"}; the pattern names ${p.bindings.length}`, p.span ?? span);
   }
   p.variant = variant;
+  for (const [i, sub] of Object.entries(p.sub ?? {})) checkPattern(sub, variant.fields[i].type, ctx, span);
 }
 
-/** Runs f with the names a variant pattern binds set to its field types. */
+/** The names a pattern binds, nested ones included. */
+export function patternNames(p) {
+  if (p.kind === "bind") return [p.name];
+  if (p.kind !== "variant") return [];
+  return [...(p.bindings ?? []).filter((name) => name !== "_"), ...Object.values(p.sub ?? {}).flatMap(patternNames)];
+}
+
+
+
+/** Runs f with the names a variant pattern binds (nested ones too) set to their types. */
 function bindVariantTypes(p, env, f) {
-  const saved = p.bindings.map((name) => [name, env.types.has(name), env.types.get(name)]);
-  p.bindings.forEach((name, i) => {
-    if (name !== "_") env.types.set(name, p.variant.fields[i].type);
-  });
+  const typed = [];
+  const collect = (q, type) => {
+    if (q.kind === "bind") typed.push([q.name, type]);
+    if (q.kind !== "variant" || !q.variant) return;
+    (q.bindings ?? []).forEach((name, i) => {
+      if (name !== "_") typed.push([name, q.variant.fields[i].type]);
+    });
+    for (const [i, sub] of Object.entries(q.sub ?? {})) collect(sub, q.variant.fields[i].type);
+  };
+  collect(p, null);
+  const saved = typed.map(([name]) => [name, env.types.has(name), env.types.get(name)]);
+  for (const [name, type] of typed) env.types.set(name, type);
   try {
     return f(env);
   } finally {
@@ -1393,7 +1412,7 @@ export function armScope(arm, subject, env, ctx) {
       }
     };
   }
-  const bound = arm.patterns.length === 1 && arm.patterns[0].kind === "variant" && arm.patterns[0].bindings;
+  const bound = arm.patterns.length === 1 && arm.patterns[0].kind === "variant" && patternNames(arm.patterns[0]).length;
   if (!bound) return (f) => f(env);
   return (f) => bindVariantTypes(arm.patterns[0], env, f);
 }
@@ -1403,13 +1422,39 @@ export function isCatchAll(p) {
 }
 
 export function matchIsExhaustive(arms, subject, ctx) {
-  const open = arms.filter((arm) => !arm.guard);
-  if (open.some((arm) => arm.patterns.some(isCatchAll))) return true;
-  const seen = new Set(open.flatMap((arm) => arm.patterns.map((p) => (p.kind === "bool" ? String(p.value) : p.kind === "variant" ? p.name.split(".").pop() : null))));
-  if (subject.kind === "bool") return seen.has("true") && seen.has("false");
-  const info = enumOf(subject, ctx);
-  if (info) return info.variants.every((v) => seen.has(v.name));
-  return false;
+  const rows = arms.filter((arm) => !arm.guard).flatMap((arm) => arm.patterns.map((p) => [p]));
+  return covers(rows, [subject], ctx);
+}
+
+/**
+ * True if every value of the given types matches some row: each row is a
+ * list of patterns, one per type. A column is split by variant (or true and
+ * false) only when some row names one; otherwise only catch-alls cover it.
+ */
+function covers(rows, types, ctx) {
+  if (!types.length) return rows.length > 0;
+  const [t, ...rest] = types;
+  const catchAll = (p) => p.kind === "wildcard" || p.kind === "bind";
+  const named = rows.some((row) => row[0].kind === "variant" || row[0].kind === "bool");
+  if (!named) return covers(rows.filter((row) => catchAll(row[0])).map((row) => row.slice(1)), rest, ctx);
+  const wild = { kind: "wildcard" };
+  if (t.kind === "bool") {
+    return [true, false].every((value) => covers(
+      rows.filter((row) => catchAll(row[0]) || (row[0].kind === "bool" && row[0].value === value)).map((row) => row.slice(1)), rest, ctx));
+  }
+  const info = enumOf(t, ctx);
+  if (!info) return covers(rows.filter((row) => catchAll(row[0])).map((row) => row.slice(1)), rest, ctx);
+  return info.variants.every((v) => {
+    const fields = v.fields.map((f) => f.type);
+    const specialized = [];
+    for (const [p, ...after] of rows) {
+      if (catchAll(p)) specialized.push([...fields.map(() => wild), ...after]);
+      else if (p.kind === "variant" && p.name.split(".").pop() === v.name) {
+        specialized.push([...fields.map((_, i) => p.sub?.[i] ?? wild), ...after]);
+      }
+    }
+    return covers(specialized, [...fields, ...rest], ctx);
+  });
 }
 
 /**

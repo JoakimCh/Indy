@@ -877,6 +877,8 @@ for x in xs
 
 Array slots can be assigned when the array lives in a `mut` or `let` binding. The binding's `let` stops you from replacing the array itself; it does not freeze the slots. `let xs = [1, 2]` then `xs[0] = 9` is allowed. `xs = [0, 0]` is not.
 
+`xs[a..b]` is a new array with a copy of the values from `a` up to but not including `b`; `xs[a..]` goes to the end and `xs[..b]` starts at `0`. Changing the copy leaves `xs` alone. A range outside `0..xs.len` stops the program with a message. `print(xs)` shows `[3, 1, 4]`.
+
 An array cannot grow: its length is chosen when it is created. For a list that grows, use a [List](#lists-and-maps). For a buffer whose size changes in bytes, use [memory](#memory).
 
 ## Lists and maps
@@ -1244,6 +1246,19 @@ fn area(s: Shape) -> f64
 ```
 
 A match that gives a value must cover every variant, or end with `_ =>`. If you add a variant later, the compiler points at every match that misses it. A pattern may also be written in full, `Shape.Circle(r)`, and an arm can add a guard: `Circle(r) if r > 10.0 => "big"`.
+
+Patterns nest. In place of a name, a variant's value can be matched by another pattern: a variant, a number, a string, `true` or `false`, or `_`. The arm is taken only when all of it matches.
+
+```text
+match parsed
+  Ok(Some(0)) => print("zero")
+  Ok(Some(n)) => print("got \{n}")
+  Ok(None) => print("empty")
+  Err("timeout") => retry()
+  Err(e) => print(e)
+```
+
+The compiler checks nested patterns for missing cases too: `Some(Circle(_))` and `Some(Rect(_, _))` together cover `Some`.
 
 `==` and `!=` compare two enum values whole: the same variant with equal values. Numbers and text compare by value, a struct with an `eq` method by that method, and other structs by whether they are the same one. So `opt == None`, `r == Ok(3)`, and comparing two trees all work.
 

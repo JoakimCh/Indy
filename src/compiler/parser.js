@@ -482,12 +482,21 @@ class Parser {
       if (this.at("LPAREN")) {
         this.advance();
         bindings = [];
+        let sub = null;
         while (!this.at("RPAREN")) {
-          bindings.push(this.expect("IDENT", "expected a name for the variant's field").value);
+          // A name binds the value; anything else is a pattern the value must match too.
+          const next = this.tokens[this.pos + 1]?.kind;
+          if (this.at("IDENT") && (next === "COMMA" || next === "RPAREN") && !/^[A-Z]/.test(this.peek().value)) {
+            bindings.push(this.advance().value);
+          } else {
+            (sub ??= {})[bindings.length] = this.parsePattern();
+            bindings.push("_");
+          }
           if (!this.at("COMMA")) break;
           this.advance();
         }
         this.expect("RPAREN", "expected )");
+        if (sub) return { kind: "variant", name: path, bindings, sub, span: spanOf(name) };
       }
       return { kind: "variant", name: path, bindings, span: spanOf(name) };
     }
