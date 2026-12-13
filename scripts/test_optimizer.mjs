@@ -325,7 +325,7 @@ export fn signed(x: i32) -> i32
   x / 4 + x % 8 + (x & 0xff) / 16
 `;
   const wat = compile(src).wat;
-  const ops = (name) => wat.split(`(func $${name} `)[1].split("(func ")[0];
+  const ops = (name) => wat.split(new RegExp(`\\(func \\$${name}\\b`))[1].split("(func ")[0];
   for (const name of ["r1", "r2", "r3", "r5", "mixed"]) assert.match(ops(name), /i32\.rotl/, name);
   assert.match(ops("r4"), /i64\.rotr/);
   assert.doesNotMatch(ops("arith"), /rot/, "an arithmetic right shift is not a rotate");
@@ -442,7 +442,7 @@ export fn printed(n: i32) -> i32
   xs.map(fn(x) => x * 2).count(fn(x) => x > 4)
 `;
   const wat = compile(src).wat;
-  const ops = (name) => wat.split(`(func $${name} `)[1].split("(func ")[0];
+  const ops = (name) => wat.split(new RegExp(`\\(func \\$${name}\\b`))[1].split("(func ")[0];
   for (const name of ["total", "printed"]) {
     assert.equal(ops(name).match(/struct\.new \$\$std\.List/g).length, 1, `${name} makes only the source List`);
   }
@@ -474,7 +474,7 @@ export fn kept(n: i32) -> i32
   hits
 `;
   const wat = compile(src).wat;
-  const ops = (name) => wat.split(`(func $${name} `)[1].split("(func ")[0];
+  const ops = (name) => wat.split(new RegExp(`\\(func \\$${name}\\b`))[1].split("(func ")[0];
   assert.doesNotMatch(ops("sum"), /\$box/, "total is a plain local once each is expanded");
   assert.match(ops("kept"), /\$box/, "a closure kept in a variable still shares hits");
   const fast = await instantiate(src, true);
@@ -502,7 +502,7 @@ export fn sum(n: i32) -> i32
   s
 `;
   const wat = compile(src).wat;
-  const ops = (name) => wat.split(`(func $${name} `)[1].split("(func ")[0];
+  const ops = (name) => wat.split(new RegExp(`\\(func \\$${name}\\b`))[1].split("(func ")[0];
   assert.doesNotMatch(ops("sum"), /struct\.new/, "no Option or Result is allocated in sum");
   const fast = await instantiate(src, true);
   const slow = await instantiate(src, false);
@@ -525,7 +525,7 @@ export fn sum(n: i32, miss: i32) -> i32
   s
 `;
   const wat = compile(src).wat;
-  const ops = (name) => wat.split(`(func $${name} `)[1].split("(func ")[0];
+  const ops = (name) => wat.split(new RegExp(`\\(func \\$${name}\\b`))[1].split("(func ")[0];
   assert.doesNotMatch(ops("sum"), /struct\.new/, "unwrap_or allocates no Option or Result");
   const fast = await instantiate(src, true);
   const slow = await instantiate(src, false);

@@ -111,6 +111,8 @@ Each Indy kernel is written in plain Indy, and the C twin in plain portable C. N
 - **Full unrolling.** A \`for\` loop with constant bounds is copied once per step when the counter selects a table entry, a view slot, or an address. Then table reads become literals and addresses become fixed instruction offsets.
 - **Address folding.** A constant part of an address, such as \`base + 16\`, moves into the load or store instruction's offset.
 - **Rotated loops.** \`while\` and \`for\` test the condition at the bottom, which saves a branch per iteration.
+- **Cleanup after inlining and unrolling.** A counter that unrolling made constant folds into the code around it, so \`if i & 3 == 0\` in an unrolled loop disappears where it is false. Values nobody reads, code that cannot run, blocks nothing branches to, and unused locals are dropped.
+- **Inlining.** Small functions are copied into their callers. A function called from one place moves there and is dropped, unless it is large and that place is a loop, where V8 runs the call faster.
 
 Before these changes, SHA-3 took 3.7× as long as C, BLAKE2s 2.5×, and ChaCha20 4.5×. Where Indy now runs ahead, as on SHA-256 and BLAKE2s, it has unrolled round loops that Clang keeps rolled. The cost is size: compare the byte columns. Both sides run on the same V8 backend, so the differences come from the Wasm each compiler hands it.
 

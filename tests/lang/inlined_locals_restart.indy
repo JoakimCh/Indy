@@ -1,0 +1,22 @@
+# A function inlined into a loop starts its locals afresh on every pass.
+fn total(n: i32) -> i32
+  mut s = 0
+  for i in 0..n
+    s += i
+  s
+
+fn first_even(xs: List[i32]) -> i32
+  mut found = -1
+  for x in xs
+    if found < 0 and x % 2 == 0
+      found = x
+  found
+
+fn main()
+  mut all = 0
+  for k in 0..4
+    all += total(3)
+  print(all)
+  let lists: List[List[i32]] = [[1, 4, 6], [3, 5], [8]]
+  for xs in lists
+    print(first_even(xs))

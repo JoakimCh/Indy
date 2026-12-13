@@ -232,6 +232,7 @@ export async function loadIndy(c, options = {}) {
   const mod = wrap(instance.exports, c, "Indy");
   mod.size = result.bytes.length;
   mod.wasm = result.bytes;
+  mod.wat = result.wat;
   return mod;
 }
 
@@ -295,5 +296,23 @@ export async function toWat(bytes) {
     return mod.toText({ foldExprs: false, inlineExport: true });
   } finally {
     mod.destroy();
+  }
+}
+
+/**
+ * Null when WABT parses and validates the text (or cannot judge it: it is not
+ * installed, or the module uses GC types it does not read); else the error.
+ */
+export async function watProblem(text) {
+  if (!(await toWat(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0]))) || /\((array|struct|sub|rec)\b/.test(text)) return null;
+  let mod;
+  try {
+    mod = wabt.parseWat("indy.wat", text, { bulk_memory: true, simd: true, multi_value: true, reference_types: true });
+    mod.validate();
+    return null;
+  } catch (e) {
+    return e.message.split("\n").slice(0, 3).join(" ");
+  } finally {
+    mod?.destroy();
   }
 }

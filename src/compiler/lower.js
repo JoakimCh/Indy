@@ -391,7 +391,15 @@ export function lower(program, ctx, optimize, checkOnly = false) {
   if (errors.length) throw combinedError(errors);
   const usesArena = funcIris.some((fn) => fn.name.startsWith(`${ARENA_MODULE}.`));
 
-  if (optimize) optimizeFunctions(funcIris, heapTypes);
+  if (optimize) {
+    // What the module exports; anything they cannot reach is dropped.
+    const roots = new Set(extraExports);
+    for (const name of definedOrder) {
+      const info = ctx.funcs.get(name);
+      if (info.exported) roots.add(exportAs.get(name) ?? name);
+    }
+    funcIris = optimizeFunctions(funcIris, heapTypes, roots);
+  }
   {
     funcIris = retainUsedLibraryFunctions(funcIris);
     funcIris.forEach(({ name }, index) => funcIndex.set(name, index));

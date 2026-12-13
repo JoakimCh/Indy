@@ -1,32 +1,64 @@
 import { asNullable, refNeedsInit } from "./types.js";
+import { cleanupFunction } from "./cleanup.js";
 
 const MAX_CALLEE_INSTRUCTIONS = 100;
 const MAX_INLINE_GROWTH = 512;
+// A function called from one place moves there whole, up to this size.
+const MAX_SINGLE_CALLEE_INSTRUCTIONS = 5000;
 
-function inlineSmallFunctions(funcIris) {
+/** How often each function is called, and which are taken as values. */
+function callSites(funcIris) {
+  const calls = new Map();
+  const taken = new Set();
+  for (const fn of funcIris) {
+    for (const ins of fn.body) {
+      if (ins.op === "call") calls.set(ins.func, (calls.get(ins.func) ?? 0) + 1);
+      else if (ins.op === "ref.func") taken.add(ins.func);
+    }
+  }
+  return { calls, taken };
+}
+
+function inlineSmallFunctions(funcIris, roots) {
   const growthLeft = funcIris.map((fn) => Math.min(MAX_INLINE_GROWTH, Math.max(100, fn.body.length)));
-  for (let pass = 0; pass < 3; pass++) {
+  for (let pass = 0; pass < 6; pass++) {
     // Read one version of the callees per pass so declaration order doesn't
     // change what gets expanded, and check size after previous expansions.
+    const { calls, taken } = callSites(funcIris);
     const candidates = new Map();
+    const inlinable = (fn) => fn.body.length > 0 && !fn.extraResults?.length && fn.returnType.kind !== "tuple" &&
+      !fn.body.some((ins) => ins.op === "call" && ins.func === fn.name);
     for (const fn of funcIris) {
-      if (fn.body.length === 0 || fn.body.length > MAX_CALLEE_INSTRUCTIONS) continue;
-      if (fn.extraResults?.length || fn.returnType.kind === "tuple") continue;
-      if (fn.body.some((ins) => ins.op === "call" && ins.func === fn.name)) continue;
-      candidates.set(fn.name, { ...fn, allLocals: fn.allLocals.slice() });
+      if (inlinable(fn) && fn.body.length <= MAX_CALLEE_INSTRUCTIONS) candidates.set(fn.name, { ...fn, allLocals: fn.allLocals.slice() });
+    }
+    // The one call of a function nothing else can reach: the function moves
+    // there whole, and is dropped. It waits until its own small callees are
+    // in it, so they are expanded once, within its own budget.
+    for (const fn of funcIris) {
+      const single = roots && !roots.has(fn.name) && !taken.has(fn.name) && calls.get(fn.name) === 1 &&
+        fn.body.length <= MAX_SINGLE_CALLEE_INSTRUCTIONS && inlinable(fn);
+      if (!single || fn.body.some((ins) => ins.op === "call" && candidates.has(ins.func) && !candidates.get(ins.func).single)) continue;
+      candidates.set(fn.name, { ...fn, allLocals: fn.allLocals.slice(), single: true });
     }
     let changed = false;
     for (const [index, caller] of funcIris.entries()) {
       const next = [];
+      // Constructs open at each point, to tell whether a call is in a loop.
+      const open = [];
       for (const ins of caller.body) {
+        if (ins.op === "block" || ins.op === "loop" || ins.op === "if") open.push(ins.op);
+        else if (ins.op === "end") open.pop();
         if (ins.op === "call" && ins.func !== caller.name) {
           const callee = candidates.get(ins.func);
           if (callee) {
             // Each return adds at most one instruction when rewritten.
             const cost = 2 * callee.body.length + callee.params.length + 3;
-            if (cost <= growthLeft[index]) {
+            // A large body inside a hot loop crowds the loop, and V8 runs it
+            // slower than the call (measured on the AES kernel).
+            const single = callee.single && (callee.body.length <= MAX_CALLEE_INSTRUCTIONS || !open.includes("loop"));
+            if (single || cost <= growthLeft[index]) {
               const expanded = expandInline(caller, callee);
-              growthLeft[index] -= expanded.length - 1;
+              if (!single) growthLeft[index] -= expanded.length - 1;
               next.push(...expanded);
               changed = true;
               continue;
@@ -316,8 +348,31 @@ function scalarReplace(fn, heapTypes) {
   fn.locals = fn.allLocals.slice(fn.params.length);
 }
 
-export function optimizeFunctions(functions, heapTypes = null) {
-  inlineSmallFunctions(functions);
+/** The functions the roots (exports) can reach through calls and references. */
+function reachable(functions, roots) {
+  const byName = new Map(functions.map((fn) => [fn.name, fn]));
+  const seen = new Set();
+  const visit = (name) => {
+    if (seen.has(name) || !byName.has(name)) return;
+    seen.add(name);
+    for (const ins of byName.get(name).body) {
+      if (ins.op === "call" || ins.op === "ref.func") visit(ins.func);
+    }
+  };
+  for (const name of roots) visit(name);
+  return functions.filter((fn) => seen.has(fn.name));
+}
+
+/**
+ * Optimizes the functions and returns those still needed. `roots` names the
+ * functions the module exports; without it, every function stays.
+ */
+export function optimizeFunctions(functions, heapTypes = null, roots = null) {
+  // Cleaned first, so a callee is measured at its real size.
+  for (const fn of functions) cleanupFunction(fn);
+  inlineSmallFunctions(functions, roots);
   if (heapTypes) for (const fn of functions) scalarReplace(fn, heapTypes);
   for (const fn of functions) strengthReduce(fn);
+  for (const fn of functions) cleanupFunction(fn, { final: true });
+  return roots ? reachable(functions, roots) : functions;
 }

@@ -89,6 +89,22 @@ export function emitWat(ir) {
     lines.push(`  (memory (export "memory") ${ir.memory.initial}${max})`);
   }
 
+  // The module's own globals: variables, and const tables as arrays.
+  for (const g of ir.globals ?? []) {
+    const lit = g.literal;
+    let type;
+    let init;
+    if (lit.kind === "array") {
+      const arr = `$${ir.heapTypes[lit.typeIdx].watName ?? lit.typeIdx}`;
+      type = `(ref ${arr})`;
+      init = `(array.new_fixed ${arr} ${lit.values.length} ${lit.values.map((v) => `(${lit.element}.const ${v})`).join(" ")})`;
+    } else {
+      type = lit.kind;
+      init = `(${lit.kind}.const ${lit.value})`;
+    }
+    lines.push(`  (global $${g.gid} ${g.mutable ? `(mut ${type})` : type} ${init})`);
+  }
+
   for (const im of ir.imports) {
     const imType = (x) => (x === "ref_extern" ? "(ref extern)" : typeof x === "string" ? x : valTypeWat(x));
     const params = im.params.map(imType).join(" ");
@@ -102,19 +118,25 @@ export function emitWat(ir) {
   // string const globals are imports too but globals not funcs — func indices start after func imports only
   const funcImports = ir.imports.length;
 
-  ir.functions.forEach((fn, fi) => {
-    const params = fn.params.map((p, i) => `(param $${fn.allLocals[i].name} ${valTypeWat(p)})`).join(" ");
+  ir.functions.forEach((fn) => {
+    const names = localNames(fn);
+    const params = fn.params.map((p, i) => `(param ${names[i]} ${valTypeWat(p)})`);
     const returned = fn.returnType.kind === "void" ? [] : fn.returnType.kind === "tuple" ? fn.returnType.elements : [fn.returnType];
     const resultTypes = [...returned, ...(fn.extraResults ?? [])];
-    const result = resultTypes.length ? ` (result ${resultTypes.map(valTypeWat).join(" ")})` : "";
-    const typeUse = fn.sigKey ? ` (type $${fn.sigKey})` : "";
-    lines.push(`  (func $${fn.name}${typeUse} ${params}${result}`);
+    const result = resultTypes.length ? [`(result ${resultTypes.map(valTypeWat).join(" ")})`] : [];
+    const typeUse = fn.sigKey ? [`(type $${fn.sigKey})`] : [];
+    lines.push(`  ${[`(func $${fn.name}`, ...typeUse, ...params, ...result].join(" ")}`);
     for (let i = fn.params.length; i < fn.allLocals.length; i++) {
-      const l = fn.allLocals[i];
-      lines.push(`    (local $${l.name} ${valTypeWat(l.type)})`);
+      lines.push(`    (local ${names[i]} ${valTypeWat(fn.allLocals[i].type)})`);
     }
+    // Nested code is indented, as wasm2wat prints it.
+    let depth = 0;
     for (const ins of fn.body) {
-      lines.push(`    ${formatInstr(ins, ir, funcImports)}`);
+      if (ins.op === "end" || ins.op === "else") depth = Math.max(0, depth - 1);
+      let text = formatInstr(ins, ir, funcImports);
+      if (/^local\.(get|set|tee) \d+$/.test(text)) text = text.replace(/\d+$/, () => names[ins.index] ?? String(ins.index));
+      lines.push(`    ${"  ".repeat(depth)}${text.replace(/ offset=0$/, "")}`);
+      if (ins.op === "block" || ins.op === "loop" || ins.op === "if" || ins.op === "else") depth++;
     }
     lines.push(`  )`);
   });
@@ -130,6 +152,21 @@ export function emitWat(ir) {
 
   lines.push(")");
   return lines.join("\n");
+}
+
+/**
+ * A name for each local, as the source called it. Unrolled and inlined code
+ * repeats names, so a repeat gets a number: $t, $t_2, $t_3.
+ */
+function localNames(fn) {
+  const taken = new Set();
+  return fn.allLocals.map((l, i) => {
+    const base = `$${l.name ?? `l${i}`}`;
+    let name = base;
+    for (let n = 2; taken.has(name); n++) name = `${base}_${n}`;
+    taken.add(name);
+    return name;
+  });
 }
 
 function formatInstr(ins, ir, funcImports) {

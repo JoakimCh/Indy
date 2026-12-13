@@ -10,7 +10,7 @@
  * The C column is skipped when clang or wasm-ld is not installed.
  */
 import {
-  CASES, INPUT_MAX, crc32, fnv1a32, hex, loadC, loadIndy, murmur3_32, siphash24, testBytes, testKey, toWat, xxh32,
+  CASES, INPUT_MAX, crc32, fnv1a32, hex, loadC, loadIndy, murmur3_32, siphash24, testBytes, testKey, toWat, watProblem, xxh32,
 } from "./compare/cases.mjs";
 
 // The JS references must match published vectors before they can judge anyone.
@@ -71,6 +71,13 @@ for (const c of cases) {
   if (cWat === "" || (cWat && !cWat.includes("(func $run"))) {
     failed++;
     console.error(`FAIL ${c.name}: the C module did not print as text`);
+    continue;
+  }
+  // Indy's own text must be WAT that WABT reads back.
+  const watError = await watProblem(impls[0].wat);
+  if (watError) {
+    failed++;
+    console.error(`FAIL ${c.name}: Indy's WAT does not parse: ${watError}`);
     continue;
   }
   let bad = null;
