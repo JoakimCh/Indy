@@ -11,7 +11,16 @@ export function emitStr(expr, env, ctx, tools, state) {
     emitExpression(expr, env, ctx, tools, state);
     return;
   }
-  if (!canStringify(t, ctx)) err(noTextError(t, ctx), expr.span);
+  if (!canStringify(t, ctx)) {
+    // The library's own messages name a value they cannot show by its type,
+    // as in "key (a Point) is not in the map", so a Map of Point keys works
+    // whether or not Point has to_str. The program's own text must show it.
+    if (ctx.currentModule === "$std") {
+      state.body.push({ op: "string.const", value: tools.intern(`(a ${typeName(t)})`) });
+      return;
+    }
+    err(noTextError(t, ctx), expr.span);
+  }
   emitExpression(expr, env, ctx, tools, state);
   emitStrOfTop(t, ctx, tools, state);
 }

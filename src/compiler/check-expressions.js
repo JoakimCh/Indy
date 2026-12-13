@@ -239,7 +239,7 @@ function methodText(m, self) {
  * Checks that each type parameter's type has the methods its interfaces
  * list. `bounds` maps a parameter to the interfaces written after it.
  */
-export function checkBounds(bounds, params, args, ctx, span, label) {
+export function checkBounds(bounds, params, args, ctx, span, label, via) {
   if (!bounds) return;
   params.forEach((param, i) => {
     const type = args[i];
@@ -265,7 +265,9 @@ export function checkBounds(bounds, params, args, ctx, span, label) {
           const has = have && !have.generic
             ? `, but ${typeName(type)} has ${methodText({ name: m.name, params: have.params.slice(1), types: have.params.slice(1).map((p) => p.type), ret: have.returnType })}`
             : `, which ${typeName(type)} does not have`;
-          const role = label === "Map" && param === "K" ? "a Map key" : `the ${param} in ${label}`;
+          const role = label === "Map" && param === "K" ? (via ? `a key of ${via}` : "a Map key") : `the ${param} in ${via ?? label}`;
+          // The library's methods on this type would fail too: one error says it.
+          (ctx.failedBounds ??= new Set()).add(typeName(type));
           err(`${typeName(type)} cannot be ${role}: ${def.shortName} needs ${methodText(want)}${has}`, span);
         }
         (ctx.interfaceMethods ??= new Set()).add(have);

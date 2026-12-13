@@ -109,6 +109,11 @@ try {
   writeFileSync(join(dir, "list.indy"), 'fn main()\n  let xs: List[i32] = [1, 2]\n  print(xs[0])\n  print(xs[5])\n');
   const listRun = run("run", join(dir, "list.indy"));
   assert.equal(listRun.stderr, "panic: list index 5 is outside 0..2 at list.indy:4\n");
+  // A struct key the map lacks is named by its type, since it has no text form.
+  writeFileSync(join(dir, "key.indy"), "struct K\n  a: i32\n\nfn K.hash(self) -> i32\n  self.a\n\nfn K.eq(self, other: K) -> bool\n  self.a == other.a\n\nfn main()\n  let m = Map[K, i32]()\n  m[K(1)] = 5\n  print(m[K(1)])\n  print(m[K(2)])\n");
+  const keyRun = run("run", join(dir, "key.indy"));
+  assert.equal(String(keyRun.stdout), "5\n");
+  assert.equal(keyRun.stderr, "panic: key (a K) is not in the map at key.indy:14\n");
 
   // Each function's mistake is reported, not only the first.
   writeFileSync(join(dir, "two.indy"), "fn a() -> i32\n  nope\n\nfn main()\n  print(also_nope)\n");

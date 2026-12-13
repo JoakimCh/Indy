@@ -314,7 +314,16 @@ function canBeNullRep(t, structs) {
   return t.kind === "struct" && !nullReps.has(t.name) && !structs.get(t.name)?.interface;
 }
 
+/**
+ * While the library's own types are filled in (a Set holds a Map), the span
+ * and name of the type the program wrote, so a mistake is reported there.
+ */
+let libraryOrigin = null;
+
 export function instantiateStruct(def, args, structs, profile, span) {
+  const fromLibrary = def.moduleName === "$std";
+  const origin = fromLibrary && libraryOrigin ? libraryOrigin : null;
+  if (origin) span = origin.span;
   if (args.length !== def.typeParams.length) {
     typeError(`${def.shortName} takes ${def.typeParams.length} type argument${def.typeParams.length === 1 ? "" : "s"}, got ${args.length}`, span);
   }
@@ -328,10 +337,24 @@ export function instantiateStruct(def, args, structs, profile, span) {
   const name = `${def.name}[${label}]`;
   if (!structs.has(name)) {
     // Interfaces are checked once every method is known.
-    if (def.bounds) boundChecks.push({ bounds: def.bounds, params: def.typeParams, args, span, label: def.shortName });
+    const via = origin?.name;
+    if (def.bounds) boundChecks.push({ bounds: def.bounds, params: def.typeParams, args, span, label: def.shortName, via });
     if (def.name === "$std.Map" && structKey) {
-      boundChecks.push({ bounds: { K: [{ kind: "TypeNamed", name: "$std.Key" }] }, params: def.typeParams, args, span, label: "Map" });
+      boundChecks.push({ bounds: { K: [{ kind: "TypeNamed", name: "$std.Key" }] }, params: def.typeParams, args, span, label: "Map", via });
     }
+    const savedOrigin = libraryOrigin;
+    if (fromLibrary && !origin) libraryOrigin = { span, name: `${def.shortName}[${label}]` };
+    try {
+      return fillInstance(def, args, structs, profile, name, label);
+    } finally {
+      libraryOrigin = savedOrigin;
+    }
+  }
+  return tyStruct(name);
+}
+
+function fillInstance(def, args, structs, profile, name, label) {
+  {
     const scope = new Map(def.baseAliases);
     def.typeParams.forEach((p, i) => scope.set(p, args[i]));
     const inst = {

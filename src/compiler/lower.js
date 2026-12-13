@@ -327,6 +327,9 @@ export function lower(program, ctx, optimize, checkOnly = false) {
         ? new TypeError(`${label} cannot work here: ${e.detail}`, at)
         : new TypeError(`${e.detail} (in ${label}, used at line ${at.line}:${at.col})`, e.span);
       wrapped.inInstance = true;
+      const owner = fn.methodOf && ctx.structs.get(fn.methodOf);
+      wrapped.followOn = fn.moduleName === STD_MODULE && !!ctx.failedBounds &&
+        (owner?.typeArgs ?? []).some((t) => ctx.failedBounds.has(typeName(t)));
       throw wrapped;
     } finally {
       ctx.lowering = outer;
@@ -345,7 +348,7 @@ export function lower(program, ctx, optimize, checkOnly = false) {
       ctx.currentModule = saved.module;
       ctx.aliases = saved.aliases;
       ctx.lowering = saved.lowering;
-      errors.push(e);
+      if (!e.followOn) errors.push(e);
     }
   };
   // checkOnly: just the generic copies queued, for checkGenericBodies.

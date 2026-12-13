@@ -193,7 +193,7 @@ export function combinedError(errors) {
 /** Checks the interfaces of struct instances made since the last time. */
 export function checkPendingBounds(ctx) {
   while (boundChecks.length) {
-    const { bounds, params, args, span, label } = boundChecks.shift();
-    checkBounds(bounds, params, args, ctx, span, label);
+    const { bounds, params, args, span, label, via } = boundChecks.shift();
+    checkBounds(bounds, params, args, ctx, span, label, via);
   }
 }
