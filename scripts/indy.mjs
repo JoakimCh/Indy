@@ -63,7 +63,7 @@ Commands:
       Start the language server on stdin/stdout, for an editor (see docs/EDITORS.md)
 
   fmt <file.indy> [files...] [options]
-      Format block indentation and trailing whitespace
+      Format indentation and spacing (a file that starts with "# fmt: off" is left alone)
       -w, --write             Write files in place
       --check                 Exit 1 if any file would change
 

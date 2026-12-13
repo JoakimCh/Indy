@@ -1,22 +1,22 @@
 struct Window
-    title: string = "untitled"
-    width: i32 = 800
-    height: i32 = width_default() / 2
+  title: string = "untitled"
+  width: i32 = 800
+  height: i32 = width_default() / 2
 
 fn width_default() -> i32
-    return 1200
+  return 1200
 
 struct Box[T]
-    items: T[] = []
-    len: i32 = 0
+  items: T[] = []
+  len: i32 = 0
 
 fn main()
-    let a = Window()
-    print("\{a.title} \{a.width} \{a.height}")
-    let b = Window(width: 100)
-    print("\{b.title} \{b.width} \{b.height}")
-    let c = Window("x")
-    print("\{c.title} \{c.width}")
-    let d = Box[i32]()
-    print(d.len)
-    print(d.items.len)
+  let a = Window()
+  print("\{a.title} \{a.width} \{a.height}")
+  let b = Window(width: 100)
+  print("\{b.title} \{b.width} \{b.height}")
+  let c = Window("x")
+  print("\{c.title} \{c.width}")
+  let d = Box[i32]()
+  print(d.len)
+  print(d.items.len)

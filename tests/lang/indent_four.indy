@@ -1,0 +1,15 @@
+# fmt: off
+# Four spaces per level, and a block that goes deeper by six: any width
+# works as long as each line lines up with a level that is open.
+struct Pair
+    a: i32
+    b: i32
+
+fn main()
+    let p = Pair(a: 1, b: 2)
+    if p.a < p.b
+          print("less")
+    else
+          print("not less")
+    for i in 0..2
+        print(i)

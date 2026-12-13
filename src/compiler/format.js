@@ -10,6 +10,8 @@ import { lex } from "./lexer.js";
  * bracket, a string over several lines): only its indent changes.
  */
 export function formatIndy(source) {
+  // A file that starts with "# fmt: off" is left as it is written.
+  if (/^\s*# fmt: off\s*(\n|$)/.test(source)) return source;
   const text = source.replace(/\r\n?/g, "\n");
   const lines = text.split("\n");
   const blockStarts = new Map();

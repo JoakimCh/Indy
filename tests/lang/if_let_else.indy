@@ -1,7 +1,7 @@
 struct Box
   v: i32
 
-fn show(b: Box?) 
+fn show(b: Box?)
   if let x = b
     print(x.v)
   else

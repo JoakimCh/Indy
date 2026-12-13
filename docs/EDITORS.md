@@ -12,7 +12,7 @@ It gives you:
 - **Signature help**: while you type a call, the function's parameters, with the one you are at marked. A method's `self` is left out, and a struct shows its fields as the parameters it is made from.
 - **Inlay hints**: the type the compiler gave each `let` that does not write it, as `let p: Point`.
 - **An outline** of the file's functions, structs, and enums.
-- **Formatting**, the same as `indy fmt`: two spaces per block, one space around binary operators and after commas and colons, none inside brackets or around `.` and `..`, and at most one blank line in a row. A line with a comment, or a statement that goes over several lines, keeps its own spacing and only gets its indent fixed.
+- **Formatting**, the same as `indy fmt`: two spaces per block, one space around binary operators and after commas and colons, none inside brackets or around `.` and `..`, and at most one blank line in a row. A line with a comment, or a statement that goes over several lines, keeps its own spacing and only gets its indent fixed. A file whose first line is `# fmt: off` is left as it is.
 
 The server needs Node.js 22 or newer and an Indy checkout. Nothing has to be installed with npm. In the commands below, replace `/path/to/Indy` with where your checkout is.
 
