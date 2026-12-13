@@ -32,6 +32,8 @@ Always available to the compiler host:
 - `str_i32` / `str_i64` / `str_f64` / `str_bool` — number/bool → string
 - `__indy_ref_eq` — string and `Extern` equality for modules that use it
 - `__indy_panic` — throws an `IndyPanic` error (exported from `indy-runtime.js`) for `panic` and failed `assert`
+
+To say where a panic or trap happened, pass the error and the module's bytes to `describeError(error, bytes)` (from `indy.js` or `indy-runtime.js`). It gives `panic: index out of range at game.indy:42`. `sourceLocation(error, bytes)` gives just `{ line, file }`. Both read the `indy.lines` custom section the compiler adds; a module built with `--no-lines` has none, and the message has no place.
 - `__indy_str_*` — string methods that JavaScript already does well (`find`, `upper`, `trim`, `replace`, reading an `f64`)
 
 A module imports only the ones it uses.

@@ -71,9 +71,9 @@ try {
   assert.equal(testRun.status, 1);
   assert.equal(String(testRun.stdout), [
     "ok    doubles",
-    "FAIL  wrong: expected 5, got 4 at line 8",
-    "FAIL  panics: stop here",
-    "FAIL  traps: RuntimeError: array element access out of bounds",
+    "FAIL  wrong: expected 5, got 4 at tests.indy:8",
+    "FAIL  panics: stop here at tests.indy:10",
+    "FAIL  traps: index out of range at tests.indy:13",
     "1 passed, 3 failed",
     "",
   ].join("\n"));
@@ -82,7 +82,10 @@ try {
   writeFileSync(join(dir, "panic.indy"), 'fn main()\n  assert(1 > 2)\n');
   const failedAssert = run("run", join(dir, "panic.indy"));
   assert.equal(failedAssert.status, 1);
-  assert.equal(failedAssert.stderr, "panic: assertion failed at line 2\n");
+  assert.equal(failedAssert.stderr, "panic: assertion failed at panic.indy:2\n");
+  writeFileSync(join(dir, "list.indy"), 'fn main()\n  let xs: List[i32] = [1, 2]\n  print(xs[0])\n  print(xs[5])\n');
+  const listRun = run("run", join(dir, "list.indy"));
+  assert.equal(listRun.stderr, "panic: list index 5 is outside 0..2 at list.indy:4\n");
   console.log("all CLI tests passed");
 } finally {
   rmSync(dir, { recursive: true, force: true });

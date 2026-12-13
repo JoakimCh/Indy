@@ -368,7 +368,7 @@ print(str(3) + " points")
 
 `panic(message)` stops the program with a message. Use it when something has gone wrong that the program cannot recover from.
 
-`assert(condition)` stops the program when the condition is false, with the line of the assert in the message. `assert(condition, message)` uses your message instead. Asserts check what you believe is true, and catch the mistake close to where it happened.
+`assert(condition)` stops the program when the condition is false. `assert(condition, message)` says your message instead. Asserts check what you believe is true, and catch the mistake close to where it happened.
 
 ```text
 fn average(xs: f64[]) -> f64
@@ -376,9 +376,19 @@ fn average(xs: f64[]) -> f64
   ...
 ```
 
-The command line prints `panic: ` and the message. A page that calls into Indy sees a JavaScript `IndyPanic` error.
+The command line prints `panic: `, the message, and where it happened:
 
-`assert_eq(actual, expected)` compares two numbers, bools, strings, or plain enum values, and says both when they differ: `expected 5, got 4 at line 8`.
+```text
+panic: list index 7 is outside 0..2 at shop.indy:12
+panic: index out of range at shop.indy:20
+panic: division by zero at shop.indy:31
+```
+
+The place is the line in your code, even when the stop came from inside a library method such as `xs[i]` on a `List` or `o.unwrap()`. Mistakes Wasm itself catches (an index past the end of an array, a division by zero, a conversion that does not fit, too much recursion) are told the same way. The lines come from a small table the compiler puts in the `.wasm`. It costs nothing while the program runs, and adds about a tenth to a small `.wasm`; `indy compile --no-lines` or `compile(source, { lines: false })` leaves it out.
+
+A page that calls into Indy sees a JavaScript `IndyPanic` error, or a `WebAssembly.RuntimeError` for a trap. `describeError(error, bytes)` from `indy.js` or `indy-runtime.js` turns either into the text above, and `sourceLocation(error, bytes)` gives `{ line, file }`.
+
+`assert_eq(actual, expected)` compares two numbers, bools, strings, or plain enum values, and says both when they differ: `expected 5, got 4 at tests.indy:8`.
 
 ### Tests
 

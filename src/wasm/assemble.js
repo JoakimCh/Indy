@@ -72,7 +72,7 @@ function encodeHeapDef(ht, indices) {
   return bytes(0x50, 0, 0x5e, encodeHeapValType(ht.element, indices), 1);
 }
 
-export function assemble(ir) {
+export function assemble(ir, options = {}) {
   const heapTypes = heapTypeIndices(ir.heapTypes);
   const typeSectionEntries = heapTypeGroups(ir.heapTypes, heapTypes).map(
     (group) => bytes(0x4e, vec(group, (heap) => encodeHeapDef(heap, heapTypes)))
@@ -169,7 +169,8 @@ export function assemble(ir) {
     importIndex: Object.fromEntries(ir.imports.map((im, i) => [`${im.module}.${im.name}`, i])),
     funcIndex: Object.fromEntries(ir.functions.map((f, i) => [f.name, funcImportCount + i])),
   };
-  const bodies = ir.functions.map((fn) => encodeBody(fn, context));
+  const lineMarks = [];
+  const bodies = ir.functions.map((fn) => encodeBody(fn, context, lineMarks));
   const codeSection = vec(bodies, (b) => b);
 
   const typeSection = vec(typeSectionEntries, (e) => e);
@@ -209,7 +210,12 @@ export function assemble(ir) {
     const declared = bytes(0x03, 0x00, ...vec(referenced, (f) => u32(context.funcIndex[f])));
     parts.push(new Uint8Array(section(9, vec([declared], (b) => b))));
   }
+  // Where the code section's bodies start, so line marks can be made into
+  // offsets in the whole module, as a Wasm stack trace gives them.
+  const before = parts.reduce((n, p) => n + p.length, 0);
+  const codeStart = before + 1 + u32(codeSection.length).length + u32(bodies.length).length;
   parts.push(new Uint8Array(section(10, codeSection)));
+  if (options.lines && lineMarks.some((m) => m.line)) parts.push(new Uint8Array(lineSection(lineMarks, bodies, codeStart)));
 
   return concatBytes(parts);
 }
@@ -223,7 +229,48 @@ function typeKey(t) {
   return t.kind;
 }
 
-function encodeBody(fn, ctx) {
+/**
+ * The custom section "indy.lines": for each place where the source line
+ * changes, the offset in the module, the line, and the file, each offset
+ * and line as the step from the entry before. Line 0 means
+ * code without a line of its own (the library's), so a stack trace looks
+ * further out.
+ */
+function lineSection(marks, bodies, codeStart) {
+  const files = [];
+  const fileIndex = new Map();
+  const starts = [];
+  let at = codeStart;
+  for (const body of bodies) {
+    starts.push(at);
+    at += body.length;
+  }
+  const entries = marks.map((m) => {
+    if (m.file && !fileIndex.has(m.file)) {
+      files.push(m.file);
+      fileIndex.set(m.file, files.length);
+    }
+    return [starts[m.fn] + m.offset, m.line, m.file ? fileIndex.get(m.file) : 0];
+  });
+  const nameBytes = [...new TextEncoder().encode("indy.lines")];
+  const payload = bytes(
+    u32(nameBytes.length), nameBytes,
+    vec(files, (f) => { const b = [...new TextEncoder().encode(f)]; return bytes(u32(b.length), b); }),
+    // Each entry is the step from the one before: offset, line (signed), file.
+    vec(entries.map((e, i) => [e[0] - (entries[i - 1]?.[0] ?? 0), e[1] - (entries[i - 1]?.[1] ?? 0), e[2]]),
+      ([offset, line, file]) => bytes(u32(offset), s32(line), u32(file))),
+  );
+  return bytes(0x00, u32(payload.length), payload);
+}
+
+/** Whether a stack trace can point at this instruction: it calls, or it can trap. */
+function canBeInTrace(op) {
+  return op.startsWith("call") || op.startsWith("array.") || op.startsWith("struct.") ||
+    op.startsWith("ref.as") || op.startsWith("ref.cast") || op.startsWith("memory.") ||
+    op === "unreachable" || op === "throw" || /\.(load|store)|div|rem|trunc_f/.test(op);
+}
+
+function encodeBody(fn, ctx, lineMarks = []) {
   // locals: group by type
   const extra = fn.locals;
   const groups = [];
@@ -237,12 +284,38 @@ function encodeBody(fn, ctx) {
   const localsVec = vec(groups, (g) => bytes(u32(g.count), g.enc));
 
   const code = [];
+  const fnIndex = ctx.bodyCount = (ctx.bodyCount ?? -1) + 1;
+  const marks = [];
+  let lastLine = 0;
+  let lastFile = null;
+  // Only an instruction that calls or can trap can be where a stack trace
+  // points, so only those need a line. Code with no line of its own (the
+  // library's, copied in) counts as the line before it. Every function starts
+  // at line 0, which sends a trace on to the caller.
+  marks.push({ fn: fnIndex, offset: 0, line: 0, file: null });
+  let line = 0;
+  let file = null;
   for (const ins of fn.body) {
+    if (ins.line !== undefined) {
+      line = ins.line;
+      file = ins.file ?? null;
+    }
+    if ((line !== lastLine || file !== lastFile) && canBeInTrace(ins.op)) {
+      marks.push({ fn: fnIndex, offset: code.length, line, file });
+      lastLine = line;
+      lastFile = file;
+    }
     code.push(...encodeInstr(ins, ctx));
   }
   code.push(0x0b); // end
 
-  return bytes(u32(localsVec.length + code.length), localsVec, code);
+  const size = u32(localsVec.length + code.length);
+  // Offsets from the body's start: past its size and its locals.
+  for (const m of marks) m.offset += size.length + localsVec.length;
+  // Line 0 covers the whole start, where a stack overflow is reported.
+  marks[0].offset = 0;
+  lineMarks.push(...marks);
+  return bytes(size, localsVec, code);
 }
 
 function encodeLocalType(t, heapTypes) {

@@ -142,7 +142,7 @@ export function compile(source, options = {}) {
   const ctx = analyze(program);
   const ir = lower(program, ctx, options.optimize !== false);
   const wat = emitWat(ir);
-  const bytes = assemble(ir);
+  const bytes = assemble(ir, { lines: options.lines !== false });
   const neededEnv = ir.imports.filter((im) => im.module === "env").map((im) => im.name);
   const exportNames = ir.exports.map((e) => e.name);
   const tests = options.tests ? (program.tests ?? []).map((fn) => ({ export: fn.name, name: fn.testName })) : [];
@@ -1807,8 +1807,6 @@ function emitExpression(expr, env, ctx, tools, state, expected = null) {
         body.push({ op: "local.get", index: actual });
         emitStrOfTop(vt, ctx, tools, state);
         concat();
-        text(` at line ${expr.span.line}`);
-        concat();
         body.push({ op: "call_import", importKey: "env.__indy_panic" }, { op: "unreachable" }, { op: "end" });
         break;
       }
@@ -1817,7 +1815,7 @@ function emitExpression(expr, env, ctx, tools, state, expected = null) {
         body.push({ op: "i32.eqz" }, { op: "if", result: null });
         if (expr.args[1]) emitExpression(expr.args[1], env, ctx, tools, state, tyString());
         else {
-          body.push({ op: "string.const", value: tools.intern(`assertion failed at line ${expr.span.line}`) });
+          body.push({ op: "string.const", value: tools.intern("assertion failed") });
         }
         body.push({ op: "call_import", importKey: "env.__indy_panic" }, { op: "unreachable" }, { op: "end" });
         break;
@@ -3643,7 +3641,29 @@ function emitRotatedWhile(stmt, ctxx, state) {
   return loop;
 }
 
+/**
+ * Emits a statement, and marks its instructions with its line, so a panic or
+ * trap can say where it happened. The library's own lines are not marked:
+ * its instructions count as the line that called it.
+ */
 function emitStmt(stmt, ctxx) {
+  const { body, ctx } = ctxx;
+  const start = body.length;
+  const result = emitStmtCode(stmt, ctxx);
+  const line = stmt.span?.line;
+  if (!line || ctx.currentModule === STD_MODULE || ctx.currentModule === ARENA_MODULE) return result;
+  // Only the file's name: a module should not carry the path it was built in.
+  const file = stmt.span.file ? stmt.span.file.split(/[\\/]/).pop() : null;
+  for (let i = start; i < body.length; i++) {
+    if (body[i].line === undefined) {
+      body[i].line = line;
+      if (file) body[i].file = file;
+    }
+  }
+  return result;
+}
+
+function emitStmtCode(stmt, ctxx) {
   const {
     body,
     env,

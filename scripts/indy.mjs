@@ -11,7 +11,7 @@
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { dirname, basename, join, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { compile, COMPILE_OPTIONS, instantiateIndy, runMain } from "../src/indy.js";
+import { compile, COMPILE_OPTIONS, instantiateIndy, runMain, describeError } from "../src/indy.js";
 import { formatIndy } from "../src/compiler/format.js";
 
 const commandOptions = {
@@ -22,9 +22,10 @@ const commandOptions = {
     out: { type: "string", short: "o" },
     wat: { type: "boolean" },
     "no-meta": { type: "boolean" },
+    "no-lines": { type: "boolean" },
     stdout: { type: "boolean" },
   },
-  build: { "out-dir": { type: "string" } },
+  build: { "out-dir": { type: "string" }, "no-lines": { type: "boolean" } },
   fmt: {
     write: { type: "boolean", short: "w" },
     check: { type: "boolean" },
@@ -49,9 +50,10 @@ Commands:
       -o, --out <file.wasm>   Output path (default: <input>.wasm)
       --wat                   Print WAT (to stderr when combined with --stdout)
       --no-meta               Do not write sibling .json
+      --no-lines              Leave out the line table that panics use to say where
       --stdout                Write raw wasm bytes to stdout
 
-  build <file.indy> [--out-dir <dir>]
+  build <file.indy> [--out-dir <dir>] [--no-lines]
       Compile into a directory as <name>.wasm + <name>.json
 
   fmt <file.indy> [files...] [options]
@@ -64,12 +66,13 @@ Meta JSON (optional; host loadWasm can use it without inspecting the module):
 `);
 }
 
-function compileFile(file, { tests = false } = {}) {
+function compileFile(file, { tests = false, lines = true } = {}) {
   const source = readFileSync(file, "utf8");
   const result = compile(source, {
     file: resolve(file),
     readFile: (p) => readFileSync(p, "utf8"),
     tests,
+    lines,
   });
   const meta = {
     profile: result.profile,
@@ -87,6 +90,10 @@ function writeMeta(metaPath, meta) {
 
 function report(error, inputFile) {
   const { line, col, endCol, file = error.file ?? inputFile } = error.span ?? error;
+  if (error.described) {
+    console.error(error.described);
+    return;
+  }
   if (error.name === "IndyPanic") {
     console.error(`panic: ${error.message}`);
     return;
@@ -118,7 +125,7 @@ async function runTests(file) {
       console.log(`ok    ${test.name}`);
     } catch (error) {
       failed++;
-      const why = error.name === "IndyPanic" ? error.message : `${error.name}: ${error.message}`;
+      const why = describeError(error, bytes).replace(/^panic: /, "");
       console.log(`FAIL  ${test.name}: ${why}`);
     }
   }
@@ -130,11 +137,16 @@ async function runTests(file) {
 async function run(file) {
   const { bytes, neededEnv } = compileFile(file);
   const instance = await instantiateIndy(bytes, (line) => console.log(line), neededEnv);
-  runMain(instance);
+  try {
+    runMain(instance);
+  } catch (error) {
+    if (error && typeof error === "object" && !error.span) error.described = describeError(error, bytes);
+    throw error;
+  }
 }
 
 function compileCommand(file, options) {
-  const { bytes, wat, meta } = compileFile(file);
+  const { bytes, wat, meta } = compileFile(file, { lines: !options["no-lines"] });
 
   if (options.wat) {
     if (options.stdout) console.error(wat);
@@ -164,8 +176,8 @@ function compileCommand(file, options) {
   }
 }
 
-function build(file, outDir = "dist") {
-  const { bytes, meta } = compileFile(file);
+function build(file, outDir = "dist", lines = true) {
+  const { bytes, meta } = compileFile(file, { lines });
   const name = basename(file).replace(/\.indy$/i, "");
   mkdirSync(outDir, { recursive: true });
   const wasmPath = join(outDir, `${name}.wasm`);
@@ -245,7 +257,7 @@ async function main([cmd, ...args]) {
     if (cmd === "test") return await runTests(file);
     if (cmd === "run") await run(file);
     else if (cmd === "compile") compileCommand(file, values);
-    else build(file, values["out-dir"]);
+    else build(file, values["out-dir"], !values["no-lines"]);
     return 0;
   } catch (error) {
     report(error, file);

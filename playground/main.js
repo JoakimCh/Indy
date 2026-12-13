@@ -1,4 +1,4 @@
-import { compile, instantiateIndy, runMain } from "../src/indy.js";
+import { compile, instantiateIndy, runMain, describeError, sourceLocation } from "../src/indy.js";
 import { indyStdlib } from "../src/indy-stdlib.js";
 import { EXAMPLES, EXAMPLE_GROUPS, EMPTY_PAGE } from "./catalog.js";
 import { highlightIndy, highlightHtml, highlightWat, highlightHexDump, mountHighlighter } from "./highlight.js";
@@ -584,8 +584,10 @@ function formatRunError(e) {
 }
 
 async function runIndyMain() {
+  let bytes;
   try {
-    const { bytes, neededEnv } = compileCurrent();
+    let neededEnv;
+    ({ bytes, neededEnv } = compileCurrent());
     setConsole("");
     applyFocusPanel("console");
     // Math/time helpers match lab smoke; page-private externs still need Run (page).
@@ -594,10 +596,14 @@ async function runIndyMain() {
     if (ret !== undefined) appendConsole(`; main returned ${ret}`);
     setGlobal(`Ran main · ${bytes.length} B`);
   } catch (e) {
-    const loc = parseErrorLoc(e);
-    if (loc.line != null) showIndyError(e);
+    // A panic or trap: point at the line it happened on.
+    const where = bytes && !e?.span ? sourceLocation(e, bytes) : null;
+    const described = bytes && !e?.span ? describeError(e, bytes) : null;
+    const shown = where ? { line: where.line, col: 1, message: described } : e;
+    const loc = parseErrorLoc(shown);
+    if (loc.line != null) showIndyError(shown);
     else clearIndyError();
-    setConsole(formatRunError(e), true);
+    setConsole(described && described.startsWith("panic:") ? described : formatRunError(e), true);
     setGlobal("Run failed");
     console.error(e);
   }

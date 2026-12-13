@@ -21,9 +21,13 @@ import {
   wrapInstance,
   instantiateWasm,
   loadWasm,
+  describeError,
+  sourceLocation,
 } from "./host.js";
 
 export {
+  describeError,
+  sourceLocation,
   compileSource as compile,
   COMPILE_OPTIONS,
   createImports,
