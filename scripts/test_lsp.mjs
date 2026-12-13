@@ -162,6 +162,44 @@ try {
   });
   assert.match(refused.error.message, /not declared in this file/);
 
+  // Two structs with a field x: a rename changes only the one the cursor is on,
+  // with its labeled arguments, and the references follow the type.
+  const twoUri = pathToFileURL(join(dir, "two.indy")).href;
+  const two = [
+    "struct A",
+    "  x: i32",
+    "",
+    "struct B",
+    "  x: f64",
+    "",
+    "fn main()",
+    "  let a = A(x: 1)",
+    "  let b = B(x: 2.0)",
+    "  print(a.x)",
+    "  print(b.x)",
+    "  print(a.get() + b.get())",
+    "",
+    "fn A.get(self) -> i32",
+    "  self.x",
+    "",
+    "fn B.get(self) -> i32",
+    "  1",
+    "",
+  ].join("\n");
+  const twoReady = nextNote("textDocument/publishDiagnostics", twoUri);
+  send({ method: "textDocument/didOpen", params: { textDocument: { uri: twoUri, languageId: "indy", version: 1, text: two } } });
+  assert.deepEqual((await twoReady).diagnostics, []);
+  const spots = (edits) => edits.map((e) => [e.range.start.line, e.range.start.character]).sort((p, q) => p[0] - q[0]);
+  const ax = await request("textDocument/rename", { textDocument: { uri: twoUri }, position: { line: 9, character: 10 }, newName: "first" });
+  assert.deepEqual(spots(ax.changes[twoUri]), [[1, 2], [7, 12], [9, 10], [14, 7]]);
+  const bx = await request("textDocument/references", { textDocument: { uri: twoUri }, position: { line: 4, character: 2 } });
+  assert.deepEqual(bx.map((r) => r.range.start.line).sort((p, q) => p - q), [4, 8, 10]);
+  const labeled = await request("textDocument/references", { textDocument: { uri: twoUri }, position: { line: 8, character: 12 } });
+  assert.deepEqual(labeled.map((r) => r.range.start.line).sort((p, q) => p - q), [4, 8, 10]);
+  // A method: at its name, not at fn, and only the calls on its own type.
+  const bget = await request("textDocument/rename", { textDocument: { uri: twoUri }, position: { line: 16, character: 5 }, newName: "value" });
+  assert.deepEqual(spots(bget.changes[twoUri]), [[11, 20], [16, 5]]);
+
   // Signature help: the parameters of the call being typed.
   const sig = await request("textDocument/signatureHelp", { textDocument: { uri }, position: { line: 14, character: 20 } });
   assert.equal(sig.signatures[0].label, "fn area(side: i32) -> i32");

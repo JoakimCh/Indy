@@ -10,7 +10,8 @@
  * - go to definition, for names in the file, its modules, and its imports;
  * - completion of keywords, names, and methods after a dot;
  * - references and rename: of a local in its function, of a top-level name
- *   in the file and the files it imports, of a field or method after any dot;
+ *   in the file and the files it imports, of a field, method, or variant of
+ *   the type the compiler found it on;
  * - the parameters of the call being typed, and the types of let names;
  * - an outline of the file, and formatting (as indy fmt).
  */
@@ -277,7 +278,7 @@ export class IndyLanguageServer {
    */
   occurrences(uri, position) {
     const text = this.docs.get(uri) ?? "";
-    const { word, afterDot, qualifier } = wordAt(text, position.line, position.character);
+    const { word, afterDot, qualifier, start } = wordAt(text, position.line, position.character);
     if (!word || KEYWORDS.includes(word)) return null;
     const symbols = this.index(uri);
     const tokens = identTokens(text);
@@ -294,14 +295,34 @@ export class IndyLanguageServer {
       ];
     }
 
-    // A field, a method, or a variant: wherever it follows a dot, and where it is declared.
-    const memberDecls = symbols.filter((s) => s.member && s.name === word && s.uri === uri);
-    const onDecl = memberDecls.some((s) => s.line === line && s.col - 1 <= position.character && position.character < s.col - 1 + word.length);
-    if (afterDot || onDecl) {
-      if (!memberDecls.length) return null;
-      const variant = memberDecls.some((s) => s.kind === "variant");
-      const found = tokens.filter((t) => t.name === word && (t.afterDot || variant)).map(at(uri));
-      for (const d of memberDecls) if (!found.some((f) => f.line === d.line && f.col === d.col)) found.push({ uri, line: d.line, col: d.col });
+    // A field, a method, or a variant: of the type it belongs to, wherever
+    // the compiler saw that type's member used, and where it is declared.
+    // A method's symbol is where its fn is; the name is further along the line.
+    const memberDecls = symbols.filter((s) => s.member && s.name === word && s.uri === uri).map((s) => {
+      const name = tokens.find((t) => t.name === word && t.line === s.line && t.col >= s.col);
+      return name ? { ...s, col: name.col } : s;
+    });
+    const declHere = memberDecls.filter((s) => s.line === line && s.col - 1 <= position.character && position.character < s.col - 1 + word.length);
+    const notes = (this.types.get(uri) ?? []).filter((n) => n.name === word && n.owner);
+    const notesAt = (l, c) => notes.filter((n) => n.line === l && n.col === c);
+    const labeledHere = !afterDot && notesAt(line, start + 1).some((n) => n.field);
+    if (declHere.length || afterDot || labeledHere) {
+      // Whose member it is: the declaration's type, or the type the compiler found here.
+      const owners = new Set((declHere.length ? declHere : notesAt(line, start + 1)).map((n) => ownerName(n.owner)));
+      const decls = owners.size ? memberDecls.filter((d) => owners.has(ownerName(d.owner))) : memberDecls;
+      // A member of a type from elsewhere, such as List.push, is not renamed here.
+      if (!decls.length) return null;
+      const variant = decls.some((s) => s.kind === "variant");
+      // Where the compiler saw nothing (code it has not reached), a use counts
+      // only when no other type here has a member of this name.
+      const alone = new Set(memberDecls.map((d) => ownerName(d.owner))).size === 1;
+      const found = tokens.filter((t) => {
+        if (t.name !== word) return false;
+        const seen = notesAt(t.line, t.col);
+        if (seen.length) return seen.some((n) => owners.has(ownerName(n.owner))) || (!owners.size && alone);
+        return (t.afterDot || variant) && (alone || !owners.size);
+      }).map(at(uri));
+      for (const d of decls) if (!found.some((f) => f.line === d.line && f.col === d.col)) found.push({ uri, line: d.line, col: d.col });
       return found;
     }
 

@@ -75,7 +75,9 @@ export function typeOfExpr(expr, env, ctx, tools, expected = null) {
   if (checked.has(key)) return checked.get(key);
   const type = checkExpression(expr, env, ctx, tools, expected);
   checked.set(key, type);
-  if ((expr.kind === "Ident" || expr.kind === "Member") && checked.size === 1) noteType(ctx, expr.span, { name: expr.name, type: typeName(type) });
+  if ((expr.kind === "Ident" || expr.kind === "Member") && checked.size === 1) {
+    noteType(ctx, expr.span, { name: expr.name, type: typeName(type), ...(expr.memberOf ? { owner: expr.memberOf } : {}) });
+  }
   return type;
 }
 
@@ -860,6 +862,7 @@ function checkExpression(expr, env, ctx, tools, expected) {
           seen.add(a.name);
           const field = s.fields.find((f) => f.name === a.name);
           if (!field) err(`unknown field '${a.name}'`, a.span);
+          noteType(ctx, a.span, { name: a.name, type: typeName(field.type), owner: typeName(tyStruct(s.name)), field: true });
           const vt = typeOfExpr(a.value, env, ctx, tools, field.type);
           if (!isAssignable(vt, field.type)) {
             err(`field '${a.name}' expects ${typeName(field.type)}, got ${typeName(vt)}`, a.span);
@@ -903,6 +906,7 @@ function checkExpression(expr, env, ctx, tools, expected) {
           const names = variant.variant.fields.map((f) => f.name).join(", ");
           err(`${variant.def.shortName}.${expr.name} carries values: write ${variant.def.shortName}.${expr.name}(${names})`, expr.span);
         }
+        expr.memberOf = variant.def.shortName;
         return enumType(variant.name, ctx);
       }
       if (expr.object.kind === "Ident") {
@@ -937,6 +941,7 @@ function checkExpression(expr, env, ctx, tools, expected) {
         err(`'${expr.name}' is a method; call it with parentheses`, expr.span);
       }
       if (!field) err(`no field '${expr.name}' on ${objT.name}`, expr.span);
+      expr.memberOf = typeName(objT);
       return field.type;
     }
     case "Index": {
