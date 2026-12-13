@@ -1,0 +1,1 @@
+operator * type mismatch: string and i32 (in Box[string].twice, used at line 9:11)

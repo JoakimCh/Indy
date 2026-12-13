@@ -1,0 +1,5 @@
+fn make[T]() -> T[]
+  return T[0]
+
+fn main()
+  let x = make()

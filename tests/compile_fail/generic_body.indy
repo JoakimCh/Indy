@@ -1,0 +1,9 @@
+struct Box[T]
+  item: T
+
+fn Box[T].twice(self) -> T
+  self.item * 2
+
+fn main()
+  let b = Box(item: "x")
+  print(b.twice())

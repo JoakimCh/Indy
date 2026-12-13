@@ -42,6 +42,7 @@ import {
   intOpTypes,
   isCatchAll,
   matchIsExhaustive,
+  inStructScope,
   subscriptAsIndex,
   typeOfExpr,
   parseCall,
@@ -143,6 +144,22 @@ function analyze(program) {
   const structs = new Map();
   for (const s of program.structs) {
     if (structs.has(s.name)) err(`duplicate struct '${s.name}'`, s.span);
+    if (s.typeParams) {
+      if (s.variants) err(`enum ${s.shortName || s.name} cannot take type parameters yet; use a generic struct or T?`, s.span);
+      structs.set(s.name, {
+        name: s.name,
+        generic: true,
+        typeParams: s.typeParams,
+        ast: s,
+        fields: [],
+        span: s.span,
+        pub: !!s.pub,
+        moduleName: s.moduleName || null,
+        shortName: s.shortName || s.name,
+        baseAliases: null,
+      });
+      continue;
+    }
     if (s.variants) {
       if (!s.variants.length) err(`enum ${s.shortName || s.name} needs at least one variant`, s.span);
       const seen = new Set();
@@ -174,7 +191,7 @@ function analyze(program) {
     const fields = s.fields.map((f) => {
       if (names.has(f.name)) err(`duplicate field '${f.name}'`, f.span);
       names.add(f.name);
-      return { name: f.name, type: null, ast: f };
+      return { name: f.name, type: null, ast: f, default: f.default ?? null };
     });
     structs.set(s.name, {
       name: s.name,
@@ -187,6 +204,7 @@ function analyze(program) {
   }
 
   const aliases = new Map();
+  for (const s of structs.values()) if (s.generic) s.baseAliases = aliases;
   for (const a of program.aliases) {
     if (aliases.has(a.name) || structs.has(a.name)) {
       err(`duplicate type '${a.name}'`, a.span);
@@ -410,7 +428,44 @@ function analyze(program) {
     funcs.set(name, { name, builtin: true, simd, params, returnType: simd.returnType });
   }
 
+  // fn largest[T](...) and fn Stack[T].push(...) are templates: each use
+  // with new types makes a function of its own when it is checked.
+  const genericMethods = new Map();
   for (const fn of program.funcs) {
+    if (!fn.typeParams && !fn.ownerParams) continue;
+    const label = fn.shortName || fn.name;
+    if (fn.exported) err(`'${label}' is called from JavaScript, so it cannot be generic`, fn.span);
+    if (funcs.has(fn.name) && !funcs.get(fn.name).builtin) err(`duplicate function '${fn.name}'`, fn.span);
+    const info = {
+      name: fn.name,
+      generic: true,
+      typeParams: fn.typeParams ?? fn.ownerParams,
+      node: fn,
+      shortName: label,
+      moduleName: fn.moduleName || null,
+      pub: !!fn.pub,
+      methodOf: fn.methodOf || null,
+      inline: !!fn.inline,
+      params: fn.params.map((p) => ({ name: p.name, mutable: !!p.mutable, ast: p.type })),
+      instances: new Map(),
+    };
+    if (fn.ownerParams) {
+      const owner = structs.get(fn.methodOf);
+      if (!owner?.generic) err(`'${fn.methodOf}' is not a generic struct`, fn.span);
+      if (owner.typeParams.length !== fn.ownerParams.length) {
+        err(`${owner.shortName} takes ${owner.typeParams.length} type parameter${owner.typeParams.length === 1 ? "" : "s"}`, fn.span);
+      }
+      if (!genericMethods.has(fn.methodOf)) genericMethods.set(fn.methodOf, new Map());
+      if (genericMethods.get(fn.methodOf).has(label)) err(`duplicate method '${fn.methodOf}.${label}'`, fn.span);
+      genericMethods.get(fn.methodOf).set(label, info);
+    } else {
+      funcs.set(fn.name, info);
+      if (fn.globalNs) globalNS.funcs.set(label, info);
+    }
+  }
+
+  for (const fn of program.funcs) {
+    if (fn.typeParams || fn.ownerParams) continue;
     const name = fn.globalNs ? fn.shortName : fn.name;
     if (profile === "systems" && (arenaBuiltins.has(name) || SIMD_BUILTINS.has(name))) {
       err(`'${fn.shortName}' is a built-in systems function`, fn.span);
@@ -573,6 +628,36 @@ function analyze(program) {
     modules,
     globalNS,
     methods,
+    genericMethods,
+    pendingInstances: [],
+    baseAliases: aliases,
+    makeInfo: (fn, scope) => {
+      // The signature of a generic function's copy, with its types filled in.
+      const params = fn.params.map((p) => {
+        const type = resolveAstType(p.type, structs, scope, profile);
+        if (type.kind === "tuple") err(`parameter '${p.name}' cannot be a tuple; take its values as separate parameters`, p.span);
+        return { name: p.name, type, mutable: !!p.mutable };
+      });
+      const returnType = fn.returnType ? resolveAstType(fn.returnType, structs, scope, profile) : tyVoid();
+      return {
+        name: fn.name,
+        params,
+        returnType,
+        node: fn,
+        builtin: false,
+        intrinsic: false,
+        extern: false,
+        importModule: "env",
+        exported: false,
+        pub: !!fn.pub,
+        globalNs: false,
+        moduleName: fn.moduleName || null,
+        shortName: fn.shortName || fn.name,
+        methodOf: fn.methodOf || null,
+        inline: !!fn.inline,
+        hasMut: params.some((p) => p.mutable),
+      };
+    },
     varList,
     entryModule: program.entryModule || "main",
     currentModule: program.entryModule || "main",
@@ -819,8 +904,9 @@ function lower(program, ctx, optimize) {
 
   const definedOrder = [];
   const isInline = (fn) => ctx.funcs.get(fn.name)?.inline;
+  const isTemplate = (fn) => fn.typeParams || fn.ownerParams;
   for (const fn of program.funcs) {
-    if (fn.extern || isInline(fn)) continue;
+    if (fn.extern || isInline(fn) || isTemplate(fn)) continue;
     funcIndex.set(fn.name, definedOrder.length);
     definedOrder.push(fn.name);
   }
@@ -857,21 +943,36 @@ function lower(program, ctx, optimize) {
     ir.locals = locals.slice(params.length);
     return name;
   }
-  const lowerDefinedFunction = (fn) => funcIris.push(lowerFunction(fn, ctx, helperTools()));
+  const lowerDefinedFunction = (fn) => {
+    try {
+      funcIris.push(lowerFunction(fn, ctx, helperTools()));
+    } catch (e) {
+      // A mistake inside a generic function shows up for one set of types:
+      // say which, and where that copy was asked for.
+      if (!(e instanceof TypeError) || !fn.madeFor || e.inInstance) throw e;
+      const at = fn.madeFor;
+      const wrapped = new TypeError(`${e.detail} (in ${fn.methodOf ? `${typeName({ kind: "struct", name: fn.methodOf })}.${fn.shortName}` : fn.shortName}, used at line ${at.line}:${at.col})`, e.span);
+      wrapped.inInstance = true;
+      throw wrapped;
+    }
+  };
   const toolsFor = helperTools;
   for (const fn of program.funcs) {
     // An inline fn is expanded where it is called. Lower it once on its own
     // anyway, so its body is checked even when unused.
-    if (!fn.extern && isInline(fn)) lowerFunction(fn, ctx, toolsFor());
+    if (!fn.extern && isInline(fn) && !isTemplate(fn)) lowerFunction(fn, ctx, toolsFor());
   }
   // Library functions (the arena and std modules) are lowered only when
   // something calls them, then the unused ones are dropped.
   const isLibrary = (fn) => fn.moduleName === ARENA_MODULE || fn.moduleName === STD_MODULE;
   const libraryFns = new Map(program.funcs.filter((fn) => !fn.extern && isLibrary(fn)).map((fn) => [fn.name, fn]));
   for (const fn of program.funcs) {
-    if (!fn.extern && !isInline(fn) && !isLibrary(fn)) lowerDefinedFunction(fn);
+    if (!fn.extern && !isInline(fn) && !isLibrary(fn) && !isTemplate(fn)) lowerDefinedFunction(fn);
   }
-  for (let scanned = 0; scanned < funcIris.length; scanned++) {
+  // Library functions and copies of generic functions join as they are used.
+  for (let scanned = 0; scanned < funcIris.length || ctx.pendingInstances.length; scanned++) {
+    while (ctx.pendingInstances.length) lowerDefinedFunction(ctx.pendingInstances.shift());
+    if (scanned >= funcIris.length) break;
     for (const ins of funcIris[scanned].body) {
       if (ins.op !== "call" || !libraryFns.has(ins.func)) continue;
       const fn = libraryFns.get(ins.func);
@@ -1009,6 +1110,19 @@ function wasmValType(t) {
 }
 
 function lowerFunction(fn, ctx, tools) {
+  // A copy of a generic function sees its type parameters as type names.
+  const scope = ctx.funcs.get(fn.name)?.typeScope;
+  if (!scope) return lowerFunctionBody(fn, ctx, tools);
+  const saved = ctx.aliases;
+  ctx.aliases = scope;
+  try {
+    return lowerFunctionBody(fn, ctx, tools);
+  } finally {
+    ctx.aliases = saved;
+  }
+}
+
+function lowerFunctionBody(fn, ctx, tools) {
   ctx.currentModule = fn.moduleName || ctx.entryModule;
   tools.calls = new WeakMap();
   tools.expressionTypes = new WeakMap();
@@ -1156,7 +1270,9 @@ function lowerFunction(fn, ctx, tools) {
       loops: loops.splice(0),
       module: ctx.currentModule,
       inlineReturn: fnState.inlineReturn,
+      aliases: ctx.aliases,
     };
+    if (info.typeScope) ctx.aliases = info.typeScope;
     env.types.clear();
     localIndex.clear();
     mutableLocals.clear();
@@ -1190,6 +1306,7 @@ function lowerFunction(fn, ctx, tools) {
     for (const [k, v] of saved.mutable) mutableLocals.set(k, v);
     loops.push(...saved.loops);
     ctx.currentModule = saved.module;
+    ctx.aliases = saved.aliases;
     fnState.inlineReturn = saved.inlineReturn;
     if (result !== null) {
       result.forEach((index, i) => {
@@ -1327,14 +1444,11 @@ function emitExpression(expr, env, ctx, tools, state, expected = null) {
       const s = ctx.structs.get(t.name);
       const typeIdx = tools.ensureStructHeap(t.name);
       const labeled = expr.args.length && expr.args[0].kind === "LabeledArg";
-      if (labeled) {
-        for (const f of s.fields) {
-          const arg = expr.args.find((a) => a.name === f.name);
-          emitExpression(arg.value, env, ctx, tools, state, f.type);
-        }
-      } else {
-        s.fields.forEach((f, i) => emitExpression(expr.args[i], env, ctx, tools, state, f.type));
-      }
+      s.fields.forEach((f, i) => {
+        const arg = labeled ? expr.args.find((a) => a.name === f.name)?.value : expr.args[i];
+        if (arg) emitExpression(arg, env, ctx, tools, state, f.type);
+        else inStructScope(s, ctx, (scopeEnv) => emitExpression(f.default, scopeEnv, ctx, tools, state, f.type));
+      });
       body.push({ op: "struct.new", typeIdx });
       break;
     }

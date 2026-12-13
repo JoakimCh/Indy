@@ -150,7 +150,7 @@ export function isAssignable(from, to) {
 
 export function typeName(t) {
   if (!t) return "?";
-  if (t.kind === "struct" || t.kind === "enum") return t.name;
+  if (t.kind === "struct" || t.kind === "enum") return t.name.startsWith("$std.") ? t.name.slice(5) : t.name;
   if (t.kind === "array") return `${typeName(t.element)}[]`;
   if (t.kind === "nullable") return `${typeName(t.inner)}?`;
   if (t.kind === "tuple") return `(${t.elements.map(typeName).join(", ")})`;
@@ -212,12 +212,21 @@ export function resolveAstType(node, structs, aliases = new Map(), profile = "st
       case "mask32x4":
         if (profile !== "systems") typeError(`${node.name} requires 'profile systems'`, node.span);
         return { kind: node.name };
-      default:
-        if (!structs.has(node.name)) {
+      default: {
+        // List and Map come from the std module.
+        const def = structs.get(node.name) ?? structs.get(`$std.${node.name}`);
+        if (!def) {
           throw new TypeError(`unknown type '${node.name}'`, node.span);
         }
+        if (def.generic) {
+          if (!node.args) typeError(`${def.shortName} needs type arguments: ${def.shortName}[${def.typeParams.join(", ")}]`, node.span);
+          const args = node.args.map((a) => resolveAstType(a, structs, aliases, profile));
+          return instantiateStruct(def, args, structs, profile, node.span);
+        }
+        if (node.args) typeError(`${def.shortName} takes no type arguments`, node.span);
         // An enum whose variants carry no values is a plain number.
-        return structs.get(node.name).unitEnum ? { kind: "enum", name: node.name } : tyStruct(node.name);
+        return def.unitEnum ? { kind: "enum", name: def.name } : tyStruct(def.name);
+      }
     }
   }
   if (node.kind === "TypeArray") {
@@ -231,6 +240,42 @@ export function resolveAstType(node, structs, aliases = new Map(), profile = "st
     return { kind: "tuple", elements };
   }
   throw new TypeError("invalid type", node.span);
+}
+
+/**
+ * The struct `Pair[i32, string]` made from the template `Pair[A, B]`: its
+ * fields with A and B replaced. Made once, then shared.
+ */
+export function instantiateStruct(def, args, structs, profile, span) {
+  if (args.length !== def.typeParams.length) {
+    typeError(`${def.shortName} takes ${def.typeParams.length} type argument${def.typeParams.length === 1 ? "" : "s"}, got ${args.length}`, span);
+  }
+  if (args.some((a) => a.kind === "tuple" || a.kind === "void")) typeError(`${typeName(args.find((a) => a.kind === "tuple" || a.kind === "void"))} cannot be a type argument`, span);
+  const label = args.map(typeName).join(", ");
+  const name = `${def.name}[${label}]`;
+  if (!structs.has(name)) {
+    const scope = new Map(def.baseAliases);
+    def.typeParams.forEach((p, i) => scope.set(p, args[i]));
+    const inst = {
+      name,
+      fields: [],
+      span: def.span,
+      pub: def.pub,
+      moduleName: def.moduleName,
+      shortName: `${def.shortName}[${label}]`,
+      template: def,
+      typeArgs: args,
+      typeScope: scope,
+    };
+    // Registered before its fields, so a field can name the struct itself.
+    structs.set(name, inst);
+    inst.fields = def.ast.fields.map((f) => {
+      const type = resolveAstType(f.type, structs, scope, profile);
+      if (type.kind === "tuple") typeError(`field '${f.name}' cannot be a tuple; use two fields or a struct`, f.span);
+      return { name: f.name, type, default: f.default ? structuredClone(f.default) : null };
+    });
+  }
+  return tyStruct(name);
 }
 
 export function isNumeric(t) {

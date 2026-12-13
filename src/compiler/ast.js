@@ -78,6 +78,8 @@ export function fnDef(name, params, returnType, body, span, extras = {}) {
     shortName: extras.shortName ?? name,
     methodOf: extras.methodOf ?? null,
     inline: !!extras.inline,
+    typeParams: extras.typeParams ?? null,
+    ownerParams: extras.ownerParams ?? null,
   };
 }
 

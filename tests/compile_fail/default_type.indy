@@ -1,0 +1,5 @@
+struct W
+  width: i32 = "wide"
+
+fn main()
+  let w = W()

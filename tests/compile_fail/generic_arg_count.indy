@@ -1,0 +1,6 @@
+struct Pair[A, B]
+  first: A
+  second: B
+
+fn main()
+  let p = Pair[i32](first: 1, second: 2)

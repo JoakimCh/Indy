@@ -37,7 +37,7 @@ function fail(msg, span) {
 
 function typeText(node) {
   if (!node) return "";
-  if (node.kind === "TypeNamed") return node.name;
+  if (node.kind === "TypeNamed") return node.args ? `${node.name}[${node.args.map(typeText).join(",")}]` : node.name;
   if (node.kind === "TypeArray") return `${typeText(node.element)}[]`;
   if (node.kind === "TypeNullable") return `${typeText(node.inner)}?`;
   if (node.kind === "TypeTuple") return `(${node.elements.map(typeText).join(",")})`;
@@ -57,6 +57,7 @@ function walkTypes(node, visit) {
   if (node.kind === "TypeArray") walkTypes(node.element, visit);
   if (node.kind === "TypeNullable") walkTypes(node.inner, visit);
   if (node.kind === "TypeTuple") node.elements.forEach((e) => walkTypes(e, visit));
+  if (node.kind === "TypeNamed" && node.args) node.args.forEach((e) => walkTypes(e, visit));
 }
 
 function qualifyType(node, known) {
@@ -157,10 +158,10 @@ function qualifyNode(node, known) {
     node.name = known.get(node.name);
   }
   if (node.kind === "ArrayNew") qualifyType(node.elementType, known);
-  for (const key of ["type", "returnType", "left", "right", "expr", "init", "value", "cond", "object", "index", "start", "end", "callee", "target", "length"]) {
+  for (const key of ["type", "returnType", "left", "right", "expr", "init", "value", "cond", "object", "index", "start", "end", "callee", "target", "length", "default"]) {
     if (node[key]) qualifyNode(node[key], known);
   }
-  for (const key of ["args", "elements", "stmts", "params", "fields", "arms", "variants"]) {
+  for (const key of ["args", "elements", "stmts", "params", "fields", "arms", "variants", "typeArgs"]) {
     if (Array.isArray(node[key])) node[key].forEach((child) => qualifyNode(child, known));
   }
   if (node.body) qualifyNode(node.body, known);

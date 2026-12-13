@@ -11,6 +11,7 @@ import {
   tyString,
   tyVoid,
   tyStruct,
+  instantiateStruct,
   tyArray,
   memViewElementType,
   isLinearView,
@@ -27,6 +28,7 @@ import {
 } from "./types.js";
 import { currentMod, lookupName, moduleRecord, visibleMember } from "./resolve-names.js";
 import { SIMD_ARITHMETIC } from "./simd.js";
+import { inferTypeArgs, instantiateFunction, genericMethod } from "./generics.js";
 
 const BUILTIN_TYPE_NAMES = new Set([
   "i32", "i64", "u32", "u64", "f64", "bool", "string", "Extern",
@@ -69,6 +71,62 @@ export function typeOfExpr(expr, env, ctx, tools, expected = null) {
   const type = checkExpression(expr, env, ctx, tools, expected);
   checked.set(key, type);
   return type;
+}
+
+const isPlainLiteral = (a) => a.kind === "IntLit" || a.kind === "FloatLit" ||
+  (a.kind === "Unary" && a.op === "-" && (a.expr.kind === "IntLit" || a.expr.kind === "FloatLit"));
+
+/** `Pair(first: 1, second: "x")`: the Pair[i32, string] it makes. */
+function structInstance(def, expr, env, ctx, tools, expected) {
+  if (!expr.typeArgs && expected?.kind === "struct" && ctx.structs.get(expected.name)?.template === def) return expected;
+  const fields = def.ast.fields;
+  const labeled = expr.args.length > 0 && expr.args.every((a) => a.kind === "LabeledArg");
+  const values = labeled
+    ? fields.map((f) => expr.args.find((a) => a.name === f.name)?.value ?? null)
+    : expr.args;
+  const pseudo = {
+    typeParams: def.typeParams,
+    shortName: def.shortName,
+    params: fields.map((f) => ({ ast: f.type })),
+    node: { returnType: null },
+  };
+  const call = { args: values.map((v) => v ?? { kind: "Missing" }), typeArgs: expr.typeArgs, span: expr.span };
+  const bindings = inferTypeArgs(pseudo, call, ctx,
+    (i, hint) => (values[i] ? typeOfExpr(values[i], env, ctx, tools, hint) : null), isPlainLiteral, null);
+  return instantiateStruct(def, def.typeParams.map((p) => bindings.get(p)), ctx.structs, ctx.profile, expr.span);
+}
+
+/** A generic function filled in for this call's types. */
+function instantiateCall(template, expr, env, ctx, tools, expected) {
+  const argType = (i, hint) => {
+    const a = expr.args[i];
+    return typeOfExpr(a.kind === "MutArg" ? a.target : a.kind === "LabeledArg" ? a.value : a, env, ctx, tools, hint);
+  };
+  const bindings = inferTypeArgs(template, expr, ctx, argType, isPlainLiteral, expected);
+  return instantiateFunction(template, bindings, ctx, ctx.makeInfo, expr.span);
+}
+
+/**
+ * Runs f where a struct's field defaults are read: its module, its type
+ * parameters, and no locals.
+ */
+export function inStructScope(def, ctx, f) {
+  const saved = { aliases: ctx.aliases, module: ctx.currentModule };
+  ctx.aliases = def.typeScope ?? ctx.baseAliases ?? ctx.aliases;
+  ctx.currentModule = def.moduleName || ctx.entryModule;
+  try {
+    return f({ types: new Map(), declarationOf: () => null });
+  } finally {
+    ctx.aliases = saved.aliases;
+    ctx.currentModule = saved.module;
+  }
+}
+
+/** A method of a type: a struct's own, a built-in type's, or one made from a generic struct's. */
+export function findMethod(type, name, ctx, span = null) {
+  const own = ctx.methods.get(methodKey(type))?.get(name);
+  if (own) return own;
+  return type?.kind === "struct" ? genericMethod(type, name, ctx, ctx.makeInfo, span) : null;
 }
 
 /** The enum a type is, or null. A plain enum is an `enum` type; one with values is a struct. */
@@ -152,7 +210,7 @@ function resolveCall(expr, env, ctx, tools) {
     } else {
       const type = typeOfExpr(callee.object, env, ctx, tools);
       if (isNullable(type)) err("dereference nullable with if let or ?? first", callee.span);
-      const method = ctx.methods.get(methodKey(type))?.get(callee.name);
+      const method = findMethod(type, callee.name, ctx, callee.span ?? expr.span);
       if (method) {
         if (!method.pub && method.moduleName && method.moduleName !== ctx.currentModule) {
           err(`'${callee.name}' is private`, expr.span);
@@ -254,11 +312,15 @@ function checkExpression(expr, env, ctx, tools, expected) {
     case "StructNew": {
       const mod = currentMod(ctx);
       const name = mod?.structs.get(expr.name) ?? expr.name;
-      const s = ctx.structs.get(name);
-      if (!s) err(`unknown struct '${expr.name}'`, expr.span);
+      const found = ctx.structs.get(name) ?? ctx.structs.get(`$std.${name}`);
+      if (!found) err(`unknown struct '${expr.name}'`, expr.span);
+      const s = found.generic ? ctx.structs.get(structInstance(found, expr, env, ctx, tools, expected).name) : found;
+      if (expr.typeArgs && !found.generic) err(`${found.shortName} takes no type arguments`, expr.span);
       if (s.enum) err(`${s.shortName} is an enum; make a value with ${s.shortName}.${s.enum.variants[0].name}`, expr.span);
-      if (expr.args.length !== s.fields.length) {
-        err(`struct ${expr.name} expects ${s.fields.length} fields`, expr.span);
+      const required = s.fields.filter((f) => !f.default).length;
+      const positionalCount = expr.args.filter((a) => a.kind !== "LabeledArg").length;
+      if (positionalCount && (expr.args.length > s.fields.length || s.fields.slice(expr.args.length).some((f) => !f.default))) {
+        err(`struct ${s.shortName} expects ${required === s.fields.length ? s.fields.length : `${required} to ${s.fields.length}`} fields`, expr.span);
       }
       const labeled = expr.args.every((a) => a.kind === "LabeledArg");
       const positional = expr.args.every((a) => a.kind !== "LabeledArg");
@@ -276,7 +338,7 @@ function checkExpression(expr, env, ctx, tools, expected) {
           }
         }
         for (const f of s.fields) {
-          if (!seen.has(f.name)) err(`missing field '${f.name}'`, expr.span);
+          if (!seen.has(f.name) && !f.default) err(`missing field '${f.name}'`, expr.span);
         }
       } else {
         expr.args.forEach((a, i) => {
@@ -289,7 +351,15 @@ function checkExpression(expr, env, ctx, tools, expected) {
           }
         });
       }
-      return tyStruct(name);
+      const given = new Set(labeled ? expr.args.map((a) => a.name) : s.fields.slice(0, expr.args.length).map((f) => f.name));
+      for (const f of s.fields) {
+        if (given.has(f.name) || !f.default) continue;
+        inStructScope(s, ctx, (scopeEnv) => {
+          const dt = typeOfExpr(f.default, scopeEnv, ctx, tools, f.type);
+          if (!isAssignable(dt, f.type)) err(`the default of '${f.name}' is ${typeName(dt)}, not ${typeName(f.type)}`, f.default.span ?? expr.span);
+        });
+      }
+      return tyStruct(s.name);
     }
     case "Member": {
       const variant = variantRef(expr, env, ctx);
@@ -364,6 +434,8 @@ function checkExpression(expr, env, ctx, tools, expected) {
         return typeOfExpr(target.constructorExpr, env, ctx, tools, expected);
       }
       if (target.variant) return checkVariantArgs(target.variant, expr, env, ctx, tools);
+      if (target.fn?.generic) target.fn = instantiateCall(target.fn, expr, env, ctx, tools, expected);
+      else if (expr.typeArgs) err(`${target.fn?.shortName ?? "this"} takes no type arguments`, expr.span);
       const { fn, receiver } = target;
       const { name } = fn;
       for (const arg of expr.args) {

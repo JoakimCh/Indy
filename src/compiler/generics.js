@@ -1,0 +1,147 @@
+import { resolveAstType, typeEquals, typeName, unwrapNullable, typeError as err } from "./types.js";
+
+/**
+ * Generic functions are templates. A call works out the type arguments from
+ * its values (or takes them as written: `largest[f64](xs)`), and the
+ * function is copied with those types filled in. Each copy is an ordinary
+ * function, checked and compiled like hand-written code.
+ */
+
+/**
+ * The type arguments for a call to `template`, as a Map from parameter name
+ * to type. `argType(i, expected)` gives the type of the call's i-th value.
+ */
+export function inferTypeArgs(template, call, ctx, argType, isLiteral, expected) {
+  const params = template.typeParams;
+  const bindings = new Map();
+  const label = template.shortName;
+  if (call.typeArgs) {
+    if (call.typeArgs.length !== params.length) {
+      err(`${label} takes ${params.length} type argument${params.length === 1 ? "" : "s"}, got ${call.typeArgs.length}`, call.span);
+    }
+    call.typeArgs.forEach((node, i) => bindings.set(params[i], resolveAstType(node, ctx.structs, ctx.aliases, ctx.profile)));
+    return bindings;
+  }
+  const offset = call.receiverType ? 1 : 0;
+  const formal = template.params;
+  if (call.receiverType) unify(formal[0].ast, call.receiverType, params, bindings, ctx, call, label);
+  // Plain literals go last: `max_of(big, 0)` takes T from `big`.
+  for (const pass of [false, true]) {
+    call.args.forEach((arg, i) => {
+      const p = formal[i + offset];
+      if (!p || isLiteral(arg) !== pass || arg.kind === "MutArg") return;
+      const hint = pass ? substitute(p.ast, bindings, ctx) : null;
+      unify(p.ast, argType(i, hint), params, bindings, ctx, call, label);
+    });
+  }
+  call.args.forEach((arg, i) => {
+    const p = formal[i + offset];
+    if (arg.kind === "MutArg" && p) unify(p.ast, argType(i, null), params, bindings, ctx, call, label);
+  });
+  if (template.node.returnType && expected) unify(template.node.returnType, expected, params, bindings, ctx, call, label, true);
+  const missing = params.filter((p) => !bindings.has(p));
+  if (missing.length) {
+    err(`cannot tell what ${missing.join(" and ")} ${missing.length === 1 ? "is" : "are"} in this call to ${label}; write ${label}[${params.join(", ")}](...) with types`, call.span);
+  }
+  return bindings;
+}
+
+/** Matches a parameter's written type against a value's type, binding type parameters. */
+function unify(node, type, params, bindings, ctx, call, label, soft = false) {
+  if (!node || !type) return;
+  const fail = () => {
+    if (soft) return;
+    err(`${label} expects ${describe(node)}, got ${typeName(type)}`, call.span);
+  };
+  switch (node.kind) {
+    case "TypeNamed": {
+      if (params.includes(node.name) && !node.args) {
+        const bound = bindings.get(node.name);
+        if (!bound) {
+          if (type.kind !== "void" && type.kind !== "tuple") bindings.set(node.name, unwrapNullable(type) === type ? type : type);
+        } else if (!typeEquals(bound, type) && !soft) {
+          err(`${label}: ${node.name} cannot be both ${typeName(bound)} and ${typeName(type)}; give the values one type`, call.span);
+        }
+        return;
+      }
+      if (node.args) {
+        const def = ctx.structs.get(type.name);
+        if (type.kind !== "struct" || !def?.template) return fail();
+        def.typeArgs.forEach((t, i) => unify(node.args[i], t, params, bindings, ctx, call, label, soft));
+      }
+      return;
+    }
+    case "TypeArray":
+      if (type.kind !== "array") return fail();
+      return unify(node.element, type.element, params, bindings, ctx, call, label, soft);
+    case "TypeNullable":
+      return unify(node.inner, unwrapNullable(type), params, bindings, ctx, call, label, soft);
+    case "TypeTuple":
+      if (type.kind !== "tuple" || type.elements.length !== node.elements.length) return fail();
+      node.elements.forEach((e, i) => unify(e, type.elements[i], params, bindings, ctx, call, label, soft));
+      return;
+    default:
+  }
+}
+
+function describe(node) {
+  if (node.kind === "TypeNamed") return node.args ? `${node.name}[${node.args.map(describe).join(", ")}]` : node.name;
+  if (node.kind === "TypeArray") return `${describe(node.element)}[]`;
+  if (node.kind === "TypeNullable") return `${describe(node.inner)}?`;
+  if (node.kind === "TypeTuple") return `(${node.elements.map(describe).join(", ")})`;
+  return "?";
+}
+
+/** A parameter's type with what is known so far, or null if it still has unknowns. */
+function substitute(node, bindings, ctx) {
+  try {
+    return resolveAstType(node, ctx.structs, new Map([...ctx.aliases, ...bindings]), ctx.profile);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The function `template` with `bindings` filled in, registered in ctx.funcs
+ * (and queued to be compiled) the first time it is asked for.
+ */
+export function instantiateFunction(template, bindings, ctx, makeInfo, span = null) {
+  const label = template.typeParams.map((p) => typeName(bindings.get(p))).join(", ");
+  if (template.instances.has(label)) return template.instances.get(label);
+  const node = structuredClone(template.node);
+  const owner = template.methodOf ? ctx.structs.get(template.methodOf) : null;
+  const scope = new Map(owner?.baseAliases ?? ctx.baseAliases);
+  for (const [k, v] of bindings) scope.set(k, v);
+  if (owner) {
+    // A method of Stack[i32] belongs to that struct.
+    const ownerType = resolveAstType({ kind: "TypeNamed", name: owner.name, args: template.typeParams.map((p) => ({ kind: "TypeNamed", name: p })) }, ctx.structs, scope, ctx.profile);
+    node.methodOf = ownerType.name;
+    node.name = `${ownerType.name}.${template.shortName}`;
+    node.shortName = template.shortName;
+  } else {
+    node.name = `${template.name}[${label}]`;
+    node.shortName = `${template.shortName}[${label}]`;
+  }
+  node.typeParams = null;
+  node.madeFor = span;
+  node.ownerParams = null;
+  const info = makeInfo(node, scope);
+  info.typeScope = scope;
+  template.instances.set(label, info);
+  ctx.funcs.set(node.name, info);
+  if (!info.inline) ctx.pendingInstances.push(node);
+  return info;
+}
+
+/** The method `name` of a struct made from a generic template, made on first use. */
+export function genericMethod(structType, name, ctx, makeInfo, span = null) {
+  const def = ctx.structs.get(structType.name);
+  if (!def?.template) return null;
+  const template = ctx.genericMethods.get(def.template.name)?.get(name);
+  if (!template) return null;
+  const bindings = new Map(def.template.typeParams.map((p, i) => [p, def.typeArgs[i]]));
+  const info = instantiateFunction(template, bindings, ctx, makeInfo, span);
+  if (!ctx.methods.has(structType.name)) ctx.methods.set(structType.name, new Map());
+  ctx.methods.get(structType.name).set(name, info);
+  return info;
+}

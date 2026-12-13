@@ -1,0 +1,48 @@
+struct Pair[A, B]
+  first: A
+  second: B
+
+struct Stack[T]
+  items: T[]
+  size: i32
+
+fn Stack[T].push(self, x: T)
+  if self.size == self.items.len
+    let bigger = T[self.items.len * 2 + 1]
+    for i in 0..self.size
+      bigger[i] = self.items[i]
+    self.items = bigger
+  self.items[self.size] = x
+  self.size += 1
+
+fn Stack[T].pop(self) -> T
+  self.size -= 1
+  self.items[self.size]
+
+fn largest[T](xs: T[]) -> T
+  mut best = xs[0]
+  for x in xs
+    if x > best
+      best = x
+  best
+
+fn swap_pair[A, B](p: Pair[A, B]) -> Pair[B, A]
+  Pair(first: p.second, second: p.first)
+
+fn main()
+  print(largest([3, 9, 2]))
+  print(largest([1.5, -2.0]))
+  print(largest(["pear", "apple", "zoo"]))
+  let p = Pair(first: 1, second: "one")
+  print(p.second)
+  let q = swap_pair(p)
+  print(q.first + "/" + str(q.second))
+  let s = Stack(items: i64[0], size: 0)
+  for i in 0..5
+    s.push(i64(i) * 10)
+  print(s.pop() + s.pop())
+  let names: Stack[string] = Stack(items: string[1], size: 0)
+  names.push("a")
+  names.push("b")
+  print(names.pop())
+  print(largest[u32]([1, 4000000000]))

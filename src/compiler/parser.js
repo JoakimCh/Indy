@@ -117,19 +117,61 @@ class Parser {
       const member = this.expect("IDENT", "expected type name");
       typeName = `${t.value}.${member.value}`;
     }
-    let ty;
+    let ty = ast.typeNamed(typeName, spanOf(t));
+    if (this.at("LBRACK") && this.tokens[this.pos + 1]?.kind !== "RBRACK") {
+      // Pair[i32, string]: a generic type with its type arguments.
+      this.advance();
+      ty.args = [this.parseType()];
+      while (this.at("COMMA")) {
+        this.advance();
+        ty.args.push(this.parseType());
+      }
+      this.expect("RBRACK", "expected ] after the type arguments");
+    }
     if (this.at("LBRACK")) {
       this.advance();
       this.expect("RBRACK", "expected ] in array type");
-      ty = ast.typeArray(ast.typeNamed(typeName, spanOf(t)), spanOf(t));
-    } else {
-      ty = ast.typeNamed(typeName, spanOf(t));
+      ty = ast.typeArray(ty, spanOf(t));
     }
     if (this.at("QUESTION")) {
       const q = this.advance();
       ty = ast.typeNullable(ty, spanOf(q));
     }
     return ty;
+  }
+
+  /** [T, U] after a name that declares a generic. */
+  parseTypeParams() {
+    if (!this.at("LBRACK")) return null;
+    this.advance();
+    const params = [];
+    for (;;) {
+      params.push(this.expect("IDENT", "expected a type parameter name").value);
+      if (!this.at("COMMA")) break;
+      this.advance();
+    }
+    this.expect("RBRACK", "expected ] after the type parameters");
+    return params;
+  }
+
+  /** `[i32, string]` followed by `(`: type arguments of a call. Otherwise nothing is consumed. */
+  tryTypeArgs() {
+    if (!this.at("LBRACK")) return null;
+    const save = this.pos;
+    try {
+      this.advance();
+      const args = [this.parseType()];
+      while (this.at("COMMA")) {
+        this.advance();
+        args.push(this.parseType());
+      }
+      this.expect("RBRACK");
+      if (this.at("LPAREN")) return args;
+    } catch (error) {
+      if (!(error instanceof ParseError)) throw error;
+    }
+    this.pos = save;
+    return null;
   }
 
   parseArgs() {
@@ -232,6 +274,17 @@ class Parser {
     }
     if (this.at("IDENT")) {
       const id = this.advance();
+      const typeArgs = this.tryTypeArgs();
+      if (typeArgs) {
+        this.expect("LPAREN");
+        const args = this.parseArgs();
+        this.expect("RPAREN", "expected )");
+        const node = looksLikeTypeName(id.value) && !NUMBER_TYPE_NAMES.has(id.value)
+          ? ast.structNew(id.value, args, spanOf(id))
+          : ast.call(ast.ident(id.value, spanOf(id)), args, spanOf(id));
+        node.typeArgs = typeArgs;
+        return node;
+      }
       if (this.at("LBRACK") && looksLikeTypeName(id.value)) {
         return this.parseSubscript(ast.ident(id.value, spanOf(id)), ast.typeNamed(id.value, spanOf(id)));
       }
@@ -773,6 +826,7 @@ class Parser {
   parseStruct() {
     const start = this.expect("STRUCT");
     const name = this.expect("IDENT", "expected struct name");
+    const typeParams = this.parseTypeParams();
     this.expect("NEWLINE");
     this.expect("INDENT");
     const fields = [];
@@ -781,12 +835,22 @@ class Parser {
       const fname = this.expect("IDENT", "expected field name");
       this.expect("COLON");
       const ftype = this.parseType();
+      // width: i32 = 800 gives the field a value when a constructor leaves it out.
+      let fallback = null;
+      if (this.at("EQ")) {
+        this.advance();
+        fallback = this.parseExpr();
+      }
       this.expect("NEWLINE");
-      fields.push(ast.fieldDef(fname.value, ftype, spanOf(fname)));
+      const field = ast.fieldDef(fname.value, ftype, spanOf(fname));
+      if (fallback) field.default = fallback;
+      fields.push(field);
       this.skipNewlines();
     }
     this.expect("DEDENT");
-    return ast.structDef(name.value, fields, spanOf(start));
+    const def = ast.structDef(name.value, fields, spanOf(start));
+    if (typeParams) def.typeParams = typeParams;
+    return def;
   }
 
   /**
@@ -895,11 +959,20 @@ class Parser {
     const nameTok = this.expect("IDENT", "expected function name");
     let methodOf = null;
     let name = nameTok.value;
+    let typeParams = this.parseTypeParams();
+    let ownerParams = null;
     if (this.at("DOT")) {
       this.advance();
       const method = this.expect("IDENT", "expected method name");
       methodOf = name;
       name = method.value;
+      // fn Stack[T].push(...): T belongs to the struct.
+      ownerParams = typeParams;
+      typeParams = null;
+      if (this.at("LBRACK")) {
+        const t = this.peek();
+        throw new ParseError("a method takes the type parameters of its struct, not its own", t.line, t.col);
+      }
     }
     this.expect("LPAREN");
     const params = [];
@@ -933,14 +1006,17 @@ class Parser {
       if (params.length === 0 || params[0].name !== "self") {
         throw new ParseError(`method ${methodOf}.${name} needs self as the first parameter`, nameTok.line, nameTok.col);
       }
-      if (!params[0].type) params[0].type = ast.typeNamed(methodOf, spanOf(nameTok));
+      if (!params[0].type) {
+        params[0].type = ast.typeNamed(methodOf, spanOf(nameTok));
+        if (ownerParams) params[0].type.args = ownerParams.map((p) => ast.typeNamed(p, spanOf(nameTok)));
+      }
     }
     let returnType = null;
     if (this.at("ARROW")) {
       this.advance();
       returnType = this.parseType();
     }
-    return { name, methodOf, params, returnType };
+    return { name, methodOf, params, returnType, typeParams, ownerParams };
   }
 
   parseFn(exported = false, extras = {}) {
@@ -956,6 +1032,8 @@ class Parser {
       shortName: sig.name,
       methodOf: sig.methodOf,
       inline: !!extras.inline,
+      typeParams: sig.typeParams,
+      ownerParams: sig.ownerParams,
     });
   }
 
