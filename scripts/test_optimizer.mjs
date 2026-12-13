@@ -532,6 +532,26 @@ export fn sum(n: i32, miss: i32) -> i32
   for (const n of [0, 1, 50, 60, 100]) assert.equal(fast.sum(n, 7), slow.sum(n, 7));
 }
 
+// A self call on one side of `if c then a else self(...)` is a jump too,
+// also through elif and with an accumulator.
+{
+  const src = `
+export fn gcd(a: i32, b: i32) -> i32
+  if b == 0 then a else gcd(b, a % b)
+export fn steps(n: i32) -> i32
+  if n <= 1 then 0 elif n % 2 == 0 then 1 + steps(n / 2) else 1 + steps(3 * n + 1)
+export fn sum_to(n: i64) -> i64
+  if n <= 0 then 0 else n + sum_to(n - 1)
+`;
+  const wat = compile(src).wat;
+  const ops = (name) => wat.split(new RegExp(`\\(func \\$${name}\\b`))[1].split("(func ")[0];
+  for (const name of ["gcd", "steps", "sum_to"]) assert.doesNotMatch(ops(name), /call \$/, `${name} jumps instead of calling itself`);
+  const e = await instantiate(src, true);
+  assert.equal(e.gcd(1071, 462), 21);
+  assert.equal(e.steps(27), 111);
+  assert.equal(e.sum_to(1000000n), 500000500000n, "a million levels deep runs in constant stack");
+}
+
 const large = await instantiate(manyFunctions + `export fn text() -> string\n  "${longString}"\n`, true);
 assert.equal(large.f0(), 0);
 assert.equal(large.f2999(), 2999);

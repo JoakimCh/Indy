@@ -5,7 +5,7 @@ fn is_prime(n: i32) -> bool
   while d * d <= n
     if n % d == 0
       return false
-    d = d + 1
+    d += 1
   true
 
 fn main()

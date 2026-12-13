@@ -1,17 +1,10 @@
-fn mean(xs: i32[]) -> i32
-  mut total = 0
-  for i in 0..xs.len
-    total = total + xs[i]
-  total / xs.len
+# reduce and count take a lambda; the optimizer turns each into a plain loop.
+fn mean(xs: List[i32]) -> i32
+  xs.reduce(0, fn(sum, x) => sum + x) / xs.len
 
 fn main()
-  let scores = [90, 85, 92, 70, 88]
+  let scores: List[i32] = [90, 85, 92, 70, 88]
   print("n = \{scores.len}")
-  print("mean = \{mean(scores)}")
-
-  mut above = 0
   let avg = mean(scores)
-  for i in 0..scores.len
-    if scores[i] >= avg
-      above = above + 1
-  print("at or above mean: \{above}")
+  print("mean = \{avg}")
+  print("at or above mean: \{scores.count(fn(s) => s >= avg)}")

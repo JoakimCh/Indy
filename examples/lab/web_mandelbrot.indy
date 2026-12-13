@@ -5,37 +5,25 @@ memory 3
 const W: i32 = 240
 const H: i32 = 160
 const MAX: i32 = 64
+const ASPECT: f64 = f64(H) / f64(W)
 
 global mut cx: f64 = -0.5
 global mut cy: f64 = 0.0
 global mut scale: f64 = 3.2
 
 extern fn sin(x: f64) -> f64
-extern fn floor(x: f64) -> f64
 
+# -1..1 to a color byte 0..255
 fn byte(v: f64) -> u32
-  let x = (v + 1.0) * 0.5
-  if x <= 0.0
-    return 0
-  if x >= 1.0
-    return 255
-  u32(floor(x * 255.0))
+  u32(floor(min(max((v + 1.0) * 0.5, 0.0), 1.0) * 255.0))
 
-fn aspect() -> f64
-  f64(H) / f64(W)
-
+# How many steps z = z^2 + c takes to leave the circle of radius 2.
 fn escape(cr: f64, ci: f64) -> i32
-  mut zr = 0.0
-  mut zi = 0.0
-  mut n = 0
-  while n < MAX
-    let zr2 = zr * zr - zi * zi + cr
-    let zi2 = 2.0 * zr * zi + ci
-    zr = zr2
-    zi = zi2
+  mut (zr, zi) = (0.0, 0.0)
+  for n in 0..MAX
+    (zr, zi) = (zr * zr - zi * zi + cr, 2.0 * zr * zi + ci)
     if zr * zr + zi * zi > 4.0
       return n
-    n = n + 1
   MAX
 
 export fn width() -> i32
@@ -53,29 +41,23 @@ export fn reset()
   scale = 3.2
 
 export fn pan(dx: f64, dy: f64)
-  cx = cx + dx * scale
-  cy = cy + dy * scale * aspect()
+  cx += dx * scale
+  cy += dy * scale * ASPECT
 
 export fn zoom_at(px: f64, py: f64, factor: f64)
   let cr = cx + (px - 0.5) * scale
-  let ci = cy + (py - 0.5) * scale * aspect()
-  scale = scale * factor
-  if scale < 0.00000001
-    scale = 0.00000001
-  if scale > 8.0
-    scale = 8.0
+  let ci = cy + (py - 0.5) * scale * ASPECT
+  scale = min(max(scale * factor, 0.00000001), 8.0)
   cx = cr - (px - 0.5) * scale
-  cy = ci - (py - 0.5) * scale * aspect()
+  cy = ci - (py - 0.5) * scale * ASPECT
 
 export fn render()
   let px = view_u8(0)
-  mut y = 0
-  while y < H
-    mut x = 0
-    while x < W
+  for y in 0..H
+    for x in 0..W
       let u = f64(x) / f64(W)
       let v = f64(y) / f64(H)
-      let n = escape(cx + (u - 0.5) * scale, cy + (v - 0.5) * scale * aspect())
+      let n = escape(cx + (u - 0.5) * scale, cy + (v - 0.5) * scale * ASPECT)
       let o = (y * W + x) * 4
       if n >= MAX
         px[o] = 4
@@ -87,8 +69,6 @@ export fn render()
         px[o + 1] = byte(sin(t * 9.0 + 2.1))
         px[o + 2] = byte(sin(t * 9.0 + 4.2))
       px[o + 3] = 255
-      x = x + 1
-    y = y + 1
 
 fn main()
   reset()

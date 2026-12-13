@@ -23,9 +23,18 @@ fn sum_to(n: i32, acc: i32) -> i32
     return acc
   return sum_to(n - 1, acc + n)
 
+# The same, written as one if expression: the side that calls itself jumps.
+fn gcd2(a: i32, b: i32) -> i32
+  if b == 0 then a else gcd2(b, a % b)
+
+fn steps(n: i32) -> i32
+  if n <= 1 then 0 elif n % 2 == 0 then 1 + steps(n / 2) else 1 + steps(3 * n + 1)
+
 fn main()
   print(fib(20))
   print(fact(20))
   print(gcd(1071, 462))
   print(count(10000))
   print(sum_to(5000, 0))
+  print(gcd2(1071, 462))
+  print(steps(27))

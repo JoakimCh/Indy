@@ -1,4 +1,4 @@
-import { tyF64, tyI32, tyMemSlice, tyVoid } from "./types.js";
+import { tyBool, tyF64, tyI32, tyMemSlice, tyVoid } from "./types.js";
 
 const vector = { kind: "f32x4" };
 const mask = { kind: "mask32x4" };
@@ -23,3 +23,18 @@ for (const op of SIMD_ARITHMETIC.values()) {
 for (const op of ["eq", "ne", "lt", "le", "gt", "ge"]) {
   SIMD_BUILTINS.set(`f32x4_${op}`, { op: `f32x4.${op}`, params: [vector, vector], returnType: mask });
 }
+
+// One vector in, one out, lane by lane.
+for (const op of ["sqrt", "abs", "neg", "floor", "ceil", "trunc"]) {
+  SIMD_BUILTINS.set(`f32x4_${op}`, { op: `f32x4.${op}`, params: [vector], returnType: vector });
+}
+for (const op of ["min", "max"]) {
+  SIMD_BUILTINS.set(`f32x4_${op}`, { op: `f32x4.${op}`, params: [vector, vector], returnType: vector });
+}
+
+// Masks combine lane by lane; any and all ask about the four lanes together.
+SIMD_BUILTINS.set("mask32x4_and", { op: "v128.and", params: [mask, mask], returnType: mask });
+SIMD_BUILTINS.set("mask32x4_or", { op: "v128.or", params: [mask, mask], returnType: mask });
+SIMD_BUILTINS.set("mask32x4_not", { op: "v128.not", params: [mask], returnType: mask });
+SIMD_BUILTINS.set("mask32x4_any", { op: "v128.any_true", params: [mask], returnType: tyBool() });
+SIMD_BUILTINS.set("mask32x4_all", { op: "i32x4.all_true", params: [mask], returnType: tyBool() });

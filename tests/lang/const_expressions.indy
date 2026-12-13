@@ -1,0 +1,33 @@
+# Consts computed from other consts, in any order, and globals that start from them.
+const W: i32 = 96
+const H: i32 = 64
+const PIX: i32 = N * 2
+const N: i32 = W * H
+const BIG: u32 = 0xFFFF_FFFF ^ 0xF
+const MASK: i64 = (1 << 40) - 1
+const NEG = -W / 5
+const INV: f64 = 1.0 / f64(H)
+const NAME = "grid " + "size"
+const OK = W > H and not false
+const K = [W, H, -N, N >> 2]
+global mut scale: f64 = INV * 2.0
+global mut count: i32 = N
+
+module m
+  pub const SIDE: i32 = 4
+  pub const AREA: i32 = SIDE * SIDE
+
+fn main()
+  print(N)
+  print(PIX)
+  print(BIG)
+  print(MASK)
+  print(NEG)
+  print(INV)
+  print(NAME)
+  print(OK)
+  print(K[2] + K[3])
+  print(scale)
+  print(count + m.AREA)
+  for i in 0..N / 2048
+    print(i)

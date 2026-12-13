@@ -32,10 +32,10 @@ export fn step()
   x += vx
   y += vy
   if x < 1 or x >= W - 2
-    vx = 0 - vx
+    vx = -vx
     x += vx
   if y < 1 or y >= H - 2
-    vy = 0 - vy
+    vy = -vy
     y += vy
   let px = view_u8(0)
   memory_fill(0, 8, W * H * 4)

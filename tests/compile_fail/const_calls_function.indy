@@ -1,0 +1,7 @@
+fn size() -> i32
+  4
+
+const A: i32 = size() * 2
+
+fn main()
+  print(A)

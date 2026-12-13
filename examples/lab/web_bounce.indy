@@ -3,17 +3,10 @@
 
 export fn next_v(p: i32, v: i32, lo: i32, hi: i32) -> i32
   let n = p + v
-  if n < lo or n > hi
-    return 0 - v
-  v
+  if n < lo or n > hi then -v else v
 
 export fn next_p(p: i32, v: i32, lo: i32, hi: i32) -> i32
-  let n = p + v
-  if n < lo
-    return lo
-  if n > hi
-    return hi
-  n
+  min(max(p + v, lo), hi)
 
 fn main()
   mut x = 98

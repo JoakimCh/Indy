@@ -1,11 +1,7 @@
+# Euclid's algorithm. The call on the last line becomes a jump in an
+# optimized build, so it runs in constant stack.
 fn gcd(a: i32, b: i32) -> i32
-  mut x = a
-  mut y = b
-  while y != 0
-    let t = y
-    y = x % y
-    x = t
-  x
+  if b == 0 then a else gcd(b, a % b)
 
 fn main()
   print(gcd(48, 18))

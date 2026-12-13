@@ -2,13 +2,10 @@ fn steps(n: i32) -> i32
   mut x = n
   mut count = 0
   while x != 1
-    if x % 2 == 0
-      x = x / 2
-    else
-      x = 3 * x + 1
-    count = count + 1
+    x = if x % 2 == 0 then x / 2 else 3 * x + 1
+    count += 1
   count
 
 fn main()
-  for n in 1..21
+  for n in 1..=20
     print("\{n} -> \{steps(n)} steps")

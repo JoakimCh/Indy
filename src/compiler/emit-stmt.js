@@ -872,8 +872,8 @@ export function planTailRecursion(fn, self, returnType, ctx) {
   const shapes = [];
   const visit = (stmts, last) => {
     stmts.forEach((st, i) => {
-      if (st.kind === "Return" && st.value) shapes.push(tailShape(st.value, self, ctx));
-      if (last && i === stmts.length - 1 && st.kind === "ExprStmt") shapes.push(tailShape(st.expr, self, ctx));
+      if (st.kind === "Return" && st.value) shapes.push(...tailLeaves(st.value).map((e) => tailShape(e, self, ctx)));
+      if (last && i === stmts.length - 1 && st.kind === "ExprStmt") shapes.push(...tailLeaves(st.expr).map((e) => tailShape(e, self, ctx)));
       for (const b of [st.thenBlock, st.elseBlock, st.body, ...(st.arms ?? []).map((a) => a.body)]) {
         if (b) visit(b.kind === "Block" ? b.stmts : [b], false);
       }
@@ -890,10 +890,40 @@ export function planTailRecursion(fn, self, returnType, ctx) {
   return { self, op, wasmOp: op ? `${wasmKind(returnType)}.${ACC_OPS[op]}` : null };
 }
 
+/** The values a returned expression can end in: each side of `if c then a else b`, nested. */
+export function tailLeaves(expr) {
+  return expr?.kind === "IfExpr" && expr.else ? [...tailLeaves(expr.then), ...tailLeaves(expr.else)] : [expr];
+}
+
 /** Emit a planned tail call as a jump. False when expr has another shape. */
 export function emitTailReturn(expr, ctxx, state) {
   const tail = state.fnState?.tail;
   if (!tail || state.fnState.inlineReturn) return false;
+  if (expr.kind === "IfExpr" && expr.else && tailLeaves(expr).length > 1) {
+    // `if b == 0 then a else gcd(b, a % b)`: each side returns on its own,
+    // so the side that calls itself can jump instead.
+    const fits = (e) => {
+      const shape = tailShape(e, tail.self, ctxx.ctx);
+      return shape && (!shape.op || shape.op === tail.op);
+    };
+    if (!tailLeaves(expr).some(fits)) return false;
+    ctxx.typeExpr(expr, ctxx.expectedReturn);
+    const side = (value) => {
+      if (emitTailReturn(value, ctxx, state)) return;
+      ctxx.emitExpr(value, ctxx.expectedReturn);
+      emitReturn(state);
+    };
+    ctxx.emitExpr(expr.cond);
+    state.body.push({ op: "if", result: null });
+    pushLabel(state, "if");
+    side(expr.then);
+    state.body.push({ op: "else" });
+    side(expr.else);
+    state.body.push({ op: "end" });
+    popLabel(state);
+    state.body.push({ op: "unreachable" });
+    return true;
+  }
   const shape = tailShape(expr, tail.self, ctxx.ctx);
   if (!shape || (shape.op && shape.op !== tail.op)) return false;
   const { body } = state;

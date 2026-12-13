@@ -3,11 +3,9 @@ const LIMIT: i32 = 10
 fn main()
   mut n = 0
   while true
-    n = n + 1
-    if n % 2 == 0
-      continue
-    if n > LIMIT
-      break
+    n += 1
+    if n % 2 == 0 then continue
+    if n > LIMIT then break
     print(n)
 
   print("done")

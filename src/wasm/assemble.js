@@ -415,6 +415,19 @@ const SIMD_OPCODES = {
   "f32x4.sub": 0xe5,
   "f32x4.mul": 0xe6,
   "f32x4.div": 0xe7,
+  "f32x4.ceil": 0x67,
+  "f32x4.floor": 0x68,
+  "f32x4.trunc": 0x69,
+  "f32x4.abs": 0xe0,
+  "f32x4.neg": 0xe1,
+  "f32x4.sqrt": 0xe3,
+  "f32x4.min": 0xe8,
+  "f32x4.max": 0xe9,
+  "v128.not": 0x4d,
+  "v128.and": 0x4e,
+  "v128.or": 0x50,
+  "v128.any_true": 0x53,
+  "i32x4.all_true": 0xa3,
 };
 
 function encodeInstr(ins, ctx) {

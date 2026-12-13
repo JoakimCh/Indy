@@ -1,0 +1,28 @@
+memory 1
+
+fn show(v: f32x4)
+  print("\{f32x4_extract_lane(v, 0)} \{f32x4_extract_lane(v, 1)} \{f32x4_extract_lane(v, 2)} \{f32x4_extract_lane(v, 3)}")
+
+fn main()
+  if not arena_init(1)
+    return
+  let s = arena_f32(4)
+  s[0] = 4.0
+  s[1] = -2.25
+  s[2] = 9.0
+  s[3] = -0.5
+  let v = f32x4_load(s, 0)
+  show(f32x4_abs(v))
+  show(f32x4_sqrt(f32x4_abs(v)))
+  show(f32x4_neg(v))
+  show(f32x4_floor(v))
+  show(f32x4_min(v, f32x4_splat(1.0)))
+  show(f32x4_max(v, f32x4_splat(1.0)))
+  let pos = f32x4_gt(v, f32x4_splat(0.0))
+  let big = f32x4_gt(f32x4_abs(v), f32x4_splat(3.0))
+  show(f32x4_select(f32x4_splat(1.0), f32x4_splat(0.0), mask32x4_and(pos, big)))
+  show(f32x4_select(f32x4_splat(1.0), f32x4_splat(0.0), mask32x4_or(pos, big)))
+  show(f32x4_select(f32x4_splat(1.0), f32x4_splat(0.0), mask32x4_not(pos)))
+  print(mask32x4_any(big))
+  print(mask32x4_all(big))
+  print(mask32x4_all(f32x4_eq(v, v)))

@@ -6,6 +6,10 @@
  *   const exports = await load("./app.wasm", indyStdlib);
  *
  * Declare matching `extern fn` in Indy source.
+ *
+ * sqrt, floor, ceil, trunc, round, abs, min, max, and the number conversions
+ * are Indy builtins, single Wasm instructions; the entries for them below
+ * stay for programs written before that.
  */
 
 export const indyStdlib = {
@@ -27,7 +31,10 @@ export const indyStdlib = {
 
   sin: (x) => Math.sin(x),
   cos: (x) => Math.cos(x),
+  tan: (x) => Math.tan(x),
   atan2: (y, x) => Math.atan2(y, x),
+  exp: (x) => Math.exp(x),
+  log2: (x) => Math.log2(x),
   pow: (a, b) => Math.pow(a, b),
 
   i32_f64: (n) => n,
@@ -37,25 +44,17 @@ export const indyStdlib = {
 };
 
 /** Indy extern declarations for the stdlib (paste / include in source). */
-export const indyStdlibExterns = `# Optional stdlib — load with indyStdlib as extraEnv
+export const indyStdlibExterns = `# Optional stdlib — load with indyStdlib as extraEnv.
+# sqrt, floor, ceil, trunc, round, abs, min, and max are builtins.
 extern fn now_ms() -> f64
 extern fn random() -> f64
-extern fn sqrt(x: f64) -> f64
-extern fn floor(x: f64) -> f64
-extern fn ceil(x: f64) -> f64
-extern fn abs_f64(x: f64) -> f64
-extern fn abs_i32(n: i32) -> i32
-extern fn log(x: f64) -> f64
-extern fn log10(x: f64) -> f64
-extern fn min_i32(a: i32, b: i32) -> i32
-extern fn max_i32(a: i32, b: i32) -> i32
-extern fn min_f64(a: f64, b: f64) -> f64
-extern fn max_f64(a: f64, b: f64) -> f64
 extern fn sin(x: f64) -> f64
 extern fn cos(x: f64) -> f64
+extern fn tan(x: f64) -> f64
 extern fn atan2(y: f64, x: f64) -> f64
+extern fn exp(x: f64) -> f64
+extern fn log(x: f64) -> f64
+extern fn log2(x: f64) -> f64
+extern fn log10(x: f64) -> f64
 extern fn pow(a: f64, b: f64) -> f64
-extern fn i32_f64(n: i32) -> f64
-extern fn f64_i32(x: f64) -> i32
-extern fn parse_i32(s: string) -> i32
 `;

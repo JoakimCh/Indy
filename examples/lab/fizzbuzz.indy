@@ -1,12 +1,6 @@
+fn fizzbuzz(n: i32) -> string
+  if n % 15 == 0 then "FizzBuzz" elif n % 3 == 0 then "Fizz" elif n % 5 == 0 then "Buzz" else str(n)
+
 fn main()
-  for n in 1..31
-    if n % 15 == 0
-      print("FizzBuzz")
-    else
-      if n % 3 == 0
-        print("Fizz")
-      else
-        if n % 5 == 0
-          print("Buzz")
-        else
-          print(n)
+  for n in 1..=30
+    print(fizzbuzz(n))

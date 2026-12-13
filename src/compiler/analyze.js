@@ -4,6 +4,7 @@ import { lookupName, moduleRecord, visibleMember } from "./resolve-names.js";
 import { ARENA_MODULE } from "./arena.js";
 import { STD_MODULE } from "./std.js";
 import { SIMD_BUILTINS } from "./simd.js";
+import { foldConstant } from "./const-fold.js";
 
 /**
  * Conversions the compiler emits as Wasm instructions, not host calls. Each
@@ -186,11 +187,22 @@ export function analyze(program) {
   const methods = new Map();
 
   const consts = new Map();
+  const folding = constFolder(program.consts, structs, aliases);
   for (const c of program.consts) {
     if (consts.has(c.name)) err(`duplicate const '${c.name}'`, c.span);
     const annotated = c.type ? resolveAstType(c.type, structs, aliases) : null;
-    const table = c.init.kind === "ArrayLit" ? constTable(c, annotated) : null;
-    const initT = table ? table.type : typeOfConstInit(c.init, annotated);
+    let table = null;
+    let init = c.init;
+    let initT;
+    if (c.init.kind === "ArrayLit") {
+      const elements = c.init.elements.map((e) => foldConstant(e, annotated?.element ?? null, folding.lookupFrom(c.moduleName)).node);
+      table = constTable({ ...c, init: { ...c.init, elements } }, annotated);
+      initT = table.type;
+    } else {
+      const folded = folding.fold(c);
+      init = folded.node;
+      initT = folded.type;
+    }
     const t = annotated ?? initT;
     if (!isAssignable(initT, t)) {
       err(`const type ${typeName(t)} != init ${typeName(initT)}`, c.span);
@@ -200,7 +212,7 @@ export function analyze(program) {
       tableGid: table ? `const.${c.name}` : null,
       name: c.name,
       type: t,
-      init: c.init,
+      init,
       span: c.span,
       shortName: c.shortName || c.name,
       globalNs: !!c.globalNs,
@@ -232,6 +244,12 @@ export function analyze(program) {
     ["panic", [["message", tyString()]], tyVoid(), [{ op: "call_import", importKey: "env.__indy_panic" }, { op: "unreachable" }]],
     ["__substring", [["s", tyString()], ["start", tyI32()], ["end", tyI32()]], tyString(),
       [{ op: "call_import", importKey: "wasm:js-string.substring" }]],
+    // f64 rounding and square root are single Wasm instructions.
+    ["sqrt", [["x", tyF64()]], tyF64(), [{ op: "f64.sqrt" }]],
+    ["floor", [["x", tyF64()]], tyF64(), [{ op: "f64.floor" }]],
+    ["ceil", [["x", tyF64()]], tyF64(), [{ op: "f64.ceil" }]],
+    ["trunc", [["x", tyF64()]], tyF64(), [{ op: "f64.trunc" }]],
+    ["round", [["x", tyF64()]], tyF64(), [{ op: "f64.nearest" }]],
   ];
   for (const [name, params, returnType, ops] of typedBuiltins) {
     funcs.set(name, {
@@ -517,7 +535,8 @@ export function analyze(program) {
   const varList = [];
   for (const v of program.vars ?? []) {
     const annotated = v.type ? resolveAstType(v.type, structs, aliases) : null;
-    const initT = typeOfConstInit(v.init, annotated);
+    const folded = foldConstant(v.init, annotated, folding.lookupFrom(v.moduleName));
+    const initT = folded.type;
     const t = annotated ?? initT;
     if (!isAssignable(initT, t)) err("variable type mismatch", v.span);
     if (v.globalNs && isReservedGlobal(v.shortName)) err(`'${v.shortName}' is reserved`, v.span);
@@ -529,7 +548,7 @@ export function analyze(program) {
       pub: !!v.pub,
       globalNs: !!v.globalNs,
       moduleName: v.moduleName,
-      literal: literalInit(v.init, t, v.span),
+      literal: literalInit(folded.node, t, v.span),
     };
     if (v.globalNs) {
       if (globalNS.vars.has(v.shortName) || globalNS.consts.has(v.shortName)) {
@@ -622,6 +641,45 @@ export function analyze(program) {
     entryModule: program.entryModule || "main",
     currentModule: program.entryModule || "main",
   };
+}
+
+/**
+ * Folds const initializers on demand, so a const can use another declared
+ * anywhere: { fold(c), lookupFrom(moduleName) }. A name resolves to a const of
+ * the same module, then to one in the global namespace; `m.X` to a const of
+ * module m.
+ */
+function constFolder(list, structs, aliases) {
+  const done = new Map();
+  const active = new Set();
+  const visible = (c, from) => c.moduleName === from || c.pub;
+  function fold(c) {
+    if (done.has(c)) return done.get(c);
+    if (active.has(c)) err(`const '${c.shortName || c.name}' depends on itself`, c.span);
+    if (c.init.kind === "ArrayLit") return null;
+    active.add(c);
+    const annotated = c.type ? resolveAstType(c.type, structs, aliases) : null;
+    const folded = foldConstant(c.init, annotated, lookupFrom(c.moduleName));
+    if (annotated && !isAssignable(folded.type, annotated)) err(`const type ${typeName(annotated)} != init ${typeName(folded.type)}`, c.span);
+    const result = { ...folded, type: annotated ?? folded.type };
+    active.delete(c);
+    done.set(c, result);
+    return result;
+  }
+  function lookupFrom(moduleName) {
+    return (expr) => {
+      let c = null;
+      if (expr.kind === "Ident") {
+        c = list.find((x) => x.moduleName === moduleName && (x.shortName || x.name) === expr.name) ?? list.find((x) => x.globalNs && x.shortName === expr.name);
+      } else if (expr.kind === "GlobalRef") {
+        c = list.find((x) => x.globalNs && x.shortName === expr.name);
+      } else if (expr.kind === "Member" && expr.object.kind === "Ident") {
+        c = list.find((x) => x.moduleName === expr.object.name && x.shortName === expr.name && visible(x, moduleName));
+      }
+      return c ? fold(c) : null;
+    };
+  }
+  return { fold, lookupFrom };
 }
 
 /** A top-level `const NAME = [literal, ...]` becomes an immutable global array. */

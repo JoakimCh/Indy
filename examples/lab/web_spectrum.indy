@@ -12,47 +12,31 @@ const N: i32 = 256
 const LOG2N: i32 = 8
 const PI: f64 = 3.141592653589793
 const EPS: f64 = 0.0000001
-const SAMPLE_BYTES: i32 = 1024
-const PIXEL_OFF: i32 = 1024
+const SAMPLE_BYTES: i32 = N * 4
+const PIXEL_OFF: i32 = SAMPLE_BYTES
 
 extern fn sin(x: f64) -> f64
 extern fn cos(x: f64) -> f64
-extern fn sqrt(x: f64) -> f64
 extern fn log10(x: f64) -> f64
-extern fn floor(x: f64) -> f64
-extern fn min_f64(a: f64, b: f64) -> f64
-extern fn max_f64(a: f64, b: f64) -> f64
 
+# x with its low `bits` bits in reverse order: the FFT's input order.
 fn brev(x: i32, bits: i32) -> i32
   mut v = x
   mut r = 0
-  mut i = 0
-  while i < bits
-    r = r * 2 + v % 2
-    v = v / 2
-    i = i + 1
+  for i in 0..bits
+    r = (r << 1) | (v & 1)
+    v >>= 1
   r
 
 fn clamp01(x: f64) -> f64
-  min_f64(1.0, max_f64(0.0, x))
+  min(1.0, max(0.0, x))
 
-fn abs_diff(a: f64, b: f64) -> f64
-  if a >= b
-    return a - b
-  b - a
-
-fn heat_r(t: f64) -> u32
-  u32(floor(clamp01(1.5 - abs_diff(t, 0.75) * 4.0) * 255.0))
-
-fn heat_g(t: f64) -> u32
-  u32(floor(clamp01(1.5 - abs_diff(t, 0.5) * 4.0) * 255.0))
-
-fn heat_b(t: f64) -> u32
-  u32(floor(clamp01(1.5 - abs_diff(t, 0.25) * 4.0) * 255.0))
+# A heat map: blue, then green, then red as t goes from 0 to 1.
+fn heat(t: f64, center: f64) -> u32
+  u32(floor(clamp01(1.5 - abs(t - center) * 4.0) * 255.0))
 
 fn fft(re: f64[], im: f64[])
-  mut i = 0
-  while i < N
+  for i in 0..N
     let j = brev(i, LOG2N)
     if i < j
       let tr = re[i]
@@ -61,34 +45,29 @@ fn fft(re: f64[], im: f64[])
       let ti = im[i]
       im[i] = im[j]
       im[j] = ti
-    i = i + 1
 
   mut len = 2
   while len <= N
     let half = len / 2
-    let ang = 0.0 - 2.0 * PI / f64(len)
+    let ang = -2.0 * PI / f64(len)
     let wlen_r = cos(ang)
     let wlen_i = sin(ang)
     mut i0 = 0
     while i0 < N
       mut wr = 1.0
       mut wi = 0.0
-      mut k = 0
-      while k < half
+      for k in 0..half
         let p = i0 + k
         let q = p + half
         let tr = wr * re[q] - wi * im[q]
         let ti = wr * im[q] + wi * re[q]
         re[q] = re[p] - tr
         im[q] = im[p] - ti
-        re[p] = re[p] + tr
-        im[p] = im[p] + ti
-        let nwr = wr * wlen_r - wi * wlen_i
-        wi = wr * wlen_i + wi * wlen_r
-        wr = nwr
-        k = k + 1
-      i0 = i0 + len
-    len = len * 2
+        re[p] += tr
+        im[p] += ti
+        (wr, wi) = (wr * wlen_r - wi * wlen_i, wr * wlen_i + wi * wlen_r)
+      i0 += len
+    len *= 2
 
 # Scroll image down one row (overlap-safe). New spectrum is written at the top.
 export fn scroll_down(width: i32, height: i32)
@@ -103,20 +82,16 @@ export fn analyze(width: i32) -> i32
   let px = view_u8(PIXEL_OFF)
   let re = f64[N]
   let im = f64[N]
-  mut i = 0
-  while i < N
+  for i in 0..N
     let t = f64(i) / f64(N)
     let w = 0.5 - 0.5 * cos(2.0 * PI * t)
     re[i] = samples[i] * w
-    im[i] = 0.0
-    i = i + 1
 
   fft(re, im)
 
   mut peak = 0
-  mut peak_v = 0.0 - 1000.0
-  mut x = 0
-  while x < width
+  mut peak_v = -1000.0
+  for x in 0..width
     let bin = 1 + (x * ((N / 2) - 1)) / width
     let mag = sqrt(re[bin] * re[bin] + im[bin] * im[bin])
     let db = 20.0 * log10(mag + EPS)
@@ -125,11 +100,10 @@ export fn analyze(width: i32) -> i32
       peak_v = db
       peak = bin
     let o = x * 4
-    px[o] = heat_r(t)
-    px[o + 1] = heat_g(t)
-    px[o + 2] = heat_b(t)
+    px[o] = heat(t, 0.75)
+    px[o + 1] = heat(t, 0.5)
+    px[o + 2] = heat(t, 0.25)
     px[o + 3] = 255
-    x = x + 1
   peak
 
 export fn sample_bytes() -> i32

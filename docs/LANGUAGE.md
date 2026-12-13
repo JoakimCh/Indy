@@ -159,14 +159,22 @@ mut score = 0
 score = 10
 ```
 
-`const` is a name for a literal at the top of the file, outside any function. The right-hand side is a number, `true`, `false`, or a string with no interpolation. Other functions can read it. Nothing can assign to it.
+`const` names a value that is known before the program runs. It is declared at the top of the file, outside any function, and nothing can assign to it. The right-hand side can be a number, `true`, `false`, a string with no interpolation, or an expression built from those and other consts: arithmetic, bit operations, comparisons, `and`, `or`, `not`, `+` on strings, and number conversions such as `f64(N)`. The compiler works it out once, so using `N` costs the same as writing `6144`.
 
 ```text
 const LIMIT: i32 = 10
 const GREETING = "hello"
+
+const W: i32 = 96
+const H: i32 = 64
+const N: i32 = W * H          # 6144
+const PIXELS: i32 = N * 2     # a byte offset after two grids
+const STEP: f64 = 1.0 / f64(W)
 ```
 
-A `const` can also be an array of number literals. It is built once, when the program starts, and nothing can write into it. Use it for lookup tables such as round constants or S-boxes.
+A const can use one declared below it, or one from a module (`math.SIDE`). A const that depends on itself, divides by zero, or calls a function is an error. A global variable can start from the same kind of expression: `global mut left: i32 = N`.
+
+A `const` can also be an array of numbers, each a literal or a const expression. It is built once, when the program starts, and nothing can write into it. Use it for lookup tables such as round constants or S-boxes.
 
 ```text
 const K: i32[] = [0x428a2f98, 0x71374491, 0xb5c0fbcf]
@@ -374,7 +382,7 @@ An `Option` or `Result` of a number is a small struct on the heap, but often it 
 
 ### Recursion
 
-A call is a real call. A deep recursion can run out of stack. In an optimized build, a function that returns a call to itself (`return gcd(b, a % b)`) jumps back to its start instead. So does one whose result is `x + self(...)`, `x * self(...)`, or the same with `&`, `|`, or `^`, for `i32` and `i64`. `count(n - 1) + 1` then runs in constant stack for any `n`.
+A call is a real call. A deep recursion can run out of stack. In an optimized build, a function that returns a call to itself (`return gcd(b, a % b)`, or `if b == 0 then a else gcd(b, a % b)` as its last line) jumps back to its start instead. So does one whose result is `x + self(...)`, `x * self(...)`, or the same with `&`, `|`, or `^`, for `i32` and `i64`. `count(n - 1) + 1` then runs in constant stack for any `n`.
 
 ### print and str
 
@@ -467,7 +475,7 @@ module math
     ticks
 ```
 
-`main` reads and writes that as `math.ticks`. The value starts as a literal (`0`, `1.5`, `true`, `"hi"`).
+`main` reads and writes that as `math.ticks`. The value starts as a literal (`0`, `1.5`, `true`, `"hi"`) or a [const expression](#let-mut-and-const).
 
 ### A module in another file
 
@@ -754,6 +762,8 @@ You don't have to use the rotate builtins. An optimized build recognizes a rotat
 `select(c, a, b)` is `a` when `c` is true and `b` otherwise. It is the same choice as an `if` that gives a value, but it evaluates both `a` and `b` and then picks one, without a branch. That is faster in a tight loop when the condition is unpredictable. Use `if` when one side is expensive or has an effect.
 
 `min(a, b)`, `max(a, b)`, and `abs(x)` work on every number type, `f64` included. They compare `u32` and `u64` as unsigned. `abs` of the smallest `i32` is itself, because its positive value does not fit.
+
+`sqrt(x)`, `floor(x)`, `ceil(x)`, `trunc(x)`, and `round(x)` take and give an `f64`, and each is one WebAssembly instruction. `trunc` drops the fraction, so `trunc(-1.7)` is `-1.0`. `round` goes to the nearest whole number, and a half goes to the even one: `round(2.5)` is `2.0` and `round(3.5)` is `4.0`. `sin`, `cos`, `exp`, `log`, and `pow` have no instruction; they come from JavaScript (see [Calling JavaScript](#calling-javascript-and-being-called)).
 
 To read an `i32` or `i64` as unsigned for one operation, convert it: `u32(x) / u32(y)`, `u32(a) < u32(b)`. When a value is always unsigned, declare it `u32` or `u64` and use the ordinary operators.
 
@@ -1536,7 +1546,11 @@ Use `+`, `-`, `*`, and `/` between two `f32x4` values. To combine a vector with 
 | `f32x4_splat(value)` | Rounds a scalar to `f32` and copies it to all four lanes. |
 | `f32x4_add`, `f32x4_sub`, `f32x4_mul`, `f32x4_div` | Perform arithmetic independently in each lane at `f32` precision. |
 | `f32x4_eq`, `f32x4_ne`, `f32x4_lt`, `f32x4_le`, `f32x4_gt`, `f32x4_ge` | Compare two vectors and return a `mask32x4`. |
+| `f32x4_sqrt`, `f32x4_abs`, `f32x4_neg`, `f32x4_floor`, `f32x4_ceil`, `f32x4_trunc` | Apply the function to each lane. |
+| `f32x4_min(a, b)`, `f32x4_max(a, b)` | The smaller or larger value in each lane. |
 | `f32x4_select(yes, no, mask)` | Chooses a lane from `yes` where the mask is true and from `no` elsewhere. |
+| `mask32x4_and(a, b)`, `mask32x4_or(a, b)`, `mask32x4_not(m)` | Combine masks lane by lane. |
+| `mask32x4_any(m)`, `mask32x4_all(m)` | `true` when any lane, or every lane, of the mask is true. Use `any` to skip work no lane needs. |
 | `f32x4_extract_lane(v, lane)` / `f32x4_replace_lane(v, lane, x)` | Extracts a lane as `f64`, or returns a vector with one lane replaced. The lane must be an integer literal from 0 to 3. |
 
 Loads and stores check that all four elements fit. The index does not need to be a multiple of four. Process complete groups in a vector loop and handle any remaining elements separately, as in the [SIMD particle example](../examples/lab/arena_particles_simd.indy).
@@ -1636,7 +1650,7 @@ The calls go through the `"indy:fn"` import module, which `load` in `src/indy-ru
 
 `export fn` is the opposite direction: JavaScript can call it. `fn main` is exported even without the keyword.
 
-A small math and time library lives in `src/indy-stdlib.js` (`sin`, `floor`, `random`, and others). It is not linked unless the host passes it in. The matching `extern fn` lines are in that file as `indyStdlibExterns`. Details and `memViews` are in [HOST.md](HOST.md).
+A small math and time library lives in `src/indy-stdlib.js` (`sin`, `cos`, `exp`, `pow`, `random`, `now_ms`, and others). It is not linked unless the host passes it in. The matching `extern fn` lines are in that file as `indyStdlibExterns`. Details and `memViews` are in [HOST.md](HOST.md).
 
 ## Mistakes the compiler names directly
 
