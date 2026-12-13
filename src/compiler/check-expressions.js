@@ -30,6 +30,10 @@ import {
 import { currentMod, lookupName, moduleRecord, visibleMember } from "./resolve-names.js";
 import { SIMD_ARITHMETIC } from "./simd.js";
 import { inferTypeArgs, instantiateFunction, genericMethod } from "./generics.js";
+import {
+  arrayToList, arrayToSet, becomeEquals, becomeMethodCall, becomeNotEq, compareByCmp,
+  indexToTypeArgs, qualifyVariant, rangeToSlice,
+} from "./rewrite.js";
 
 const BUILTIN_TYPE_NAMES = new Set([
   "i32", "i64", "u32", "u64", "f64", "bool", "string", "Extern",
@@ -273,14 +277,6 @@ export function checkBounds(bounds, params, args, ctx, span, label) {
 export function indexMethod(type, name, ctx) {
   if (type?.kind !== "struct" || enumOf(type, ctx)) return null;
   return findMethod(type, name, ctx);
-}
-
-/** Turns the node into the call object.name(...args), in place. */
-export function becomeMethodCall(node, object, name, args) {
-  const span = node.span;
-  for (const key of Object.keys(node)) delete node[key];
-  Object.assign(node, { kind: "Call", callee: { kind: "Member", object, name, span }, args, span });
-  return node;
 }
 
 /** The type of a named function used as a value, as in xs.sort_by(shorter). */
@@ -813,27 +809,13 @@ function checkExpression(expr, env, ctx, tools, expected) {
       if (setDef?.template?.name === "$std.Set") {
         // [1, 2, 3] where a Set is wanted: the List of them, made a set.
         const list = instantiateStruct(ctx.structs.get("$std.List"), setDef.typeArgs, ctx.structs, ctx.profile, expr.span);
-        const object = { kind: "ArrayLit", elements: expr.elements, span: expr.span };
-        const span = expr.span;
-        for (const key of Object.keys(expr)) delete expr[key];
-        Object.assign(expr, { kind: "Call", callee: { kind: "Member", object, name: "to_set", span, listType: list }, args: [], span });
+        const object = arrayToSet(expr, list);
         typeOfExpr(object, env, ctx, tools, list);
         return typeOfExpr(expr, env, ctx, tools, expected);
       }
       if (context?.kind === "struct" && ctx.structs.get(context.name)?.template?.name === "$std.List") {
         // [1, 2, 3] where a List is wanted builds one: List(items: [1, 2, 3], len: 3).
-        const span = expr.span;
-        const items = { kind: "ArrayLit", elements: expr.elements, span };
-        for (const key of Object.keys(expr)) delete expr[key];
-        Object.assign(expr, {
-          kind: "StructNew",
-          name: context.name,
-          args: [
-            { kind: "LabeledArg", name: "items", value: items, span },
-            { kind: "LabeledArg", name: "len", value: { kind: "IntLit", value: items.elements.length, span }, span },
-          ],
-          span,
-        });
+        arrayToList(expr, context.name);
         return typeOfExpr(expr, env, ctx, tools, expected);
       }
       if (!expr.elements.length && context?.kind !== "array") {
@@ -856,10 +838,7 @@ function checkExpression(expr, env, ctx, tools, expected) {
       const found = ctx.structs.get(name) ?? ctx.structs.get(`$std.${name}`);
       if (!found && STD_VARIANTS[expr.name] && !lookupName(expr.name, env, ctx)) {
         // Some(3): a variant of Option, written alone.
-        const span = expr.span;
-        const args = expr.args;
-        for (const key of Object.keys(expr)) delete expr[key];
-        Object.assign(expr, { kind: "Call", callee: { kind: "Member", object: { kind: "Ident", name: STD_VARIANTS[name], span }, name, span }, args, span });
+        qualifyVariant(expr, STD_VARIANTS[name], name);
         return typeOfExpr(expr, env, ctx, tools, expected);
       }
       if (!found) err(`unknown struct '${expr.name}'`, expr.span);
@@ -966,9 +945,7 @@ function checkExpression(expr, env, ctx, tools, expected) {
         // largest[Point]: a type given to a generic function, not an index.
         const hit = lookupName(expr.object.name, env, ctx);
         if (hit?.kind === "func" && hit.fn.generic) {
-          const { object, span } = expr;
-          for (const key of Object.keys(expr)) delete expr[key];
-          Object.assign(expr, object, { typeArgs: [asType], span });
+          indexToTypeArgs(expr, asType);
           return typeOfExpr(expr, env, ctx, tools, expected);
         }
       }
@@ -991,14 +968,7 @@ function checkExpression(expr, env, ctx, tools, expected) {
       const isList = object.kind === "struct" && ctx.structs.get(object.name)?.template?.name === "$std.List";
       if (isList || (object.kind === "string" && !expr.end)) {
         // xs[a..b] on a List is xs.slice(a, b), a new List; xs[a..] is xs.slice_from(a).
-        const { object: obj, start, end, span } = expr;
-        for (const key of Object.keys(expr)) delete expr[key];
-        Object.assign(expr, {
-          kind: "Call",
-          callee: { kind: "Member", object: obj, name: end ? "slice" : "slice_from", span },
-          args: end ? [start, end] : [start],
-          span,
-        });
+        rangeToSlice(expr);
         return typeOfExpr(expr, env, ctx, tools, expected);
       }
       if (object.kind !== "memslice" && object.kind !== "string" && object.kind !== "array") {
@@ -1081,11 +1051,7 @@ function checkExpression(expr, env, ctx, tools, expected) {
         const t = typeOfExpr(a, env, ctx, tools);
         tools.calls.delete(expr);
         if (keyMethods(t, ctx)) becomeMethodCall(expr, a, "eq", [b]);
-        else {
-          const span = expr.span;
-          for (const key of Object.keys(expr)) delete expr[key];
-          Object.assign(expr, { kind: "Binary", op: "==", left: a, right: b, span });
-        }
+        else becomeEquals(expr, a, b);
         return typeOfExpr(expr, env, ctx, tools);
       } else if (fn.resize) {
         if (expr.args.length !== 3) err("__resize takes an array, a length, and a fill value", expr.span);
@@ -1227,16 +1193,9 @@ function checkExpression(expr, env, ctx, tools, expected) {
         const ordered = operatorMethod(lt, rt, expr.op, ctx);
         if (ordered) {
           // a < b on a struct with cmp is a.cmp(b) < 0; a == b with eq is a.eq(b).
-          const call = { kind: "Call", callee: { kind: "Member", object: expr.left, name: ordered, span: expr.span }, args: [expr.right], span: expr.span };
-          if (ordered === "cmp") {
-            expr.left = call;
-            expr.right = { kind: "IntLit", value: 0, raw: "0", span: expr.span };
-          } else if (expr.op === "==") {
-            becomeMethodCall(expr, call.callee.object, "eq", call.args);
-          } else {
-            for (const key of Object.keys(expr)) if (key !== "span") delete expr[key];
-            Object.assign(expr, { kind: "Unary", op: "not", expr: call });
-          }
+          if (ordered === "cmp") compareByCmp(expr);
+          else if (expr.op === "==") becomeMethodCall(expr, expr.left, "eq", [expr.right]);
+          else becomeNotEq(expr);
           return typeOfExpr(expr, env, ctx, tools, expected);
         }
         if (lt.kind === "struct" && enumOf(lt, ctx) && expr.op !== "==" && expr.op !== "!=") err(`${typeName(lt)} values support only == and !=; use match to look inside`, expr.span);

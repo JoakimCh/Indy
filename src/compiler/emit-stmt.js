@@ -1,6 +1,7 @@
 /** Wasm for statements: let, assignment, if, match, return, and calls expanded in place. */
 import { typeError as err, typeEquals, isAssignable, typeName, tyI32, isLinearView, memViewElementType, isNumeric, isInt, isWide, conversionHint, wasmKind, isNullable, asNullable, refNeedsInit, nullReps } from "./types.js";
-import { checkIndex, checkMatch, enumOf, isCatchAll, matchIsExhaustive, indexMethod, becomeMethodCall, freeNames, subscriptAsIndex, typeOfExpr, noteType } from "./check-expressions.js";
+import { checkIndex, checkMatch, enumOf, isCatchAll, matchIsExhaustive, indexMethod, freeNames, subscriptAsIndex, typeOfExpr, noteType } from "./check-expressions.js";
+import { becomeMethodCall } from "./rewrite.js";
 import { lookupName, moduleRecord, visibleMember } from "./resolve-names.js";
 import { ARENA_MODULE } from "./arena.js";
 import { STD_MODULE } from "./std.js";

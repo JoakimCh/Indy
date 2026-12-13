@@ -1,6 +1,7 @@
 /** Wasm for loops: while, for over ranges, arrays, Lists, and Maps, with hoisting and unrolling. */
 import { typeError as err, typeName, tyI32, isLinearView, memViewStride, memViewElementType } from "./types.js";
-import { enumOf, indexMethod, becomeMethodCall, typeOfExpr } from "./check-expressions.js";
+import { enumOf, indexMethod, typeOfExpr } from "./check-expressions.js";
+import { becomeMethodCall } from "./rewrite.js";
 import { lookupName } from "./resolve-names.js";
 import { emitExpression, popLabel, pushLabel } from "./emit-expr.js";
 import { constTableOf, constValue, emitSliceLength, emitViewLoad, nonNegative, nonNegativeLiteral } from "./emit-memory.js";
