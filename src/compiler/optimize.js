@@ -174,7 +174,110 @@ function strengthReduce(fn) {
   fn.body = out;
 }
 
-export function optimizeFunctions(functions) {
+/**
+ * Structs that never leave the function become locals, one per field.
+ * A local qualifies when every value put in it is a struct.new made right
+ * there (or a copy of another such local), and every read of it is followed
+ * by a struct.get (or is such a copy). Option and Result values that a small
+ * function returns and its caller matches on then cost no allocation.
+ */
+function scalarReplace(fn, heapTypes) {
+  const body = fn.body;
+  const info = new Map(); // local -> { typeIdx, bad, copies: Set }
+  const isStruct = (t) => t && (t.kind === "struct" || (t.kind === "nullable" && t.inner?.kind === "struct"));
+  fn.allLocals.forEach((loc, i) => {
+    if (i >= fn.params.length && isStruct(loc.type)) info.set(i, { typeIdx: null, bad: false, copies: new Set() });
+  });
+  if (!info.size) return;
+  const note = (local, typeIdx) => {
+    const r = info.get(local);
+    if (!r) return;
+    if (r.typeIdx !== null && r.typeIdx !== typeIdx) r.bad = true;
+    r.typeIdx = typeIdx;
+  };
+  const bad = (local) => {
+    if (info.has(local)) info.get(local).bad = true;
+  };
+  // What reads the value of local.get at i: the index after any ref.as_non_null.
+  const reader = (i) => (body[i + 1]?.op === "ref.as_non_null" ? i + 2 : i + 1);
+  for (let i = 0; i < body.length; i++) {
+    const ins = body[i];
+    if (ins.op === "local.tee") bad(ins.index);
+    if (ins.op === "local.set" && info.has(ins.index)) {
+      const prev = body[i - 1];
+      if (prev?.op === "struct.new") note(ins.index, prev.typeIdx);
+      else if (prev?.op === "unreachable") continue;
+      else {
+        // A copy: local.get m [ref.as_non_null] local.set here.
+        const at = prev?.op === "ref.as_non_null" ? i - 2 : i - 1;
+        const from = body[at];
+        if (from?.op !== "local.get" || !info.has(from.index) || reader(at) !== i) bad(ins.index);
+      }
+    }
+    if (ins.op === "local.get" && info.has(ins.index)) {
+      const next = body[reader(i)];
+      if (next?.op === "struct.get") note(ins.index, next.typeIdx);
+      else if (next?.op === "local.set" && info.has(next.index)) {
+        info.get(ins.index).copies.add(next.index);
+        info.get(next.index).copies.add(ins.index);
+      } else bad(ins.index);
+    }
+  }
+  // A copy joins two locals: both qualify, with one struct type, or neither.
+  for (let changed = true; changed; ) {
+    changed = false;
+    for (const r of info.values()) {
+      for (const other of r.copies) {
+        const o = info.get(other);
+        if (r.typeIdx === null && o.typeIdx !== null) { r.typeIdx = o.typeIdx; changed = true; }
+        if ((o.bad || (o.typeIdx !== null && o.typeIdx !== r.typeIdx)) && !r.bad) { r.bad = true; changed = true; }
+      }
+    }
+  }
+  const fields = new Map();
+  for (const [local, r] of info) {
+    if (r.bad || r.typeIdx === null) continue;
+    const heap = heapTypes[r.typeIdx];
+    if (heap?.kind !== "struct" || heapTypes.some((h) => h?.supertype === r.typeIdx)) continue;
+    fields.set(local, heap.fields.map((f, k) => {
+      const index = fn.allLocals.length;
+      fn.allLocals.push({ name: `${fn.allLocals[local].name}.${f.name ?? k}`, type: refNeedsInit(f.type) ? asNullable(f.type) : f.type, mutable: true });
+      return { index, nonNull: refNeedsInit(f.type) };
+    }));
+  }
+  if (!fields.size) return;
+  const out = [];
+  for (let i = 0; i < body.length; i++) {
+    const ins = body[i];
+    const next = body[i + 1];
+    if (ins.op === "struct.new" && next?.op === "local.set" && fields.has(next.index)) {
+      for (const f of [...fields.get(next.index)].reverse()) out.push({ op: "local.set", index: f.index });
+      i++;
+      continue;
+    }
+    if (ins.op === "local.set" && fields.has(ins.index)) continue; // after unreachable
+    if (ins.op === "local.get" && fields.has(ins.index)) {
+      const at = reader(i);
+      const user = body[at];
+      if (user.op === "struct.get") {
+        const f = fields.get(ins.index)[user.fieldIdx];
+        out.push({ op: "local.get", index: f.index });
+        if (f.nonNull) out.push({ op: "ref.as_non_null" });
+      } else {
+        const to = fields.get(user.index);
+        fields.get(ins.index).forEach((f, k) => out.push({ op: "local.get", index: f.index }, { op: "local.set", index: to[k].index }));
+      }
+      i = at;
+      continue;
+    }
+    out.push(ins);
+  }
+  fn.body = out;
+  fn.locals = fn.allLocals.slice(fn.params.length);
+}
+
+export function optimizeFunctions(functions, heapTypes = null) {
   inlineSmallFunctions(functions);
+  if (heapTypes) for (const fn of functions) scalarReplace(fn, heapTypes);
   for (const fn of functions) strengthReduce(fn);
 }

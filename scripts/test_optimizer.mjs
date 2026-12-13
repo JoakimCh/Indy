@@ -482,6 +482,33 @@ export fn kept(n: i32) -> i32
   assert.equal(fast.kept(4), 4);
 }
 
+// An Option or Result that a small function returns and the caller takes
+// apart at once is never made: its fields stay in locals.
+{
+  const src = `fn digit(c: i32) -> Option[i32]
+  if c >= 48 and c <= 57 then Some(c - 48) else None
+fn half(n: i32) -> Result[i32, string]
+  if n % 2 == 0
+    return Ok(n / 2)
+  Err("odd")
+export fn sum(n: i32) -> i32
+  mut s = 0
+  for i in 0..n
+    match digit(i)
+      Some(d) => s += d
+      None => s += 0
+    if let Ok(h) = half(i)
+      s += h
+  s
+`;
+  const wat = compile(src).wat;
+  const ops = (name) => wat.split(`(func $${name} `)[1].split("(func ")[0];
+  assert.doesNotMatch(ops("sum"), /struct\.new/, "no Option or Result is allocated in sum");
+  const fast = await instantiate(src, true);
+  const slow = await instantiate(src, false);
+  for (const n of [0, 1, 50, 60, 100]) assert.equal(fast.sum(n), slow.sum(n));
+}
+
 const large = await instantiate(manyFunctions + `export fn text() -> string\n  "${longString}"\n`, true);
 assert.equal(large.f0(), 0);
 assert.equal(large.f2999(), 2999);

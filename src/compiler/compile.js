@@ -1407,7 +1407,7 @@ function lower(program, ctx, optimize, checkOnly = false) {
   if (errors.length) throw combinedError(errors);
   const usesArena = funcIris.some((fn) => fn.name.startsWith(`${ARENA_MODULE}.`));
 
-  if (optimize) optimizeFunctions(funcIris);
+  if (optimize) optimizeFunctions(funcIris, heapTypes);
   {
     funcIris = retainUsedLibraryFunctions(funcIris);
     funcIris.forEach(({ name }, index) => funcIndex.set(name, index));
@@ -4574,6 +4574,7 @@ function emitStmtCode(stmt, ctxx) {
           err(`return ${typeName(t)} but expected ${typeName(expectedReturn)}${conversionHint(t, expectedReturn)}`, stmt.span);
         }
         if (emitTailReturn(stmt.value, ctxx, state)) return true;
+        if (emitBranchedReturn(stmt.value, ctxx, state)) return true;
         emitExpr(stmt.value, expectedReturn);
       } else if (expectedReturn.kind !== "void") {
         err("missing return value", stmt.span);
@@ -4598,6 +4599,7 @@ function emitStmtCode(stmt, ctxx) {
       const t = typeExpr(stmt.expr, implicitResult ? expectedReturn : null);
       if (implicitResult && isAssignable(t, expectedReturn)) {
         if (emitTailReturn(stmt.expr, ctxx, state)) return true;
+        if (emitBranchedReturn(stmt.expr, ctxx, state)) return true;
         emitExpr(stmt.expr, expectedReturn);
         emitReturn(state);
         return true;
@@ -4960,6 +4962,35 @@ function emitTailReturn(expr, ctxx, state) {
     body.push({ op: "local.get", index }, { op: "local.set", index: tail.params[i].index });
   });
   body.push({ op: "br", depth: branchDepth(state, tail.labelIdx) });
+  return true;
+}
+
+/**
+ * return if c then Some(x) else None: each side returns on its own, so the
+ * struct each one makes goes straight out. Once the function is expanded
+ * into its caller, the optimizer can then keep the fields in locals.
+ */
+function emitBranchedReturn(expr, ctxx, state) {
+  const { tools, ctx } = ctxx;
+  if (!tools.optimize || expr.kind !== "IfExpr" || !expr.else) return false;
+  const t = ctxx.typeExpr(expr, ctxx.expectedReturn);
+  const def = t.kind === "struct" ? ctx.structs.get(t.name) : null;
+  if (!def?.enum || def.unitEnum || nullReps.has(def.name)) return false;
+  const { body } = state;
+  const side = (value) => {
+    if (emitTailReturn(value, ctxx, state) || emitBranchedReturn(value, ctxx, state)) return;
+    ctxx.emitExpr(value, ctxx.expectedReturn);
+    emitReturn(state);
+  };
+  ctxx.emitExpr(expr.cond);
+  body.push({ op: "if", result: null });
+  pushLabel(state, "if");
+  side(expr.then);
+  body.push({ op: "else" });
+  side(expr.else);
+  body.push({ op: "end" });
+  popLabel(state);
+  body.push({ op: "unreachable" });
   return true;
 }
 

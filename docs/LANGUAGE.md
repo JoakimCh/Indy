@@ -368,6 +368,8 @@ When a lambda is written straight into a call, as in `xs.map(fn(x) => x * 2)`, a
 
 A chain of these runs as one loop when every lambda in it only computes a value: it has one value after `=>`, reads no `mut` variable, and calls only built-in and library functions. `xs.filter(fn(x) => x > 0).map(fn(x) => x * k).reduce(0, fn(a, b) => a + b)` then makes no List on the way; it tests, scales, and adds each item in turn. `map` and `filter` can start the chain, and it can end in `map`, `filter`, `reduce`, `count`, `any`, `all`, `find`, or `each`. Since such lambdas cannot change anything, the result is the same as running each step over the whole list.
 
+An `Option` or `Result` of a number is a small struct on the heap, but often it is never made. When a small function returns one and the caller takes it apart straight away, with `match`, `if let`, or `?`, the optimizer copies the function into the caller and keeps the tag and the value in locals. A value that is stored, passed on, or returned from a function that is not copied is still made.
+
 `xs.map[string](f)` gives a generic method's types by hand, for when they cannot be worked out, as with a lambda whose body is on its own lines.
 
 ### Recursion
