@@ -1,0 +1,26 @@
+fn walk(a: i32, b: i32, s: i32) -> string
+  mut out = ""
+  for i in a..b by s
+    out = out + str(i) + " "
+  out
+
+fn walk_to(a: i32, b: i32, s: i32) -> string
+  mut out = ""
+  for i in a..=b by s
+    out = out + str(i) + " "
+  out
+
+fn main()
+  # A step known only at run time: its sign picks the direction.
+  print(walk(0, 10, 3))
+  print(walk(10, 0, -2))
+  print(walk(0, 10, -1))
+  print(walk_to(3, 0, -1))
+  print(walk_to(0, 9, 3))
+  let i = 4
+  for i in 0..9 by i
+    print(i)
+  mut n = 0
+  for k in 2147483640..=2147483647 by 3
+    n += 1
+  print(n)

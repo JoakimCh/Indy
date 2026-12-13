@@ -10,7 +10,7 @@ What is planned next, as a checklist. A box is ticked in the commit that finishe
 - [x] **Slices of every number type.** `slice_u8`, `slice_u16`, `slice_i32`, `slice_u32`, `slice_i64` and `slice_u64` join `slice_f32` and `slice_f64`, from `arena_u8(n)` and so on.
 - [x] **Slice methods.** `s.sub(start, n)` and `s.offset` work on every slice type. The old `subslice_f32(s, start, n)` and `slice_offset(s)` still work.
 - [x] **`T?` for every type.** `T?` is the short form of `Option[T]`, so `i32?` is a type and there is one idea of a missing value. `null` is `None`, a `T` becomes `Some` where a `T?` is wanted, `if let`, `??` and `== null` work on both spellings, and `T?` of a reference type is still a nullable reference.
-- [ ] **A step after `by` that is known only at run time.** Today it must be a constant, because its sign decides the direction. Allow any expression, checked once before the loop: a step of 0 panics, and the sign is read then.
+- [x] **A step after `by` that is known only at run time.** Any `i32` expression works. It is read once before the loop: a step of 0 panics, and its sign picks the direction. A constant 0 is still a compile error.
 
 ## WebAssembly features
 

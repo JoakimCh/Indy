@@ -376,6 +376,10 @@ export function emitForRange(stmt, ctxx, state) {
   }
   const step = rangeStep(stmt, ctxx, state);
   if (ctxx.tools.optimize && tryUnrollRange(stmt, ctxx, state)) return;
+  if (step === null) {
+    emitRuntimeStepRange(stmt, ctxx, state);
+    return;
+  }
   if (step !== 1 || stmt.header.inclusive) {
     emitSteppedRange(stmt, ctxx, state, step);
     return;
@@ -431,14 +435,71 @@ export function emitForRange(stmt, ctxx, state) {
   restoreBinding(env, localIndex, mutableLocals, stmt.name, saved);
 }
 
-/** The step of a `for` range: 1, or the constant after `by`. */
+/**
+ * The step of a `for` range: 1, the constant after `by`, or null when the
+ * step is known only at run time.
+ */
 export function rangeStep(stmt, ctxx, state) {
   const step = stmt.header.step;
   if (!step) return 1;
   if (ctxx.typeExpr(step).kind !== "i32") err("the step after by must be an i32", step.span);
   const value = constValue(step, ctxx.env, ctxx.ctx, state);
-  if (value === null || value === 0) err("the step after by must be a constant other than 0, such as 2 or -1", step.span);
+  if (value === 0) err("the step after by cannot be 0", step.span);
   return value;
+}
+
+/**
+ * `for i in a..b by s` where s is known only at run time. The step is read
+ * once, after the start and the end: 0 panics, and its sign picks the
+ * direction. Otherwise the loop is the one emitSteppedRange makes.
+ */
+export function emitRuntimeStepRange(stmt, ctxx, state) {
+  const { body, env, addLocal, localIndex, mutableLocals, emitExpr } = ctxx;
+  const { start, end, inclusive, step } = stmt.header;
+  const saved = saveBinding(env, localIndex, mutableLocals, stmt.name);
+  const endLocal = addLocal(`$end${ctxx.locals.length}`, tyI32(), false);
+  const stepLocal = addLocal(`$step${ctxx.locals.length}`, tyI32(), false);
+  const upLocal = addLocal(`$up${ctxx.locals.length}`, tyI32(), false);
+  const sizeLocal = addLocal(`$size${ctxx.locals.length}`, tyI32(), false);
+  emitExpr(start);
+  emitExpr(end);
+  body.push({ op: "local.set", index: endLocal });
+  // The step is read before the counter is bound, so it sees the outer names.
+  emitExpr(step);
+  body.push({ op: "local.tee", index: stepLocal }, { op: "i32.eqz" }, { op: "if", result: null });
+  body.push({ op: "string.const", value: ctxx.tools.intern("the step after by is 0") });
+  body.push({ op: "call_import", importKey: "env.__indy_panic" }, { op: "unreachable" }, { op: "end" });
+  const idx = addLocal(stmt.name, tyI32(), true, stmt.span);
+  env.types.set(stmt.name, tyI32());
+  body.push({ op: "local.set", index: idx });
+  const get = (index) => ({ op: "local.get", index });
+  body.push(get(stepLocal), { op: "i32.const", value: 0 }, { op: "i32.gt_s" }, { op: "local.set", index: upLocal });
+  // The size of one step: |step|, read as unsigned so the smallest i32 works.
+  body.push(get(stepLocal), { op: "i32.const", value: 0 }, get(stepLocal), { op: "i32.sub" }, get(upLocal), { op: "select" });
+  body.push({ op: "local.set", index: sizeLocal });
+  body.push({ op: "block" });
+  pushLabel(state, "break");
+  // Skip the loop when the range is empty.
+  body.push(get(idx), get(endLocal), { op: inclusive ? "i32.gt_s" : "i32.ge_s" });
+  body.push(get(idx), get(endLocal), { op: inclusive ? "i32.lt_s" : "i32.le_s" });
+  body.push(get(upLocal), { op: "select" }, { op: "br_if", depth: 0 });
+  body.push({ op: "loop" });
+  pushLabel(state, "loop");
+  emitForBody(stmt, ctxx, state, null);
+  // Stop when the distance left is smaller than one step (or equal, when
+  // the end itself is excluded).
+  body.push(get(endLocal), get(idx), { op: "i32.sub" });
+  body.push(get(idx), get(endLocal), { op: "i32.sub" });
+  body.push(get(upLocal), { op: "select" });
+  body.push(get(sizeLocal), { op: inclusive ? "i32.lt_u" : "i32.le_u" });
+  body.push({ op: "br_if", depth: 1 });
+  body.push(get(idx), get(stepLocal), { op: "i32.add" });
+  body.push({ op: "local.set", index: idx }, { op: "br", depth: 0 });
+  body.push({ op: "end" });
+  popLabel(state);
+  body.push({ op: "end" });
+  popLabel(state);
+  restoreBinding(env, localIndex, mutableLocals, stmt.name, saved);
 }
 
 /**
