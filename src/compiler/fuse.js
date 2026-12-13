@@ -57,7 +57,7 @@ function computesOnly(lambda, env, ctx, tools, state) {
       const target = tools.calls.get(node);
       const fn = target?.fn;
       const plain = fn && !target.closure && !fn.extern &&
-        (fn.builtin || fn.intrinsic || fn.convert || fn.node?.moduleName === STD_MODULE) &&
+        (fn.builtin || fn.convert || fn.node?.moduleName === STD_MODULE) &&
         !(fn.params ?? []).some((p) => p.type?.kind === "func") &&
         fn.name !== "print" && fn.name !== "panic";
       if (!target || (!plain && !target.constructorExpr && !target.variant)) ok = false;

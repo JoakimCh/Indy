@@ -170,7 +170,6 @@ export function lower(program, ctx, optimize, checkOnly = false) {
   for (const fn of program.funcs) {
     if (!fn.extern) continue;
     const info = ctx.funcs.get(fn.name);
-    if (info.intrinsic) continue;
     imports.push({
       module: info.importModule,
       name: fn.name,

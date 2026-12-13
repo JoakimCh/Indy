@@ -164,7 +164,7 @@ export fn folded() -> f64
   for i in 0..s.len
     s[i] = 0.0
   for i in 0..s.len / 4
-    s[i * 4 + 3] = i32_f64(i)
+    s[i * 4 + 3] = f64(i)
     s[i * 4 + 3] += 2.0
   mut sum = 0.0
   for i in 1..s.len - 1
@@ -270,10 +270,10 @@ export fn check_${i}(length: i32) -> i32
   arena_reset()
   let s = arena_f32(length)
   for j in 0..s.len
-    s[j] = i32_f64(j + 1)
+    s[j] = f64(j + 1)
   mut total = 0
   for i in ${c.start}..${c.bound}
-    total += f64_i32(s[i * ${c.stride} + ${c.lane}])
+    total += i32(s[i * ${c.stride} + ${c.lane}])
   total
 `).join("");
 
@@ -311,7 +311,7 @@ export fn select(start: i32, end: i32) -> f64
   arena_reset()
   let samples = arena_f32(5)
   for i in 0..samples.len
-    samples[i] = i32_f64(i + 1)
+    samples[i] = f64(i + 1)
   let view = source(samples)[note(start)..note(end)]
   mut total = 0.0
   for value in view
@@ -328,7 +328,7 @@ export fn capture() -> f64
   mut total = 0.0
   for i, value in items
     items = items[0..0]
-    total += value * i32_f64(i + 1)
+    total += value * f64(i + 1)
   total
 `;
 for (const optimize of [true, false]) {

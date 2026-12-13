@@ -92,10 +92,10 @@ export fn f64_behavior(x: f64) -> f64
   -(x * 1.0)
 
 export fn to_i32(x: f64) -> i32
-  f64_i32(x)
+  i32(x)
 
 export fn to_i64(x: f64) -> i64
-  f64_i64(x)
+  i64(x)
 
 export fn same(a: Extern?, b: Extern?) -> bool
   a == b
@@ -258,13 +258,13 @@ for (const n of [-1, 0, 1, 3, 5, 8]) {
       src += `export fn op${t}_${i}(x: ${t}, y: ${t}) -> ${ret}\n  x ${op} y\n`;
     });
     src += `export fn upd${t}(x: ${t}, y: ${t}) -> ${t}\n  mut a = x\n  a /= y\n  a >>= 1\n  a\n`;
-    src += `export fn tof${t}(x: ${t}) -> f64\n  ${t}_f64(x)\n`;
+    src += `export fn tof${t}(x: ${t}) -> f64\n  f64(x)\n`;
     src += `export fn str${t}(x: ${t}) -> string\n  str(x)\n`;
   }
-  src += "export fn widen(x: u32) -> u64\n  u32_u64(x)\n";
-  src += "export fn narrow(x: u64) -> u32\n  u64_u32(x)\n";
-  src += "export fn tou32(x: f64) -> u32\n  f64_u32(x)\n";
-  src += "export fn tou64(x: f64) -> u64\n  f64_u64(x)\n";
+  src += "export fn widen(x: u32) -> u64\n  u64(x)\n";
+  src += "export fn narrow(x: u64) -> u32\n  u32(x)\n";
+  src += "export fn tou32(x: f64) -> u32\n  u32(x)\n";
+  src += "export fn tou64(x: f64) -> u64\n  u64(x)\n";
   for (const optimize of [true, false]) {
     const mod = await instantiate(src, optimize);
     for (const [t, b] of [["u32", 32], ["u64", 64]]) {

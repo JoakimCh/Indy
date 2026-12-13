@@ -15,13 +15,13 @@ module custom
 fn main()
   mut i = 0
   while i < 2
-    print(i32_f64(counter))
+    print(f64(counter))
     advance()
     i++
   mut n = 0
   i = 0
   while i < 3
-    print(i32_f64(n))
+    print(f64(n))
     if false
       print("unreachable")
     elif i < 2

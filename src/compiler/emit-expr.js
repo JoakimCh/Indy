@@ -367,13 +367,6 @@ export function emitExpression(expr, env, ctx, tools, state, expected = null) {
         if (op && op !== "nop") body.push({ op });
         break;
       }
-      if (fn.intrinsic) {
-        for (let i = 0; i < expr.args.length; i++) {
-          emitExpression(expr.args[i], env, ctx, tools, state, fn.params[i].type);
-        }
-        if (fn.op !== "nop") body.push({ op: fn.op });
-        break;
-      }
       for (const arg of expr.args) {
         if (arg.kind === "MutArg" && arg.target.kind === "Ident" && state.fnState?.boxedLocals?.has(state.localIndex.get(arg.target.name))) {
           err(`'${arg.target.name}' is used by a lambda, so it cannot be passed as mut; copy it into another local first`, arg.span);

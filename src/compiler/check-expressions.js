@@ -694,6 +694,8 @@ function resolveCall(expr, env, ctx, tools) {
       qualifyStdVariant(callee);
       return resolveCall(expr, env, ctx, tools);
     }
+    const oldConversion = !hit && /^(?:i32|i64|u32|u64|f64)_(i32|i64|u32|u64|f64)$/.exec(callee.name);
+    if (oldConversion) err(`'${callee.name}' is gone: write ${oldConversion[1]}(x), which converts from any number type`, callee.span);
     if (!hit) err(`unknown function '${callee.name}'${variantHint(callee.name, ctx) || didYouMean(callee.name, visibleNames(env, ctx))}`, callee.span);
   } else if (callee.kind === "Member") {
     const variant = variantRef(callee, env, ctx);

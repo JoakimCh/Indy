@@ -5,7 +5,7 @@ What is planned next, as a checklist. A box is ticked in the commit that finishe
 ## Language quirks
 
 - [x] **Globals that hold references.** A top-level, module, or `global` `mut` can start from any value: a struct, an array, a list, a function value, `null`, or a function's result. Values that are not const expressions are computed by a Wasm start function, in declaration order.
-- [ ] **Drop the old conversion names.** `i32_f64(x)`, `f64_i32(x)` and the other `from_to` names do what `f64(x)` and `i32(x)` do. Remove them, with an error that names the replacement.
+- [x] **Drop the old conversion names.** `i32_f64(x)`, `f64_i32(x)` and the other `from_to` names are gone; `f64(x)` and `i32(x)` do the same, and the error for an old name names its replacement.
 - [ ] **A block `if` or `match` can be a function's result.** A one-line `if … then … else` can end a function and give its value, but an indented one needs `return` in each branch. Both forms should work.
 - [ ] **Slices of every number type.** Only `slice_f32` and `slice_f64` exist, so integer tables in the arena are raw byte offsets (the swarm's cell table is one). Add `slice_i32`, `slice_u32`, `slice_i64`, `slice_u8`, and the rest, with `arena_i32(n)` and so on.
 - [ ] **Slice methods.** `s.sub(start, n)` and `s.offset` read better than `subslice_f32(s, start, n)` and `slice_offset(s)`, and they work for every slice type. Keep the old names working for a while.

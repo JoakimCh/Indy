@@ -46,7 +46,7 @@ export function hoistExpr(expr, assigned, ctx, state, env, tools) {
   if (!expr || typeof expr !== "object") return;
   if (expr.kind === "Call" && expr.callee.kind === "Ident" && !assigned.has(expr.callee.name)) {
     const hit = lookupName(expr.callee.name, env, ctx);
-    if (hit?.kind === "func" && hit.fn.intrinsic &&
+    if (hit?.kind === "func" && hit.fn.convert && expr.args.length === 1 &&
         expr.args.every((arg) => exprIsInvariant(arg, assigned, env, ctx))) {
       const type = typeOfExpr(expr, env, ctx, tools);
       const arg = expr.args[0];
@@ -55,8 +55,7 @@ export function hoistExpr(expr, assigned, ctx, state, env, tools) {
       let idx = state.hoistTemps.get(key);
       if (idx === undefined) {
         idx = state.addLocal(`$hoist${state.locals.length}`, type);
-        emitExpression(arg, env, ctx, tools, state, hit.fn.params[0].type);
-        state.body.push({ op: hit.fn.op });
+        emitExpression(expr, env, ctx, tools, state, type);
         state.body.push({ op: "local.set", index: idx });
         state.hoistTemps.set(key, idx);
       }

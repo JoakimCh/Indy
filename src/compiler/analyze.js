@@ -27,14 +27,6 @@ export function conversionOp(from, to) {
   return dst === "i64" ? `i64.extend_i32_${sign}` : "i32.wrap_i64";
 }
 
-export const INTRINSICS = {};
-for (const from of Object.keys(NUMBER_TYPES)) {
-  for (const to of Object.keys(NUMBER_TYPES)) {
-    const op = conversionOp(from, to);
-    if (op) INTRINSICS[`${from}_${to}`] = { params: [NUMBER_TYPES[from]()], ret: NUMBER_TYPES[to](), op };
-  }
-}
-
 /**
  * Integer operations that work on either i32 or i64. The first argument picks
  * the width; a literal in the other position adopts it.
@@ -58,14 +50,6 @@ export const INT_OPS = new Map([
   ["max", { op: "max", arity: 2, numeric: true }],
   ["abs", { op: "abs", arity: 1, numeric: true }],
 ]);
-
-export function intrinsicSigOk(intr, params, returnType) {
-  if (params.length !== intr.params.length) return false;
-  for (let i = 0; i < params.length; i++) {
-    if (params[i].type.kind !== intr.params[i].kind) return false;
-  }
-  return returnType.kind === intr.ret.kind;
-}
 
 export function analyze(program) {
   boundChecks.length = 0;
@@ -291,16 +275,6 @@ export function analyze(program) {
   // __same(a, b): how the library's Map compares keys. a.eq(b) for a struct.
   funcs.set("__same", { name: "__same", builtin: true, same: true, params: [], returnType: tyBool() });
   funcs.set("__resize", { name: "__resize", builtin: true, resize: true, params: [], returnType: null });
-  for (const [name, intr] of Object.entries(INTRINSICS)) {
-    funcs.set(name, {
-      name,
-      builtin: true,
-      intrinsic: true,
-      op: intr.op,
-      params: intr.params.map((type, i) => ({ name: `a${i}`, type })),
-      returnType: intr.ret,
-    });
-  }
 
   // `f64(n)`, `u32(x)`: convert any number to the named type.
   for (const [name, make] of Object.entries(NUMBER_TYPES)) {
@@ -499,22 +473,12 @@ export function analyze(program) {
     }
     // A function value goes to JavaScript as a JS function, and comes back as one.
     const crossesFn = (exported || fn.extern) && [returnType, ...params.map((p) => p.type)].some((type) => unwrapNullable(type).kind === "func");
-    const intr = Object.hasOwn(INTRINSICS, fn.name) ? INTRINSICS[fn.name] : null;
-    if (intr) {
-      if (!fn.extern) err(`'${fn.name}' is a built-in conversion`, fn.span);
-      if (!intrinsicSigOk(intr, params, returnType)) {
-        err(`built-in ${fn.name} has a fixed type`, fn.span);
-      }
-    }
     const info = {
       name: fn.name,
       params,
       returnType,
       node: fn,
-      builtin: !!intr,
-      intrinsic: !!intr,
-      op: intr?.op,
-      extern: !!fn.extern && !intr,
+      extern: !!fn.extern,
       crossesFn,
       importModule: fn.importModule || "env",
       exported,

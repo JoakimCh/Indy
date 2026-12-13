@@ -237,7 +237,7 @@ export function isPure(expr, env, ctx) {
     case "Call": {
       if (expr.callee.kind !== "Ident") return false;
       const fn = lookupName(expr.callee.name, env, ctx)?.fn;
-      return !!(fn && (fn.intOp || fn.intrinsic)) && expr.args.every((a) => isPure(a, env, ctx));
+      return !!(fn && (fn.intOp || fn.convert)) && expr.args.every((a) => isPure(a, env, ctx));
     }
     default:
       return false;
@@ -327,7 +327,12 @@ export function nonNegative(expr, env, ctx, tools, state) {
       if (expr.callee.kind !== "Ident") return false;
       const fn = lookupName(expr.callee.name, env, ctx)?.fn;
       if (fn?.intOp && ["clz", "ctz", "popcnt"].includes(fn.intOp.op)) return true;
-      if (fn?.intrinsic && fn.name === "u32_i64") return true;
+      // i64(x) of a u32, or of an i32 that is never negative.
+      if (fn?.convert && expr.args.length === 1 && (fn.convert.kind === "i64" || fn.convert.kind === "i32")) {
+        const from = typeOfExpr(expr.args[0], env, ctx, tools).kind;
+        if (fn.convert.kind === "i64" && from === "u32") return true;
+        if (from === "i32" || from === "i64") return self(expr.args[0]);
+      }
       return false;
     }
     default:

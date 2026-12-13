@@ -121,8 +121,6 @@ A conversion works from any number type:
 
 Float-to-integer conversions saturate instead of trapping: a value past the integer range becomes the minimum or maximum, and `NaN` becomes `0`. `f64(x)` is exact for every `i32` and `u32`. For an `i64`, it rounds integers that an `f64` cannot represent exactly, such as `9007199254740993`. A literal is read at the target type, so `u64(0x1_0000_0000)` keeps every bit.
 
-Older code names both sides, as in `i32_f64(n)` or `u32_u64(x)`. Those names still work for every pair.
-
 `bool` is not a number. `if 1` is an error. Write `if n != 0`.
 
 There is no separate 8-bit or 16-bit number type. Byte-sized data lives in linear memory; see [Memory views](#memory-views). `view_u8` reads and writes one byte as a `u32` from 0 through 255, and `view_u16` two bytes as a `u32` from 0 through 65535.

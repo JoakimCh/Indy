@@ -1,0 +1,2 @@
+fn main()
+  print(i32_f64(2))

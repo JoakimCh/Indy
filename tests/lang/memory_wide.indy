@@ -5,7 +5,7 @@ const BASE = 64
 fn main()
   let v = view_u16(BASE)
   for i in 0..8
-    v[i] = i32_u32(i) * 0x1001
+    v[i] = u32(i) * 0x1001
   mut s: u32 = 0
   for i in 0..8
     s += v[i]
@@ -19,5 +19,5 @@ fn main()
   q[3] = -1
   print(q[0] + q[3])
   print(load_i64(256 + 24))
-  print(u64_f64(-1))
-  print(f64_u32(4000000000.0))
+  print(f64(u64(-1)))
+  print(u32(4000000000.0))
