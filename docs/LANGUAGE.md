@@ -795,6 +795,22 @@ fn main()
 
 Fields are listed in order, indented under `struct`. Build one with `Point(3, 4)` (same order as the fields) or `Point(x: 1, y: 2)` (names, in any order, each field once). You cannot mix the two styles in one constructor.
 
+A field can have a default, written after its type. A constructor can leave that field out:
+
+```text
+struct Window
+  title: string = "untitled"
+  width: i32 = 800
+  height: i32 = 600
+
+fn main()
+  let a = Window()                 # untitled, 800, 600
+  let b = Window(width: 1024)      # untitled, 1024, 600
+  let c = Window("Paint")          # Paint, 800, 600
+```
+
+Positional arguments fill the fields from the top, so only fields at the end can be left out that way. Named arguments can leave out any field with a default. A default is computed each time a value is built, so `items: i32[] = []` gives every value its own array. It can call functions, but it cannot read other fields.
+
 `p.x` reads a field. `p.x = 1` writes a field. Assigning to a field is allowed on a struct you can reach; you do not mark fields `mut` separately. `let p = Point(1, 2)` still allows `p.x = 9`. It does not allow `p = Point(0, 0)`, because the name `p` is `let`.
 
 ### Methods
@@ -823,6 +839,62 @@ fn main()
 Mutating `self.x` changes the struct value the caller holds, because a struct is a reference. Replacing `self` itself (`self = Enemy(0.0, 0.0)`) only changes the parameter.
 
 A field's type can name any struct in the same file, earlier or later. That is how `Node` can contain `next: Node?`. A `type` alias is stricter: it can only mention structs and aliases that are already declared above it.
+
+## Generics
+
+A generic function works for more than one type. Its type parameters go in brackets after its name:
+
+```text
+fn largest[T](xs: T[]) -> T
+  mut best = xs[0]
+  for x in xs
+    if x > best
+      best = x
+  best
+
+fn main()
+  print(largest([3, 9, 2]))              # 9
+  print(largest(["pear", "zoo"]))        # zoo
+  print(largest[u32]([1, 4000000000]))   # 4000000000
+```
+
+Indy works out `T` from the arguments, and from the type the result goes into. When it cannot, write the types yourself: `largest[u32](...)`. A plain whole number like `200` takes the type the other values settle on, so for `fn bigger[T](a: T, b: T) -> T` with `n: i64`, `bigger(n, 200)` uses `i64`.
+
+A struct can have type parameters too, and so can its methods:
+
+```text
+struct Pair[A, B]
+  first: A
+  second: B
+
+struct Stack[T]
+  items: T[] = []
+  size: i32 = 0
+
+fn Stack[T].push(self, x: T)
+  if self.size == self.items.len
+    let bigger = T[self.items.len * 2 + 1]
+    for i in 0..self.size
+      bigger[i] = self.items[i]
+    self.items = bigger
+  self.items[self.size] = x
+  self.size += 1
+
+fn main()
+  let p = Pair(first: 1, second: "one")    # Pair[i32, string]
+  let s = Stack[string]()
+  s.push("a")
+```
+
+`Pair(first: 1, second: "one")` works out `A` and `B` from the fields. `Stack[string]()` names the type, because nothing else says what `T` is. A type is written the same way: `fn f(p: Pair[i32, string])`.
+
+Each set of types gets its own copy of the function, compiled as if you had written it out for those types. So a generic function is exactly as fast as a hand-written one, and there is nothing to look up at run time. The body is checked for each copy. If it does something a type cannot do, such as `+` on `bool`, the error names the copy and the call that asked for it:
+
+```text
+operator + type mismatch: bool and bool (in add[bool], used at line 5:9)
+```
+
+There are no constraints (such as "T must be a number") yet, and an enum cannot take type parameters. A generic function cannot be `export`ed, because JavaScript has no way to say which copy it wants.
 
 ## Enums
 

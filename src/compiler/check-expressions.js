@@ -122,6 +122,48 @@ export function inStructScope(def, ctx, f) {
   }
 }
 
+/** Whether hash() and Map keys accept a value of type t. */
+export function hashable(t, ctx) {
+  return isNumeric(t) || t.kind === "bool" || t.kind === "string" || t.kind === "enum";
+}
+
+/** A struct's `to_str(self) -> string` method, which print and str use. */
+export function toStrMethod(t, ctx) {
+  if (t?.kind !== "struct" || enumOf(t, ctx)) return null;
+  const m = findMethod(t, "to_str", ctx);
+  return m && m.params.length === 1 && m.returnType?.kind === "string" ? m : null;
+}
+
+/** The error for a type print cannot show, naming the part that has no text. */
+export function noTextError(t, ctx) {
+  let part = t;
+  for (;;) {
+    const def = part.kind === "struct" ? ctx.structs.get(part.name) : null;
+    const parts = part.kind === "tuple" ? part.elements : def?.template?.moduleName === "$std" ? def.typeArgs : [];
+    const inner = parts.find((p) => !canStringify(p, ctx));
+    if (!inner) break;
+    part = inner;
+  }
+  const where = part === t ? "" : ` in ${typeName(t)}`;
+  const fix = part.kind === "struct" && !enumOf(part, ctx) ? `; give ${typeName(part)} a to_str(self) -> string method` : "";
+  return `cannot turn ${typeName(part)}${where} into text${fix}`;
+}
+
+/** Whether print, str and "\{x}" can turn a value of type t into text. */
+export function canStringify(t, ctx, seen = new Set()) {
+  if (isNumeric(t) || t.kind === "bool" || t.kind === "string") return true;
+  if (t.kind === "tuple") return t.elements.every((e) => canStringify(e, ctx, seen));
+  const def = t.kind === "struct" ? ctx.structs.get(t.name) : null;
+  // A library List or Map prints its values, so they must print too.
+  if (def?.template?.moduleName === "$std" && !def.typeArgs.every((a) => canStringify(a, ctx, seen))) return false;
+  if (toStrMethod(t, ctx)) return true;
+  const info = enumOf(t, ctx);
+  if (!info) return false;
+  if (seen.has(t.name)) return true;
+  seen.add(t.name);
+  return info.variants.every((v) => v.fields.every((f) => canStringify(f.type, ctx, seen)));
+}
+
 /** A method of a type: a struct's own, a built-in type's, or one made from a generic struct's. */
 export function findMethod(type, name, ctx, span = null) {
   const own = ctx.methods.get(methodKey(type))?.get(name);
@@ -462,6 +504,19 @@ function checkExpression(expr, env, ctx, tools, expected) {
         if ((fn.arena || fn.simd.memory) && !ctx.memory) {
           err(`${name} requires a top-level \`memory N\` declaration`, expr.span);
         }
+      } else if (fn.hash) {
+        if (expr.args.length !== 1) err("hash takes one value", expr.span);
+        const t = typeOfExpr(expr.args[0], env, ctx, tools);
+        if (!hashable(t, ctx)) err(`hash works on numbers, bool, string, and plain enums, not ${typeName(t)}`, expr.args[0].span);
+        return tyI32();
+      } else if (fn.resize) {
+        if (expr.args.length !== 3) err("__resize takes an array, a length, and a fill value", expr.span);
+        const at = typeOfExpr(expr.args[0], env, ctx, tools, expected);
+        if (at.kind !== "array") err(`__resize expects an array, got ${typeName(at)}`, expr.args[0].span);
+        if (!typeEquals(typeOfExpr(expr.args[1], env, ctx, tools, tyI32()), tyI32())) err("the length must be i32", expr.args[1].span);
+        const ft = typeOfExpr(expr.args[2], env, ctx, tools, at.element);
+        if (!isAssignable(ft, at.element)) err(`the fill value must be ${typeName(at.element)}`, expr.args[2].span);
+        return at;
       } else if (fn.assertEq) {
         if (expr.args.length !== 2) err("assert_eq takes the actual value and the expected one", expr.span);
         let t = typeOfExpr(expr.args[0], env, ctx, tools);
@@ -496,8 +551,8 @@ function checkExpression(expr, env, ctx, tools, expected) {
         const at = typeOfExpr(expr.args[0], env, ctx, tools);
         if (name === "print") return tyVoid();
         if (name === "str") {
-          if (!(isNumeric(at) || at.kind === "bool" || at.kind === "string")) {
-            err("str() expects number, bool, or string", expr.args[0].span);
+          if (!canStringify(at, ctx)) {
+            err(noTextError(at, ctx), expr.args[0].span);
           }
           return tyString();
         }

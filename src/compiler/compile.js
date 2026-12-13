@@ -43,6 +43,9 @@ import {
   isCatchAll,
   matchIsExhaustive,
   inStructScope,
+  canStringify,
+  noTextError,
+  toStrMethod,
   subscriptAsIndex,
   typeOfExpr,
   parseCall,
@@ -298,6 +301,12 @@ function analyze(program) {
   }
   funcs.set("assert", { name: "assert", builtin: true, assert: true, params: [], returnType: tyVoid() });
   funcs.set("assert_eq", { name: "assert_eq", builtin: true, assertEq: true, params: [], returnType: tyVoid() });
+  // __resize(xs, n, fill): a new array of n, starting with xs's values and
+  // filled out with fill. The library's List grows with it.
+  // hash(x): a well-mixed i32 for a number, bool, string or plain enum.
+  // The library's Map calls it as __hash, which a program cannot replace.
+  for (const name of ["hash", "__hash"]) funcs.set(name, { name, builtin: true, hash: true, params: [], returnType: tyI32() });
+  funcs.set("__resize", { name: "__resize", builtin: true, resize: true, params: [], returnType: null });
   for (const [name, intr] of Object.entries(INTRINSICS)) {
     funcs.set(name, {
       name,
@@ -951,7 +960,12 @@ function lower(program, ctx, optimize) {
       // say which, and where that copy was asked for.
       if (!(e instanceof TypeError) || !fn.madeFor || e.inInstance) throw e;
       const at = fn.madeFor;
-      const wrapped = new TypeError(`${e.detail} (in ${fn.methodOf ? `${typeName({ kind: "struct", name: fn.methodOf })}.${fn.shortName}` : fn.shortName}, used at line ${at.line}:${at.col})`, e.span);
+      if (!at) throw e;
+      const label = fn.methodOf ? `${typeName({ kind: "struct", name: fn.methodOf })}.${fn.shortName}` : fn.shortName;
+      // Inside the library, the line that matters is the program's call.
+      const wrapped = fn.moduleName === STD_MODULE
+        ? new TypeError(`${label} cannot work here: ${e.detail}`, at)
+        : new TypeError(`${e.detail} (in ${label}, used at line ${at.line}:${at.col})`, e.span);
       wrapped.inInstance = true;
       throw wrapped;
     }
@@ -1575,6 +1589,38 @@ function emitExpression(expr, env, ctx, tools, state, expected = null) {
       if (fn.typed) {
         expr.args.forEach((arg, i) => emitExpression(arg, env, ctx, tools, state, fn.params[i].type));
         body.push(...fn.ops.map((ins) => ({ ...ins })));
+        break;
+      }
+      if (fn.hash) {
+        const t = typeOfExpr(expr.args[0], env, ctx, tools);
+        emitExpression(expr.args[0], env, ctx, tools, state, t);
+        if (t.kind === "string") body.push(stdCall("hash_string"));
+        else if (t.kind === "f64") {
+          // 0.0 and -0.0 are equal, so they must hash the same: adding 0.0 makes -0.0 into 0.0.
+          body.push({ op: "f64.const", value: 0 }, { op: "f64.add" }, { op: "i64.reinterpret_f64" }, stdCall("hash_u64"));
+        } else if (t.kind === "i64" || t.kind === "u64") body.push(stdCall("hash_u64"));
+        else body.push(stdCall("hash_u32"));
+        break;
+      }
+      if (fn.resize) {
+        const at = typeOfExpr(expr.args[0], env, ctx, tools, expected);
+        const typeIdx = tools.ensureArrayHeap(at.element);
+        const src = state.addLocal(`$resize${state.locals.length}`, asNullable(at), true);
+        emitExpression(expr.args[0], env, ctx, tools, state, at);
+        body.push({ op: "local.set", index: src });
+        const n = state.addLocal(`$resize${state.locals.length}`, tyI32(), true);
+        emitExpression(expr.args[1], env, ctx, tools, state, tyI32());
+        body.push({ op: "local.set", index: n });
+        const dst = state.addLocal(`$resize${state.locals.length}`, asNullable(at), true);
+        emitExpression(expr.args[2], env, ctx, tools, state, at.element);
+        body.push({ op: "local.get", index: n }, { op: "array.new", typeIdx }, { op: "local.tee", index: dst });
+        // array.copy dst 0 src 0 min(n, src.len)
+        body.push({ op: "i32.const", value: 0 }, { op: "local.get", index: src }, { op: "i32.const", value: 0 });
+        body.push({ op: "local.get", index: n }, { op: "local.get", index: src }, { op: "array.len" });
+        body.push({ op: "local.get", index: n }, { op: "local.get", index: src }, { op: "array.len" }, { op: "i32.lt_s" });
+        body.push({ op: "select" });
+        body.push({ op: "array.copy", typeIdx });
+        body.push({ op: "local.get", index: dst }, { op: "ref.as_non_null" });
         break;
       }
       if (fn.assertEq) {
@@ -2676,20 +2722,11 @@ function emitStr(expr, env, ctx, tools, state) {
     emitExpression(expr, env, ctx, tools, state);
     return;
   }
-  if (!canStringify(t, ctx)) err(`cannot stringify ${typeName(t)}`, expr.span);
+  if (!canStringify(t, ctx)) err(noTextError(t, ctx), expr.span);
   emitExpression(expr, env, ctx, tools, state);
   emitStrOfTop(t, ctx, tools, state);
 }
 
-function canStringify(t, ctx, seen = new Set()) {
-  if (isNumeric(t) || t.kind === "bool" || t.kind === "string") return true;
-  if (t.kind === "tuple") return t.elements.every((e) => canStringify(e, ctx, seen));
-  const info = enumOf(t, ctx);
-  if (!info) return false;
-  if (seen.has(t.name)) return true;
-  seen.add(t.name);
-  return info.variants.every((v) => v.fields.every((f) => canStringify(f.type, ctx, seen)));
-}
 
 /** Replaces the value of type t on the stack with its text. */
 function emitStrOfTop(t, ctx, tools, state) {
@@ -2704,6 +2741,7 @@ function emitStrOfTop(t, ctx, tools, state) {
   else if (t.kind === "f64") body.push({ op: "call_import", importKey: "env.str_f64" });
   else if (t.kind === "bool") body.push({ op: "call_import", importKey: "env.str_bool" });
   else if (t.kind === "tuple") emitTupleStr(t, ctx, tools, state);
+  else if (toStrMethod(t, ctx)) body.push({ op: "call", func: toStrMethod(t, ctx).name });
   else emitEnumStr(t, ctx, tools, state);
 }
 
@@ -3499,6 +3537,8 @@ function emitStmt(stmt, ctxx) {
       emitExpr(stmt.expr, implicitResult ? expectedReturn : null);
       if (t.kind === "tuple") t.elements.forEach(() => body.push({ op: "drop" }));
       else if (t.kind !== "void") body.push({ op: "drop" });
+      // panic(...) does not come back, so nothing after it needs a value.
+      if (stmt.expr.kind === "Call" && stmt.expr.callee.kind === "Ident" && lookupName(stmt.expr.callee.name, env, ctx)?.fn?.name === "panic") return true;
       break;
     }
     case "If": {

@@ -448,6 +448,8 @@ function encodeInstr(ins, ctx) {
       return [0xad];
     case "i32.wrap_i64":
       return [0xa7];
+    case "i64.reinterpret_f64":
+      return [0xbd];
     case "i32.trunc_sat_f64_s":
       return bytes(0xfc, 0x02);
     case "i64.trunc_sat_f64_s":

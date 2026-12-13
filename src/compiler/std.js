@@ -224,4 +224,262 @@ pub fn parse_f64(s: string) -> f64
 pub fn parse_f64_or(s: string, fallback: f64) -> f64
   let x = __indy_str_parse_f64(s)
   if x != x then fallback else x
+# Hashing, for hash(x) and Map.
+
+pub fn hash_u32(x: u32) -> i32
+  mut h = x
+  h ^= h >> 16
+  h *= 0x85eb_ca6b
+  h ^= h >> 13
+  h *= 0xc2b2_ae35
+  h ^= h >> 16
+  i32(h)
+
+pub fn hash_u64(x: u64) -> i32
+  mut h = x
+  h ^= h >> 33
+  h *= 0xff51_afd7_ed55_8ccd
+  h ^= h >> 33
+  h *= 0xc4ce_b9fe_1a85_ec53
+  h ^= h >> 33
+  i32(h)
+
+pub fn hash_string(s: string) -> i32
+  mut h: u32 = 0x811c_9dc5
+  for c in s
+    h = (h ^ u32(c)) * 0x0100_0193
+  hash_u32(h)
+
+# A list that grows as values are added. xs[i] calls get, xs[i] = v calls set.
+
+pub struct List[T]
+  items: T[] = []
+  len: i32 = 0
+
+pub fn List[T].push(self, value: T)
+  if self.len == self.items.len
+    self.items = __resize(self.items, self.len * 2 + 4, value)
+  self.items[self.len] = value
+  self.len += 1
+
+pub fn List[T].pop(self) -> T
+  if self.len == 0
+    panic("pop from an empty list")
+  self.len -= 1
+  self.items[self.len]
+
+pub fn List[T].get(self, i: i32) -> T
+  if u32(i) >= u32(self.len)
+    panic("list index \\{i} is outside 0..\\{self.len}")
+  self.items[i]
+
+pub fn List[T].set(self, i: i32, value: T)
+  if u32(i) >= u32(self.len)
+    panic("list index \\{i} is outside 0..\\{self.len}")
+  self.items[i] = value
+
+pub fn List[T].first(self) -> T
+  if self.len == 0
+    panic("first of an empty list")
+  self.items[0]
+
+pub fn List[T].last(self) -> T
+  if self.len == 0
+    panic("last of an empty list")
+  self.items[self.len - 1]
+
+pub fn List[T].clear(self)
+  self.len = 0
+
+pub fn List[T].insert(self, i: i32, value: T)
+  if u32(i) > u32(self.len)
+    panic("insert at \\{i} is outside 0..=\\{self.len}")
+  self.push(value)
+  mut j = self.len - 1
+  while j > i
+    self.items[j] = self.items[j - 1]
+    j -= 1
+  self.items[i] = value
+
+pub fn List[T].remove(self, i: i32) -> T
+  let value = self.get(i)
+  for j in i..self.len - 1
+    self.items[j] = self.items[j + 1]
+  self.len -= 1
+  value
+
+pub fn List[T].index_of(self, value: T) -> i32
+  for i in 0..self.len
+    if self.items[i] == value
+      return i
+  -1
+
+pub fn List[T].contains(self, value: T) -> bool
+  self.index_of(value) >= 0
+
+pub fn List[T].reverse(self)
+  mut a = 0
+  mut b = self.len - 1
+  while a < b
+    let t = self.items[a]
+    self.items[a] = self.items[b]
+    self.items[b] = t
+    a += 1
+    b -= 1
+
+pub fn List[T].to_array(self) -> T[]
+  if self.len == 0
+    return []
+  __resize(self.items, self.len, self.items[0])
+
+# A stable merge sort, by <.
+pub fn List[T].sort(self)
+  let n = self.len
+  if n < 2
+    return
+  mut src = self.items
+  mut dst = __resize(self.items, self.items.len, self.items[0])
+  mut width = 1
+  while width < n
+    mut lo = 0
+    while lo < n
+      let mid = min(lo + width, n)
+      let hi = min(lo + 2 * width, n)
+      mut a = lo
+      mut b = mid
+      for k in lo..hi
+        if a < mid and (b >= hi or not (src[b] < src[a]))
+          dst[k] = src[a]
+          a += 1
+        else
+          dst[k] = src[b]
+          b += 1
+      lo = hi
+    let t = src
+    src = dst
+    dst = t
+    width *= 2
+  self.items = src
+
+pub fn List[T].to_str(self) -> string
+  mut text = "["
+  for i in 0..self.len
+    if i > 0
+      text += ", "
+    text += str(self.items[i])
+  text + "]"
+
+# A hash map: open addressing with linear probing, grown at 3/4 full.
+# m[key] calls get, m[key] = v calls set.
+
+pub struct Map[K, V]
+  _keys: K[] = []
+  _values: V[] = []
+  _used: bool[] = []
+  len: i32 = 0
+
+# The slot holding key, or the empty slot where it would go.
+fn Map[K, V]._find(self, key: K) -> i32
+  let mask = self._used.len - 1
+  mut i = __hash(key) & mask
+  while self._used[i]
+    if self._keys[i] == key
+      return i
+    i = (i + 1) & mask
+  i
+
+fn Map[K, V]._grow(self, key: K, value: V)
+  let old_keys = self._keys
+  let old_values = self._values
+  let old_used = self._used
+  let size = if old_used.len == 0 then 8 else old_used.len * 2
+  self._keys = __resize(old_keys, size, key)
+  self._values = __resize(old_values, size, value)
+  self._used = bool[size]
+  for i in 0..old_used.len
+    if old_used[i]
+      let j = self._find(old_keys[i])
+      self._used[j] = true
+      self._keys[j] = old_keys[i]
+      self._values[j] = old_values[i]
+
+pub fn Map[K, V].set(self, key: K, value: V)
+  if (self.len + 1) * 4 > self._used.len * 3
+    self._grow(key, value)
+  let i = self._find(key)
+  if not self._used[i]
+    self._used[i] = true
+    self.len += 1
+  self._keys[i] = key
+  self._values[i] = value
+
+pub fn Map[K, V].has(self, key: K) -> bool
+  self.len > 0 and self._used[self._find(key)]
+
+pub fn Map[K, V].get(self, key: K) -> V
+  if self.len > 0
+    let i = self._find(key)
+    if self._used[i]
+      return self._values[i]
+  panic("key \\{key} is not in the map")
+
+pub fn Map[K, V].get_or(self, key: K, fallback: V) -> V
+  if self.len > 0
+    let i = self._find(key)
+    if self._used[i]
+      return self._values[i]
+  fallback
+
+# Takes key out; false if it was not there. Later keys in the same run
+# move back, so no slot is left marked as deleted.
+pub fn Map[K, V].remove(self, key: K) -> bool
+  if self.len == 0
+    return false
+  mut i = self._find(key)
+  if not self._used[i]
+    return false
+  let mask = self._used.len - 1
+  mut j = i
+  while true
+    j = (j + 1) & mask
+    if not self._used[j]
+      break
+    let home = __hash(self._keys[j]) & mask
+    if ((j - home) & mask) >= ((j - i) & mask)
+      self._keys[i] = self._keys[j]
+      self._values[i] = self._values[j]
+      i = j
+  self._used[i] = false
+  self.len -= 1
+  true
+
+pub fn Map[K, V].clear(self)
+  for i in 0..self._used.len
+    self._used[i] = false
+  self.len = 0
+
+pub fn Map[K, V].keys(self) -> List[K]
+  let out = List[K]()
+  for i in 0..self._used.len
+    if self._used[i]
+      out.push(self._keys[i])
+  out
+
+pub fn Map[K, V].values(self) -> List[V]
+  let out = List[V]()
+  for i in 0..self._used.len
+    if self._used[i]
+      out.push(self._values[i])
+  out
+
+pub fn Map[K, V].to_str(self) -> string
+  mut text = "{"
+  mut first = true
+  for i in 0..self._used.len
+    if self._used[i]
+      if not first
+        text += ", "
+      first = false
+      text += str(self._keys[i]) + ": " + str(self._values[i])
+  text + "}"
 `;
