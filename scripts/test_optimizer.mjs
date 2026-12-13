@@ -509,6 +509,29 @@ export fn sum(n: i32) -> i32
   for (const n of [0, 1, 50, 60, 100]) assert.equal(fast.sum(n), slow.sum(n));
 }
 
+// unwrap_or on what a small function returns: the call is inlined, and its
+// receiver and fallback are bound in an order that leaves the Option in locals.
+{
+  const src = `fn digit(c: i32) -> Option[i32]
+  if c >= 48 and c <= 57 then Some(c - 48) else None
+fn half(n: i32) -> Result[i32, string]
+  if n % 2 == 0
+    return Ok(n / 2)
+  Err("odd")
+export fn sum(n: i32, miss: i32) -> i32
+  mut s = 0
+  for i in 0..n
+    s += digit(i).unwrap_or(miss) + half(i).unwrap_or(-1)
+  s
+`;
+  const wat = compile(src).wat;
+  const ops = (name) => wat.split(`(func $${name} `)[1].split("(func ")[0];
+  assert.doesNotMatch(ops("sum"), /struct\.new/, "unwrap_or allocates no Option or Result");
+  const fast = await instantiate(src, true);
+  const slow = await instantiate(src, false);
+  for (const n of [0, 1, 50, 60, 100]) assert.equal(fast.sum(n, 7), slow.sum(n, 7));
+}
+
 const large = await instantiate(manyFunctions + `export fn text() -> string\n  "${longString}"\n`, true);
 assert.equal(large.f0(), 0);
 assert.equal(large.f2999(), 2999);

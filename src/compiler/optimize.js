@@ -181,7 +181,47 @@ function strengthReduce(fn) {
  * by a struct.get (or is such a copy). Option and Result values that a small
  * function returns and its caller matches on then cost no allocation.
  */
+const SIMPLE_PUSH = new Set(["i32.const", "i64.const", "f32.const", "f64.const", "local.get", "ref.null"]);
+
+/**
+ * An inlined call binds its parameters last first: local.get a, [ref.as_non_null],
+ * then the other arguments, local.set pN ... local.set p1, local.set self. When
+ * those other arguments are constants or local reads, read a after them, so
+ * the copy of a into self is adjacent and scalarReplace can see it. Nothing
+ * with an effect moves.
+ */
+function untangleArguments(body, candidates) {
+  const out = [];
+  for (let i = 0; i < body.length; i++) {
+    const ins = body[i];
+    if (ins.op === "local.get" && candidates.has(ins.index)) {
+      let j = i + 1;
+      const nonNull = body[j]?.op === "ref.as_non_null";
+      if (nonNull) j++;
+      let n = 0;
+      while (SIMPLE_PUSH.has(body[j + n]?.op)) n++;
+      const sets = body.slice(j + n, j + 2 * n + 1);
+      const targets = sets.map((x) => x.index);
+      if (n > 0 && sets.length === n + 1 && sets.every((x) => x.op === "local.set") &&
+          new Set(targets).size === targets.length && !targets.slice(0, n).includes(ins.index) &&
+          body.slice(j, j + n).every((x) => x.op !== "local.get" || !targets.includes(x.index))) {
+        out.push(...body.slice(j, j + 2 * n), ins);
+        if (nonNull) out.push({ op: "ref.as_non_null" });
+        out.push(sets[n]);
+        i = j + 2 * n;
+        continue;
+      }
+    }
+    out.push(ins);
+  }
+  return out;
+}
+
 function scalarReplace(fn, heapTypes) {
+  const isStructLocal = (t) => t && (t.kind === "struct" || (t.kind === "nullable" && t.inner?.kind === "struct"));
+  const candidates = new Set(fn.allLocals.map((loc, i) => (i >= fn.params.length && isStructLocal(loc.type) ? i : -1)).filter((i) => i >= 0));
+  if (!candidates.size) return;
+  fn.body = untangleArguments(fn.body, candidates);
   const body = fn.body;
   const info = new Map(); // local -> { typeIdx, bad, copies: Set }
   const isStruct = (t) => t && (t.kind === "struct" || (t.kind === "nullable" && t.inner?.kind === "struct"));
