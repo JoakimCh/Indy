@@ -14,6 +14,7 @@ extern fn __indy_str_trim_start(s: string) -> string
 extern fn __indy_str_trim_end(s: string) -> string
 extern fn __indy_str_replace(s: string, old: string, new: string) -> string
 extern fn __indy_str_parse_f64(s: string) -> f64
+extern fn __indy_fmt_fixed(x: f64, digits: i32) -> string
 
 pub fn slice(s: string, start: i32, end: i32) -> string
   if start < 0 or end < start or end > s.len
@@ -864,4 +865,38 @@ pub fn List[T].to_set(self) -> Set[T]
   for i in 0..self.len
     out.add(self.items[i])
   out
+
+# Formatting for "\\{x:...}": fixed decimals, a base, and padding.
+
+pub fn fmt_fixed(x: f64, digits: i32) -> string
+  __indy_fmt_fixed(x, digits)
+
+pub fn fmt_radix(n: u64, negative: bool, base: i32, upper: bool) -> string
+  if n == 0
+    return "0"
+  let digits = if upper then "0123456789ABCDEF" else "0123456789abcdef"
+  let b = u64(base)
+  mut text = ""
+  mut v = n
+  while v > 0
+    let d = i32(v % b)
+    text = digits[d..d + 1] + text
+    v = v / b
+  if negative then "-" + text else text
+
+# align: 1 left, 2 right, 3 centre. zero puts zeros after any sign.
+pub fn fmt_pad(s: string, width: i32, align: i32, zero: bool) -> string
+  if s.len >= width
+    return s
+  let n = width - s.len
+  if zero
+    if s.starts_with("-") or s.starts_with("+")
+      return s[..1] + "0".repeat(n) + s[1..]
+    return "0".repeat(n) + s
+  if align == 1
+    return s + " ".repeat(n)
+  if align == 3
+    let left = n / 2
+    return " ".repeat(left) + s + " ".repeat(n - left)
+  " ".repeat(n) + s
 `;

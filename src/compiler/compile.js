@@ -3677,6 +3677,8 @@ function emitString(expr, env, ctx, tools, state) {
   const emitPart = (p) => {
     if (p.kind === "text") {
       body.push({ op: "string.const", value: tools.intern(p.value) });
+    } else if (p.format) {
+      emitFormatted(p.value, p.format, env, ctx, tools, state);
     } else {
       emitStr(p.value, env, ctx, tools, state);
     }
@@ -3685,6 +3687,43 @@ function emitString(expr, env, ctx, tools, state) {
   for (let i = 1; i < parts.length; i++) {
     emitPart(parts[i]);
     body.push({ op: "call_import", importKey: "wasm:js-string.concat" });
+  }
+}
+
+/** "\\{x:>8.2}": the text of x, in a base or with fixed decimals, then padded. */
+function emitFormatted(value, format, env, ctx, tools, state) {
+  const { body } = state;
+  const t = typeOfExpr(value, env, ctx, tools);
+  if (format.radix) {
+    // The size as a u64, and whether there is a minus sign.
+    const wide = state.addLocal(`$fmt${state.locals.length}`, tyI64(), true);
+    emitExpression(value, env, ctx, tools, state, t);
+    if (t.kind === "i32") body.push({ op: "i64.extend_i32_s" });
+    if (t.kind === "u32") body.push({ op: "i64.extend_i32_u" });
+    body.push({ op: "local.set", index: wide });
+    const signed = t.kind === "i32" || t.kind === "i64";
+    if (signed) {
+      body.push({ op: "i64.const", value: 0n }, { op: "local.get", index: wide }, { op: "i64.sub" });
+      body.push({ op: "local.get", index: wide }, { op: "local.get", index: wide }, { op: "i64.const", value: 0n }, { op: "i64.lt_s" }, { op: "select" });
+      body.push({ op: "local.get", index: wide }, { op: "i64.const", value: 0n }, { op: "i64.lt_s" });
+    } else {
+      body.push({ op: "local.get", index: wide }, { op: "i32.const", value: 0 });
+    }
+    const base = { x: 16, X: 16, b: 2, o: 8 }[format.radix];
+    body.push({ op: "i32.const", value: base }, { op: "i32.const", value: format.radix === "X" ? 1 : 0 }, stdCall("fmt_radix"));
+  } else if (format.precision != null) {
+    emitExpression(value, env, ctx, tools, state, t);
+    const toF64 = { i32: "f64.convert_i32_s", u32: "f64.convert_i32_u", i64: "f64.convert_i64_s", u64: "f64.convert_i64_u" }[t.kind];
+    if (toF64) body.push({ op: toF64 });
+    body.push({ op: "i32.const", value: format.precision }, stdCall("fmt_fixed"));
+  } else {
+    emitStr(value, env, ctx, tools, state);
+  }
+  if (format.width) {
+    // Numbers line up on the right unless told otherwise; text on the left.
+    const align = format.align || (isNumeric(t) ? 2 : 1);
+    body.push({ op: "i32.const", value: format.width }, { op: "i32.const", value: align }, { op: "i32.const", value: format.zero ? 1 : 0 });
+    body.push(stdCall("fmt_pad"));
   }
 }
 

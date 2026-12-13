@@ -18,6 +18,7 @@ export const indyStrings = {
   __indy_str_trim_start: (s) => s.trimStart(),
   __indy_str_trim_end: (s) => s.trimEnd(),
   __indy_str_replace: (s, old, replacement) => s.replaceAll(old, () => replacement),
+  __indy_fmt_fixed: (x, digits) => x.toFixed(Math.max(0, Math.min(100, digits))),
   __indy_str_parse_f64: (s) => {
     const text = s.trim().replaceAll("_", "");
     return /^[+-]?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?$/i.test(text) || /^[+-]?Infinity$/.test(text) ? Number(text) : NaN;

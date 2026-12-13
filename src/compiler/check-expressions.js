@@ -695,7 +695,10 @@ function checkExpression(expr, env, ctx, tools, expected) {
     }
     case "StringLit": {
       for (const p of expr.parts) {
-        if (p.kind === "expr") typeOfExpr(p.value, env, ctx, tools);
+        if (p.kind !== "expr") continue;
+        const t = typeOfExpr(p.value, env, ctx, tools);
+        if (p.format?.radix && !isInt(t)) err(`:${p.format.radix} shows an integer in another base, not ${typeName(t)}`, p.value.span);
+        if (p.format?.precision != null && !p.format.radix && !isNumeric(t)) err(`.${p.format.precision} sets the digits after the point of a number, not ${typeName(t)}`, p.value.span);
       }
       return tyString();
     }

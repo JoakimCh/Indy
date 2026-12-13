@@ -45,6 +45,37 @@ const COMPOUND_OPS = {
 /** `f64(n)` and the like are conversions, called like functions. */
 const NUMBER_TYPE_NAMES = new Set(["i32", "i64", "u32", "u64", "f64"]);
 
+/**
+ * "\\{price:.2}": an interpolation may end in a format after a colon that
+ * is outside any brackets: [<>^][0][width][.digits][x X b o].
+ */
+function splitFormat(text) {
+  let depth = 0;
+  let at = -1;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (c === "(" || c === "[" || c === "{") depth++;
+    else if (c === ")" || c === "]" || c === "}") depth--;
+    else if (c === '"') {
+      for (i++; i < text.length && text[i] !== '"'; i++) if (text[i] === "\\") i++;
+    } else if (c === ":" && depth === 0) at = i;
+  }
+  if (at < 0) return { source: text, format: null };
+  const m = text.slice(at + 1).trim().match(/^([<>^])?(0)?(\d+)?(?:\.(\d+))?([xXbo])?$/);
+  if (!m || !text.slice(at + 1).trim()) return { source: text, format: null };
+  const [, align, zero, width, precision, radix] = m;
+  return {
+    source: text.slice(0, at),
+    format: {
+      align: { "<": 1, ">": 2, "^": 3 }[align] ?? 0,
+      zero: !!zero,
+      width: width ? Number(width) : 0,
+      precision: precision === undefined ? null : Number(precision),
+      radix: radix ?? null,
+    },
+  };
+}
+
 function isLiteralDefault(e) {
   switch (e.kind) {
     case "IntLit":
@@ -323,7 +354,10 @@ class Parser {
       this.advance();
       const parts = t.value.map((part) => {
         if (part.kind === "text") return part;
-        return { kind: "expr", value: parseExprSource(part.value, t.file, part.origin) };
+        const { source, format } = splitFormat(part.value);
+        const node = { kind: "expr", value: parseExprSource(source, t.file, part.origin) };
+        if (format) node.format = format;
+        return node;
       });
       return ast.stringLit(parts, spanOf(t));
     }

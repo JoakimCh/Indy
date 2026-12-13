@@ -804,6 +804,18 @@ A string is written in double quotes. Inside a string:
 
 `+` joins strings. If either side is a string, the other side is converted when it is a number or a bool.
 
+An interpolation can end in a format after a colon: `\{x:spec}`. The spec is, in order and each optional: an alignment `<` (left), `>` (right) or `^` (centre); `0` to pad with zeros after any sign; a width; `.digits` for a fixed number of digits after the point; and `x`, `X`, `b` or `o` to show an integer in base 16, 2 or 8.
+
+```text
+print("\{3.14159:.2}")    # 3.14
+print("[\{42:5}]")        # [   42]   numbers go right, text goes left
+print("[\{"ab":^6}]")     # [  ab  ]
+print("\{-42:06}")        # -00042
+print("\{255:x} \{255:04X} \{5:b}")   # ff 00FF 101
+```
+
+Text longer than the width is left as it is. `.digits` takes any number; a base takes only an integer.
+
 ### Characters
 
 `'a'` is the number of one character, an `i32` (`'a'` is `97`). It takes the same escapes as a string, plus `\'` and `\0`. Use it to compare and compute with characters:
