@@ -1,0 +1,62 @@
+# An indented if, if let, or match at the end of a function gives its result.
+enum Shape
+  Circle(r: f64)
+  Square(side: f64)
+  Dot
+
+struct Node
+  value: i32
+  next: Node?
+
+fn gcd(a: i64, b: i64) -> i64
+  if b == 0
+    a
+  else
+    gcd(b, a % b)
+
+fn count_down(n: i32, acc: i32) -> i32
+  match n
+    0 => acc
+    _
+      let next = n - 1
+      count_down(next, acc + n)
+
+fn area(s: Shape) -> f64
+  match s
+    Shape.Circle(r) => 3.0 * r * r
+    Shape.Square(side)
+      if side < 0.0
+        0.0
+      else
+        side * side
+    Shape.Dot => 0.0
+
+fn head(n: Node?) -> i32
+  if let x = n
+    x.value
+  else
+    -1
+
+fn classify(n: i32) -> string
+  if n < 0
+    "negative"
+  elif n == 0
+    "zero"
+  else if n < 10
+    "small"
+  else
+    let big = n > 1000
+    if big
+      "huge"
+    else
+      "large"
+
+fn main()
+  print(gcd(1071, 462))
+  print(count_down(1000, 0))
+  print(area(Shape.Circle(1.0)))
+  print(area(Shape.Square(3.0)))
+  print(head(Node(7, null)))
+  print(head(null))
+  for n in [-5, 0, 3, 50, 5000]
+    print(classify(n))

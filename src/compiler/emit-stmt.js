@@ -571,7 +571,9 @@ export function emitStmtCode(stmt, ctxx) {
       emitExpr(stmt.cond);
       body.push({ op: "if", result: null });
       pushLabel(state, "if");
-      const thenReturns = checkBlock(stmt.thenBlock, expectedReturn);
+      // The last statement of a function can be an indented if: each
+      // branch's last line then gives the function's result.
+      const thenReturns = checkBlock(stmt.thenBlock, expectedReturn, [], implicitResult);
       body.push({ op: "else" });
       const elseReturns = emitElse(stmt.elseBlock, ctxx);
       body.push({ op: "end" });
@@ -598,7 +600,7 @@ export function emitStmtCode(stmt, ctxx) {
       env.types.set(stmt.name, inner);
       body.push({ op: "local.get", index: tmp });
       body.push({ op: "local.set", index: bindIdx });
-      const thenReturns = checkBlock(stmt.thenBlock, expectedReturn, [stmt.name]);
+      const thenReturns = checkBlock(stmt.thenBlock, expectedReturn, [stmt.name], implicitResult);
       restoreBinding(env, localIndex, mutableLocals, stmt.name, saved);
       body.push({ op: "else" });
       const elseReturns = emitElse(stmt.elseBlock, ctxx);
@@ -632,7 +634,7 @@ export function emitStmtCode(stmt, ctxx) {
       for (const arm of stmt.arms) {
         const always = !arm.guard && arm.patterns.some(isCatchAll);
         if (always) {
-          const returns = withArm(arm, tmp, subject, env, ctx, tools, state, () => checkBlock(arm.body, expectedReturn));
+          const returns = withArm(arm, tmp, subject, env, ctx, tools, state, () => checkBlock(arm.body, expectedReturn, [], implicitResult));
           armsReturn &&= returns;
           body.push({ op: "br", depth: 0 });
           break;
@@ -640,7 +642,7 @@ export function emitStmtCode(stmt, ctxx) {
         emitArmTest(arm, tmp, subject, env, ctx, tools, state);
         body.push({ op: "if", result: null });
         pushLabel(state, "if");
-        const returns = withArm(arm, tmp, subject, env, ctx, tools, state, () => checkBlock(arm.body, expectedReturn));
+        const returns = withArm(arm, tmp, subject, env, ctx, tools, state, () => checkBlock(arm.body, expectedReturn, [], implicitResult));
         armsReturn &&= returns;
         body.push({ op: "br", depth: 1 }); // exit match
         body.push({ op: "end" });
@@ -875,8 +877,10 @@ export function planTailRecursion(fn, self, returnType, ctx) {
     stmts.forEach((st, i) => {
       if (st.kind === "Return" && st.value) shapes.push(...tailLeaves(st.value).map((e) => tailShape(e, self, ctx)));
       if (last && i === stmts.length - 1 && st.kind === "ExprStmt") shapes.push(...tailLeaves(st.expr).map((e) => tailShape(e, self, ctx)));
+      // The branches of an if or match that ends the function end it too.
+      const ends = last && i === stmts.length - 1 && (st.kind === "If" || st.kind === "IfLet" || st.kind === "Match");
       for (const b of [st.thenBlock, st.elseBlock, st.body, ...(st.arms ?? []).map((a) => a.body)]) {
-        if (b) visit(b.kind === "Block" ? b.stmts : [b], false);
+        if (b) visit(b.kind === "Block" ? b.stmts : [b], ends && b !== st.body);
       }
     });
   };
@@ -978,7 +982,7 @@ export function emitBranchedReturn(expr, ctxx, state) {
 
 export function emitElse(block, ctxx) {
   if (!block) return false;
-  if (block.kind === "Block") return ctxx.checkBlock(block, ctxx.expectedReturn);
+  if (block.kind === "Block") return ctxx.checkBlock(block, ctxx.expectedReturn, [], ctxx.implicitResult);
   return emitStmt(block, ctxx);
 }
 

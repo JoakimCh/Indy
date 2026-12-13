@@ -4,9 +4,9 @@ struct Node
 
 fn tip(n: Node?) -> i32
   if let x = n
-    return x.value
+    x.value
   else
-    return -1
+    -1
 
 fn main()
   let leaf: Node? = null

@@ -1,0 +1,8 @@
+fn f(n: i32) -> i32
+  if n > 0
+    1
+  else
+    print("no")
+
+fn main()
+  print(f(1))

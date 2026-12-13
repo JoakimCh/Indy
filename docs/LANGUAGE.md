@@ -208,12 +208,26 @@ You can split parameters, arguments, array literals, and parenthesized expressio
 
 The body is an indented block. The value of a function is either:
 
-- the last expression directly in the function body, when its type matches `->`, or
+- the last expression in the function body, when its type matches `->`,
+- the last line of each branch, when the body ends in an indented `if`, `if let`, or `match`, or
 - an explicit `return expr`.
 
 `return` leaves the function immediately. `return` with nothing is only for a function that does not give a value back.
 
-Use an explicit `return` to leave the function from an `if`, `match`, or loop. A function with a result type needs a result on every path that reaches its end.
+When the body ends in an indented `if` or `match`, each branch ends the function, and its last line is the result. Every branch must give one, so an `if` needs an `else`:
+
+```text
+fn grade(score: i32) -> string
+  if score >= 90
+    "A"
+  elif score >= 80
+    "B"
+  else
+    let missing = 80 - score
+    "C, \{missing} points from a B"
+```
+
+Use an explicit `return` to leave the function earlier, from an `if`, `match`, or loop in the middle of the body. A function with a result type needs a result on every path that reaches its end.
 
 ```text
 fn abs(n: i32) -> i32
@@ -661,7 +675,7 @@ You can match an integer, a `bool`, or a `string`. Patterns:
 
 An arm can add a condition with `if`: `n if n < 0 => "negative"`. The arm only matches when its pattern fits and the condition is `true`.
 
-When every arm uses `=>`, the match gives a value. It can be a function's last line, or the right side of a `let`:
+When every arm uses `=>`, the match gives a value. It can be a function's last line, or the right side of a `let`. A match whose arms hold indented blocks can also end a function: each arm's last line is then the result.
 
 ```text
 let label = match key
@@ -1424,9 +1438,9 @@ struct Node
 
 fn tip(n: Node?) -> i32
   if let x = n
-    return x.value
+    x.value
   else
-    return -1
+    -1
 ```
 
 You cannot read a field or index through a `T?`. `n.value` is an error when `n` has type `Node?`. Two tools narrow it:
