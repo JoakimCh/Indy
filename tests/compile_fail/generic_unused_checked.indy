@@ -1,0 +1,7 @@
+# A generic function nobody calls is still checked.
+fn first[T](xs: List[T]) -> T
+  let n: string = xs.len
+  xs[0]
+
+fn main()
+  print(1)

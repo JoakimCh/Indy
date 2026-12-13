@@ -1111,6 +1111,14 @@ The check happens where the generic is used, so a missing method is named at you
 Blob cannot be the T in biggest: Shape needs fn area(self) -> f64, which Blob does not have
 ```
 
+The body is held to the same promise. Inside `fn total[T: Shape]`, a `T` has the methods `Shape` lists and nothing else, so calling another method on it is an error even if every type you pass happens to have it:
+
+```text
+T has no method 'perimeter': T is only known to have what Shape asks for: area
+```
+
+A type parameter without an interface may be any type, so its body is checked for each copy, as above. Every generic function is also checked once on its own, even if nothing calls it: a mistake that has nothing to do with its type parameters, such as a misspelled name, is reported straight away.
+
 Copies are still made for each type, so an interface costs nothing at run time. An interface is not a type of its own: `fn f(x: Shape)` is an error, and a `List` holds one type of value. A method an interface asks for can be called by the generic code that asked, even from another module, without `pub`.
 
 `Key` comes with Indy. It is what a `Map` key needs, and you can use it too: `fn count[K: Key](xs: List[K])`. Numbers, `bool`, `string`, and plain enums are keys already.

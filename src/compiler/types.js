@@ -157,6 +157,8 @@ export function isAssignable(from, to) {
 
 export function typeName(t) {
   if (!t) return "?";
+  // $param:3:T is the stand-in for a type parameter T while its function is checked.
+  if (t.kind === "struct" && t.name.startsWith("$param:")) return t.name.slice(t.name.indexOf(":", 7) + 1);
   if (t.kind === "struct" || t.kind === "enum") return t.name.startsWith("$std.") ? t.name.slice(5) : t.name;
   if (t.kind === "array") return `${typeName(t.element)}[]`;
   if (t.kind === "nullable") return `${typeName(t.inner)}?`;

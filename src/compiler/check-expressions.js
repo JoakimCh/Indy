@@ -574,6 +574,9 @@ function resolveCall(expr, env, ctx, tools) {
       if (type?.kind === "struct") {
         const field = ctx.structs.get(type.name)?.fields.find((f) => f.name === callee.name);
         if (field && unwrapNullable(field.type).kind === "func") return closureTarget(field.type, callee);
+        const def = ctx.structs.get(type.name);
+        if (def?.placeholder) err(`${def.shortName} has no method '${callee.name}': ${def.promise}`, callee.span);
+        if (def && !def.enum && !field) err(`${typeName(type)} has no method '${callee.name}'`, callee.span);
       }
     }
   } else {

@@ -36,7 +36,10 @@ import {
   boundChecks,
   nullReps,
   reprType,
+  instantiateStruct,
+  tyStruct,
 } from "./types.js";
+import { instantiateFunction } from "./generics.js";
 import {
   binaryTypes,
   checkIndex,
@@ -161,15 +164,134 @@ export function compile(source, options = {}) {
   const program = linkProgram(parseSource(source, options.file), { ...options, readFile });
   const ctx = analyze(program);
   ctx.typeInfo = options.typeInfo ?? null;
-  const ir = lower(program, ctx, options.optimize !== false);
-  const wat = emitWat(ir);
+  let ir = null;
+  let failure = null;
+  try {
+    ir = lower(program, ctx, options.optimize !== false);
+  } catch (e) {
+    if (!(e instanceof TypeError)) throw e;
+    failure = e;
+  }
+  // Assembled before the generic bodies are checked: that check makes types of its own.
+  let wat, bytes;
   const lines = [];
-  const bytes = assemble(ir, { lines, names: !!options.debug, sourceMappingURL: options.sourceMapUrl });
+  if (ir) {
+    wat = emitWat(ir);
+    bytes = assemble(ir, { lines, names: !!options.debug, sourceMappingURL: options.sourceMapUrl });
+  }
+  const known = failure ? (failure.errors ?? [failure]) : [];
+  const at = (e) => `${e.span?.file}:${e.span?.line}:${e.span?.col}`;
+  const taken = new Set(known.map(at));
+  const generic = checkGenericBodies(program, () => linkProgram(parseSource(source, options.file), { ...options, readFile }))
+    .filter((e) => !taken.has(at(e)));
+  if (known.length || generic.length) throw combinedError([...known, ...generic]);
   const sourceMap = buildSourceMap(lines, sources, options.file ? baseName(options.file).replace(/\.indy$/i, ".wasm") : undefined);
   const neededEnv = ir.imports.filter((im) => im.module === "env").map((im) => im.name);
   const exportNames = ir.exports.map((e) => e.name);
   const tests = options.tests ? (program.tests ?? []).map((fn) => ({ export: fn.name, name: fn.testName })) : [];
   return { program, ir, wat, bytes, sourceMap, neededEnv, exports: exportNames, profile: ctx.profile, tests };
+}
+
+/**
+ * Each generic function is checked once on its own, with stand-in types for
+ * its type parameters, so a mistake shows even if it is never used. A
+ * stand-in for `T: Shape` has only Shape's methods, so the body must keep to
+ * what its interfaces promise. A `T` without interfaces may be anything, so
+ * errors that are about it are left to the copies actually made.
+ * makeProgram parses the program afresh: the check's types never reach the
+ * module.
+ */
+function checkGenericBodies(program, makeProgram) {
+  const isUser = (fn) => fn.moduleName !== STD_MODULE && fn.moduleName !== ARENA_MODULE;
+  if (!program.funcs.some((fn) => (fn.typeParams || fn.ownerParams) && isUser(fn))) return [];
+  const fresh = makeProgram();
+  const ctx = analyze(fresh);
+  ctx.placeholderCount = 0;
+  const kept = [];
+  const at = (e) => `${e.span?.file}:${e.span?.line}:${e.span?.col}`;
+  for (const fn of fresh.funcs) {
+    if (!(fn.typeParams || fn.ownerParams) || !isUser(fn)) continue;
+    const owner = fn.ownerParams ? ctx.structs.get(fn.methodOf) : null;
+    const params = [...(fn.ownerParams ?? []), ...(fn.typeParams ?? [])];
+    const boundsOf = (p) => [...(owner?.bounds?.[p] ?? []), ...(fn.typeBounds?.[p] ?? [])];
+    // A Key may be a number, which has no methods: such a T may be many things too.
+    const open = params.filter((p) => {
+      const bounds = boundsOf(p);
+      return !bounds.length || bounds.some((b) => interfaceDef(b, ctx)?.name === "$std.Key");
+    });
+    // An error counts only if it comes for every type tried for the open parameters.
+    const tries = open.length ? [null, tyI32(), tyString(), tyF64()] : [null];
+    let common = null;
+    let first = [];
+    for (const tried of tries) {
+      const errors = [];
+      try {
+        const bindings = new Map(params.map((p) => [p, tried && open.includes(p) ? tried : placeholderType(p, boundsOf(p), fn, ctx)]));
+        let template;
+        if (owner) {
+          instantiateStruct(owner, fn.ownerParams.map((p) => bindings.get(p)), ctx.structs, ctx.profile, fn.span);
+          template = [...(ctx.genericMethods.get(fn.methodOf)?.values() ?? [])].find((t) => t.node === fn);
+        } else {
+          template = [...ctx.funcs.values()].find((t) => t.node === fn);
+        }
+        if (!template) break;
+        template.instances.clear();
+        const info = instantiateFunction(template, bindings, ctx, ctx.makeInfo, null);
+        if (info.inline) ctx.pendingInstances.push(info.node);
+        for (const e of lower(fresh, ctx, false, true)) errors.push(...(e.errors ?? [e]));
+      } catch (e) {
+        if (!(e instanceof TypeError)) return [];
+        errors.push(...(e.errors ?? [e]));
+        ctx.pendingInstances.length = 0;
+      }
+      const here = new Set(errors.filter((e) => e.span?.file === fn.span?.file).map(at));
+      if (tried === null) first = errors.filter((e) => here.has(at(e)));
+      common = common ? new Set([...common].filter((k) => here.has(k))) : here;
+      if (!common.size) break;
+    }
+    kept.push(...first.filter((e) => common?.has(at(e))));
+  }
+  return kept;
+}
+
+function interfaceDef(node, ctx) {
+  const def = ctx.structs.get(node.name) ?? ctx.structs.get(`$std.${node.name}`);
+  return def?.interface ? def : null;
+}
+
+/** A stand-in for the type parameter p: a struct named p with the methods its interfaces ask for. */
+function placeholderType(p, bounds, fn, ctx) {
+  const name = `$param:${ctx.placeholderCount++}:${p}`;
+  const type = tyStruct(name);
+  const names = bounds.map((b) => b.name.split(".").pop());
+  const methods = bounds.flatMap((b) => interfaceDef(b, ctx)?.methods.map((m) => m.name) ?? []);
+  const promise = names.length
+    ? `${p} is only known to have what ${names.join(" + ")} asks for: ${methods.join(", ")}`
+    : `${p} could be any type; give it an interface, as in ${p}: Shape`;
+  ctx.structs.set(name, { name, fields: [], span: fn.span, pub: true, moduleName: fn.moduleName, shortName: p, placeholder: true, promise });
+  const table = new Map();
+  ctx.methods.set(name, table);
+  const scope = new Map([...ctx.baseAliases, ["Self", type]]);
+  for (const b of bounds) {
+    for (const m of interfaceDef(b, ctx)?.methods ?? []) {
+      const node = {
+        kind: "FnDef",
+        name: `${name}.${m.name}`,
+        shortName: m.name,
+        methodOf: name,
+        pub: true,
+        moduleName: fn.moduleName,
+        params: [{ name: "self", type: { kind: "TypeResolved", type } }, ...m.params],
+        returnType: m.returnType,
+        body: { kind: "Block", stmts: [] },
+        span: m.span ?? fn.span,
+      };
+      const info = ctx.makeInfo(node, scope);
+      table.set(m.name, info);
+      ctx.funcs.set(node.name, info);
+    }
+  }
+  return type;
 }
 
 /**
@@ -894,7 +1016,7 @@ function hostWasmResult(t) {
   return [hostWasmParam(t)];
 }
 
-function lower(program, ctx, optimize) {
+function lower(program, ctx, optimize, checkOnly = false) {
   const stringConsts = new Map();
   for (const v of ctx.varList ?? []) {
     if (v.literal?.kind === "string" && !stringConsts.has(v.literal.value)) {
@@ -1138,7 +1260,8 @@ function lower(program, ctx, optimize) {
       errors.push(e);
     }
   };
-  for (const fn of program.funcs) {
+  // checkOnly: just the generic copies queued, for checkGenericBodies.
+  for (const fn of checkOnly ? [] : program.funcs) {
     // An inline fn is expanded where it is called. Lower it once on its own
     // anyway, so its body is checked even when unused.
     if (!fn.extern && isInline(fn) && !isTemplate(fn)) attempt(() => lowerFunction(fn, ctx, toolsFor()));
@@ -1148,7 +1271,7 @@ function lower(program, ctx, optimize) {
   const isLibrary = (fn) => fn.moduleName === ARENA_MODULE || fn.moduleName === STD_MODULE;
   const libraryFns = new Map(program.funcs.filter((fn) => !fn.extern && isLibrary(fn)).map((fn) => [fn.name, fn]));
   attempt(() => checkPendingBounds(ctx));
-  for (const fn of program.funcs) {
+  for (const fn of checkOnly ? [] : program.funcs) {
     if (!fn.extern && !isInline(fn) && !isLibrary(fn) && !isTemplate(fn)) attempt(() => lowerDefinedFunction(fn));
   }
   // Library functions and copies of generic functions join as they are used.
@@ -1168,6 +1291,7 @@ function lower(program, ctx, optimize) {
     }
   }
   attempt(() => checkPendingBounds(ctx));
+  if (checkOnly) return errors;
   if (errors.length) throw combinedError(errors);
   const usesArena = funcIris.some((fn) => fn.name.startsWith(`${ARENA_MODULE}.`));
 
