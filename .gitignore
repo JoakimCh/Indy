@@ -4,3 +4,5 @@ dist/
 .DS_Store
 node_modules/
 *.wasm.map
+fuzz-*.indy
+fuzz-*.js

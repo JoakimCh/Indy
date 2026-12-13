@@ -883,6 +883,17 @@ class Parser {
     return { stmt: ast.exprStmt(expr, spanOf(start)), expr };
   }
 
+  /** Whether this line has a `then` of its own, as in `if c then a else b`, not one inside ( ) or [ ]. */
+  thenOutsideBrackets() {
+    let depth = 0;
+    for (const t of this.tokensUntilNewline()) {
+      if (t.kind === "LPAREN" || t.kind === "LBRACK") depth++;
+      else if (t.kind === "RPAREN" || t.kind === "RBRACK") depth--;
+      else if (depth === 0 && t.kind === "IDENT" && t.value === "then") return true;
+    }
+    return false;
+  }
+
   tokensUntilNewline() {
     const out = [];
     for (let i = this.pos; i < this.tokens.length && this.tokens[i].kind !== "NEWLINE"; i++) out.push(this.tokens[i]);
@@ -940,7 +951,7 @@ class Parser {
         const elseBlock = this.parseElseChain();
         return ast.ifLetStmt(name.value, init, thenBlock, elseBlock, spanOf(start));
       }
-      if (this.tokensUntilNewline().some((t) => t.kind === "IDENT" && t.value === "then")) {
+      if (this.thenOutsideBrackets()) {
         const stmt = this.parseInlineIf(start);
         this.expect("NEWLINE", "expected newline after if");
         return stmt;

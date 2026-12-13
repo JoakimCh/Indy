@@ -1,0 +1,15 @@
+# An if expression inside the condition of an if statement, while, or elif:
+# the then that matters is the one outside the brackets.
+fn main()
+  let x = 3
+  if (x == (if x > 2 then 3 else 0))
+    print("first")
+  if x < 0
+    print("no")
+  elif (if x == 3 then true else false)
+    print("second")
+  mut n = 0
+  while n < (if x > 0 then 2 else 5)
+    n += 1
+  print(n)
+  if x > [if x > 0 then 1 else 2][0] then print("inline") else print("not inline")
