@@ -1,0 +1,68 @@
+# Lambdas passed straight to a function are expanded in place when
+# optimizing. These cases must give the same answers either way.
+
+fn twice(f: fn(i32) -> i32, x: i32) -> i32
+  f(f(x))
+
+fn pass_on(f: fn(i32) -> i32, x: i32) -> i32
+  twice(f, x) + 1
+
+fn keep(f: fn(i32) -> i32) -> fn(i32) -> i32
+  f
+
+fn big(f: fn(i32) -> i32, x: i32) -> i32
+  # Too large to expand: the lambda becomes a closure.
+  mut s = 0
+  for i in 0..x
+    s += f(i)
+    s += f(i + 1)
+    s += f(i + 2)
+    s += f(i + 3)
+    s ^= f(i * 2)
+    s ^= f(i * 3)
+    s ^= f(i * 4)
+    s ^= f(i * 5)
+    s ^= f(i * 6)
+    s ^= f(i * 7)
+    s ^= f(i * 8)
+    s ^= f(i * 9)
+    s += f(i * 10) + f(i * 11) + f(i * 12) + f(i * 13) + f(i * 14) + f(i * 15)
+    s += f(i * 16) + f(i * 17) + f(i * 18) + f(i * 19) + f(i * 20) + f(i * 21)
+    s += f(i * 22) + f(i * 23) + f(i * 24) + f(i * 25) + f(i * 26) + f(i * 27)
+  s
+
+fn first_over[T](xs: List[T], limit: i32, size: fn(T) -> i32) -> Option[T]
+  xs.find(fn(x) => size(x) > limit)
+
+fn main()
+  let i = 100
+  let xs: List[i32] = [1, 2, 3, 4]
+  # the lambda's i is ours, not the loop variable inside map
+  print(xs.map(fn(x) => x + i))
+  print(twice(fn(x) => x * 3, 2))
+  print(pass_on(fn(x) => x - i, 0))
+  let k = keep(fn(x) => x + 7)
+  print(k(1))
+  print(big(fn(x) => x & 3, 4))
+  # return leaves the lambda, not main
+  let signs = xs.map[string](fn(x)
+    if x % 2 == 0
+      return "even"
+    "odd"
+  )
+  print(signs)
+  # nested: a lambda inside a lambda
+  let grid = xs.map(fn(r) => xs.map(fn(c) => r * c).reduce(0, fn(a, b) => a + b))
+  print(grid)
+  mut seen = 0
+  xs.each(fn(x)
+    seen += x
+  )
+  print(seen)
+  let words: List[string] = ["a", "bbb", "cc"]
+  print(first_over(words, 1, fn(w) => w.len))
+  print(xs.all(fn(x) => x > 0))
+  print(xs.any(fn(x) => x > 3))
+  print(xs.count(fn(x) => x % 2 == 1))
+  let f = fn(x: i32) -> i32 => x * x
+  print(xs.map(f))

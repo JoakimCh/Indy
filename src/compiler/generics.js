@@ -159,6 +159,7 @@ export function instantiateFunction(template, bindings, ctx, makeInfo, span = nu
   node.ownerParams = null;
   const info = makeInfo(node, scope);
   info.typeScope = scope;
+  info.instanceOf = template;
   template.instances.set(label, info);
   ctx.funcs.set(node.name, info);
   if (!info.inline) ctx.pendingInstances.push(node);

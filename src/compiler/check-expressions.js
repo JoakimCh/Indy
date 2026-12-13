@@ -868,7 +868,7 @@ function checkExpression(expr, env, ctx, tools, expected) {
         return ft.ret;
       }
       if (target.fn?.generic) target.fn = instantiateCall(target.fn, expr, env, ctx, tools, expected, target.receiver);
-      else if (expr.typeArgs) err(`${target.fn?.shortName ?? "this"} takes no type arguments`, expr.span);
+      else if (expr.typeArgs && !target.fn?.instanceOf) err(`${target.fn?.shortName ?? "this"} takes no type arguments`, expr.span);
       const { fn, receiver } = target;
       if (ctx.typeInfo && fn.params?.every((p) => p.type)) {
         const receiverType = receiver ? typeOfExpr(receiver, env, ctx, tools) : null;

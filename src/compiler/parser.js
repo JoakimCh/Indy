@@ -45,6 +45,11 @@ const COMPOUND_OPS = {
 /** `f64(n)` and the like are conversions, called like functions. */
 const NUMBER_TYPE_NAMES = new Set(["i32", "i64", "u32", "u64", "f64"]);
 
+/** True if a parsed type is surely a type, not a variable: xs.map[string] but not fs[i]. */
+function surelyType(t) {
+  return t.kind !== "TypeNamed" || looksLikeTypeName(t.name.split(".").pop());
+}
+
 function looksLikeTypeName(name) {
   return isBuiltinTypeName(name) || /^[A-Z]/.test(name);
 }
@@ -551,6 +556,16 @@ class Parser {
         this.advance();
         const name = this.at("INT") ? this.advance() : this.expect("IDENT", "expected member name");
         expr = ast.member(expr, String(name.value), spanOf(name));
+        // xs.map[string](f): a generic method with its types given.
+        const save = this.pos;
+        const typeArgs = name.kind === "IDENT" ? this.tryTypeArgs() : null;
+        if (typeArgs && typeArgs.every(surelyType)) {
+          const start = this.advance();
+          const args = this.parseArgs();
+          this.expect("RPAREN", "expected )");
+          expr = ast.call(expr, args, spanOf(start));
+          expr.typeArgs = typeArgs;
+        } else if (typeArgs) this.pos = save;
         continue;
       }
       break;

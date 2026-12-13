@@ -1442,60 +1442,42 @@ function lowerFunctionBody(fn, ctx, tools) {
     return terminates;
   };
 
-  fnState.expandInline = (info, call, receiver) => {
-    const name = info.shortName || info.name;
-    if (fnState.inlining.includes(info.name) || info.name === fnState.self) {
-      err(`'${name}' is an inline fn, so it is copied into each call and cannot call itself`, call.span);
-    }
-    const callee = info.node;
-    // Arguments are evaluated in the caller's scope, left to right. A mut
-    // parameter is another name for the caller's local, not a copy.
-    const bindings = [];
-    const aliased = new Set();
-    const bindValue = (param, arg) => {
-      const index = addLocal(`$${name}.${param.name}${locals.length}`, param.type, false);
-      emitExpr(arg, param.type);
-      body.push({ op: "local.set", index });
-      bindings.push({ name: param.name, index, type: param.type, mutable: false });
-    };
-    const offset = receiver ? 1 : 0;
-    if (receiver) bindValue(info.params[0], receiver);
-    call.args.forEach((arg, i) => {
-      const param = info.params[i + offset];
-      if (!param.mutable) return bindValue(param, arg);
-      const local = arg.target.name;
-      if (!mutableLocals.get(local)) {
-        err(`'${local}' is not mutable — did you mean \`mut ${local}\`?`, arg.target.span);
-      }
-      const index = localIndex.get(local);
-      if (aliased.has(index)) err(`'${local}' is passed to two mut parameters of ${name}`, arg.span);
-      aliased.add(index);
-      bindings.push({ name: param.name, index, type: param.type, mutable: true });
-    });
+  // The names in scope here, so a lambda expanded inside a callee can
+  // switch back to them.
+  const scopeNow = () => ({
+    types: new Map(env.types),
+    localIndex: new Map(localIndex),
+    mutable: new Map(mutableLocals),
+    module: ctx.currentModule,
+    aliases: ctx.aliases,
+  });
 
+  // Compiles block in place, with only `bindings` (plus `scope`, if given)
+  // in view, `return` leaving the block, and the result left on the stack.
+  const expandBody = ({ name, block, bindings, resultType, scope = null, module, aliases }) => {
     const saved = {
-      types: new Map(env.types),
-      localIndex: new Map(localIndex),
-      mutable: new Map(mutableLocals),
+      ...scopeNow(),
       loops: loops.splice(0),
-      module: ctx.currentModule,
       inlineReturn: fnState.inlineReturn,
-      aliases: ctx.aliases,
       returnType: env.returnType,
     };
-    if (info.typeScope) ctx.aliases = info.typeScope;
-    env.returnType = info.returnType;
     env.types.clear();
     localIndex.clear();
     mutableLocals.clear();
+    if (scope) {
+      for (const [k, v] of scope.types) env.types.set(k, v);
+      for (const [k, v] of scope.localIndex) localIndex.set(k, v);
+      for (const [k, v] of scope.mutable) mutableLocals.set(k, v);
+    }
+    if (aliases) ctx.aliases = aliases;
+    env.returnType = resultType;
     for (const b of bindings) {
       env.types.set(b.name, b.type);
       localIndex.set(b.name, b.index);
       mutableLocals.set(b.name, b.mutable);
     }
-    ctx.currentModule = callee.moduleName || ctx.entryModule;
+    ctx.currentModule = module;
 
-    const resultType = info.returnType;
     const isRef = (t) => refNeedsInit(t);
     const resultParts = resultType.kind === "void" ? [] : resultType.kind === "tuple" ? resultType.elements : [resultType];
     const result = resultType.kind === "void"
@@ -1504,9 +1486,7 @@ function lowerFunctionBody(fn, ctx, tools) {
     body.push({ op: "block" });
     pushLabel({ labelStack }, "inline");
     fnState.inlineReturn = { labelIdx: labelStack.length - 1, result };
-    fnState.inlining.push(info.name);
-    checkBlock(callee.body, resultType, bindings.map((b) => b.name), true);
-    fnState.inlining.pop();
+    checkBlock(block, resultType, bindings.map((b) => b.name), true);
     popLabel({ labelStack });
     body.push({ op: "end" });
 
@@ -1527,6 +1507,94 @@ function lowerFunctionBody(fn, ctx, tools) {
         if (isRef(resultParts[i])) body.push({ op: "ref.as_non_null" });
       });
     }
+  };
+
+  // Lambdas passed straight to a function expanded here: the local that
+  // stands for the parameter -> the lambda, its type, and the caller's names.
+  fnState.inlineLambdas = new Map();
+
+  fnState.expandInline = (info, call, receiver, lambdaParams = null) => {
+    const name = info.shortName || info.name;
+    if (fnState.inlining.includes(info.name) || info.name === fnState.self) {
+      err(`'${name}' is an inline fn, so it is copied into each call and cannot call itself`, call.span);
+    }
+    const callee = info.node;
+    // Arguments are evaluated in the caller's scope, left to right. A mut
+    // parameter is another name for the caller's local, not a copy.
+    const bindings = [];
+    const aliased = new Set();
+    const bindValue = (param, arg) => {
+      if (lambdaParams?.has(param.name)) {
+        // Never a value: each call of it becomes the lambda's body.
+        const index = addLocal(`$${name}.${param.name}${locals.length}`, tyI32(), true);
+        const passedOn = arg.kind === "Ident" && fnState.inlineLambdas.get(localIndex.get(arg.name));
+        fnState.inlineLambdas.set(index, passedOn || { lambda: arg, type: param.type, scope: scopeNow() });
+        bindings.push({ name: param.name, index, type: param.type, mutable: false });
+        return;
+      }
+      const index = addLocal(`$${name}.${param.name}${locals.length}`, param.type, false);
+      emitExpr(arg, param.type);
+      body.push({ op: "local.set", index });
+      bindings.push({ name: param.name, index, type: param.type, mutable: false });
+    };
+    const offset = receiver ? 1 : 0;
+    if (receiver) bindValue(info.params[0], receiver);
+    call.args.forEach((arg, i) => {
+      const param = info.params[i + offset];
+      if (!param.mutable) return bindValue(param, arg);
+      const local = arg.target.name;
+      if (!mutableLocals.get(local)) {
+        err(`'${local}' is not mutable — did you mean \`mut ${local}\`?`, arg.target.span);
+      }
+      const index = localIndex.get(local);
+      if (aliased.has(index)) err(`'${local}' is passed to two mut parameters of ${name}`, arg.span);
+      aliased.add(index);
+      bindings.push({ name: param.name, index, type: param.type, mutable: true });
+    });
+
+    fnState.inlining.push(info.name);
+    expandBody({
+      name,
+      block: callee.body,
+      bindings,
+      resultType: info.returnType,
+      module: callee.moduleName || ctx.entryModule,
+      aliases: info.typeScope,
+    });
+    fnState.inlining.pop();
+  };
+
+  // f(x) where f is a lambda passed to the function being expanded: the
+  // lambda's body, with its parameters bound to the arguments, among the
+  // names where the lambda was written.
+  fnState.expandLambda = ({ lambda, type, scope }, call) => {
+    const bindings = lambda.params.map((p, i) => {
+      const index = addLocal(`$lambda.${p.name}${locals.length}`, type.params[i], false);
+      emitExpr(call.args[i], type.params[i]);
+      body.push({ op: "local.set", index });
+      return { name: p.name, index, type: type.params[i], mutable: false };
+    });
+    const block = lambda.body ?? { kind: "Block", stmts: [{ kind: "ExprStmt", expr: lambda.value, span: lambda.value.span }], span: lambda.span };
+    expandBody({ name: "lambda", block, bindings, resultType: type.ret, scope, module: scope.module, aliases: scope.aliases });
+  };
+
+  // An expanded lambda used as a value after all: make the closure, among
+  // the names where the lambda was written.
+  fnState.materializeLambda = ({ lambda, type, scope }) => {
+    const saved = scopeNow();
+    const swap = (from) => {
+      env.types.clear();
+      localIndex.clear();
+      mutableLocals.clear();
+      for (const [k, v] of from.types) env.types.set(k, v);
+      for (const [k, v] of from.localIndex) localIndex.set(k, v);
+      for (const [k, v] of from.mutable) mutableLocals.set(k, v);
+      ctx.currentModule = from.module;
+      ctx.aliases = from.aliases;
+    };
+    swap(scope);
+    emitExpr(lambda, type);
+    swap(saved);
   };
 
   const self = ctx.funcs.get(fn.name);
@@ -1605,6 +1673,11 @@ function emitExpression(expr, env, ctx, tools, state, expected = null) {
       }
       if (hit?.kind === "func") {
         emitFunctionValue(hit.fn, t, tools, state);
+        break;
+      }
+      const inlined = state.localIndex.has(expr.name) && state.fnState?.inlineLambdas?.get(state.localIndex.get(expr.name));
+      if (inlined) {
+        state.fnState.materializeLambda(inlined);
         break;
       }
       if (state.fnState?.boxedLocals?.has(state.localIndex.get(expr.name))) {
@@ -1782,6 +1855,11 @@ function emitExpression(expr, env, ctx, tools, state, expected = null) {
     case "Call": {
       const { constructorExpr, fn, receiver, variant, closure } = tools.calls.get(expr);
       if (closure) {
+        const inlined = expr.callee.kind === "Ident" && state.fnState?.inlineLambdas?.get(state.localIndex.get(expr.callee.name));
+        if (inlined) {
+          state.fnState.expandLambda(inlined, expr);
+          break;
+        }
         // The closure is the first argument; its first field is the code.
         const { baseIdx, sigIdx } = tools.ensureClosureHeap(closure);
         const held = state.addLocal(`$fn${state.locals.length}`, asNullable(closure), true);
@@ -1933,6 +2011,11 @@ function emitExpression(expr, env, ctx, tools, state, expected = null) {
       }
       if (expandsAtCall(fn, state, tools)) {
         state.fnState.expandInline(fn, expr, receiver);
+        break;
+      }
+      const lambdaParams = inlinableLambdas(fn, expr, receiver, state, tools);
+      if (lambdaParams) {
+        state.fnState.expandInline(fn, expr, receiver, lambdaParams);
         break;
       }
       const offset = receiver ? 1 : 0;
@@ -4114,6 +4197,56 @@ function expandsAtCall(fn, state, tools) {
   if (fnState.self === fn.name || fnState.inlining.includes(fn.name)) return false;
   fn.nodeCount ??= countNodes(fn.node.body);
   return fn.nodeCount <= MUT_EXPAND_MAX_NODES;
+}
+
+// A call that passes a lambda straight to a small function is expanded in
+// place when optimizing, and each call of the lambda becomes its body: no
+// closure and no indirect call. The function may only call the parameter.
+const LAMBDA_EXPAND_MAX_NODES = 300;
+
+function inlinableLambdas(fn, call, receiver, state, tools) {
+  if (!tools.optimize || !state.fnState || !fn.node?.body || fn.extern || fn.builtin) return null;
+  const { fnState } = state;
+  if (!call.args.some((arg) => arg.kind === "Lambda" || (arg.kind === "Ident" && fnState.inlineLambdas?.has(state.localIndex.get(arg.name))))) return null;
+  if (fnState.self === fn.name || fnState.inlining.includes(fn.name)) return null;
+  fn.nodeCount ??= countNodes(fn.node.body);
+  if (fn.nodeCount > LAMBDA_EXPAND_MAX_NODES) return null;
+  const offset = receiver ? 1 : 0;
+  const names = new Set();
+  const isLambda = (arg) => arg.kind === "Lambda" || (arg.kind === "Ident" && fnState.inlineLambdas?.has(state.localIndex.get(arg.name)));
+  call.args.forEach((arg, i) => {
+    const param = fn.params[i + offset];
+    if (isLambda(arg) && !param.mutable && param.type.kind === "func" && onlyCalled(fn.node.body, param.name)) names.add(param.name);
+  });
+  return names.size ? names : null;
+}
+
+/**
+ * True if name is called in block, and otherwise only passed straight to
+ * another call: never stored or used by a lambda, and never declared again.
+ * (A lambda that is never called is compiled on its own, so it is checked.)
+ */
+function onlyCalled(block, name) {
+  let ok = true;
+  let called = false;
+  const visit = (node, callOperand = false) => {
+    if (!ok || !node || typeof node !== "object") return;
+    if (Array.isArray(node)) return node.forEach((x) => visit(x, callOperand));
+    // Passed on, it is either expanded there too or made into a closure: checked either way.
+    if (node.kind === "Ident" && node.name === name) {
+      if (callOperand) called = true;
+      else ok = false;
+    }
+    if (node.kind === "Lambda" && freeNames(node).has(name)) ok = false;
+    // Anything else with the name (a let, a loop variable, a binding) may hide it; play safe.
+    if (node.kind !== "Ident" && node.kind !== "Member" && (node.name === name || node.indexName === name || node.bindings?.includes(name))) ok = false;
+    for (const [key, value] of Object.entries(node)) {
+      if (key === "span" || !value || typeof value !== "object") continue;
+      visit(value, node.kind === "Call" && (key === "callee" || key === "args"));
+    }
+  };
+  visit(block);
+  return ok && called;
 }
 
 function countNodes(node) {

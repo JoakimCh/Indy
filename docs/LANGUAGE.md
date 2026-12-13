@@ -350,6 +350,10 @@ A lambda cannot call itself by the name it is being given; write a named functio
 
 Calling through a function value costs a little more than a direct call, because Indy does not know at compile time which function it will be. A lambda is still compiled to WebAssembly like any other function.
 
+When a lambda is written straight into a call, as in `xs.map(fn(x) => x * 2)`, and the function called is small and only calls it (or passes it on), the optimizer copies that function into the caller and puts the lambda's body where it is called. No closure is made and there is no indirect call, so `map`, `filter`, `reduce`, `each`, `find`, `any`, `all`, and `count` run like a hand-written loop. A lambda kept in a variable first, as in `let f = fn(x) => x * 2`, is a value and is called through it. It all behaves the same either way; only the speed differs.
+
+`xs.map[string](f)` gives a generic method's types by hand, for when they cannot be worked out, as with a lambda whose body is on its own lines.
+
 ### Recursion
 
 A call is a real call. A deep recursion can run out of stack. In an optimized build, a function that returns a call to itself (`return gcd(b, a % b)`) jumps back to its start instead. So does one whose result is `x + self(...)`, `x * self(...)`, or the same with `&`, `|`, or `^`, for `i32` and `i64`. `count(n - 1) + 1` then runs in constant stack for any `n`.
