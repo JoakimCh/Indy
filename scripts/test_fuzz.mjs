@@ -52,6 +52,18 @@ const pad = (text, width, align) => {
   if (align === "^") return " ".repeat(n >> 1) + text + " ".repeat(n - (n >> 1));
   return " ".repeat(n) + text;
 };
+const sat32 = (f) => (Number.isNaN(f) ? 0 : f >= 2147483647 ? 2147483647 : f <= -2147483648 ? -2147483648 : Math.trunc(f) | 0);
+const area = (s) => (s.t === 0 ? Math.imul(Math.imul(s.r, s.r), 3) : s.t === 1 ? Math.imul(s.w, s.h) : 0);
+const checked = (n) => (n < 0 ? { ok: false, e: "negative" } : { ok: true, v: div(n, 2) });
+const both = (a, b) => {
+  const x = checked(a);
+  if (!x.ok) return x;
+  const y = checked(b);
+  if (!y.ok) return y;
+  return { ok: true, v: (x.v + y.v) | 0 };
+};
+const tri = (n) => (n <= 0 ? 0 : (n + tri(n - 1)) | 0);
+const adder = (k) => (x) => (x + k) | 0;
 const fmt = (v, { zero, width, base, align }) => {
   const sign = v < 0 ? "-" : "";
   let digits = Math.abs(v).toString(base);
@@ -59,6 +71,9 @@ const fmt = (v, { zero, width, base, align }) => {
   return pad(sign + digits, width, align ?? ">");
 };
 `;
+
+const emptyScope = () => ({ ints: [], lists: [], points: [], lambdas: [], pushable: [], maps: [], mutableMaps: [], strings: [] });
+const copyScope = (scope) => Object.fromEntries(Object.entries(scope).map(([k, v]) => [k, [...v]]));
 
 class Program {
   constructor(seed) {
@@ -79,7 +94,9 @@ class Program {
     return items[this.below(items.length)];
   }
   fresh(prefix) {
-    return `${prefix}${this.counter++}`;
+    const name = `${prefix}${this.counter++}`;
+    // i32, u64 and the like are conversions, and a local of that name would hide one.
+    return /^[iuf](8|16|32|64)$/.test(name) ? this.fresh(prefix) : name;
   }
   // A line in both languages, at an indent depth.
   line(depth, indy, js) {
@@ -105,7 +122,8 @@ class Program {
       return this.literal();
     }
     const d = depth - 1;
-    const choice = this.below(24);
+    if (scope.lists.length && this.chance(0.12)) return this.listInt(scope, depth - 1);
+    const choice = this.below(34);
     const a = () => this.int(scope, d);
     if (choice < 6) {
       const op = this.pick(["+", "-", "*", "&", "|", "^"]);
@@ -161,7 +179,69 @@ class Program {
     if (choice < 18 && this.maybes.length) return this.optionInt(scope, d);
     if (choice < 20 && scope.lists.length) return this.listInt(scope, d);
     if (choice < 22) return this.pointInt(scope, d);
-    if (choice < 23) {
+    if (choice === 24) {
+      // u32: unsigned division, remainder, and shift.
+      const x = a();
+      const y = a();
+      const op = this.pick(["/", "%", ">>"]);
+      if (op === ">>") return { i: `i32(u32(${x.i}) >> u32(${y.i} & 31))`, j: `((${x.j} >>> (${y.j} & 31)) | 0)` };
+      return {
+        i: `i32(u32(${x.i}) ${op} u32((${y.i} & 7) + 1))`,
+        j: op === "/" ? `(Math.floor((${x.j} >>> 0) / ((${y.j} & 7) + 1)) | 0)` : `(((${x.j} >>> 0) % ((${y.j} & 7) + 1)) | 0)`,
+      };
+    }
+    if (choice === 25) {
+      // i64: a full product, shifted, then narrowed.
+      const x = a();
+      const y = a();
+      const shift = this.below(40);
+      return { i: `i32(i64(${x.i}) * i64(${y.i}) >> ${shift})`, j: `Number(BigInt.asIntN(32, (BigInt(${x.j}) * BigInt(${y.j})) >> ${shift}n))` };
+    }
+    if (choice === 26) {
+      const x = a();
+      const k = this.pick(["0.5", "1.5", "(-2.25)", "3.0", "1000000.0"]);
+      return { i: `i32(f64(${x.i}) * ${k})`, j: `sat32(${x.j} * ${k})` };
+    }
+    if (choice === 27) {
+      const x = a();
+      return { i: `str(${x.i}).len`, j: `String(${x.j}).length` };
+    }
+    if (choice === 28 && scope.maps.length) {
+      const m = this.pick(scope.maps);
+      if (this.chance(0.3)) return { i: `${m}.len`, j: `${m}.size` };
+      const k = a();
+      const d = a();
+      return { i: `${m}.get_or(${k.i} & 15, ${d.i})`, j: `(${m}.has(${k.j} & 15) ? ${m}.get(${k.j} & 15) : ${d.j})` };
+    }
+    if (choice === 29) {
+      const kind = this.below(3);
+      const x = a();
+      const y = a();
+      if (kind === 0) return { i: `area(Shape.Circle(${x.i}))`, j: `area({ t: 0, r: ${x.j} })` };
+      if (kind === 1) return { i: `area(Shape.Rect(${x.i}, ${y.i}))`, j: `area({ t: 1, w: ${x.j}, h: ${y.j} })` };
+      return { i: "area(Shape.Empty)", j: "area({ t: 2 })" };
+    }
+    if (choice === 30) {
+      const x = a();
+      const y = a();
+      const d = a();
+      return { i: `both(${x.i}, ${y.i}).unwrap_or(${d.i})`, j: `((r) => (r.ok ? r.v : ${d.j}))(both(${x.j}, ${y.j}))` };
+    }
+    if (choice === 31) {
+      const x = a();
+      return { i: `tri(${x.i} & 31)`, j: `tri(${x.j} & 31)` };
+    }
+    if (choice === 32) {
+      const x = a();
+      const y = a();
+      return { i: `adder(${x.i})(${y.i})`, j: `adder(${x.j})(${y.j})` };
+    }
+    if (choice === 33) {
+      const x = a();
+      const y = a();
+      return { i: `Pair(${x.i}, ${y.i}).swap().first`, j: `((p) => p.second)({ first: ${x.j}, second: ${y.j} })` };
+    }
+    if (choice < 24) {
       // Generic functions, given i32.
       const c = this.bool(scope, d);
       const x = a();
@@ -179,7 +259,7 @@ class Program {
       const v = this.chance(0.5);
       return { i: String(v), j: String(v) };
     }
-    const choice = this.below(10);
+    const choice = this.below(13);
     if (choice < 6) {
       const op = this.pick(["<", "<=", ">", ">=", "==", "!="]);
       const x = this.int(scope, d);
@@ -196,11 +276,26 @@ class Program {
       const x = this.bool(scope, d);
       return { i: `(not ${x.i})`, j: `(!${x.j})` };
     }
-    if (scope.lists.length) {
+    if (choice === 9 && scope.lists.length) {
       const xs = this.pick(scope.lists);
       const [pi, pj] = this.lambdaBool(scope, d);
       const m = this.pick(["any", "all"]);
       return { i: `${xs}.${m}(${pi})`, j: `${xs}.${m === "any" ? "some" : "every"}(${pj})` };
+    }
+    if (choice === 10) {
+      const x = this.int(scope, d);
+      const y = this.int(scope, d);
+      return { i: `(u32(${x.i}) < u32(${y.i}))`, j: `((${x.j} >>> 0) < (${y.j} >>> 0))` };
+    }
+    if (choice === 11) {
+      const x = this.int(scope, d);
+      const y = this.int(scope, d);
+      return { i: `(str(${x.i}) < str(${y.i}))`, j: `(String(${x.j}) < String(${y.j}))` };
+    }
+    if (choice === 12 && scope.maps.length) {
+      const m = this.pick(scope.maps);
+      const k = this.int(scope, d);
+      return { i: `${m}.has(${k.i} & 15)`, j: `${m}.has(${k.j} & 15)` };
     }
     return { i: "true", j: "true" };
   }
@@ -308,12 +403,18 @@ class Program {
   // --- statements -----------------------------------------------------------
 
   block(scope, depth, count, { inHelper = false, inLoop = false } = {}) {
-    scope = { ...scope, ints: [...scope.ints], lists: [...scope.lists], points: [...scope.points], lambdas: [...scope.lambdas], pushable: [...scope.pushable] };
+    scope = copyScope(scope);
+    const before = this.indy.length;
     for (let n = 0; n < count; n++) this.statement(scope, depth, { inHelper, inLoop });
+    // A block needs a line, and a helper's statements may all have been prints it skips.
+    if (this.indy.length === before) {
+      const v = this.fresh("v");
+      this.line(depth, `let ${v} = 0`, `let ${v} = 0;`);
+    }
   }
 
   statement(scope, depth, flags) {
-    const choice = this.below(30);
+    const choice = this.below(40);
     const muts = scope.ints.filter((v) => v.mut);
     const nest = depth < 3;
     if (choice < 5) {
@@ -497,6 +598,81 @@ class Program {
       }
       return;
     }
+    if (choice < 32) {
+      const name = this.fresh("m");
+      this.line(depth, `let ${name} = Map[i32, i32]()`, `const ${name} = new Map();`);
+      scope.maps.push(name);
+      scope.mutableMaps.push(name);
+      return;
+    }
+    if (choice < 34 && scope.mutableMaps.length) {
+      const m = this.pick(scope.mutableMaps);
+      const k = this.int(scope, 2);
+      if (this.chance(0.25)) {
+        this.line(depth, `${m}.remove(${k.i} & 15)`, `${m}.delete(${k.j} & 15);`);
+        return;
+      }
+      const e = this.int(scope, 2);
+      this.line(depth, `${m}[${k.i} & 15] = ${e.i}`, `${m}.set(${k.j} & 15, ${e.j});`);
+      return;
+    }
+    if (choice < 35 && scope.maps.length && nest) {
+      // for over a Map, in the order keys were first set; no keys come or go meanwhile.
+      const m = this.pick(scope.maps);
+      const k = this.fresh("k");
+      const v = this.fresh("v");
+      this.line(depth, `for ${k}, ${v} in ${m}`, `for (const [${k}, ${v}] of [...${m}]) {`);
+      const inner = { ...copyScope(scope), mutableMaps: scope.mutableMaps.filter((x) => x !== m) };
+      inner.ints.push({ name: k, mut: false }, { name: v, mut: false });
+      this.block(inner, depth + 1, 1 + this.below(2), { ...flags, inLoop: true });
+      this.line(depth, "", "}");
+      this.indy.pop();
+      return;
+    }
+    if (choice < 36) {
+      const name = this.fresh("s");
+      this.line(depth, `mut ${name} = "s"`, `let ${name} = "s";`);
+      scope.strings.push(name);
+      return;
+    }
+    if (choice < 37 && scope.strings.length) {
+      const t = this.pick(scope.strings);
+      if (this.chance(0.3) && !flags.inHelper) {
+        this.line(depth, `print(${t} + "|" + str(${t}.len))`, `print(${t} + "|" + String(${t}.length));`);
+        return;
+      }
+      const e = this.int(scope, 2);
+      this.line(depth, `${t} += str(${e.i}) + ","`, `${t} += String(${e.j}) + ",";`);
+      return;
+    }
+    if (choice < 38 && !flags.inHelper) {
+      const x = this.int(scope, 2);
+      const kind = this.below(3);
+      if (kind === 0) this.line(depth, `print(u32(${x.i}))`, `print(${x.j} >>> 0);`);
+      else if (kind === 1) {
+        const y = this.int(scope, 2);
+        this.line(depth, `print(i64(${x.i}) * i64(${y.i}))`, `print(BigInt(${x.j}) * BigInt(${y.j}));`);
+      } else this.line(depth, `print(f64(${x.i}) / 8.0)`, `print(${x.j} / 8);`);
+      return;
+    }
+    if (choice < 39 && flags.inHelper) {
+      // A helper that returns early, perhaps from inside a loop.
+      const c = this.bool(scope, 2);
+      const e = this.int(scope, 2);
+      this.line(depth, `if ${c.i}`, `if (${c.j}) return ${e.j};`);
+      this.line(depth + 1, `return ${e.i}`, null);
+      return;
+    }
+    if (choice < 40 && !flags.inHelper && nest) {
+      const x = this.int(scope, 2);
+      const y = this.int(scope, 2);
+      const v = this.fresh("r");
+      const tmp = this.fresh("t");
+      this.line(depth, `match both(${x.i}, ${y.i})`, `{ const ${tmp} = both(${x.j}, ${y.j});`);
+      this.line(depth + 1, `Ok(${v}) => print(${v})`, `if (${tmp}.ok) print(${tmp}.v);`);
+      this.line(depth + 1, `Err(${v}) => print("error: " + ${v})`, `else print("error: " + ${tmp}.e); }`);
+      return;
+    }
     const e = this.int(scope, 3);
     if (!flags.inHelper) this.line(depth, `print(${e.i})`, `print(${e.j});`);
   }
@@ -504,7 +680,17 @@ class Program {
   // --- the whole program ------------------------------------------------------
 
   build() {
-    const empty = { ints: [], lists: [], points: [], lambdas: [], pushable: [] };
+    const empty = emptyScope();
+    for (const text of [
+      "enum Shape", "  Circle(r: i32)", "  Rect(w: i32, h: i32)", "  Empty", "",
+      "fn area(s: Shape) -> i32", "  match s", "    Circle(r) => r * r * 3", "    Rect(w, h) => w * h", "    Empty => 0", "",
+      "fn checked(n: i32) -> Result[i32, string]", "  if n < 0", '    return Err("negative")', "  Ok(n / 2)", "",
+      "fn both(a: i32, b: i32) -> Result[i32, string]", "  let x = checked(a)?", "  let y = checked(b)?", "  Ok(x + y)", "",
+      "fn tri(n: i32) -> i32", "  if n <= 0", "    return 0", "  n + tri(n - 1)", "",
+      "fn adder(k: i32) -> fn(i32) -> i32", "  fn(x) => x + k", "",
+      "struct Pair[T]", "  first: T", "  second: T", "",
+      "fn Pair[T].swap(self) -> Pair[T]", "  Pair(self.second, self.first)", "",
+    ]) this.line(0, text, null);
     this.line(0, "struct P", null);
     this.line(1, "a: i32", null);
     this.line(1, "b: i32", null);
@@ -523,26 +709,6 @@ class Program {
     this.line(0, "", null);
     this.js.push("const twice = (f, x) => f(f(x));");
 
-    // Small functions the optimizer inlines, each calling only those before it.
-    for (let h = this.below(4); h >= 0; h--) {
-      const name = this.fresh("f");
-      const params = ["a", "b"].slice(0, 1 + this.below(2));
-      this.line(0, `fn ${name}(${params.map((p) => `${p}: i32`).join(", ")}) -> i32`, `function ${name}(${params.join(", ")}) {`);
-      const scope = { ...empty, ints: params.map((p) => ({ name: p, mut: false })) };
-      const inner = { ...scope, ints: [...scope.ints] };
-      for (let n = this.below(3); n > 0; n--) {
-        const v = this.fresh("v");
-        const e = this.int(inner, 2);
-        const mut = this.chance(0.4);
-        this.line(1, `${mut ? "mut" : "let"} ${v} = ${e.i}`, `let ${v} = ${e.j};`);
-        inner.ints.push({ name: v, mut });
-      }
-      const r = this.int(inner, 3);
-      this.line(1, r.i, `return ${r.j};`);
-      this.line(0, "", "}");
-      this.helpers.push({ name, params });
-    }
-
     // Functions that give an Option, and one that passes None on with ?.
     for (let m = this.below(2); m >= 0; m--) {
       const name = this.fresh("maybe");
@@ -560,8 +726,37 @@ class Program {
     this.line(1, `Some(v * 3 + 1)`, "return (Math.imul(v, 3) + 1) | 0;");
     this.line(0, "", "}");
 
+    // Small functions the optimizer inlines, each calling only those before it.
+    for (let h = this.below(4); h >= 0; h--) {
+      const name = this.fresh("f");
+      const params = ["a", "b"].slice(0, 1 + this.below(2));
+      this.line(0, `fn ${name}(${params.map((p) => `${p}: i32`).join(", ")}) -> i32`, `function ${name}(${params.join(", ")}) {`);
+      const inner = { ...emptyScope(), ints: params.map((p) => ({ name: p, mut: false })) };
+      for (let n = this.below(3); n > 0; n--) {
+        const v = this.fresh("v");
+        const e = this.int(inner, 2);
+        const mut = this.chance(0.4);
+        this.line(1, `${mut ? "mut" : "let"} ${v} = ${e.i}`, `let ${v} = ${e.j};`);
+        inner.ints.push({ name: v, mut });
+      }
+      // Some have control flow: branches, loops, and early returns.
+      for (let n = this.chance(0.5) ? this.below(4) : 0; n > 0; n--) this.statement(inner, 1, { inHelper: true, inLoop: false });
+      const r = this.int(inner, 3);
+      this.line(1, r.i, `return ${r.j};`);
+      this.line(0, "", "}");
+      this.helpers.push({ name, params });
+    }
+
     this.line(0, "fn main()", "function main() {");
-    this.block(empty, 1, 6 + this.below(10));
+    // Most programs start with a List, so pipelines are common.
+    const start = emptyScope();
+    if (this.chance(0.7)) {
+      const items = Array.from({ length: 2 + this.below(6) }, () => this.literal());
+      this.line(1, `mut xs: List[i32] = [${items.map((x) => x.i).join(", ")}]`, `const xs = [${items.map((x) => x.j).join(", ")}];`);
+      start.lists.push("xs");
+      start.pushable.push("xs");
+    }
+    this.block(start, 1, 6 + this.below(10));
     this.line(0, "", "}");
     this.indy.pop();
     this.js.push("main();");

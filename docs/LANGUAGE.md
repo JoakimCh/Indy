@@ -816,9 +816,10 @@ print("[\{42:5}]")        # [   42]   numbers go right, text goes left
 print("[\{"ab":^6}]")     # [  ab  ]
 print("\{-42:06}")        # -00042
 print("\{255:x} \{255:04X} \{5:b}")   # ff 00FF 101
+print("\{-255:x} \{-5:05b}")          # -ff -0101
 ```
 
-Text longer than the width is left as it is. `.digits` takes any number; a base takes only an integer.
+Text longer than the width is left as it is. `.digits` takes any number; a base takes only an integer. A negative number keeps its sign in any base, as JavaScript's `toString(16)` does; to see the bits of an `i32`, convert it first: `\{u32(-1):x}` is `ffffffff`.
 
 ### Characters
 
@@ -1546,6 +1547,8 @@ Loads and stores check that all four elements fit. The index does not need to be
 A view is a typed window onto that buffer. It remembers a byte base and a stride. Index `i` means byte `base + i * stride`. A view is not an array: it has no `.len`, and it does not allocate.
 
 ```text
+memory 1
+
 const VERTS: i32 = 0
 
 fn main()
