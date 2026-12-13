@@ -30,6 +30,7 @@ import {
 import { currentMod, lookupName, moduleRecord, visibleMember } from "./resolve-names.js";
 import { SIMD_ARITHMETIC } from "./simd.js";
 import { inferTypeArgs, instantiateFunction, genericMethod } from "./generics.js";
+import { didYouMean } from "./suggest.js";
 import {
   arrayToList, arrayToSet, becomeEquals, becomeMethodCall, becomeNotEq, compareByCmp,
   indexToTypeArgs, qualifyVariant, rangeToSlice,
@@ -456,8 +457,12 @@ export function toStrMethod(t, ctx) {
   return m && m.params.length === 1 && m.returnType?.kind === "string" ? m : null;
 }
 
+/** Why a call may give nothing: its function says no return type. */
+export const NO_VALUE_HINT = "; a function gives a value only when it names its type, as in fn twice(n: i32) -> i32";
+
 /** The error for a type print cannot show, naming the part that has no text. */
 export function noTextError(t, ctx) {
+  if (t.kind === "void") return `this gives no value to turn into text${NO_VALUE_HINT}`;
   let part = t;
   for (;;) {
     const def = part.kind === "struct" ? ctx.structs.get(part.name) : null;
@@ -526,7 +531,7 @@ export function variantRef(expr, env, ctx) {
   if (def?.generic && def.ast.variants && !obj.typeArgs) {
     // Option.None: which Option is found from its use.
     const variant = def.ast.variants.find((v) => v.name === expr.name);
-    if (!variant) err(`${def.shortName} has no variant '${expr.name}'. It has ${def.ast.variants.map((v) => v.name).join(", ")}.`, expr.span);
+    if (!variant) err(`${def.shortName} has no variant '${expr.name}'. It has ${def.ast.variants.map((v) => v.name).join(", ")}.${didYouMean(expr.name, def.ast.variants.map((v) => v.name)).replace("; did", " Did")}`, expr.span);
     return { template: def, variantName: expr.name, fields: variant.fields, span: expr.span };
   }
   if (obj.typeArgs) {
@@ -537,13 +542,13 @@ export function variantRef(expr, env, ctx) {
     const args = obj.typeArgs.map((node) => resolveAstType(node, ctx.structs, ctx.aliases, ctx.profile));
     const inst = ctx.structs.get(instantiateStruct(def, args, ctx.structs, ctx.profile, obj.span).name);
     const variant = inst.enum.variants.find((v) => v.name === expr.name);
-    if (!variant) err(`${def.shortName} has no variant '${expr.name}'. It has ${inst.enum.variants.map((v) => v.name).join(", ")}.`, expr.span);
+    if (!variant) err(`${def.shortName} has no variant '${expr.name}'. It has ${inst.enum.variants.map((v) => v.name).join(", ")}.${didYouMean(expr.name, inst.enum.variants.map((v) => v.name)).replace("; did", " Did")}`, expr.span);
     expr.$variant = { name: inst.name, def: inst, variant };
     return expr.$variant;
   }
   if (!def?.enum) return null;
   const variant = def.enum.variants.find((v) => v.name === expr.name);
-  if (!variant) err(`${def.shortName} has no variant '${expr.name}'. It has ${def.enum.variants.map((v) => v.name).join(", ")}.`, expr.span);
+  if (!variant) err(`${def.shortName} has no variant '${expr.name}'. It has ${def.enum.variants.map((v) => v.name).join(", ")}.${didYouMean(expr.name, def.enum.variants.map((v) => v.name)).replace("; did", " Did")}`, expr.span);
   return { name: hit.structName, def, variant };
 }
 
@@ -641,6 +646,42 @@ function closureTarget(type, callee) {
   return { closure: type };
 }
 
+/** Every name a plain identifier could mean here: locals, then the module's and the program's. */
+function visibleNames(env, ctx) {
+  const mod = currentMod(ctx);
+  const names = [...(env?.types?.keys() ?? [])];
+  for (const ns of [mod, ctx.globalNS]) {
+    if (!ns) continue;
+    for (const bucket of [ns.consts, ns.vars, ns.funcs]) names.push(...(bucket?.keys() ?? []));
+  }
+  names.push(...ctx.consts.keys());
+  for (const [name, fn] of ctx.funcs) if (fn.builtin || fn.extern || !mod) names.push(name);
+  return names.filter((n) => !n.includes("."));
+}
+
+/** The methods and fields a value of this type has, for a hint. */
+function memberNames(type, ctx) {
+  const names = [...(ctx.methods.get(methodKey(type))?.keys() ?? [])];
+  if (type?.kind === "struct") {
+    const def = ctx.structs.get(type.name);
+    names.push(...(def?.fields ?? []).map((f) => f.name));
+    if (def?.template) names.push(...(ctx.genericMethods.get(def.template.name)?.keys() ?? []));
+  }
+  if (type?.kind === "string" || type?.kind === "array") names.push("len");
+  return names;
+}
+
+/** For a name used alone: the enum variants it could be, written in full. */
+function variantHint(name, ctx) {
+  const owners = new Set();
+  for (const def of ctx.structs.values()) {
+    if (!def.enum || def.name.startsWith("$std.")) continue;
+    if (def.enum.variants.some((v) => v.name === name)) owners.add((def.template ?? def).shortName ?? def.name);
+  }
+  if (!owners.size) return "";
+  return `; a variant is written with its enum: ${[...owners].map((o) => `${o}.${name}`).join(" or ")}`;
+}
+
 function resolveCall(expr, env, ctx, tools) {
   const { callee } = expr;
   let hit;
@@ -650,7 +691,7 @@ function resolveCall(expr, env, ctx, tools) {
       qualifyStdVariant(callee);
       return resolveCall(expr, env, ctx, tools);
     }
-    if (!hit) err(`unknown function '${callee.name}'`, callee.span);
+    if (!hit) err(`unknown function '${callee.name}'${variantHint(callee.name, ctx) || didYouMean(callee.name, visibleNames(env, ctx))}`, callee.span);
   } else if (callee.kind === "Member") {
     const variant = variantRef(callee, env, ctx);
     if (variant) return { variant };
@@ -675,7 +716,7 @@ function resolveCall(expr, env, ctx, tools) {
         if (field && unwrapNullable(field.type).kind === "func") return closureTarget(field.type, callee);
         const def = ctx.structs.get(type.name);
         if (def?.placeholder) err(`${def.shortName} has no method '${callee.name}': ${def.promise}`, callee.span);
-        if (def && !def.enum && !field) err(`${typeName(type)} has no method '${callee.name}'`, callee.span);
+        if (def && !def.enum && !field) err(`${typeName(type)} has no method '${callee.name}'${didYouMean(callee.name, memberNames(type, ctx))}`, callee.span);
       }
     }
   } else {
@@ -762,7 +803,7 @@ function checkExpression(expr, env, ctx, tools, expected) {
         qualifyStdVariant(expr);
         return typeOfExpr(expr, env, ctx, tools, expected);
       }
-      err(`undefined variable '${expr.name}'`, expr.span);
+      err(`undefined variable '${expr.name}'${variantHint(expr.name, ctx) || didYouMean(expr.name, visibleNames(env, ctx))}`, expr.span);
       break;
     }
     case "GlobalRef": {
@@ -843,7 +884,7 @@ function checkExpression(expr, env, ctx, tools, expected) {
         qualifyVariant(expr, STD_VARIANTS[name], name);
         return typeOfExpr(expr, env, ctx, tools, expected);
       }
-      if (!found) err(`unknown struct '${expr.name}'`, expr.span);
+      if (!found) err(`unknown struct '${expr.name}'${variantHint(expr.name, ctx) || didYouMean(expr.name, [...ctx.structs.values()].filter((d) => !d.enum && !d.interface && !d.typeArgs).map((d) => d.shortName ?? d.name))}`, expr.span);
       const s = found.generic ? ctx.structs.get(structInstance(found, expr, env, ctx, tools, expected).name) : found;
       if (expr.typeArgs && !found.generic) err(`${found.shortName} takes no type arguments`, expr.span);
       if (s.enum) err(`${s.shortName} is an enum; make a value with ${s.shortName}.${s.enum.variants[0].name}`, expr.span);
@@ -861,7 +902,7 @@ function checkExpression(expr, env, ctx, tools, expected) {
           if (seen.has(a.name)) err(`duplicate field '${a.name}'`, a.span);
           seen.add(a.name);
           const field = s.fields.find((f) => f.name === a.name);
-          if (!field) err(`unknown field '${a.name}'`, a.span);
+          if (!field) err(`unknown field '${a.name}'${didYouMean(a.name, s.fields.map((f) => f.name))}`, a.span);
           noteType(ctx, a.span, { name: a.name, type: typeName(field.type), owner: typeName(tyStruct(s.name)), field: true });
           const vt = typeOfExpr(a.value, env, ctx, tools, field.type);
           if (!isAssignable(vt, field.type)) {
@@ -934,13 +975,13 @@ function checkExpression(expr, env, ctx, tools, expected) {
       if (objT.kind === "string" && ctx.methods.get("string")?.has(expr.name)) {
         err(`'${expr.name}' is a method; call it with parentheses`, expr.span);
       }
-      if (objT.kind !== "struct") err(`cannot access field on ${typeName(objT)}`, expr.span);
+      if (objT.kind !== "struct") err(`cannot access field on ${typeName(objT)}${didYouMean(expr.name, memberNames(objT, ctx))}`, expr.span);
       const s = ctx.structs.get(objT.name);
       const field = s.fields.find((f) => f.name === expr.name);
       if (!field && ctx.methods?.get(objT.name)?.has(expr.name)) {
         err(`'${expr.name}' is a method; call it with parentheses`, expr.span);
       }
-      if (!field) err(`no field '${expr.name}' on ${objT.name}`, expr.span);
+      if (!field) err(`no field '${expr.name}' on ${typeName(objT)}${didYouMean(expr.name, memberNames(objT, ctx))}`, expr.span);
       expr.memberOf = typeName(objT);
       return field.type;
     }

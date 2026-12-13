@@ -1,0 +1,5 @@
+fn total(n: i32) -> i32
+  n
+
+fn main()
+  print(totl(3))

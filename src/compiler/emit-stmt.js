@@ -1,6 +1,6 @@
 /** Wasm for statements: let, assignment, if, match, return, and calls expanded in place. */
 import { typeError as err, typeEquals, isAssignable, typeName, tyI32, isLinearView, memViewElementType, isNumeric, isInt, isWide, conversionHint, wasmKind, isNullable, asNullable, refNeedsInit, nullReps } from "./types.js";
-import { checkIndex, checkMatch, enumOf, isCatchAll, matchIsExhaustive, indexMethod, freeNames, subscriptAsIndex, typeOfExpr, noteType } from "./check-expressions.js";
+import { NO_VALUE_HINT, checkIndex, checkMatch, enumOf, isCatchAll, matchIsExhaustive, indexMethod, freeNames, subscriptAsIndex, typeOfExpr, noteType } from "./check-expressions.js";
 import { becomeMethodCall } from "./rewrite.js";
 import { lookupName, moduleRecord, visibleMember } from "./resolve-names.js";
 import { ARENA_MODULE } from "./arena.js";
@@ -369,7 +369,7 @@ export function emitStmtCode(stmt, ctxx) {
       const initT = typeExpr(stmt.init, annotation);
       const t = annotation ?? initT;
       noteType(ctx, stmt.nameSpan, { name: stmt.name, type: typeName(t), decl: stmt.type ? "typed" : "let" });
-      if (initT.kind === "void") err("initializer must produce a value", stmt.init.span);
+      if (initT.kind === "void") err(`initializer must produce a value${stmt.init.kind === "Call" ? NO_VALUE_HINT : ""}`, stmt.init.span);
       if (stmt.type && !isAssignable(initT, t)) {
         err(`let type ${typeName(t)} != init ${typeName(initT)}${conversionHint(initT, t)}`, stmt.span);
       }

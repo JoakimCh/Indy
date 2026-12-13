@@ -143,6 +143,15 @@ class Parser {
     return this.advance();
   }
 
+  /** The newline after an if, elif, or while condition; a lone = there is a comparison meant as ==. */
+  endCondition(word) {
+    if (this.at("EQ")) {
+      const t = this.peek();
+      throw new ParseError(`= gives a variable a new value; to compare in ${word}, write ==`, t.line, t.col);
+    }
+    this.expect("NEWLINE", `expected newline after ${word}`);
+  }
+
   skipNewlines() {
     while (this.at("NEWLINE")) this.advance();
   }
@@ -769,7 +778,7 @@ class Parser {
         this.advance(); // IF
       }
       const cond = this.parseExpr();
-      this.expect("NEWLINE", "expected newline after elif");
+      this.endCondition("elif");
       const thenBlock = this.parseBlock();
       const elseBlock = this.parseElseChain();
       return ast.ifStmt(cond, thenBlock, elseBlock, spanOf(start));
@@ -937,7 +946,7 @@ class Parser {
         return stmt;
       }
       const cond = this.parseExpr();
-      this.expect("NEWLINE", "expected newline after if");
+      this.endCondition("if");
       const thenBlock = this.parseBlock();
       const elseBlock = this.parseElseChain();
       return ast.ifStmt(cond, thenBlock, elseBlock, spanOf(start));
@@ -965,7 +974,7 @@ class Parser {
         return ast.whileStmt({ kind: "BoolLit", value: true, span: spanOf(start) }, ast.block([step], spanOf(start)), spanOf(start));
       }
       const cond = this.parseExpr();
-      this.expect("NEWLINE", "expected newline after while");
+      this.endCondition("while");
       return ast.whileStmt(cond, this.parseBlock(), spanOf(start));
     }
 

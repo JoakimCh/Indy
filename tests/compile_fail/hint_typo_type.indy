@@ -1,0 +1,8 @@
+struct Point
+  x: i32
+
+fn f(p: Pont) -> i32
+  1
+
+fn main()
+  print(1)

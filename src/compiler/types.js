@@ -1,3 +1,7 @@
+import { didYouMean } from "./suggest.js";
+
+const BUILTIN_TYPE_NAMES = ["i32", "i64", "u32", "u64", "f64", "bool", "string", "Extern", "List", "Map", "Set", "Option", "Result"];
+
 export class TypeError extends Error {
   constructor(message, span) {
     const loc = span ? `${span.line}:${span.col}: ` : "";
@@ -226,7 +230,8 @@ export function resolveAstType(node, structs, aliases = new Map(), profile = "st
         // List and Map come from the std module.
         const def = structs.get(node.name) ?? structs.get(`$std.${node.name}`);
         if (!def) {
-          throw new TypeError(`unknown type '${node.name}'`, node.span);
+          const known = [...BUILTIN_TYPE_NAMES, ...aliases.keys(), ...[...structs.values()].filter((d) => !d.typeArgs).map((d) => d.shortName ?? d.name)];
+          throw new TypeError(`unknown type '${node.name}'${didYouMean(node.name, known)}`, node.span);
         }
         if (def.interface) {
           typeError(`${def.shortName} is an interface, not a type; take a type parameter instead, as in fn f[T: ${def.shortName}](x: T)`, node.span);

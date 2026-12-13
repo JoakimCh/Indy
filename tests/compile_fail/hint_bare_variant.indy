@@ -1,0 +1,7 @@
+enum Status
+  Unread
+  Done
+
+fn main()
+  let s: Status = Unread
+  print(s == Status.Done)

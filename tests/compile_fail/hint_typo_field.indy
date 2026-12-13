@@ -1,0 +1,6 @@
+struct P
+  width: i32
+
+fn main()
+  let p = P(width: 1)
+  print(p.widht)

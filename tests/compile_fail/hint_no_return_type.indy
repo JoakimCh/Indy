@@ -1,0 +1,5 @@
+fn twice(n: i32)
+  n * 2
+
+fn main()
+  print(twice(2))
