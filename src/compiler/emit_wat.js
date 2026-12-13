@@ -219,6 +219,8 @@ function formatInstr(ins, ir, funcImports) {
       return `call_ref ${typeRef(ir, ins.typeIdx)}`;
     case "ref.cast":
       return `ref.cast (ref ${ins.nullable ? "null " : ""}${typeRef(ir, ins.typeIdx)})`;
+    case "ref.test":
+      return `ref.test (ref ${ins.nullable ? "null " : ""}${typeRef(ir, ins.typeIdx)})`;
     case "struct.get":
       return `struct.get ${typeRef(ir, ins.typeIdx)} ${ins.fieldIdx}`;
     case "struct.set":

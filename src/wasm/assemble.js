@@ -465,6 +465,12 @@ function encodeInstr(ins, ctx) {
       return bytes(0x14, ...u32(ins.typeIdx));
     case "ref.cast":
       return bytes(0xfb, ins.nullable ? 0x17 : 0x16, ...s32(ins.typeIdx));
+    case "ref.test":
+      return bytes(0xfb, ins.nullable ? 0x15 : 0x14, ...s32(ins.typeIdx));
+    case "any.convert_extern":
+      return [0xfb, 0x1a];
+    case "extern.convert_any":
+      return [0xfb, 0x1b];
     case "string.const":
       return bytes(0x23, ...u32(ctx.stringGlobalIndex.get(ins.value)));
     case "block":

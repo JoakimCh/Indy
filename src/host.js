@@ -3,10 +3,10 @@
  * Production pages should use ./indy-runtime.js instead.
  */
 
-import { indyEnv, indyStrings, compileOptions, stringConstantImports, describeError, sourceLocation, lineTable, loadSourceMap, explainError } from "./indy-runtime.js";
+import { indyEnv, indyStrings, compileOptions, stringConstantImports, functionValueImports, describeError, sourceLocation, lineTable, loadSourceMap, explainError } from "./indy-runtime.js";
 
 export const COMPILE_OPTIONS = compileOptions;
-export { compileOptions, indyStrings, stringConstantImports, describeError, sourceLocation, lineTable, loadSourceMap, explainError };
+export { compileOptions, indyStrings, stringConstantImports, functionValueImports, describeError, sourceLocation, lineTable, loadSourceMap, explainError };
 
 export function envHandlers(onPrint = (line) => console.log(line)) {
   return {
@@ -38,7 +38,11 @@ export function createImports(onPrint, neededEnv, extraEnv = {}, otherModules = 
     }
   }
   // Always supply "" for string literals — required on Node 22; harmless on 24+/browsers.
-  return { "": stringConstantImports(), env, ...otherModules };
+  // "indy:fn" carries function values; bindImports ties it to the instance.
+  const fns = functionValueImports();
+  const imports = { "": stringConstantImports(), env, "indy:fn": fns.module, ...otherModules };
+  Object.defineProperty(imports, "bindInstance", { value: fns.bind, enumerable: false });
+  return imports;
 }
 
 export function neededEnvFromBytes(bytes) {
@@ -59,6 +63,7 @@ export async function instantiateIndy(bytes, onPrint, neededEnv, extraEnv = {}) 
   }
   const imports = createImports(onPrint, envNames, extraEnv);
   const { instance } = await WebAssembly.instantiate(bytes, imports, COMPILE_OPTIONS);
+  imports.bindInstance(instance);
   return instance;
 }
 
@@ -113,6 +118,7 @@ export async function instantiateWasm(bytes, options = {}) {
     options.env ?? {}
   );
   const { instance } = await WebAssembly.instantiate(bytes, imports, COMPILE_OPTIONS);
+  imports.bindInstance(instance);
   return wrapInstance(instance, {
     bytes: bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes),
     neededEnv,

@@ -1,0 +1,8 @@
+struct P
+  x: i32
+
+export fn give() -> fn(P) -> i32
+  fn(p) => p.x
+
+fn main()
+  print(1)

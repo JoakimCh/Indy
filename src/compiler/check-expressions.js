@@ -156,6 +156,14 @@ function instantiateCall(template, expr, env, ctx, tools, expected, receiver) {
     const a = expr.args[i];
     return typeOfExpr(a.kind === "MutArg" ? a.target : a.kind === "LabeledArg" ? a.value : a, env, ctx, tools, hint);
   };
+  // A generic function passed as a value takes its types from the parameter,
+  // like a lambda does: xs.reduce(0.0, largest).
+  for (const a of expr.args) {
+    if (a.kind === "Ident" && !a.typeArgs) {
+      const hit = lookupName(a.name, env, ctx);
+      if (hit?.kind === "func" && hit.fn.generic && !hit.fn.builtin) a.genericValue = true;
+    }
+  }
   const call = receiver ? { ...expr, receiverType: typeOfExpr(receiver, env, ctx, tools) } : expr;
   const bindings = inferTypeArgs(template, call, ctx, argType, isPlainLiteral, expected);
   if (template.methodTemplate) {
@@ -285,6 +293,45 @@ export function functionValueType(fn, expr) {
     : null;
   if (why) err(`'${expr.name}' cannot be used as a value: it ${why}`, expr.span);
   return tyFunc(fn.params.map((p) => p.type), fn.returnType);
+}
+
+/** Point or List[Point], read as an expression, as the type it names. */
+function typeFromExpr(e) {
+  if (e.kind === "Ident") return { kind: "TypeNamed", name: e.name, span: e.span };
+  if (e.kind === "Index" && e.object.kind === "Ident") {
+    const arg = typeFromExpr(e.index);
+    return arg && { kind: "TypeNamed", name: e.object.name, args: [arg], span: e.span };
+  }
+  if (e.kind === "ArrayNew" && e.elementType.kind === "TypeNamed") {
+    const arg = typeFromExpr(e.length);
+    return arg && { ...e.elementType, args: [arg] };
+  }
+  return null;
+}
+
+/**
+ * A generic function used as a value: largest[i32], or plain largest where a
+ * function type is expected, which tells the types.
+ */
+function genericFunctionValue(template, expr, ctx, expected) {
+  const want = unwrapNullable(expected);
+  if (!expr.typeArgs && want?.kind !== "func") {
+    err(`'${expr.name}' is generic; give its types, as in ${expr.name}[${template.typeParams.join(", ")}], or use it where a function type is expected`, expr.span);
+  }
+  const call = { typeArgs: expr.typeArgs, args: [], span: expr.span };
+  let bindings;
+  if (expr.typeArgs) {
+    bindings = inferTypeArgs(template, call, ctx, null, isPlainLiteral, null);
+  } else {
+    if (want.params.length !== template.params.length) {
+      err(`'${expr.name}' takes ${template.params.length} argument${template.params.length === 1 ? "" : "s"}, but a ${typeName(want)} is expected here`, expr.span);
+    }
+    // The expected parameter types stand in for arguments.
+    const args = want.params.map(() => ({ kind: "Ident", name: "$arg", span: expr.span }));
+    bindings = inferTypeArgs(template, { args, span: expr.span }, ctx, (i) => want.params[i], () => false,
+      want.ret?.kind === "infer" || want.ret?.kind === "void" ? null : want.ret);
+  }
+  return instantiateFunction(template, bindings, ctx, ctx.makeInfo, expr.span);
 }
 
 /** The names a lambda reads from around it: free names, minus its own. */
@@ -707,6 +754,11 @@ function checkExpression(expr, env, ctx, tools, expected) {
       if (hit?.kind === "const") return hit.c.type;
       if (hit?.kind === "var") return hit.v.type;
       if (hit?.kind === "local") return env.types.get(expr.name);
+      if (hit?.kind === "func" && hit.fn.generic && !hit.fn.builtin) {
+        expr.fnInstance = genericFunctionValue(hit.fn, expr, ctx, expected);
+        return functionValueType(expr.fnInstance, expr);
+      }
+      if (expr.typeArgs) err(`'${expr.name}' takes no type arguments`, expr.span);
       if (hit?.kind === "func") return functionValueType(hit.fn, expr);
       if (!hit && STD_VARIANTS[expr.name]) {
         qualifyStdVariant(expr);
@@ -909,6 +961,17 @@ function checkExpression(expr, env, ctx, tools, expected) {
       return field.type;
     }
     case "Index": {
+      const asType = typeFromExpr(expr.index);
+      if (expr.object.kind === "Ident" && asType && !expr.object.typeArgs) {
+        // largest[Point]: a type given to a generic function, not an index.
+        const hit = lookupName(expr.object.name, env, ctx);
+        if (hit?.kind === "func" && hit.fn.generic) {
+          const { object, span } = expr;
+          for (const key of Object.keys(expr)) delete expr[key];
+          Object.assign(expr, object, { typeArgs: [asType], span });
+          return typeOfExpr(expr, env, ctx, tools, expected);
+        }
+      }
       const objT = typeOfExpr(expr.object, env, ctx, tools);
       if (isNullable(objT)) err("index through nullable requires if let or ??. Unwrap it or provide a fallback before indexing.", expr.span);
       if (objT.kind !== "struct") checkIndex(expr.index, env, ctx, tools);

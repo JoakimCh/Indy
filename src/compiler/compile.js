@@ -15,6 +15,7 @@ import {
   tyBool,
   tyString,
   tyVoid,
+  tyExtern,
   tyMemView,
   tyMemSlice,
   tyArray,
@@ -719,8 +720,7 @@ function analyze(program) {
       if (slice) err(`${typeName(slice)} cannot cross the JavaScript boundary directly`, fn.span);
       const vector = [returnType, ...params.map((p) => p.type)].find(isVector);
       if (vector) err(`${typeName(vector)} cannot cross the JavaScript boundary directly. Share a buffer offset and length instead.`, fn.span);
-      const func = [returnType, ...params.map((p) => p.type)].find((type) => unwrapNullable(type).kind === "func");
-      if (func) err(`a function value (${typeName(func)}) cannot cross the JavaScript boundary yet`, fn.span);
+      for (const type of [returnType, ...params.map((p) => p.type)]) assertBoundaryFunc(type, fn.span);
     }
     if (fn.extern) {
       for (const p of params) assertHostType(unwrapNullable(p.type), p.name, fn.span);
@@ -728,6 +728,8 @@ function analyze(program) {
         assertHostType(unwrapNullable(returnType), "return", fn.span);
       }
     }
+    // A function value goes to JavaScript as a JS function, and comes back as one.
+    const crossesFn = (exported || fn.extern) && [returnType, ...params.map((p) => p.type)].some((type) => unwrapNullable(type).kind === "func");
     const intr = Object.hasOwn(INTRINSICS, fn.name) ? INTRINSICS[fn.name] : null;
     if (intr) {
       if (!fn.extern) err(`'${fn.name}' is a built-in conversion`, fn.span);
@@ -744,6 +746,7 @@ function analyze(program) {
       intrinsic: !!intr,
       op: intr?.op,
       extern: !!fn.extern && !intr,
+      crossesFn,
       importModule: fn.importModule || "env",
       exported,
       pub: !!fn.pub || exported,
@@ -986,7 +989,17 @@ function typeOfConstInit(expr, expected = null) {
   }
 }
 
+/** A function value can cross to JavaScript when what it takes and gives can. */
+function assertBoundaryFunc(t, span) {
+  const u = unwrapNullable(t);
+  if (u.kind !== "func") return;
+  const plain = (x) => isNumeric(x) || x.kind === "bool" || x.kind === "string" || x.kind === "Extern";
+  const bad = [...u.params, u.ret].map(unwrapNullable).find((x) => x.kind !== "void" && !plain(x));
+  if (bad) err(`a function value (${typeName(t)}) crosses to JavaScript only when it takes and gives numbers, bools, strings, or Extern, not ${typeName(bad)}`, span);
+}
+
 function assertHostType(t, label, span) {
+  if (unwrapNullable(t).kind === "func") return assertBoundaryFunc(t, span);
   const ok =
     isNumeric(t) ||
     t.kind === "bool" ||
@@ -1015,6 +1028,7 @@ function hostWasmParam(t) {
       return "f64";
     case "string":
     case "Extern":
+    case "func":
       return "externref";
     default:
       throw new TypeError(`bad host type ${typeName(t)}`);
@@ -1208,7 +1222,87 @@ function lower(program, ctx, optimize, checkOnly = false) {
     funcs: ctx.funcs,
     optimize,
     helper,
+    boundary,
   });
+
+  // Function values at the JavaScript boundary. An Indy closure goes out as
+  // a JS function that calls back in through the export __indy_call:<sig>;
+  // a JS function comes in as a closure whose code calls the import
+  // indy:fn.apply:<sig>. indy-runtime.js supplies that module.
+  const extraExports = [];
+  const ensureImport = (im) => {
+    if (!imports.some((x) => x.module === im.module && x.name === im.name)) imports.push(im);
+  };
+  const jsClosure = (ft) => ensureLambdaHeap(`$jsfn:${typeName(ft)}`, ft, [tyExtern()]);
+  const boundary = {
+    /** The closure on the stack, as a JS function (externref). */
+    toJs(ft, state) {
+      const key = typeName(ft);
+      ensureImport({ module: "indy:fn", name: `wrap:${key}`, params: ["externref"], results: ["externref"] });
+      const invoker = helper(`__indy_call:${key}`, [tyExtern(), ...ft.params], ft.ret, (h) => {
+        const { baseIdx, sigIdx } = ensureClosureHeap(ft);
+        const c = h.addLocal("c", asNullable(ft));
+        h.body.push({ op: "local.get", index: 0 }, { op: "any.convert_extern" }, { op: "ref.cast", typeIdx: baseIdx, nullable: true });
+        h.body.push({ op: "local.tee", index: c }, { op: "ref.as_non_null" });
+        ft.params.forEach((_, i) => h.body.push({ op: "local.get", index: i + 1 }));
+        h.body.push({ op: "local.get", index: c }, { op: "struct.get", typeIdx: baseIdx, fieldIdx: 0 }, { op: "call_ref", typeIdx: sigIdx });
+      });
+      if (!extraExports.includes(invoker)) extraExports.push(invoker);
+      // A JS function that came in goes back out as itself.
+      const js = jsClosure(ft);
+      const held = state.addLocal(`$out${state.locals.length}`, asNullable(ft));
+      state.body.push({ op: "local.tee", index: held }, { op: "ref.test", typeIdx: js, nullable: false });
+      state.body.push({ op: "if", result: "externref" });
+      state.body.push({ op: "local.get", index: held }, { op: "ref.cast", typeIdx: js, nullable: false }, { op: "struct.get", typeIdx: js, fieldIdx: 1 });
+      state.body.push({ op: "else" });
+      state.body.push({ op: "local.get", index: held }, { op: "extern.convert_any" }, { op: "call_import", importKey: `indy:fn.wrap:${key}` });
+      state.body.push({ op: "end" });
+    },
+    /** The JS function (externref) on the stack, as a closure of type t. */
+    fromJs(t, state) {
+      const ft = unwrapNullable(t);
+      const key = typeName(ft);
+      ensureImport({ module: "indy:fn", name: `apply:${key}`, params: ["externref", ...ft.params.map(hostWasmParam)], results: hostWasmResult(ft.ret) });
+      const js = jsClosure(ft);
+      const code = helper(`$jsfn.code:${key}`, [ft, ...ft.params], ft.ret, {
+        sigKey: `sig:${key}`,
+        build: (h) => {
+          h.body.push({ op: "local.get", index: 0 }, { op: "ref.cast", typeIdx: js, nullable: false }, { op: "struct.get", typeIdx: js, fieldIdx: 1 });
+          ft.params.forEach((_, i) => h.body.push({ op: "local.get", index: i + 1 }));
+          h.body.push({ op: "call_import", importKey: `indy:fn.apply:${key}` });
+        },
+      });
+      const held = state.addLocal(`$in${state.locals.length}`, tyExtern());
+      state.body.push({ op: "local.set", index: held });
+      const make = () => state.body.push({ op: "ref.func", func: code }, { op: "local.get", index: held }, { op: "struct.new", typeIdx: js });
+      if (!isNullable(t)) return make();
+      const { baseIdx } = ensureClosureHeap(ft);
+      state.body.push({ op: "local.get", index: held }, { op: "ref.is_null" }, { op: "if", result: t });
+      state.body.push({ op: "ref.null", heap: "struct", typeIdx: baseIdx }, { op: "else" });
+      make();
+      state.body.push({ op: "end" });
+    },
+    /** fn as JavaScript sees it: function values as JS functions. */
+    adapter(info, direction) {
+      const out = direction === "export";
+      const hostType = (t) => (unwrapNullable(t).kind === "func" ? tyExtern() : t);
+      const params = info.params.map((p) => (out ? hostType(p.type) : p.type));
+      const ret = out ? hostType(info.returnType) : info.returnType;
+      return helper(`$${direction}.${info.name}`, params, ret, (h) => {
+        info.params.forEach((p, i) => {
+          h.body.push({ op: "local.get", index: i });
+          if (unwrapNullable(p.type).kind !== "func") return;
+          if (out) boundary.fromJs(p.type, h);
+          else boundary.toJs(unwrapNullable(p.type), h);
+        });
+        if (out) h.body.push({ op: "call", func: info.name });
+        else h.body.push({ op: "call_import", importKey: `${info.importModule}.${info.name}` });
+        if (unwrapNullable(info.returnType).kind !== "func") return;
+        if (out) boundary.toJs(unwrapNullable(info.returnType), h);
+        else boundary.fromJs(info.returnType, h);
+      });
+    },
+  };
   function helper(name, params, returnType, build) {
     if (generated.has(name)) return name;
     generated.add(name);
@@ -1302,6 +1396,11 @@ function lower(program, ctx, optimize, checkOnly = false) {
   }
   attempt(() => checkPendingBounds(ctx));
   if (checkOnly) return errors;
+  const exportAs = new Map();
+  for (const name of definedOrder) {
+    const info = ctx.funcs.get(name);
+    if (info.exported && info.crossesFn && !errors.length) attempt(() => exportAs.set(name, boundary.adapter(info, "export")));
+  }
   if (errors.length) throw combinedError(errors);
   const usesArena = funcIris.some((fn) => fn.name.startsWith(`${ARENA_MODULE}.`));
 
@@ -1334,9 +1433,10 @@ function lower(program, ctx, optimize, checkOnly = false) {
   for (const name of definedOrder) {
     const info = ctx.funcs.get(name);
     if (info.exported) {
-      exports.push({ name, kind: "func", index: funcIndex.get(name) });
+      exports.push({ name, kind: "func", index: funcIndex.get(exportAs.get(name) ?? name) });
     }
   }
+  for (const name of extraExports) exports.push({ name, kind: "func", index: funcIndex.get(name) });
   if (ctx.memory) {
     exports.push({ name: "memory", kind: "memory", index: 0 });
   }
@@ -1806,7 +1906,7 @@ function emitExpression(expr, env, ctx, tools, state, expected = null) {
         break;
       }
       if (hit?.kind === "func") {
-        emitFunctionValue(hit.fn, t, tools, state);
+        emitFunctionValue(expr.fnInstance ?? hit.fn, t, tools, state);
         break;
       }
       const inlined = state.localIndex.has(expr.name) && state.fnState?.inlineLambdas?.get(state.localIndex.get(expr.name));
@@ -2167,7 +2267,9 @@ function emitExpression(expr, env, ctx, tools, state, expected = null) {
         }
         emitExpression(expr.args[i], env, ctx, tools, state, param.type);
       }
-      if (fn.extern) {
+      if (fn.extern && fn.crossesFn) {
+        body.push({ op: "call", func: tools.boundary.adapter(fn, "extern") });
+      } else if (fn.extern) {
         body.push({
           op: "call_import",
           importKey: `${fn.importModule}.${name}`,
@@ -3396,7 +3498,8 @@ function emitFunctionValue(fn, ft, tools, state) {
     sigKey: `sig:${typeName(ft)}`,
     build: (helperState) => {
       ft.params.forEach((_, i) => helperState.body.push({ op: "local.get", index: i + 1 }));
-      if (fn.extern) helperState.body.push({ op: "call_import", importKey: `${fn.importModule}.${fn.name}` });
+      if (fn.extern && fn.crossesFn) helperState.body.push({ op: "call", func: tools.boundary.adapter(fn, "extern") });
+      else if (fn.extern) helperState.body.push({ op: "call_import", importKey: `${fn.importModule}.${fn.name}` });
       else helperState.body.push({ op: "call", func: fn.arena ?? fn.name });
     },
   });

@@ -183,19 +183,48 @@ export function stringConstantImports() {
 }
 
 /**
+ * The "indy:fn" import module: how function values cross to JavaScript.
+ * Bind it to the instance once made, so an Indy function handed out can call
+ * back in. Every load in this file does that for you.
+ */
+export function functionValueImports() {
+  let exports = null;
+  const module = new Proxy(
+    {},
+    {
+      get(_target, key) {
+        if (typeof key !== "string") return undefined;
+        // A JS function called from Indy.
+        if (key.startsWith("apply:")) return (f, ...args) => f(...args);
+        // An Indy function handed to JS.
+        if (key.startsWith("wrap:")) {
+          const call = `__indy_call:${key.slice(5)}`;
+          return (closure) => (closure == null ? null : (...args) => exports[call](closure, ...args));
+        }
+        return undefined;
+      },
+    }
+  );
+  return { module, bind: (instance) => void (exports = instance.exports) };
+}
+
+/**
  * @param {string | URL} url
  * @param {Record<string, Function>} [extraEnv]  extern fns / overrides
  * @returns {Promise<WebAssembly.Exports>}
  */
 export async function load(url, extraEnv = {}) {
   const bytes = await fetch(url).then((r) => r.arrayBuffer());
+  const fns = functionValueImports();
   const { instance } = await WebAssembly.instantiate(
     bytes,
     {
       "": stringConstantImports(),
       env: { ...indyEnv, ...extraEnv },
+      "indy:fn": fns.module,
     },
     compileOptions
   );
+  fns.bind(instance);
   return instance.exports;
 }

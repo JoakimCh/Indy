@@ -30,7 +30,7 @@ export function inferTypeArgs(template, call, ctx, argType, isLiteral, expected)
   for (const pass of [false, true]) {
     call.args.forEach((arg, i) => {
       const p = formal[i + offset];
-      if (!p || isLiteral(arg) !== pass || arg.kind === "MutArg" || arg.kind === "Lambda") return;
+      if (!p || isLiteral(arg) !== pass || arg.kind === "MutArg" || arg.kind === "Lambda" || arg.genericValue) return;
       const hint = pass ? substitute(p.ast, bindings, ctx) : null;
       unify(p.ast, argType(i, hint), params, bindings, ctx, call, label);
     });
@@ -39,7 +39,7 @@ export function inferTypeArgs(template, call, ctx, argType, isLiteral, expected)
   // now, and their result can tell the rest (xs.map(fn(x) => str(x)) makes U string).
   call.args.forEach((arg, i) => {
     const p = formal[i + offset];
-    if (!p || arg.kind !== "Lambda") return;
+    if (!p || (arg.kind !== "Lambda" && !arg.genericValue)) return;
     const node = p.ast?.kind === "TypeNullable" ? p.ast.inner : p.ast;
     let hint = null;
     if (node?.kind === "TypeFn") {

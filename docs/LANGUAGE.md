@@ -360,7 +360,7 @@ fn Button.click(self)
     f()
 ```
 
-A lambda cannot call itself by the name it is being given; write a named function for that. A function value cannot be passed to or from JavaScript yet. A generic function is not a value on its own, so wrap it: `fn(x) => largest(x)`.
+A lambda cannot call itself by the name it is being given; write a named function for that. A function value can be passed to and from JavaScript (see [Calling JavaScript](#calling-javascript-and-being-called)). A generic function is a value once its types are known: `largest[i32]`, or plain `largest` where a function type is expected, as in `apply(largest, 4, 2)` or `xs.reduce(0.0, largest)`.
 
 Calling through a function value costs a little more than a direct call, because Indy does not know at compile time which function it will be. A lambda is still compiled to WebAssembly like any other function.
 
@@ -1615,6 +1615,18 @@ extern "canvas" fn width() -> i32
 Parameter and result types on an `extern fn` must be a number type, `bool`, `string`, or `Extern`. JavaScript sees a `u32` or `u64` as the same bits read as signed, the way WebAssembly passes them: `4294967295` arrives as `-1`. Use `x >>> 0` or `BigInt.asUintN(64, x)` on the JavaScript side to read it as unsigned. Results can also be omitted. The host has to pass a function of that name when it instantiates the module, or instantiation fails.
 
 `Extern` is an opaque JavaScript value (`externref`). Indy can receive one, hold it, and pass it back. It cannot inspect it.
+
+A function value can cross too, when what it takes and gives are those types. An Indy function reaches JavaScript as a plain JS function, and a JS function reaches Indy as a function value. One that came from JavaScript goes back as the same function, so `removeEventListener` still finds it.
+
+```text
+extern fn every(ms: i32, tick: fn(f64))
+extern fn easing(name: string) -> fn(f64) -> f64
+
+export fn adder(n: i32) -> fn(i32) -> i32
+  fn(x) => x + n
+```
+
+The calls go through the `"indy:fn"` import module, which `load` in `src/indy-runtime.js` and the loaders in `src/host.js` supply. Code that instantiates the module itself passes `functionValueImports().module` as `"indy:fn"`, and calls `bind(instance)` on the same object afterwards.
 
 `export fn` is the opposite direction: JavaScript can call it. `fn main` is exported even without the keyword.
 

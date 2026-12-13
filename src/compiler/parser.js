@@ -265,6 +265,34 @@ class Parser {
     return null;
   }
 
+  /**
+   * [T, ...] read as types, where it cannot be an index: more than one, or one
+   * that is plainly a type (i32, List[i32], fn(...)).
+   */
+  tryTypeList() {
+    const save = this.pos;
+    try {
+      this.advance();
+      const args = [this.parseType()];
+      while (this.at("COMMA")) {
+        this.advance();
+        args.push(this.parseType());
+      }
+      this.expect("RBRACK");
+      // Only capitals (Point, List[Point]) could also be constants (m[SIGMA[s]]):
+      // a single one of those stays an index, and the checker decides.
+      const certain = (t) => t.kind !== "TypeNamed" ? true
+        : isBuiltinTypeName(t.name) || (t.args ?? []).some(certain);
+      const sure = (t) => t.kind !== "TypeNamed" ? true
+        : looksLikeTypeName(t.name.split(".").pop()) && (t.args ?? []).every(sure);
+      if (!this.at("LPAREN") && !this.at("LBRACK") && args.every(sure) && (args.length > 1 || certain(args[0]))) return args;
+    } catch (error) {
+      if (!(error instanceof ParseError)) throw error;
+    }
+    this.pos = save;
+    return null;
+  }
+
   parseArgs() {
     const args = [];
     if (this.at("RPAREN")) return args;
@@ -431,6 +459,11 @@ class Parser {
       }
       if (this.at("LBRACK") && looksLikeTypeName(id.value)) {
         return this.parseSubscript(ast.ident(id.value, spanOf(id)), ast.typeNamed(id.value, spanOf(id)));
+      }
+      if (this.at("LBRACK")) {
+        // largest[i32]: a generic function, its types given, as a value.
+        const types = this.tryTypeList();
+        if (types) return { ...ast.ident(id.value, spanOf(id)), typeArgs: types };
       }
       if (this.at("LPAREN")) {
         this.advance();

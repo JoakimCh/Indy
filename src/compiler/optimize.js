@@ -85,6 +85,9 @@ function expandInline(caller, callee) {
     }
     seq.push(ins);
   }
+  // A body may also end with its value on the stack, not in a return.
+  // (After a return the code is unreachable, where this set is still valid.)
+  if (retLocal != null) seq.push({ op: "local.set", index: retLocal });
   seq.push({ op: "end" });
   if (retLocal != null) {
     seq.push({ op: "local.get", index: retLocal });

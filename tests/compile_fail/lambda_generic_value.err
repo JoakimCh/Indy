@@ -1,1 +1,1 @@
-'id' cannot be used as a value: it is generic
+'id' is generic; give its types, as in id[T]

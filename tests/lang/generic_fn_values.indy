@@ -1,0 +1,37 @@
+fn largest[T: Ord](a: T, b: T) -> T
+  if a.cmp(b) > 0 then a else b
+
+fn twice[T](x: T) -> List[T]
+  [x, x]
+
+fn apply(f: fn(i32, i32) -> i32, a: i32, b: i32) -> i32
+  f(a, b)
+
+struct Point
+  x: i32
+
+const K: i32[] = [2, 0, 1]
+
+fn main()
+  let ks = [10, 20, 30]
+  print(ks[K[0]])
+  let lp = twice[List[Point]]
+  print(lp(List[Point]()).len)
+  let f = largest[i32]
+  print(f(3, 9))
+  print(apply(largest, 4, 2))
+  let g: fn(string, string) -> string = largest
+  print(g("a", "b"))
+  let h = twice[string]
+  print(h("x").len)
+  let xs = [3, 1, 2]
+  let n = 1
+  print(xs[n])
+  let p = twice[Point]
+  print(p(Point(5))[1].x)
+  let ws = [1.5, 0.5]
+  mut ys = List[f64]()
+  ys.push(1.5)
+  ys.push(0.5)
+  print(ys.reduce(0.0, largest))
+  print(ys.map(twice).len)
