@@ -55,7 +55,7 @@ export function emitExpression(expr, env, ctx, tools, state, expected = null) {
         break;
       }
       if (hit?.kind === "var") {
-        body.push({ op: "global.get", gid: hit.v.gid });
+        pushGlobalGet(body, hit.v);
         break;
       }
       if (t.kind === "tuple") {
@@ -127,7 +127,7 @@ export function emitExpression(expr, env, ctx, tools, state, expected = null) {
       const v = ctx.globalNS?.vars.get(expr.name);
       const c = ctx.globalNS?.consts.get(expr.name);
       if (c) emitConstValue(c, tools, body);
-      else body.push({ op: "global.get", gid: v.gid });
+      else pushGlobalGet(body, v);
       break;
     }
     case "Member": {
@@ -141,7 +141,7 @@ export function emitExpression(expr, env, ctx, tools, state, expected = null) {
         if (mod) {
           const hit = visibleMember(mod, expr.name, ctx, expr.span);
           if (hit?.kind === "const") emitConstValue(hit.c, tools, body);
-          else if (hit?.kind === "var") body.push({ op: "global.get", gid: hit.v.gid });
+          else if (hit?.kind === "var") pushGlobalGet(body, hit.v);
           else if (hit?.kind === "func") emitFunctionValue(hit.fn, t, tools, state);
           break;
         }
@@ -819,4 +819,13 @@ export function popLabel(state) {
 
 export function branchDepth(state, targetIdx) {
   return state.labelStack.length - 1 - targetIdx;
+}
+
+/**
+ * Reads a global. One that starts from a computed value is held as a
+ * nullable reference until its init runs, so a non-null read checks it.
+ */
+export function pushGlobalGet(body, v) {
+  body.push({ op: "global.get", gid: v.gid });
+  if (v.nonNullRead) body.push({ op: "ref.as_non_null" });
 }

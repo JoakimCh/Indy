@@ -1,10 +1,11 @@
 /** The program's names and types before any code is made: structs, enums, functions, constants, and what crosses to JavaScript. */
-import { TypeError, typeError as err, resolveAstType, typeEquals, isAssignable, typeName, tyI32, tyI64, tyU32, tyU64, tyF64, tyBool, tyString, tyVoid, tyMemView, tyMemSlice, tyArray, isVector, isNumeric, isInt, isWide, wasmKind, unwrapNullable, asNullable, isRefType, boundChecks } from "./types.js";
+import { TypeError, typeError as err, resolveAstType, typeEquals, isAssignable, typeName, tyI32, tyI64, tyU32, tyU64, tyF64, tyBool, tyString, tyVoid, tyMemView, tyMemSlice, tyArray, isVector, isNumeric, isInt, isWide, wasmKind, unwrapNullable, asNullable, isRefType, reprType, boundChecks } from "./types.js";
 import { lookupName, moduleRecord, visibleMember } from "./resolve-names.js";
 import { ARENA_MODULE } from "./arena.js";
 import { STD_MODULE } from "./std.js";
 import { SIMD_BUILTINS } from "./simd.js";
 import { foldConstant } from "./const-fold.js";
+import { fnDef, assignStmt, ident, globalRef } from "./ast.js";
 
 /**
  * Conversions the compiler emits as Wasm instructions, not host calls. Each
@@ -219,6 +220,25 @@ export function analyze(program) {
       pub: !!c.pub,
       moduleName: c.moduleName || null,
     });
+  }
+
+  // A global that does not start from a const expression, such as
+  // `global mut current: Swarm? = null` or `mut items: List[i32] = List()`,
+  // starts at zero or null and gets its value from an init function, run in
+  // declaration order by the module's start function before anything else.
+  let initCount = 0;
+  for (const v of program.vars ?? []) {
+    if (!needsRuntimeInit(v, folding, structs, aliases)) continue;
+    if (!v.type) err(`write the type of '${v.shortName ?? v.name}', which starts from a computed value: mut ${v.shortName ?? v.name}: Type = ...`, v.span);
+    const target = v.globalNs ? globalRef(v.shortName, v.span) : ident(v.shortName ?? v.name, v.span);
+    const name = `$init.${initCount++}`;
+    const init = fnDef(name, [], null, { kind: "Block", stmts: [assignStmt(target, v.init, v.span)], span: v.span }, v.span, {
+      moduleName: v.moduleName ?? null,
+      shortName: name,
+    });
+    init.globalInit = true;
+    v.runtimeInit = true;
+    program.funcs.push(init);
   }
 
   const memory = program.memory
@@ -535,10 +555,11 @@ export function analyze(program) {
   const varList = [];
   for (const v of program.vars ?? []) {
     const annotated = v.type ? resolveAstType(v.type, structs, aliases) : null;
-    const folded = foldConstant(v.init, annotated, folding.lookupFrom(v.moduleName));
-    const initT = folded.type;
+    const folded = v.runtimeInit ? null : foldConstant(v.init, annotated, folding.lookupFrom(v.moduleName));
+    const initT = folded?.type ?? annotated;
     const t = annotated ?? initT;
     if (!isAssignable(initT, t)) err("variable type mismatch", v.span);
+    if (isVector(t) || t.kind === "tuple" || t.kind === "void") err(`a global cannot hold ${typeName(t)}`, v.span);
     if (v.globalNs && isReservedGlobal(v.shortName)) err(`'${v.shortName}' is reserved`, v.span);
     const rec = {
       gid: v.gid,
@@ -548,7 +569,9 @@ export function analyze(program) {
       pub: !!v.pub,
       globalNs: !!v.globalNs,
       moduleName: v.moduleName,
-      literal: literalInit(folded.node, t, v.span),
+      literal: folded ? literalInit(folded.node, t, v.span) : zeroInit(t),
+      // Held as a nullable reference until its init runs, and checked on read.
+      ...(folded || !isNonNullRef(t) ? {} : { storeType: asNullable(t), nonNullRead: true }),
     };
     if (v.globalNs) {
       if (globalNS.vars.has(v.shortName) || globalNS.consts.has(v.shortName)) {
@@ -701,6 +724,36 @@ export function constTable(c, annotated) {
     return literalInit(e, element, e.span).value;
   });
   return { type: tyArray(element), element, values };
+}
+
+/**
+ * True when a global's initializer is not a const expression: it calls a
+ * function, builds a struct or array, or is null. Mistakes in a const
+ * expression, such as dividing by zero, are still reported.
+ */
+function needsRuntimeInit(v, folding, structs, aliases) {
+  try {
+    const annotated = v.type ? resolveAstType(v.type, structs, aliases) : null;
+    if (annotated && v.init.kind === "NullLit") return true;
+    foldConstant(v.init, annotated, folding.lookupFrom(v.moduleName));
+    return false;
+  } catch (e) {
+    if (e instanceof TypeError && /(a const can only|const null needs|a const string cannot)/.test(e.message)) return true;
+    throw e;
+  }
+}
+
+/** The value a runtime-initialized global holds before its init runs. */
+function zeroInit(t) {
+  const r = reprType(t);
+  if (isRefType(r) || r.kind === "nullable") return { kind: "null" };
+  const kind = r.kind === "f64" ? "f64" : r.kind === "i64" || r.kind === "u64" || r.kind === "memslice" ? "i64" : "i32";
+  return { kind, value: kind === "i64" ? 0n : 0 };
+}
+
+function isNonNullRef(t) {
+  const r = reprType(t);
+  return r.kind === "struct" || r.kind === "array" || r.kind === "func" || r.kind === "string";
 }
 
 export function isReservedGlobal(name) {

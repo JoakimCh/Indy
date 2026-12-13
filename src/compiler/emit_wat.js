@@ -98,6 +98,13 @@ export function emitWat(ir) {
       const arr = `$${ir.heapTypes[lit.typeIdx].watName ?? lit.typeIdx}`;
       type = `(ref ${arr})`;
       init = `(array.new_fixed ${arr} ${lit.values.length} ${lit.values.map((v) => `(${lit.element}.const ${v})`).join(" ")})`;
+    } else if (lit.kind === "null") {
+      type = valTypeWat(g.storeType ?? g.type);
+      const heap = type.match(/^\(ref null (.+)\)$/)?.[1] ?? "extern";
+      init = `(ref.null ${heap})`;
+    } else if (lit.kind === "string") {
+      type = "externref";
+      init = `(global.get ${JSON.stringify(lit.value)})`;
     } else {
       type = lit.kind;
       init = `(${lit.kind}.const ${lit.value})`;
@@ -114,6 +121,7 @@ export function emitWat(ir) {
     lines.push(`  (import "${im.module}" "${im.name}" (func ${paramPart}${resultPart}))`);
   }
 
+  if (ir.start) lines.push(`  (start $${ir.start})`);
   let importCount = ir.imports.length;
   // string const globals are imports too but globals not funcs — func indices start after func imports only
   const funcImports = ir.imports.length;

@@ -1,0 +1,50 @@
+# Globals and module variables that start from computed values.
+struct P
+  x: i32
+  y: i32
+
+module geo
+  pub struct Pt
+    x: f64
+  pub mut home: Pt = Pt(2.5)
+  pub fn shift()
+    home = Pt(home.x + 1.0)
+
+mut cur: P? = null
+mut origin: P = P(1, 2)
+mut names: string[] = ["a", "b"]
+mut items: List[i32] = List()
+mut greeting: string = "hi " + str(40 + 2)
+mut twice: fn(i32) -> i32 = fn(n) => n * 2
+global mut total: i64 = i64(origin.x) + 10
+mut a: i32 = later() + 1
+mut b: i32 = 5
+
+fn later() -> i32
+  b * 10
+
+fn bump()
+  items.push(items.len + 1)
+  total += 1
+
+fn main()
+  print(cur == null)
+  cur = P(3, 4)
+  if let p = cur
+    print(p.x + p.y)
+  print(origin.y)
+  origin = P(5, 6)
+  print(origin.x)
+  print(names[1])
+  bump()
+  bump()
+  print(items.len)
+  print(greeting)
+  print(twice(21))
+  twice = fn(n) => n * 3
+  print(twice(21))
+  print(total)
+  print(global.total)
+  geo.shift()
+  print(geo.home.x)
+  print(a)

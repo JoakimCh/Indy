@@ -733,6 +733,7 @@ function resolveCall(expr, env, ctx, tools) {
   if (hit?.kind === "local" && unwrapNullable(env.types.get(callee.name))?.kind === "func") {
     return closureTarget(env.types.get(callee.name), callee);
   }
+  if (hit?.kind === "var" && unwrapNullable(hit.v.type)?.kind === "func") return closureTarget(hit.v.type, callee);
   if (hit?.kind === "local") {
     const span = env.declarationOf(callee.name);
     const where = span ? ` at ${span.line}:${span.col}` : "";

@@ -3,6 +3,7 @@ import { typeError as err, typeEquals, isAssignable, typeName, tyI32, isLinearVi
 import { NO_VALUE_HINT, checkIndex, checkMatch, enumOf, isCatchAll, matchIsExhaustive, indexMethod, freeNames, subscriptAsIndex, typeOfExpr, noteType } from "./check-expressions.js";
 import { becomeMethodCall } from "./rewrite.js";
 import { lookupName, moduleRecord, visibleMember } from "./resolve-names.js";
+import { pushGlobalGet } from "./emit-expr.js";
 import { ARENA_MODULE } from "./arena.js";
 import { STD_MODULE } from "./std.js";
 import { assignableVar } from "./analyze.js";
@@ -53,7 +54,7 @@ export function bindPlace(target, env, ctx, tools, state) {
       type: rec.type,
       capture() {},
       load() {
-        body.push({ op: "global.get", gid: rec.gid });
+        pushGlobalGet(body, rec);
       },
       store(val) {
         body.push({ op: "local.get", index: val });

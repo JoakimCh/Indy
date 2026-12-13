@@ -172,7 +172,7 @@ const PIXELS: i32 = N * 2     # a byte offset after two grids
 const STEP: f64 = 1.0 / f64(W)
 ```
 
-A const can use one declared below it, or one from a module (`math.SIDE`). A const that depends on itself, divides by zero, or calls a function is an error. A global variable can start from the same kind of expression: `global mut left: i32 = N`.
+A const can use one declared below it, or one from a module (`math.SIDE`). A const that depends on itself, divides by zero, or calls a function is an error. A global variable can start from the same kind of expression, `global mut left: i32 = N`, or from [any value](#a-module-in-the-same-file).
 
 A `const` can also be an array of numbers, each a literal or a const expression. It is built once, when the program starts, and nothing can write into it. Use it for lookup tables such as round constants or S-boxes.
 
@@ -475,7 +475,21 @@ module math
     ticks
 ```
 
-`main` reads and writes that as `math.ticks`. The value starts as a literal (`0`, `1.5`, `true`, `"hi"`) or a [const expression](#let-mut-and-const).
+`main` reads and writes that as `math.ticks`. The same works at the top of the entry file, outside any module.
+
+A variable like this can start from any value. A literal or a [const expression](#let-mut-and-const) is in place before the program starts. Anything else, such as a struct, an array, a list, a function value, `null`, or what a function returns, is worked out when the module loads, before `main` or any exported function runs, in the order the variables are written. Write the type of such a variable:
+
+```text
+struct Player
+  name: string
+
+mut current: Player? = null
+mut roster: List[string] = List()
+mut scale: fn(f64) -> f64 = fn(x) => x * 2.0
+mut limit: i32 = default_limit()
+```
+
+A starting value that reads a variable written further down sees that variable before it is set: zero for a number, `null` for a `T?`, and a trap for a string, struct, array, or function value, which cannot be missing. Put a variable after the ones it reads.
 
 ### A module in another file
 

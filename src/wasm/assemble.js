@@ -192,6 +192,10 @@ export function assemble(ir, options = {}) {
       if (g.literal.kind === "i32") init = bytes(0x41, ...s32(g.literal.value));
       else if (g.literal.kind === "i64") init = bytes(0x42, ...s64(g.literal.value));
       else if (g.literal.kind === "f64") init = bytes(0x44, ...f64(g.literal.value));
+      else if (g.literal.kind === "null") {
+        const key = heapTypeKey(g.storeType ?? g.type);
+        init = key === null ? bytes(0xd0, HEAP_EXTERN) : bytes(0xd0, ...s32(heapTypes.get(key)));
+      }
       else if (g.literal.kind === "array") {
         const { element, values, typeIdx } = g.literal;
         const enc = (v) => element === "i32" ? bytes(0x41, ...s32(v))
@@ -199,12 +203,13 @@ export function assemble(ir, options = {}) {
         init = bytes(...values.flatMap(enc), 0xfb, 0x08, ...u32(typeIdx), ...u32(values.length));
       }
       else init = bytes(0x23, ...u32(stringGlobalIndex.get(g.literal.value)));
-      return bytes(...encodeValType(g.type, heapTypes), mut, ...init, 0x0b);
+      return bytes(...encodeValType(g.storeType ?? g.type, heapTypes), mut, ...init, 0x0b);
     });
     parts.push(new Uint8Array(section(6, globalSection)));
   }
 
   parts.push(new Uint8Array(section(7, exportSection)));
+  if (ir.start) parts.push(new Uint8Array(section(8, u32(context.funcIndex[ir.start]))));
   // Functions used as values (ref.func) must be declared in an element segment.
   const referenced = [...new Set(ir.functions.flatMap((fn) => fn.body.filter((ins) => ins.op === "ref.func").map((ins) => ins.func)))];
   if (referenced.length) {

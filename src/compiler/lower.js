@@ -214,6 +214,7 @@ export function lower(program, ctx, optimize, checkOnly = false) {
   // a JS function comes in as a closure whose code calls the import
   // indy:fn.apply:<sig>. indy-runtime.js supplies that module.
   const extraExports = [];
+  const extraRoots = [];
   const ensureImport = (im) => {
     if (!imports.some((x) => x.module === im.module && x.name === im.name)) imports.push(im);
   };
@@ -389,11 +390,26 @@ export function lower(program, ctx, optimize, checkOnly = false) {
     if (info.exported && info.crossesFn && !errors.length) attempt(() => exportAs.set(name, boundary.adapter(info, "export")));
   }
   if (errors.length) throw combinedError(errors);
+  // Globals that start from a computed value get it here, in the order they
+  // are declared, before the host can call anything.
+  const inits = program.funcs.filter((fn) => fn.globalInit);
+  if (inits.length) {
+    funcIris.push({
+      name: "$start",
+      params: [],
+      returnType: tyVoid(),
+      extraResults: [],
+      locals: [],
+      allLocals: [],
+      body: inits.map((fn) => ({ op: "call", func: fn.name })),
+    });
+    extraRoots.push("$start");
+  }
   const usesArena = funcIris.some((fn) => fn.name.startsWith(`${ARENA_MODULE}.`));
 
   if (optimize) {
     // What the module exports; anything they cannot reach is dropped.
-    const roots = new Set(extraExports);
+    const roots = new Set([...extraExports, ...extraRoots]);
     for (const name of definedOrder) {
       const info = ctx.funcs.get(name);
       if (info.exported) roots.add(exportAs.get(name) ?? name);
@@ -414,6 +430,7 @@ export function lower(program, ctx, optimize, checkOnly = false) {
     for (const local of fn.allLocals) ensureTypeHeap(local.type);
   }
 
+  for (const v of ctx.varList ?? []) ensureTypeHeap(v.type);
   const usedKeys = new Set();
   const usedGlobals = new Set();
   for (const fn of funcIris) {
@@ -473,6 +490,7 @@ export function lower(program, ctx, optimize, checkOnly = false) {
     stringConsts: [...stringConsts.keys()],
     functions: funcIris,
     exports,
+    start: funcIris.some((fn) => fn.name === "$start") ? "$start" : null,
     memory: ctx.memory,
     globals: [
       ...(usesArena ? ctx.varList : ctx.varList.filter((v) => v.moduleName !== ARENA_MODULE)),
