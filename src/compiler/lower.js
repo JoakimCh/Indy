@@ -1,0 +1,882 @@
+/** From checked functions to the Wasm module: heap types, imports, helpers the compiler writes, and each function's body. */
+import { TypeError, typeError as err, resolveAstType, typeName, tyI32, tyVoid, tyExtern, isWide, wasmKind, isNullable, unwrapNullable, asNullable, refNeedsInit, reprType } from "./types.js";
+import { typeOfExpr, noteType } from "./check-expressions.js";
+import { optimizeFunctions } from "./optimize.js";
+import { ARENA_MODULE } from "./arena.js";
+import { STD_MODULE } from "./std.js";
+import { closureName } from "../wasm/heap-types.js";
+import { hostWasmParam, hostWasmResult } from "./analyze.js";
+import { checkGenericBodies, checkPendingBounds, combinedError, compile } from "./compile.js";
+import { boxName, capturedMutNames, emitExpression, popLabel, pushLabel } from "./emit-expr.js";
+import { ACC_IDENTITY, emitStmt, planTailRecursion } from "./emit-stmt.js";
+
+/** JavaScript string builtins (the `wasm:js-string` module), imported when used. */
+export const JS_STRING_IMPORTS = [
+  ["equals", ["externref", "externref"], ["i32"]],
+  ["compare", ["externref", "externref"], ["i32"]],
+  ["length", ["externref"], ["i32"]],
+  ["charCodeAt", ["externref", "i32"], ["i32"]],
+  ["codePointAt", ["externref", "i32"], ["i32"]],
+  ["substring", ["externref", "i32", "i32"], ["ref_extern"]],
+  ["fromCharCode", ["i32"], ["ref_extern"]],
+  ["fromCodePoint", ["i32"], ["ref_extern"]],
+].map(([name, params, results]) => ({ module: "wasm:js-string", name, params, results, builtin: true }));
+
+export function lower(program, ctx, optimize, checkOnly = false) {
+  const stringConsts = new Map();
+  for (const v of ctx.varList ?? []) {
+    if (v.literal?.kind === "string" && !stringConsts.has(v.literal.value)) {
+      stringConsts.set(v.literal.value, v.literal.value);
+    }
+  }
+  const intern = (text) => {
+    if (!stringConsts.has(text)) stringConsts.set(text, text);
+    return text;
+  };
+
+  const heapTypes = [];
+  const heapIndex = new Map();
+
+  const ensureStructHeap = (name) => {
+    if (heapIndex.has(`struct:${name}`)) return heapIndex.get(`struct:${name}`);
+    const s = ctx.structs.get(name);
+    const idx = heapTypes.length;
+    heapIndex.set(`struct:${name}`, idx);
+    heapTypes.push({
+      kind: "struct",
+      name,
+      fields: s.fields.map((f) => ({ name: f.name, type: f.type, mutable: false })),
+    });
+    return idx;
+  };
+
+  const ensureArrayHeap = (element) => {
+    const key = `array:${typeName(element)}`;
+    if (heapIndex.has(key)) return heapIndex.get(key);
+    const idx = heapTypes.length;
+    heapIndex.set(key, idx);
+    heapTypes.push({ kind: "array", name: key, element, mutable: true });
+    ensureTypeHeap(element);
+    return idx;
+  };
+
+  const ensureTypeHeap = (type) => {
+    const inner = unwrapNullable(reprType(type));
+    if (inner.kind === "array") ensureArrayHeap(inner.element);
+    if (inner.kind === "func") ensureClosureHeap(inner);
+  };
+
+  // A function value is a closure: a struct whose first field is the code,
+  // of the signature type (closure, params...) -> result. Each lambda's
+  // closure is a subtype that adds the values it captured.
+  const ensureClosureHeap = (funcType) => {
+    const key = typeName(funcType);
+    const base = `struct:${closureName(funcType)}`;
+    if (heapIndex.has(base)) return { baseIdx: heapIndex.get(base), sigIdx: heapIndex.get(`sig:${key}`) };
+    const sigIdx = heapTypes.length;
+    heapIndex.set(`sig:${key}`, sigIdx);
+    heapTypes.push({
+      kind: "func",
+      name: `sig:${key}`,
+      params: [funcType, ...funcType.params],
+      results: funcType.ret.kind === "void" ? [] : [funcType.ret],
+    });
+    const baseIdx = heapTypes.length;
+    heapIndex.set(base, baseIdx);
+    heapTypes.push({ kind: "struct", name: closureName(funcType), fields: [{ name: "code", type: { kind: "sigref", key }, mutable: false }] });
+    for (const t of [...funcType.params, funcType.ret]) ensureTypeHeap(t);
+    return { baseIdx, sigIdx };
+  };
+
+  const ensureLambdaHeap = (name, funcType, captureTypes) => {
+    const { baseIdx } = ensureClosureHeap(funcType);
+    // A function lowered twice (see lowerFunctionBody) makes its lambdas
+    // again under the same names: the entry is reused.
+    const idx = heapIndex.get(`struct:${name}`) ?? heapTypes.length;
+    heapIndex.set(`struct:${name}`, idx);
+    heapTypes[idx] = {
+      kind: "struct",
+      name,
+      supertype: baseIdx,
+      fields: [
+        { name: "code", type: { kind: "sigref", key: typeName(funcType) }, mutable: false },
+        ...captureTypes.map((type, i) => ({ name: `c${i}`, type, mutable: false })),
+      ],
+    };
+    captureTypes.forEach(ensureTypeHeap);
+    return idx;
+  };
+
+  // A mut variable that a lambda uses lives in a box, so the function and
+  // the lambda share it.
+  const ensureBoxHeap = (type) => {
+    const name = boxName(type);
+    if (heapIndex.has(`struct:${name}`)) return heapIndex.get(`struct:${name}`);
+    const idx = heapTypes.length;
+    heapIndex.set(`struct:${name}`, idx);
+    heapTypes.push({ kind: "struct", name, fields: [{ name: "value", type, mutable: true }] });
+    ensureTypeHeap(type);
+    return idx;
+  };
+
+  // Templates never become types, and the standard library's types appear
+  // only once something uses them.
+  const eager = [...ctx.structs.values()].filter((s) => !s.typeParams?.length && !s.interface && !s.name.startsWith("$std."));
+  for (const struct of eager) ensureStructHeap(struct.name);
+  for (const struct of eager) {
+    for (const field of struct.fields) ensureTypeHeap(field.type);
+  }
+
+  const tableGlobals = [];
+  for (const c of ctx.consts.values()) {
+    if (!c.table) continue;
+    const typeIdx = ensureArrayHeap(c.table.element);
+    tableGlobals.push({
+      gid: c.tableGid,
+      type: c.table.type,
+      mutable: false,
+      literal: { kind: "array", typeIdx, element: wasmKind(c.table.element), values: c.table.values },
+    });
+  }
+
+  // Intern string consts from top-level const defs.
+  for (const c of ctx.consts.values()) {
+    if (c.init.kind === "StringLit") {
+      const text = c.init.parts.map((p) => p.value).join("");
+      intern(text);
+    }
+  }
+
+  let funcIris = [];
+  const funcIndex = new Map();
+  const imports = [
+    { module: "env", name: "print_str", params: ["externref"], results: [] },
+    { module: "env", name: "str_i32", params: ["i32"], results: ["ref_extern"] },
+    { module: "env", name: "str_i64", params: ["i64"], results: ["ref_extern"] },
+    { module: "env", name: "str_f64", params: ["f64"], results: ["ref_extern"] },
+    { module: "env", name: "str_bool", params: ["i32"], results: ["ref_extern"] },
+    { module: "env", name: "__indy_ref_eq", params: ["externref", "externref"], results: ["i32"] },
+    { module: "env", name: "__indy_panic", params: ["externref"], results: [] },
+    {
+      module: "wasm:js-string",
+      name: "concat",
+      params: ["externref", "externref"],
+      results: ["ref_extern"],
+      builtin: true,
+    },
+    ...JS_STRING_IMPORTS,
+  ];
+
+  for (const fn of program.funcs) {
+    if (!fn.extern) continue;
+    const info = ctx.funcs.get(fn.name);
+    if (info.intrinsic) continue;
+    imports.push({
+      module: info.importModule,
+      name: fn.name,
+      params: info.params.map((p) => hostWasmParam(p.type)),
+      results: hostWasmResult(info.returnType),
+      userExtern: true,
+    });
+  }
+
+  const importIndex = Object.fromEntries(imports.map((im, i) => [`${im.module}.${im.name}`, i]));
+
+  const definedOrder = [];
+  const isInline = (fn) => ctx.funcs.get(fn.name)?.inline;
+  const isTemplate = (fn) => fn.typeParams || fn.ownerParams;
+  for (const fn of program.funcs) {
+    if (fn.extern || isInline(fn) || isTemplate(fn)) continue;
+    funcIndex.set(fn.name, definedOrder.length);
+    definedOrder.push(fn.name);
+  }
+
+  // Functions the compiler writes itself, such as the text of an enum.
+  const generated = new Set();
+  const helperTools = () => ({
+    intern,
+    ensureStructHeap,
+    ensureArrayHeap,
+    ensureClosureHeap,
+    ensureLambdaHeap,
+    ensureBoxHeap,
+    funcIndex,
+    importIndex,
+    heapTypes,
+    funcs: ctx.funcs,
+    optimize,
+    helper,
+    boundary,
+  });
+
+  // Function values at the JavaScript boundary. An Indy closure goes out as
+  // a JS function that calls back in through the export __indy_call:<sig>;
+  // a JS function comes in as a closure whose code calls the import
+  // indy:fn.apply:<sig>. indy-runtime.js supplies that module.
+  const extraExports = [];
+  const ensureImport = (im) => {
+    if (!imports.some((x) => x.module === im.module && x.name === im.name)) imports.push(im);
+  };
+  const jsClosure = (ft) => ensureLambdaHeap(`$jsfn:${typeName(ft)}`, ft, [tyExtern()]);
+  const boundary = {
+    /** The closure on the stack, as a JS function (externref). */
+    toJs(ft, state) {
+      const key = typeName(ft);
+      ensureImport({ module: "indy:fn", name: `wrap:${key}`, params: ["externref"], results: ["externref"] });
+      const invoker = helper(`__indy_call:${key}`, [tyExtern(), ...ft.params], ft.ret, (h) => {
+        const { baseIdx, sigIdx } = ensureClosureHeap(ft);
+        const c = h.addLocal("c", asNullable(ft));
+        h.body.push({ op: "local.get", index: 0 }, { op: "any.convert_extern" }, { op: "ref.cast", typeIdx: baseIdx, nullable: true });
+        h.body.push({ op: "local.tee", index: c }, { op: "ref.as_non_null" });
+        ft.params.forEach((_, i) => h.body.push({ op: "local.get", index: i + 1 }));
+        h.body.push({ op: "local.get", index: c }, { op: "struct.get", typeIdx: baseIdx, fieldIdx: 0 }, { op: "call_ref", typeIdx: sigIdx });
+      });
+      if (!extraExports.includes(invoker)) extraExports.push(invoker);
+      // A JS function that came in goes back out as itself.
+      const js = jsClosure(ft);
+      const held = state.addLocal(`$out${state.locals.length}`, asNullable(ft));
+      state.body.push({ op: "local.tee", index: held }, { op: "ref.test", typeIdx: js, nullable: false });
+      state.body.push({ op: "if", result: "externref" });
+      state.body.push({ op: "local.get", index: held }, { op: "ref.cast", typeIdx: js, nullable: false }, { op: "struct.get", typeIdx: js, fieldIdx: 1 });
+      state.body.push({ op: "else" });
+      state.body.push({ op: "local.get", index: held }, { op: "extern.convert_any" }, { op: "call_import", importKey: `indy:fn.wrap:${key}` });
+      state.body.push({ op: "end" });
+    },
+    /** The JS function (externref) on the stack, as a closure of type t. */
+    fromJs(t, state) {
+      const ft = unwrapNullable(t);
+      const key = typeName(ft);
+      ensureImport({ module: "indy:fn", name: `apply:${key}`, params: ["externref", ...ft.params.map(hostWasmParam)], results: hostWasmResult(ft.ret) });
+      const js = jsClosure(ft);
+      const code = helper(`$jsfn.code:${key}`, [ft, ...ft.params], ft.ret, {
+        sigKey: `sig:${key}`,
+        build: (h) => {
+          h.body.push({ op: "local.get", index: 0 }, { op: "ref.cast", typeIdx: js, nullable: false }, { op: "struct.get", typeIdx: js, fieldIdx: 1 });
+          ft.params.forEach((_, i) => h.body.push({ op: "local.get", index: i + 1 }));
+          h.body.push({ op: "call_import", importKey: `indy:fn.apply:${key}` });
+        },
+      });
+      const held = state.addLocal(`$in${state.locals.length}`, tyExtern());
+      state.body.push({ op: "local.set", index: held });
+      const make = () => state.body.push({ op: "ref.func", func: code }, { op: "local.get", index: held }, { op: "struct.new", typeIdx: js });
+      if (!isNullable(t)) return make();
+      const { baseIdx } = ensureClosureHeap(ft);
+      state.body.push({ op: "local.get", index: held }, { op: "ref.is_null" }, { op: "if", result: t });
+      state.body.push({ op: "ref.null", heap: "struct", typeIdx: baseIdx }, { op: "else" });
+      make();
+      state.body.push({ op: "end" });
+    },
+    /** fn as JavaScript sees it: function values as JS functions. */
+    adapter(info, direction) {
+      const out = direction === "export";
+      const hostType = (t) => (unwrapNullable(t).kind === "func" ? tyExtern() : t);
+      const params = info.params.map((p) => (out ? hostType(p.type) : p.type));
+      const ret = out ? hostType(info.returnType) : info.returnType;
+      return helper(`$${direction}.${info.name}`, params, ret, (h) => {
+        info.params.forEach((p, i) => {
+          h.body.push({ op: "local.get", index: i });
+          if (unwrapNullable(p.type).kind !== "func") return;
+          if (out) boundary.fromJs(p.type, h);
+          else boundary.toJs(unwrapNullable(p.type), h);
+        });
+        if (out) h.body.push({ op: "call", func: info.name });
+        else h.body.push({ op: "call_import", importKey: `${info.importModule}.${info.name}` });
+        if (unwrapNullable(info.returnType).kind !== "func") return;
+        if (out) boundary.toJs(unwrapNullable(info.returnType), h);
+        else boundary.fromJs(info.returnType, h);
+      });
+    },
+  };
+  function helper(name, params, returnType, build) {
+    if (generated.has(name)) return name;
+    generated.add(name);
+    const locals = params.map((type, i) => ({ name: `p${i}`, type, mutable: false }));
+    const body = [];
+    const state = {
+      body,
+      locals,
+      addLocal: (lname, type, mutable = true) => {
+        locals.push({ name: lname, type, mutable });
+        return locals.length - 1;
+      },
+    };
+    const ir = { name, params, returnType, locals: [], allLocals: locals, body };
+    if (typeof build === "object") {
+      ir.sigKey = build.sigKey;
+      build = build.build;
+    }
+    funcIris.push(ir);
+    build(state, helperTools());
+    ir.locals = locals.slice(params.length);
+    return name;
+  }
+  const lowerDefinedFunction = (fn) => {
+    const outer = ctx.lowering;
+    ctx.lowering = fn;
+    try {
+      funcIris.push(lowerFunction(fn, ctx, helperTools()));
+    } catch (e) {
+      // A mistake inside a generic function shows up for one set of types:
+      // say which, and where that copy was asked for.
+      if (!(e instanceof TypeError) || !fn.madeFor || e.inInstance) throw e;
+      const at = fn.madeFor;
+      if (!at) throw e;
+      const label = fn.methodOf ? `${typeName({ kind: "struct", name: fn.methodOf })}.${fn.shortName}` : fn.shortName;
+      // Inside the library, the line that matters is the program's call.
+      const wrapped = fn.moduleName === STD_MODULE
+        ? new TypeError(`${label} cannot work here: ${e.detail}`, at)
+        : new TypeError(`${e.detail} (in ${label}, used at line ${at.line}:${at.col})`, e.span);
+      wrapped.inInstance = true;
+      throw wrapped;
+    } finally {
+      ctx.lowering = outer;
+    }
+  };
+  const toolsFor = helperTools;
+  // A mistake stops its own function, not the others: each function's first
+  // error is kept, and all of them are reported together.
+  const errors = [];
+  const attempt = (work) => {
+    const saved = { module: ctx.currentModule, aliases: ctx.aliases, lowering: ctx.lowering };
+    try {
+      work();
+    } catch (e) {
+      if (!(e instanceof TypeError)) throw e;
+      ctx.currentModule = saved.module;
+      ctx.aliases = saved.aliases;
+      ctx.lowering = saved.lowering;
+      errors.push(e);
+    }
+  };
+  // checkOnly: just the generic copies queued, for checkGenericBodies.
+  for (const fn of checkOnly ? [] : program.funcs) {
+    // An inline fn is expanded where it is called. Lower it once on its own
+    // anyway, so its body is checked even when unused.
+    if (!fn.extern && isInline(fn) && !isTemplate(fn)) attempt(() => lowerFunction(fn, ctx, toolsFor()));
+  }
+  // Library functions (the arena and std modules) are lowered only when
+  // something calls them, then the unused ones are dropped.
+  const isLibrary = (fn) => fn.moduleName === ARENA_MODULE || fn.moduleName === STD_MODULE;
+  const libraryFns = new Map(program.funcs.filter((fn) => !fn.extern && isLibrary(fn)).map((fn) => [fn.name, fn]));
+  attempt(() => checkPendingBounds(ctx));
+  for (const fn of checkOnly ? [] : program.funcs) {
+    if (!fn.extern && !isInline(fn) && !isLibrary(fn) && !isTemplate(fn)) attempt(() => lowerDefinedFunction(fn));
+  }
+  // Library functions and copies of generic functions join as they are used.
+  for (let scanned = 0; scanned < funcIris.length || ctx.pendingInstances.length; scanned++) {
+    while (ctx.pendingInstances.length) {
+      attempt(() => checkPendingBounds(ctx));
+      const next = ctx.pendingInstances.shift();
+      attempt(() => lowerDefinedFunction(next));
+    }
+    attempt(() => checkPendingBounds(ctx));
+    if (scanned >= funcIris.length) break;
+    for (const ins of funcIris[scanned].body) {
+      if (ins.op !== "call" || !libraryFns.has(ins.func)) continue;
+      const fn = libraryFns.get(ins.func);
+      libraryFns.delete(ins.func);
+      attempt(() => lowerDefinedFunction(fn));
+    }
+  }
+  attempt(() => checkPendingBounds(ctx));
+  if (checkOnly) return errors;
+  const exportAs = new Map();
+  for (const name of definedOrder) {
+    const info = ctx.funcs.get(name);
+    if (info.exported && info.crossesFn && !errors.length) attempt(() => exportAs.set(name, boundary.adapter(info, "export")));
+  }
+  if (errors.length) throw combinedError(errors);
+  const usesArena = funcIris.some((fn) => fn.name.startsWith(`${ARENA_MODULE}.`));
+
+  if (optimize) optimizeFunctions(funcIris, heapTypes);
+  {
+    funcIris = retainUsedLibraryFunctions(funcIris);
+    funcIris.forEach(({ name }, index) => funcIndex.set(name, index));
+    for (const fn of funcIris) {
+      for (const ins of fn.body) {
+        if (ins.op === "call") ins.index = funcIndex.get(ins.func);
+      }
+    }
+  }
+  for (const fn of funcIris) {
+    ensureTypeHeap(fn.returnType);
+    for (const local of fn.allLocals) ensureTypeHeap(local.type);
+  }
+
+  const usedKeys = new Set();
+  const usedGlobals = new Set();
+  for (const fn of funcIris) {
+    for (const ins of fn.body) {
+      if (ins.op === "call_import") usedKeys.add(ins.importKey);
+      if (ins.op === "global.get") usedGlobals.add(ins.gid);
+    }
+  }
+  const usedImports = imports.filter((im) => usedKeys.has(`${im.module}.${im.name}`));
+
+  const exports = [];
+  for (const name of definedOrder) {
+    const info = ctx.funcs.get(name);
+    if (info.exported) {
+      exports.push({ name, kind: "func", index: funcIndex.get(exportAs.get(name) ?? name) });
+    }
+  }
+  for (const name of extraExports) exports.push({ name, kind: "func", index: funcIndex.get(name) });
+  if (ctx.memory) {
+    exports.push({ name: "memory", kind: "memory", index: 0 });
+  }
+
+  // Memory builtins used?
+  let usesMemory = false;
+  for (const fn of funcIris) {
+    for (const ins of fn.body) {
+      if (
+        typeof ins.op === "string" &&
+        (ins.op.startsWith("i32.load") ||
+          ins.op.startsWith("i32.store") ||
+          ins.op.startsWith("i64.load") ||
+          ins.op.startsWith("i64.store") ||
+          ins.op === "f32.load" ||
+          ins.op === "f32.store" ||
+          ins.op === "v128.load" ||
+          ins.op === "v128.store" ||
+          ins.op.startsWith("f64.load") ||
+          ins.op.startsWith("f64.store") ||
+          ins.op === "memory.size" ||
+          ins.op === "memory.grow" ||
+          ins.op === "memory.copy" ||
+          ins.op === "memory.fill")
+      ) {
+        usesMemory = true;
+        break;
+      }
+    }
+    if (usesMemory) break;
+  }
+  if (usesMemory && !ctx.memory) {
+    err("memory load/store used but no `memory N` declaration", { line: 1, col: 1 });
+  }
+
+  return {
+    heapTypes,
+    imports: usedImports,
+    stringConsts: [...stringConsts.keys()],
+    functions: funcIris,
+    exports,
+    memory: ctx.memory,
+    globals: [
+      ...(usesArena ? ctx.varList : ctx.varList.filter((v) => v.moduleName !== ARENA_MODULE)),
+      ...tableGlobals.filter((g) => usedGlobals.has(g.gid)),
+    ],
+  };
+}
+
+export function retainUsedLibraryFunctions(functions) {
+  const isHelper = (name) => name.startsWith(`${ARENA_MODULE}.`) || name.startsWith(`${STD_MODULE}.`);
+  const helpers = new Map(functions.filter((fn) => isHelper(fn.name)).map((fn) => [fn.name, fn]));
+  const used = new Set();
+  function followCalls(fn) {
+    for (const ins of fn.body) {
+      if (ins.op !== "call" || !isHelper(ins.func) || used.has(ins.func)) continue;
+      used.add(ins.func);
+      followCalls(helpers.get(ins.func));
+    }
+  }
+  for (const fn of functions) if (!isHelper(fn.name)) followCalls(fn);
+  return functions.filter((fn) => !isHelper(fn.name) || used.has(fn.name));
+}
+
+export function wasmValType(t) {
+  t = reprType(t);
+  if (isNullable(t)) {
+    const inner = t.inner;
+    if (inner.kind === "struct" || inner.kind === "array") return { ref: inner, nullable: true };
+    if (inner.kind === "string" || inner.kind === "Extern") return "externref";
+  }
+  switch (t.kind) {
+    case "i32":
+    case "u32":
+    case "bool":
+    case "memview":
+    case "enum":
+      return "i32";
+    case "i64":
+    case "u64":
+      return "i64";
+    case "f64":
+      return "f64";
+    case "string":
+    case "Extern":
+      return "externref";
+    case "struct":
+    case "array":
+      return { ref: t, nullable: false };
+    case "void":
+      return null;
+    default:
+      throw new TypeError(`cannot lower type ${typeName(t)}`);
+  }
+}
+
+export function lowerFunction(fn, ctx, tools) {
+  // A copy of a generic function sees its type parameters as type names.
+  const scope = ctx.funcs.get(fn.name)?.typeScope ?? fn.typeScope;
+  if (!scope) return lowerFunctionBody(fn, ctx, tools);
+  const saved = ctx.aliases;
+  ctx.aliases = scope;
+  try {
+    return lowerFunctionBody(fn, ctx, tools);
+  } finally {
+    ctx.aliases = saved;
+  }
+}
+
+/**
+ * A mut variable that a lambda uses lives in a box both can reach. When
+ * every such lambda was expanded in place instead, no closure holds the box,
+ * so the function is lowered again with that variable in a plain local; the
+ * lambdas made the first time are dropped, and made again if still needed.
+ */
+export function lowerFunctionBody(fn, ctx, tools) {
+  const lambdaCount = ctx.lambdaCount;
+  const pending = ctx.pendingInstances.length;
+  const report = {};
+  const first = lowerFunctionOnce(fn, ctx, tools, null, report);
+  const { boxedNames, capturedBoxes } = report.fnState;
+  if (!tools.optimize || [...boxedNames].every((name) => capturedBoxes.has(name))) return first;
+  ctx.lambdaCount = lambdaCount;
+  const queued = ctx.pendingInstances.splice(pending);
+  ctx.pendingInstances.push(...queued.filter((node) => !node.lambda));
+  return lowerFunctionOnce(fn, ctx, tools, new Set([...boxedNames].filter((name) => capturedBoxes.has(name))), {});
+}
+
+export function lowerFunctionOnce(fn, ctx, tools, boxedNames, report) {
+  ctx.currentModule = fn.moduleName || ctx.entryModule;
+  tools.calls = new WeakMap();
+  tools.expressionTypes = new WeakMap();
+  const locals = [];
+  const localIndex = new Map();
+  const mutableLocals = new Map();
+
+  const addLocal = (name, type, mutable = false, span = null) => {
+    const idx = locals.length;
+    locals.push({ name, type, mutable, span });
+    localIndex.set(name, idx);
+    mutableLocals.set(name, mutable);
+    return idx;
+  };
+
+  const resolve = (node) => resolveAstType(node, ctx.structs, ctx.aliases, ctx.profile);
+
+  for (const p of fn.params) {
+    addLocal(p.name, resolve(p.type), !!p.mutable, p.span);
+    noteType(ctx, p.span, { name: p.name, type: typeName(resolve(p.type)) });
+  }
+
+  const returnType = fn.returnType ? resolve(fn.returnType) : tyVoid();
+  const body = [];
+  const env = {
+    returnType,
+    types: new Map(fn.params.map((p) => [p.name, resolve(p.type)])),
+    declarationOf: (name) => locals[localIndex.get(name)]?.span,
+  };
+
+  const labelStack = [];
+  const loops = [];
+  const hoisted = new WeakMap();
+  // inlineReturn is where `return` goes while a mut-parameter function is
+  // expanded in this one; null means a real Wasm return.
+  // constLocals: local index -> i32 value, for `let` bindings whose value is
+  // known at compile time. Addresses built on them fold into memory offsets.
+  // mutResults: the mut parameters, returned after the result so the caller
+  // can copy them back into its own locals.
+  const fnState = {
+    inlineReturn: null,
+    inlining: [],
+    expandInline: null,
+    constLocals: new Map(),
+    nonNegLocals: new Set(),
+    self: fn.name,
+    mutResults: fn.params.flatMap((p, i) => (p.mutable ? [i] : [])),
+    // mut variables a lambda uses: by name, then by local once declared.
+    boxedNames: boxedNames ?? capturedMutNames(fn.body),
+    boxedLocals: new Set(),
+    // The boxed names a closure made here holds on to.
+    capturedBoxes: new Set(),
+  };
+  report.fnState = fnState;
+  if (fn.lambda) {
+    // The closure comes in as its general type; read the values it carries
+    // into locals of the names the body uses.
+    const { closureIdx, captures } = fn.lambda;
+    const self = addLocal("$self", asNullable({ kind: "struct", name: `$closure:${fn.name}` }), false);
+    body.push({ op: "local.get", index: 0 }, { op: "ref.cast", typeIdx: closureIdx }, { op: "local.set", index: self });
+    captures.forEach((c, i) => {
+      const index = addLocal(c.name, c.boxed ? c.stored : c.type, c.boxed, fn.span);
+      env.types.set(c.name, c.type);
+      body.push({ op: "local.get", index: self }, { op: "struct.get", typeIdx: closureIdx, fieldIdx: i + 1 }, { op: "local.set", index });
+      if (c.boxed) fnState.boxedLocals.add(index);
+    });
+  }
+
+  const typeExpr = (expr, expected = null) =>
+    typeOfExpr(expr, env, ctx, tools, expected);
+  const emitExpr = (expr, expected = null) =>
+    emitExpression(expr, env, ctx, tools, {
+      addLocal,
+      localIndex,
+      locals,
+      mutableLocals,
+      body,
+      labelStack,
+      loops,
+      hoisted,
+      fnState,
+    }, expected);
+
+  const checkBlock = (block, expectedReturn, bindings = [], functionBody = false) => {
+    // Compile-time block scope: Wasm locals stay function-wide, but names
+    // declared in this block must not leak to sibling blocks.
+    const typeSnap = new Map(env.types);
+    const localSnap = new Map(localIndex);
+    const mutSnap = new Map(mutableLocals);
+    const declared = new Set(bindings);
+    let terminates = false;
+
+    for (let i = 0; i < block.stmts.length; i++) {
+      const stmt = block.stmts[i];
+      const statementTerminates = emitStmt(stmt, {
+        implicitResult: functionBody && i === block.stmts.length - 1 && expectedReturn.kind !== "void",
+        declared,
+        expectedReturn,
+        env,
+        ctx,
+        tools,
+        addLocal,
+        localIndex,
+        locals,
+        mutableLocals,
+        body,
+        typeExpr,
+        emitExpr,
+        checkBlock,
+        labelStack,
+        loops,
+        hoisted,
+        resolve,
+        fnState,
+      });
+      terminates ||= statementTerminates === true;
+    }
+
+    for (const name of [...env.types.keys()]) {
+      if (!typeSnap.has(name)) {
+        env.types.delete(name);
+        localIndex.delete(name);
+        mutableLocals.delete(name);
+      } else {
+        env.types.set(name, typeSnap.get(name));
+        localIndex.set(name, localSnap.get(name));
+        mutableLocals.set(name, mutSnap.get(name));
+      }
+    }
+    return terminates;
+  };
+
+  // The names in scope here, so a lambda expanded inside a callee can
+  // switch back to them.
+  const scopeNow = () => ({
+    types: new Map(env.types),
+    localIndex: new Map(localIndex),
+    mutable: new Map(mutableLocals),
+    module: ctx.currentModule,
+    aliases: ctx.aliases,
+  });
+
+  // Compiles block in place, with only `bindings` (plus `scope`, if given)
+  // in view, `return` leaving the block, and the result left on the stack.
+  const expandBody = ({ name, block, bindings, resultType, scope = null, module, aliases }) => {
+    const saved = {
+      ...scopeNow(),
+      loops: loops.splice(0),
+      inlineReturn: fnState.inlineReturn,
+      returnType: env.returnType,
+    };
+    env.types.clear();
+    localIndex.clear();
+    mutableLocals.clear();
+    if (scope) {
+      for (const [k, v] of scope.types) env.types.set(k, v);
+      for (const [k, v] of scope.localIndex) localIndex.set(k, v);
+      for (const [k, v] of scope.mutable) mutableLocals.set(k, v);
+    }
+    if (aliases) ctx.aliases = aliases;
+    env.returnType = resultType;
+    for (const b of bindings) {
+      env.types.set(b.name, b.type);
+      localIndex.set(b.name, b.index);
+      mutableLocals.set(b.name, b.mutable);
+    }
+    ctx.currentModule = module;
+
+    const isRef = (t) => refNeedsInit(t);
+    const resultParts = resultType.kind === "void" ? [] : resultType.kind === "tuple" ? resultType.elements : [resultType];
+    const result = resultType.kind === "void"
+      ? null
+      : resultParts.map((t) => addLocal(`$${name}.result${locals.length}`, isRef(t) ? asNullable(t) : t, true));
+    body.push({ op: "block" });
+    pushLabel({ labelStack }, "inline");
+    fnState.inlineReturn = { labelIdx: labelStack.length - 1, result };
+    checkBlock(block, resultType, bindings.map((b) => b.name), true);
+    popLabel({ labelStack });
+    body.push({ op: "end" });
+
+    env.types.clear();
+    localIndex.clear();
+    mutableLocals.clear();
+    for (const [k, v] of saved.types) env.types.set(k, v);
+    for (const [k, v] of saved.localIndex) localIndex.set(k, v);
+    for (const [k, v] of saved.mutable) mutableLocals.set(k, v);
+    loops.push(...saved.loops);
+    ctx.currentModule = saved.module;
+    ctx.aliases = saved.aliases;
+    env.returnType = saved.returnType;
+    fnState.inlineReturn = saved.inlineReturn;
+    if (result !== null) {
+      result.forEach((index, i) => {
+        body.push({ op: "local.get", index });
+        if (isRef(resultParts[i])) body.push({ op: "ref.as_non_null" });
+      });
+    }
+  };
+
+  // Lambdas passed straight to a function expanded here: the local that
+  // stands for the parameter -> the lambda, its type, and the caller's names.
+  fnState.inlineLambdas = new Map();
+
+  fnState.expandInline = (info, call, receiver, lambdaParams = null) => {
+    const name = info.shortName || info.name;
+    if (fnState.inlining.includes(info.name) || info.name === fnState.self) {
+      err(`'${name}' is an inline fn, so it is copied into each call and cannot call itself`, call.span);
+    }
+    const callee = info.node;
+    // Arguments are evaluated in the caller's scope, left to right. A mut
+    // parameter is another name for the caller's local, not a copy.
+    const bindings = [];
+    const aliased = new Set();
+    const bindValue = (param, arg) => {
+      if (lambdaParams?.has(param.name)) {
+        // Never a value: each call of it becomes the lambda's body.
+        const index = addLocal(`$${name}.${param.name}${locals.length}`, tyI32(), true);
+        const passedOn = arg.kind === "Ident" && fnState.inlineLambdas.get(localIndex.get(arg.name));
+        fnState.inlineLambdas.set(index, passedOn || { lambda: arg, type: param.type, scope: scopeNow() });
+        bindings.push({ name: param.name, index, type: param.type, mutable: false });
+        return;
+      }
+      const index = addLocal(`$${name}.${param.name}${locals.length}`, param.type, false);
+      emitExpr(arg, param.type);
+      body.push({ op: "local.set", index });
+      bindings.push({ name: param.name, index, type: param.type, mutable: false });
+    };
+    const offset = receiver ? 1 : 0;
+    if (receiver) bindValue(info.params[0], receiver);
+    call.args.forEach((arg, i) => {
+      const param = info.params[i + offset];
+      if (!param.mutable) return bindValue(param, arg);
+      const local = arg.target.name;
+      if (!mutableLocals.get(local)) {
+        err(`'${local}' is not mutable — did you mean \`mut ${local}\`?`, arg.target.span);
+      }
+      const index = localIndex.get(local);
+      if (aliased.has(index)) err(`'${local}' is passed to two mut parameters of ${name}`, arg.span);
+      aliased.add(index);
+      bindings.push({ name: param.name, index, type: param.type, mutable: true });
+    });
+
+    fnState.inlining.push(info.name);
+    expandBody({
+      name,
+      block: callee.body,
+      bindings,
+      resultType: info.returnType,
+      module: callee.moduleName || ctx.entryModule,
+      aliases: info.typeScope,
+    });
+    fnState.inlining.pop();
+  };
+
+  // f(x) where f is a lambda passed to the function being expanded: the
+  // lambda's body, with its parameters bound to the arguments, among the
+  // names where the lambda was written.
+  fnState.expandLambda = ({ lambda, type, scope }, call) => {
+    const bindings = lambda.params.map((p, i) => {
+      const index = addLocal(`$lambda.${p.name}${locals.length}`, type.params[i], false);
+      emitExpr(call.args[i], type.params[i]);
+      body.push({ op: "local.set", index });
+      return { name: p.name, index, type: type.params[i], mutable: false };
+    });
+    const block = lambda.body ?? { kind: "Block", stmts: [{ kind: "ExprStmt", expr: lambda.value, span: lambda.value.span }], span: lambda.span };
+    expandBody({ name: "lambda", block, bindings, resultType: type.ret, scope, module: scope.module, aliases: scope.aliases });
+  };
+
+  // An expanded lambda used as a value after all: make the closure, among
+  // the names where the lambda was written.
+  fnState.materializeLambda = ({ lambda, type, scope }) => {
+    const saved = scopeNow();
+    const swap = (from) => {
+      env.types.clear();
+      localIndex.clear();
+      mutableLocals.clear();
+      for (const [k, v] of from.types) env.types.set(k, v);
+      for (const [k, v] of from.localIndex) localIndex.set(k, v);
+      for (const [k, v] of from.mutable) mutableLocals.set(k, v);
+      ctx.currentModule = from.module;
+      ctx.aliases = from.aliases;
+    };
+    swap(scope);
+    emitExpr(lambda, type);
+    swap(saved);
+  };
+
+  const self = ctx.funcs.get(fn.name);
+  const tail = tools.optimize && !self?.inline ? planTailRecursion(fn, self, returnType, ctx) : null;
+  if (tail) {
+    // The body runs inside a loop. A self call in return position sets the
+    // parameters and jumps back; `x op self(...)` folds x into acc first.
+    if (tail.op) {
+      tail.acc = addLocal(`$acc${locals.length}`, returnType, true);
+      body.push({ op: `${wasmKind(returnType)}.const`, value: isWide(returnType) ? BigInt(ACC_IDENTITY[tail.op]) : ACC_IDENTITY[tail.op] });
+      body.push({ op: "local.set", index: tail.acc });
+    }
+    tail.params = fn.params.map((p, i) => ({ index: i, type: resolve(p.type) }));
+    body.push({ op: "loop" });
+    pushLabel({ labelStack }, "tail");
+    tail.labelIdx = labelStack.length - 1;
+    fnState.tail = tail;
+  }
+
+  const terminates = checkBlock(fn.body, returnType, fn.params.map((p) => p.name), true);
+  if (tail) {
+    popLabel({ labelStack });
+    body.push({ op: "end" });
+  }
+
+  // Wasm does not treat nested `return` as covering the function; keep the
+  // type checker happy when every branch already returned.
+  if (returnType.kind !== "void") {
+    if (!terminates) err(`function '${fn.shortName || fn.name}' can exit without returning ${typeName(returnType)}`, fn.span);
+    body.push({ op: "unreachable" });
+  } else if (!terminates) {
+    for (const index of fnState.mutResults) body.push({ op: "local.get", index });
+  }
+
+  return {
+    name: fn.name,
+    params: fn.params.map((p) => resolve(p.type)),
+    returnType,
+    extraResults: fnState.mutResults.map((i) => locals[i].type),
+    locals: locals.slice(fn.params.length),
+    allLocals: locals,
+    body,
+    ...(fn.sigKey ? { sigKey: fn.sigKey } : {}),
+  };
+}

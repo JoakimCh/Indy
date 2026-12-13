@@ -1,0 +1,972 @@
+/** Wasm for statements: let, assignment, if, match, return, and calls expanded in place. */
+import { typeError as err, typeEquals, isAssignable, typeName, tyI32, isLinearView, memViewElementType, isNumeric, isInt, isWide, conversionHint, wasmKind, isNullable, asNullable, refNeedsInit, nullReps } from "./types.js";
+import { checkIndex, checkMatch, enumOf, isCatchAll, matchIsExhaustive, indexMethod, becomeMethodCall, freeNames, subscriptAsIndex, typeOfExpr, noteType } from "./check-expressions.js";
+import { lookupName, moduleRecord, visibleMember } from "./resolve-names.js";
+import { ARENA_MODULE } from "./arena.js";
+import { STD_MODULE } from "./std.js";
+import { assignableVar } from "./analyze.js";
+import { emitArmTest, withArm } from "./emit-enums.js";
+import { boxType, branchDepth, emitExpression, numberOp, popLabel, pushLabel } from "./emit-expr.js";
+import { UNROLL_WHILE, emitForEach, emitForRange, emitPlainWhile, emitRotatedWhile, emitUnrolledWhile, hoistWhileInvariants } from "./emit-loops.js";
+import { constValue, emitMemViewAddr, emitMemViewStore, emitViewLoadAt, emitViewStoreAt, nonNegative } from "./emit-memory.js";
+import { emitStr } from "./emit-text.js";
+
+export const UPDATE_BIN = {
+  "+=": "+",
+  "-=": "-",
+  "*=": "*",
+  "/=": "/",
+  "%=": "%",
+  "&=": "&",
+  "|=": "|",
+  "^=": "^",
+  "<<=": "<<",
+  ">>=": ">>",
+  ">>>=": ">>>",
+  "++": "+",
+  "--": "-",
+};
+
+export function rejectConstTableWrite(target, env, ctx) {
+  subscriptAsIndex(target, env, ctx);
+  const object = target.object;
+  let hit = null;
+  if (object.kind === "Ident") hit = lookupName(object.name, env, ctx);
+  else if (object.kind === "GlobalRef") {
+    const c = ctx.globalNS?.consts.get(object.name);
+    if (c) hit = { kind: "const", c };
+  } else if (object.kind === "Member" && object.object.kind === "Ident") {
+    const mod = moduleRecord(object.object.name, env, ctx);
+    if (mod) hit = visibleMember(mod, object.name, ctx, object.span);
+  }
+  if (hit?.kind === "const" && hit.c.table) {
+    err(`cannot write into const array '${hit.c.shortName ?? hit.c.name}'`, target.span);
+  }
+}
+
+export function bindPlace(target, env, ctx, tools, state) {
+  const { body, addLocal } = state;
+  if (target.kind === "GlobalRef" || (target.kind === "Ident" && lookupName(target.name, env, ctx)?.kind === "var") || (target.kind === "Member" && target.object.kind === "Ident" && moduleRecord(target.object.name, env, ctx))) {
+    const rec = assignableVar(target, env, ctx);
+    return {
+      type: rec.type,
+      capture() {},
+      load() {
+        body.push({ op: "global.get", gid: rec.gid });
+      },
+      store(val) {
+        body.push({ op: "local.get", index: val });
+        body.push({ op: "global.set", gid: rec.gid });
+      },
+    };
+  }
+  if (target.kind === "Member" && /^[0-9]+$/.test(target.name) && target.object.kind === "Ident" &&
+      env.types.get(target.object.name)?.kind === "tuple") {
+    // One value of a tuple local is a local of its own.
+    const name = target.object.name;
+    if (!state.mutableLocals.get(name)) err(`'${name}' is not mutable — did you mean \`mut ${name}\`?`, target.span);
+    const tupleT = env.types.get(name);
+    const i = Number(target.name);
+    if (i >= tupleT.elements.length) err(`a ${typeName(tupleT)} has fields .0 to .${tupleT.elements.length - 1}`, target.span);
+    const index = state.localIndex.get(name) + i;
+    return {
+      type: tupleT.elements[i],
+      capture() {},
+      load() {
+        body.push({ op: "local.get", index });
+      },
+      store(val) {
+        body.push({ op: "local.get", index: val }, { op: "local.set", index });
+      },
+    };
+  }
+  if (target.kind === "Ident") {
+    const hit = lookupName(target.name, env, ctx);
+    if (hit?.kind === "const") err(`cannot assign to const '${target.name}'`, target.span);
+    if (!env.types.has(target.name)) err(`undefined '${target.name}'`, target.span);
+    if (!state.mutableLocals.get(target.name)) {
+      err(
+        `'${target.name}' is not mutable — did you mean \`mut ${target.name}\`?`,
+        target.span
+      );
+    }
+    const type = env.types.get(target.name);
+    const index = state.localIndex.get(target.name);
+    if (state.fnState?.boxedLocals?.has(index)) {
+      const typeIdx = tools.ensureBoxHeap(type);
+      return {
+        type,
+        capture() {},
+        load() {
+          body.push({ op: "local.get", index }, { op: "struct.get", typeIdx, fieldIdx: 0 });
+        },
+        store(val) {
+          body.push({ op: "local.get", index }, { op: "local.get", index: val }, { op: "struct.set", typeIdx, fieldIdx: 0 });
+        },
+      };
+    }
+    return {
+      type,
+      capture() {},
+      load() {
+        body.push({ op: "local.get", index });
+      },
+      store(val) {
+        body.push({ op: "local.get", index: val });
+        body.push({ op: "local.set", index });
+      },
+    };
+  }
+  if (target.kind === "Index") {
+    rejectConstTableWrite(target, env, ctx);
+    const objT = typeOfExpr(target.object, env, ctx, tools);
+    if (isNullable(objT)) err("index through nullable requires if let or ??. Unwrap it or provide a fallback before indexing.", target.span);
+    checkIndex(target.index, env, ctx, tools);
+    if (isLinearView(objT)) {
+      const type = memViewElementType(objT);
+      let addr = -1;
+      let offset = 0;
+      return {
+        type,
+        capture() {
+          addr = addLocal(`$addr${state.locals.length}`, tyI32(), true);
+          offset = emitMemViewAddr(objT, target.object, target.index, env, ctx, tools, state);
+          body.push({ op: "local.set", index: addr });
+        },
+        load() {
+          emitViewLoadAt(objT, addr, body, offset);
+        },
+        store(val) {
+          emitViewStoreAt(objT, addr, val, body, offset);
+        },
+      };
+    }
+    if (objT.kind !== "array") err("can only assign to array or memory view index", target.span);
+    const type = objT.element;
+    const typeIdx = tools.ensureArrayHeap(type);
+    let obj = -1;
+    let idx = -1;
+    return {
+      type,
+      capture() {
+        obj = addLocal(`$obj${state.locals.length}`, objT, true);
+        emitExpression(target.object, env, ctx, tools, state);
+        body.push({ op: "local.set", index: obj });
+        idx = addLocal(`$idx${state.locals.length}`, tyI32(), true);
+        emitExpression(target.index, env, ctx, tools, state);
+        body.push({ op: "local.set", index: idx });
+      },
+      load() {
+        body.push({ op: "local.get", index: obj });
+        body.push({ op: "local.get", index: idx });
+        body.push({ op: "array.get", typeIdx });
+      },
+      store(val) {
+        body.push({ op: "local.get", index: obj });
+        body.push({ op: "local.get", index: idx });
+        body.push({ op: "local.get", index: val });
+        body.push({ op: "array.set", typeIdx });
+      },
+    };
+  }
+  if (target.kind === "Member") {
+    const objT = typeOfExpr(target.object, env, ctx, tools);
+    if (isNullable(objT) || objT.kind !== "struct") err("bad field assign", target.span);
+    const s = ctx.structs.get(objT.name);
+    const fieldIdx = s.fields.findIndex((f) => f.name === target.name);
+    if (fieldIdx < 0) err(`no field '${target.name}'`, target.span);
+    const heap = tools.heapTypes[tools.ensureStructHeap(objT.name)];
+    heap.fields[fieldIdx].mutable = true;
+    const type = s.fields[fieldIdx].type;
+    const typeIdx = tools.ensureStructHeap(objT.name);
+    let obj = -1;
+    return {
+      type,
+      capture() {
+        obj = addLocal(`$obj${state.locals.length}`, objT, true);
+        emitExpression(target.object, env, ctx, tools, state);
+        body.push({ op: "local.set", index: obj });
+      },
+      load() {
+        body.push({ op: "local.get", index: obj });
+        body.push({ op: "struct.get", typeIdx, fieldIdx });
+      },
+      store(val) {
+        body.push({ op: "local.get", index: obj });
+        body.push({ op: "local.get", index: val });
+        body.push({ op: "struct.set", typeIdx, fieldIdx });
+      },
+    };
+  }
+  err("invalid assignment target", target.span);
+}
+
+/**
+ * m[k] += v on a struct is m.set(k, m.get(k) + v), with m and k worked out
+ * once and kept in locals.
+ */
+export function emitIndexUpdate(stmt, objT, env, ctx, tools, state) {
+  const { body } = state;
+  for (const name of ["get", "set"]) {
+    if (!indexMethod(objT, name, ctx)) err(`${typeName(objT)} has no ${name} method, so ${stmt.op} cannot update it`, stmt.span);
+  }
+  const hold = (expr, type) => {
+    const name = `$at${state.locals.length}`;
+    const index = state.addLocal(name, type, false);
+    env.types.set(name, type);
+    emitExpression(expr, env, ctx, tools, state, type);
+    body.push({ op: "local.set", index });
+    return { kind: "Ident", name, span: expr.span };
+  };
+  const object = hold(stmt.target.object, objT);
+  const keyType = indexMethod(objT, "get", ctx).params[1]?.type ?? typeOfExpr(stmt.target.index, env, ctx, tools);
+  const key = hold(stmt.target.index, keyType);
+  const current = becomeMethodCall({ span: stmt.span }, object, "get", [key]);
+  const op = stmt.op === "++" ? "+" : stmt.op === "--" ? "-" : stmt.op.slice(0, -1);
+  const value = stmt.op === "++" || stmt.op === "--" ? { kind: "IntLit", value: 1, span: stmt.span } : stmt.value;
+  const update = { kind: "Binary", op, left: current, right: value, span: stmt.span };
+  const call = becomeMethodCall({ span: stmt.span }, { ...object }, "set", [{ ...key }, update]);
+  const t = typeOfExpr(call, env, ctx, tools);
+  emitExpression(call, env, ctx, tools, state);
+  if (t.kind !== "void") body.push({ op: "drop" });
+}
+
+export function emitUpdate(stmt, env, ctx, tools, state) {
+  const { body, addLocal } = state;
+  const bin = UPDATE_BIN[stmt.op];
+  if (!bin) err(`unknown update ${stmt.op}`, stmt.span);
+  if (stmt.target.kind === "Index") {
+    const objT = typeOfExpr(stmt.target.object, env, ctx, tools);
+    if (objT.kind === "struct" && !enumOf(objT, ctx)) return emitIndexUpdate(stmt, objT, env, ctx, tools, state);
+  }
+  const place = bindPlace(stmt.target, env, ctx, tools, state);
+  place.capture();
+  const placeT = place.type;
+
+  if (stmt.op === "++" || stmt.op === "--") {
+    if (!isNumeric(placeT)) err(`${stmt.op} expects a number`, stmt.span);
+  } else if (stmt.op === "+=" && placeT.kind === "string") {
+    const rt = typeOfExpr(stmt.value, env, ctx, tools);
+    if (!isNumeric(rt) && rt.kind !== "string" && rt.kind !== "bool") {
+      err("+= on string expects a string, number, or bool", stmt.span);
+    }
+  } else if (["%=", "&=", "|=", "^=", "<<=", ">>=", ">>>="].includes(stmt.op)) {
+    if (!isInt(placeT)) err(`${stmt.op} expects an integer`, stmt.span);
+    const rt = typeOfExpr(stmt.value, env, ctx, tools, placeT);
+    if (!typeEquals(rt, placeT)) err(`${stmt.op} type mismatch`, stmt.span);
+  } else {
+    if (!isNumeric(placeT)) err(`${stmt.op} expects a number`, stmt.span);
+    const rt = typeOfExpr(stmt.value, env, ctx, tools, placeT);
+    if (!typeEquals(rt, placeT)) err(`${stmt.op} type mismatch`, stmt.span);
+  }
+
+  place.load();
+  if (stmt.op === "++" || stmt.op === "--") {
+    if (isWide(placeT)) body.push({ op: "i64.const", value: 1n });
+    else if (placeT.kind === "f64") body.push({ op: "f64.const", value: 1 });
+    else body.push({ op: "i32.const", value: 1 });
+  } else if (stmt.op === "+=" && placeT.kind === "string") {
+    emitStr(stmt.value, env, ctx, tools, state);
+  } else {
+    emitExpression(stmt.value, env, ctx, tools, state, isInt(placeT) ? placeT : null);
+  }
+
+  if (placeT.kind === "string") {
+    body.push({ op: "call_import", importKey: "wasm:js-string.concat" });
+  } else {
+    body.push({ op: numberOp(bin, placeT) });
+  }
+  const val = addLocal(`$upd${state.locals.length}`, placeT, true);
+  body.push({ op: "local.set", index: val });
+  place.store(val);
+}
+
+/**
+ * Emits a statement, and marks its instructions with its line, so a panic or
+ * trap can say where it happened. The library's own lines are not marked:
+ * its instructions count as the line that called it.
+ */
+export function emitStmt(stmt, ctxx) {
+  const { body, ctx } = ctxx;
+  const start = body.length;
+  const result = emitStmtCode(stmt, ctxx);
+  const line = stmt.span?.line;
+  if (!line || ctx.currentModule === STD_MODULE || ctx.currentModule === ARENA_MODULE) return result;
+  // Only the file's name: a module should not carry the path it was built in.
+  const file = stmt.span.file ? stmt.span.file.split(/[\\/]/).pop() : null;
+  for (let i = start; i < body.length; i++) {
+    if (body[i].line === undefined) {
+      body[i].line = line;
+      body[i].col = stmt.span.col;
+      if (file) body[i].file = file;
+    }
+  }
+  return result;
+}
+
+export function emitStmtCode(stmt, ctxx) {
+  const {
+    body,
+    env,
+    ctx,
+    tools,
+    implicitResult,
+    declared,
+    expectedReturn,
+    addLocal,
+    localIndex,
+    mutableLocals,
+    typeExpr,
+    emitExpr,
+    checkBlock,
+    labelStack,
+    loops,
+    hoisted,
+    resolve,
+    fnState,
+  } = ctxx;
+  const state = {
+    fnState,
+    addLocal,
+    localIndex,
+    locals: ctxx.locals,
+    mutableLocals,
+    body,
+    labelStack,
+    loops,
+    hoisted,
+  };
+
+  switch (stmt.kind) {
+    case "Let": {
+      if (stmt.names) {
+        // let (q, r) = divmod(a, b)
+        const initT = typeExpr(stmt.init);
+        const n = stmt.names.length;
+        if (initT.kind !== "tuple" || initT.elements.length !== n) {
+          err(`let (${stmt.names.join(", ")}) needs a tuple of ${n} values, got ${typeName(initT)}`, stmt.init.span);
+        }
+        emitExpr(stmt.init, initT);
+        const indices = stmt.names.map((name, i) => {
+          if (name === "_") return null;
+          if (declared.has(name) || stmt.names.indexOf(name) !== i) err(`redeclaration of '${name}'`, stmt.span);
+          return addLocal(name, initT.elements[i], !!stmt.mutable, stmt.span);
+        });
+        for (let i = n - 1; i >= 0; i--) body.push(indices[i] === null ? { op: "drop" } : { op: "local.set", index: indices[i] });
+        stmt.names.forEach((name, i) => {
+          if (name === "_") return;
+          env.types.set(name, initT.elements[i]);
+          declared.add(name);
+        });
+        break;
+      }
+      if (declared.has(stmt.name)) err(`redeclaration of '${stmt.name}'`, stmt.span);
+      if (stmt.init.kind === "Lambda" && !env.types.has(stmt.name) && freeNames(stmt.init).has(stmt.name) && !lookupName(stmt.name, env, ctx)) {
+        err(`a lambda cannot call itself by the name it is being given; write a named fn ${stmt.name}(...) instead`, stmt.init.span);
+      }
+      const annotation = stmt.type ? resolve(stmt.type) : null;
+      const initT = typeExpr(stmt.init, annotation);
+      const t = annotation ?? initT;
+      noteType(ctx, stmt.nameSpan, { name: stmt.name, type: typeName(t), decl: stmt.type ? "typed" : "let" });
+      if (initT.kind === "void") err("initializer must produce a value", stmt.init.span);
+      if (stmt.type && !isAssignable(initT, t)) {
+        err(`let type ${typeName(t)} != init ${typeName(initT)}${conversionHint(initT, t)}`, stmt.span);
+      }
+      emitExpr(stmt.init, t);
+      if (stmt.mutable && fnState.boxedNames.has(stmt.name) && t.kind !== "tuple") {
+        // A lambda uses this variable: keep it in a box both can reach.
+        body.push({ op: "struct.new", typeIdx: tools.ensureBoxHeap(t) });
+        const idx = addLocal(stmt.name, asNullable(boxType(t)), true, stmt.span);
+        fnState.boxedLocals.add(idx);
+        env.types.set(stmt.name, t);
+        declared.add(stmt.name);
+        body.push({ op: "local.set", index: idx });
+        break;
+      }
+      if (t.kind === "tuple") {
+        const base = ctxx.locals.length;
+        t.elements.forEach((e, i) => addLocal(`${stmt.name}.${i}`, e, !!stmt.mutable, stmt.span));
+        for (let i = t.elements.length - 1; i >= 0; i--) body.push({ op: "local.set", index: base + i });
+        localIndex.set(stmt.name, base);
+        mutableLocals.set(stmt.name, !!stmt.mutable);
+        env.types.set(stmt.name, t);
+        declared.add(stmt.name);
+        break;
+      }
+      const idx = addLocal(stmt.name, t, !!stmt.mutable, stmt.span);
+      if (tools.optimize && !stmt.mutable && (t.kind === "i32" || t.kind === "memview")) {
+        const value = constValue(stmt.init, env, ctx, state);
+        if (value !== null) fnState.constLocals.set(idx, value);
+      }
+      if (tools.optimize && !stmt.mutable && (t.kind === "i32" || t.kind === "i64") &&
+          nonNegative(stmt.init, env, ctx, tools, state)) {
+        fnState.nonNegLocals.add(idx);
+      }
+      env.types.set(stmt.name, t);
+      declared.add(stmt.name);
+      body.push({ op: "local.set", index: idx });
+      break;
+    }
+    case "Update": {
+      subscriptAsIndex(stmt.target, env, ctx);
+      emitUpdate(stmt, env, ctx, tools, state);
+      break;
+    }
+    case "Assign": {
+      if (stmt.target.kind === "TupleLit") {
+        emitTupleAssign(stmt, ctxx, state);
+        break;
+      }
+      if (stmt.target.kind === "Member" && /^[0-9]+$/.test(stmt.target.name) && stmt.target.object.kind === "Ident" &&
+          env.types.get(stmt.target.object.name)?.kind === "tuple") {
+        const name = stmt.target.object.name;
+        if (!mutableLocals.get(name)) err(`'${name}' is not mutable — did you mean \`mut ${name}\`?`, stmt.span);
+        const ft = typeExpr(stmt.target);
+        const vt = typeExpr(stmt.value, ft);
+        if (!isAssignable(vt, ft)) err(`assign type mismatch: ${typeName(vt)} into ${typeName(ft)}${conversionHint(vt, ft)}`, stmt.span);
+        emitExpr(stmt.value, ft);
+        body.push({ op: "local.set", index: localIndex.get(name) + Number(stmt.target.name) });
+        break;
+      }
+      subscriptAsIndex(stmt.target, env, ctx);
+      if (stmt.target.kind === "GlobalRef" || (stmt.target.kind === "Ident" && lookupName(stmt.target.name, env, ctx)?.kind === "var") || (stmt.target.kind === "Member" && stmt.target.object.kind === "Ident" && moduleRecord(stmt.target.object.name, env, ctx))) {
+        const rec = assignableVar(stmt.target, env, ctx);
+        const vt = typeExpr(stmt.value, rec.type);
+        if (!isAssignable(vt, rec.type)) err(`assign type mismatch: ${typeName(vt)} into ${typeName(rec.type)}${conversionHint(vt, rec.type)}`, stmt.span);
+        emitExpr(stmt.value, rec.type);
+        body.push({ op: "global.set", gid: rec.gid });
+        break;
+      }
+      if (stmt.target.kind === "Ident") {
+        const hit = lookupName(stmt.target.name, env, ctx);
+        if (hit?.kind === "const") err(`cannot assign to const '${stmt.target.name}'`, stmt.span);
+        if (!env.types.has(stmt.target.name)) err(`undefined '${stmt.target.name}'`, stmt.span);
+        if (!mutableLocals.get(stmt.target.name)) {
+          err(
+            `'${stmt.target.name}' is not mutable — did you mean \`mut ${stmt.target.name}\`?`,
+            stmt.target.span ?? stmt.span
+          );
+        }
+        const t = env.types.get(stmt.target.name);
+        const vt = typeExpr(stmt.value, t);
+        if (!isAssignable(vt, t)) err(`assign type mismatch: ${typeName(vt)} into ${typeName(t)}${conversionHint(vt, t)}`, stmt.span);
+        if (fnState.boxedLocals.has(localIndex.get(stmt.target.name))) {
+          body.push({ op: "local.get", index: localIndex.get(stmt.target.name) });
+          emitExpr(stmt.value, t);
+          body.push({ op: "struct.set", typeIdx: tools.ensureBoxHeap(t), fieldIdx: 0 });
+          break;
+        }
+        emitExpr(stmt.value, t);
+        if (t.kind === "tuple") {
+          const base = localIndex.get(stmt.target.name);
+          for (let i = t.elements.length - 1; i >= 0; i--) body.push({ op: "local.set", index: base + i });
+          break;
+        }
+        body.push({ op: "local.set", index: localIndex.get(stmt.target.name) });
+        break;
+      }
+      if (stmt.target.kind === "Index") {
+        rejectConstTableWrite(stmt.target, env, ctx);
+        const objT = typeExpr(stmt.target.object);
+        if (isNullable(objT)) err("index through nullable requires if let or ??. Unwrap it or provide a fallback before indexing.", stmt.span);
+        if (objT.kind === "struct" && !enumOf(objT, ctx)) {
+          // xs[i] = v is xs.set(i, v).
+          if (!indexMethod(objT, "set", ctx)) err(`${typeName(objT)} has no set method, so xs[i] = v cannot store into it`, stmt.span);
+          const call = becomeMethodCall({ span: stmt.span }, stmt.target.object, "set", [stmt.target.index, stmt.value]);
+          return emitStmt({ kind: "ExprStmt", expr: call, span: stmt.span }, { ...ctxx, implicitResult: false });
+        }
+        checkIndex(stmt.target.index, env, ctx, tools);
+        if (isLinearView(objT)) {
+          const el = memViewElementType(objT);
+          const vt = typeExpr(stmt.value, el);
+          if (!isAssignable(vt, el)) err(`index assign type mismatch: ${typeName(vt)} into ${typeName(el)}${conversionHint(vt, el)}`, stmt.span);
+          emitMemViewStore(objT, stmt.target.object, stmt.target.index, stmt.value, env, ctx, tools, state);
+          break;
+        }
+        if (objT.kind !== "array") err("can only assign to array or memory view index", stmt.span);
+        const vt = typeExpr(stmt.value, objT.element);
+        if (!isAssignable(vt, objT.element)) err(`index assign type mismatch: ${typeName(vt)} into ${typeName(objT.element)}${conversionHint(vt, objT.element)}`, stmt.span);
+        const typeIdx = tools.ensureArrayHeap(objT.element);
+        emitExpr(stmt.target.object);
+        emitExpr(stmt.target.index);
+        emitExpr(stmt.value, objT.element);
+        body.push({ op: "array.set", typeIdx });
+        break;
+      }
+      if (stmt.target.kind === "Member") {
+        const objT = typeExpr(stmt.target.object);
+        if (isNullable(objT) || objT.kind !== "struct") err("bad field assign", stmt.span);
+        const s = ctx.structs.get(objT.name);
+        const fieldIdx = s.fields.findIndex((f) => f.name === stmt.target.name);
+        if (fieldIdx < 0) err(`no field '${stmt.target.name}'`, stmt.span);
+        const heap = tools.heapTypes[tools.ensureStructHeap(objT.name)];
+        heap.fields[fieldIdx].mutable = true;
+        const ft = s.fields[fieldIdx].type;
+        const vt = typeExpr(stmt.value, ft);
+        if (!isAssignable(vt, ft)) err(`field assign type mismatch: ${typeName(vt)} into ${typeName(ft)}${conversionHint(vt, ft)}`, stmt.span);
+        emitExpr(stmt.target.object);
+        emitExpr(stmt.value, ft);
+        body.push({
+          op: "struct.set",
+          typeIdx: tools.ensureStructHeap(objT.name),
+          fieldIdx,
+        });
+        break;
+      }
+      err("invalid assignment target", stmt.span);
+      break;
+    }
+    case "Return": {
+      if (stmt.value) {
+        const t = typeExpr(stmt.value, expectedReturn);
+        if (!isAssignable(t, expectedReturn)) {
+          err(`return ${typeName(t)} but expected ${typeName(expectedReturn)}${conversionHint(t, expectedReturn)}`, stmt.span);
+        }
+        if (emitTailReturn(stmt.value, ctxx, state)) return true;
+        if (emitBranchedReturn(stmt.value, ctxx, state)) return true;
+        emitExpr(stmt.value, expectedReturn);
+      } else if (expectedReturn.kind !== "void") {
+        err("missing return value", stmt.span);
+      }
+      emitReturn(state);
+      return true;
+    }
+    case "Break": {
+      if (!loops.length) err("break outside loop", stmt.span);
+      const loop = loops[loops.length - 1];
+      loop.hasBreak = true;
+      body.push({ op: "br", depth: branchDepth(state, loop.breakIdx) });
+      break;
+    }
+    case "Continue": {
+      if (!loops.length) err("continue outside loop", stmt.span);
+      const loop = loops[loops.length - 1];
+      body.push({ op: "br", depth: branchDepth(state, loop.continueIdx) });
+      break;
+    }
+    case "ExprStmt": {
+      const t = typeExpr(stmt.expr, implicitResult ? expectedReturn : null);
+      if (implicitResult && isAssignable(t, expectedReturn)) {
+        if (emitTailReturn(stmt.expr, ctxx, state)) return true;
+        if (emitBranchedReturn(stmt.expr, ctxx, state)) return true;
+        emitExpr(stmt.expr, expectedReturn);
+        emitReturn(state);
+        return true;
+      }
+      if (implicitResult && t.kind !== "void") {
+        // The last line gives the function's result, but of another type.
+        err(`this function gives ${typeName(expectedReturn)}, but its last line is ${typeName(t)}${conversionHint(t, expectedReturn)}`, stmt.expr.span ?? stmt.span);
+      }
+      emitExpr(stmt.expr, implicitResult ? expectedReturn : null);
+      if (t.kind === "tuple") t.elements.forEach(() => body.push({ op: "drop" }));
+      else if (t.kind !== "void") body.push({ op: "drop" });
+      // panic(...) does not come back, so nothing after it needs a value.
+      if (stmt.expr.kind === "Call" && stmt.expr.callee.kind === "Ident" && lookupName(stmt.expr.callee.name, env, ctx)?.fn?.name === "panic") return true;
+      break;
+    }
+    case "If": {
+      if (typeExpr(stmt.cond).kind !== "bool") err("if condition must be bool", stmt.cond.span);
+      emitExpr(stmt.cond);
+      body.push({ op: "if", result: null });
+      pushLabel(state, "if");
+      const thenReturns = checkBlock(stmt.thenBlock, expectedReturn);
+      body.push({ op: "else" });
+      const elseReturns = emitElse(stmt.elseBlock, ctxx);
+      body.push({ op: "end" });
+      popLabel(state);
+      if (stmt.cond.kind === "BoolLit") return stmt.cond.value ? thenReturns : elseReturns;
+      return thenReturns && elseReturns;
+    }
+    case "IfLet": {
+      const initT = typeExpr(stmt.init);
+      if (!isNullable(initT)) err("if let expects a nullable value", stmt.init.span);
+      const inner = initT.inner;
+      const tmp = addLocal(`$iflet${ctxx.locals.length}`, initT, true);
+      emitExpr(stmt.init, initT);
+      body.push({ op: "local.set", index: tmp });
+      body.push({ op: "local.get", index: tmp });
+      body.push({ op: "ref.is_null" });
+      body.push({ op: "i32.eqz" });
+      body.push({ op: "if", result: null });
+      pushLabel(state, "if");
+      const saved = saveBinding(env, localIndex, mutableLocals, stmt.name);
+      const bindStorage =
+        refNeedsInit(inner) ? asNullable(inner) : inner;
+      const bindIdx = addLocal(stmt.name, bindStorage, false, stmt.span);
+      env.types.set(stmt.name, inner);
+      body.push({ op: "local.get", index: tmp });
+      body.push({ op: "local.set", index: bindIdx });
+      const thenReturns = checkBlock(stmt.thenBlock, expectedReturn, [stmt.name]);
+      restoreBinding(env, localIndex, mutableLocals, stmt.name, saved);
+      body.push({ op: "else" });
+      const elseReturns = emitElse(stmt.elseBlock, ctxx);
+      body.push({ op: "end" });
+      popLabel(state);
+      return thenReturns && elseReturns;
+    }
+    case "While": {
+      if (tools.optimize) hoistWhileInvariants(stmt, state, env, ctx, tools);
+      if (typeExpr(stmt.cond).kind !== "bool") err("while condition must be bool", stmt.cond.span);
+      if (tools.optimize && UNROLL_WHILE && emitUnrolledWhile(stmt, ctxx, state)) break;
+      const loop = tools.optimize ? emitRotatedWhile(stmt, ctxx, state) : emitPlainWhile(stmt, ctxx, state);
+      return stmt.cond.kind === "BoolLit" && stmt.cond.value && !loop.hasBreak;
+    }
+    case "For": {
+      if (stmt.header.kind === "range") {
+        emitForRange(stmt, ctxx, state);
+      } else {
+        emitForEach(stmt, ctxx, state);
+      }
+      break;
+    }
+    case "Match": {
+      const subject = checkMatch(stmt, env, ctx, tools);
+      const tmp = addLocal(`$match${ctxx.locals.length}`, subject, true);
+      emitExpr(stmt.expr);
+      body.push({ op: "local.set", index: tmp });
+      body.push({ op: "block" });
+      pushLabel(state, "match");
+      let armsReturn = true;
+      for (const arm of stmt.arms) {
+        const always = !arm.guard && arm.patterns.some(isCatchAll);
+        if (always) {
+          const returns = withArm(arm, tmp, subject, env, ctx, tools, state, () => checkBlock(arm.body, expectedReturn));
+          armsReturn &&= returns;
+          body.push({ op: "br", depth: 0 });
+          break;
+        }
+        emitArmTest(arm, tmp, subject, env, ctx, tools, state);
+        body.push({ op: "if", result: null });
+        pushLabel(state, "if");
+        const returns = withArm(arm, tmp, subject, env, ctx, tools, state, () => checkBlock(arm.body, expectedReturn));
+        armsReturn &&= returns;
+        body.push({ op: "br", depth: 1 }); // exit match
+        body.push({ op: "end" });
+        popLabel(state);
+      }
+      body.push({ op: "end" });
+      popLabel(state);
+      return armsReturn && matchIsExhaustive(stmt.arms, subject, ctx);
+    }
+    default:
+      err(`unknown stmt ${stmt.kind}`, stmt.span);
+  }
+}
+
+// Calls to a function with mut parameters are expanded in place when
+// optimizing and the body is small; otherwise they are real calls.
+export const MUT_EXPAND_MAX_NODES = 400;
+
+export function expandsAtCall(fn, state, tools) {
+  if (fn.inline) return true;
+  if (!fn.hasMut || !tools.optimize) return false;
+  const { fnState } = state;
+  if (fnState.self === fn.name || fnState.inlining.includes(fn.name)) return false;
+  fn.nodeCount ??= countNodes(fn.node.body);
+  return fn.nodeCount <= MUT_EXPAND_MAX_NODES;
+}
+
+// A call that passes a lambda straight to a small function is expanded in
+// place when optimizing, and each call of the lambda becomes its body: no
+// closure and no indirect call. The function may only call the parameter.
+export const LAMBDA_EXPAND_MAX_NODES = 300;
+
+export function inlinableLambdas(fn, call, receiver, state, tools) {
+  if (!tools.optimize || !state.fnState || !fn.node?.body || fn.extern || fn.builtin) return null;
+  const { fnState } = state;
+  if (!call.args.some((arg) => arg.kind === "Lambda" || (arg.kind === "Ident" && fnState.inlineLambdas?.has(state.localIndex.get(arg.name))))) return null;
+  if (fnState.self === fn.name || fnState.inlining.includes(fn.name)) return null;
+  fn.nodeCount ??= countNodes(fn.node.body);
+  if (fn.nodeCount > LAMBDA_EXPAND_MAX_NODES) return null;
+  const offset = receiver ? 1 : 0;
+  const names = new Set();
+  const isLambda = (arg) => arg.kind === "Lambda" || (arg.kind === "Ident" && fnState.inlineLambdas?.has(state.localIndex.get(arg.name)));
+  call.args.forEach((arg, i) => {
+    const param = fn.params[i + offset];
+    if (isLambda(arg) && !param.mutable && param.type.kind === "func" && onlyCalled(fn.node.body, param.name)) names.add(param.name);
+  });
+  return names.size ? names : null;
+}
+
+/**
+ * True if name is called in block, and otherwise only passed straight to
+ * another call: never stored or used by a lambda, and never declared again.
+ * (A lambda that is never called is compiled on its own, so it is checked.)
+ */
+export function onlyCalled(block, name) {
+  let ok = true;
+  let called = false;
+  const visit = (node, callOperand = false) => {
+    if (!ok || !node || typeof node !== "object") return;
+    if (Array.isArray(node)) return node.forEach((x) => visit(x, callOperand));
+    // Passed on, it is either expanded there too or made into a closure: checked either way.
+    if (node.kind === "Ident" && node.name === name) {
+      if (callOperand) called = true;
+      else ok = false;
+    }
+    if (node.kind === "Lambda" && freeNames(node).has(name)) ok = false;
+    // Anything else with the name (a let, a loop variable, a binding) may hide it; play safe.
+    if (node.kind !== "Ident" && node.kind !== "Member" && (node.name === name || node.indexName === name || node.bindings?.includes(name))) ok = false;
+    for (const [key, value] of Object.entries(node)) {
+      if (key === "span" || !value || typeof value !== "object") continue;
+      visit(value, node.kind === "Call" && (key === "callee" || key === "args"));
+    }
+  };
+  visit(block);
+  return ok && called;
+}
+
+export function countNodes(node) {
+  if (!node || typeof node !== "object") return 0;
+  if (Array.isArray(node)) return node.reduce((n, x) => n + countNodes(x), 0);
+  let n = node.kind ? 1 : 0;
+  for (const [key, value] of Object.entries(node)) {
+    if (key !== "span" && value && typeof value === "object") n += countNodes(value);
+  }
+  return n;
+}
+
+export function mutArgLocal(arg, fn, taken, state) {
+  const local = arg.target.name;
+  if (state.fnState?.boxedLocals?.has(state.localIndex.get(local))) {
+    err(`'${local}' is used by a lambda, so it cannot be passed as mut; copy it into another local first`, arg.span);
+  }
+  if (!state.mutableLocals.get(local)) {
+    err(`'${local}' is not mutable — did you mean \`mut ${local}\`?`, arg.target.span);
+  }
+  const index = state.localIndex.get(local);
+  if (taken.includes(index)) err(`'${local}' is passed to two mut parameters of ${fn.shortName || fn.name}`, arg.span);
+  return index;
+}
+
+/** `(a, b) = (b, a)`: the right side is computed in full, then stored. */
+export function emitTupleAssign(stmt, ctxx, state) {
+  const { env, body, typeExpr, emitExpr, mutableLocals, localIndex } = ctxx;
+  const targets = stmt.target.elements;
+  const types = targets.map((tg) => {
+    if (tg.kind !== "Ident") err("each place in (a, b) = ... must be a mut local or _", tg.span);
+    if (tg.name === "_") return null;
+    if (!env.types.has(tg.name)) err(`undefined '${tg.name}'`, tg.span);
+    if (!mutableLocals.get(tg.name)) err(`'${tg.name}' is not mutable — did you mean \`mut ${tg.name}\`?`, tg.span);
+    const t = env.types.get(tg.name);
+    if (t.kind === "tuple") err("a tuple cannot hold another tuple", tg.span);
+    return t;
+  });
+  const hint = types.every(Boolean) ? { kind: "tuple", elements: types } : null;
+  const vt = typeExpr(stmt.value, hint);
+  if (vt.kind !== "tuple" || vt.elements.length !== targets.length) {
+    err(`assigning ${targets.length} places needs a tuple of ${targets.length} values, got ${typeName(vt)}`, stmt.value.span);
+  }
+  types.forEach((t, i) => {
+    if (t && !isAssignable(vt.elements[i], t)) err(`assign type mismatch: ${typeName(vt.elements[i])} into ${typeName(t)}`, targets[i].span);
+  });
+  emitExpr(stmt.value, hint ?? vt);
+  for (let i = targets.length - 1; i >= 0; i--) {
+    const index = types[i] ? localIndex.get(targets[i].name) : null;
+    if (index !== null && state.fnState?.boxedLocals?.has(index)) {
+      // A variable a lambda shares: through its box.
+      const held = state.addLocal(`$val${state.locals.length}`, types[i], true);
+      body.push({ op: "local.set", index: held }, { op: "local.get", index }, { op: "local.get", index: held });
+      body.push({ op: "struct.set", typeIdx: ctxx.tools.ensureBoxHeap(types[i]), fieldIdx: 0 });
+      continue;
+    }
+    body.push(index !== null ? { op: "local.set", index } : { op: "drop" });
+  }
+}
+
+/** The type both sides of assert_eq share: a number, bool, string, or plain enum. */
+export function assertEqType(expr, env, ctx, tools) {
+  if (expr.args.length !== 2) err("assert_eq takes the actual value and the expected one", expr.span);
+  let t = typeOfExpr(expr.args[0], env, ctx, tools);
+  const other = typeOfExpr(expr.args[1], env, ctx, tools, t);
+  if (t.kind === "i32" && isInt(other) && expr.args[0].kind === "IntLit") t = other;
+  if (!typeEquals(t, other)) err(`assert_eq compares two values of one type, got ${typeName(t)} and ${typeName(other)}${conversionHint(other, t)}`, expr.span);
+  if (!(isNumeric(t) || t.kind === "bool" || t.kind === "string" || t.kind === "enum")) {
+    err(`assert_eq works on numbers, bool, string, and plain enums, not ${typeName(t)}`, expr.span);
+  }
+  return t;
+}
+
+/** A call to a std library function; lowering adds the function when used. */
+export function stdCall(name) {
+  return { op: "call", func: `${STD_MODULE}.${name}` };
+}
+
+/** The value, if any, is on the stack. */
+export function emitReturn(state) {
+  const target = state.fnState?.inlineReturn;
+  if (!target) {
+    const tail = state.fnState?.tail;
+    if (tail?.acc != null) {
+      state.body.push({ op: "local.get", index: tail.acc }, { op: tail.wasmOp });
+    }
+    for (const index of state.fnState?.mutResults ?? []) state.body.push({ op: "local.get", index });
+    state.body.push({ op: "return" });
+    return;
+  }
+  if (target.result !== null) {
+    for (const index of [...target.result].reverse()) state.body.push({ op: "local.set", index });
+  }
+  state.body.push({ op: "br", depth: branchDepth(state, target.labelIdx) });
+}
+
+// Associative, commutative integer operators an accumulator can collect.
+export const ACC_OPS = { "+": "add", "*": "mul", "&": "and", "|": "or", "^": "xor" };
+
+export const ACC_IDENTITY = { "+": 0, "*": 1, "&": -1, "|": 0, "^": 0 };
+
+export function selfCallOf(expr, self, ctx) {
+  if (expr?.kind !== "Call" || expr.callee.kind !== "Ident") return null;
+  const hit = lookupName(expr.callee.name, null, ctx);
+  return hit?.kind === "func" && hit.fn === self && expr.args.every((a) => a.kind !== "MutArg") ? expr : null;
+}
+
+/** Only literals, names, and arithmetic: nothing a call could change or observe. */
+export function isPlainValue(node) {
+  if (!node) return false;
+  switch (node.kind) {
+    case "IntLit":
+    case "FloatLit":
+    case "BoolLit":
+    case "Ident":
+      return true;
+    case "Unary":
+      return isPlainValue(node.expr);
+    case "Binary":
+      return node.op !== "/" && node.op !== "%" && isPlainValue(node.left) && isPlainValue(node.right);
+    default:
+      return false;
+  }
+}
+
+export function hasMutArg(node) {
+  if (!node || typeof node !== "object") return false;
+  if (Array.isArray(node)) return node.some(hasMutArg);
+  if (node.kind === "MutArg") return true;
+  return Object.entries(node).some(([k, v]) => k !== "span" && hasMutArg(v));
+}
+
+/**
+ * How a returned expression ends in a self call: { call } for a plain tail
+ * call, or { call, other, op } when the other operand of + * & | ^ can go
+ * into an accumulator first. Evaluation order must not change:
+ * `other op self(args)` already evaluates other first, and in
+ * `self(args) op other`, other may only read locals and literals, which the
+ * call cannot change.
+ */
+export function tailShape(expr, self, ctx) {
+  if (selfCallOf(expr, self, ctx)) return { call: expr };
+  if (expr?.kind !== "Binary" || !Object.hasOwn(ACC_OPS, expr.op)) return null;
+  const right = selfCallOf(expr.right, self, ctx);
+  if (right) return { call: right, other: expr.left, op: expr.op };
+  const left = selfCallOf(expr.left, self, ctx);
+  if (left && isPlainValue(expr.right) && !hasMutArg(left)) return { call: left, other: expr.right, op: expr.op };
+  return null;
+}
+
+export function planTailRecursion(fn, self, returnType, ctx) {
+  if (!self || returnType.kind === "void" || fn.params.some((p) => p.mutable)) return null;
+  const saved = ctx.currentModule;
+  ctx.currentModule = fn.moduleName || ctx.entryModule;
+  const shapes = [];
+  const visit = (stmts, last) => {
+    stmts.forEach((st, i) => {
+      if (st.kind === "Return" && st.value) shapes.push(tailShape(st.value, self, ctx));
+      if (last && i === stmts.length - 1 && st.kind === "ExprStmt") shapes.push(tailShape(st.expr, self, ctx));
+      for (const b of [st.thenBlock, st.elseBlock, st.body, ...(st.arms ?? []).map((a) => a.body)]) {
+        if (b) visit(b.kind === "Block" ? b.stmts : [b], false);
+      }
+    });
+  };
+  visit(fn.body.stmts, true);
+  ctx.currentModule = saved;
+  const found = shapes.filter(Boolean);
+  if (!found.length) return null;
+  const ops = new Set(found.filter((s) => s.op).map((s) => s.op));
+  if (ops.size > 1) return null;
+  const op = ops.size ? [...ops][0] : null;
+  if (op && !isInt(returnType)) return null;
+  return { self, op, wasmOp: op ? `${wasmKind(returnType)}.${ACC_OPS[op]}` : null };
+}
+
+/** Emit a planned tail call as a jump. False when expr has another shape. */
+export function emitTailReturn(expr, ctxx, state) {
+  const tail = state.fnState?.tail;
+  if (!tail || state.fnState.inlineReturn) return false;
+  const shape = tailShape(expr, tail.self, ctxx.ctx);
+  if (!shape || (shape.op && shape.op !== tail.op)) return false;
+  const { body } = state;
+  ctxx.typeExpr(expr, ctxx.expectedReturn);
+  if (shape.op) {
+    ctxx.emitExpr(shape.other, ctxx.expectedReturn);
+    body.push({ op: "local.get", index: tail.acc }, { op: tail.wasmOp }, { op: "local.set", index: tail.acc });
+  }
+  const temps = shape.call.args.map((arg, i) => {
+    const { type } = tail.params[i];
+    const index = state.addLocal(`$tailArg${state.locals.length}`, type, true);
+    ctxx.emitExpr(arg, type);
+    body.push({ op: "local.set", index });
+    return index;
+  });
+  temps.forEach((index, i) => {
+    body.push({ op: "local.get", index }, { op: "local.set", index: tail.params[i].index });
+  });
+  body.push({ op: "br", depth: branchDepth(state, tail.labelIdx) });
+  return true;
+}
+
+/**
+ * return if c then Some(x) else None: each side returns on its own, so the
+ * struct each one makes goes straight out. Once the function is expanded
+ * into its caller, the optimizer can then keep the fields in locals.
+ */
+export function emitBranchedReturn(expr, ctxx, state) {
+  const { tools, ctx } = ctxx;
+  if (!tools.optimize || expr.kind !== "IfExpr" || !expr.else) return false;
+  const t = ctxx.typeExpr(expr, ctxx.expectedReturn);
+  const def = t.kind === "struct" ? ctx.structs.get(t.name) : null;
+  if (!def?.enum || def.unitEnum || nullReps.has(def.name)) return false;
+  const { body } = state;
+  const side = (value) => {
+    if (emitTailReturn(value, ctxx, state) || emitBranchedReturn(value, ctxx, state)) return;
+    ctxx.emitExpr(value, ctxx.expectedReturn);
+    emitReturn(state);
+  };
+  ctxx.emitExpr(expr.cond);
+  body.push({ op: "if", result: null });
+  pushLabel(state, "if");
+  side(expr.then);
+  body.push({ op: "else" });
+  side(expr.else);
+  body.push({ op: "end" });
+  popLabel(state);
+  body.push({ op: "unreachable" });
+  return true;
+}
+
+export function emitElse(block, ctxx) {
+  if (!block) return false;
+  if (block.kind === "Block") return ctxx.checkBlock(block, ctxx.expectedReturn);
+  return emitStmt(block, ctxx);
+}
+
+export function saveBinding(env, localIndex, mutableLocals, name) {
+  return {
+    had: env.types.has(name),
+    type: env.types.has(name) ? env.types.get(name) : null,
+    local: localIndex.has(name) ? localIndex.get(name) : null,
+    mut: mutableLocals.has(name) ? mutableLocals.get(name) : null,
+  };
+}
+
+export function restoreBinding(env, localIndex, mutableLocals, name, saved) {
+  if (saved.had) {
+    env.types.set(name, saved.type);
+    localIndex.set(name, saved.local);
+    mutableLocals.set(name, saved.mut);
+  } else {
+    env.types.delete(name);
+    localIndex.delete(name);
+    mutableLocals.delete(name);
+  }
+}

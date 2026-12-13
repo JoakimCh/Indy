@@ -1,0 +1,646 @@
+/** Wasm for linear memory: views, slices, loads and stores, SIMD, and the arithmetic idioms that address them. */
+import { typeError as err, tyI32, memViewStride, memViewElementType, isInt, isUnsigned, isWide, wasmKind, asNullable } from "./types.js";
+import { typeOfExpr } from "./check-expressions.js";
+import { lookupName, moduleRecord } from "./resolve-names.js";
+import { integerLiteral } from "./analyze.js";
+import { emitExpression } from "./emit-expr.js";
+import { emitStrOfTop } from "./emit-text.js";
+
+export function emitSliceLength(body) {
+  body.push({ op: "i64.const", value: 32n }, { op: "i64.shr_s" }, { op: "i32.wrap_i64" });
+}
+
+/** xs[a..b] on an array: a new array with a copy of those values. */
+export function emitArraySlice(expr, type, env, ctx, tools, state) {
+  const { addLocal, body, locals } = state;
+  const typeIdx = tools.ensureArrayHeap(type.element);
+  const src = addLocal(`$arrSlice${locals.length}`, asNullable(type));
+  const start = addLocal(`$arrStart${locals.length}`, tyI32());
+  const end = addLocal(`$arrEnd${locals.length}`, tyI32());
+  emitExpression(expr.object, env, ctx, tools, state, type);
+  body.push({ op: "local.set", index: src });
+  emitExpression(expr.start, env, ctx, tools, state, tyI32());
+  body.push({ op: "local.set", index: start });
+  if (expr.end) emitExpression(expr.end, env, ctx, tools, state, tyI32());
+  else body.push({ op: "local.get", index: src }, { op: "array.len" });
+  body.push({ op: "local.set", index: end });
+  // 0 <= start <= end <= len, or stop with a message.
+  body.push({ op: "local.get", index: start }, { op: "local.get", index: end }, { op: "i32.gt_u" });
+  body.push({ op: "local.get", index: end }, { op: "local.get", index: src }, { op: "array.len" }, { op: "i32.gt_u" }, { op: "i32.or" });
+  body.push({ op: "if", result: null });
+  const text = (value) => body.push({ op: "string.const", value: tools.intern(value) });
+  const concat = () => body.push({ op: "call_import", importKey: "wasm:js-string.concat" });
+  const num = (index) => {
+    body.push({ op: "local.get", index });
+    emitStrOfTop(tyI32(), ctx, tools, state);
+    concat();
+  };
+  text("array slice ");
+  num(start);
+  text("..");
+  concat();
+  num(end);
+  text(" is outside 0..");
+  concat();
+  body.push({ op: "local.get", index: src }, { op: "array.len" });
+  emitStrOfTop(tyI32(), ctx, tools, state);
+  concat();
+  body.push({ op: "call_import", importKey: "env.__indy_panic" }, { op: "unreachable" }, { op: "end" });
+  // An empty slice needs no value to fill with; any other starts as copies of the first.
+  body.push({ op: "local.get", index: start }, { op: "local.get", index: end }, { op: "i32.eq" });
+  body.push({ op: "if", result: type });
+  body.push({ op: "array.new_fixed", typeIdx, arity: 0 });
+  body.push({ op: "else" });
+  const dst = addLocal(`$arrDst${locals.length}`, asNullable(type));
+  body.push({ op: "local.get", index: src }, { op: "local.get", index: start }, { op: "array.get", typeIdx });
+  body.push({ op: "local.get", index: end }, { op: "local.get", index: start }, { op: "i32.sub" }, { op: "array.new", typeIdx }, { op: "local.tee", index: dst });
+  body.push({ op: "i32.const", value: 0 }, { op: "local.get", index: src }, { op: "local.get", index: start });
+  body.push({ op: "local.get", index: end }, { op: "local.get", index: start }, { op: "i32.sub" }, { op: "array.copy", typeIdx, srcTypeIdx: typeIdx });
+  body.push({ op: "local.get", index: dst }, { op: "ref.as_non_null" }, { op: "end" });
+}
+
+export function emitSliceRange(expr, type, env, ctx, tools, state) {
+  const { addLocal, body, locals } = state;
+  const slice = addLocal(`$rangeSlice${locals.length}`, type);
+  const start = addLocal(`$rangeStart${locals.length}`, tyI32());
+  const end = addLocal(`$rangeEnd${locals.length}`, tyI32());
+  for (const [value, index] of [[expr.object, slice], [expr.start, start], [expr.end, end]]) {
+    emitExpression(value, env, ctx, tools, state);
+    body.push({ op: "local.set", index });
+  }
+  body.push({ op: "local.get", index: start }, { op: "local.get", index: end }, { op: "i32.gt_u" });
+  body.push({ op: "local.get", index: end }, { op: "local.get", index: slice });
+  emitSliceLength(body);
+  body.push({ op: "i32.gt_u" }, { op: "i32.or" }, { op: "if" }, { op: "unreachable" }, { op: "end" });
+
+  // An empty range has no address, including at the end of a 4 GiB memory.
+  body.push({ op: "local.get", index: start }, { op: "local.get", index: end }, { op: "i32.eq" });
+  body.push({ op: "if", result: "i64" }, { op: "i64.const", value: 0n }, { op: "else" });
+  body.push({ op: "local.get", index: end }, { op: "local.get", index: start }, { op: "i32.sub" });
+  body.push({ op: "i64.extend_i32_u" }, { op: "i64.const", value: 32n }, { op: "i64.shl" });
+  body.push({ op: "local.get", index: slice }, { op: "i32.wrap_i64" }, { op: "local.get", index: start });
+  body.push({ op: "i32.const", value: memViewStride(type) }, { op: "i32.mul" }, { op: "i32.add" });
+  body.push({ op: "i64.extend_i32_u" }, { op: "i64.or" }, { op: "end" });
+}
+
+export function nonNegativeLiteral(expr) {
+  if (expr?.kind !== "IntLit") return null;
+  const value = integerLiteral(expr, tyI32());
+  return value >= 0 ? value : null;
+}
+
+export function provenSliceAccess(slice, index, state, width) {
+  if (slice.kind !== "Ident") return null;
+  const hasOffset = index.kind === "Binary" && index.op === "+";
+  const offset = hasOffset ? nonNegativeLiteral(index.right) : 0;
+  const base = hasOffset ? index.left : index;
+  const hasStride = base.kind === "Binary" && base.op === "*";
+  const stride = hasStride ? nonNegativeLiteral(base.right) : 1;
+  const counter = hasStride ? base.left : base;
+  if (counter.kind !== "Ident" || offset === null || stride === null) return null;
+  const sliceLocal = state.localIndex.get(slice.name);
+  const indexLocal = state.localIndex.get(counter.name);
+  const proven = state.loops.some(({ sliceRange }) => sliceRange &&
+    sliceRange.sliceLocal === sliceLocal && sliceRange.indexLocal === indexLocal &&
+    sliceRange.stride === stride && offset + width - 1 <= sliceRange.maxOffset);
+  return proven ? { counter, stride, offset } : null;
+}
+
+/** The i32 value of an expression the compiler can evaluate, or null. */
+export function constValue(expr, env, ctx, state) {
+  switch (expr?.kind) {
+    case "IntLit":
+      return integerLiteral(expr, tyI32());
+    case "Unary": {
+      const v = constValue(expr.expr, env, ctx, state);
+      if (v === null) return null;
+      if (expr.op === "-") return -v | 0;
+      if (expr.op === "~") return ~v;
+      return null;
+    }
+    case "Ident":
+    case "Member":
+    case "GlobalRef": {
+      let hit = null;
+      if (expr.kind === "Ident") hit = lookupName(expr.name, env, ctx);
+      else if (expr.kind === "GlobalRef") {
+        const c = ctx.globalNS?.consts.get(expr.name);
+        if (c) hit = { kind: "const", c };
+      } else if (expr.object.kind === "Ident") {
+        const mod = moduleRecord(expr.object.name, env, ctx);
+        if (mod && mod.consts.has(expr.name)) hit = { kind: "const", c: mod.consts.get(expr.name) };
+      }
+      if (hit?.kind === "local") {
+        return state.fnState?.constLocals.get(state.localIndex.get(expr.name)) ?? null;
+      }
+      if (hit?.kind !== "const" || hit.c.type.kind !== "i32") return null;
+      const init = hit.c.init;
+      if (init.kind === "IntLit") return integerLiteral(init, tyI32());
+      if (init.kind === "Unary" && init.op === "-" && init.expr.kind === "IntLit") return integerLiteral(init.expr, tyI32(), -1n);
+      return null;
+    }
+    case "Binary": {
+      const a = constValue(expr.left, env, ctx, state);
+      const b = a === null ? null : constValue(expr.right, env, ctx, state);
+      if (b === null) return null;
+      switch (expr.op) {
+        case "+": return (a + b) | 0;
+        case "-": return (a - b) | 0;
+        case "*": return Math.imul(a, b);
+        case "<<": return a << b;
+        case ">>": return a >> b;
+        case ">>>": return (a >>> b) | 0;
+        case "&": return a & b;
+        case "|": return a | b;
+        case "^": return a ^ b;
+        default: return null;
+      }
+    }
+    case "Index": {
+      const table = constTableOf(expr.object, env, ctx);
+      if (table?.element.kind !== "i32") return null;
+      const i = constValue(expr.index, env, ctx, state);
+      return i !== null && i >= 0 && i < table.values.length ? table.values[i] : null;
+    }
+    case "Call": {
+      if (expr.callee.kind !== "Ident" || expr.args.length !== 1) return null;
+      const hit = lookupName(expr.callee.name, env, ctx);
+      if (hit?.kind !== "func" || !hit.fn.memory || !hit.fn.name.startsWith("view_")) return null;
+      return constValue(expr.args[0], env, ctx, state);
+    }
+    default:
+      return null;
+  }
+}
+
+/**
+ * Rewrites for integer expressions that the operators spell out the long
+ * way, applied in optimized builds:
+ *
+ * - `(x << k) | (x >> (32 - k))` and its variants become one rotate.
+ * - `/` and `%` by a positive constant, when the left side can never be
+ *   negative, become a shift, a mask, or unsigned division.
+ */
+export function emitIdiom(expr, t, env, ctx, tools, state) {
+  const rotate = rotateIdiom(expr, t, env, ctx, tools, state);
+  if (rotate) {
+    emitExpression(rotate.value, env, ctx, tools, state, t);
+    if (rotate.amount === null) {
+      state.body.push({ op: `${wasmKind(t)}.const`, value: isWide(t) ? BigInt(rotate.constant) : rotate.constant });
+    } else {
+      emitExpression(rotate.amount, env, ctx, tools, state, t);
+    }
+    state.body.push({ op: `${wasmKind(t)}.${rotate.op}` });
+    return true;
+  }
+  if ((expr.op === "/" || expr.op === "%") && !isUnsigned(t)) {
+    const d = intConstant(expr.right, t, env, ctx, state);
+    if (d === null || d <= 0 || !nonNegative(expr.left, env, ctx, tools, state)) return false;
+    emitExpression(expr.left, env, ctx, tools, state, t);
+    const kind = wasmKind(t);
+    const literal = (v) => ({ op: `${kind}.const`, value: isWide(t) ? BigInt(v) : v });
+    if (Number.isInteger(Math.log2(d))) {
+      if (expr.op === "/") state.body.push(literal(Math.log2(d)), { op: `${kind}.shr_u` });
+      else state.body.push(literal(d - 1), { op: `${kind}.and` });
+    } else {
+      state.body.push(literal(d), { op: `${kind}.${expr.op === "/" ? "div_u" : "rem_u"}` });
+    }
+    return true;
+  }
+  return false;
+}
+
+/** A small integer constant (below 2^31), or null. */
+export function intConstant(expr, t, env, ctx, state) {
+  if (expr.kind === "IntLit") {
+    const v = BigInt(expr.raw ?? expr.value);
+    return v < 2n ** 31n ? Number(v) : null;
+  }
+  return isWide(t) ? null : constValue(expr, env, ctx, state);
+}
+
+/** Reading expr twice gives the same value and has no other effect. */
+export function isPure(expr, env, ctx) {
+  switch (expr?.kind) {
+    case "IntLit":
+    case "Ident":
+    case "GlobalRef":
+      return true;
+    case "Member":
+      return isPure(expr.object, env, ctx);
+    case "Index":
+      return isPure(expr.object, env, ctx) && isPure(expr.index, env, ctx);
+    case "Unary":
+      return isPure(expr.expr, env, ctx);
+    case "Binary":
+      return isPure(expr.left, env, ctx) && isPure(expr.right, env, ctx);
+    case "Call": {
+      if (expr.callee.kind !== "Ident") return false;
+      const fn = lookupName(expr.callee.name, env, ctx)?.fn;
+      return !!(fn && (fn.intOp || fn.intrinsic)) && expr.args.every((a) => isPure(a, env, ctx));
+    }
+    default:
+      return false;
+  }
+}
+
+/** Structural equality of two expressions, ignoring source positions. */
+export function sameExpr(a, b) {
+  const key = (node) => JSON.stringify(node, (k, v) => (k === "span" ? undefined : v));
+  return key(a) === key(b);
+}
+
+/**
+ * `x << a` combined with a logical `x >> b`, where a + b is the width:
+ * the bits do not overlap, so this is a rotate. With constant amounts the
+ * combining operator can be |, ^, or +. With a variable amount it must be |,
+ * because for a shift of 0 both halves are x.
+ */
+export function rotateIdiom(expr, t, env, ctx, tools, state) {
+  if (!["|", "^", "+"].includes(expr.op)) return null;
+  const width = isWide(t) ? 64 : 32;
+  const logicalRight = (e) => e.kind === "Binary" && (e.op === ">>>" || (e.op === ">>" && isUnsigned(t)));
+  let shl = expr.left;
+  let shr = expr.right;
+  if (logicalRight(shl)) [shl, shr] = [shr, shl];
+  if (shl.kind !== "Binary" || shl.op !== "<<" || !logicalRight(shr)) return null;
+  if (!sameExpr(shl.left, shr.left) || !isPure(shl.left, env, ctx)) return null;
+  const a = intConstant(shl.right, t, env, ctx, state);
+  const b = intConstant(shr.right, t, env, ctx, state);
+  if (a !== null && b !== null) {
+    if (a < 1 || b < 1 || a + b !== width) return null;
+    return { value: shl.left, op: "rotl", amount: null, constant: a };
+  }
+  if (expr.op !== "|") return null;
+  // `width - n` on one side and `n` on the other, or `-n & (width - 1)`.
+  const complement = (e, n) => isPure(n, env, ctx) && e.kind === "Binary" && (
+    (e.op === "-" && intConstant(e.left, t, env, ctx, state) === width && sameExpr(e.right, n)) ||
+    (e.op === "&" && intConstant(e.right, t, env, ctx, state) === width - 1 &&
+      e.left.kind === "Unary" && e.left.op === "-" && sameExpr(e.left.expr, n)));
+  if (complement(shr.right, shl.right)) return { value: shl.left, op: "rotl", amount: shl.right };
+  if (complement(shl.right, shr.right)) return { value: shl.left, op: "rotr", amount: shr.right };
+  return null;
+}
+
+/**
+ * True if a signed integer expression can never be negative: non-negative
+ * literals and constants, array lengths, counters of `for` ranges that start
+ * at zero or above, immutable names bound to such values, and masks, shifts,
+ * remainders, and bit counts of them.
+ */
+export function nonNegative(expr, env, ctx, tools, state) {
+  const self = (e) => nonNegative(e, env, ctx, tools, state);
+  switch (expr?.kind) {
+    case "IntLit":
+      return BigInt(expr.raw ?? expr.value) < 2n ** 31n;
+    case "Ident": {
+      const idx = state.localIndex?.get(expr.name);
+      if (idx !== undefined && lookupName(expr.name, env, ctx)?.kind === "local") {
+        if (state.fnState?.nonNegLocals?.has(idx)) return true;
+      }
+      const v = constValue(expr, env, ctx, state);
+      return v !== null && v >= 0;
+    }
+    case "Member":
+      return expr.name === "len" && ["array", "memslice"].includes(typeOfExpr(expr.object, env, ctx, tools).kind);
+    case "Binary":
+      switch (expr.op) {
+        case "&": return self(expr.left) || self(expr.right);
+        case "|":
+        case "^": return self(expr.left) && self(expr.right);
+        case ">>": return self(expr.left);
+        case ">>>": {
+          const k = constValue(expr.right, env, ctx, state);
+          return (k !== null && (k & 31) > 0) || self(expr.left);
+        }
+        case "%": return self(expr.left);
+        case "/": {
+          const d = constValue(expr.right, env, ctx, state);
+          return d !== null && d > 0 && self(expr.left);
+        }
+        default: {
+          const v = constValue(expr, env, ctx, state);
+          return v !== null && v >= 0;
+        }
+      }
+    case "Call": {
+      if (expr.callee.kind !== "Ident") return false;
+      const fn = lookupName(expr.callee.name, env, ctx)?.fn;
+      if (fn?.intOp && ["clz", "ctz", "popcnt"].includes(fn.intOp.op)) return true;
+      if (fn?.intrinsic && fn.name === "u32_i64") return true;
+      return false;
+    }
+    default:
+      return false;
+  }
+}
+
+/** The table of a top-level const array named by expr, or null. */
+export function constTableOf(expr, env, ctx) {
+  let c = null;
+  if (expr.kind === "Ident") {
+    const hit = lookupName(expr.name, env, ctx);
+    if (hit?.kind === "const") c = hit.c;
+  } else if (expr.kind === "GlobalRef") {
+    c = ctx.globalNS?.consts.get(expr.name) ?? null;
+  } else if (expr.kind === "Member" && expr.object.kind === "Ident") {
+    const mod = moduleRecord(expr.object.name, env, ctx);
+    if (mod?.consts.has(expr.name)) c = mod.consts.get(expr.name);
+  }
+  return c?.table ?? null;
+}
+
+/**
+ * Split an i32 address into a part computed at run time (null if none) and a
+ * constant offset of at most 2^32 - 1, which goes into the load or store.
+ * Only nonnegative constants move, the way Clang folds pointer offsets: an
+ * address whose arithmetic wraps past 4 GiB traps instead of wrapping.
+ */
+export function splitAddress(expr, env, ctx, state) {
+  const whole = constValue(expr, env, ctx, state);
+  if (whole !== null && whole >= 0) return { dyn: null, off: whole };
+  if (expr.kind === "Binary" && expr.op === "+") {
+    for (const [constant, rest] of [[expr.right, expr.left], [expr.left, expr.right]]) {
+      const k = constValue(constant, env, ctx, state);
+      if (k !== null && k >= 0) {
+        const inner = splitAddress(rest, env, ctx, state);
+        return { dyn: inner.dyn, off: inner.off + k };
+      }
+    }
+  }
+  if (expr.kind === "Call" && expr.callee.kind === "Ident" && expr.args.length === 1) {
+    const hit = lookupName(expr.callee.name, env, ctx);
+    if (hit?.kind === "func" && hit.fn.memory && hit.fn.name.startsWith("view_")) {
+      return splitAddress(expr.args[0], env, ctx, state);
+    }
+  }
+  return { dyn: expr, off: 0 };
+}
+
+export const MAX_OFFSET = 0xffffffff;
+
+/** Emit an address and return the constant offset for the memory instruction. */
+export function emitAddress(expr, env, ctx, tools, state) {
+  if (tools.optimize) {
+    const { dyn, off } = splitAddress(expr, env, ctx, state);
+    if (off <= MAX_OFFSET) {
+      if (dyn) emitExpression(dyn, env, ctx, tools, state, tyI32());
+      else state.body.push({ op: "i32.const", value: 0 });
+      return off;
+    }
+  }
+  emitExpression(expr, env, ctx, tools, state);
+  return 0;
+}
+
+export function emitMemViewAddr(viewT, viewExpr, indexExpr, env, ctx, tools, state, width = 1) {
+  const { body } = state;
+  if (viewT.kind === "memview" && tools.optimize) {
+    const elementSize = memViewStride(viewT);
+    const base = splitAddress(viewExpr, env, ctx, state);
+    const index = splitAddress(indexExpr, env, ctx, state);
+    const off = base.off + index.off * elementSize;
+    if (off <= MAX_OFFSET) {
+      if (base.dyn) emitExpression(base.dyn, env, ctx, tools, state);
+      if (index.dyn) {
+        emitExpression(index.dyn, env, ctx, tools, state, tyI32());
+        body.push({ op: "i32.const", value: elementSize }, { op: "i32.mul" });
+        if (base.dyn) body.push({ op: "i32.add" });
+      }
+      if (!base.dyn && !index.dyn) body.push({ op: "i32.const", value: 0 });
+      return off;
+    }
+  }
+  const access = viewT.kind === "memslice" ? provenSliceAccess(viewExpr, indexExpr, state, width) : null;
+  const elementSize = memViewStride(viewT);
+  emitExpression(viewExpr, env, ctx, tools, state);
+  if (access) {
+    body.push({ op: "i32.wrap_i64" });
+    emitExpression(access.counter, env, ctx, tools, state);
+  } else if (viewT.kind === "memslice") {
+    const slice = state.addLocal(`$slice${state.locals.length}`, viewT);
+    const index = state.addLocal(`$sliceIndex${state.locals.length}`, tyI32());
+    body.push({ op: "local.tee", index: slice }, { op: "i32.wrap_i64" });
+    emitExpression(indexExpr, env, ctx, tools, state);
+    body.push({ op: "local.tee", index });
+    if (width === 1) {
+      body.push({ op: "local.get", index: slice });
+      emitSliceLength(body);
+      // The unsigned comparison also rejects negative indices.
+      body.push({ op: "i32.ge_u" });
+    } else {
+      // Widen before adding the width so even i32 boundary indices cannot wrap.
+      body.push({ op: "i64.extend_i32_u" }, { op: "i64.const", value: BigInt(width) }, { op: "i64.add" });
+      body.push({ op: "local.get", index: slice }, { op: "i64.const", value: 32n }, { op: "i64.shr_s" });
+      body.push({ op: "i64.gt_u" });
+    }
+    body.push({ op: "if" }, { op: "unreachable" }, { op: "end" });
+    body.push({ op: "local.get", index });
+  } else {
+    emitExpression(indexExpr, env, ctx, tools, state);
+  }
+  body.push({ op: "i32.const", value: elementSize * (access?.stride ?? 1) });
+  body.push({ op: "i32.mul" });
+  body.push({ op: "i32.add" });
+  return elementSize * (access?.offset ?? 0);
+}
+
+export function emitSimdCall(simd, args, env, ctx, tools, state) {
+  const { op, params } = simd;
+  if (simd.memory) {
+    const offset = emitMemViewAddr(params[0], args[0], args[1], env, ctx, tools, state, 4);
+    if (op === "v128.store") emitExpression(args[2], env, ctx, tools, state);
+    state.body.push({ op, align: 2, offset });
+    return;
+  }
+  if (simd.lane) {
+    emitExpression(args[0], env, ctx, tools, state);
+    if (op === "f32x4.replace_lane") {
+      emitExpression(args[2], env, ctx, tools, state);
+      state.body.push({ op: "f32.demote_f64" });
+    }
+    state.body.push({ op, lane: args[1].value });
+    if (op === "f32x4.extract_lane") state.body.push({ op: "f64.promote_f32" });
+    return;
+  }
+  args.forEach((arg, i) => emitExpression(arg, env, ctx, tools, state, params[i]));
+  if (op === "f32x4.splat") state.body.push({ op: "f32.demote_f64" });
+  state.body.push({ op });
+}
+
+export function emitMemViewLoad(viewT, viewExpr, indexExpr, env, ctx, tools, state) {
+  const offset = emitMemViewAddr(viewT, viewExpr, indexExpr, env, ctx, tools, state);
+  emitViewLoad(viewT, state.body, offset);
+}
+
+export function emitViewLoadAt(viewT, addrIndex, body, offset) {
+  body.push({ op: "local.get", index: addrIndex });
+  emitViewLoad(viewT, body, offset);
+}
+
+export function emitViewLoad(viewT, body, offset) {
+  const memarg = (align) => ({ align, offset });
+  switch (viewT.storage) {
+    case "i32":
+      body.push({ op: "i32.load", ...memarg(2) });
+      break;
+    case "u8":
+      body.push({ op: "i32.load8_u", ...memarg(0) });
+      break;
+    case "u16":
+      body.push({ op: "i32.load16_u", ...memarg(1) });
+      break;
+    case "i64":
+    case "u64":
+      body.push({ op: "i64.load", ...memarg(3) });
+      break;
+    case "u32":
+      body.push({ op: "i32.load", ...memarg(2) });
+      break;
+    case "f32":
+      body.push({ op: "f32.load", ...memarg(2) });
+      body.push({ op: "f64.promote_f32" });
+      break;
+    case "f64":
+      body.push({ op: "f64.load", ...memarg(3) });
+      break;
+    default:
+      err(`bad memory view ${viewT.storage}`, null);
+  }
+}
+
+export function emitViewStoreAt(viewT, addrIndex, valueIndex, body, offset) {
+  const memarg = (align) => ({ align, offset });
+  body.push({ op: "local.get", index: addrIndex });
+  body.push({ op: "local.get", index: valueIndex });
+  switch (viewT.storage) {
+    case "i32":
+      body.push({ op: "i32.store", ...memarg(2) });
+      break;
+    case "u8":
+      body.push({ op: "i32.store8", ...memarg(0) });
+      break;
+    case "u16":
+      body.push({ op: "i32.store16", ...memarg(1) });
+      break;
+    case "i64":
+    case "u64":
+      body.push({ op: "i64.store", ...memarg(3) });
+      break;
+    case "u32":
+      body.push({ op: "i32.store", ...memarg(2) });
+      break;
+    case "f32":
+      body.push({ op: "f32.demote_f64" });
+      body.push({ op: "f32.store", ...memarg(2) });
+      break;
+    case "f64":
+      body.push({ op: "f64.store", ...memarg(3) });
+      break;
+    default:
+      err(`bad memory view ${viewT.storage}`, null);
+  }
+}
+
+export function emitMemViewStore(viewT, viewExpr, indexExpr, valueExpr, env, ctx, tools, state) {
+  const { body } = state;
+  const el = memViewElementType(viewT);
+  const offset = emitMemViewAddr(viewT, viewExpr, indexExpr, env, ctx, tools, state);
+  const memarg = (align) => ({ align, offset });
+  emitExpression(valueExpr, env, ctx, tools, state, el);
+  switch (viewT.storage) {
+    case "i32":
+      body.push({ op: "i32.store", ...memarg(2) });
+      break;
+    case "u8":
+      body.push({ op: "i32.store8", ...memarg(0) });
+      break;
+    case "u16":
+      body.push({ op: "i32.store16", ...memarg(1) });
+      break;
+    case "i64":
+    case "u64":
+      body.push({ op: "i64.store", ...memarg(3) });
+      break;
+    case "u32":
+      body.push({ op: "i32.store", ...memarg(2) });
+      break;
+    case "f32":
+      body.push({ op: "f32.demote_f64" });
+      body.push({ op: "f32.store", ...memarg(2) });
+      break;
+    case "f64":
+      body.push({ op: "f64.store", ...memarg(3) });
+      break;
+    default:
+      err(`bad memory view ${viewT.storage}`, viewExpr.span);
+  }
+}
+
+export function emitMemoryBuiltin(name, expr, env, ctx, tools, state) {
+  const { body } = state;
+  const ops = {
+    load_i32: ["i32.load", 2],
+    load_u8: ["i32.load8_u", 0],
+    load_u16: ["i32.load16_u", 1],
+    load_i64: ["i64.load", 3],
+    load_u32: ["i32.load", 2],
+    load_u64: ["i64.load", 3],
+    load_f32: ["f32.load", 2],
+    load_f64: ["f64.load", 3],
+    store_i32: ["i32.store", 2],
+    store_u8: ["i32.store8", 0],
+    store_u16: ["i32.store16", 1],
+    store_i64: ["i64.store", 3],
+    store_u32: ["i32.store", 2],
+    store_u64: ["i64.store", 3],
+    store_f32: ["f32.store", 2],
+    store_f64: ["f64.store", 3],
+  };
+  if (Object.hasOwn(ops, name)) {
+    const [op, align] = ops[name];
+    const offset = emitAddress(expr.args[0], env, ctx, tools, state);
+    if (name.startsWith("store_")) {
+      const valueType = ctx.funcs.get(name).params[1].type;
+      emitExpression(expr.args[1], env, ctx, tools, state, isInt(valueType) ? valueType : null);
+      if (name === "store_f32") body.push({ op: "f32.demote_f64" });
+    }
+    body.push({ op, align, offset });
+    if (name === "load_f32") body.push({ op: "f64.promote_f32" });
+    return;
+  }
+  switch (name) {
+    case "view_i32":
+    case "view_u8":
+    case "view_u16":
+    case "view_i64":
+    case "view_u32":
+    case "view_u64":
+    case "view_f32":
+    case "view_f64":
+      // Views are typed i32 byte bases.
+      emitExpression(expr.args[0], env, ctx, tools, state);
+      break;
+    case "memory_size":
+      body.push({ op: "memory.size" });
+      break;
+    case "memory_grow":
+      emitExpression(expr.args[0], env, ctx, tools, state);
+      body.push({ op: "memory.grow" });
+      break;
+    case "memory_fill":
+      emitExpression(expr.args[0], env, ctx, tools, state);
+      emitExpression(expr.args[1], env, ctx, tools, state);
+      emitExpression(expr.args[2], env, ctx, tools, state);
+      body.push({ op: "memory.fill" });
+      break;
+    case "memory_copy":
+      emitExpression(expr.args[0], env, ctx, tools, state);
+      emitExpression(expr.args[1], env, ctx, tools, state);
+      emitExpression(expr.args[2], env, ctx, tools, state);
+      body.push({ op: "memory.copy" });
+      break;
+    default:
+      err(`unknown memory builtin ${name}`, expr.span);
+  }
+}
