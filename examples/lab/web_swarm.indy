@@ -27,8 +27,8 @@ struct Swarm
   spare: slice_f32    # the same five, for the sort to write into
   coef: slice_f32     # SPECIES rows: coef[s * stride + j] = how species s feels particle j
   matrix: slice_f32   # SPECIES x SPECIES attractions, -1 to 1
-  cells: i32          # byte offset of grid * grid + 1 i32s: where each cell's particles start
-  cell_of: i32        # byte offset of count i32s: each particle's cell
+  cells: slice_i32    # grid * grid + 1: where each cell's particles start
+  cell_of: slice_i32  # count: each particle's cell
 
 global mut arena_ready: bool = false
 global mut rng: u32 = 1
@@ -40,7 +40,7 @@ fn random() -> f64
   f64(rng) / 4294967296.0
 
 fn array(s: Swarm, k: i32) -> slice_f32
-  subslice_f32(s.state, k * s.stride, s.stride)
+  s.state.sub(k * s.stride, s.stride)
 
 export fn create(n: i32, seed: i32) -> Swarm?
   if not arena_ready
@@ -56,9 +56,9 @@ export fn create(n: i32, seed: i32) -> Swarm?
   let spare = arena_f32(5 * stride)
   let coef = arena_f32(SPECIES * stride)
   let matrix = arena_f32(SPECIES * SPECIES)
-  let cells = arena_alloc((grid * grid + 1) * 4, 4)
-  let cell_of = arena_alloc(count * 4, 4)
-  if cell_of == 0
+  let cells = arena_i32(grid * grid + 1)
+  let cell_of = arena_i32(count)
+  if cell_of.len == 0
     return null
   let s = Swarm(count, world, grid, stride, state, spare, coef, matrix, cells, cell_of)
   rng = u32(seed) * 2654435761 | 1
@@ -92,9 +92,9 @@ fn sort_by_cell(s: Swarm)
   let scale = f64(g) / s.world
   let x = array(s, 0)
   let y = array(s, 1)
-  let cells = view_i32(s.cells)
-  let cell_of = view_i32(s.cell_of)
-  memory_fill(s.cells, 0, (g * g + 1) * 4)
+  let cells = s.cells
+  let cell_of = s.cell_of
+  memory_fill(cells.offset, 0, cells.len * 4)
   for i in 0..n
     let c = min(i32(y[i] * scale), g - 1) * g + min(i32(x[i] * scale), g - 1)
     cell_of[i] = c
@@ -111,9 +111,9 @@ fn sort_by_cell(s: Swarm)
     cells[c] = j + 1
     for k in 0..5
       to[k * stride + j] = from[k * stride + i]
-  memory_copy(slice_offset(from), slice_offset(to), 5 * stride * 4)
+  memory_copy(from.offset, to.offset, 5 * stride * 4)
   # Each cell's counter now holds where the next cell starts: shift them back.
-  memory_copy(s.cells + 4, s.cells, g * g * 4)
+  memory_copy(cells.offset + 4, cells.offset, g * g * 4)
   cells[0] = 0
 
 # A row per species of how it feels each particle, so the force loop
@@ -138,7 +138,7 @@ fn apply_forces(s: Swarm)
   let vy = array(s, 3)
   let kind = array(s, 4)
   let coef = s.coef
-  let cells = view_i32(s.cells)
+  let cells = s.cells
 
   let zero = f32x4_splat(0.0)
   let one = f32x4_splat(1.0)
@@ -222,10 +222,10 @@ export fn stride(s: Swarm) -> i32
   s.stride
 
 export fn state_offset(s: Swarm) -> i32
-  slice_offset(s.state)
+  s.state.offset
 
 export fn matrix_offset(s: Swarm) -> i32
-  slice_offset(s.matrix)
+  s.matrix.offset
 
 export fn species() -> i32
   SPECIES

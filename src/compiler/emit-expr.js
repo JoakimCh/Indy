@@ -175,6 +175,12 @@ export function emitExpression(expr, env, ctx, tools, state, expected = null) {
         emitSliceLength(body);
         break;
       }
+      // The byte offset is the low half; an empty slice is all zero.
+      if (expr.name === "offset" && objT.kind === "memslice") {
+        emitExpression(expr.object, env, ctx, tools, state);
+        body.push({ op: "i32.wrap_i64" });
+        break;
+      }
       const s = ctx.structs.get(objT.name);
       const fieldIdx = s.fields.findIndex((f) => f.name === expr.name);
       const typeIdx = tools.ensureStructHeap(objT.name);

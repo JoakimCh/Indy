@@ -671,6 +671,7 @@ function memberNames(type, ctx) {
     if (def?.template) names.push(...(ctx.genericMethods.get(def.template.name)?.keys() ?? []));
   }
   if (type?.kind === "string" || type?.kind === "array") names.push("len");
+  if (type?.kind === "memslice") names.push("len", "offset", "sub");
   return names;
 }
 
@@ -706,6 +707,10 @@ function resolveCall(expr, env, ctx, tools) {
     } else {
       const type = typeOfExpr(callee.object, env, ctx, tools);
       if (isNullable(type)) err("dereference nullable with if let or ?? first", callee.span);
+      // s.sub(start, length): a view of part of a slice, as subslice_f32 gives.
+      if (type?.kind === "memslice" && callee.name === "sub") {
+        return { fn: ctx.funcs.get(`subslice_${type.storage}`), receiver: callee.object };
+      }
       const method = findMethod(type, callee.name, ctx, callee.span ?? expr.span);
       if (method) {
         // A method an interface asks for can be called by the generic code
@@ -978,6 +983,7 @@ function checkExpression(expr, env, ctx, tools, expected) {
       }
       if (/^[0-9]+$/.test(expr.name)) err(`.${expr.name} is for tuples, not ${typeName(objT)}`, expr.span);
       if (expr.name === "len" && (objT.kind === "array" || objT.kind === "memslice" || objT.kind === "string")) return tyI32();
+      if (expr.name === "offset" && objT.kind === "memslice") return tyI32();
       if (objT.kind === "string" && ctx.methods.get("string")?.has(expr.name)) {
         err(`'${expr.name}' is a method; call it with parentheses`, expr.span);
       }

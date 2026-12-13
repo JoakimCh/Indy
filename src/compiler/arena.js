@@ -1,3 +1,5 @@
+import { SLICE_STORAGES } from "./types.js";
+
 export const ARENA_MODULE = "$arena";
 
 // Keep the implementation in ordinary Indy so it runs entirely in Wasm.
@@ -34,12 +36,6 @@ fn alloc(size: i32, alignment: i32) -> i32
 fn reset()
   cursor = start
 
-fn f32(length: i32) -> i64
-  make_slice(length, 4)
-
-fn f64(length: i32) -> i64
-  make_slice(length, 8)
-
 fn make_slice(length: i32, stride: i32) -> i64
   if length <= 0 or length > 2147483647 / stride
     return 0
@@ -47,12 +43,6 @@ fn make_slice(length: i32, stride: i32) -> i64
   if address == 0
     return 0
   (i64(length) << 32) | (i64(address) & 4294967295)
-
-fn subslice_f32(slice: i64, start_index: i32, length: i32) -> i64
-  subslice(slice, start_index, length, 2)
-
-fn subslice_f64(slice: i64, start_index: i32, length: i32) -> i64
-  subslice(slice, start_index, length, 3)
 
 fn subslice(slice: i64, start_index: i32, length: i32, shift: i64) -> i64
   let count = i32(slice >> 32)
@@ -63,4 +53,10 @@ fn subslice(slice: i64, start_index: i32, length: i32, shift: i64) -> i64
 
 fn offset(slice: i64) -> i32
   i32(slice)
-`;
+${Object.entries(SLICE_STORAGES).map(([storage, size]) => `
+fn slice_${storage}(length: i32) -> i64
+  make_slice(length, ${size})
+
+fn subslice_${storage}(slice: i64, start_index: i32, length: i32) -> i64
+  subslice(slice, start_index, length, ${Math.log2(size)})
+`).join("")}`;

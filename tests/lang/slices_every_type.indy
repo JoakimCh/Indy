@@ -1,0 +1,33 @@
+# Slices of every number type, s.sub, and s.offset.
+memory 1..8
+
+fn main()
+  print(arena_init(2))
+  let bytes = arena_u8(10)
+  let ints = arena_i32(5)
+  let wide: slice_u64 = arena_u64(3)
+  let halves = arena_u16(4)
+  for i in 0..bytes.len
+    bytes[i] = u32(i * 30)
+  print(bytes[9])
+  bytes[0] = 300
+  print(bytes[0])
+  for i in 0..ints.len
+    ints[i] = i * i - 4
+  mut total = 0
+  for v in ints
+    total += v
+  print(total)
+  wide[2] = 0xFFFF_FFFF_FFFF_FFFF
+  print(wide[2])
+  halves[1] = 70000
+  print(halves[1])
+  let mid = ints.sub(1, 3)
+  print(mid.len)
+  print(mid[0])
+  print(mid.offset - ints.offset)
+  print(ints.sub(4, 5).len)
+  let e = ints.sub(9, 1)
+  print(e.offset)
+  print(subslice_i32(ints, 2, 2)[1])
+  print(slice_offset(halves) > 0)

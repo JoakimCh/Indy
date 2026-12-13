@@ -58,6 +58,9 @@ export function tyMemView(storage) {
   return { kind: "memview", storage };
 }
 
+/** The element types a slice or a view can hold, and the bytes each takes. */
+export const SLICE_STORAGES = { u8: 1, u16: 2, i32: 4, u32: 4, i64: 8, u64: 8, f32: 4, f64: 8 };
+
 /** The low 32 bits hold the byte offset, the high 32 bits the element count. */
 export function tyMemSlice(storage) {
   return { kind: "memslice", storage };
@@ -219,6 +222,12 @@ export function resolveAstType(node, structs, aliases = new Map()) {
         return tyMemView("f32");
       case "view_f64":
         return tyMemView("f64");
+      case "slice_u8":
+      case "slice_u16":
+      case "slice_i32":
+      case "slice_u32":
+      case "slice_i64":
+      case "slice_u64":
       case "slice_f32":
       case "slice_f64":
         return tyMemSlice(node.name.slice("slice_".length));

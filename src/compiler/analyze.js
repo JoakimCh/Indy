@@ -1,5 +1,5 @@
 /** The program's names and types before any code is made: structs, enums, functions, constants, and what crosses to JavaScript. */
-import { TypeError, typeError as err, resolveAstType, typeEquals, isAssignable, typeName, tyI32, tyI64, tyU32, tyU64, tyF64, tyBool, tyString, tyVoid, tyMemView, tyMemSlice, tyArray, isVector, isNumeric, isInt, isWide, wasmKind, unwrapNullable, asNullable, isRefType, reprType, boundChecks } from "./types.js";
+import { TypeError, typeError as err, resolveAstType, typeEquals, isAssignable, typeName, tyI32, tyI64, tyU32, tyU64, tyF64, tyBool, tyString, tyVoid, tyMemView, tyMemSlice, tyArray, isVector, isNumeric, isInt, isWide, wasmKind, unwrapNullable, asNullable, isRefType, reprType, boundChecks, SLICE_STORAGES } from "./types.js";
 import { lookupName, moduleRecord, visibleMember } from "./resolve-names.js";
 import { ARENA_MODULE } from "./arena.js";
 import { STD_MODULE } from "./std.js";
@@ -370,10 +370,10 @@ export function analyze(program) {
       anySlice: true,
     }],
   ]);
-  for (const storage of ["f32", "f64"]) {
+  for (const storage of Object.keys(SLICE_STORAGES)) {
     const type = tyMemSlice(storage);
     arenaBuiltins.set(`arena_${storage}`, {
-      target: storage, params: [{ name: "length", type: tyI32() }], returnType: type,
+      target: `slice_${storage}`, params: [{ name: "length", type: tyI32() }], returnType: type,
     });
     const subslice = `subslice_${storage}`;
     arenaBuiltins.set(subslice, {

@@ -1533,9 +1533,18 @@ fn main()
 
 The initial memory and pages grown separately are outside the arena. New pages start zeroed. Reused bytes retain their previous contents. Keep track of each buffer's length when indexing a view. Arena allocation does not change how Indy arrays and structs are managed.
 
-#### Checked float slices
+#### Checked slices
 
-`arena_f32(length)` and `arena_f64(length)` reserve space for 32-bit and 64-bit floats and return `slice_f32` and `slice_f64` respectively. An invalid size, allocation failure, or zero-length request returns an empty slice. Its `.len` is the number of elements. Indexing outside that range traps, even if the address would be inside the same Wasm memory. Both types produce an `f64` value on read. Writing to a `slice_f32` rounds the value to 32 bits.
+A slice is a run of numbers of one type in the arena, with its length. `arena_f32(length)` reserves space for that many 32-bit floats and returns a `slice_f32`. There is one for every type a [memory view](#memory-views) can hold:
+
+| Call | Gives | An element reads as |
+|---|---|---|
+| `arena_u8(n)`, `arena_u16(n)`, `arena_u32(n)` | `slice_u8`, `slice_u16`, `slice_u32` | `u32` |
+| `arena_i32(n)` | `slice_i32` | `i32` |
+| `arena_i64(n)`, `arena_u64(n)` | `slice_i64`, `slice_u64` | `i64`, `u64` |
+| `arena_f32(n)`, `arena_f64(n)` | `slice_f32`, `slice_f64` | `f64` |
+
+An invalid size, allocation failure, or zero-length request returns an empty slice. Its `.len` is the number of elements. Indexing outside that range traps, even if the address would be inside the same Wasm memory. Writing keeps the bits that fit: a `slice_u8` stores the low 8 bits, and a `slice_f32` rounds the value to 32 bits.
 
 ```text
 fn fill_first(samples: slice_f32)
@@ -1553,9 +1562,18 @@ for i, sample in window
 
 `samples[start..end]` returns an alias of the elements from `start` up to but excluding `end`. Both bounds are required, and each is evaluated once. Both must be `i32` values satisfying `0 <= start <= end <= samples.len`. Equal bounds give an empty slice. Invalid bounds trap. The result shares storage with the original slice and its indices start at zero.
 
-`subslice_f32(samples, start, length)` and `subslice_f64(samples, start, length)` return views of a range within a slice of the corresponding type. They allocate no memory, and writes through the new slice are visible through the original. An invalid range or a zero length returns an empty slice.
+`samples.sub(start, length)` is the same kind of view, by start and length. It returns an empty slice instead of trapping when the range does not fit, so it suits ranges computed at run time:
 
-`slice_offset(samples)` accepts either slice type and returns the raw byte offset, or zero for an empty slice. Keep `samples.len` with that offset when passing the buffer to JavaScript. Converting the offset to an ordinary memory view with `view_f32` or `view_f64` gives you Wasm memory bounds checks without the original slice's element bounds.
+```text
+let rows = arena_i32(64 * 64)
+let third = rows.sub(2 * 64, 64)   # row 2
+if third.len == 0
+  print("no such row")
+```
+
+`samples.offset` is the byte offset where the slice starts, or zero for an empty slice. Keep `samples.len` with it when passing the buffer to JavaScript. Converting the offset to an ordinary memory view with `view_f32` or `view_i32` gives you Wasm memory bounds checks without the slice's element bounds.
+
+The older spellings `subslice_f32(samples, start, length)`, `subslice_i32(...)` and so on, and `slice_offset(samples)`, still work and do the same.
 
 The optimizer can use a range loop's bounds to omit redundant element checks. For example, `for i in 0..samples.len / 4` provides enough information for `samples[i * 4 + 3]` when the loop counter stays unchanged and the slice binding is immutable.
 
