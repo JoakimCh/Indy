@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { closeSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -77,6 +77,29 @@ try {
     "1 passed, 3 failed",
     "",
   ].join("\n"));
+  // A directory: each file in it with test blocks, and a total.
+  const suite = join(dir, "suite");
+  mkdirSync(join(suite, "deeper"), { recursive: true });
+  writeFileSync(join(suite, "a.indy"), 'test "one"\n  assert(true)\ntest "two"\n  assert(1 < 2)\n');
+  writeFileSync(join(suite, "deeper", "b.indy"), 'test "three"\n  assert_eq(1, 2)\n');
+  writeFileSync(join(suite, "helper.indy"), "pub fn not_a_test() -> i32\n  oops\n");
+  const suiteRun = run("test", suite);
+  assert.equal(suiteRun.status, 1);
+  assert.match(String(suiteRun.stdout), /a\.indy\nok    one\nok    two\n.*b\.indy\nFAIL  three: expected 2, got 1/s);
+  assert.match(String(suiteRun.stdout), /2 passed, 1 failed in 2 files\n$/);
+  const filtered = run("test", suite, "--filter", "tw");
+  assert.equal(filtered.status, 0);
+  assert.match(String(filtered.stdout), /ok    two\n[^\n]*b\.indy\n1 passed, 0 failed in 2 files/);
+  // A file with tests that does not compile fails the run.
+  writeFileSync(join(suite, "c.indy"), 'test "four"\n  assert(nope)\n');
+  const brokenRun = run("test", suite);
+  assert.equal(brokenRun.status, 1);
+  assert.match(String(brokenRun.stdout), /1 file did not compile/);
+  assert.match(brokenRun.stderr, /undefined variable 'nope'/);
+  // fmt and check take directories too.
+  assert.equal(run("fmt", "--check", join(suite, "deeper")).status, 0);
+  assert.equal(run("check", join(suite, "deeper")).status, 0);
+
   // Other builds leave test blocks out.
   assert(!compile(readFileSync(tests, "utf8")).exports.some((name) => name.startsWith("__test")));
   writeFileSync(join(dir, "panic.indy"), 'fn main()\n  assert(1 > 2)\n');

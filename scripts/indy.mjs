@@ -8,7 +8,7 @@
  *   node scripts/indy.mjs fmt examples/lab/hello.indy -w
  */
 
-import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
+import { readFileSync, writeFileSync, mkdirSync, readdirSync, statSync } from "node:fs";
 import { dirname, basename, join, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { compile, COMPILE_OPTIONS, instantiateIndy, runMain, describeError } from "../src/indy.js";
@@ -16,7 +16,7 @@ import { formatIndy } from "../src/compiler/format.js";
 
 const commandOptions = {
   run: {},
-  test: {},
+  test: { filter: { type: "string" } },
   check: {},
   compile: {
     out: { type: "string", short: "o" },
@@ -40,10 +40,12 @@ Commands:
   run <file.indy>
       Compile in memory and call main()
 
-  test <file.indy>
-      Run every test "name" block in the file and report which pass
+  test <file.indy | dir> [more...] [--filter text]
+      Run every test "name" block and report which pass; a directory means
+      each .indy file in it that has test blocks. --filter runs only the
+      tests whose name contains the text. Exits 1 if any fails.
 
-  check <file.indy> [files...]
+  check <file.indy | dir> [more...]
       Compile and validate files without running them or writing output files
 
   compile <file.indy> [options]
@@ -62,7 +64,7 @@ Commands:
   lsp
       Start the language server on stdin/stdout, for an editor (see docs/EDITORS.md)
 
-  fmt <file.indy> [files...] [options]
+  fmt <file.indy | dir> [more...] [options]
       Format indentation and spacing (a file that starts with "# fmt: off" is left alone)
       -w, --write             Write files in place
       --check                 Exit 1 if any file would change
@@ -134,11 +136,31 @@ function reportOne(error, inputFile) {
   console.error(`  ${sourceLine}\n  ${sourceLine.slice(0, col - 1).replace(/[^\t]/g, " ")}${"^".repeat(width)}`);
 }
 
-async function runTests(file) {
+/** The .indy files a list of paths names: files as given, directories searched through. */
+function indyFiles(paths) {
+  const out = [];
+  const walk = (dir) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+      if (entry.name.startsWith(".") || entry.name === "node_modules" || entry.name === "dist") continue;
+      const path = join(dir, entry.name);
+      if (entry.isDirectory()) walk(path);
+      else if (entry.name.endsWith(".indy")) out.push(path);
+    }
+  };
+  for (const path of paths) {
+    if (statSync(path).isDirectory()) walk(path);
+    else out.push(path);
+  }
+  return out;
+}
+
+/** One file's test blocks: [passed, failed]. */
+async function runFileTests(file, filter) {
   const { bytes, neededEnv, tests, sourceMap } = compileFile(file, { tests: true });
   const instance = await instantiateIndy(bytes, (line) => console.log(line), neededEnv);
   let failed = 0;
-  for (const test of tests) {
+  const chosen = tests.filter((test) => !filter || test.name.includes(filter));
+  for (const test of chosen) {
     try {
       instance.exports[test.export]();
       console.log(`ok    ${test.name}`);
@@ -148,9 +170,31 @@ async function runTests(file) {
       console.log(`FAIL  ${test.name}: ${why}`);
     }
   }
-  const passed = tests.length - failed;
-  console.log(tests.length ? `${passed} passed, ${failed} failed` : "no tests found");
-  return failed ? 1 : 0;
+  return [chosen.length - failed, failed];
+}
+
+async function runTests(paths, { filter }) {
+  const named = paths.filter((p) => !statSync(p).isDirectory());
+  // In a directory, only files with test blocks; a file named on its own always runs.
+  const files = indyFiles(paths).filter((f) => named.includes(f) || /^test\s+"/m.test(readFileSync(f, "utf8")));
+  let passed = 0;
+  let failed = 0;
+  let broken = 0;
+  for (const file of files) {
+    if (files.length > 1) console.log(`${relative(process.cwd(), file)}`);
+    try {
+      const [p, f] = await runFileTests(file, filter);
+      passed += p;
+      failed += f;
+    } catch (error) {
+      broken++;
+      report(error, file);
+    }
+  }
+  const where = files.length > 1 ? ` in ${files.length} files` : "";
+  const notBuilt = broken ? `, ${broken} ${broken === 1 ? "file" : "files"} did not compile` : "";
+  console.log(passed + failed || broken ? `${passed} passed, ${failed} failed${where}${notBuilt}` : "no tests found");
+  return failed || broken ? 1 : 0;
 }
 
 async function run(file) {
@@ -286,13 +330,13 @@ async function main([cmd, ...args]) {
       return 0;
     }
     [file] = positionals;
-    const multiple = cmd === "check" || cmd === "fmt";
+    const multiple = cmd === "check" || cmd === "fmt" || cmd === "test";
     if (!file || (!multiple && positionals.length !== 1)) {
-      throw new Error(`'${cmd}' expects ${multiple ? "one or more input files" : "one input file"}.`);
+      throw new Error(`'${cmd}' expects ${multiple ? "one or more input files or directories" : "one input file"}.`);
     }
-    if (cmd === "check") return checkFiles(positionals);
-    if (cmd === "fmt") return formatFiles(positionals, values);
-    if (cmd === "test") return await runTests(file);
+    if (cmd === "check") return checkFiles(indyFiles(positionals));
+    if (cmd === "fmt") return formatFiles(indyFiles(positionals), values);
+    if (cmd === "test") return await runTests(positionals, values);
     if (cmd === "run") await run(file);
     else if (cmd === "compile") compileCommand(file, values);
     else build(file, values["out-dir"], values);

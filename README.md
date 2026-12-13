@@ -29,7 +29,13 @@ fn main()
 node scripts/indy.mjs run examples/lab/hello.indy
 ```
 
-Use `node scripts/indy.mjs check FILE` to validate a program without running it, `node scripts/indy.mjs test FILE` to run its `test` blocks, and `node scripts/indy.mjs fmt --write FILE` to format it (indentation and spacing).
+Use `node scripts/indy.mjs check FILE` to validate a program without running it, `node scripts/indy.mjs test FILE` to run its `test` blocks, and `node scripts/indy.mjs fmt --write FILE` to format it (indentation and spacing). All three take directories too: `test src` runs the tests in every file under `src` that has some and gives one total, and `--filter text` runs only the tests whose name contains the text. Each exits with 1 when something fails, so a Git pre-commit hook (`.git/hooks/pre-commit`, made executable) can run them:
+
+```bash
+#!/bin/sh
+node /path/to/Indy/scripts/indy.mjs fmt --check src &&
+node /path/to/Indy/scripts/indy.mjs test src
+```
 
 Node.js 22 or newer, a recent Deno, or Chrome, Edge, or Firefox. Serve the repo over `http://` in the browser. The compiler is plain JavaScript.
 
