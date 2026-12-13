@@ -174,6 +174,7 @@ docs/HOST.md         the JavaScript side
 docs/EDITORS.md      editor setup
 docs/PERFORMANCE.md  benchmark results
 docs/DESIGN.md       design decisions, compiler layout, and priorities
+docs/ROADMAP.md      a checklist of what is planned next
 ```
 
 ## License

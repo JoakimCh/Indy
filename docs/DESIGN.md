@@ -34,6 +34,8 @@ Most of a small program's compile time once went to the library: `std.js` is abo
 
 ## What to stabilize next
 
+The language and Wasm features still to add are a checklist in [ROADMAP.md](ROADMAP.md). This section is about the project around them.
+
 1. **Make compatibility checks routine.** Run the playground check page against the checkout in Chromium and Firefox. Check rendered examples, diagnostics, and Wasm downloads. `test_compare` already parses the WAT of the comparison kernels, which use no GC types, with wabt. Modules with GC types have no independent assembler to check against yet, so treat their WAT as a compiler listing.
 2. **Widen the fuzzer.** `scripts/test_fuzz.mjs` writes random programs with a JavaScript twin and checks that the optimized build, the unoptimized build, and the JavaScript agree. It does not yet write modules, memory and slices, or SIMD. Keep each bug it finds as a small regression test.
 3. **Grow the library from examples.** The audio and grid demos use the same buffer helpers, and the particle demo needs only a small set of vector operations. Build more programs before adding a broad collection of primitives.
