@@ -1,4 +1,5 @@
 import { didYouMean } from "./suggest.js";
+import { cloneTree } from "./ast.js";
 
 const BUILTIN_TYPE_NAMES = ["i32", "i64", "u32", "u64", "f64", "bool", "string", "Extern", "List", "Map", "Set", "Option", "Result"];
 
@@ -369,7 +370,7 @@ export function instantiateStruct(def, args, structs, profile, span) {
     inst.fields = def.ast.fields.map((f) => {
       const type = resolveAstType(f.type, structs, scope, profile);
       if (type.kind === "tuple") typeError(`field '${f.name}' cannot be a tuple; use two fields or a struct`, f.span);
-      return { name: f.name, type, default: f.default ? structuredClone(f.default) : null };
+      return { name: f.name, type, default: f.default ? cloneTree(f.default) : null };
     });
   }
   return tyStruct(name);

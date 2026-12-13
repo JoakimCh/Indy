@@ -1,5 +1,6 @@
 import { resolveAstType, typeEquals, typeName, unwrapNullable, typeError as err } from "./types.js";
 import { checkBounds } from "./check-expressions.js";
+import { cloneTree } from "./ast.js";
 
 /**
  * Generic functions are templates. A call works out the type arguments from
@@ -136,7 +137,7 @@ export function instantiateFunction(template, bindings, ctx, makeInfo, span = nu
   const label = template.typeParams.map((p) => typeName(bindings.get(p))).join(", ");
   if (template.instances.has(label)) return template.instances.get(label);
   checkBounds(template.node.typeBounds, template.typeParams, template.typeParams.map((p) => bindings.get(p)), ctx, span, template.shortName);
-  const node = structuredClone(template.node);
+  const node = cloneTree(template.node);
   const owner = template.methodOf ? ctx.structs.get(template.methodOf) : null;
   const scope = new Map(owner?.baseAliases ?? ctx.baseAliases);
   for (const [k, v] of bindings) scope.set(k, v);

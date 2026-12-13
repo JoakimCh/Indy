@@ -221,3 +221,69 @@ export function unary(op, expr, span) {
 export function labeledArg(name, value, span) {
   return { kind: "LabeledArg", name, value, span };
 }
+
+/**
+ * A deep copy of a syntax tree: plain objects, arrays, Maps, and Sets, with a node
+ * that appears twice still one node. Much faster than structuredClone here.
+ */
+export function cloneTree(root) {
+  const copies = new Map();
+  const copy = (x) => {
+    if (x === null || typeof x !== "object") return x;
+    let out = copies.get(x);
+    if (out) return out;
+    if (Array.isArray(x)) {
+      out = new Array(x.length);
+      copies.set(x, out);
+      for (let i = 0; i < x.length; i++) out[i] = copy(x[i]);
+    } else if (x instanceof Map) {
+      out = new Map();
+      copies.set(x, out);
+      for (const [k, v] of x) out.set(copy(k), copy(v));
+    } else if (x instanceof Set) {
+      out = new Set();
+      copies.set(x, out);
+      for (const v of x) out.add(copy(v));
+    } else {
+      out = {};
+      copies.set(x, out);
+      for (const key in x) out[key] = copy(x[key]);
+    }
+    return out;
+  };
+  return copy(root);
+}
+
+const isSpanKey = (key) => key === "span" || key.endsWith("Span");
+
+/**
+ * True when no node of the tree is reached twice, apart from spans, which
+ * nothing changes after the parser makes them. Such a tree can be copied by
+ * cloneSpansShared.
+ */
+export function onlySpansShared(root) {
+  const seen = new Set();
+  const walk = (x) => {
+    if (x === null || typeof x !== "object") return true;
+    if (seen.has(x)) return false;
+    seen.add(x);
+    if (x instanceof Map || x instanceof Set) return false;
+    if (Array.isArray(x)) return x.every(walk);
+    for (const key in x) if (!isSpanKey(key) && !walk(x[key])) return false;
+    return true;
+  };
+  return walk(root);
+}
+
+/** cloneTree for a tree that onlySpansShared approves: its spans are shared with the original, not copied. */
+export function cloneSpansShared(x) {
+  if (x === null || typeof x !== "object") return x;
+  if (Array.isArray(x)) {
+    const out = new Array(x.length);
+    for (let i = 0; i < x.length; i++) out[i] = cloneSpansShared(x[i]);
+    return out;
+  }
+  const out = {};
+  for (const key in x) out[key] = isSpanKey(key) ? x[key] : cloneSpansShared(x[key]);
+  return out;
+}

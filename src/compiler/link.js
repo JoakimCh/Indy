@@ -6,6 +6,7 @@ import { parseSource } from "./parser.js";
 import { TypeError } from "./types.js";
 import { ARENA_MODULE, ARENA_SOURCE } from "./arena.js";
 import { STD_MODULE, STD_SOURCE } from "./std.js";
+import { cloneSpansShared, cloneTree, onlySpansShared } from "./ast.js";
 
 const RESERVED_MODULES = new Set(["global", "env"]);
 
@@ -223,6 +224,22 @@ function tagEntry(program, entryName) {
   }
 }
 
+/**
+ * The standard library and the arena, parsed and named once per process.
+ * Each compile gets its own copy, since checking rewrites the tree in place.
+ */
+const libraries = new Map();
+function libraryModule(source, moduleName) {
+  if (!libraries.has(moduleName)) {
+    const parsed = parseSource(source);
+    mangleModule(parsed, moduleName);
+    libraries.set(moduleName, { parsed, fast: onlySpansShared(parsed) });
+  }
+  const { parsed, fast } = libraries.get(moduleName);
+  return fast ? cloneSpansShared(parsed) : cloneTree(parsed);
+}
+
+
 function mangleModule(bucket, moduleName) {
   if (RESERVED_MODULES.has(moduleName)) {
     fail(`'${moduleName}' is a reserved module name`, bucket.span);
@@ -370,13 +387,9 @@ export function linkProgram(program, options = {}) {
 
   const funcs = [...program.funcs];
   if (program.profile?.name === "systems" && program.memory) {
-    const arena = parseSource(ARENA_SOURCE);
-    mangleModule(arena, ARENA_MODULE);
-    modules.push({ ...arena, name: ARENA_MODULE });
+    modules.push({ ...libraryModule(ARENA_SOURCE, ARENA_MODULE), name: ARENA_MODULE });
   }
-  const std = parseSource(STD_SOURCE);
-  mangleModule(std, STD_MODULE);
-  modules.push({ ...std, name: STD_MODULE });
+  modules.push({ ...libraryModule(STD_SOURCE, STD_MODULE), name: STD_MODULE });
   const structs = [...program.structs];
   const aliases = [...program.aliases];
   const consts = [...program.consts];

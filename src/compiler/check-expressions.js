@@ -35,6 +35,7 @@ import {
   arrayToList, arrayToSet, becomeEquals, becomeMethodCall, becomeNotEq, compareByCmp,
   indexToTypeArgs, qualifyVariant, rangeToSlice,
 } from "./rewrite.js";
+import { cloneTree } from "./ast.js";
 
 const BUILTIN_TYPE_NAMES = new Set([
   "i32", "i64", "u32", "u64", "f64", "bool", "string", "Extern",
@@ -151,7 +152,7 @@ function fillArgs(expr, fn, receiver) {
   params.forEach((p, j) => {
     if (out[j]) return;
     if (!p.default) err(`missing value for '${p.name}' in this call to ${label}`, expr.span);
-    out[j] = structuredClone(p.default);
+    out[j] = cloneTree(p.default);
   });
   expr.args = out;
   expr.argsFilled = true;
