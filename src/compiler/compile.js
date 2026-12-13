@@ -42,6 +42,7 @@ import {
   tyStruct,
 } from "./types.js";
 import { instantiateFunction } from "./generics.js";
+import { fusePipeline } from "./fuse.js";
 import {
   findMethod,
   binaryTypes,
@@ -2248,6 +2249,7 @@ function emitExpression(expr, env, ctx, tools, state, expected = null) {
         state.fnState.expandInline(fn, expr, receiver);
         break;
       }
+      if (fusePipeline(fn, expr, receiver, env, ctx, tools, state)) break;
       const lambdaParams = inlinableLambdas(fn, expr, receiver, state, tools);
       if (lambdaParams) {
         state.fnState.expandInline(fn, expr, receiver, lambdaParams);

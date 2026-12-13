@@ -1,0 +1,25 @@
+struct P
+  name: string
+  age: i32
+
+fn main()
+  mut xs = List[i32]()
+  for i in 0..10
+    xs.push(i)
+  let k = 3
+  print(xs.filter(fn(x) => x % 2 == 0).map(fn(x) => x * k).reduce(0, fn(a, b) => a + b))
+  print(xs.map(fn(x) => x * x).filter(fn(x) => x > 20))
+  print(xs.map(fn(x) => x + 1).count(fn(x) => x % 3 == 0))
+  print(xs.filter(fn(x) => x > 4).any(fn(x) => x == 7))
+  print(xs.filter(fn(x) => x > 4).all(fn(x) => x > 5))
+  print(xs.map(fn(x) => x * 10).find(fn(x) => x > 35))
+  print(xs.map(fn(x) => str(x)).map(fn(s) => s + "!").filter(fn(s) => s.len > 2))
+  mut ps = List[P]()
+  ps.push(P("Ada", 36))
+  ps.push(P("Tim", 12))
+  print(ps.filter(fn(p) => p.age >= 18).map(fn(p) => p.name))
+  mut total = 0
+  xs.map(fn(x) => x * 2).each(fn(x)
+    total += x
+  )
+  print(total)

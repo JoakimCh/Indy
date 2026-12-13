@@ -366,6 +366,8 @@ Calling through a function value costs a little more than a direct call, because
 
 When a lambda is written straight into a call, as in `xs.map(fn(x) => x * 2)`, and the function called is small and only calls it (or passes it on), the optimizer copies that function into the caller and puts the lambda's body where it is called. No closure is made and there is no indirect call, so `map`, `filter`, `reduce`, `each`, `find`, `any`, `all`, and `count` run like a hand-written loop. A lambda kept in a variable first, as in `let f = fn(x) => x * 2`, is a value and is called through it. It all behaves the same either way; only the speed differs.
 
+A chain of these runs as one loop when every lambda in it only computes a value: it has one value after `=>`, reads no `mut` variable, and calls only built-in and library functions. `xs.filter(fn(x) => x > 0).map(fn(x) => x * k).reduce(0, fn(a, b) => a + b)` then makes no List on the way; it tests, scales, and adds each item in turn. `map` and `filter` can start the chain, and it can end in `map`, `filter`, `reduce`, `count`, `any`, `all`, `find`, or `each`. Since such lambdas cannot change anything, the result is the same as running each step over the whole list.
+
 `xs.map[string](f)` gives a generic method's types by hand, for when they cannot be worked out, as with a lambda whose body is on its own lines.
 
 ### Recursion

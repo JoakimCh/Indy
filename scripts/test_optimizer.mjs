@@ -428,6 +428,32 @@ for (const functions of [fanout, fanout.slice().reverse()]) {
 
 const manyFunctions = Array.from({ length: 3_000 }, (_, i) => `export fn f${i}() -> i32\n  ${i}\n`).join("");
 const longString = "Indy→".repeat(30_000);
+// A pipeline of computing lambdas is one loop: no List between the steps.
+{
+  const src = `export fn total(n: i32, k: i32) -> i32
+  let xs = List[i32]()
+  for i in 0..n
+    xs.push(i)
+  xs.filter(fn(x) => x % 2 == 0).map(fn(x) => x * k).reduce(0, fn(a, b) => a + b)
+export fn printed(n: i32) -> i32
+  let xs = List[i32]()
+  for i in 0..n
+    xs.push(i)
+  xs.map(fn(x) => x * 2).count(fn(x) => x > 4)
+`;
+  const wat = compile(src).wat;
+  const ops = (name) => wat.split(`(func $${name} `)[1].split("(func ")[0];
+  for (const name of ["total", "printed"]) {
+    assert.equal(ops(name).match(/struct\.new \$\$std\.List/g).length, 1, `${name} makes only the source List`);
+  }
+  const fast = await instantiate(src, true);
+  const slow = await instantiate(src, false);
+  for (const n of [0, 1, 7, 10]) {
+    assert.equal(fast.total(n, 3), slow.total(n, 3));
+    assert.equal(fast.printed(n), slow.printed(n));
+  }
+}
+
 const large = await instantiate(manyFunctions + `export fn text() -> string\n  "${longString}"\n`, true);
 assert.equal(large.f0(), 0);
 assert.equal(large.f2999(), 2999);
