@@ -552,6 +552,56 @@ export fn sum_to(n: i64) -> i64
   assert.equal(e.sum_to(1000000n), 500000500000n, "a million levels deep runs in constant stack");
 }
 
+// Tail calls: a call whose result leaves the function as it is becomes
+// return_call in both builds; one with work after it stays a call.
+{
+  const src = `
+fn ping(n: i32) -> i32
+  if n == 0 then return 0
+  pong(n - 1)
+
+fn pong(n: i32) -> i32
+  if n == 0
+    1
+  else
+    ping(n - 1)
+
+fn plus_one(n: i32) -> i32
+  ping(n) + 1
+
+fn widen(n: i32) -> i64
+  i64(ping(n))
+
+fn run(f: fn(i32) -> i32, n: i32) -> i32
+  f(n)
+
+export fn deep(n: i32) -> i32
+  ping(n)
+
+export fn through(n: i32) -> i32
+  run(fn(k) => pong(k), n)
+
+export fn both(n: i32) -> i64
+  i64(plus_one(n)) + widen(n)
+`;
+  for (const optimize of [true, false]) {
+    const wat = compile(src, { optimize }).wat;
+    const ops = (name) => wat.split(new RegExp(`\\(func \\$${name}\\b`))[1]?.split("(func ")[0] ?? "";
+    // Optimized, ping is inlined into pong, which then calls itself.
+    assert.match(ops("pong"), /return_call \$p[io]ng/, "a call in a branch that ends the function is a tail call");
+    if (!optimize) {
+      assert.match(ops("plus_one"), /\bcall \$ping/, "a call with work after it stays a call");
+      assert.doesNotMatch(ops("plus_one"), /return_call/);
+      assert.doesNotMatch(ops("widen"), /return_call/, "a result of another type is not a tail call");
+      assert.match(ops("run"), /return_call_ref/, "a call through a function value is a tail call");
+    }
+    const e = await instantiate(src, optimize);
+    assert.equal(e.deep(1000001), 1, "a million calls between two functions run in constant stack");
+    assert.equal(e.through(1000000), 1);
+    assert.equal(e.both(4), 1n);
+  }
+}
+
 const large = await instantiate(manyFunctions + `export fn text() -> string\n  "${longString}"\n`, true);
 assert.equal(large.f0(), 0);
 assert.equal(large.f2999(), 2999);

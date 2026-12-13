@@ -409,7 +409,9 @@ An `Option` or `Result` of a number is a small struct on the heap, but often it 
 
 ### Recursion
 
-A call is a real call. A deep recursion can run out of stack. In an optimized build, a function that returns a call to itself (`return gcd(b, a % b)`, or `if b == 0 then a else gcd(b, a % b)` as its last line) jumps back to its start instead. So does one whose result is `x + self(...)`, `x * self(...)`, or the same with `&`, `|`, or `^`, for `i32` and `i64`. `count(n - 1) + 1` then runs in constant stack for any `n`.
+A call is a real call, and a deep recursion can run out of stack, unless the call is the last thing its function does. A call in tail position, whose result is the function's result as it is, is a WebAssembly tail call: the caller's frame is gone before the callee runs. `return gcd(b, a % b)`, `if n == 0 then true else is_odd(n - 1)` as a last line, and a call through a function value in that place all run in constant stack, in every build, so two functions that call each other can do it a million times. The callee must give exactly the type the caller does.
+
+An optimized build also turns a function that returns a call to itself into a loop that jumps back to its start. So does one whose result is `x + self(...)`, `x * self(...)`, or the same with `&`, `|`, or `^`, for `i32` and `i64`. `count(n - 1) + 1` then runs in constant stack for any `n`, though it is not a tail call.
 
 ### print and str
 

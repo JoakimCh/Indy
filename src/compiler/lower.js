@@ -2,6 +2,7 @@
 import { TypeError, typeError as err, resolveAstType, typeName, tyI32, tyVoid, tyExtern, isWide, wasmKind, isNullable, unwrapNullable, asNullable, refNeedsInit, reprType } from "./types.js";
 import { typeOfExpr, noteType } from "./check-expressions.js";
 import { optimizeFunctions } from "./optimize.js";
+import { useTailCalls } from "./tail-calls.js";
 import { ARENA_MODULE } from "./arena.js";
 import { STD_MODULE } from "./std.js";
 import { closureName } from "../wasm/heap-types.js";
@@ -425,6 +426,13 @@ export function lower(program, ctx, optimize, checkOnly = false) {
       }
     }
   }
+  useTailCalls(funcIris, heapTypes, (types) => {
+    try {
+      return JSON.stringify(types.map(wasmValType));
+    } catch {
+      return null;
+    }
+  });
   for (const fn of funcIris) {
     ensureTypeHeap(fn.returnType);
     for (const local of fn.allLocals) ensureTypeHeap(local.type);

@@ -517,6 +517,10 @@ function encodeInstr(ins, ctx) {
       return [0x0f];
     case "call":
       return bytes(0x10, ...u32(ctx.funcIndex[ins.func]));
+    case "return_call":
+      return bytes(0x12, ...u32(ctx.funcIndex[ins.func]));
+    case "return_call_ref":
+      return bytes(0x15, ...u32(ins.typeIdx));
     case "call_import":
       return bytes(0x10, ...u32(ctx.importIndex[ins.importKey]));
     case "ref.func":

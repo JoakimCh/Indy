@@ -1,0 +1,30 @@
+fn is_even(n: i32) -> bool
+  if n == 0 then return true
+  is_odd(n - 1)
+
+fn is_odd(n: i32) -> bool
+  if n == 0
+    false
+  else
+    is_even(n - 1)
+
+fn count(n: i32, acc: i64) -> i64
+  if n == 0 then return acc
+  count(n - 1, acc + i64(n))
+
+fn apply_n(f: fn(i32) -> i32, n: i32, x: i32) -> i32
+  if n == 0 then return x
+  apply_n(f, n - 1, f(x))
+
+fn bounce(n: i32, step: fn(i32) -> i32) -> i32
+  if n <= 0 then return n
+  step(n)
+
+fn main()
+  print(is_even(1000000))
+  print(is_odd(777777))
+  print(count(1000000, 0))
+  print(apply_n(fn(x) => x + 1, 1000000, 0))
+  mut down: fn(i32) -> i32 = fn(n) => n
+  down = fn(n) => bounce(n - 1, down)
+  print(down(1000000))

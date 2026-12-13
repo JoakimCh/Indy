@@ -207,6 +207,8 @@ function formatInstr(ins, ir, funcImports) {
       return "i32.eqz";
     case "call":
       return `call $${ins.func}`;
+    case "return_call":
+      return `return_call $${ins.func}`;
     case "call_import":
       return `call (; ${ins.importKey} ;)`;
     case "string.const":
@@ -265,6 +267,8 @@ function formatInstr(ins, ir, funcImports) {
       return `ref.func $${ins.func}`;
     case "call_ref":
       return `call_ref ${typeRef(ir, ins.typeIdx)}`;
+    case "return_call_ref":
+      return `return_call_ref ${typeRef(ir, ins.typeIdx)}`;
     case "ref.cast":
       return `ref.cast (ref ${ins.nullable ? "null " : ""}${typeRef(ir, ins.typeIdx)})`;
     case "ref.test":
