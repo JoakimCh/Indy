@@ -60,16 +60,16 @@ Indy is the compiled Wasm from `scripts/bench.mjs`. JavaScript is the same algor
 
 | Task | JS ms | Indy ms | Indy × JS | C ms | C × JS |
 |---|---:|---:|---:|---:|---:|
-| Recursive fib(32) | 25.880 | 11.589 | 0.45× | 11.710 | 0.45× |
-| Integer mix, 5,000,000 steps | 7.457 | 5.624 | 0.75× | 1.231 | 0.17× |
-| Sieve of primes below 100,000 | 0.793 | 0.593 | 0.75× | 0.205 | 0.26× |
-| Mandelbrot checksum 120×80, 40 iterations | 0.514 | 0.428 | 0.83× | 0.473 | 0.92× |
+| Recursive fib(32) | 26.160 | 10.718 | 0.41× | 11.118 | 0.43× |
+| Integer mix, 5,000,000 steps | 7.428 | 5.651 | 0.76× | 1.380 | 0.19× |
+| Sieve of primes below 100,000 | 0.772 | 0.795 | 1.03× | 0.250 | 0.32× |
+| Mandelbrot checksum 120×80, 40 iterations | 0.545 | 0.457 | 0.84× | 0.504 | 0.93× |
 
 ### What the numbers are saying
 
-Indy and JavaScript land in the same order of magnitude on numeric work. On this machine the tight integer loop takes Indy 0.75× as long as JavaScript, and C 0.17×. The sieve, which allocates a fresh array every call in Indy and JavaScript, is 0.75× for Indy and 0.26× for C, which only clears a static buffer. The Mandelbrot escape loop takes Indy 0.83× as long as JavaScript, and C 0.92×.
+Indy and JavaScript land in the same order of magnitude on numeric work. On this machine the tight integer loop takes Indy 0.76× as long as JavaScript, and C 0.19×. The sieve, which allocates a fresh array every call in Indy and JavaScript, is 1.03× for Indy and 0.32× for C, which only clears a static buffer. The Mandelbrot escape loop takes Indy 0.84× as long as JavaScript, and C 0.93×.
 
-Recursive Fibonacci is where Wasm pulls ahead of JavaScript: Indy takes 0.45× as long, C 0.45×. That kernel is almost nothing but calls, and a Wasm call is cheaper here than a JavaScript call. Both compilers turn the second call, `fib(n - 1) + fib(n - 2)`, into a loop that adds into an accumulator, so only half the calls remain.
+Recursive Fibonacci is where Wasm pulls ahead of JavaScript: Indy takes 0.41× as long, C 0.43×. That kernel is almost nothing but calls, and a Wasm call is cheaper here than a JavaScript call. Both compilers turn the second call, `fib(n - 1) + fib(n - 2)`, into a loop that adds into an accumulator, so only half the calls remain.
 
 The integer mix is where C stays ahead. Each step is `s = s * 33 + i`, so every step waits for the one before it. Clang rewrites the recurrence algebraically to compute several steps at once from `33^k` and partial sums of `i`. That breaks the dependency chain. Indy keeps the steps in order and is bound by the latency of one multiply and one add per step. The [hashes and ciphers](#hashes-and-ciphers-against-c) above are closer to real code.
 

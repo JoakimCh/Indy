@@ -88,14 +88,13 @@ export fn run() -> i32
   while y < H
     mut x = 0
     while x < W
-      let cr = -0.5 + (i32_f64(x) / i32_f64(W) - 0.5) * 3.2
-      let ci = 0.0 + (i32_f64(y) / i32_f64(H) - 0.5) * 3.2 * i32_f64(H) / i32_f64(W)
+      let cr = -0.5 + (f64(x) / f64(W) - 0.5) * 3.2
+      let ci = 0.0 + (f64(y) / f64(H) - 0.5) * 3.2 * f64(H) / f64(W)
       sum = sum + escape(cr, ci)
       x = x + 1
     y = y + 1
   sum
 
-extern fn i32_f64(n: i32) -> f64
 `,
 };
 
@@ -156,8 +155,7 @@ const JS = {
 
 async function loadIndy(source) {
   const { bytes, neededEnv } = compile(source);
-  const extra = { i32_f64: (n) => n };
-  const inst = await instantiateIndy(bytes, () => {}, neededEnv, extra);
+  const inst = await instantiateIndy(bytes, () => {}, neededEnv);
   return inst.exports.run;
 }
 
