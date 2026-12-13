@@ -1245,6 +1245,8 @@ fn area(s: Shape) -> f64
 
 A match that gives a value must cover every variant, or end with `_ =>`. If you add a variant later, the compiler points at every match that misses it. A pattern may also be written in full, `Shape.Circle(r)`, and an arm can add a guard: `Circle(r) if r > 10.0 => "big"`.
 
+`==` and `!=` compare two enum values whole: the same variant with equal values. Numbers and text compare by value, a struct with an `eq` method by that method, and other structs by whether they are the same one. So `opt == None`, `r == Ok(3)`, and comparing two trees all work.
+
 An enum can contain itself, which makes trees:
 
 ```text

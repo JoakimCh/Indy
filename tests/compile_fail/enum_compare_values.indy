@@ -3,4 +3,4 @@ enum Shape
   Empty
 
 fn main()
-  print(Shape.Empty == Shape.Empty)
+  print(Shape.Empty < Shape.Empty)

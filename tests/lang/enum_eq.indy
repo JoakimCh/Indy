@@ -1,0 +1,38 @@
+struct P
+  x: i32
+
+fn P.eq(self, other: P) -> bool
+  self.x == other.x
+
+enum Shape
+  Circle(r: f64)
+  Rect(w: f64, h: f64)
+  Dot
+
+enum Tree
+  Leaf
+  Node(left: Tree, value: i32, right: Tree)
+
+fn find(n: i32) -> Option[P]
+  if n > 0 then Some(P(n)) else None
+
+fn main()
+  print(Shape.Circle(1.0) == Shape.Circle(1.0))
+  print(Shape.Circle(1.0) == Shape.Circle(2.0))
+  print(Shape.Rect(1.0, 2.0) != Shape.Dot)
+  print(Shape.Dot == Shape.Dot)
+  let t1 = Tree.Node(Tree.Leaf, 1, Tree.Node(Tree.Leaf, 2, Tree.Leaf))
+  let t2 = Tree.Node(Tree.Leaf, 1, Tree.Node(Tree.Leaf, 2, Tree.Leaf))
+  print(t1 == t2)
+  print(t1 == Tree.Leaf)
+  print(find(3) == Some(P(3)))
+  print(find(3) == None)
+  print(find(0) == None)
+  print(None == find(0))
+  let n: Option[i32] = Some(4)
+  print(n == Some(4))
+  print(n != Some(5))
+  let r: Result[i32, string] = Err("x")
+  print(r == Err("x"))
+  print(r == Ok(1))
+  print("ab".parse_i32() == Ok(3))

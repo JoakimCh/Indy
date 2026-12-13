@@ -1,1 +1,1 @@
-compare Shape values with match
+Shape values support only == and !=; use match to look inside

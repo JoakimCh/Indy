@@ -42,6 +42,7 @@ import {
 } from "./types.js";
 import { instantiateFunction } from "./generics.js";
 import {
+  findMethod,
   binaryTypes,
   checkIndex,
   checkMatch,
@@ -2231,8 +2232,9 @@ function emitExpression(expr, env, ctx, tools, state, expected = null) {
       }
       const { left: lt, right: rt } = binaryTypes(expr, env, ctx, tools, expected);
       if (tools.optimize && isInt(lt) && emitIdiom(expr, lt, env, ctx, tools, state)) break;
-      emitExpression(expr.left, env, ctx, tools, state, isInt(lt) ? lt : null);
-      emitExpression(expr.right, env, ctx, tools, state, isInt(rt) ? rt : null);
+      const hinted = (x) => (isInt(x) || x.kind === "struct" ? x : null);
+      emitExpression(expr.left, env, ctx, tools, state, hinted(lt));
+      emitExpression(expr.right, env, ctx, tools, state, hinted(rt));
       if (t.kind === "f32x4") {
         body.push({ op: `f32x4.${SIMD_ARITHMETIC.get(expr.op)}` });
         break;
@@ -2241,6 +2243,12 @@ function emitExpression(expr, env, ctx, tools, state, expected = null) {
         // compare gives -1, 0, or 1 in UTF-16 code unit order.
         body.push({ op: "call_import", importKey: "wasm:js-string.compare" }, { op: "i32.const", value: 0 });
         body.push({ op: numberOp(expr.op, tyI32()) });
+        break;
+      }
+      if (lt.kind === "struct" && ctx.structs.get(lt.name)?.enum) {
+        // Enums with values are equal when they are the same variant with equal values.
+        emitValueEq(lt, ctx, tools, state);
+        if (expr.op === "!=") body.push({ op: "i32.eqz" });
         break;
       }
       if (isRefType(lt)) {
@@ -3386,6 +3394,74 @@ function emitEnumStrBody(t, ctx, tools, state) {
     body.push({ op: "else" });
   });
   for (let i = 1; i < variants.length; i++) body.push({ op: "end" });
+}
+
+/**
+ * Replaces two values of type t on the stack with whether they are equal:
+ * by value for numbers, strings and enums with values, by a struct's eq
+ * method when it has one, and by identity for other references.
+ */
+function emitValueEq(t, ctx, tools, state) {
+  const { body } = state;
+  const def = t.kind === "struct" ? ctx.structs.get(t.name) : null;
+  if (def?.enum) {
+    const name = tools.helper(`$eq.${t.name}`, [asNullable(t), asNullable(t)], tyBool(), (helperState, helperTools) => {
+      emitEnumEqBody(t, def, ctx, helperTools, helperState);
+    });
+    body.push({ op: "call", func: name });
+    return;
+  }
+  if (t.kind === "struct") {
+    const eq = findMethod(t, "eq", ctx);
+    if (eq && !eq.generic && eq.params.length === 2 && typeEquals(eq.params[1].type, t) && eq.returnType.kind === "bool") {
+      body.push({ op: "call", func: eq.name });
+      return;
+    }
+  }
+  if (t.kind === "string") return body.push({ op: "call_import", importKey: "env.__indy_ref_eq" });
+  if (isRefType(t)) return body.push({ op: "ref.eq" });
+  if (t.kind === "f64") return body.push({ op: "f64.eq" });
+  body.push({ op: `${wasmKind(t.kind === "bool" ? "i32" : t)}.eq` });
+}
+
+function emitEnumEqBody(t, def, ctx, tools, state) {
+  const { body } = state;
+  const [a, b] = [0, 1];
+  const inner = nullReps.get(def.name);
+  if (inner) {
+    // Option stored as a nullable value: both None, or both Some with equal values.
+    body.push({ op: "local.get", index: a }, { op: "ref.is_null" }, { op: "local.get", index: b }, { op: "ref.is_null" }, { op: "i32.or" });
+    body.push({ op: "if", result: null });
+    body.push({ op: "local.get", index: a }, { op: "ref.is_null" }, { op: "local.get", index: b }, { op: "ref.is_null" }, { op: "i32.and" }, { op: "return" });
+    body.push({ op: "end" });
+    body.push({ op: "local.get", index: a }, { op: "ref.as_non_null" }, { op: "local.get", index: b }, { op: "ref.as_non_null" });
+    emitValueEq(inner, ctx, tools, state);
+    body.push({ op: "return" });
+    return;
+  }
+  const typeIdx = tools.ensureStructHeap(def.name);
+  const field = (local, slot, type) => {
+    body.push({ op: "local.get", index: local }, { op: "struct.get", typeIdx, fieldIdx: slot });
+    if (refNeedsInit(type)) body.push({ op: "ref.as_non_null" });
+  };
+  body.push({ op: "local.get", index: a }, { op: "local.get", index: b }, { op: "ref.eq" }, { op: "if", result: null });
+  body.push({ op: "i32.const", value: 1 }, { op: "return" }, { op: "end" });
+  field(a, 0, tyI32());
+  field(b, 0, tyI32());
+  body.push({ op: "i32.ne" }, { op: "if", result: null }, { op: "i32.const", value: 0 }, { op: "return" }, { op: "end" });
+  for (const v of def.enum.variants) {
+    if (!v.fields.length) continue;
+    field(a, 0, tyI32());
+    body.push({ op: "i32.const", value: v.tag }, { op: "i32.eq" }, { op: "if", result: null });
+    for (const f of v.fields) {
+      field(a, f.slot, f.type);
+      field(b, f.slot, f.type);
+      emitValueEq(f.type, ctx, tools, state);
+      body.push({ op: "i32.eqz" }, { op: "if", result: null }, { op: "i32.const", value: 0 }, { op: "return" }, { op: "end" });
+    }
+    body.push({ op: "end" });
+  }
+  body.push({ op: "i32.const", value: 1 }, { op: "return" });
 }
 
 /** The heap type of an enum's struct: null for a plain enum and for an Option stored as a nullable value. */

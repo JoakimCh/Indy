@@ -659,9 +659,18 @@ export function binaryTypes(expr, env, ctx, tools, expected) {
   // An integer literal takes its type from the other operand, or from the
   // surrounding expression when both sides are literals.
   const context = INTEGER_BINARY.has(expr.op) && isInt(expected) ? expected : null;
-  let left = typeOfExpr(expr.left, env, ctx, tools, context);
   const matching = INTEGER_BINARY.has(expr.op) || COMPARISONS.has(expr.op);
-  const right = typeOfExpr(expr.right, env, ctx, tools, matching && isInt(left) ? left : context);
+  // opt == None: a bare None or Err takes its type from the other side.
+  const hint = (t) => (matching && (isInt(t) || (COMPARISONS.has(expr.op) && t.kind === "struct")) ? t : context);
+  let left;
+  try {
+    left = typeOfExpr(expr.left, env, ctx, tools, context);
+  } catch (error) {
+    if (!COMPARISONS.has(expr.op) || !String(error.detail).startsWith("cannot tell which")) throw error;
+    const right = typeOfExpr(expr.right, env, ctx, tools, context);
+    return { left: typeOfExpr(expr.left, env, ctx, tools, right), right };
+  }
+  const right = typeOfExpr(expr.right, env, ctx, tools, hint(left));
   if (matching && left.kind === "i32" && isInt(right) && right.kind !== "i32") {
     left = typeOfExpr(expr.left, env, ctx, tools, right);
   }
@@ -1157,7 +1166,7 @@ function checkExpression(expr, env, ctx, tools, expected) {
           }
           return typeOfExpr(expr, env, ctx, tools, expected);
         }
-        if (lt.kind === "struct" && enumOf(lt, ctx)) err(`compare ${typeName(lt)} values with match`, expr.span);
+        if (lt.kind === "struct" && enumOf(lt, ctx) && expr.op !== "==" && expr.op !== "!=") err(`${typeName(lt)} values support only == and !=; use match to look inside`, expr.span);
         if (isRefType(lt) && expr.op !== "==" && expr.op !== "!=" && !(lt.kind === "string" && rt.kind === "string")) {
           const def = lt.kind === "struct" ? ctx.structs.get(lt.name) : null;
           if (def?.placeholder) err(`${def.shortName} has no order for ${expr.op}: ${def.promise}. Ord gives one.`, expr.span);
