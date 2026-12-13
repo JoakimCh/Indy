@@ -740,7 +740,13 @@ function checkExpression(expr, env, ctx, tools, expected) {
         const errT = def.typeArgs[1];
         if (retKind !== "$std.Result") err(`? hands an Err to the caller, so this function must return a Result[..., ${typeName(errT)}]`, expr.span);
         const retErr = ctx.structs.get(ret.name).typeArgs[1];
-        if (!typeEquals(errT, retErr)) err(`? would hand on an error of type ${typeName(errT)}, but this function's errors are ${typeName(retErr)}`, expr.span);
+        if (!typeEquals(errT, retErr)) {
+          expr.convert = errorConversion(errT, retErr, ctx);
+          if (!expr.convert) {
+            err(`? would hand on an error of type ${typeName(errT)}, but this function's errors are ${typeName(retErr)}. ` +
+              `It can turn errors into text for a string, or into the variant of an enum that holds a ${typeName(errT)}.`, expr.span);
+          }
+        }
       } else if (retKind !== "$std.Option") {
         err("? hands None to the caller, so this function must return an Option", expr.span);
       }
@@ -1284,6 +1290,19 @@ function joinStdVariants(exprs, typeAt, env, ctx, tools) {
   const template = ctx.structs.get(`$std.${owner}`);
   if (!template || !template.typeParams.every((p) => found.has(p))) return null;
   return instantiateStruct(template, template.typeParams.map((p) => found.get(p)), ctx.structs, ctx.profile, exprs[0].span);
+}
+
+/**
+ * How ? turns an error of type from into one of type to: { str: true } for
+ * text, or { variant } for the one variant of the enum to that holds just a
+ * from. Null if neither applies.
+ */
+function errorConversion(from, to, ctx) {
+  if (to.kind === "string" && canStringify(from, ctx)) return { str: true };
+  const info = enumOf(to, ctx);
+  if (!info || to.kind !== "struct") return null;
+  const fits = info.variants.filter((v) => v.fields.length === 1 && typeEquals(v.fields[0].type, from));
+  return fits.length === 1 ? { variant: fits[0] } : null;
 }
 
 const MATCHABLE = new Set(["i32", "u32", "i64", "u64", "bool", "string"]);

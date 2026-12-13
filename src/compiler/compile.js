@@ -3291,12 +3291,24 @@ function emitTry(expr, env, ctx, tools, state) {
     return;
   }
   body.push({ op: "i32.const", value: retBad.tag });
-  for (let slot = 1; slot < retDef.fields.length; slot++) {
-    if (bad.fields.length && retBad.fields[0].slot === slot) {
-      body.push({ op: "local.get", index: held }, { op: "struct.get", typeIdx: defIdx, fieldIdx: bad.fields[0].slot });
-    } else {
-      emitZero(retDef.fields[slot].type, tools, body);
+  // The error as the caller's error type: as it is, as text, or in a variant.
+  const emitError = () => {
+    body.push({ op: "local.get", index: held }, { op: "struct.get", typeIdx: defIdx, fieldIdx: bad.fields[0].slot });
+    const errT = bad.fields[0].type;
+    if (refNeedsInit(errT) && expr.convert) body.push({ op: "ref.as_non_null" });
+    if (expr.convert?.str) emitStrOfTop(errT, ctx, tools, state);
+    if (expr.convert?.variant) {
+      const target = retBad.fields[0].type;
+      const local = state.addLocal(`$err${state.locals.length}`, errT, true);
+      body.push({ op: "local.set", index: local });
+      const arg = { kind: "Ident", name: "$err", span: expr.span };
+      state.hoisted.set(arg, local);
+      emitVariant({ def: ctx.structs.get(target.name), variant: expr.convert.variant, args: [arg] }, env, ctx, tools, state);
     }
+  };
+  for (let slot = 1; slot < retDef.fields.length; slot++) {
+    if (bad.fields.length && retBad.fields[0].slot === slot) emitError();
+    else emitZero(retDef.fields[slot].type, tools, body);
   }
   body.push({ op: "struct.new", typeIdx: tools.ensureStructHeap(retDef.name) });
   emitReturn(state);

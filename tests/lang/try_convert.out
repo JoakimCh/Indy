@@ -1,0 +1,6 @@
+Ok(42)
+Err(Parse("x" is not an i32))
+Ok(4)
+Err(Missing(9))
+Ok(2)
+Err(7)

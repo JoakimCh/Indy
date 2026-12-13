@@ -1356,6 +1356,18 @@ match parse_size("3x4")
 
 `x?` is the value inside `x` when `x` is `Ok` or `Some`. When `x` is `Err` or `None`, the function returns it straight away. So `?` only works in a function that returns a `Result` with the same error type, or an `Option`. In a lambda, it returns from the lambda.
 
+When the error types differ, `?` converts the error in two cases. If the function's errors are `string`, the error is turned into its text. If they are an enum with exactly one variant that holds just that error type, the error goes into that variant:
+
+```text
+enum AppError
+  Parse(message: string)
+  Missing(key: i32)
+
+fn load(text: string) -> Result[i32, AppError]
+  let n = text.parse_i32()?          # an Err(string) becomes Err(AppError.Parse(...))
+  Ok(n)
+```
+
 A `None` on its own does not say which `Option` it is. Give it a place with a type, as in `let o: Option[string] = None`, or return it from a function. The same goes for an `Ok` or `Err` that carries only one of its two types.
 
 `Option[T]` works for any `T`, including numbers. When `T` is a `string`, an array, or a struct (`List` and `Map` included), an `Option[T]` costs nothing extra: it is stored as a reference that may be null, so `Some(x)` is just `x` and `None` is null. It runs as fast as `T?`, and it still prints as `Some(...)` and works with `match`, `if let`, and `?`. `Option[i32]` and other `Option`s of numbers are a small struct. `T?` is a reference that may be `null`, but only `string`, `Extern`, arrays, and structs can be nullable.

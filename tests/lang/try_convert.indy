@@ -1,0 +1,24 @@
+enum AppError
+  Parse(message: string)
+  Missing(key: i32)
+
+fn num(s: string) -> Result[i32, AppError]
+  let n = s.parse_i32()?
+  Ok(n * 2)
+
+fn lookup(k: i32) -> Result[i32, i32]
+  if k > 3 then Err(k) else Ok(k)
+
+fn both(s: string, k: i32) -> Result[i32, AppError]
+  Ok(num(s)? + lookup(k)?)
+
+fn text(k: i32) -> Result[i32, string]
+  Ok(lookup(k)? + 1)
+
+fn main()
+  print(num("21"))
+  print(num("x"))
+  print(both("1", 2))
+  print(both("1", 9))
+  print(text(1))
+  print(text(7))
