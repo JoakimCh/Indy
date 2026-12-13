@@ -33,7 +33,7 @@ Always available to the compiler host:
 - `__indy_ref_eq` — string and `Extern` equality for modules that use it
 - `__indy_panic` — throws an `IndyPanic` error (exported from `indy-runtime.js`) for `panic` and failed `assert`
 
-To say where a panic or trap happened, pass the error and the module's bytes to `describeError(error, bytes)` (from `indy.js` or `indy-runtime.js`). It gives `panic: index out of range at game.indy:42`. `sourceLocation(error, bytes)` gives just `{ line, file }`. Both read the `indy.lines` custom section the compiler adds; a module built with `--no-lines` has none, and the message has no place.
+A panic throws an `IndyPanic`; a trap (an index past the end of an array, a division by zero, too much recursion) throws a `WebAssembly.RuntimeError`. See [Where an error happened](#where-an-error-happened) for turning either into `panic: index out of range at game.indy:42`.
 - `__indy_str_*` — string methods that JavaScript already does well (`find`, `upper`, `trim`, `replace`, reading an `f64`)
 
 A module imports only the ones it uses.
@@ -90,6 +90,30 @@ The compiler result and CLI sidecar JSON both report the source `profile`. Use `
 
 Modules using vector operations require a Wasm engine that supports SIMD. They use the same runtime and need no additional host imports for SIMD. Pass offsets and lengths across the JavaScript interface when sharing vector buffers.
 
+## Where an error happened
+
+The `.wasm` has no line numbers in it. They live in a source map, a standard `.map` file that `indy compile` and `indy build` write next to the module (`game.wasm.map`; `--no-map` skips it). Deploy it next to the `.wasm` if you want errors to say where they happened.
+
+```js
+import { load, explainError } from "./indy-runtime.js";
+
+const { step } = await load("./game.wasm");
+try {
+  step();
+} catch (error) {
+  // Fetches game.wasm.map the first time, and only when something failed.
+  console.error(await explainError(error, "./game.wasm"));   // panic: index out of range at game.indy:42
+}
+```
+
+With a map in hand, `describeError(error, map)` does the same without waiting, and `sourceLocation(error, map)` gives `{ line, file }`. A module from `loadWasm` or `instantiateWasm` has `mod.explainError(error)`; one compiled from source with `indy.js` has `mod.describeError(error)`, since it already holds its map. `compile()` returns the map as `result.sourceMap`.
+
+The map also holds your source, so a page that serves it lets anyone read your `.indy` code. Leave it out of the deploy if that matters.
+
+### Browser DevTools
+
+`indy compile --debug` (or `build --debug`) adds two small sections to the `.wasm`: function and local names, so stack traces say `at step` instead of `wasm-function[4]`, and the map's address, so Chrome and Firefox DevTools find `game.wasm.map` by themselves. DevTools then shows your `.indy` file: stack traces point at its lines, and you can set breakpoints and step through it. Without `--debug` the module has neither section.
+
 ## CLI
 
 ```bash
@@ -97,7 +121,7 @@ node scripts/indy.mjs run examples/lab/hello.indy
 node scripts/indy.mjs check examples/lab/hello.indy examples/lab/arrays.indy
 node scripts/indy.mjs fmt --check examples/lab/hello.indy
 node scripts/indy.mjs build examples/lab/web_bounce.indy --out-dir dist
-# writes dist/web_bounce.wasm + dist/web_bounce.json (neededEnv meta)
+# writes dist/web_bounce.wasm, dist/web_bounce.json (neededEnv meta), and dist/web_bounce.wasm.map
 ```
 
 `check` compiles and validates each file without running it or creating build artifacts. `fmt --write` applies formatting in place.

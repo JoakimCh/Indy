@@ -587,9 +587,10 @@ function formatRunError(e) {
 
 async function runIndyMain() {
   let bytes;
+  let sourceMap;
   try {
     let neededEnv;
-    ({ bytes, neededEnv } = compileCurrent());
+    ({ bytes, neededEnv, sourceMap } = compileCurrent());
     setConsole("");
     applyFocusPanel("console");
     // Math/time helpers match lab smoke; page-private externs still need Run (page).
@@ -599,8 +600,8 @@ async function runIndyMain() {
     setGlobal(`Ran main · ${bytes.length} B`);
   } catch (e) {
     // A panic or trap: point at the line it happened on.
-    const where = bytes && !e?.span ? sourceLocation(e, bytes) : null;
-    const described = bytes && !e?.span ? describeError(e, bytes) : null;
+    const where = bytes && !e?.span ? sourceLocation(e, sourceMap) : null;
+    const described = bytes && !e?.span ? describeError(e, sourceMap) : null;
     const shown = where ? { line: where.line, col: 1, message: described } : e;
     const loc = parseErrorLoc(shown);
     if (loc.line != null) showIndyError(shown);
@@ -652,7 +653,7 @@ async function runIndyTests() {
         appendConsole(`ok    ${test.name}`);
       } catch (e) {
         failed++;
-        appendConsole(`FAIL  ${test.name}: ${describeError(e, bytes).replace(/^panic: /, "")}`);
+        appendConsole(`FAIL  ${test.name}: ${describeError(e, result.sourceMap).replace(/^panic: /, "")}`);
       }
     }
     appendConsole(`${result.tests.length - failed} passed, ${failed} failed`);

@@ -23,11 +23,13 @@ import {
   loadWasm,
   describeError,
   sourceLocation,
+  loadSourceMap,
 } from "./host.js";
 
 export {
   describeError,
   sourceLocation,
+  loadSourceMap,
   compileSource as compile,
   COMPILE_OPTIONS,
   createImports,
@@ -51,6 +53,7 @@ function wrapCompiled(source, compiled, instance) {
   const mod = wrapInstance(instance, {
     bytes: compiled.bytes,
     neededEnv: compiled.neededEnv,
+    sourceMap: compiled.sourceMap,
   });
   mod.source = source;
   mod.wat = compiled.wat;
@@ -69,6 +72,7 @@ export function compileCached(source) {
     wat: result.wat,
     neededEnv: result.neededEnv,
     exports: result.exports,
+    sourceMap: result.sourceMap,
   };
   compileCache.set(source, entry);
   return entry;

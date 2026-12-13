@@ -211,11 +211,15 @@ export function assemble(ir, options = {}) {
     parts.push(new Uint8Array(section(9, vec([declared], (b) => b))));
   }
   // Where the code section's bodies start, so line marks can be made into
-  // offsets in the whole module, as a Wasm stack trace gives them.
+  // offsets in the whole module, as a Wasm stack trace and a source map give them.
   const before = parts.reduce((n, p) => n + p.length, 0);
   const codeStart = before + 1 + u32(codeSection.length).length + u32(bodies.length).length;
   parts.push(new Uint8Array(section(10, codeSection)));
-  if (options.lines && lineMarks.some((m) => m.line)) parts.push(new Uint8Array(lineSection(lineMarks, bodies, codeStart)));
+  if (options.lines) options.lines.push(...absoluteMarks(lineMarks, bodies, codeStart));
+  // Debugging extras, only when asked for: function and local names, and
+  // where the source map is.
+  if (options.names) parts.push(new Uint8Array(nameSection(ir, funcImportCount)));
+  if (options.sourceMappingURL) parts.push(new Uint8Array(customSection("sourceMappingURL", name(options.sourceMappingURL))));
 
   return concatBytes(parts);
 }
@@ -229,45 +233,37 @@ function typeKey(t) {
   return t.kind;
 }
 
-/**
- * The custom section "indy.lines": for each place where the source line
- * changes, the offset in the module, the line, and the file, each offset
- * and line as the step from the entry before. Line 0 means
- * code without a line of its own (the library's), so a stack trace looks
- * further out.
- */
-function lineSection(marks, bodies, codeStart) {
-  const files = [];
-  const fileIndex = new Map();
+/** Line marks with offsets in the whole module: { offset, line, col, file }. */
+function absoluteMarks(marks, bodies, codeStart) {
   const starts = [];
   let at = codeStart;
   for (const body of bodies) {
     starts.push(at);
     at += body.length;
   }
-  const entries = marks.map((m) => {
-    if (m.file && !fileIndex.has(m.file)) {
-      files.push(m.file);
-      fileIndex.set(m.file, files.length);
-    }
-    return [starts[m.fn] + m.offset, m.line, m.file ? fileIndex.get(m.file) : 0];
-  });
-  const nameBytes = [...new TextEncoder().encode("indy.lines")];
-  const payload = bytes(
-    u32(nameBytes.length), nameBytes,
-    vec(files, (f) => { const b = [...new TextEncoder().encode(f)]; return bytes(u32(b.length), b); }),
-    // Each entry is the step from the one before: offset, line (signed), file.
-    vec(entries.map((e, i) => [e[0] - (entries[i - 1]?.[0] ?? 0), e[1] - (entries[i - 1]?.[1] ?? 0), e[2]]),
-      ([offset, line, file]) => bytes(u32(offset), s32(line), u32(file))),
-  );
-  return bytes(0x00, u32(payload.length), payload);
+  return marks.map((m) => ({ offset: starts[m.fn] + m.offset, line: m.line, col: m.col, file: m.file }));
 }
 
-/** Whether a stack trace can point at this instruction: it calls, or it can trap. */
-function canBeInTrace(op) {
-  return op.startsWith("call") || op.startsWith("array.") || op.startsWith("struct.") ||
-    op.startsWith("ref.as") || op.startsWith("ref.cast") || op.startsWith("memory.") ||
-    op === "unreachable" || op === "throw" || /\.(load|store)|div|rem|trunc_f/.test(op);
+function customSection(title, payload) {
+  const content = bytes(name(title), payload);
+  return bytes(0x00, u32(content.length), content);
+}
+
+/** The standard "name" section: function names, and each function's local names. */
+function nameSection(ir, funcImportCount) {
+  const functions = [
+    ...ir.imports.map((im, i) => [i, `${im.module}.${im.name}`]),
+    ...ir.functions.map((fn, i) => [funcImportCount + i, fn.name]),
+  ];
+  const funcNames = vec(functions, ([index, text]) => bytes(u32(index), name(text)));
+  const locals = vec(ir.functions.map((fn, i) => [funcImportCount + i, fn]), ([index, fn]) => {
+    const names = [
+      ...(fn.allLocals ?? []).slice(0, fn.params.length).map((l, j) => [j, l.name]),
+      ...fn.locals.map((l, j) => [fn.params.length + j, l.name]),
+    ].filter(([, n]) => n);
+    return bytes(u32(index), vec(names, ([j, n]) => bytes(u32(j), name(n))));
+  });
+  return customSection("name", bytes(0x01, u32(funcNames.length), funcNames, 0x02, u32(locals.length), locals));
 }
 
 function encodeBody(fn, ctx, lineMarks = []) {
@@ -288,20 +284,21 @@ function encodeBody(fn, ctx, lineMarks = []) {
   const marks = [];
   let lastLine = 0;
   let lastFile = null;
-  // Only an instruction that calls or can trap can be where a stack trace
-  // points, so only those need a line. Code with no line of its own (the
+  // Where each source line's code starts. Code with no line of its own (the
   // library's, copied in) counts as the line before it. Every function starts
-  // at line 0, which sends a trace on to the caller.
-  marks.push({ fn: fnIndex, offset: 0, line: 0, file: null });
+  // at line 0, which sends a stack trace on to the caller.
+  marks.push({ fn: fnIndex, offset: 0, line: 0, col: 0, file: null });
   let line = 0;
+  let col = 0;
   let file = null;
   for (const ins of fn.body) {
     if (ins.line !== undefined) {
       line = ins.line;
+      col = ins.col ?? 1;
       file = ins.file ?? null;
     }
-    if ((line !== lastLine || file !== lastFile) && canBeInTrace(ins.op)) {
-      marks.push({ fn: fnIndex, offset: code.length, line, file });
+    if (line !== lastLine || file !== lastFile) {
+      marks.push({ fn: fnIndex, offset: code.length, line, col, file });
       lastLine = line;
       lastFile = file;
     }

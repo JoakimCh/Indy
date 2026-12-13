@@ -63,6 +63,7 @@ import { STD_MODULE } from "./std.js";
 import { closureName } from "../wasm/heap-types.js";
 import { SIMD_ARITHMETIC, SIMD_BUILTINS } from "./simd.js";
 import { emitWat } from "./emit_wat.js";
+import { buildSourceMap } from "./source-map.js";
 import { assemble } from "../wasm/assemble.js";
 
 /** JavaScript string builtins (the `wasm:js-string` module), imported when used. */
@@ -137,16 +138,33 @@ function intrinsicSigOk(intr, params, returnType) {
   return returnType.kind === intr.ret.kind;
 }
 
+/**
+ * Compiles Indy source to Wasm. The result's `sourceMap` says which line
+ * each piece of code came from; it is never inside `bytes`. Options:
+ * - `debug`: add the standard name section (function and local names);
+ * - `sourceMapUrl`: add a sourceMappingURL section naming the map, so
+ *   browser DevTools finds it.
+ */
 export function compile(source, options = {}) {
-  const program = linkProgram(parseSource(source, options.file), options);
+  // The text of each file, so the source map can carry it.
+  const baseName = (path) => String(path).split(/[\\/]/).pop();
+  const sources = new Map([[options.file ? baseName(options.file) : "", source]]);
+  const readFile = options.readFile && ((path) => {
+    const text = options.readFile(path);
+    sources.set(baseName(path), text);
+    return text;
+  });
+  const program = linkProgram(parseSource(source, options.file), { ...options, readFile });
   const ctx = analyze(program);
   const ir = lower(program, ctx, options.optimize !== false);
   const wat = emitWat(ir);
-  const bytes = assemble(ir, { lines: options.lines !== false });
+  const lines = [];
+  const bytes = assemble(ir, { lines, names: !!options.debug, sourceMappingURL: options.sourceMapUrl });
+  const sourceMap = buildSourceMap(lines, sources, options.file ? baseName(options.file).replace(/\.indy$/i, ".wasm") : undefined);
   const neededEnv = ir.imports.filter((im) => im.module === "env").map((im) => im.name);
   const exportNames = ir.exports.map((e) => e.name);
   const tests = options.tests ? (program.tests ?? []).map((fn) => ({ export: fn.name, name: fn.testName })) : [];
-  return { program, ir, wat, bytes, neededEnv, exports: exportNames, profile: ctx.profile, tests };
+  return { program, ir, wat, bytes, sourceMap, neededEnv, exports: exportNames, profile: ctx.profile, tests };
 }
 
 /** Checks the interfaces of struct instances made since the last time. */
@@ -3657,6 +3675,7 @@ function emitStmt(stmt, ctxx) {
   for (let i = start; i < body.length; i++) {
     if (body[i].line === undefined) {
       body[i].line = line;
+      body[i].col = stmt.span.col;
       if (file) body[i].file = file;
     }
   }

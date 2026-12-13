@@ -22,10 +22,11 @@ const commandOptions = {
     out: { type: "string", short: "o" },
     wat: { type: "boolean" },
     "no-meta": { type: "boolean" },
-    "no-lines": { type: "boolean" },
+    "no-map": { type: "boolean" },
+    debug: { type: "boolean" },
     stdout: { type: "boolean" },
   },
-  build: { "out-dir": { type: "string" }, "no-lines": { type: "boolean" } },
+  build: { "out-dir": { type: "string" }, "no-map": { type: "boolean" }, debug: { type: "boolean" } },
   fmt: {
     write: { type: "boolean", short: "w" },
     check: { type: "boolean" },
@@ -46,15 +47,17 @@ Commands:
       Compile and validate files without running them or writing output files
 
   compile <file.indy> [options]
-      Emit Wasm bytecode (and meta JSON by default)
+      Emit Wasm bytecode (and meta JSON and a source map by default)
       -o, --out <file.wasm>   Output path (default: <input>.wasm)
       --wat                   Print WAT (to stderr when combined with --stdout)
       --no-meta               Do not write sibling .json
-      --no-lines              Leave out the line table that panics use to say where
+      --no-map                Do not write <out>.wasm.map, the source map
+      --debug                 Put function and local names in the .wasm, and
+                              point it at its source map for browser DevTools
       --stdout                Write raw wasm bytes to stdout
 
-  build <file.indy> [--out-dir <dir>] [--no-lines]
-      Compile into a directory as <name>.wasm + <name>.json
+  build <file.indy> [--out-dir <dir>] [--no-map] [--debug]
+      Compile into a directory as <name>.wasm + <name>.json + <name>.wasm.map
 
   lsp
       Start the language server on stdin/stdout, for an editor (see docs/EDITORS.md)
@@ -69,13 +72,14 @@ Meta JSON (optional; host loadWasm can use it without inspecting the module):
 `);
 }
 
-function compileFile(file, { tests = false, lines = true } = {}) {
+function compileFile(file, { tests = false, debug = false, sourceMapUrl } = {}) {
   const source = readFileSync(file, "utf8");
   const result = compile(source, {
     file: resolve(file),
     readFile: (p) => readFileSync(p, "utf8"),
     tests,
-    lines,
+    debug,
+    sourceMapUrl,
   });
   const meta = {
     profile: result.profile,
@@ -119,7 +123,7 @@ function report(error, inputFile) {
 }
 
 async function runTests(file) {
-  const { bytes, neededEnv, tests } = compileFile(file, { tests: true });
+  const { bytes, neededEnv, tests, sourceMap } = compileFile(file, { tests: true });
   const instance = await instantiateIndy(bytes, (line) => console.log(line), neededEnv);
   let failed = 0;
   for (const test of tests) {
@@ -128,7 +132,7 @@ async function runTests(file) {
       console.log(`ok    ${test.name}`);
     } catch (error) {
       failed++;
-      const why = describeError(error, bytes).replace(/^panic: /, "");
+      const why = describeError(error, sourceMap).replace(/^panic: /, "");
       console.log(`FAIL  ${test.name}: ${why}`);
     }
   }
@@ -138,18 +142,29 @@ async function runTests(file) {
 }
 
 async function run(file) {
-  const { bytes, neededEnv } = compileFile(file);
+  const { bytes, neededEnv, sourceMap } = compileFile(file);
   const instance = await instantiateIndy(bytes, (line) => console.log(line), neededEnv);
   try {
     runMain(instance);
   } catch (error) {
-    if (error && typeof error === "object" && !error.span) error.described = describeError(error, bytes);
+    if (error && typeof error === "object" && !error.span) error.described = describeError(error, sourceMap);
     throw error;
   }
 }
 
+/** Writes the source map next to the .wasm, unless --no-map. */
+function writeSourceMap(wasmPath, sourceMap, options) {
+  if (options["no-map"]) return null;
+  const mapPath = `${wasmPath}.map`;
+  writeFileSync(mapPath, JSON.stringify(sourceMap) + "\n");
+  return mapPath;
+}
+
 function compileCommand(file, options) {
-  const { bytes, wat, meta } = compileFile(file, { lines: !options["no-lines"] });
+  const out = options.out ?? resolve(file.replace(/\.indy$/i, "") + ".wasm");
+  const debug = !!options.debug;
+  const withMap = !options.stdout && !options["no-map"];
+  const { bytes, wat, meta, sourceMap } = compileFile(file, { debug, sourceMapUrl: debug && withMap ? `${basename(out)}.map` : undefined });
 
   if (options.wat) {
     if (options.stdout) console.error(wat);
@@ -159,9 +174,6 @@ function compileCommand(file, options) {
   if (options.stdout) {
     process.stdout.write(bytes);
   } else {
-    const out =
-      options.out ??
-      resolve(file.replace(/\.indy$/i, "") + ".wasm");
     const metaPath = options["no-meta"] ? null : out.replace(/\.wasm$/i, "") + ".json";
     if (resolve(out) === resolve(file) ||
         (metaPath && resolve(metaPath) === resolve(file))) {
@@ -170,6 +182,8 @@ function compileCommand(file, options) {
     mkdirSync(dirname(out), { recursive: true });
     writeFileSync(out, bytes);
     console.error(`wrote ${out} (${bytes.length} bytes)`);
+    const mapPath = writeSourceMap(out, sourceMap, options);
+    if (mapPath) console.error(`wrote ${mapPath}`);
     if (metaPath) {
       writeMeta(metaPath, meta);
       console.error(`wrote ${metaPath}`);
@@ -179,17 +193,20 @@ function compileCommand(file, options) {
   }
 }
 
-function build(file, outDir = "dist", lines = true) {
-  const { bytes, meta } = compileFile(file, { lines });
+function build(file, outDir = "dist", options = {}) {
   const name = basename(file).replace(/\.indy$/i, "");
+  const debug = !!options.debug;
+  const { bytes, meta, sourceMap } = compileFile(file, { debug, sourceMapUrl: debug && !options["no-map"] ? `${name}.wasm.map` : undefined });
   mkdirSync(outDir, { recursive: true });
   const wasmPath = join(outDir, `${name}.wasm`);
   writeFileSync(wasmPath, bytes);
+  const mapPath = writeSourceMap(wasmPath, sourceMap, options);
   const metaPath = join(outDir, `${name}.json`);
   writeMeta(metaPath, meta);
   console.error(`build ${name}:`);
   console.error(`  ${wasmPath} (${bytes.length} B)`);
   console.error(`  ${metaPath}`);
+  if (mapPath) console.error(`  ${mapPath}`);
   console.error(`  env=[${meta.neededEnv}] exports=[${meta.exports}]`);
 }
 
@@ -266,7 +283,7 @@ async function main([cmd, ...args]) {
     if (cmd === "test") return await runTests(file);
     if (cmd === "run") await run(file);
     else if (cmd === "compile") compileCommand(file, values);
-    else build(file, values["out-dir"], !values["no-lines"]);
+    else build(file, values["out-dir"], values);
     return 0;
   } catch (error) {
     report(error, file);

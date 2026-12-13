@@ -3,3 +3,4 @@ dist/
 !examples/**/*.wasm
 .DS_Store
 node_modules/
+*.wasm.map

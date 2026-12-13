@@ -86,6 +86,37 @@ try {
   writeFileSync(join(dir, "list.indy"), 'fn main()\n  let xs: List[i32] = [1, 2]\n  print(xs[0])\n  print(xs[5])\n');
   const listRun = run("run", join(dir, "list.indy"));
   assert.equal(listRun.stderr, "panic: list index 5 is outside 0..2 at list.indy:4\n");
+
+  // The .wasm has no debugging extras; the source map is a file of its own.
+  const crash = join(dir, "crash.indy");
+  writeFileSync(crash, "export fn go(i: i32) -> i32\n  let xs: List[i32] = [1, 2]\n  xs[i]\n");
+  assert.equal(run("compile", crash, "-o", join(dir, "crash.wasm"), "--no-meta").status, 0);
+  const lean = new WebAssembly.Module(readFileSync(join(dir, "crash.wasm")), COMPILE_OPTIONS);
+  assert.deepEqual(WebAssembly.Module.customSections(lean, "name"), []);
+  assert.deepEqual(WebAssembly.Module.customSections(lean, "sourceMappingURL"), []);
+  const map = JSON.parse(readFileSync(join(dir, "crash.wasm.map"), "utf8"));
+  assert.equal(map.version, 3);
+  assert.deepEqual(map.sources, ["crash.indy"]);
+  assert.match(map.sourcesContent[0], /xs\[i\]/);
+  const { describeError, instantiateWasm } = await import("../src/indy.js");
+  const mod = await instantiateWasm(readFileSync(join(dir, "crash.wasm")));
+  let thrown;
+  try {
+    mod.go(7);
+  } catch (error) {
+    thrown = error;
+  }
+  assert.equal(describeError(thrown, map), "panic: list index 7 is outside 0..2 at crash.indy:3");
+  assert.equal(describeError(thrown, null), "panic: list index 7 is outside 0..2");
+
+  // --debug: names for stack traces and debuggers, and where the map is.
+  assert.equal(run("compile", crash, "-o", join(dir, "crash_debug.wasm"), "--no-meta", "--debug").status, 0);
+  const debug = new WebAssembly.Module(readFileSync(join(dir, "crash_debug.wasm")), COMPILE_OPTIONS);
+  assert.equal(WebAssembly.Module.customSections(debug, "name").length, 1);
+  const url = new Uint8Array(WebAssembly.Module.customSections(debug, "sourceMappingURL")[0]);
+  assert.equal(new TextDecoder().decode(url.subarray(1)), "crash_debug.wasm.map");
+  assert.equal(run("compile", crash, "-o", join(dir, "crash_nomap.wasm"), "--no-meta", "--no-map").status, 0);
+  assert.throws(() => readFileSync(join(dir, "crash_nomap.wasm.map")));
   console.log("all CLI tests passed");
 } finally {
   rmSync(dir, { recursive: true, force: true });

@@ -56,8 +56,8 @@ for (const optimize of [true, false]) {
 
 const classic = "memory 1..2\nexport fn capacity() -> i32\n  memory_size()\n";
 assert.equal(compile(classic).profile, "standard");
-assert.deepEqual(compile("profile standard\n" + classic, { lines: false }).bytes, compile(classic, { lines: false }).bytes);
-assert.deepEqual(compile("profile systems\n" + classic, { lines: false }).bytes, compile(classic, { lines: false }).bytes);
+assert.deepEqual(compile("profile standard\n" + classic).bytes, compile(classic).bytes);
+assert.deepEqual(compile("profile systems\n" + classic).bytes, compile(classic).bytes);
 assert.throws(() => compile("profile other\n" + classic), /unknown profile 'other'/);
 assert.equal((await Indy(source)).profile, "systems");
 

@@ -43,67 +43,65 @@ const TRAP_TEXT = [
   [/call stack|too much recursion/i, "too much recursion"],
 ];
 
-function readS32(view, at) {
-  let result = 0;
-  let shift = 0;
-  let b;
-  do {
-    b = view[at.i++];
-    result |= (b & 0x7f) << shift;
-    shift += 7;
-  } while (b & 0x80);
-  return shift < 32 && (b & 0x40) ? result | (-1 << shift) : result;
-}
+const BASE64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
-function readU32(view, at) {
-  let result = 0;
-  let shift = 0;
-  for (;;) {
-    const b = view[at.i++];
-    result |= (b & 0x7f) << shift;
-    if (!(b & 0x80)) return result >>> 0;
-    shift += 7;
-  }
-}
-
-/** The "indy.lines" table of a module: sorted [offset, line, file] entries and the file names. */
-export function lineTable(bytesOrModule) {
-  let module = bytesOrModule;
-  if (!(module instanceof WebAssembly.Module)) {
-    try {
-      module = new WebAssembly.Module(bytesOrModule, compileOptions);
-    } catch {
-      return null;
-    }
-  }
-  const [section] = WebAssembly.Module.customSections(module, "indy.lines");
-  if (!section) return null;
-  const view = new Uint8Array(section);
-  const at = { i: 0 };
-  const files = [null];
-  for (let n = readU32(view, at); n > 0; n--) {
-    const len = readU32(view, at);
-    files.push(new TextDecoder().decode(view.subarray(at.i, at.i + len)));
-    at.i += len;
-  }
+/**
+ * A source map's code ranges: sorted [offset, line, file] entries (line 0
+ * for code with no line of its own) and the file names.
+ */
+export function lineTable(sourceMap) {
+  if (!sourceMap) return null;
+  const map = typeof sourceMap === "string" ? JSON.parse(sourceMap) : sourceMap;
+  if (map.lineTable) return map.lineTable;
   const entries = [];
-  let offset = 0;
-  let line = 0;
-  for (let n = readU32(view, at); n > 0; n--) {
-    offset += readU32(view, at);
-    line += readS32(view, at);
-    entries.push([offset, line, readU32(view, at)]);
+  const state = [0, 0, 0, 0];
+  for (const segment of String(map.mappings ?? "").split(",")) {
+    if (!segment) continue;
+    const fields = [];
+    let value = 0;
+    let shift = 0;
+    for (const ch of segment) {
+      const digit = BASE64.indexOf(ch);
+      value += (digit & 31) * 2 ** shift;
+      if (digit & 32) shift += 5;
+      else {
+        fields.push(value % 2 ? -Math.floor(value / 2) : value / 2);
+        value = 0;
+        shift = 0;
+      }
+    }
+    state[0] += fields[0];
+    if (fields.length >= 4) {
+      state[1] += fields[1];
+      state[2] += fields[2];
+      state[3] += fields[3];
+      entries.push([state[0], state[2] + 1, state[1]]);
+    } else entries.push([state[0], 0, 0]);
   }
-  return { files, entries };
+  const table = { files: map.sources ?? [], entries };
+  // Kept on the map, so a second error does not decode it again.
+  if (typeof sourceMap === "object") Object.defineProperty(sourceMap, "lineTable", { value: table, configurable: true });
+  return table;
+}
+
+/** Fetches a module's source map, as `compile` and `build` write it next to the .wasm; null if there is none. */
+export async function loadSourceMap(url) {
+  try {
+    const response = await fetch(url);
+    return response.ok ? await response.json() : null;
+  } catch {
+    return null;
+  }
 }
 
 /**
  * Where in the Indy source an error thrown by Wasm code happened, from the
- * offsets in its stack trace: { line, file }, or null. Code from Indy's own
- * library has no line, so the first frame with one is the caller's.
+ * offsets in its stack trace and the module's source map: { line, file }, or
+ * null. Code from Indy's own library has no line, so the first frame with
+ * one is the caller's.
  */
-export function sourceLocation(error, bytesOrModule) {
-  const table = error && typeof error === "object" ? lineTable(bytesOrModule) : null;
+export function sourceLocation(error, sourceMap) {
+  const table = error && typeof error === "object" ? lineTable(sourceMap) : null;
   if (!table) return null;
   const { entries, files } = table;
   for (const match of String(error.stack ?? "").matchAll(/wasm-function\[\d+\]:0x([0-9a-f]+)/gi)) {
@@ -118,16 +116,17 @@ export function sourceLocation(error, bytesOrModule) {
         lo = mid + 1;
       } else hi = mid - 1;
     }
-    if (found >= 0 && entries[found][1] > 0) return { line: entries[found][1], file: files[entries[found][2]] };
+    if (found >= 0 && entries[found][1] > 0) return { line: entries[found][1], file: files[entries[found][2]] || null };
   }
   return null;
 }
 
 /**
  * An error from running Indy code, as one line: "panic: <why> at main.indy:12".
- * A trap (an index out of range, division by zero, ...) gets Indy's words for it.
+ * A trap (an index out of range, division by zero, ...) gets Indy's words for
+ * it. The place needs the module's source map; without one it is left out.
  */
-export function describeError(error, bytesOrModule) {
+export function describeError(error, sourceMap) {
   const isPanic = error?.name === "IndyPanic";
   let why = String(error?.message ?? error);
   if (!isPanic) {
@@ -136,9 +135,20 @@ export function describeError(error, bytesOrModule) {
     if (known) why = known[1];
     else if (!trap) return why;
   }
-  const where = sourceLocation(error, bytesOrModule);
+  const where = sourceLocation(error, sourceMap);
   const at = where ? ` at ${where.file ? `${where.file}:` : "line "}${where.line}` : "";
   return `panic: ${why}${at}`;
+}
+
+/**
+ * describeError for a prebuilt module: fetches `<wasmUrl>.map` (once) to say
+ * where the error happened. The map is only loaded when something fails.
+ */
+const fetchedMaps = new Map();
+export async function explainError(error, wasmUrl) {
+  const url = `${wasmUrl}.map`;
+  if (!fetchedMaps.has(url)) fetchedMaps.set(url, loadSourceMap(url));
+  return describeError(error, await fetchedMaps.get(url));
 }
 
 export const indyEnv = {

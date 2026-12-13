@@ -384,9 +384,7 @@ panic: index out of range at shop.indy:20
 panic: division by zero at shop.indy:31
 ```
 
-The place is the line in your code, even when the stop came from inside a library method such as `xs[i]` on a `List` or `o.unwrap()`. Mistakes Wasm itself catches (an index past the end of an array, a division by zero, a conversion that does not fit, too much recursion) are told the same way. The lines come from a small table the compiler puts in the `.wasm`. It costs nothing while the program runs, and adds about a tenth to a small `.wasm`; `indy compile --no-lines` or `compile(source, { lines: false })` leaves it out.
-
-A page that calls into Indy sees a JavaScript `IndyPanic` error, or a `WebAssembly.RuntimeError` for a trap. `describeError(error, bytes)` from `indy.js` or `indy-runtime.js` turns either into the text above, and `sourceLocation(error, bytes)` gives `{ line, file }`.
+The place is the line in your code, even when the stop came from inside a library method such as `xs[i]` on a `List` or `o.unwrap()`. Mistakes Wasm itself catches (an index past the end of an array, a division by zero, a conversion that does not fit, too much recursion) are told the same way. The lines come from a source map, kept out of the `.wasm` so it stays as small as it can be. `indy run`, `indy test`, and the playground keep the map in memory. `indy compile` and `indy build` write it next to the module, as `game.wasm.map`. See [HOST.md](HOST.md#where-an-error-happened) for using it from a page, and for browser DevTools.
 
 `assert_eq(actual, expected)` compares two numbers, bools, strings, or plain enum values, and says both when they differ: `expected 5, got 4 at tests.indy:8`.
 

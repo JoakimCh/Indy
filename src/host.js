@@ -3,10 +3,10 @@
  * Production pages should use ./indy-runtime.js instead.
  */
 
-import { indyEnv, indyStrings, compileOptions, stringConstantImports, describeError, sourceLocation, lineTable } from "./indy-runtime.js";
+import { indyEnv, indyStrings, compileOptions, stringConstantImports, describeError, sourceLocation, lineTable, loadSourceMap, explainError } from "./indy-runtime.js";
 
 export const COMPILE_OPTIONS = compileOptions;
-export { compileOptions, indyStrings, stringConstantImports, describeError, sourceLocation, lineTable };
+export { compileOptions, indyStrings, stringConstantImports, describeError, sourceLocation, lineTable, loadSourceMap, explainError };
 
 export function envHandlers(onPrint = (line) => console.log(line)) {
   return {
@@ -78,6 +78,15 @@ export function wrapInstance(instance, meta = {}) {
     bytes: meta.bytes,
     neededEnv: meta.neededEnv,
     url: meta.url,
+    sourceMap: meta.sourceMap ?? null,
+    // "panic: ... at game.indy:12" for an error from this module.
+    describeError: (error) => describeError(error, mod.sourceMap),
+    // The same, for a prebuilt module: its source map is fetched the first
+    // time (from <url>.map), so a page that never fails never loads it.
+    explainError: async (error) => {
+      if (!mod.sourceMap && mod.url) mod.sourceMap = await loadSourceMap(`${mod.url}.map`);
+      return describeError(error, mod.sourceMap);
+    },
     runMain: () => runMain(instance),
   };
   for (const [name, value] of Object.entries(exports)) {
