@@ -1479,6 +1479,8 @@ A small math and time library lives in `src/indy-stdlib.js` (`sin`, `floor`, `ra
 
 ## Mistakes the compiler names directly
 
+The compiler checks every function, and reports the first mistake in each, so one run shows them all. A mistake in how a struct or a function's parameters are written stops it sooner, because the rest depends on them.
+
 | You wrote | What it means |
 |---|---|
 | A tab character | Indent with spaces. |

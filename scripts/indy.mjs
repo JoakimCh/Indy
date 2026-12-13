@@ -96,6 +96,18 @@ function writeMeta(metaPath, meta) {
 }
 
 function report(error, inputFile) {
+  if (error.errors?.length > 1) {
+    error.errors.forEach((e, i) => {
+      if (i) console.error("");
+      reportOne(e, inputFile);
+    });
+    console.error(`\n${error.errors.length} errors`);
+    return;
+  }
+  reportOne(error, inputFile);
+}
+
+function reportOne(error, inputFile) {
   const { line, col, endCol, file = error.file ?? inputFile } = error.span ?? error;
   if (error.described) {
     console.error(error.described);

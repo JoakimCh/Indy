@@ -246,7 +246,18 @@ export class IndyLanguageServer {
         tests: true,
         optimize: false,
       });
-    } catch (error) {
+    } catch (thrown) {
+      for (const error of thrown.errors ?? [thrown]) this.addDiagnostic(error, uri, path, byUri);
+    }
+    // Files that had an error last time and have none now are cleared.
+    for (const old of this.published.get(uri) ?? []) if (!byUri.has(old)) byUri.set(old, []);
+    for (const [target, diagnostics] of byUri) this.notify("textDocument/publishDiagnostics", { uri: target, diagnostics });
+    this.published.set(uri, [...byUri.keys()].filter((u) => byUri.get(u).length));
+  }
+
+  /** One compiler error as a diagnostic, in the file it is in. */
+  addDiagnostic(error, uri, path, byUri) {
+    {
       const span = error.span ?? { line: error.line, col: error.col, file: error.file };
       const message = error.detail ?? String(error.message ?? error);
       const line = Math.max(0, (span.line ?? 1) - 1);
@@ -256,15 +267,12 @@ export class IndyLanguageServer {
       const diagnostic = { range: { start: { line, character: col }, end: { line, character: end } }, severity: 1, source: "indy", message };
       if (errorUri === uri) byUri.get(uri).push(diagnostic);
       else {
-        byUri.set(errorUri, [diagnostic]);
+        if (!byUri.has(errorUri)) byUri.set(errorUri, []);
+        byUri.get(errorUri).push(diagnostic);
         // The importing file says where to look.
         byUri.get(uri).push({ range: { start: { line: 0, character: 0 }, end: { line: 0, character: 1 } }, severity: 1, source: "indy", message: `in ${span.file.split(/[\\/]/).pop()}:${span.line}: ${message}` });
       }
     }
-    // Files that had an error last time and have none now are cleared.
-    for (const old of this.published.get(uri) ?? []) if (!byUri.has(old)) byUri.set(old, []);
-    for (const [target, diagnostics] of byUri) this.notify("textDocument/publishDiagnostics", { uri: target, diagnostics });
-    this.published.set(uri, [...byUri.keys()].filter((u) => byUri.get(u).length));
   }
 
   scheduleCheck(uri) {

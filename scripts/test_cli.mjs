@@ -87,6 +87,12 @@ try {
   const listRun = run("run", join(dir, "list.indy"));
   assert.equal(listRun.stderr, "panic: list index 5 is outside 0..2 at list.indy:4\n");
 
+  // Each function's mistake is reported, not only the first.
+  writeFileSync(join(dir, "two.indy"), "fn a() -> i32\n  nope\n\nfn main()\n  print(also_nope)\n");
+  const two = run("check", join(dir, "two.indy"));
+  assert.equal(two.status, 1);
+  assert.match(two.stderr, /2:3: undefined variable 'nope'[\s\S]*5:9: undefined variable 'also_nope'[\s\S]*2 errors\n$/);
+
   // The .wasm has no debugging extras; the source map is a file of its own.
   const crash = join(dir, "crash.indy");
   writeFileSync(crash, "export fn go(i: i32) -> i32\n  let xs: List[i32] = [1, 2]\n  xs[i]\n");

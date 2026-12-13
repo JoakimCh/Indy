@@ -167,6 +167,27 @@ export function compile(source, options = {}) {
   return { program, ir, wat, bytes, sourceMap, neededEnv, exports: exportNames, profile: ctx.profile, tests };
 }
 
+/**
+ * Several errors as one: the first, in source order, is thrown, and
+ * `errors` holds them all. The same mistake reported twice (from two
+ * copies of a generic function) is kept once.
+ */
+function combinedError(errors) {
+  const seen = new Set();
+  const unique = errors.filter((e) => {
+    const key = `${e.span?.file}:${e.span?.line}:${e.span?.col}:${e.detail}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+  const files = [...new Set(unique.map((e) => e.span?.file))];
+  unique.sort((a, b) => files.indexOf(a.span?.file) - files.indexOf(b.span?.file) ||
+    (a.span?.line ?? 0) - (b.span?.line ?? 0) || (a.span?.col ?? 0) - (b.span?.col ?? 0));
+  const [first] = unique;
+  first.errors = unique;
+  return first;
+}
+
 /** Checks the interfaces of struct instances made since the last time. */
 function checkPendingBounds(ctx) {
   while (boundChecks.length) {
@@ -1095,35 +1116,52 @@ function lower(program, ctx, optimize) {
     }
   };
   const toolsFor = helperTools;
+  // A mistake stops its own function, not the others: each function's first
+  // error is kept, and all of them are reported together.
+  const errors = [];
+  const attempt = (work) => {
+    const saved = { module: ctx.currentModule, aliases: ctx.aliases, lowering: ctx.lowering };
+    try {
+      work();
+    } catch (e) {
+      if (!(e instanceof TypeError)) throw e;
+      ctx.currentModule = saved.module;
+      ctx.aliases = saved.aliases;
+      ctx.lowering = saved.lowering;
+      errors.push(e);
+    }
+  };
   for (const fn of program.funcs) {
     // An inline fn is expanded where it is called. Lower it once on its own
     // anyway, so its body is checked even when unused.
-    if (!fn.extern && isInline(fn) && !isTemplate(fn)) lowerFunction(fn, ctx, toolsFor());
+    if (!fn.extern && isInline(fn) && !isTemplate(fn)) attempt(() => lowerFunction(fn, ctx, toolsFor()));
   }
   // Library functions (the arena and std modules) are lowered only when
   // something calls them, then the unused ones are dropped.
   const isLibrary = (fn) => fn.moduleName === ARENA_MODULE || fn.moduleName === STD_MODULE;
   const libraryFns = new Map(program.funcs.filter((fn) => !fn.extern && isLibrary(fn)).map((fn) => [fn.name, fn]));
-  checkPendingBounds(ctx);
+  attempt(() => checkPendingBounds(ctx));
   for (const fn of program.funcs) {
-    if (!fn.extern && !isInline(fn) && !isLibrary(fn) && !isTemplate(fn)) lowerDefinedFunction(fn);
+    if (!fn.extern && !isInline(fn) && !isLibrary(fn) && !isTemplate(fn)) attempt(() => lowerDefinedFunction(fn));
   }
   // Library functions and copies of generic functions join as they are used.
   for (let scanned = 0; scanned < funcIris.length || ctx.pendingInstances.length; scanned++) {
     while (ctx.pendingInstances.length) {
-      checkPendingBounds(ctx);
-      lowerDefinedFunction(ctx.pendingInstances.shift());
+      attempt(() => checkPendingBounds(ctx));
+      const next = ctx.pendingInstances.shift();
+      attempt(() => lowerDefinedFunction(next));
     }
-    checkPendingBounds(ctx);
+    attempt(() => checkPendingBounds(ctx));
     if (scanned >= funcIris.length) break;
     for (const ins of funcIris[scanned].body) {
       if (ins.op !== "call" || !libraryFns.has(ins.func)) continue;
       const fn = libraryFns.get(ins.func);
       libraryFns.delete(ins.func);
-      lowerDefinedFunction(fn);
+      attempt(() => lowerDefinedFunction(fn));
     }
   }
-  checkPendingBounds(ctx);
+  attempt(() => checkPendingBounds(ctx));
+  if (errors.length) throw combinedError(errors);
   const usesArena = funcIris.some((fn) => fn.name.startsWith(`${ARENA_MODULE}.`));
 
   if (optimize) optimizeFunctions(funcIris);
@@ -3927,6 +3965,10 @@ function emitStmtCode(stmt, ctxx) {
         emitExpr(stmt.expr, expectedReturn);
         emitReturn(state);
         return true;
+      }
+      if (implicitResult && t.kind !== "void") {
+        // The last line gives the function's result, but of another type.
+        err(`this function gives ${typeName(expectedReturn)}, but its last line is ${typeName(t)}${conversionHint(t, expectedReturn)}`, stmt.expr.span ?? stmt.span);
       }
       emitExpr(stmt.expr, implicitResult ? expectedReturn : null);
       if (t.kind === "tuple") t.elements.forEach(() => body.push({ op: "drop" }));

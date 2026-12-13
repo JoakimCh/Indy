@@ -93,6 +93,12 @@ try {
   assert.equal(error.range.start.line, 13);
   assert.match(error.message, /sise/);
 
+  // Mistakes in two functions: both are shown.
+  diagnostics = nextNote("textDocument/publishDiagnostics", uri);
+  const twice = broken.replace("abs(self.x) + abs(self.y)", "abs(self.x) + nope");
+  send({ method: "textDocument/didChange", params: { textDocument: { uri, version: 2 }, contentChanges: [{ text: twice }] } });
+  assert.deepEqual((await diagnostics).diagnostics.map((d) => d.range.start.line), [9, 13]);
+
   // Fixed again: the error goes away.
   diagnostics = nextNote("textDocument/publishDiagnostics", uri);
   send({ method: "textDocument/didChange", params: { textDocument: { uri, version: 3 }, contentChanges: [{ text: source }] } });

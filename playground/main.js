@@ -570,10 +570,15 @@ function compileOnly() {
   } catch (e) {
     clearCompileOutputs();
     showIndyError(e);
-    setConsole(String(e.message || e), true);
+    setConsole(errorText(e), true);
     setGlobal("Compile failed");
     return false;
   }
+}
+
+/** Every error a compile found, one per line. */
+function errorText(e) {
+  return (e?.errors ?? [e]).map((x) => String(x?.message || x)).join("\n");
 }
 
 function formatRunError(e) {
@@ -625,7 +630,7 @@ async function runPagePreview() {
     const loc = parseErrorLoc(e);
     if (loc.line != null) showIndyError(e);
     else clearIndyError();
-    setConsole(String(e.message || e), true);
+    setConsole(errorText(e), true);
     setGlobal("Preview failed");
     console.error(e);
   }
@@ -661,7 +666,7 @@ async function runIndyTests() {
     setGlobal(failed ? `Tests · ${failed} failed` : "Tests passed");
   } catch (e) {
     showIndyError(e);
-    setConsole(String(e.message || e), true);
+    setConsole(errorText(e), true);
     setGlobal("Tests failed to compile");
   }
 }
