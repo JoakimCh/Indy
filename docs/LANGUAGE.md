@@ -918,6 +918,13 @@ A `Map` remembers the order keys were first set in. Printing it, `m.keys()`, and
 | `m.keys()`, `m.values()` | a `List` of the keys or the values |
 | `m.clear()` | removes every key |
 
+`for k in m` visits each key, and `for k, v in m` each key with its value, in the same order. Changing values inside the loop is fine; adding or removing keys there can make the loop skip or repeat a key.
+
+```text
+for name, age in ages
+  print("\{name} is \{age}")
+```
+
 `m[k] += 1` reads and writes the value once each, and works out `m` and `k` only once. A key can be a number, `bool`, `string`, or an enum without values. A struct can be a key when it says how: give it `hash(self) -> i32` and `eq(self, other: Self) -> bool` methods (see [Interfaces](#interfaces)). Two keys that are `eq` must have the same `hash`.
 
 ```text

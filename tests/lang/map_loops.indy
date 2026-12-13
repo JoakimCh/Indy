@@ -1,0 +1,32 @@
+fn main()
+  let ages = Map[string, i32]()
+  ages["ann"] = 31
+  ages["bo"] = 25
+  ages["cy"] = 40
+  ages["dee"] = 19
+  ages.remove("bo")
+  for name, age in ages
+    if age < 20
+      continue
+    print("\{name} is \{age}")
+  for name in ages
+    print(name)
+  mut total = 0
+  for _, age in ages
+    total += age
+    if age == 40
+      break
+  print(total)
+  for k, v in ages
+    ages[k] = v + 1
+  print(ages)
+  let empty = Map[i32, bool]()
+  for k, v in empty
+    print("never")
+  print("done")
+  let scores = Map[string, List[i32]]()
+  scores["a"] = [1, 2]
+  scores["b"] = [5]
+  for who, list in scores
+    let doubled = list.map(fn(x) => x * 2 + who.len)
+    print("\{who}: \{doubled}")

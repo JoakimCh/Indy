@@ -4244,11 +4244,12 @@ function restoreBinding(env, localIndex, mutableLocals, name, saved) {
 }
 
 // Branching out of the body on continue still runs the loop's increment.
-function emitForBody(stmt, ctxx, state, sliceRange = null) {
+/** `extra`: blocks opened between the loop and its body. */
+function emitForBody(stmt, ctxx, state, sliceRange = null, extra = 0) {
   const { body, labelStack, loops } = state;
   body.push({ op: "block" });
   pushLabel(state, "continue");
-  loops.push({ breakIdx: labelStack.length - 3, continueIdx: labelStack.length - 1, sliceRange });
+  loops.push({ breakIdx: labelStack.length - 3 - extra, continueIdx: labelStack.length - 1, sliceRange });
   const bindings = [stmt.name];
   if (stmt.header.indexName) bindings.push(stmt.header.indexName);
   ctxx.checkBlock(stmt.body, ctxx.expectedReturn, bindings);
@@ -4536,9 +4537,76 @@ function emitSteppedRange(stmt, ctxx, state, step) {
  * List): for i in 0..xs.len, x = xs.get(i). len is read each time round,
  * so values pushed in the loop are visited too.
  */
+/**
+ * for k in m, for k, v in m: a Map's keys, or keys and values, in the order
+ * they were first set. The loop walks the entries, skipping removed ones.
+ */
+function emitForEachMap(stmt, iterT, ctxx, state) {
+  const { body, env, ctx, tools, addLocal, localIndex, mutableLocals, emitExpr } = ctxx;
+  const def = ctx.structs.get(iterT.name);
+  const [keyT, valueT] = def.typeArgs;
+  const span = stmt.header.iter.span;
+  const named = (prefix, type, mutable) => {
+    const name = `${prefix}${ctxx.locals.length}`;
+    const index = addLocal(name, type, mutable);
+    env.types.set(name, type);
+    return { index, ident: () => ({ kind: "Ident", name, span }) };
+  };
+  const map = named("$map", iterT, false);
+  const i = named("$i", tyI32(), true);
+  emitExpr(stmt.header.iter);
+  body.push({ op: "local.set", index: map.index }, { op: "i32.const", value: 0 }, { op: "local.set", index: i.index });
+  const field = (name) => ({ kind: "Member", object: map.ident(), name, span });
+  const at = (name) => ({ kind: "Index", object: field(name), index: i.ident(), span });
+  const emit = (expr) => {
+    typeOfExpr(expr, env, ctx, tools);
+    emitExpression(expr, env, ctx, tools, state);
+  };
+
+  // With two names the first is the key: for k, v in m.
+  const keyName = stmt.header.indexName ?? stmt.name;
+  const valueName = stmt.header.indexName ? stmt.name : null;
+  const savedKey = saveBinding(env, localIndex, mutableLocals, keyName);
+  const savedValue = valueName ? saveBinding(env, localIndex, mutableLocals, valueName) : null;
+  const keyLocal = addLocal(keyName, keyT, false, stmt.span);
+  const valueLocal = valueName ? addLocal(valueName, valueT, false, stmt.span) : null;
+
+  body.push({ op: "block" });
+  pushLabel(state, "break");
+  body.push({ op: "loop" });
+  pushLabel(state, "loop");
+  body.push({ op: "local.get", index: i.index });
+  emit(field("_count"));
+  body.push({ op: "i32.ge_s" }, { op: "br_if", depth: 1 });
+  // A removed entry: on to the next.
+  body.push({ op: "block" });
+  pushLabel(state, "skip");
+  emit(at("_alive"));
+  body.push({ op: "i32.eqz" }, { op: "br_if", depth: 0 });
+  emit(at("_keys"));
+  body.push({ op: "local.set", index: keyLocal });
+  if (valueName) {
+    emit(at("_values"));
+    body.push({ op: "local.set", index: valueLocal });
+  }
+  env.types.set(keyName, keyT);
+  if (valueName) env.types.set(valueName, valueT);
+  emitForBody(stmt, ctxx, state, null, 1);
+  body.push({ op: "end" });
+  popLabel(state);
+
+  body.push({ op: "local.get", index: i.index }, { op: "i32.const", value: 1 }, { op: "i32.add" }, { op: "local.set", index: i.index });
+  body.push({ op: "br", depth: 0 }, { op: "end" }, { op: "end" });
+  popLabel(state);
+  popLabel(state);
+  restoreBinding(env, localIndex, mutableLocals, keyName, savedKey);
+  if (valueName) restoreBinding(env, localIndex, mutableLocals, valueName, savedValue);
+}
+
 function emitForEachStruct(stmt, iterT, ctxx, state) {
   const { body, env, ctx, tools, addLocal, localIndex, mutableLocals, emitExpr } = ctxx;
   const def = ctx.structs.get(iterT.name);
+  if (def.template?.name === "$std.Map") return emitForEachMap(stmt, iterT, ctxx, state);
   const lenField = def.fields.find((f) => f.name === "len");
   const get = indexMethod(iterT, "get", ctx);
   if (!lenField || lenField.type.kind !== "i32" || !get || get.params.length !== 2) {
