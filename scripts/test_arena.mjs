@@ -3,7 +3,6 @@ import Indy, { compile, instantiateIndy, COMPILE_OPTIONS } from "../src/indy.js"
 import { load } from "../src/indy-runtime.js";
 
 const source = `
-profile systems
 memory 1..4
 
 export fn reserve(pages: i32) -> bool
@@ -18,7 +17,6 @@ export fn reset()
 
 for (const optimize of [true, false]) {
   const compiled = compile(source, { optimize });
-  assert.equal(compiled.profile, "systems");
   assert.deepEqual(compiled.neededEnv, []);
   assert(WebAssembly.validate(compiled.bytes, COMPILE_OPTIONS));
   const { exports: wasm } = await instantiateIndy(compiled.bytes);
@@ -54,12 +52,12 @@ for (const optimize of [true, false]) {
   assert.equal(wasm.allocate(1, 1), 0);
 }
 
+// The allocator costs nothing in a module that does not use it.
 const classic = "memory 1..2\nexport fn capacity() -> i32\n  memory_size()\n";
-assert.equal(compile(classic).profile, "standard");
-assert.deepEqual(compile("profile standard\n" + classic).bytes, compile(classic).bytes);
-assert.deepEqual(compile("profile systems\n" + classic).bytes, compile(classic).bytes);
-assert.throws(() => compile("profile other\n" + classic), /unknown profile 'other'/);
-assert.equal((await Indy(source)).profile, "systems");
+assert(!compile(classic).wat.includes("$arena"));
+assert(compile(source).wat.includes("$arena"));
+assert.throws(() => compile("profile systems\n" + classic), /'profile' is no longer needed/);
+assert.equal((await Indy(source)).reserve(1), 1);
 
 const compiled = compile(source);
 const url = "data:application/wasm;base64," + Buffer.from(compiled.bytes).toString("base64");
@@ -67,21 +65,14 @@ const slim = await load(url);
 assert.equal(slim.reserve(1), 1);
 assert.equal(slim.allocate(4, 4), 65536);
 
+// An imported module can allocate from the program's arena.
 const importer = { file: "/app/main.indy", readFile: () => "pub fn take() -> i32\n  arena_alloc(4, 4)\n" };
 const imported = "import helper\n";
-assert.throws(() => compile(imported, importer), (error) => {
-  assert.equal(error.span.file, "/app/helper.indy");
-  return /requires 'profile systems'/.test(error.message);
-});
-const usingImport = compile("profile systems\n" + imported + "memory 1..2\nexport fn run() -> i32\n  arena_init(1)\n  helper.take()\n", importer);
+assert.throws(() => compile(imported + "fn main()\n  print(helper.take())\n", importer), /requires a top-level `memory N` declaration/);
+const usingImport = compile(imported + "memory 1..2\nexport fn run() -> i32\n  arena_init(1)\n  helper.take()\n", importer);
 assert.equal((await instantiateIndy(usingImport.bytes)).exports.run(), 65536);
-assert.throws(() => compile(imported, {
-  ...importer,
-  readFile: () => "profile systems\npub fn take() -> i32\n  1\n",
-}), /profile belongs to the entry file/);
 
 const slices = `
-profile systems
 memory 1..2
 extern fn index(n: i32) -> i32
 
@@ -128,12 +119,9 @@ for (const optimize of [true, false]) {
   assert.equal(new Float32Array(wasm.memory.buffer, 65540, 1)[0], 123);
   assert.equal(wasm.empty_lengths(), 16384);
 }
-assert.throws(() => compile("fn f(x: slice_f32) -> i32\n  x.len\n"), /slice_f32 requires 'profile systems'/);
-assert.throws(() => compile("profile systems\nexport fn f(x: slice_f32) -> i32\n  x.len\n"), /slice_f32 cannot cross the JavaScript boundary directly/);
-assert.throws(() => compile("fn f(x: slice_f64) -> i32\n  x.len\n"), /slice_f64 requires 'profile systems'/);
+assert.throws(() => compile("export fn f(x: slice_f32) -> i32\n  x.len\n"), /slice_f32 cannot cross the JavaScript boundary directly/);
 
 const doubles = `
-profile systems
 memory 1..2
 
 export fn preserve() -> f64
@@ -155,7 +143,6 @@ for (const optimize of [true, false]) {
 }
 
 const ranges = `
-profile systems
 memory 1..2
 extern fn observe(i: i32) -> i32
 
@@ -277,7 +264,7 @@ for (const start of [-1, 0, 1]) {
   }
 }
 
-const rangeMatrix = "profile systems\nmemory 1..2\n" + rangeCases.map((c, i) => `
+const rangeMatrix = "memory 1..2\n" + rangeCases.map((c, i) => `
 export fn check_${i}(length: i32) -> i32
   arena_init(1)
   arena_reset()
@@ -312,7 +299,6 @@ for (const optimize of [true, false]) {
   }
 }
 const rangeSyntax = `
-profile systems
 memory 1..2
 extern fn note(value: i32) -> i32
 

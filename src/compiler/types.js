@@ -174,9 +174,9 @@ export function typeName(t) {
   return t.kind;
 }
 
-export function resolveAstType(node, structs, aliases = new Map(), profile = "standard") {
+export function resolveAstType(node, structs, aliases = new Map()) {
   if (node.kind === "TypeNullable") {
-    const inner = resolveAstType(node.inner, structs, aliases, profile);
+    const inner = resolveAstType(node.inner, structs, aliases);
     if (!canBeNullable(inner)) {
       throw new TypeError(`type ${typeName(inner)} cannot be nullable`, node.span);
     }
@@ -221,11 +221,9 @@ export function resolveAstType(node, structs, aliases = new Map(), profile = "st
         return tyMemView("f64");
       case "slice_f32":
       case "slice_f64":
-        if (profile !== "systems") typeError(`${node.name} requires 'profile systems'`, node.span);
         return tyMemSlice(node.name.slice("slice_".length));
       case "f32x4":
       case "mask32x4":
-        if (profile !== "systems") typeError(`${node.name} requires 'profile systems'`, node.span);
         return { kind: node.name };
       default: {
         // List and Map come from the std module.
@@ -239,8 +237,8 @@ export function resolveAstType(node, structs, aliases = new Map(), profile = "st
         }
         if (def.generic) {
           if (!node.args) typeError(`${def.shortName} needs type arguments: ${def.shortName}[${def.typeParams.join(", ")}]`, node.span);
-          const args = node.args.map((a) => resolveAstType(a, structs, aliases, profile));
-          return instantiateStruct(def, args, structs, profile, node.span);
+          const args = node.args.map((a) => resolveAstType(a, structs, aliases));
+          return instantiateStruct(def, args, structs, node.span);
         }
         if (node.args) typeError(`${def.shortName} takes no type arguments`, node.span);
         // An enum whose variants carry no values is a plain number.
@@ -249,20 +247,20 @@ export function resolveAstType(node, structs, aliases = new Map(), profile = "st
     }
   }
   if (node.kind === "TypeArray") {
-    const element = resolveAstType(node.element, structs, aliases, profile);
+    const element = resolveAstType(node.element, structs, aliases);
     if (element.kind === "tuple") typeError("an array cannot hold tuples; use a struct", node.span);
     return tyArray(element);
   }
   if (node.kind === "TypeFn") {
-    const params = node.params.map((p) => resolveAstType(p, structs, aliases, profile));
-    const ret = node.returnType ? resolveAstType(node.returnType, structs, aliases, profile) : { kind: "void" };
+    const params = node.params.map((p) => resolveAstType(p, structs, aliases));
+    const ret = node.returnType ? resolveAstType(node.returnType, structs, aliases) : { kind: "void" };
     if ([...params, ret].some((t) => t.kind === "tuple")) typeError("a function value cannot take or give a tuple yet", node.span);
     return tyFunc(params, ret);
   }
   // A type the compiler has already worked out, in a node it made itself.
   if (node.kind === "TypeResolved") return node.type;
   if (node.kind === "TypeTuple") {
-    const elements = node.elements.map((e) => resolveAstType(e, structs, aliases, profile));
+    const elements = node.elements.map((e) => resolveAstType(e, structs, aliases));
     if (elements.some((e) => e.kind === "tuple")) typeError("a tuple cannot hold another tuple", node.span);
     return { kind: "tuple", elements };
   }
@@ -320,7 +318,7 @@ function canBeNullRep(t, structs) {
  */
 let libraryOrigin = null;
 
-export function instantiateStruct(def, args, structs, profile, span) {
+export function instantiateStruct(def, args, structs, span) {
   const fromLibrary = def.moduleName === "$std";
   const origin = fromLibrary && libraryOrigin ? libraryOrigin : null;
   if (origin) span = origin.span;
@@ -345,7 +343,7 @@ export function instantiateStruct(def, args, structs, profile, span) {
     const savedOrigin = libraryOrigin;
     if (fromLibrary && !origin) libraryOrigin = { span, name: `${def.shortName}[${label}]` };
     try {
-      return fillInstance(def, args, structs, profile, name, label);
+      return fillInstance(def, args, structs, name, label);
     } finally {
       libraryOrigin = savedOrigin;
     }
@@ -353,7 +351,7 @@ export function instantiateStruct(def, args, structs, profile, span) {
   return tyStruct(name);
 }
 
-function fillInstance(def, args, structs, profile, name, label) {
+function fillInstance(def, args, structs, name, label) {
   {
     const scope = new Map(def.baseAliases);
     def.typeParams.forEach((p, i) => scope.set(p, args[i]));
@@ -380,7 +378,7 @@ function fillInstance(def, args, structs, profile, name, label) {
           name: v.name,
           tag,
           fields: v.fields.map((f) => {
-            const type = resolveAstType(f.type, structs, scope, profile);
+            const type = resolveAstType(f.type, structs, scope);
             if (type.kind === "tuple") typeError("a variant's value cannot be a tuple", f.span);
             const slot = inst.fields.length;
             inst.fields.push({ name: `${v.name}.${f.name}`, type: isRefType(type) ? asNullable(type) : type });
@@ -391,7 +389,7 @@ function fillInstance(def, args, structs, profile, name, label) {
       return tyStruct(name);
     }
     inst.fields = def.ast.fields.map((f) => {
-      const type = resolveAstType(f.type, structs, scope, profile);
+      const type = resolveAstType(f.type, structs, scope);
       if (type.kind === "tuple") typeError(`field '${f.name}' cannot be a tuple; use two fields or a struct`, f.span);
       return { name: f.name, type, default: f.default ? cloneTree(f.default) : null };
     });

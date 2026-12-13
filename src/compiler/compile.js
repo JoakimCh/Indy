@@ -60,7 +60,7 @@ export function compileProgram(source, options) {
   const neededEnv = ir.imports.filter((im) => im.module === "env").map((im) => im.name);
   const exportNames = ir.exports.map((e) => e.name);
   const tests = options.tests ? (program.tests ?? []).map((fn) => ({ export: fn.name, name: fn.testName })) : [];
-  return { program, ir, wat, bytes, sourceMap, neededEnv, exports: exportNames, profile: ctx.profile, tests };
+  return { program, ir, wat, bytes, sourceMap, neededEnv, exports: exportNames, tests };
 }
 
 /**
@@ -104,7 +104,7 @@ export function checkGenericCopies(program, makeProgram) {
         const bindings = new Map(params.map((p) => [p, tried && open.includes(p) ? tried : placeholderType(p, boundsOf(p), fn, ctx)]));
         let template;
         if (owner) {
-          instantiateStruct(owner, fn.ownerParams.map((p) => bindings.get(p)), ctx.structs, ctx.profile, fn.span);
+          instantiateStruct(owner, fn.ownerParams.map((p) => bindings.get(p)), ctx.structs, fn.span);
           template = [...(ctx.genericMethods.get(fn.methodOf)?.values() ?? [])].find((t) => t.node === fn);
         } else {
           template = [...ctx.funcs.values()].find((t) => t.node === fn);

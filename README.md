@@ -105,9 +105,9 @@ fn main()
 
 `view_u8` and `view_f32` are typed windows onto that buffer. The [examples](examples/index.html) open the same programs outside the editor: [particles](examples/lab/web_particles.html), a [spectrum](examples/lab/web_spectrum.html) (tone first, microphone if you want it), [plasma](examples/lab/web_plasma.html), and [Life](examples/lab/web_life.html). The page calls whatever you exported. The name is yours.
 
-Add `profile systems` at the top of the entry file to use [arena allocation](docs/LANGUAGE.md#systems-profile-and-arena-allocation). The allocator runs inside the Wasm and works with the same JavaScript runtime.
+A program with a `memory` declaration can use [arena allocation](docs/LANGUAGE.md#arena-allocation). The allocator runs inside the Wasm and works with the same JavaScript runtime.
 
-Systems-profile slices support `samples[start..end]` and `for sample in samples`. Try the [audio buffer](examples/lab/audio_buffer.indy) or [grid buffer](examples/lab/grid_buffer.indy) examples with the CLI to see the shared `buffers` library in use.
+Float slices support `samples[start..end]` and `for sample in samples`. Try the [audio buffer](examples/lab/audio_buffer.indy) or [grid buffer](examples/lab/grid_buffer.indy) examples with the CLI to see the shared `buffers` library in use.
 
 Run `node scripts/bench_particles.mjs` to compare the [particle kernel](examples/lab/arena_particles.indy) with checked slices, [packed records](examples/lab/arena_particles_packed.indy), [Indy SIMD](examples/lab/arena_particles_simd.indy), raw memory views, GC arrays, and C compiled to Wasm when Clang is available. Add `--c-simd` to compare Clang's scalar and SIMD-enabled `-O3` builds. Add `--wasm-opt` to measure selected Indy builds before and after Binaryen optimization. The benchmark measures warmed-up updates and verifies the checksums.
 
@@ -160,7 +160,7 @@ The suite covers language behavior, compiler diagnostics, the Wasm encoder, host
 ```
 src/             compiler, runtime, host
 lib/game.indy    Vec2, clamp, lerp
-lib/buffers.indy Fill, gain, and peak for systems-profile float slices
+lib/buffers.indy Fill, gain, and peak for float slices
 playground/      browser IDE
 editors/vscode/  VS Code extension
 examples/lab/    programs and web pages

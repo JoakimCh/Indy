@@ -7,7 +7,6 @@ export function program(structs, funcs, span, extras = {}) {
     consts: extras.consts ?? [],
     vars: extras.vars ?? [],
     memory: extras.memory ?? null,
-    profile: extras.profile ?? null,
     imports: extras.imports ?? [],
     modules: extras.modules ?? [],
     tests: extras.tests ?? [],

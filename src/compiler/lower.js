@@ -568,7 +568,7 @@ export function lowerFunctionOnce(fn, ctx, tools, boxedNames, report) {
     return idx;
   };
 
-  const resolve = (node) => resolveAstType(node, ctx.structs, ctx.aliases, ctx.profile);
+  const resolve = (node) => resolveAstType(node, ctx.structs, ctx.aliases);
 
   for (const p of fn.params) {
     addLocal(p.name, resolve(p.type), !!p.mutable, p.span);

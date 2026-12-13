@@ -21,7 +21,7 @@ export function inferTypeArgs(template, call, ctx, argType, isLiteral, expected)
     if (call.typeArgs.length !== params.length) {
       err(`${label} takes ${params.length} type argument${params.length === 1 ? "" : "s"}, got ${call.typeArgs.length}`, call.span);
     }
-    call.typeArgs.forEach((node, i) => bindings.set(params[i], resolveAstType(node, ctx.structs, ctx.aliases, ctx.profile)));
+    call.typeArgs.forEach((node, i) => bindings.set(params[i], resolveAstType(node, ctx.structs, ctx.aliases)));
     return bindings;
   }
   const offset = call.receiverType ? 1 : 0;
@@ -123,7 +123,7 @@ function describe(node) {
 /** A parameter's type with what is known so far, or null if it still has unknowns. */
 function substitute(node, bindings, ctx) {
   try {
-    return resolveAstType(node, ctx.structs, new Map([...ctx.aliases, ...bindings]), ctx.profile);
+    return resolveAstType(node, ctx.structs, new Map([...ctx.aliases, ...bindings]));
   } catch {
     return null;
   }
@@ -145,7 +145,7 @@ export function instantiateFunction(template, bindings, ctx, makeInfo, span = nu
     // A method of Stack[i32] belongs to that struct. Its own type
     // parameters, if any, name the copy: List[i32].map[string].
     const ownerParams = template.node.ownerParams;
-    const ownerType = resolveAstType({ kind: "TypeNamed", name: owner.name, args: ownerParams.map((p) => ({ kind: "TypeNamed", name: p })) }, ctx.structs, scope, ctx.profile);
+    const ownerType = resolveAstType({ kind: "TypeNamed", name: owner.name, args: ownerParams.map((p) => ({ kind: "TypeNamed", name: p })) }, ctx.structs, scope);
     const own = template.node.typeParams ?? [];
     const ownLabel = own.length ? `[${own.map((p) => typeName(bindings.get(p))).join(", ")}]` : "";
     node.methodOf = ownerType.name;

@@ -1,4 +1,3 @@
-profile systems
 memory 1..9
 
 const COUNT: i32 = 32768

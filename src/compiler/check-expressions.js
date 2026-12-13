@@ -122,7 +122,7 @@ function structInstance(def, expr, env, ctx, tools, expected) {
   const call = { args: values.map((v) => v ?? { kind: "Missing" }), typeArgs: expr.typeArgs, span: expr.span };
   const bindings = inferTypeArgs(pseudo, call, ctx,
     (i, hint) => (values[i] ? typeOfExpr(values[i], env, ctx, tools, hint) : null), isPlainLiteral, null);
-  return instantiateStruct(def, def.typeParams.map((p) => bindings.get(p)), ctx.structs, ctx.profile, expr.span);
+  return instantiateStruct(def, def.typeParams.map((p) => bindings.get(p)), ctx.structs, expr.span);
 }
 
 /**
@@ -255,8 +255,8 @@ export function checkBounds(bounds, params, args, ctx, span, label, via) {
         const want = {
           name: m.name,
           params: m.params,
-          types: m.params.map((p) => resolveAstType(p.type, ctx.structs, scope, ctx.profile)),
-          ret: m.returnType ? resolveAstType(m.returnType, ctx.structs, scope, ctx.profile) : tyVoid(),
+          types: m.params.map((p) => resolveAstType(p.type, ctx.structs, scope)),
+          ret: m.returnType ? resolveAstType(m.returnType, ctx.structs, scope) : tyVoid(),
         };
         const have = findMethod(type, m.name, ctx, span);
         const fits = have && (have.generic || (have.params.length === want.types.length + 1 &&
@@ -426,14 +426,14 @@ function lambdaType(expr, env, ctx, tools, expected) {
   }
   const params = expr.params.map((p, i) => {
     if (p.type) {
-      const t = resolveAstType(p.type, ctx.structs, ctx.aliases, ctx.profile);
+      const t = resolveAstType(p.type, ctx.structs, ctx.aliases);
       if (want && !typeEquals(t, want.params[i])) err(`'${p.name}' is ${typeName(t)}, but ${typeName(want)} is expected here`, p.span);
       return t;
     }
     if (want) return want.params[i];
     err(`give '${p.name}' a type, as in fn(${p.name}: i32) => ...; nothing here says what it is`, p.span ?? expr.span);
   });
-  let ret = expr.returnType ? resolveAstType(expr.returnType, ctx.structs, ctx.aliases, ctx.profile)
+  let ret = expr.returnType ? resolveAstType(expr.returnType, ctx.structs, ctx.aliases)
     : want && want.ret.kind !== "infer" ? want.ret : null;
   if (want && ret && want.ret.kind !== "infer" && !typeEquals(ret, want.ret)) {
     err(`this lambda gives ${typeName(ret)}, but ${typeName(want)} is expected here`, expr.span);
@@ -542,8 +542,8 @@ export function variantRef(expr, env, ctx) {
     if (obj.typeArgs.length !== def.typeParams.length) {
       err(`${def.shortName} takes ${def.typeParams.length} type argument${def.typeParams.length === 1 ? "" : "s"}, got ${obj.typeArgs.length}`, obj.span);
     }
-    const args = obj.typeArgs.map((node) => resolveAstType(node, ctx.structs, ctx.aliases, ctx.profile));
-    const inst = ctx.structs.get(instantiateStruct(def, args, ctx.structs, ctx.profile, obj.span).name);
+    const args = obj.typeArgs.map((node) => resolveAstType(node, ctx.structs, ctx.aliases));
+    const inst = ctx.structs.get(instantiateStruct(def, args, ctx.structs, obj.span).name);
     const variant = inst.enum.variants.find((v) => v.name === expr.name);
     if (!variant) err(`${def.shortName} has no variant '${expr.name}'. It has ${inst.enum.variants.map((v) => v.name).join(", ")}.${didYouMean(expr.name, inst.enum.variants.map((v) => v.name)).replace("; did", " Did")}`, expr.span);
     expr.$variant = { name: inst.name, def: inst, variant };
@@ -593,7 +593,7 @@ function concreteVariant(ref, args, env, ctx, tools, expected) {
       const missing = template.typeParams.join(", ");
       err(`cannot tell which ${template.shortName} this ${ref.variantName} is; give it a type, as in let x: ${template.shortName}[${missing}] = ...`, ref.span);
     }
-    type = instantiateStruct(template, template.typeParams.map((p) => bindings.get(p)), ctx.structs, ctx.profile, ref.span);
+    type = instantiateStruct(template, template.typeParams.map((p) => bindings.get(p)), ctx.structs, ref.span);
   }
   const def = ctx.structs.get(type.name);
   return { name: type.name, def, variant: def.enum.variants.find((v) => v.name === ref.variantName) };
@@ -818,7 +818,7 @@ function checkExpression(expr, env, ctx, tools, expected) {
       break;
     }
     case "ArrayNew": {
-      const el = resolveAstType(expr.elementType, ctx.structs, ctx.aliases, ctx.profile);
+      const el = resolveAstType(expr.elementType, ctx.structs, ctx.aliases);
       if (refNeedsInit(el)) err(`array of ${typeName(el)} needs explicit element values`, expr.span);
       const lenT = typeOfExpr(expr.length, env, ctx, tools);
       if (!typeEquals(lenT, tyI32())) err("array length must be i32", expr.length.span);
@@ -854,7 +854,7 @@ function checkExpression(expr, env, ctx, tools, expected) {
       const setDef = context?.kind === "struct" ? ctx.structs.get(context.name) : null;
       if (setDef?.template?.name === "$std.Set") {
         // [1, 2, 3] where a Set is wanted: the List of them, made a set.
-        const list = instantiateStruct(ctx.structs.get("$std.List"), setDef.typeArgs, ctx.structs, ctx.profile, expr.span);
+        const list = instantiateStruct(ctx.structs.get("$std.List"), setDef.typeArgs, ctx.structs, expr.span);
         const object = arrayToSet(expr, list);
         typeOfExpr(object, env, ctx, tools, list);
         return typeOfExpr(expr, env, ctx, tools, expected);
@@ -1079,7 +1079,6 @@ function checkExpression(expr, env, ctx, tools, expected) {
         return intOpTypes(expr, fn, env, ctx, tools, expected).result;
       }
       if (fn.arena || fn.simd) {
-        if (ctx.profile !== "systems") err(`${name} requires 'profile systems'`, expr.span);
         if ((fn.arena || fn.simd.memory) && !ctx.memory) {
           err(`${name} requires a top-level \`memory N\` declaration`, expr.span);
         }
@@ -1363,7 +1362,7 @@ function joinStdVariants(exprs, typeAt, env, ctx, tools) {
   }
   const template = ctx.structs.get(`$std.${owner}`);
   if (!template || !template.typeParams.every((p) => found.has(p))) return null;
-  return instantiateStruct(template, template.typeParams.map((p) => found.get(p)), ctx.structs, ctx.profile, exprs[0].span);
+  return instantiateStruct(template, template.typeParams.map((p) => found.get(p)), ctx.structs, exprs[0].span);
 }
 
 /**

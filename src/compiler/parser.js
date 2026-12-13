@@ -1438,7 +1438,7 @@ class Parser {
   parseItem(bucket, { nested }) {
     if (this.at("IDENT") && this.peek().value === "profile") {
       const t = this.peek();
-      throw new ParseError("profile must be the first declaration in the entry file", t.line, t.col);
+      throw new ParseError("'profile' is no longer needed: arena allocation, slices and SIMD are always available. Remove this line", t.line, t.col);
     }
     let isPub = false;
     let globalNs = false;
@@ -1581,24 +1581,13 @@ class Parser {
   }
 
   parseProgram() {
-    let profile = null;
     this.skipNewlines();
-    if (this.at("IDENT") && this.peek().value === "profile") {
-      const start = this.advance();
-      const name = this.expect("IDENT", "expected 'standard' or 'systems' after profile");
-      if (name.value !== "standard" && name.value !== "systems") {
-        throw new ParseError(`unknown profile '${name.value}' (expected standard or systems)`, name.line, name.col);
-      }
-      this.expect("NEWLINE", "expected newline after profile");
-      profile = { name: name.value, span: spanOf(start) };
-    }
     const items = this.parseItems({ nested: false });
     return ast.program(items.structs, items.funcs, { line: 1, col: 1 }, {
       aliases: items.aliases,
       consts: items.consts,
       vars: items.vars,
       memory: items.memory,
-      profile,
       imports: items.imports,
       modules: items.modules,
       tests: items.tests,

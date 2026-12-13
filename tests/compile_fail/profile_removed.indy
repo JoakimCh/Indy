@@ -1,0 +1,5 @@
+profile systems
+memory 1
+
+fn main()
+  print(1)

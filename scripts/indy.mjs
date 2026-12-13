@@ -84,7 +84,6 @@ function compileFile(file, { tests = false, debug = false, sourceMapUrl } = {}) 
     sourceMapUrl,
   });
   const meta = {
-    profile: result.profile,
     source: basename(file),
     neededEnv: result.neededEnv,
     exports: result.exports,

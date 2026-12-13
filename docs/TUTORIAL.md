@@ -286,6 +286,6 @@ Numbers, bools, strings, and functions cross over as themselves. [HOST.md](HOST.
 
 ## Where next
 
-- The [language guide](LANGUAGE.md) has the rest: tuples, ranges, `while let`, sets, slices, modules, and the systems profile for work on raw memory.
+- The [language guide](LANGUAGE.md) has the rest: tuples, ranges, `while let`, sets, slices, modules, and arenas and SIMD for work on raw memory.
 - The [playground](https://joakimch.github.io/Indy/playground/) has examples for each part, and runs pages that use Indy.
 - [EDITORS.md](EDITORS.md) sets up an editor with errors as you type, hover, rename, and formatting.

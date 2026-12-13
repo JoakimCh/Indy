@@ -602,7 +602,7 @@ for i in 3..=0 by -1    # 3, 2, 1, 0
 
 The step is a constant other than `0`. With a negative step the range counts down, and it is empty unless the start is above the end (or equal, with `..=`). A range never runs past its end, even near the largest `i32`.
 
-`for x in xs` walks an array or a systems-profile slice from the first element to the last. `for i, x in xs` also gives you the index, starting at `0`. The collection expression is evaluated once before the loop starts.
+`for x in xs` walks an array or a float slice from the first element to the last. `for i, x in xs` also gives you the index, starting at `0`. The collection expression is evaluated once before the loop starts.
 
 `break` and `continue` work in `for` the same way as in `while`.
 
@@ -1432,7 +1432,7 @@ memory 4..16        # 4 pages now, growable up to 16
 
 A page is 64 × 1024 bytes. The first number is at least 1. When you write `4..16`, the second number is the maximum and must be at least the first. Both numbers are limited to 65,536 pages. Only one `memory` line is allowed, at the top of the file.
 
-Addresses are byte offsets of type `i32`. With the standard profile you pick the layout yourself, usually with `const` bases.
+Addresses are byte offsets of type `i32`. You pick the layout yourself, usually with `const` bases, or let the [arena](#arena-allocation) hand out space.
 
 ```text
 const HEADER: i32 = 0
@@ -1470,12 +1470,11 @@ Memory is little-endian. Use `bswap` to read big-endian words.
 
 A load or store that falls outside the buffer traps the WebAssembly instance. Do not rely on an address wrapping around past 4 GiB: an optimized build moves a constant part of the address, such as `+ 16`, into the instruction, and then the access traps instead of wrapping.
 
-### Systems profile and arena allocation
+### Arena allocation
 
-The default profile is `standard`. Put `profile systems` before any other declaration in the entry file to enable arena allocation. That choice applies to imported and inline modules. Imported files use the entry file's profile.
+A program with a `memory` declaration can allocate from an arena: a block of pages it grows once and then hands out in pieces. The allocator is written in Indy and compiled into the module only when the program calls it.
 
 ```text
-profile systems
 memory 1..2
 
 fn main()
@@ -1526,7 +1525,7 @@ The optimizer can use a range loop's bounds to omit redundant element checks. Fo
 
 #### SIMD over f32 slices
 
-The systems profile supports explicit SIMD with `f32x4`, a vector of four 32-bit floats. A `mask32x4` holds the four results of a vector comparison. Both types stay inside Indy functions. Use slices and linear memory to exchange vector data with JavaScript.
+Indy supports explicit SIMD with `f32x4`, a vector of four 32-bit floats. A `mask32x4` holds the four results of a vector comparison. Both types stay inside Indy functions. Use slices and linear memory to exchange vector data with JavaScript.
 
 Use `+`, `-`, `*`, and `/` between two `f32x4` values. To combine a vector with a scalar, use `f32x4_splat` on the scalar first. For example, `velocity * f32x4_splat(dt)` multiplies each lane by the same time step.
 
@@ -1608,7 +1607,7 @@ The usual split is: JavaScript owns the canvas and the clock, Indy owns the simu
 
 [`lib/game.indy`](../lib/game.indy) is an ordinary module (`import game`) with `clamp`, `lerp`, and a `Vec2` whose `add`, `scale`, `dot`, and `length` are methods. A file named `game.indy` next to yours is used instead of this one.
 
-[`lib/buffers.indy`](../lib/buffers.indy) is a systems-profile module (`import buffers`) with `fill_f32`, `gain_f32`, and `peak_f32`. See the [audio buffer](../examples/lab/audio_buffer.indy), [grid buffer](../examples/lab/grid_buffer.indy), and [SIMD particle](../examples/lab/arena_particles_simd.indy) examples for ways to work with arena buffers.
+[`lib/buffers.indy`](../lib/buffers.indy) is a module (`import buffers`) with `fill_f32`, `gain_f32`, and `peak_f32`. See the [audio buffer](../examples/lab/audio_buffer.indy), [grid buffer](../examples/lab/grid_buffer.indy), and [SIMD particle](../examples/lab/arena_particles_simd.indy) examples for ways to work with arena buffers.
 
 ## Calling JavaScript, and being called
 

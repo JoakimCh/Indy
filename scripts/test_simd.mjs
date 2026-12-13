@@ -4,7 +4,6 @@ import Indy, { compile, instantiateIndy } from "../src/indy.js";
 
 const operations = ["add", "sub", "mul", "div", "eq", "ne", "lt", "le", "gt", "ge"];
 const source = `
-profile systems
 memory 1..2
 
 export fn reserve() -> bool
@@ -101,19 +100,17 @@ for (const optimize of [false, true]) {
   }
 }
 
-assert.throws(() => compile("fn main()\n  f32x4_splat(1.0)\n"), /requires 'profile systems'/);
-assert.throws(() => compile("profile systems\nexport fn run(x: f32x4) -> i32\n  1\n"), /cannot cross the JavaScript boundary/);
-assert.throws(() => compile("profile systems\nfn f(i: i32) -> f64\n  f32x4_extract_lane(f32x4_splat(1.0), i)\n"), /lane must be an integer literal/);
-assert.throws(() => compile("profile systems\nfn f() -> f64\n  f32x4_extract_lane(f32x4_splat(1.0), 4)\n"), /lane must be an integer literal/);
-assert.throws(() => compile("profile systems\nfn f() -> bool\n  f32x4_splat(1.0) == f32x4_splat(1.0)\n"), /use f32x4 comparison functions/);
-assert.throws(() => compile("profile systems\nfn f()\n  let x = f32x4_splat(1.0)\n  f32x4_select(x, x, x)\n"), /expects mask32x4/);
-assert.equal((await Indy("profile systems\nexport fn f() -> f64\n  f32x4_extract_lane(f32x4_splat(1.25), 2)\n")).f(), 1.25);
-const shorthand = await Indy(`profile systems
-export fn f() -> f64
+assert.throws(() => compile("export fn run(x: f32x4) -> i32\n  1\n"), /cannot cross the JavaScript boundary/);
+assert.throws(() => compile("fn f(i: i32) -> f64\n  f32x4_extract_lane(f32x4_splat(1.0), i)\n"), /lane must be an integer literal/);
+assert.throws(() => compile("fn f() -> f64\n  f32x4_extract_lane(f32x4_splat(1.0), 4)\n"), /lane must be an integer literal/);
+assert.throws(() => compile("fn f() -> bool\n  f32x4_splat(1.0) == f32x4_splat(1.0)\n"), /use f32x4 comparison functions/);
+assert.throws(() => compile("fn f()\n  let x = f32x4_splat(1.0)\n  f32x4_select(x, x, x)\n"), /expects mask32x4/);
+assert.equal((await Indy("export fn f() -> f64\n  f32x4_extract_lane(f32x4_splat(1.25), 2)\n")).f(), 1.25);
+const shorthand = await Indy(`export fn f() -> f64
   let a = f32x4_splat(1.5)
   let b = f32x4_splat(2.0)
   f32x4_extract_lane((a + b) * b / b - a, 2)
 `);
 assert.equal(shorthand.f(), 2);
-assert.throws(() => compile("profile systems\nfn f()\n  f32x4_splat(1.0) + 2.0\n"), /Use f32x4_splat to broadcast a scalar/);
+assert.throws(() => compile("fn f()\n  f32x4_splat(1.0) + 2.0\n"), /Use f32x4_splat to broadcast a scalar/);
 console.log("all SIMD arithmetic, masks, memory bounds, and tail checks passed");

@@ -54,7 +54,7 @@
       "patterns": [
         { "name": "keyword.control.indy", "match": "\\b(if|elif|else|while|for|in|by|match|return|break|continue|then)\\b" },
         { "name": "keyword.operator.word.indy", "match": "\\b(and|or|not)\\b" },
-        { "name": "storage.modifier.indy", "match": "\\b(let|mut|const|pub|export|extern|inline|global|import|as|memory|profile|fn)\\b" },
+        { "name": "storage.modifier.indy", "match": "\\b(let|mut|const|pub|export|extern|inline|global|import|as|memory|fn)\\b" },
         { "name": "constant.language.indy", "match": "\\b(true|false|null|self)\\b" },
         { "name": "keyword.operator.indy", "match": "=>|->|\\?\\?|\\.\\.=?|[-+*/%&|^~<>=!]=?|\\?" }
       ]

@@ -13,7 +13,7 @@ const packedF64Source = packedSource.replace("memory 1..9", "memory 1..17")
   .replace("memory_size() < 9 and not arena_init(8)", "memory_size() < 17 and not arena_init(16)")
   .replaceAll("slice_f32", "slice_f64")
   .replaceAll("arena_f32", "arena_f64");
-const gcSource = arenaSource.replace("profile systems\nmemory 1..9\n", "")
+const gcSource = arenaSource.replace("memory 1..9\n", "")
   .replace("  if memory_size() < 9 and not arena_init(8)\n    return null\n  arena_reset()\n", "")
   .replaceAll("slice_f32", "f64[]")
   .replaceAll("arena_f32(COUNT)", "f64[COUNT]");

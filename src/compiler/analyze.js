@@ -67,7 +67,6 @@ export function intrinsicSigOk(intr, params, returnType) {
 
 export function analyze(program) {
   boundChecks.length = 0;
-  const profile = program.profile?.name ?? "standard";
   const structs = new Map();
   for (const s of program.structs) {
     if (structs.has(s.name)) err(`duplicate struct '${s.name}'`, s.span);
@@ -156,14 +155,14 @@ export function analyze(program) {
       err(`duplicate type '${a.name}'`, a.span);
     }
     // Resolve with current aliases (order matters; no forward refs).
-    aliases.set(a.name, resolveAstType(a.type, structs, aliases, profile));
+    aliases.set(a.name, resolveAstType(a.type, structs, aliases));
   }
 
   // Instances made along the way (a field of type List[Item]) resolve their own fields.
   for (const s of [...structs.values()]) {
     if (s.template) continue;
     for (const f of s.fields) {
-      f.type = resolveAstType(f.ast.type, structs, aliases, profile);
+      f.type = resolveAstType(f.ast.type, structs, aliases);
       if (f.type.kind === "tuple") err(`field '${f.name}' cannot be a tuple; use two fields or a struct`, f.ast.span);
     }
   }
@@ -174,7 +173,7 @@ export function analyze(program) {
     if (!s.unitEnum) s.fields.push({ name: "$tag", type: tyI32() });
     for (const v of s.enum.variants) {
       for (const f of v.fields) {
-        f.type = resolveAstType(f.ast.type, structs, aliases, profile);
+        f.type = resolveAstType(f.ast.type, structs, aliases);
         if (f.type.kind === "tuple") err(`a variant's value cannot be a tuple`, f.ast.span);
         f.slot = s.fields.length;
         const storage = isRefType(f.type) ? asNullable(f.type) : f.type;
@@ -189,7 +188,7 @@ export function analyze(program) {
   const consts = new Map();
   for (const c of program.consts) {
     if (consts.has(c.name)) err(`duplicate const '${c.name}'`, c.span);
-    const annotated = c.type ? resolveAstType(c.type, structs, aliases, profile) : null;
+    const annotated = c.type ? resolveAstType(c.type, structs, aliases) : null;
     const table = c.init.kind === "ArrayLit" ? constTable(c, annotated) : null;
     const initT = table ? table.type : typeOfConstInit(c.init, annotated);
     const t = annotated ?? initT;
@@ -423,8 +422,8 @@ export function analyze(program) {
   for (const fn of program.funcs) {
     if (fn.typeParams || fn.ownerParams) continue;
     const name = fn.globalNs ? fn.shortName : fn.name;
-    if (profile === "systems" && (arenaBuiltins.has(name) || SIMD_BUILTINS.has(name))) {
-      err(`'${fn.shortName}' is a built-in systems function`, fn.span);
+    if (arenaBuiltins.has(name) || SIMD_BUILTINS.has(name)) {
+      err(`'${fn.shortName}' is a built-in function`, fn.span);
     }
     if (funcs.has(fn.name) && !funcs.get(fn.name).builtin) {
       err(`duplicate function '${fn.name}'`, fn.span);
@@ -433,14 +432,14 @@ export function analyze(program) {
     const params = fn.params.map((p) => {
       if (names.has(p.name)) err(`duplicate parameter '${p.name}'`, p.span);
       names.add(p.name);
-      const type = resolveAstType(p.type, structs, aliases, profile);
+      const type = resolveAstType(p.type, structs, aliases);
       if (type.kind === "tuple") err(`parameter '${p.name}' cannot be a tuple; take its values as separate parameters`, p.span);
       return { name: p.name, type, mutable: !!p.mutable };
     });
     const hasMut = params.some((p) => p.mutable);
     const inline = !!fn.inline;
     const returnType = fn.returnType
-      ? resolveAstType(fn.returnType, structs, aliases, profile)
+      ? resolveAstType(fn.returnType, structs, aliases)
       : tyVoid();
     const exported = !!fn.exported || fn.shortName === "main" || fn.name === "main";
     if (hasMut && (exported || fn.extern)) {
@@ -517,7 +516,7 @@ export function analyze(program) {
 
   const varList = [];
   for (const v of program.vars ?? []) {
-    const annotated = v.type ? resolveAstType(v.type, structs, aliases, profile) : null;
+    const annotated = v.type ? resolveAstType(v.type, structs, aliases) : null;
     const initT = typeOfConstInit(v.init, annotated);
     const t = annotated ?? initT;
     if (!isAssignable(initT, t)) err("variable type mismatch", v.span);
@@ -585,7 +584,6 @@ export function analyze(program) {
     aliases,
     consts,
     memory,
-    profile,
     modules,
     globalNS,
     methods,
@@ -596,11 +594,11 @@ export function analyze(program) {
     makeInfo: (fn, scope) => {
       // The signature of a generic function's copy, with its types filled in.
       const params = fn.params.map((p) => {
-        const type = resolveAstType(p.type, structs, scope, profile);
+        const type = resolveAstType(p.type, structs, scope);
         if (type.kind === "tuple") err(`parameter '${p.name}' cannot be a tuple; take its values as separate parameters`, p.span);
         return { name: p.name, type, mutable: !!p.mutable };
       });
-      const returnType = fn.returnType ? resolveAstType(fn.returnType, structs, scope, profile) : tyVoid();
+      const returnType = fn.returnType ? resolveAstType(fn.returnType, structs, scope) : tyVoid();
       return {
         name: fn.name,
         params,

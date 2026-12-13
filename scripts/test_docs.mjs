@@ -53,7 +53,7 @@ for (let i = 0; i < tutorial.length; i++) {
 if (!tutorialRan) fail("no programs found in TUTORIAL.md");
 
 // --- every doc: programs compile, and printed values match their comments
-const DECLARATION = /^(pub |fn |struct |enum |import |module |export |extern |const |type |interface |test |profile |memory |global )/;
+const DECLARATION = /^(pub |fn |struct |enum |import |module |export |extern |const |type |interface |test |memory |global )/;
 const docs = [...readdirSync(join(root, "docs")).filter((f) => f.endsWith(".md") && f !== "TUTORIAL.md").map((f) => `docs/${f}`), "README.md"];
 let compiled = 0;
 let values = 0;

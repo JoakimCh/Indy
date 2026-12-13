@@ -8,9 +8,9 @@ Keep the default centered on functions, arrays, structs, modules, and explicit n
 
 These rules make small functions concise and exits, side effects, and type conversions visible in larger ones. Prefer this kind of improvement over adding a second spelling for an operation with little practical benefit.
 
-## Why keep the systems profile
+## Arenas, slices and SIMD
 
-`profile systems` is a single declaration in the entry file, and it applies to its imports. It lets the project experiment with arenas, checked slices, and SIMD without requiring those concepts in a basic Indy tutorial. Both profiles compile to Wasm that uses the same JavaScript loader. The allocator and vector operations execute in Wasm.
+Arenas, checked slices, and SIMD are ordinary builtins. They used to sit behind a `profile systems` line, so that the tutorial need not mention them, but the line protected nothing: a program that never calls them pays nothing for them, since the allocator is compiled in only when used, and their names are distinct enough not to get in the way. The allocator and vector operations execute in Wasm.
 
 The arena reserves newly grown pages and releases its allocations together on reset. Slices carry a length and check indexing. Range slicing shares the original storage and traps for invalid bounds, while the named subslice helpers can return an empty result for invalid arguments. A slice becomes stale after arena reset. The compiler checks bounds at access, and the caller manages how long a slice remains valid. JavaScript can use an offset and length to access a buffer and refresh its typed-array views after memory grows.
 

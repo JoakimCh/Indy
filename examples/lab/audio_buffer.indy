@@ -1,4 +1,3 @@
-profile systems
 import buffers
 import game
 memory 1..2

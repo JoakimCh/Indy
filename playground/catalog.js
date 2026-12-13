@@ -26,7 +26,7 @@ export const EXAMPLES = [
   { id: "linked_like", title: "linked list", group: "Data", blurb: "array-as-list walk" },
   { id: "nullable", title: "nullable", group: "Data", blurb: "T?, null, if let, ??" },
   { id: "aliases", title: "aliases", group: "Data", blurb: "type aliases and const" },
-  { id: "arena", title: "arena", group: "Data", blurb: "systems profile and aligned allocation" },
+  { id: "arena", title: "arena", group: "Data", blurb: "arena allocation and aligned buffers" },
   { id: "arena_particles", title: "arena particles", group: "Data", blurb: "particle updates in checked f32 slices" },
   { id: "arena_particles_packed", title: "packed particles", group: "Data", blurb: "interleaved particle records in one f32 slice" },
   { id: "arena_particles_simd", title: "SIMD particles", group: "Data", blurb: "four particle updates per vector" },

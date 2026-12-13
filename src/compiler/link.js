@@ -315,7 +315,6 @@ function loadImports(program, options, stack, seen) {
     }
     stack.add(path);
     const parsed = parseSource(source, path);
-    if (parsed.profile) fail("profile belongs to the entry file", parsed.profile.span);
     if (parsed.modules?.length) {
       fail("an imported file is one module; move nested module blocks to the entry file", parsed.modules[0].span);
     }
@@ -386,7 +385,7 @@ export function linkProgram(program, options = {}) {
   }
 
   const funcs = [...program.funcs];
-  if (program.profile?.name === "systems" && program.memory) {
+  if (program.memory) {
     modules.push({ ...libraryModule(ARENA_SOURCE, ARENA_MODULE), name: ARENA_MODULE });
   }
   modules.push({ ...libraryModule(STD_SOURCE, STD_MODULE), name: STD_MODULE });
