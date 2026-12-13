@@ -3,15 +3,16 @@
  * Time the same kernels in Indy (Wasm), JavaScript, and C compiled to Wasm.
  *
  *   node scripts/bench.mjs
- *   node scripts/bench.mjs --write docs/PERFORMANCE.md
+ *   node scripts/bench.mjs --write docs/PERFORMANCE.md   refresh its section of the page
  */
 
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, writeFileSync, readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { compile, instantiateIndy } from "../src/indy.js";
+import { writeDocSection } from "./doc_section.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const writePath = process.argv.includes("--write") ? process.argv[process.argv.indexOf("--write") + 1] : null;
@@ -279,7 +280,7 @@ function ratio(part, base) {
   return (part.per / base.per).toFixed(2) + "×";
 }
 
-let md = `# Performance
+let md = `## Small kernels against JavaScript and C
 
 Same kernels, one process, Node ${node} on ${host}, ${when}. Times are milliseconds per call after a short warmup. Lower is faster. The “× JS” columns divide that time by JavaScript’s time, so 0.50× means twice as fast as JavaScript and 2.00× means half as fast.
 
@@ -296,27 +297,25 @@ const fib = rows.find((r) => r.id === "fib");
 const sieve = rows.find((r) => r.id === "sieve");
 const mb = rows.find((r) => r.id === "mandelbrot");
 md += `
-## What the numbers are saying
+### What the numbers are saying
 
 Indy and JavaScript land in the same order of magnitude on numeric work. On this machine the tight integer loop takes Indy ${ratio(sum.indy, sum.js)} as long as JavaScript${sum.c ? `, and C ${ratio(sum.c, sum.js)}` : ""}. The sieve, which allocates a fresh array every call in Indy and JavaScript, is ${ratio(sieve.indy, sieve.js)} for Indy${sieve.c ? ` and ${ratio(sieve.c, sieve.js)} for C, which only clears a static buffer` : ""}. The Mandelbrot escape loop takes Indy ${ratio(mb.indy, mb.js)} as long as JavaScript${mb.c ? `, and C ${ratio(mb.c, mb.js)}` : ""}.
 
 Recursive Fibonacci is where Wasm pulls ahead of JavaScript: Indy takes ${ratio(fib.indy, fib.js)} as long, C ${fib.c ? ratio(fib.c, fib.js) : "was not measured"}. That kernel is almost nothing but calls, and a Wasm call is cheaper here than a JavaScript call. Both compilers turn the second call, \`fib(n - 1) + fib(n - 2)\`, into a loop that adds into an accumulator, so only half the calls remain.
 
-The integer mix is where C stays ahead. Each step is \`s = s * 33 + i\`, so every step waits for the one before it. Clang rewrites the recurrence algebraically to compute several steps at once from \`33^k\` and partial sums of \`i\`. That breaks the dependency chain. Indy keeps the steps in order and is bound by the latency of one multiply and one add per step. The [hash and cipher comparison](COMPARE.md) is closer to real code: there Indy and C are within a few percent of each other.
+The integer mix is where C stays ahead. Each step is \`s = s * 33 + i\`, so every step waits for the one before it. Clang rewrites the recurrence algebraically to compute several steps at once from \`33^k\` and partial sums of \`i\`. That breaks the dependency chain. Indy keeps the steps in order and is bound by the latency of one multiply and one add per step. The [hashes and ciphers](#hashes-and-ciphers-against-c) above are closer to real code.
 
 None of this is a frame of a game. It does not include painting pixels, calling back into the host, or waiting on the microphone. It is the cost of the computation once it is already inside one function.
-
-The third language worth adding is C compiled to Wasm and run in this same Node, not another interpreter. That column is the ceiling for these kernels: same engine, a more mature compiler. Python would only show that an interpreter is slower, which we already know.
 
 `;
 if (c.error) {
   md += `C was not measured on this machine. Clang is installed, but it wants \`wasm-ld\` (\`lld\`) to link Wasm, and that linker is not on the path. The harness already checks C against the same checksums. Install the linker and re-run to fill the column.\n\n`;
 }
-md += `Re-run with \`node scripts/bench.mjs\`. \`node scripts/bench.mjs --write docs/PERFORMANCE.md\` refreshes this page.
+md += `Re-run with \`node scripts/bench.mjs\`, or add \`--write docs/PERFORMANCE.md\` to refresh this section.
 `;
 
 if (writePath) {
-  writeFileSync(writePath, md);
+  writeDocSection(writePath, "bench", md);
   console.log(`wrote ${writePath}`);
 } else {
   console.log("\n" + md);

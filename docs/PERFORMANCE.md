@@ -1,26 +1,99 @@
 # Performance
 
+Three benchmarks, each run in Node. C is compiled by Clang to `wasm32` and run in the same Node, so both languages reach the same V8 backend, and the differences come from the Wasm each compiler hands it.
+
+- [Hashes and ciphers against C](#hashes-and-ciphers-against-c): thirteen real kernels, written the same way in Indy and in C.
+- [Small kernels against JavaScript and C](#small-kernels-against-javascript-and-c): four loops, one of them almost nothing but calls.
+- [Particles: layout and SIMD](#particles-layout-and-simd): one simulation step, in several data layouts and with SIMD.
+
+The first two sections are written by their scripts, between the comments that mark them. Compile time is measured on its own, with `node scripts/bench_compile.mjs`.
+
+<!-- begin: bench_compare -->
+## Hashes and ciphers against C
+
+Node v22.23.5 on linux x64, 2026-12-13. Both sides compile straight to V8's optimizing tier (`--no-liftoff`). Each kernel processes 1,048,576 bytes per call. Throughput is the fastest of fifteen samples taken after a warmup, alternating Indy and C so both see the same machine load. C is Clang `-O3 -mbulk-memory` for `wasm32`, run in the same Node. “Indy / C” divides Indy's time by C's, so 1.00× is a tie and 2.00× means Indy takes twice as long.
+
+Before timing, both results must match the reference: `node:crypto`, `zlib`, or a JavaScript version checked against published vectors. `node scripts/test_compare.mjs` checks many more lengths.
+
+| Kernel | Indy MB/s | C MB/s | Indy / C | Indy bytes | C bytes |
+|---|---:|---:|---:|---:|---:|
+| FNV-1a 32 | 697 | 686 | 0.99× | 169 | 573 |
+| CRC-32 | 883 | 891 | 1.01× | 525 | 1,076 |
+| MurmurHash3 x86_32 | 2580 | 2451 | 0.95× | 366 | 624 |
+| xxHash32 | 5425 | 5513 | 1.02× | 535 | 923 |
+| SipHash-2-4 | 1882 | 1871 | 0.99× | 806 | 1,166 |
+| MD5 | 366 | 355 | 0.97× | 1,154 | 1,785 |
+| SHA-1 | 313 | 259 | 0.83× | 3,772 | 2,211 |
+| SHA-256 | 232 | 188 | 0.81× | 14,085 | 2,747 |
+| SHA-512 | 311 | 289 | 0.93× | 8,580 | 4,380 |
+| SHA3-256 | 340 | 337 | 0.99× | 1,971 | 2,616 |
+| BLAKE2s-256 | 414 | 352 | 0.85× | 7,736 | 2,398 |
+| ChaCha20 | 509 | 527 | 1.04× | 1,383 | 1,917 |
+| AES-128-CTR | 207 | 185 | 0.89× | 4,097 | 2,752 |
+
+### What lets Indy keep up
+
+Each Indy kernel is written in plain Indy, and the C twin in plain portable C. No intrinsics or SIMD are used on either side. These language features and optimizations close most of the gap:
+
+- **Integer builtins.** `rotl`, `rotr`, `bswap`, `>>>`, and the unsigned operations are single instructions or short sequences, not calls.
+- **Wide memory access.** `load_i64`, `store_i64`, `view_u16`, and `view_i64` read a whole word at once.
+- **`const` arrays.** Round constants and S-boxes are immutable tables. When the index is known, the entry is folded into a literal.
+- **`mut` parameters.** A quarter round or mixing step can update the caller's locals directly. An optimized build copies a small one into the call site, so 16 cipher words stay in Wasm locals instead of an array.
+- **Full unrolling.** A `for` loop with constant bounds is copied once per step when the counter selects a table entry, a view slot, or an address. Then table reads become literals and addresses become fixed instruction offsets.
+- **Address folding.** A constant part of an address, such as `base + 16`, moves into the load or store instruction's offset.
+- **Rotated loops.** `while` and `for` test the condition at the bottom, which saves a branch per iteration.
+- **Cleanup after inlining and unrolling.** A counter that unrolling made constant folds into the code around it, so `if i & 3 == 0` in an unrolled loop disappears where it is false. Values nobody reads, code that cannot run, blocks nothing branches to, and unused locals are dropped. Locals whose values are never live at the same time share one slot, so an unrolled SHA-256 needs 14 locals rather than hundreds.
+- **Inlining.** Small functions are copied into their callers. A function called from one place moves there and is dropped, unless it is large and that place is a loop, where V8 runs the call faster.
+
+Before these changes, SHA-3 took 3.7× as long as C, BLAKE2s 2.5×, and ChaCha20 4.5×. Where Indy now runs ahead, as on SHA-256 and BLAKE2s, it has unrolled round loops that Clang keeps rolled. The cost is size: compare the byte columns. Both sides run on the same V8 backend, so the differences come from the Wasm each compiler hands it.
+
+The sources are in [tests/compare](../tests/compare). Re-run with `node scripts/bench_compare.mjs`, or add `--write docs/PERFORMANCE.md` to refresh this section. To see why one side is faster, `node scripts/compare_wat.mjs` writes both modules as WAT to `dist/wat` and counts their instructions, locals, loads, stores, branches, and calls.
+<!-- end: bench_compare -->
+
+<!-- begin: bench -->
+## Small kernels against JavaScript and C
+
 Same kernels, one process, Node v22.23.5 on linux x64, 2026-12-13. Times are milliseconds per call after a short warmup. Lower is faster. The “× JS” columns divide that time by JavaScript’s time, so 0.50× means twice as fast as JavaScript and 2.00× means half as fast.
 
 Indy is the compiled Wasm from `scripts/bench.mjs`. JavaScript is the same algorithm in ordinary Node. C is Clang `-O3` to `wasm32`, instantiated in that same Node. All three must return the same checksum or the run stops.
 
 | Task | JS ms | Indy ms | Indy × JS | C ms | C × JS |
 |---|---:|---:|---:|---:|---:|
-| Recursive fib(32) | 40.099 | 10.871 | 0.27× | 10.764 | 0.27× |
-| Integer mix, 5,000,000 steps | 7.374 | 5.592 | 0.76× | 1.145 | 0.16× |
-| Sieve of primes below 100,000 | 0.621 | 0.610 | 0.98× | 0.170 | 0.27× |
-| Mandelbrot checksum 120×80, 40 iterations | 0.495 | 0.423 | 0.86× | 0.452 | 0.91× |
+| Recursive fib(32) | 25.880 | 11.589 | 0.45× | 11.710 | 0.45× |
+| Integer mix, 5,000,000 steps | 7.457 | 5.624 | 0.75× | 1.231 | 0.17× |
+| Sieve of primes below 100,000 | 0.793 | 0.593 | 0.75× | 0.205 | 0.26× |
+| Mandelbrot checksum 120×80, 40 iterations | 0.514 | 0.428 | 0.83× | 0.473 | 0.92× |
 
-## What the numbers are saying
+### What the numbers are saying
 
-Indy and JavaScript land in the same order of magnitude on numeric work. On this machine the tight integer loop takes Indy 0.76× as long as JavaScript, and C 0.16×. The sieve, which allocates a fresh array every call in Indy and JavaScript, is 0.98× for Indy and 0.27× for C, which only clears a static buffer. The Mandelbrot escape loop takes Indy 0.86× as long as JavaScript, and C 0.91×.
+Indy and JavaScript land in the same order of magnitude on numeric work. On this machine the tight integer loop takes Indy 0.75× as long as JavaScript, and C 0.17×. The sieve, which allocates a fresh array every call in Indy and JavaScript, is 0.75× for Indy and 0.26× for C, which only clears a static buffer. The Mandelbrot escape loop takes Indy 0.83× as long as JavaScript, and C 0.92×.
 
-Recursive Fibonacci is where Wasm pulls ahead of JavaScript: Indy takes 0.27× as long, C 0.27×. That kernel is almost nothing but calls, and a Wasm call is cheaper here than a JavaScript call. Both compilers turn the second call, `fib(n - 1) + fib(n - 2)`, into a loop that adds into an accumulator, so only half the calls remain.
+Recursive Fibonacci is where Wasm pulls ahead of JavaScript: Indy takes 0.45× as long, C 0.45×. That kernel is almost nothing but calls, and a Wasm call is cheaper here than a JavaScript call. Both compilers turn the second call, `fib(n - 1) + fib(n - 2)`, into a loop that adds into an accumulator, so only half the calls remain.
 
-The integer mix is where C stays ahead. Each step is `s = s * 33 + i`, so every step waits for the one before it. Clang rewrites the recurrence algebraically to compute several steps at once from `33^k` and partial sums of `i`. That breaks the dependency chain. Indy keeps the steps in order and is bound by the latency of one multiply and one add per step. The [hash and cipher comparison](COMPARE.md) is closer to real code: there Indy and C are within a few percent of each other.
+The integer mix is where C stays ahead. Each step is `s = s * 33 + i`, so every step waits for the one before it. Clang rewrites the recurrence algebraically to compute several steps at once from `33^k` and partial sums of `i`. That breaks the dependency chain. Indy keeps the steps in order and is bound by the latency of one multiply and one add per step. The [hashes and ciphers](#hashes-and-ciphers-against-c) above are closer to real code.
 
 None of this is a frame of a game. It does not include painting pixels, calling back into the host, or waiting on the microphone. It is the cost of the computation once it is already inside one function.
 
-The third language worth adding is C compiled to Wasm and run in this same Node, not another interpreter. That column is the ceiling for these kernels: same engine, a more mature compiler. Python would only show that an interpreter is slower, which we already know.
+Re-run with `node scripts/bench.mjs`, or add `--write docs/PERFORMANCE.md` to refresh this section.
+<!-- end: bench -->
 
-Re-run with `node scripts/bench.mjs`. `node scripts/bench.mjs --write docs/PERFORMANCE.md` refreshes this page.
+## Particles: layout and SIMD
+
+`node scripts/bench_particles.mjs` moves 32,768 particles per step and checks that every layout ends with the same checksum. It separates the cost of the data layout from the cost of the arithmetic. One run on Node v22.23.5 with Clang 18, 880 steps per variant, 2026-12-13:
+
+| Build | Wasm bytes | Median time per step |
+|---|---:|---:|
+| Indy, checked `f32` slices | 1,315 | 0.112 ms |
+| Indy, packed `f32` slices | 1,011 | 0.102 ms |
+| Indy, packed `f64` slices | 1,001 | 0.081 ms |
+| Indy, raw `f64` views | 1,084 | 0.067 ms |
+| Indy, GC `f64` arrays | 872 | 0.090 ms |
+| Indy, explicit SIMD over `f32` | 1,419 | 0.033 ms |
+| Clang `-O3`, scalar `f32` | 727 | 0.081 ms |
+| Clang `-O3`, SIMD `f32` | 923 | 0.032 ms |
+
+Packed `f64` slices keep up with GC arrays. Storing the particles as `f32` halves the bytes, but the scalar loop gets no faster, since each access converts to and from `f64`. The scalar `f32` loop is where Clang is ahead, by a quarter to a third. Explicit four-lane SIMD is about three times as fast as the scalar loop and level with Clang's own vectorized build.
+
+`--c-simd` adds Clang's SIMD build. `--wasm-opt` also measures Indy builds after Binaryen's optimizer, when `wasm-opt` is installed. In an earlier run Binaryen made the SIMD module a quarter smaller but each step slower, so measure before using it on code where speed matters.
+
+These are times for the simulation kernel alone. A frame in the browser also includes drawing, scheduling, and moving data into the host.

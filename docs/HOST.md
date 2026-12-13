@@ -32,11 +32,11 @@ Always available to the compiler host:
 - `str_i32` / `str_i64` / `str_f64` / `str_bool` — number/bool → string
 - `__indy_ref_eq` — string and `Extern` equality for modules that use it
 - `__indy_panic` — throws an `IndyPanic` error (exported from `indy-runtime.js`) for `panic` and failed `assert`
-
-A panic throws an `IndyPanic`; a trap (an index past the end of an array, a division by zero, too much recursion) throws a `WebAssembly.RuntimeError`. See [Where an error happened](#where-an-error-happened) for turning either into `panic: index out of range at game.indy:42`.
 - `__indy_str_*` — string methods that JavaScript already does well (`find`, `upper`, `trim`, `replace`, reading an `f64`)
 
 A module imports only the ones it uses.
+
+A panic throws an `IndyPanic`; a trap (an index past the end of an array, a division by zero, too much recursion) throws a `WebAssembly.RuntimeError`. See [Where an error happened](#where-an-error-happened) for turning either into `panic: index out of range at game.indy:42`.
 
 Declare your own imports with `extern fn` in Indy; pass matching functions as `extraEnv` / `options.env`.
 
@@ -48,7 +48,7 @@ extern fn scale(x: i32) -> i32
 await load("./app.wasm", { scale: (x) => x * 32 });
 ```
 
-Allowed host types: `i32`, `i64`, `u32`, `u64`, `f64`, `bool`, `string`, `Extern` (`externref`). A `u32` or `u64` crosses as the signed Wasm value with the same bits.
+Allowed host types: `i32`, `i64`, `u32`, `u64`, `f64`, `bool`, `string`, `Extern` (`externref`), and function values. A `u32` or `u64` crosses as the signed Wasm value with the same bits. A function value crosses as a plain JavaScript function; [LANGUAGE.md](LANGUAGE.md#calling-javascript-and-being-called) says what it can take and give, and what code that instantiates a module itself must pass as `"indy:fn"`.
 
 ## Optional stdlib
 

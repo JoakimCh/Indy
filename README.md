@@ -109,7 +109,7 @@ A program with a `memory` declaration can use [arena allocation](docs/LANGUAGE.m
 
 Float slices support `samples[start..end]` and `for sample in samples`. Try the [audio buffer](examples/lab/audio_buffer.indy) or [grid buffer](examples/lab/grid_buffer.indy) examples with the CLI to see the shared `buffers` library in use.
 
-Run `node scripts/bench_particles.mjs` to compare the [particle kernel](examples/lab/arena_particles.indy) with checked slices, [packed records](examples/lab/arena_particles_packed.indy), [Indy SIMD](examples/lab/arena_particles_simd.indy), raw memory views, GC arrays, and C compiled to Wasm when Clang is available. Add `--c-simd` to compare Clang's scalar and SIMD-enabled `-O3` builds. Add `--wasm-opt` to measure selected Indy builds before and after Binaryen optimization. The benchmark measures warmed-up updates and verifies the checksums.
+Run `node scripts/bench_particles.mjs` to compare the [particle kernel](examples/lab/arena_particles.indy) with checked slices, [packed records](examples/lab/arena_particles_packed.indy), [Indy SIMD](examples/lab/arena_particles_simd.indy), raw memory views, GC arrays, and C compiled to Wasm when Clang is available. Add `--c-simd` to compare Clang's scalar and SIMD-enabled `-O3` builds. Add `--wasm-opt` to measure selected Indy builds before and after Binaryen optimization. The benchmark measures warmed-up updates and verifies the checksums. [Performance](docs/PERFORMANCE.md#particles-layout-and-simd) has a recent run.
 
 ## Editors
 
@@ -149,25 +149,29 @@ fn main()
 node scripts/test_all.mjs
 ```
 
-The suite covers language behavior, compiler diagnostics, the Wasm encoder, host wiring, the CLI, the language server, the tutorial's programs, the playground page, the hash and cipher comparison, and every lab example. The playground check drives the page with jsdom, the one development dependency: run `npm install` once, or the check is skipped. CI installs it and runs every suite on each push and pull request.
+The suite covers language behavior, compiler diagnostics, the Wasm encoder, host wiring, the CLI, the language server, the programs in the docs, random programs checked against a JavaScript twin, the playground page, the hash and cipher comparison, and every lab example. The playground check drives the page with jsdom, the one development dependency: run `npm install` once, or the check is skipped. CI installs it and runs every suite on each push and pull request.
 
-[tests/compare](tests/compare) holds thirteen hashes and ciphers, each written twice, once in Indy and once in C: FNV-1a, CRC-32, MurmurHash3, xxHash32, SipHash, MD5, SHA-1, SHA-256, SHA-512, SHA3-256, BLAKE2s, ChaCha20, and AES-128-CTR. `node scripts/test_compare.mjs` checks both versions against `node:crypto`, `zlib`, or a JavaScript reference at 35 input lengths. The C side runs when Clang and `wasm-ld` are installed. `node scripts/bench_compare.mjs` measures their throughput; see [the comparison](docs/COMPARE.md). `node scripts/compare_wat.mjs` writes the Wasm of both sides as text to `dist/wat` and counts what each does.
+[tests/compare](tests/compare) holds thirteen hashes and ciphers, each written twice, once in Indy and once in C: FNV-1a, CRC-32, MurmurHash3, xxHash32, SipHash, MD5, SHA-1, SHA-256, SHA-512, SHA3-256, BLAKE2s, ChaCha20, and AES-128-CTR. `node scripts/test_compare.mjs` checks both versions against `node:crypto`, `zlib`, or a JavaScript reference at 35 input lengths. The C side runs when Clang and `wasm-ld` are installed. `node scripts/bench_compare.mjs` measures their throughput; see [Performance](docs/PERFORMANCE.md#hashes-and-ciphers-against-c). `node scripts/compare_wat.mjs` writes the Wasm of both sides as text to `dist/wat` and counts what each does.
 
-`node scripts/bench.mjs` times the same kernels in Indy, JavaScript, and, when the Wasm linker is installed, C. See [performance notes](docs/PERFORMANCE.md) for the scalar kernels and [design notes](docs/DESIGN.md) for the language decisions, benchmark findings, and release priorities.
+`node scripts/bench.mjs` times four small kernels, recursive Fibonacci, an integer loop, a sieve, and Mandelbrot, in Indy, JavaScript, and, when the Wasm linker is installed, C. [Performance](docs/PERFORMANCE.md) has the results of all three benchmarks, and [design notes](docs/DESIGN.md) the language decisions, how the compiler is laid out, and what to stabilize next.
 
 ## Layout
 
 ```
-src/             compiler, runtime, host
-lib/game.indy    Vec2, clamp, lerp
-lib/buffers.indy Fill, gain, and peak for float slices
-playground/      browser IDE
-editors/vscode/  VS Code extension
-examples/lab/    programs and web pages
-docs/LANGUAGE.md the language
-docs/HOST.md     JavaScript side
-docs/EDITORS.md  Editor setup
-docs/DESIGN.md   Design decisions and release priorities
+src/                 compiler, runtime, host, language server
+lib/game.indy        Vec2, clamp, lerp
+lib/buffers.indy     fill, gain, and peak for float slices
+playground/          browser IDE
+editors/vscode/      VS Code extension
+examples/lab/        programs and web pages
+tests/               test programs, expected output, and the C comparison
+scripts/             CLI, test suites, benchmarks
+docs/TUTORIAL.md     a first afternoon with Indy
+docs/LANGUAGE.md     the language
+docs/HOST.md         the JavaScript side
+docs/EDITORS.md      editor setup
+docs/PERFORMANCE.md  benchmark results
+docs/DESIGN.md       design decisions, compiler layout, and priorities
 ```
 
 ## License

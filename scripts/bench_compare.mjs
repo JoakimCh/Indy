@@ -6,13 +6,13 @@
  *   node scripts/bench_compare.mjs                 all cases
  *   node scripts/bench_compare.mjs sha256 chacha20 only these
  *   node scripts/bench_compare.mjs --size 65536    bytes per call (default 1 MiB)
- *   node scripts/bench_compare.mjs --write docs/COMPARE.md
+ *   node scripts/bench_compare.mjs --write docs/PERFORMANCE.md   refresh its section
  *   node scripts/bench_compare.mjs --tiered       keep V8's baseline tier
  *
  * By default every module compiles straight to V8's optimizing tier, so the
  * timings do not depend on when a function happens to tier up.
  */
-import { writeFileSync } from "node:fs";
+import { writeDocSection } from "./doc_section.mjs";
 import v8 from "node:v8";
 import { CASES, C_FLAGS, INPUT_MAX, hex, loadC, loadIndy, testBytes, testKey } from "./compare/cases.mjs";
 
@@ -87,7 +87,7 @@ for (const c of cases) {
 
 if (writePath) {
   const mb = (ms) => (size / 1e6 / (ms / 1e3)).toFixed(0);
-  let md = `# Indy and C on the same hashes and ciphers
+  let md = `## Hashes and ciphers against C
 
 Node ${process.version} on ${process.platform} ${process.arch}, ${new Date().toISOString().slice(0, 10)}.${tiered ? "" : " Both sides compile straight to V8's optimizing tier (\`--no-liftoff\`)."} Each kernel processes ${size.toLocaleString("en-US")} bytes per call. Throughput is the fastest of fifteen samples taken after a warmup, alternating Indy and C so both see the same machine load. C is Clang \`${C_FLAGS.join(" ")}\` for \`wasm32\`, run in the same Node. “Indy / C” divides Indy's time by C's, so 1.00× is a tie and 2.00× means Indy takes twice as long.
 
@@ -100,7 +100,7 @@ Before timing, both results must match the reference: \`node:crypto\`, \`zlib\`,
     md += `| ${r.c.title} | ${mb(r.indyMs)} | ${r.cMs ? mb(r.cMs) : "—"} | ${r.cMs ? (r.indyMs / r.cMs).toFixed(2) + "×" : "—"} | ${r.indySize.toLocaleString("en-US")} | ${r.cSize ? r.cSize.toLocaleString("en-US") : "—"} |\n`;
   }
   md += `
-## What lets Indy keep up
+### What lets Indy keep up
 
 Each Indy kernel is written in plain Indy, and the C twin in plain portable C. No intrinsics or SIMD are used on either side. These language features and optimizations close most of the gap:
 
@@ -111,12 +111,12 @@ Each Indy kernel is written in plain Indy, and the C twin in plain portable C. N
 - **Full unrolling.** A \`for\` loop with constant bounds is copied once per step when the counter selects a table entry, a view slot, or an address. Then table reads become literals and addresses become fixed instruction offsets.
 - **Address folding.** A constant part of an address, such as \`base + 16\`, moves into the load or store instruction's offset.
 - **Rotated loops.** \`while\` and \`for\` test the condition at the bottom, which saves a branch per iteration.
-- **Cleanup after inlining and unrolling.** A counter that unrolling made constant folds into the code around it, so \`if i & 3 == 0\` in an unrolled loop disappears where it is false. Values nobody reads, code that cannot run, blocks nothing branches to, and unused locals are dropped.
+- **Cleanup after inlining and unrolling.** A counter that unrolling made constant folds into the code around it, so \`if i & 3 == 0\` in an unrolled loop disappears where it is false. Values nobody reads, code that cannot run, blocks nothing branches to, and unused locals are dropped. Locals whose values are never live at the same time share one slot, so an unrolled SHA-256 needs 14 locals rather than hundreds.
 - **Inlining.** Small functions are copied into their callers. A function called from one place moves there and is dropped, unless it is large and that place is a loop, where V8 runs the call faster.
 
 Before these changes, SHA-3 took 3.7× as long as C, BLAKE2s 2.5×, and ChaCha20 4.5×. Where Indy now runs ahead, as on SHA-256 and BLAKE2s, it has unrolled round loops that Clang keeps rolled. The cost is size: compare the byte columns. Both sides run on the same V8 backend, so the differences come from the Wasm each compiler hands it.
 
-The sources are in [tests/compare](../tests/compare). Re-run with \`node scripts/bench_compare.mjs\`, or add \`--write docs/COMPARE.md\` to refresh this page. To see why one side is faster, \`node scripts/compare_wat.mjs\` writes both modules as WAT to \`dist/wat\` and counts their instructions, locals, loads, stores, branches, and calls.\n`;
-  writeFileSync(writePath, md);
+The sources are in [tests/compare](../tests/compare). Re-run with \`node scripts/bench_compare.mjs\`, or add \`--write docs/PERFORMANCE.md\` to refresh this section. To see why one side is faster, \`node scripts/compare_wat.mjs\` writes both modules as WAT to \`dist/wat\` and counts their instructions, locals, loads, stores, branches, and calls.\n`;
+  writeDocSection(writePath, "bench_compare", md);
   console.log(`wrote ${writePath}`);
 }

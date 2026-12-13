@@ -283,7 +283,7 @@ inline fn square(x: f64) -> f64
   x * x
 ```
 
-An inline function cannot call itself, directly or through another inline function, and cannot be `export`. Without `inline`, an optimized build still copies small functions into their callers when that pays off, so most code does not need it.
+An inline function cannot call itself, directly or through another inline function, and cannot be `export`. Without `inline`, an optimized build still copies small functions into their callers when that pays off, and moves a function that is called from only one place into that place, so most code does not need it.
 
 ### Several results
 
@@ -1430,7 +1430,7 @@ memory 1            # 1 page
 memory 4..16        # 4 pages now, growable up to 16
 ```
 
-A page is 64 × 1024 bytes. The first number is at least 1. When you write `4..16`, the second number is the maximum and must be at least the first. Both numbers are limited to 65,536 pages. Only one `memory` line is allowed, at the top of the file.
+A page is 64 × 1024 bytes. The first number is at least 1. When you write `4..16`, the second number is the maximum and must be at least the first. Both numbers are limited to 65,536 pages. A program has at most one `memory` line, in the file you compile, not in an imported file or a `module` block.
 
 Addresses are byte offsets of type `i32`. You pick the layout yourself, usually with `const` bases, or let the [arena](#arena-allocation) hand out space.
 
