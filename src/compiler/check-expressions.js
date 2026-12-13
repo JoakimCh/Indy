@@ -127,6 +127,23 @@ export function hashable(t, ctx) {
   return isNumeric(t) || t.kind === "bool" || t.kind === "string" || t.kind === "enum";
 }
 
+/**
+ * xs[i] on a struct means xs.get(i), and xs[i] = v means xs.set(i, v): the
+ * method, if the struct has it.
+ */
+export function indexMethod(type, name, ctx) {
+  if (type?.kind !== "struct" || enumOf(type, ctx)) return null;
+  return findMethod(type, name, ctx);
+}
+
+/** Turns the node into the call object.name(...args), in place. */
+export function becomeMethodCall(node, object, name, args) {
+  const span = node.span;
+  for (const key of Object.keys(node)) delete node[key];
+  Object.assign(node, { kind: "Call", callee: { kind: "Member", object, name, span }, args, span });
+  return node;
+}
+
 /** A struct's `to_str(self) -> string` method, which print and str use. */
 export function toStrMethod(t, ctx) {
   if (t?.kind !== "struct" || enumOf(t, ctx)) return null;
@@ -337,6 +354,22 @@ function checkExpression(expr, env, ctx, tools, expected) {
     }
     case "ArrayLit": {
       const context = unwrapNullable(expected);
+      if (context?.kind === "struct" && ctx.structs.get(context.name)?.template?.name === "$std.List") {
+        // [1, 2, 3] where a List is wanted builds one: List(items: [1, 2, 3], len: 3).
+        const span = expr.span;
+        const items = { kind: "ArrayLit", elements: expr.elements, span };
+        for (const key of Object.keys(expr)) delete expr[key];
+        Object.assign(expr, {
+          kind: "StructNew",
+          name: context.name,
+          args: [
+            { kind: "LabeledArg", name: "items", value: items, span },
+            { kind: "LabeledArg", name: "len", value: { kind: "IntLit", value: items.elements.length, span }, span },
+          ],
+          span,
+        });
+        return typeOfExpr(expr, env, ctx, tools, expected);
+      }
       if (!expr.elements.length && context?.kind !== "array") {
         err("empty array literal needs a type context", expr.span);
       }
@@ -449,9 +482,14 @@ function checkExpression(expr, env, ctx, tools, expected) {
     case "Index": {
       const objT = typeOfExpr(expr.object, env, ctx, tools);
       if (isNullable(objT)) err("index through nullable requires if let or ??. Unwrap it or provide a fallback before indexing.", expr.span);
-      checkIndex(expr.index, env, ctx, tools);
+      if (objT.kind !== "struct") checkIndex(expr.index, env, ctx, tools);
       if (isLinearView(objT)) return memViewElementType(objT);
       if (objT.kind === "string") return tyI32();
+      if (objT.kind === "struct" && !enumOf(objT, ctx)) {
+        if (!indexMethod(objT, "get", ctx)) err(`${typeName(objT)} has no get method, so it cannot be indexed`, expr.span);
+        becomeMethodCall(expr, expr.object, "get", [expr.index]);
+        return typeOfExpr(expr, env, ctx, tools, expected);
+      }
       if (objT.kind !== "array") err("index requires an array or memory view", expr.span);
       return objT.element;
     }

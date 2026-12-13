@@ -295,7 +295,7 @@ A call is a real call. A deep recursion can run out of stack. In an optimized bu
 
 ### print and str
 
-`print(value)` writes one line. It accepts a string, a number, or a bool. `str(value)` turns a number or bool into a string and leaves it as a value, which is what interpolation does for you.
+`print(value)` writes one line. It accepts a string, a number, a bool, an enum, a tuple, a `List` or `Map` of those, or a struct with a `to_str` method. `str(value)` turns the same values into a string, which is what interpolation does for you.
 
 ```text
 print(3)
@@ -776,7 +776,90 @@ for x in xs
 
 Array slots can be assigned when the array lives in a `mut` or `let` binding. The binding's `let` stops you from replacing the array itself; it does not freeze the slots. `let xs = [1, 2]` then `xs[0] = 9` is allowed. `xs = [0, 0]` is not.
 
-There is no "add an element" operation. The length is chosen when the array is created. For a buffer whose size changes in bytes, use [memory](#memory).
+An array cannot grow: its length is chosen when it is created. For a list that grows, use a [List](#lists-and-maps). For a buffer whose size changes in bytes, use [memory](#memory).
+
+## Lists and maps
+
+`List[T]` is a list that grows as you add to it. `Map[K, V]` looks values up by key. Both come with Indy; there is nothing to import.
+
+```text
+let names: List[string] = ["Ada", "Grace"]
+names.push("Linus")
+print(names[0])          # Ada
+names[1] = "Barbara"
+print(names.len)         # 3
+print(names)             # [Ada, Barbara, Linus]
+
+for name in names
+  print(name)
+
+let ages = Map[string, i32]()
+ages["Ada"] = 36
+ages["Linus"] = 21
+ages["Ada"] += 1
+print(ages["Ada"])       # 37
+print(ages)              # {Ada: 37, Linus: 21}
+```
+
+`List[i32]()` makes an empty list. `[1, 2, 3]` makes a list wherever a `List` is expected, so `let xs: List[i32] = [1, 2, 3]` and `total([1, 2])` with `fn total(xs: List[i32])` both work. `xs[i]` and `xs[i] = v` check `i` against `xs.len` and stop the program with a message when it is outside, as an array does.
+
+| List | What it does |
+|---|---|
+| `xs.len` | the number of values |
+| `xs.push(v)` | adds `v` at the end |
+| `xs.pop()` | removes the last value and returns it |
+| `xs[i]`, `xs.get(i)` | the value at `i` |
+| `xs[i] = v`, `xs.set(i, v)` | replaces the value at `i` |
+| `xs.first()`, `xs.last()` | the first or last value |
+| `xs.insert(i, v)` | puts `v` at `i`, moving later values up. `i` can be `xs.len`. |
+| `xs.remove(i)` | takes out the value at `i` and returns it, moving later values down |
+| `xs.index_of(v)` | where `v` first is, or `-1` |
+| `xs.contains(v)` | whether `v` is in the list |
+| `xs.sort()` | sorts from smallest to largest with `<`. Equal values keep their order. |
+| `xs.reverse()` | reverses the order |
+| `xs.clear()` | removes every value |
+| `xs.to_array()` | a `T[]` with the values |
+
+`for x in xs` visits each value; `for i, x in xs` also gives the index. The loop checks `xs.len` each time round, so values pushed inside the loop are visited too.
+
+A `Map` remembers the order keys were first set in. Printing it, `m.keys()`, and `m.values()` follow that order. Setting a key that is already there changes its value and keeps its place.
+
+| Map | What it does |
+|---|---|
+| `m.len` | the number of keys |
+| `m[k] = v`, `m.set(k, v)` | sets the value for `k` |
+| `m[k]`, `m.get(k)` | the value for `k`. Stops the program if `k` is not there. |
+| `m.get_or(k, fallback)` | the value for `k`, or `fallback` |
+| `m.has(k)` | whether `k` is there |
+| `m.remove(k)` | takes `k` out; `false` if it was not there |
+| `m.keys()`, `m.values()` | a `List` of the keys or the values |
+| `m.clear()` | removes every key |
+
+`m[k] += 1` reads and writes the value once each, and works out `m` and `k` only once. A key can be a number, `bool`, `string`, or an enum without values. A struct cannot be a key, because two different structs with the same fields would still be different keys.
+
+Both are written in Indy, as generic structs (see [Generics](#generics)). A `List[i32]` keeps its values in an `i32[]` that it replaces with a bigger one when full, so `push` is quick on average. A `Map` is a hash table: finding a key takes about the same time however many keys there are.
+
+### Your own types in [ ] and for
+
+`xs[i]` is short for `xs.get(i)`, and `xs[i] = v` for `xs.set(i, v)`. That works for any struct with those methods:
+
+```text
+struct Grid
+  width: i32
+  cells: i32[]
+
+fn Grid.get(self, i: i32) -> i32
+  self.cells[i]
+
+fn Grid.set(self, i: i32, value: i32)
+  self.cells[i] = value
+```
+
+`for x in v` works for a struct with a `len: i32` field and a `get(i: i32)` method.
+
+### hash
+
+`hash(x)` turns a number, `bool`, `string`, or enum without values into a well-mixed `i32`. Equal values give equal hashes. `Map` uses it. It is the same in every run, so do not use it where an attacker chooses the keys.
 
 ## Structs
 
@@ -837,6 +920,13 @@ fn main()
 `e.move` without parentheses is an error. Call it.
 
 Mutating `self.x` changes the struct value the caller holds, because a struct is a reference. Replacing `self` itself (`self = Enemy(0.0, 0.0)`) only changes the parameter.
+
+`print`, `str`, and `"\{p}"` use a struct's `to_str` method if it has one:
+
+```text
+fn Point.to_str(self) -> string
+  "(\{self.x}, \{self.y})"
+```
 
 A field's type can name any struct in the same file, earlier or later. That is how `Node` can contain `next: Node?`. A `type` alias is stricter: it can only mention structs and aliases that are already declared above it.
 

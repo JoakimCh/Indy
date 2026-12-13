@@ -1,0 +1,5 @@
+struct P
+  x: i32
+
+fn main()
+  print(hash(P(1)))

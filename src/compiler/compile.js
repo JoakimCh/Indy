@@ -44,6 +44,8 @@ import {
   matchIsExhaustive,
   inStructScope,
   canStringify,
+  indexMethod,
+  becomeMethodCall,
   noTextError,
   toStrMethod,
   subscriptAsIndex,
@@ -953,6 +955,8 @@ function lower(program, ctx, optimize) {
     return name;
   }
   const lowerDefinedFunction = (fn) => {
+    const outer = ctx.lowering;
+    ctx.lowering = fn;
     try {
       funcIris.push(lowerFunction(fn, ctx, helperTools()));
     } catch (e) {
@@ -968,6 +972,8 @@ function lower(program, ctx, optimize) {
         : new TypeError(`${e.detail} (in ${label}, used at line ${at.line}:${at.col})`, e.span);
       wrapped.inInstance = true;
       throw wrapped;
+    } finally {
+      ctx.lowering = outer;
     }
   };
   const toolsFor = helperTools;
@@ -3074,10 +3080,44 @@ function bindPlace(target, env, ctx, tools, state) {
   err("invalid assignment target", target.span);
 }
 
+/**
+ * m[k] += v on a struct is m.set(k, m.get(k) + v), with m and k worked out
+ * once and kept in locals.
+ */
+function emitIndexUpdate(stmt, objT, env, ctx, tools, state) {
+  const { body } = state;
+  for (const name of ["get", "set"]) {
+    if (!indexMethod(objT, name, ctx)) err(`${typeName(objT)} has no ${name} method, so ${stmt.op} cannot update it`, stmt.span);
+  }
+  const hold = (expr, type) => {
+    const name = `$at${state.locals.length}`;
+    const index = state.addLocal(name, type, false);
+    env.types.set(name, type);
+    emitExpression(expr, env, ctx, tools, state, type);
+    body.push({ op: "local.set", index });
+    return { kind: "Ident", name, span: expr.span };
+  };
+  const object = hold(stmt.target.object, objT);
+  const keyType = indexMethod(objT, "get", ctx).params[1]?.type ?? typeOfExpr(stmt.target.index, env, ctx, tools);
+  const key = hold(stmt.target.index, keyType);
+  const current = becomeMethodCall({ span: stmt.span }, object, "get", [key]);
+  const op = stmt.op === "++" ? "+" : stmt.op === "--" ? "-" : stmt.op.slice(0, -1);
+  const value = stmt.op === "++" || stmt.op === "--" ? { kind: "IntLit", value: 1, span: stmt.span } : stmt.value;
+  const update = { kind: "Binary", op, left: current, right: value, span: stmt.span };
+  const call = becomeMethodCall({ span: stmt.span }, { ...object }, "set", [{ ...key }, update]);
+  const t = typeOfExpr(call, env, ctx, tools);
+  emitExpression(call, env, ctx, tools, state);
+  if (t.kind !== "void") body.push({ op: "drop" });
+}
+
 function emitUpdate(stmt, env, ctx, tools, state) {
   const { body, addLocal } = state;
   const bin = UPDATE_BIN[stmt.op];
   if (!bin) err(`unknown update ${stmt.op}`, stmt.span);
+  if (stmt.target.kind === "Index") {
+    const objT = typeOfExpr(stmt.target.object, env, ctx, tools);
+    if (objT.kind === "struct" && !enumOf(objT, ctx)) return emitIndexUpdate(stmt, objT, env, ctx, tools, state);
+  }
   const place = bindPlace(stmt.target, env, ctx, tools, state);
   place.capture();
   const placeT = place.type;
@@ -3458,6 +3498,12 @@ function emitStmt(stmt, ctxx) {
         rejectConstTableWrite(stmt.target, env, ctx);
         const objT = typeExpr(stmt.target.object);
         if (isNullable(objT)) err("index through nullable requires if let or ??. Unwrap it or provide a fallback before indexing.", stmt.span);
+        if (objT.kind === "struct" && !enumOf(objT, ctx)) {
+          // xs[i] = v is xs.set(i, v).
+          if (!indexMethod(objT, "set", ctx)) err(`${typeName(objT)} has no set method, so xs[i] = v cannot store into it`, stmt.span);
+          const call = becomeMethodCall({ span: stmt.span }, stmt.target.object, "set", [stmt.target.index, stmt.value]);
+          return emitStmt({ kind: "ExprStmt", expr: call, span: stmt.span }, { ...ctxx, implicitResult: false });
+        }
         checkIndex(stmt.target.index, env, ctx, tools);
         if (isLinearView(objT)) {
           const el = memViewElementType(objT);
@@ -4145,9 +4191,69 @@ function emitSteppedRange(stmt, ctxx, state, step) {
   restoreBinding(env, localIndex, mutableLocals, stmt.name, saved);
 }
 
+/**
+ * for x in xs, where xs is a struct with a len field and a get method (a
+ * List): for i in 0..xs.len, x = xs.get(i). len is read each time round,
+ * so values pushed in the loop are visited too.
+ */
+function emitForEachStruct(stmt, iterT, ctxx, state) {
+  const { body, env, ctx, tools, addLocal, localIndex, mutableLocals, emitExpr } = ctxx;
+  const def = ctx.structs.get(iterT.name);
+  const lenField = def.fields.find((f) => f.name === "len");
+  const get = indexMethod(iterT, "get", ctx);
+  if (!lenField || lenField.type.kind !== "i32" || !get || get.params.length !== 2) {
+    err(`for-in over ${typeName(iterT)} needs a len: i32 field and a get(i: i32) method`, stmt.header.iter.span);
+  }
+  const span = stmt.header.iter.span;
+  const named = (prefix, type, mutable) => {
+    const name = `${prefix}${ctxx.locals.length}`;
+    const index = addLocal(name, type, mutable);
+    env.types.set(name, type);
+    return { index, ident: () => ({ kind: "Ident", name, span }) };
+  };
+  const list = named("$list", iterT, false);
+  const i = named("$i", tyI32(), true);
+  emitExpr(stmt.header.iter);
+  body.push({ op: "local.set", index: list.index }, { op: "i32.const", value: 0 }, { op: "local.set", index: i.index });
+
+  const indexName = stmt.header.indexName;
+  const savedVal = saveBinding(env, localIndex, mutableLocals, stmt.name);
+  const savedIdx = indexName ? saveBinding(env, localIndex, mutableLocals, indexName) : null;
+  const element = get.returnType;
+  const valLocal = addLocal(stmt.name, element, false, stmt.span);
+  let indexLocal = null;
+  if (indexName) indexLocal = addLocal(indexName, tyI32(), false, stmt.span);
+
+  body.push({ op: "block" });
+  pushLabel(state, "break");
+  body.push({ op: "loop" });
+  pushLabel(state, "loop");
+  body.push({ op: "local.get", index: i.index });
+  emitExpression({ kind: "Member", object: list.ident(), name: "len", span }, env, ctx, tools, state);
+  body.push({ op: "i32.ge_s" }, { op: "br_if", depth: 1 });
+  if (indexLocal != null) body.push({ op: "local.get", index: i.index }, { op: "local.set", index: indexLocal });
+  const call = becomeMethodCall({ span }, list.ident(), "get", [i.ident()]);
+  typeOfExpr(call, env, ctx, tools);
+  emitExpression(call, env, ctx, tools, state);
+  body.push({ op: "local.set", index: valLocal });
+  // The loop's own names are visible only in its body.
+  env.types.set(stmt.name, element);
+  if (indexName) env.types.set(indexName, tyI32());
+
+  emitForBody(stmt, ctxx, state);
+
+  body.push({ op: "local.get", index: i.index }, { op: "i32.const", value: 1 }, { op: "i32.add" }, { op: "local.set", index: i.index });
+  body.push({ op: "br", depth: 0 }, { op: "end" }, { op: "end" });
+  popLabel(state);
+  popLabel(state);
+  restoreBinding(env, localIndex, mutableLocals, stmt.name, savedVal);
+  if (indexName) restoreBinding(env, localIndex, mutableLocals, indexName, savedIdx);
+}
+
 function emitForEach(stmt, ctxx, state) {
   const { body, env, addLocal, localIndex, mutableLocals, typeExpr, emitExpr } = ctxx;
   const iterT = typeExpr(stmt.header.iter);
+  if (iterT.kind === "struct" && !enumOf(iterT, ctxx.ctx)) return emitForEachStruct(stmt, iterT, ctxx, state);
   const isSlice = iterT.kind === "memslice";
   const isText = iterT.kind === "string";
   if (iterT.kind !== "array" && !isSlice && !isText) err("for-in expects an array, slice, or string", stmt.header.iter.span);

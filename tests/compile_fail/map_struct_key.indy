@@ -1,0 +1,6 @@
+struct P
+  x: i32
+
+fn main()
+  let m = Map[P, i32]()
+  m[P(1)] = 2

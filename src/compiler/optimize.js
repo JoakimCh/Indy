@@ -1,4 +1,4 @@
-import { refNeedsInit } from "./types.js";
+import { asNullable, refNeedsInit } from "./types.js";
 
 const MAX_CALLEE_INSTRUCTIONS = 100;
 const MAX_INLINE_GROWTH = 512;
@@ -12,7 +12,6 @@ function inlineSmallFunctions(funcIris) {
     for (const fn of funcIris) {
       if (fn.body.length === 0 || fn.body.length > MAX_CALLEE_INSTRUCTIONS) continue;
       if (fn.extraResults?.length || fn.returnType.kind === "tuple") continue;
-      if (refNeedsInit(fn.returnType) || fn.allLocals.some((l) => refNeedsInit(l.type))) continue;
       if (fn.body.some((ins) => ins.op === "call" && ins.func === fn.name)) continue;
       candidates.set(fn.name, { ...fn, allLocals: fn.allLocals.slice() });
     }
@@ -44,10 +43,15 @@ function inlineSmallFunctions(funcIris) {
 }
 
 function expandInline(caller, callee) {
+  // A local holding a non-null reference (a struct or array) must be set
+  // before Wasm lets it be read, which the checker cannot see through the
+  // copy. The copy's locals are nullable instead, and each read is cast back.
   const map = [];
+  const nonNull = new Set();
   const alloc = (type) => {
     const index = caller.allLocals.length;
-    caller.allLocals.push({ name: `$inl${index}`, type, mutable: true });
+    if (refNeedsInit(type)) nonNull.add(index);
+    caller.allLocals.push({ name: `$inl${index}`, type: refNeedsInit(type) ? asNullable(type) : type, mutable: true });
     return index;
   };
   for (const loc of callee.allLocals) map.push(alloc(loc.type));
@@ -76,12 +80,16 @@ function expandInline(caller, callee) {
     }
     if (ins.op === "local.get" || ins.op === "local.set" || ins.op === "local.tee") {
       seq.push({ ...ins, index: map[ins.index] });
+      if (ins.op !== "local.set" && nonNull.has(map[ins.index])) seq.push({ op: "ref.as_non_null" });
       continue;
     }
     seq.push(ins);
   }
   seq.push({ op: "end" });
-  if (retLocal != null) seq.push({ op: "local.get", index: retLocal });
+  if (retLocal != null) {
+    seq.push({ op: "local.get", index: retLocal });
+    if (nonNull.has(retLocal)) seq.push({ op: "ref.as_non_null" });
+  }
   return seq;
 }
 

@@ -1,0 +1,6 @@
+struct P
+  x: i32
+
+fn main()
+  for v in P(1)
+    print(v)

@@ -123,7 +123,7 @@ export function instantiateFunction(template, bindings, ctx, makeInfo, span = nu
     node.shortName = `${template.shortName}[${label}]`;
   }
   node.typeParams = null;
-  node.madeFor = span;
+  node.madeFor = ctx.lowering?.madeFor && ctx.lowering.moduleName === template.node.moduleName ? ctx.lowering.madeFor : span;
   node.ownerParams = null;
   const info = makeInfo(node, scope);
   info.typeScope = scope;

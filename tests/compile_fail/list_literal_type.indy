@@ -1,0 +1,2 @@
+fn main()
+  let xs: List[i32] = [1, "two"]

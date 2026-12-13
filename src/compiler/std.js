@@ -369,114 +369,136 @@ pub fn List[T].to_str(self) -> string
     text += str(self.items[i])
   text + "]"
 
-# A hash map: open addressing with linear probing, grown at 3/4 full.
+# A hash map that keeps keys in the order they were first set. Entries sit
+# in arrays in that order; _slots is an open-addressing table (linear
+# probing) of entry numbers + 1, with 0 for an empty slot.
 # m[key] calls get, m[key] = v calls set.
 
 pub struct Map[K, V]
   _keys: K[] = []
   _values: V[] = []
-  _used: bool[] = []
+  _alive: bool[] = []
+  _count: i32 = 0
+  _slots: i32[] = []
   len: i32 = 0
 
 # The slot holding key, or the empty slot where it would go.
 fn Map[K, V]._find(self, key: K) -> i32
-  let mask = self._used.len - 1
+  let mask = self._slots.len - 1
   mut i = __hash(key) & mask
-  while self._used[i]
-    if self._keys[i] == key
-      return i
+  mut e = self._slots[i]
+  while e != 0 and self._keys[e - 1] != key
     i = (i + 1) & mask
+    e = self._slots[i]
   i
 
-fn Map[K, V]._grow(self, key: K, value: V)
-  let old_keys = self._keys
-  let old_values = self._values
-  let old_used = self._used
-  let size = if old_used.len == 0 then 8 else old_used.len * 2
-  self._keys = __resize(old_keys, size, key)
-  self._values = __resize(old_values, size, value)
-  self._used = bool[size]
-  for i in 0..old_used.len
-    if old_used[i]
-      let j = self._find(old_keys[i])
-      self._used[j] = true
-      self._keys[j] = old_keys[i]
-      self._values[j] = old_values[i]
+# The entry number of key, or -1.
+fn Map[K, V]._entry(self, key: K) -> i32
+  if self._slots.len == 0
+    return -1
+  self._slots[self._find(key)] - 1
+
+# Makes room for more entries, dropping removed ones.
+fn Map[K, V]._rebuild(self, key: K, value: V)
+  let room = max(8, (self.len + 1) * 2)
+  let keys = __resize(self._keys, room, key)
+  let values = __resize(self._values, room, value)
+  let alive = bool[room]
+  mut n = 0
+  for i in 0..self._count
+    if self._alive[i]
+      keys[n] = self._keys[i]
+      values[n] = self._values[i]
+      alive[n] = true
+      n += 1
+  self._keys = keys
+  self._values = values
+  self._alive = alive
+  self._count = n
+  mut size = 8
+  while size * 3 < room * 4
+    size *= 2
+  self._slots = i32[size]
+  for e in 0..n
+    self._slots[self._find(keys[e])] = e + 1
 
 pub fn Map[K, V].set(self, key: K, value: V)
-  if (self.len + 1) * 4 > self._used.len * 3
-    self._grow(key, value)
-  let i = self._find(key)
-  if not self._used[i]
-    self._used[i] = true
-    self.len += 1
-  self._keys[i] = key
-  self._values[i] = value
+  let e = self._entry(key)
+  if e >= 0
+    self._values[e] = value
+    return
+  if self._count == self._keys.len
+    self._rebuild(key, value)
+  let slot = self._find(key)
+  self._keys[self._count] = key
+  self._values[self._count] = value
+  self._alive[self._count] = true
+  self._count += 1
+  self._slots[slot] = self._count
+  self.len += 1
 
 pub fn Map[K, V].has(self, key: K) -> bool
-  self.len > 0 and self._used[self._find(key)]
+  self._entry(key) >= 0
 
 pub fn Map[K, V].get(self, key: K) -> V
-  if self.len > 0
-    let i = self._find(key)
-    if self._used[i]
-      return self._values[i]
-  panic("key \\{key} is not in the map")
+  let e = self._entry(key)
+  if e < 0
+    panic("key \\{key} is not in the map")
+  self._values[e]
 
 pub fn Map[K, V].get_or(self, key: K, fallback: V) -> V
-  if self.len > 0
-    let i = self._find(key)
-    if self._used[i]
-      return self._values[i]
-  fallback
+  let e = self._entry(key)
+  if e < 0 then fallback else self._values[e]
 
-# Takes key out; false if it was not there. Later keys in the same run
-# move back, so no slot is left marked as deleted.
+# Takes key out; false if it was not there. The slots after it in the same
+# run move back, so no slot is left marked as deleted.
 pub fn Map[K, V].remove(self, key: K) -> bool
-  if self.len == 0
+  if self._slots.len == 0
     return false
   mut i = self._find(key)
-  if not self._used[i]
+  let e = self._slots[i]
+  if e == 0
     return false
-  let mask = self._used.len - 1
+  self._alive[e - 1] = false
+  self.len -= 1
+  let mask = self._slots.len - 1
   mut j = i
   while true
     j = (j + 1) & mask
-    if not self._used[j]
+    let f = self._slots[j]
+    if f == 0
       break
-    let home = __hash(self._keys[j]) & mask
+    let home = __hash(self._keys[f - 1]) & mask
     if ((j - home) & mask) >= ((j - i) & mask)
-      self._keys[i] = self._keys[j]
-      self._values[i] = self._values[j]
+      self._slots[i] = f
       i = j
-  self._used[i] = false
-  self.len -= 1
+  self._slots[i] = 0
   true
 
 pub fn Map[K, V].clear(self)
-  for i in 0..self._used.len
-    self._used[i] = false
+  self._slots = i32[self._slots.len]
+  self._count = 0
   self.len = 0
 
 pub fn Map[K, V].keys(self) -> List[K]
   let out = List[K]()
-  for i in 0..self._used.len
-    if self._used[i]
+  for i in 0..self._count
+    if self._alive[i]
       out.push(self._keys[i])
   out
 
 pub fn Map[K, V].values(self) -> List[V]
   let out = List[V]()
-  for i in 0..self._used.len
-    if self._used[i]
+  for i in 0..self._count
+    if self._alive[i]
       out.push(self._values[i])
   out
 
 pub fn Map[K, V].to_str(self) -> string
   mut text = "{"
   mut first = true
-  for i in 0..self._used.len
-    if self._used[i]
+  for i in 0..self._count
+    if self._alive[i]
       if not first
         text += ", "
       first = false

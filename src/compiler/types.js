@@ -251,6 +251,9 @@ export function instantiateStruct(def, args, structs, profile, span) {
     typeError(`${def.shortName} takes ${def.typeParams.length} type argument${def.typeParams.length === 1 ? "" : "s"}, got ${args.length}`, span);
   }
   if (args.some((a) => a.kind === "tuple" || a.kind === "void")) typeError(`${typeName(args.find((a) => a.kind === "tuple" || a.kind === "void"))} cannot be a type argument`, span);
+  if (def.name === "$std.Map" && !(isNumeric(args[0]) || ["bool", "string", "enum"].includes(args[0].kind))) {
+    typeError(`a Map key must be a number, bool, string, or plain enum, not ${typeName(args[0])}`, span);
+  }
   const label = args.map(typeName).join(", ");
   const name = `${def.name}[${label}]`;
   if (!structs.has(name)) {

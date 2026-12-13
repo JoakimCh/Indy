@@ -1,0 +1,6 @@
+struct P
+  x: i32
+
+fn main()
+  let xs = List[P]()
+  print(xs)
