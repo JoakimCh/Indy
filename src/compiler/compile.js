@@ -35,6 +35,7 @@ import {
   isRefType,
   boundChecks,
   nullReps,
+  withCompileState,
   reprType,
   instantiateStruct,
   tyStruct,
@@ -152,7 +153,10 @@ function intrinsicSigOk(intr, params, returnType) {
  *   browser DevTools finds it.
  */
 export function compile(source, options = {}) {
-  nullReps.clear();
+  return withCompileState(() => compileProgram(source, options));
+}
+
+function compileProgram(source, options) {
   // The text of each file, so the source map can carry it.
   const baseName = (path) => String(path).split(/[\\/]/).pop();
   const sources = new Map([[options.file ? baseName(options.file) : "", source]]);
@@ -202,6 +206,10 @@ export function compile(source, options = {}) {
  * module.
  */
 function checkGenericBodies(program, makeProgram) {
+  return withCompileState(() => checkGenericCopies(program, makeProgram));
+}
+
+function checkGenericCopies(program, makeProgram) {
   const isUser = (fn) => fn.moduleName !== STD_MODULE && fn.moduleName !== ARENA_MODULE;
   if (!program.funcs.some((fn) => (fn.typeParams || fn.ownerParams) && isUser(fn))) return [];
   const fresh = makeProgram();

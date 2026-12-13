@@ -268,13 +268,28 @@ export function resolveAstType(node, structs, aliases = new Map(), profile = "st
  * fields with A and B replaced. Made once, then shared.
  */
 /** Struct instances whose type parameters have interfaces still to check. */
-export const boundChecks = [];
+export let boundChecks = [];
 
 /**
  * Option[T] for a reference type T is stored as a nullable T: Some(x) is x
  * and None is null, so it costs no allocation. Its name maps to T here.
  */
-export const nullReps = new Map();
+export let nullReps = new Map();
+
+/**
+ * Runs f with fresh per-compile tables (the two above), and puts the outer
+ * ones back after, so one compile can run inside another.
+ */
+export function withCompileState(f) {
+  const saved = [boundChecks, nullReps];
+  boundChecks = [];
+  nullReps = new Map();
+  try {
+    return f();
+  } finally {
+    [boundChecks, nullReps] = saved;
+  }
+}
 
 /** T, if t is an Option[T] stored as a nullable T. */
 export function nullRepInner(t) {
