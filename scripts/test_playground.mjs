@@ -3,10 +3,11 @@
  * The playground page, driven in Node with jsdom: it loads an example, and
  * its Tests button runs the test blocks and shows ok or FAIL for each.
  *
- *   npm install --no-save jsdom     (once; or set JSDOM_PATH to a jsdom install)
+ *   npm install                     (once; or set JSDOM_PATH to a jsdom install)
  *   node scripts/test_playground.mjs
  *
- * Without jsdom the check says so and is skipped.
+ * Without jsdom the check says so and is skipped, unless INDY_REQUIRE_JSDOM is
+ * set, as it is in CI: then a missing jsdom is a failure.
  */
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -34,7 +35,11 @@ async function loadJsdom() {
 
 const jsdom = await loadJsdom();
 if (!jsdom) {
-  console.log("playground check skipped: jsdom is not installed (npm install --no-save jsdom)");
+  if (process.env.INDY_REQUIRE_JSDOM) {
+    console.error("playground check failed: jsdom is not installed, and INDY_REQUIRE_JSDOM is set (run npm install)");
+    process.exit(1);
+  }
+  console.log("playground check skipped: jsdom is not installed (npm install)");
   process.exit(0);
 }
 const { JSDOM } = jsdom.default ?? jsdom;

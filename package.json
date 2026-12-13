@@ -1,0 +1,12 @@
+{
+  "name": "indy",
+  "private": true,
+  "description": "Indy compiler, runtime, and tools. Nothing here is needed to use Indy; the dev dependency only lets the test suite drive the playground page.",
+  "type": "module",
+  "scripts": {
+    "test": "node scripts/test_all.mjs"
+  },
+  "devDependencies": {
+    "jsdom": "^26.1.0"
+  }
+}
