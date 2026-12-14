@@ -262,6 +262,47 @@ export function threadImports(bytes, memory = null) {
   return { "indy:thread": { memory: memory ?? createSharedMemory(bytes) } };
 }
 
+/**
+ * JavaScript Promise Integration, for `extern async fn`: the imports that
+ * return promises and the exports that can wait for one, as the module's
+ * "indy.async" section lists them, or null for a module without any.
+ */
+export function asyncInfo(module) {
+  const [section] = WebAssembly.Module.customSections(module, "indy.async");
+  return section ? JSON.parse(new TextDecoder().decode(section)) : null;
+}
+
+/** Wraps each async import in WebAssembly.Suspending, so a call waits for its promise. */
+export function suspendingImports(imports, info) {
+  if (!info) return imports;
+  if (typeof WebAssembly.Suspending !== "function") {
+    throw new Error("this module uses extern async fn, which needs JavaScript Promise Integration (WebAssembly.Suspending): use Chrome 137 or newer, or Node 24 or newer");
+  }
+  for (const [module, name] of info.imports) {
+    const fn = imports[module]?.[name];
+    if (typeof fn === "function") imports[module] = { ...imports[module], [name]: new WebAssembly.Suspending(fn) };
+  }
+  return imports;
+}
+
+/**
+ * The exports, with each one that can wait wrapped in WebAssembly.promising:
+ * calling it returns a promise of its result. The others stay as they are.
+ */
+export function promisingExports(exports, info) {
+  if (!info?.exports.length) return exports;
+  const wrapped = { ...exports };
+  for (const name of info.exports) wrapped[name] = WebAssembly.promising(exports[name]);
+  return wrapped;
+}
+
+/** Instantiates a compiled module, with the promise wrapping above where it uses extern async fn. */
+export async function instantiateModule(module, imports) {
+  const info = asyncInfo(module);
+  const instance = await WebAssembly.instantiate(module, suspendingImports(imports, info));
+  return { instance, exports: promisingExports(instance.exports, info) };
+}
+
 export const compileOptions = {
   builtins: ["js-string"],
   importedStringConstants: "",
@@ -317,17 +358,17 @@ export function functionValueImports() {
 export async function load(url, extraEnv = {}) {
   const bytes = await fetch(url).then((r) => r.arrayBuffer());
   const fns = functionValueImports();
-  const { instance } = await WebAssembly.instantiate(
-    bytes,
+  const module = await WebAssembly.compile(bytes, compileOptions);
+  const { instance, exports } = await instantiateModule(
+    module,
     {
       "": stringConstantImports(),
       env: { ...indyEnv, ...extraEnv },
       "indy:fn": fns.module,
       "indy:panic": panicImports,
       ...threadImports(bytes),
-    },
-    compileOptions
+    }
   );
   fns.bind(instance);
-  return instance.exports;
+  return exports;
 }

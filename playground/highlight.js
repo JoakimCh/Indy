@@ -80,6 +80,14 @@ const INDENT_TYPES = new Set([
   "mask8x16",
 ]);
 
+/** `async` after extern and `shared` on a memory line are keywords only there. */
+function contextualKeyword(word, s, i) {
+  const line = s.slice(s.lastIndexOf("\n", i - 1) + 1, i);
+  if (word === "async") return /^\s*extern\s+$/.test(line);
+  if (word === "shared") return /^\s*memory\b/.test(line);
+  return false;
+}
+
 function esc(s) {
   return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
@@ -150,7 +158,7 @@ export function highlightIndy(source) {
       let j = i + 1;
       while (j < s.length && /[A-Za-z0-9_]/.test(s[j])) j++;
       const word = s.slice(i, j);
-      if (INDENT_KW.has(word)) out += span("kw", word);
+      if (INDENT_KW.has(word) || contextualKeyword(word, s, i)) out += span("kw", word);
       else if (INDENT_TYPES.has(word)) out += span("type", word);
       else if (j < s.length && s[j] === "(") out += span("fn", word);
       else out += esc(word);

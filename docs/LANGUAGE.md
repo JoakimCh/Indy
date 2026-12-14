@@ -1851,6 +1851,24 @@ export fn adder(n: i32) -> fn(i32) -> i32
 
 The calls go through the `"indy:fn"` import module, which `load` in `src/indy-runtime.js` and the loaders in `src/host.js` supply. Code that instantiates the module itself passes `functionValueImports().module` as `"indy:fn"`, and calls `bind(instance)` on the same object afterwards. A module that uses `catch_panic` also imports `"indy:panic"`: pass `panicImports` from `src/indy-runtime.js`.
 
+### Waiting for JavaScript: extern async fn
+
+`extern async fn` declares a JavaScript function that returns a promise, such as one that fetches a file. Indy calls it like any other function and gets the value the promise resolves to. While the promise is pending, the Indy code waits, and JavaScript goes on running.
+
+```indy
+extern async fn fetch_text(url: string) -> string
+extern async fn sleep(ms: i32)
+
+export fn word_count(url: string) -> i32
+  let text = fetch_text(url)
+  sleep(100)
+  text.split(" ").len
+```
+
+An exported function that can reach such a call, directly or through other functions, returns a promise to JavaScript, so the caller writes `await word_count(url)`. Exports that cannot wait stay plain functions. A promise that rejects is a panic at the call, and `catch_panic` catches it.
+
+Two limits. A global's starting value cannot wait, because the module starts before anything can be awaited: compute it in a function instead. And a function value that JavaScript calls, such as an event handler, cannot wait: the call stops with an error if it tries. This uses JavaScript Promise Integration, which Chrome 137 and Node 24 have and Firefox and Safari do not yet. On those a module with `extern async fn` fails to load with a message that says so. A module without one loads everywhere. [HOST.md](HOST.md#waiting-for-javascript) has the details.
+
 `export fn` is the opposite direction: JavaScript can call it. `fn main` is exported even without the keyword.
 
 A small math and time library lives in `src/indy-stdlib.js` (`sin`, `cos`, `exp`, `pow`, `random`, `now_ms`, and others). It is not linked unless the host passes it in. The matching `extern fn` lines are in that file as `indyStdlibExterns`. Details and `memViews` are in [HOST.md](HOST.md).

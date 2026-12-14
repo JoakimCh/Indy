@@ -180,6 +180,7 @@ export function lower(program, ctx, optimize, checkOnly = false) {
       params: info.params.map((p) => hostWasmParam(p.type)),
       results: hostWasmResult(info.returnType),
       userExtern: true,
+      async: info.async,
     });
   }
 
@@ -496,9 +497,13 @@ export function lower(program, ctx, optimize, checkOnly = false) {
     err("memory load/store used but no `memory N` declaration", { line: 1, col: 1 });
   }
 
+  const { asyncImports, asyncExports } = suspendingExports(funcIris, usedImports, exports, inits);
+
   return {
     heapTypes,
     imports: usedImports,
+    asyncImports,
+    asyncExports,
     stringConsts: [...stringConsts.keys()],
     functions: funcIris,
     // A try_table catches what JavaScript throws, through WebAssembly.JSTag.
@@ -559,6 +564,42 @@ export function wasmValType(t) {
     default:
       throw new TypeError(`cannot lower type ${typeName(t)}`);
   }
+}
+
+/**
+ * With `extern async fn`, a call can suspend the whole Wasm stack until a
+ * promise settles. JavaScript must enter such a stack through
+ * WebAssembly.promising, so the host needs to know which exports can reach
+ * a suspending import: through direct calls, and, for a call through a
+ * function value, if any function used as a value can.
+ */
+function suspendingExports(funcIris, imports, exports, inits) {
+  const asyncImports = imports.filter((im) => im.async).map((im) => [im.module, im.name]);
+  if (!asyncImports.length) return { asyncImports: [], asyncExports: [] };
+  const waits = new Set(asyncImports.map(([module, name]) => `${module}.${name}`));
+  const taken = new Set(funcIris.flatMap((fn) => fn.body.filter((ins) => ins.op === "ref.func").map((ins) => ins.func)));
+  const suspends = new Set();
+  for (let changed = true; changed; ) {
+    changed = false;
+    const valueSuspends = [...taken].some((name) => suspends.has(name));
+    for (const fn of funcIris) {
+      if (suspends.has(fn.name)) continue;
+      const can = fn.body.some((ins) =>
+        (ins.op === "call_import" && waits.has(ins.importKey)) ||
+        ((ins.op === "call" || ins.op === "return_call") && suspends.has(ins.func)) ||
+        ((ins.op === "call_ref" || ins.op === "return_call_ref") && valueSuspends));
+      if (can) {
+        suspends.add(fn.name);
+        changed = true;
+      }
+    }
+  }
+  if (suspends.has("$start")) {
+    const init = inits.find((fn) => suspends.has(fn.name)) ?? inits[0];
+    err("a global's starting value cannot wait for an extern async fn: compute it in a function instead", init.span ?? { line: 1, col: 1 });
+  }
+  const asyncExports = exports.filter((ex) => ex.kind === "func" && suspends.has(funcIris[ex.index].name)).map((ex) => ex.name);
+  return { asyncImports, asyncExports };
 }
 
 export function lowerFunction(fn, ctx, tools) {

@@ -121,6 +121,23 @@ Cross-Origin-Embedder-Policy: require-corp
 
 `node scripts/serve.mjs` serves the repository with those headers, at `http://127.0.0.1:8877/`. `python3 -m http.server` and GitHub Pages cannot send them, so there a page should check `crossOriginIsolated` and run on one thread, as the [swarm](../examples/lab/web_swarm.html) does. The main thread of a page cannot wait (`atomic_wait_i32` traps there); workers can.
 
+## Waiting for JavaScript
+
+A module with an `extern async fn` ([LANGUAGE.md](LANGUAGE.md#waiting-for-javascript-extern-async-fn)) uses JavaScript Promise Integration. The compiler works out which imports can suspend and which exports can reach one, and writes both lists into a custom section named `indy.async`. `instantiateIndy`, `instantiateWasm`, `load` and the thread workers read it: they wrap each of those imports in `WebAssembly.Suspending` and each of those exports in `WebAssembly.promising`. The wrapped exports are what `exports` holds, so `await app.exports.word_count(url)` is all a caller writes. `instance.exports` keeps the unwrapped ones. Code that instantiates by hand can call `instantiateModule(module, imports)` from `indy-runtime.js`, which does the same wrapping and returns `{ instance, exports }`.
+
+```js
+const env = {
+  fetch_text: async (url) => (await fetch(url)).text(),
+  sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+};
+const app = await instantiateIndy(bytes, print, undefined, env);
+console.log(await app.exports.word_count("notes.txt"));
+```
+
+Each call to a wrapped export runs on its own stack, so calls can overlap: two `word_count` calls in a `Promise.all` each wait for their own fetch. The JavaScript side can still call the plain exports while one waits. They see memory and globals as the waiting call left them. `runMain` returns the promise when `main` can wait, and `indy run` awaits it. A thread pool's `run` awaits each worker's.
+
+Chrome 137 and Node 24 support JSPI; Firefox and Safari do not yet. Without it, loading a module that uses `extern async fn` fails with a message saying JSPI is needed, before anything runs. A module that does not use it carries no `indy.async` section, and loads as before. An Indy function value that JavaScript calls directly, such as an event handler, is not wrapped. If it reaches an `extern async fn` it stops with a `SuspendError`. Have it start an exported function instead.
+
 ## Where an error happened
 
 The `.wasm` has no line numbers in it. They live in a source map, a standard `.map` file that `indy compile` and `indy build` write next to the module (`game.wasm.map`; `--no-map` skips it). Deploy it next to the `.wasm` if you want errors to say where they happened.

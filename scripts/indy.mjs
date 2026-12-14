@@ -200,7 +200,8 @@ async function run(file) {
   const { bytes, neededEnv, sourceMap } = compileFile(file);
   const instance = await instantiateIndy(bytes, (line) => console.log(line), neededEnv);
   try {
-    runMain(instance);
+    // A main that waits for an extern async fn returns a promise.
+    await runMain(instance);
   } catch (error) {
     if (error && typeof error === "object" && !error.span) error.described = describeError(error, sourceMap);
     throw error;

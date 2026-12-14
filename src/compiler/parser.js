@@ -1383,13 +1383,20 @@ class Parser {
         throw new ParseError("extern module name must be a plain string", start.line, start.col);
       }
     }
-    this.expect("FN", "expected fn after extern");
+    // `extern async fn`: the JavaScript function returns a promise, and the call waits for it.
+    let isAsync = false;
+    if (this.at("IDENT") && this.peek().value === "async") {
+      this.advance();
+      isAsync = true;
+    }
+    this.expect("FN", isAsync ? "expected fn after extern async" : "expected fn after extern");
     const sig = this.parseFnSignature();
     this.expect("NEWLINE", "extern fn has no body — expected newline");
     return ast.fnDef(sig.name, sig.params, sig.returnType, null, spanOf(start), {
       extern: true,
       importModule,
       exported,
+      async: isAsync,
     });
   }
 

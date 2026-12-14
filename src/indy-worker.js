@@ -3,7 +3,7 @@
  * It makes an instance of the module over the shared memory it is given,
  * then calls the exports it is asked to, as name(index, ...args).
  */
-import { indyEnv, stringConstantImports, functionValueImports, panicImports, describeError } from "./indy-runtime.js";
+import { indyEnv, stringConstantImports, functionValueImports, panicImports, describeError, instantiateModule } from "./indy-runtime.js";
 
 const inNode = typeof self === "undefined";
 const port = inNode ? (await import("node:worker_threads")).parentPort : self;
@@ -17,7 +17,7 @@ listen(async (message) => {
     try {
       const extra = message.env ? (await import(message.env)).default : {};
       const fns = functionValueImports();
-      const instance = await WebAssembly.instantiate(message.module, {
+      const { instance, exports: wrapped } = await instantiateModule(message.module, {
         "": stringConstantImports(),
         env: { ...indyEnv, ...extra },
         "indy:fn": fns.module,
@@ -25,7 +25,7 @@ listen(async (message) => {
         ...(message.memory ? { "indy:thread": { memory: message.memory } } : {}),
       });
       fns.bind(instance);
-      exports = instance.exports;
+      exports = wrapped;
       index = message.index;
       port.postMessage({ kind: "ready" });
     } catch (error) {
@@ -37,7 +37,8 @@ listen(async (message) => {
     try {
       const run = exports[message.name];
       if (typeof run !== "function") throw new Error(`the module exports no function ${message.name}`);
-      port.postMessage({ kind: "done", id: message.id, value: run(index, ...message.args) });
+      // An export that waits for an extern async fn gives a promise.
+      port.postMessage({ kind: "done", id: message.id, value: await run(index, ...message.args) });
     } catch (error) {
       port.postMessage({ kind: "failed", id: message.id, message: describeError(error, null) });
     }

@@ -1,0 +1,1 @@
+a global's starting value cannot wait for an extern async fn

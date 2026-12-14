@@ -242,6 +242,10 @@ export function assemble(ir, options = {}) {
   // Debugging extras, only when asked for: function and local names, and
   // where the source map is.
   if (options.names) parts.push(new Uint8Array(nameSection(ir, funcImportCount)));
+  // Which imports return promises and which exports can wait for one, for the host to wrap.
+  if (ir.asyncImports?.length) {
+    parts.push(new Uint8Array(customSection("indy.async", [...new TextEncoder().encode(JSON.stringify({ imports: ir.asyncImports, exports: ir.asyncExports }))])));
+  }
   if (options.sourceMappingURL) parts.push(new Uint8Array(customSection("sourceMappingURL", name(options.sourceMappingURL))));
 
   return concatBytes(parts);

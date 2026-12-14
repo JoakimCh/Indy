@@ -506,6 +506,7 @@ export function analyze(program) {
       returnType,
       node: fn,
       extern: !!fn.extern,
+      async: !!fn.async,
       crossesFn,
       importModule: fn.importModule || "env",
       exported,

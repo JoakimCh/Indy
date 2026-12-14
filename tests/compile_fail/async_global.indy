@@ -1,0 +1,6 @@
+extern async fn delay(ms: i32) -> i32
+
+mut start: i32 = delay(5)
+
+export fn main() -> i32
+  start

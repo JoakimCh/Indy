@@ -70,6 +70,7 @@ export function fnDef(name, params, returnType, body, span, extras = {}) {
     span,
     extern: extras.extern ?? false,
     importModule: extras.importModule ?? "env",
+    async: !!extras.async,
     exported: extras.exported ?? false,
     pub: !!extras.pub,
     globalNs: !!extras.globalNs,

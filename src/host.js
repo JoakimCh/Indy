@@ -3,7 +3,7 @@
  * Production pages should use ./indy-runtime.js instead.
  */
 
-import { indyEnv, indyStrings, panicImports, threadImports, compileOptions, stringConstantImports, functionValueImports, describeError, sourceLocation, lineTable, loadSourceMap, explainError } from "./indy-runtime.js";
+import { indyEnv, indyStrings, panicImports, threadImports, instantiateModule, compileOptions, stringConstantImports, functionValueImports, describeError, sourceLocation, lineTable, loadSourceMap, explainError } from "./indy-runtime.js";
 
 export const COMPILE_OPTIONS = compileOptions;
 export { compileOptions, indyStrings, stringConstantImports, functionValueImports, describeError, sourceLocation, lineTable, loadSourceMap, explainError };
@@ -62,9 +62,11 @@ export async function instantiateIndy(bytes, onPrint, neededEnv, extraEnv = {}) 
     }
   }
   const imports = createImports(onPrint, envNames, extraEnv, threadImports(bytes));
-  const { instance } = await WebAssembly.instantiate(bytes, imports, COMPILE_OPTIONS);
+  const module = await WebAssembly.compile(bytes, COMPILE_OPTIONS);
+  const { instance, exports } = await instantiateModule(module, imports);
   imports.bindInstance(instance);
-  return instance;
+  // With extern async fn, the exports that can wait return promises; the rest are as they were.
+  return exports === instance.exports ? instance : { exports, instance };
 }
 
 export function runMain(instance) {
@@ -76,7 +78,8 @@ export function runMain(instance) {
 }
 
 export function wrapInstance(instance, meta = {}) {
-  const exports = instance.exports;
+  // meta.exports: the exports with extern async fn wrapping, when there is any.
+  const exports = meta.exports ?? instance.exports;
   const mod = {
     instance,
     exports,
@@ -92,7 +95,7 @@ export function wrapInstance(instance, meta = {}) {
       if (!mod.sourceMap && mod.url) mod.sourceMap = await loadSourceMap(`${mod.url}.map`);
       return describeError(error, mod.sourceMap);
     },
-    runMain: () => runMain(instance),
+    runMain: () => runMain(mod),
   };
   for (const [name, value] of Object.entries(exports)) {
     if (typeof value === "function" && !Object.hasOwn(mod, name)) {
@@ -118,9 +121,11 @@ export async function instantiateWasm(bytes, options = {}) {
     options.env ?? {},
     threadImports(bytes, options.memory)
   );
-  const { instance } = await WebAssembly.instantiate(bytes, imports, COMPILE_OPTIONS);
+  const module = await WebAssembly.compile(bytes, COMPILE_OPTIONS);
+  const { instance, exports } = await instantiateModule(module, imports);
   imports.bindInstance(instance);
   return wrapInstance(instance, {
+    exports,
     bytes: bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes),
     neededEnv,
   });
