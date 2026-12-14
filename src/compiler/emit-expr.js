@@ -1,9 +1,9 @@
 /** Wasm for expressions: values, operators, calls, lambdas, and the labels that branches count. */
-import { typeError as err, typeName, tyI32, tyI64, tyString, isLinearView, isNumeric, isInt, isUnsigned, isWide, wasmKind, isNullable, unwrapNullable, asNullable, refNeedsInit, isRefType, reprType } from "./types.js";
+import { typeError as err, typeName, tyI32, tyI64, tyString, isLinearView, isNumeric, isVector, isInt, isUnsigned, isWide, wasmKind, isNullable, unwrapNullable, asNullable, refNeedsInit, isRefType, reprType } from "./types.js";
 import { fusePipeline } from "./fuse.js";
 import { binaryTypes, variantRef, intOpTypes, isCatchAll, inStructScope, freeNames, typeOfExpr, parseCall } from "./check-expressions.js";
 import { lookupName, moduleRecord, visibleMember } from "./resolve-names.js";
-import { SIMD_ARITHMETIC } from "./simd.js";
+import { vectorOperator } from "./simd.js";
 import { conversionOp, integerLiteral } from "./analyze.js";
 import { emitArmTest, emitTry, emitValueEq, emitVariant, withArm } from "./emit-enums.js";
 import { constTableOf, constValue, emitArraySlice, emitIdiom, emitMemViewLoad, emitMemoryBuiltin, emitSimdCall, emitSliceLength, emitSliceRange } from "./emit-memory.js";
@@ -480,8 +480,8 @@ export function emitExpression(expr, env, ctx, tools, state, expected = null) {
       const hinted = (x) => (isNumeric(x) || x.kind === "struct" ? x : null);
       emitExpression(expr.left, env, ctx, tools, state, hinted(lt));
       emitExpression(expr.right, env, ctx, tools, state, hinted(rt));
-      if (t.kind === "f32x4") {
-        body.push({ op: `f32x4.${SIMD_ARITHMETIC.get(expr.op)}` });
+      if (isVector(t)) {
+        body.push({ op: vectorOperator(expr.op, t) });
         break;
       }
       if (lt.kind === "string" && rt.kind === "string" && expr.op !== "==" && expr.op !== "!=") {

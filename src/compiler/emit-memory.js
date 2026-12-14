@@ -453,15 +453,28 @@ export function emitMemViewAddr(viewT, viewExpr, indexExpr, env, ctx, tools, sta
 export function emitSimdCall(simd, args, env, ctx, tools, state) {
   const { op, params } = simd;
   if (simd.memory) {
-    const offset = emitMemViewAddr(params[0], args[0], args[1], env, ctx, tools, state, 4);
-    if (op === "v128.store") emitExpression(args[2], env, ctx, tools, state);
-    state.body.push({ op, align: 2, offset });
+    // The slice may be signed or unsigned; its element size sets the address.
+    const slice = typeOfExpr(args[0], env, ctx, tools);
+    const offset = emitMemViewAddr(slice, args[0], args[1], env, ctx, tools, state, simd.lanes);
+    if (op === "v128.store") emitExpression(args[2], env, ctx, tools, state, params[2]);
+    state.body.push({ op, align: Math.log2(memViewStride(slice)), offset });
     return;
   }
   if (simd.lane) {
-    emitExpression(args[0], env, ctx, tools, state);
-    if (op === "f32x4.replace_lane") emitExpression(args[2], env, ctx, tools, state, params[2]);
+    emitExpression(args[0], env, ctx, tools, state, params[0]);
+    if (params.length === 3) emitExpression(args[2], env, ctx, tools, state, params[2]);
     state.body.push({ op, lane: args[1].value });
+    return;
+  }
+  if (simd.shuffle) {
+    emitExpression(args[0], env, ctx, tools, state, params[0]);
+    emitExpression(args[1], env, ctx, tools, state, params[1]);
+    state.body.push({ op, lanes: args.slice(2).map((lane) => lane.value) });
+    return;
+  }
+  if (simd.anyVector) {
+    // Only the reading changes: the bits stay where they are.
+    emitExpression(args[0], env, ctx, tools, state);
     return;
   }
   args.forEach((arg, i) => emitExpression(arg, env, ctx, tools, state, params[i]));

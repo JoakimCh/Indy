@@ -1,0 +1,2 @@
+fn main()
+  let a = i32x4_splat(1) + f32x4_splat(2.0)

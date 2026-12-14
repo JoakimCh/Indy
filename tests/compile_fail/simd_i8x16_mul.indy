@@ -1,0 +1,2 @@
+fn main()
+  let a = i8x16_splat(1) * i8x16_splat(2)

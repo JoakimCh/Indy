@@ -28,9 +28,11 @@ import {
   isRefType,
   refNeedsInit,
   tyFunc,
+  SLICE_STORAGES,
+  VECTOR_TYPE_NAMES,
 } from "./types.js";
 import { currentMod, lookupName, moduleRecord, visibleMember } from "./resolve-names.js";
-import { SIMD_ARITHMETIC } from "./simd.js";
+import { SIMD_OPERATORS, vectorOperator } from "./simd.js";
 import { inferTypeArgs, instantiateFunction, genericMethod } from "./generics.js";
 import { didYouMean } from "./suggest.js";
 import {
@@ -49,7 +51,8 @@ export function optionArg(t, ctx) {
 const BUILTIN_TYPE_NAMES = new Set([
   "i32", "i64", "u32", "u64", "f32", "f64", "bool", "string", "Extern",
   "view_i32", "view_i8", "view_u8", "view_i16", "view_u16", "view_i64", "view_u32", "view_u64", "view_f32", "view_f64",
-  "slice_f32", "slice_f64", "f32x4", "mask32x4",
+  ...Object.keys(SLICE_STORAGES).map((storage) => `slice_${storage}`),
+  ...VECTOR_TYPE_NAMES,
 ]);
 
 /**
@@ -1207,8 +1210,17 @@ function checkExpression(expr, env, ctx, tools, expected) {
       }
       if (fn.simd?.lane) {
         const lane = expr.args[1];
-        if (lane.kind !== "IntLit" || lane.value > 3) err("lane must be an integer literal from 0 to 3", lane.span);
+        const last = fn.simd.lanes - 1;
+        if (lane.kind !== "IntLit" || lane.value > last) err(`lane must be an integer literal from 0 to ${last}`, lane.span);
       }
+      if (fn.simd?.shuffle) {
+        for (const lane of expr.args.slice(2)) {
+          if (lane.kind !== "IntLit" || lane.value > 31) err("each shuffle lane must be an integer literal from 0 to 31: 0 to 15 pick from the first vector, 16 to 31 from the second", lane.span);
+        }
+      }
+      // A load or store takes any slice of its lane type, signed or not.
+      const fitsSimd = (at, i) => (i === 0 && fn.simd?.slices && at.kind === "memslice" && fn.simd.slices.includes(at.storage)) ||
+        (fn.simd?.anyVector && isVector(at));
       expr.args.forEach((a, i) => {
         const p = fn.params[i + offset];
         if (a.kind === "MutArg" || p.mutable) {
@@ -1216,7 +1228,7 @@ function checkExpression(expr, env, ctx, tools, expected) {
           return;
         }
         const at = typeOfExpr(a, env, ctx, tools, p.type);
-        if (!isAssignable(at, p.type) && !(fn.anySlice && at.kind === "memslice")) {
+        if (!isAssignable(at, p.type) && !(fn.anySlice && at.kind === "memslice") && !fitsSimd(at, i)) {
           err(`arg ${i} expects ${typeName(p.type)}, got ${typeName(at)}${conversionHint(at, p.type)}`, a.span);
         }
       });
@@ -1284,9 +1296,12 @@ function checkExpression(expr, env, ctx, tools, expected) {
         return tyBool();
       }
       const { left: lt, right: rt } = binaryTypes(expr, env, ctx, tools, expected);
-      if (SIMD_ARITHMETIC.has(expr.op) && (isVector(lt) || isVector(rt))) {
-        if (lt.kind === "f32x4" && rt.kind === "f32x4") return lt;
-        err(`vector ${expr.op} requires two f32x4 values. Use f32x4_splat to broadcast a scalar.`, expr.span);
+      if (SIMD_OPERATORS.has(expr.op) && (isVector(lt) || isVector(rt))) {
+        const shape = isVector(lt) ? lt.kind : rt.kind;
+        if (!isVector(lt) || !isVector(rt)) err(`vector ${expr.op} requires two ${shape} values. Use ${shape}_splat to broadcast a scalar.`, expr.span);
+        if (lt.kind !== rt.kind) err(`vector ${expr.op} requires two vectors of one shape, got ${lt.kind} and ${rt.kind}. ${rt.kind}_bits(v) reads a vector's bits as another shape.`, expr.span);
+        if (!vectorOperator(expr.op, lt)) err(`${lt.kind} has no ${expr.op}`, expr.span);
+        return lt;
       }
       if (["&", "|", "^", "<<", ">>", ">>>"].includes(expr.op)) {
         if (!isInt(lt) || !typeEquals(lt, rt)) err(`${expr.op} expects matching integers, got ${typeName(lt)} and ${typeName(rt)}`, expr.span);
@@ -1303,7 +1318,10 @@ function checkExpression(expr, env, ctx, tools, expected) {
         return lt;
       }
       if (["==", "!=", "<", ">", "<=", ">="].includes(expr.op)) {
-        if (isVector(lt) || isVector(rt)) err("use f32x4 comparison functions for vectors", expr.span);
+        if (isVector(lt) || isVector(rt)) {
+          const shape = isVector(lt) ? lt.kind : rt.kind;
+          err(`use ${shape} comparison functions for vectors, such as ${shape}_eq and ${shape}_lt`, expr.span);
+        }
         if (!typeEquals(lt, rt) && !(isNullable(lt) && typeEquals(unwrapNullable(lt), rt)) && !(isNullable(rt) && typeEquals(unwrapNullable(rt), lt))) {
           err(`comparison type mismatch: ${typeName(lt)} and ${typeName(rt)}${conversionHint(rt, lt)}`, expr.span);
         }

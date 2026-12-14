@@ -1609,27 +1609,76 @@ The older spellings `subslice_f32(samples, start, length)`, `subslice_i32(...)` 
 
 The optimizer can use a range loop's bounds to omit redundant element checks. For example, `for i in 0..samples.len / 4` provides enough information for `samples[i * 4 + 3]` when the loop counter stays unchanged and the slice binding is immutable.
 
-#### SIMD over f32 slices
+#### SIMD
 
-Indy supports explicit SIMD with `f32x4`, a vector of four 32-bit floats. A `mask32x4` holds the four results of a vector comparison. Both types stay inside Indy functions. Use slices and linear memory to exchange vector data with JavaScript.
+A vector is 128 bits of linear-memory data held in a local: several lanes of one number type, processed by one instruction. There are six shapes, and a mask for each lane width. A mask holds the result of comparing two vectors lane by lane. Vectors and masks stay inside Indy functions. Use slices and linear memory to exchange vector data with JavaScript.
 
-Use `+`, `-`, `*`, and `/` between two `f32x4` values. To combine a vector with a scalar, use `f32x4_splat` on the scalar first. For example, `velocity * f32x4_splat(dt)` multiplies each lane by the same time step.
+| Shape | Lanes | Lane value | Loads from | Comparisons give |
+|---|---|---|---|---|
+| `f32x4` | 4 | `f32` | `slice_f32` | `mask32x4` |
+| `f64x2` | 2 | `f64` | `slice_f64` | `mask64x2` |
+| `i32x4` | 4 | `i32` | `slice_i32`, `slice_u32` | `mask32x4` |
+| `i64x2` | 2 | `i64` | `slice_i64`, `slice_u64` | `mask64x2` |
+| `i16x8` | 8 | `i32` | `slice_i16`, `slice_u16` | `mask16x8` |
+| `i8x16` | 16 | `i32` | `slice_i8`, `slice_u8` | `mask8x16` |
+
+Every builtin starts with its shape, as in `i16x8_add_sat`. An integer lane holds bits, not a sign: the operation decides. The plain name treats a lane as signed and the name ending in `_u` treats it as unsigned, so `i32x4_lt` and `i32x4_lt_u` compare the same lanes two ways.
+
+Use `+`, `-` and `*` between two vectors of one shape, `/` between two float vectors, and `&`, `|` and `^` between two integer vectors. `i8x16` has no `*`. To combine a vector with a scalar, use the shape's `splat` on the scalar first. For example, `velocity * f32x4_splat(dt)` multiplies each lane by the same time step.
+
+The builtins every shape has, shown for `f32x4`:
 
 | Operation | Behavior |
 |---|---|
 | `f32x4_load(samples, index)` | Loads four elements starting at the given element index in a `slice_f32`. |
 | `f32x4_store(samples, index, value)` | Stores four elements at that index. |
-| `f32x4_splat(value)` | Copies an `f32` to all four lanes. |
-| `f32x4_add`, `f32x4_sub`, `f32x4_mul`, `f32x4_div` | Perform arithmetic independently in each lane at `f32` precision. |
-| `f32x4_eq`, `f32x4_ne`, `f32x4_lt`, `f32x4_le`, `f32x4_gt`, `f32x4_ge` | Compare two vectors and return a `mask32x4`. |
-| `f32x4_sqrt`, `f32x4_abs`, `f32x4_neg`, `f32x4_floor`, `f32x4_ceil`, `f32x4_trunc` | Apply the function to each lane. |
-| `f32x4_min(a, b)`, `f32x4_max(a, b)` | The smaller or larger value in each lane. |
+| `f32x4_splat(value)` | Copies one value to every lane. An `i8x16` or `i16x8` lane keeps the low bits of the `i32`. |
+| `f32x4_extract_lane(v, lane)` / `f32x4_replace_lane(v, lane, x)` | Reads one lane, or returns a vector with one lane replaced. The lane must be an integer literal, from 0 to 3 here. `i8x16_extract_lane` and `i16x8_extract_lane` sign-extend the lane; `_extract_lane_u` does not. |
+| `f32x4_add`, `f32x4_sub`, `f32x4_mul` | Arithmetic in each lane. Integer lanes wrap. |
+| `f32x4_neg`, `f32x4_abs` | Negates each lane, or takes its absolute value. |
+| `f32x4_eq`, `f32x4_ne` | Compare two vectors and return a mask. |
 | `f32x4_select(yes, no, mask)` | Chooses a lane from `yes` where the mask is true and from `no` elsewhere. |
-| `mask32x4_and(a, b)`, `mask32x4_or(a, b)`, `mask32x4_not(m)` | Combine masks lane by lane. |
-| `mask32x4_any(m)`, `mask32x4_all(m)` | `true` when any lane, or every lane, of the mask is true. Use `any` to skip work no lane needs. |
-| `f32x4_extract_lane(v, lane)` / `f32x4_replace_lane(v, lane, x)` | Extracts a lane as an `f32`, or returns a vector with one lane replaced. The lane must be an integer literal from 0 to 3. |
+| `f32x4_bits(v)` | The same 128 bits read as this shape, from a vector of any shape. Nothing is converted: `i32x4_bits(f32x4_splat(1.0))` has lanes of 1065353216. |
 
-Loads and stores check that all four elements fit. The index does not need to be a multiple of four. Process complete groups in a vector loop and handle any remaining elements separately, as in the [SIMD particle example](../examples/lab/arena_particles_simd.indy).
+Float shapes, `f32x4` and `f64x2`, also have:
+
+| Operation | Behavior |
+|---|---|
+| `f32x4_div`, `f32x4_min`, `f32x4_max` | Per lane. `min` and `max` give NaN if either lane is NaN. |
+| `f32x4_lt`, `f32x4_le`, `f32x4_gt`, `f32x4_ge` | Compare two vectors and return a mask. |
+| `f32x4_sqrt`, `f32x4_floor`, `f32x4_ceil`, `f32x4_trunc`, `f32x4_round` | Apply the function to each lane. `round` rounds a half to the even neighbor. |
+
+Integer shapes also have:
+
+| Operation | Behavior |
+|---|---|
+| `i32x4_and`, `i32x4_or`, `i32x4_xor`, `i32x4_and_not(a, b)`, `i32x4_not` | Bitwise. `and_not` is `a & ~b`. |
+| `i32x4_shl(v, n)`, `i32x4_shr(v, n)`, `i32x4_shr_u(v, n)` | Shift every lane by the same `i32`, modulo the lane width. `shr` copies the sign bit in; `shr_u` shifts in zeros. |
+| `i32x4_lt`, `i32x4_le`, `i32x4_gt`, `i32x4_ge`, and each with `_u` | Compare two vectors and return a mask. `i64x2` has only the signed comparisons. |
+| `i32x4_min`, `i32x4_max`, and each with `_u` | The smaller or larger lane. Not on `i64x2`. |
+| `i32x4_all_true(v)` | `true` when no lane is zero. |
+| `i32x4_bitmask(v)` | An `i32` with bit `i` set when lane `i` is negative. |
+| `i8x16_add_sat`, `i8x16_sub_sat`, and each with `_u` | On `i8x16` and `i16x8`: arithmetic that stops at the ends of the lane's range instead of wrapping. |
+| `i8x16_avgr_u(a, b)` | On `i8x16` and `i16x8`: the unsigned average of each lane, rounded up. |
+
+Builtins that change the shape:
+
+| Operation | Behavior |
+|---|---|
+| `i16x8_extend_low(v)`, `i16x8_extend_high(v)`, and each with `_u` | Widens the low or high half of an `i8x16`'s lanes. `i32x4_extend_*` widens an `i16x8`, and `i64x2_extend_*` an `i32x4`. |
+| `i8x16_narrow(a, b)`, `i8x16_narrow_u(a, b)` | Packs the lanes of two `i16x8` into one `i8x16`, saturating to the signed or unsigned range. `i16x8_narrow` packs two `i32x4`. |
+| `i32x4_dot_i16x8(a, b)` | Multiplies the `i16x8` lanes and adds each neighboring pair: four `i32` sums. |
+| `i8x16_popcnt(v)` | The number of set bits in each byte. |
+| `i8x16_shuffle(a, b, l0, …, l15)` | Builds a vector from bytes of `a` and `b`: lane `i` is byte `li`, where 0 to 15 pick from `a` and 16 to 31 from `b`. All 16 lanes are integer literals. |
+| `i8x16_swizzle(a, s)` | Lane `i` is byte `s[i]` of `a`, or 0 where that is 16 or more. The lanes of `s` can be computed. |
+| `f32x4_convert_i32x4(v)`, `f32x4_convert_i32x4_u(v)` | Integer lanes to the nearest `f32`. |
+| `i32x4_trunc_sat_f32x4(v)`, `i32x4_trunc_sat_f32x4_u(v)` | Float lanes to integers, rounding toward zero and saturating; NaN gives 0. |
+| `f64x2_convert_low_i32x4(v)`, `f64x2_promote_low_f32x4(v)` | The low two lanes, as `f64`. |
+| `f32x4_demote_f64x2(v)` | Two `f64` lanes to `f32`, in lanes 0 and 1; lanes 2 and 3 are zero. |
+
+Masks combine with `mask32x4_and(a, b)`, `mask32x4_or(a, b)` and `mask32x4_not(m)`. `mask32x4_any(m)` and `mask32x4_all(m)` are `true` when any lane, or every lane, is true; use `any` to skip work no lane needs. `mask32x4_bitmask(m)` gives one bit per lane. The other masks, `mask64x2`, `mask16x8` and `mask8x16`, have the same six.
+
+Loads and stores check that every lane fits in the slice. The index does not need to be a multiple of the lane count. Process complete groups in a vector loop and handle any remaining elements separately, as in the [SIMD particle example](../examples/lab/arena_particles_simd.indy).
 
 ### Memory views
 

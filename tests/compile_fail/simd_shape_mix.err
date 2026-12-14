@@ -1,0 +1,1 @@
+vector + requires two vectors of one shape, got i32x4 and f32x4

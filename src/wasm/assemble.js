@@ -1,6 +1,7 @@
 import { u32, s32, s64, f32, f64, bytes, vec, name, section, concatBytes } from "./encode.js";
 import { typeName, isNullable, isVector, reprType } from "../compiler/types.js";
 import { heapTypeKey, heapTypeGroups, heapTypeIndices } from "./heap-types.js";
+import { SIMD_OPCODES, SIMD_LANE_OPCODES } from "../compiler/simd.js";
 
 const TYPE_I32 = 0x7f;
 const TYPE_I64 = 0x7e;
@@ -439,45 +440,18 @@ const NUMERIC_OPCODES = {
   "f64.copysign": 0xa6,
 };
 
-const SIMD_OPCODES = {
-  "f32x4.splat": 0x13,
-  "f32x4.eq": 0x41,
-  "f32x4.ne": 0x42,
-  "f32x4.lt": 0x43,
-  "f32x4.gt": 0x44,
-  "f32x4.le": 0x45,
-  "f32x4.ge": 0x46,
-  "v128.bitselect": 0x52,
-  "f32x4.add": 0xe4,
-  "f32x4.sub": 0xe5,
-  "f32x4.mul": 0xe6,
-  "f32x4.div": 0xe7,
-  "f32x4.ceil": 0x67,
-  "f32x4.floor": 0x68,
-  "f32x4.trunc": 0x69,
-  "f32x4.abs": 0xe0,
-  "f32x4.neg": 0xe1,
-  "f32x4.sqrt": 0xe3,
-  "f32x4.min": 0xe8,
-  "f32x4.max": 0xe9,
-  "v128.not": 0x4d,
-  "v128.and": 0x4e,
-  "v128.or": 0x50,
-  "v128.any_true": 0x53,
-  "i32x4.all_true": 0xa3,
-};
 
 function encodeInstr(ins, ctx) {
   if (Object.hasOwn(NUMERIC_OPCODES, ins.op)) return [NUMERIC_OPCODES[ins.op]];
   if (Object.hasOwn(SIMD_OPCODES, ins.op)) return bytes(0xfd, u32(SIMD_OPCODES[ins.op]));
+  if (Object.hasOwn(SIMD_LANE_OPCODES, ins.op)) return bytes(0xfd, u32(SIMD_LANE_OPCODES[ins.op]), ins.lane);
 
   switch (ins.op) {
     case "v128.load":
     case "v128.store":
       return bytes(0xfd, ins.op === "v128.load" ? 0x00 : 0x0b, u32(ins.align), u32(ins.offset));
-    case "f32x4.extract_lane":
-    case "f32x4.replace_lane":
-      return bytes(0xfd, ins.op === "f32x4.extract_lane" ? 0x1f : 0x20, ins.lane);
+    case "i8x16.shuffle":
+      return bytes(0xfd, u32(13), ...ins.lanes);
     case "i32.const":
       return bytes(0x41, ...s32(ins.value));
     case "i64.const":

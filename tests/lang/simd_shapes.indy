@@ -1,0 +1,48 @@
+memory 1
+
+fn main()
+  if not arena_init(1)
+    return
+  # Eight 16-bit lanes: wrapping, saturating, and reading a lane unsigned.
+  let s = arena_i16(8)
+  for i in 0..8
+    s[i] = i * 1000 - 3000
+  let v = i16x8_load(s, 0)
+  let w = v + i16x8_splat(30000)
+  print(i16x8_extract_lane(w, 7))
+  print(i16x8_extract_lane_u(w, 0))
+  print(i16x8_extract_lane(i16x8_add_sat(v, i16x8_splat(30000)), 7))
+  print(mask16x8_any(i16x8_lt(v, i16x8_splat(0))))
+  print(i32x4_extract_lane(i32x4_dot_i16x8(v, v), 0))
+  print(i32x4_extract_lane(i32x4_extend_high(v), 3))
+
+  # Bytes: signed and unsigned lanes, a shuffle of two vectors, and a popcount.
+  let b = i8x16_splat(200)
+  print("\{i8x16_extract_lane(b, 3)} \{i8x16_extract_lane_u(b, 3)}")
+  let mix = i8x16_shuffle(i8x16_splat(1), i8x16_splat(2), 0, 16, 1, 17, 2, 18, 3, 19, 4, 20, 5, 21, 6, 22, 7, 23)
+  print("\{i8x16_extract_lane(mix, 0)} \{i8x16_extract_lane(mix, 1)}")
+  print(i8x16_extract_lane(i8x16_popcnt(b), 0))
+
+  # The same bits read as another shape.
+  print(i8x16_bitmask(i8x16_bits(i32x4_splat(-1))))
+  print(i32x4_extract_lane(i32x4_bits(f32x4_splat(1.0)), 0))
+
+  # Two float lanes, and two 64-bit integer lanes.
+  let d = f64x2_splat(2.5) * f64x2_splat(4.0)
+  print(f64x2_extract_lane(d, 1))
+  let q = i64x2_replace_lane(i64x2_splat(7), 1, 9)
+  print(i64x2_extract_lane(q + q, 1))
+  print(i64x2_extract_lane(i64x2_shl(q, 60), 0))
+
+  # Unsigned slices load into the same shapes.
+  let u = arena_u32(4)
+  for i in 0..4
+    u[i] = u32(i) * 3000000000
+  let lanes = i32x4_load(u, 0)
+  print(mask32x4_bitmask(i32x4_gt_u(lanes, i32x4_splat(2000000000))))
+  print(i32x4_extract_lane(i32x4_max(lanes, i32x4_splat(0)), 1))
+
+  # Between float and integer lanes.
+  let f = f32x4_convert_i32x4(i32x4_splat(-7))
+  print(f32x4_extract_lane(f, 2))
+  print(i32x4_extract_lane(i32x4_trunc_sat_f32x4(f32x4_splat(3.0e10)), 0))

@@ -28,7 +28,15 @@ function valTypeWat(t) {
     case "memslice":
       return "i64";
     case "f32x4":
+    case "f64x2":
+    case "i32x4":
+    case "i64x2":
+    case "i16x8":
+    case "i8x16":
+    case "mask64x2":
     case "mask32x4":
+    case "mask16x8":
+    case "mask8x16":
       return "v128";
     case "f32":
       return "f32";
@@ -226,9 +234,8 @@ function formatInstr(ins, ir, funcImports) {
     case "v128.load":
     case "v128.store":
       return `${ins.op} offset=${ins.offset} align=${1 << ins.align}`;
-    case "f32x4.extract_lane":
-    case "f32x4.replace_lane":
-      return `${ins.op} ${ins.lane}`;
+    case "i8x16.shuffle":
+      return `i8x16.shuffle ${ins.lanes.join(" ")}`;
     case "i32.load8_s":
     case "i32.load16_s":
     case "i32.load8_u":
@@ -309,6 +316,7 @@ function formatInstr(ins, ir, funcImports) {
     case "br_if":
       return `br_if ${ins.depth}`;
     default:
+      if (ins.lane !== undefined) return `${ins.op} ${ins.lane}`;
       if (ins.op.includes(".")) return ins.op;
       return `;; ${ins.op}`;
   }

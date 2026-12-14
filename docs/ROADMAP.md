@@ -15,7 +15,7 @@ What is planned next, as a checklist. A box is ticked in the commit that finishe
 ## WebAssembly features
 
 - [x] **Scalar `f32`.** A real `f32` type with arithmetic at 32-bit precision. Reading a `slice_f32`, a `view_f32` or an `f32x4` lane gives an `f32`, so float buffers no longer widen to `f64` and back. Float literals take `f32` from context.
-- [ ] **More SIMD shapes.** `i32x4`, `i16x8`, `i8x16`, `i64x2` and `f64x2`, with loads from the matching slices, lane arithmetic, comparisons, shifts and shuffles. Also integer and byte-oriented operations such as saturating add, `avgr` and `dot`.
+- [x] **More SIMD shapes.** `i32x4`, `i16x8`, `i8x16`, `i64x2` and `f64x2` join `f32x4`, with masks for every lane width. Each loads from its signed and unsigned slices and has lane arithmetic, comparisons, shifts, saturating add and subtract, `avgr_u`, `dot`, widening and narrowing, float and integer conversions, `i8x16_shuffle` and `swizzle`, and `_bits` to read a vector as another shape. Every builtin is checked against a JavaScript model.
 - [ ] **Relaxed SIMD.** Fused multiply-add (`f32x4_fma`) and the relaxed lane operations, where the result may differ in the last bit between machines. Opt-in by name, never chosen by the optimizer.
 - [x] **Signed narrow loads.** `load_i8`, `load_i16`, `view_i8`, `view_i16`, `slice_i8` and `slice_i16` read with Wasm's sign-extending loads, next to the unsigned `u8` and `u16` forms.
 - [x] **Tail calls.** Calls in tail position become `return_call` and `return_call_ref` in every build, including calls the inliner left behind: mutual recursion and calls through function values run in constant stack.

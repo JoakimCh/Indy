@@ -73,8 +73,12 @@ export function isLinearView(t) {
   return t.kind === "memview" || t.kind === "memslice";
 }
 
+/** The 128-bit SIMD types: six vector shapes and four masks. */
+export const VECTOR_TYPE_NAMES = ["f32x4", "f64x2", "i32x4", "i64x2", "i16x8", "i8x16", "mask64x2", "mask32x4", "mask16x8", "mask8x16"];
+const VECTOR_KINDS = new Set(VECTOR_TYPE_NAMES);
+
 export function isVector(t) {
-  return t.kind === "f32x4" || t.kind === "mask32x4";
+  return VECTOR_KINDS.has(t?.kind);
 }
 
 export function memViewStride(t) {
@@ -254,7 +258,15 @@ export function resolveAstType(node, structs, aliases = new Map()) {
       case "slice_f64":
         return tyMemSlice(node.name.slice("slice_".length));
       case "f32x4":
+      case "f64x2":
+      case "i32x4":
+      case "i64x2":
+      case "i16x8":
+      case "i8x16":
+      case "mask64x2":
       case "mask32x4":
+      case "mask16x8":
+      case "mask8x16":
         return { kind: node.name };
       default: {
         // List and Map come from the std module.
