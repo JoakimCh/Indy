@@ -114,4 +114,15 @@ These are times for the simulation kernel alone. A frame in the browser also inc
 
 The JavaScript times vary by a fifth from run to run on this machine. Indy's are steadier, and about a fifth lower than before the swarm's force math moved to `f32`.
 
-The page also has a WebGL2 engine. A fragment shader can only write its own pixel, so it cannot scatter particles into grid cells; it compares every pair, n² work against Indy's n. Its time depends on the GPU, so the page measures it live: press "Race all three". On small swarms a fast GPU can keep up. Each doubling of the swarm makes the shader's work four times as large, and Indy's twice.
+`node scripts/bench_swarm.mjs --threads 4` also builds the swarm over shared memory and runs each step on four threads: three workers and the main thread. The main thread sorts and moves the particles; the threads fill the coefficient table and find the forces between them, taking 64 particles at a time from an atomic counter. It checks that a threaded step equals a single-threaded one bit for bit. One run on the same 4-thread machine, 2026-12-14:
+
+| Particles | One thread | Four threads | Speedup |
+|---:|---:|---:|---:|
+| 4,096 | 0.81 ms | 0.50 ms | 1.6× |
+| 16,384 | 3.16 ms | 1.34 ms | 2.4× |
+| 32,768 | 8.60 ms | 2.90 ms | 3.0× |
+| 65,536 | 16.43 ms | 5.44 ms | 3.0× |
+
+This machine's times vary by a third between runs, so compare within a row. The sort and the move stay on one thread, about a fifth of the step, which caps four threads at about 3×. A small swarm gains less, since each phase costs a message to every worker and back.
+
+The page also has a WebGL2 engine. A fragment shader can only write its own pixel, so it cannot scatter particles into grid cells; it compares every pair, n² work against Indy's n. Its time depends on the GPU, so the page measures it live: press "Race them all". On small swarms a fast GPU can keep up. Each doubling of the swarm makes the shader's work four times as large, and Indy's twice.

@@ -597,6 +597,21 @@ export function emitMemViewStore(viewT, viewExpr, indexExpr, valueExpr, env, ctx
   }
 }
 
+/** Each atomic builtin's instruction and its alignment, which atomics require exactly. */
+const ATOMIC_BUILTINS = {
+  atomic_notify: ["memory.atomic.notify", 2],
+  atomic_fence: ["atomic.fence", 0],
+  atomic_wait_i32: ["memory.atomic.wait32", 2],
+  atomic_wait_i64: ["memory.atomic.wait64", 3],
+};
+for (const [w, align] of [["i32", 2], ["i64", 3]]) {
+  ATOMIC_BUILTINS[`atomic_load_${w}`] = [`${w}.atomic.load`, align];
+  ATOMIC_BUILTINS[`atomic_store_${w}`] = [`${w}.atomic.store`, align];
+  for (const [name, op] of [["add", "add"], ["sub", "sub"], ["and", "and"], ["or", "or"], ["xor", "xor"], ["swap", "xchg"], ["cas", "cmpxchg"]]) {
+    ATOMIC_BUILTINS[`atomic_${name}_${w}`] = [`${w}.atomic.rmw.${op}`, align];
+  }
+}
+
 export function emitMemoryBuiltin(name, expr, env, ctx, tools, state) {
   const { body } = state;
   const ops = {
@@ -621,6 +636,14 @@ export function emitMemoryBuiltin(name, expr, env, ctx, tools, state) {
     store_f32: ["f32.store", 2],
     store_f64: ["f64.store", 3],
   };
+  if (Object.hasOwn(ATOMIC_BUILTINS, name)) {
+    const [op, align] = ATOMIC_BUILTINS[name];
+    const params = ctx.funcs.get(name).params;
+    const offset = params.length ? emitAddress(expr.args[0], env, ctx, tools, state) : 0;
+    expr.args.slice(1).forEach((arg, i) => emitExpression(arg, env, ctx, tools, state, params[i + 1].type));
+    body.push(op === "atomic.fence" ? { op } : { op, align, offset });
+    return;
+  }
   if (Object.hasOwn(ops, name)) {
     const [op, align] = ops[name];
     const offset = emitAddress(expr.args[0], env, ctx, tools, state);

@@ -3,6 +3,9 @@ import { typeName, isNullable, isVector, reprType } from "../compiler/types.js";
 import { heapTypeKey, heapTypeGroups, heapTypeIndices } from "./heap-types.js";
 import { SIMD_OPCODES, SIMD_LANE_OPCODES } from "../compiler/simd.js";
 
+/** Where a module with `memory … shared` imports its memory from. */
+export const SHARED_MEMORY = { module: "indy:thread", name: "memory" };
+
 const TYPE_I32 = 0x7f;
 const TYPE_I64 = 0x7e;
 const TYPE_F32 = 0x7d;
@@ -132,6 +135,10 @@ export function assemble(ir, options = {}) {
     );
   }
   for (const tag of tags) importEntries.push(bytes(name(tag.module), name(tag.name), 0x04, 0x00, u32(tag.typeIdx)));
+  // A shared memory is the same for every thread, so the module imports it.
+  if (ir.memory?.shared) {
+    importEntries.push(bytes(name(SHARED_MEMORY.module), name(SHARED_MEMORY.name), 0x02, 0x03, ...u32(ir.memory.initial), ...u32(ir.memory.max)));
+  }
 
   const funcImportCount = ir.imports.length;
   const globalImportCount = ir.stringConsts.length;
@@ -147,7 +154,7 @@ export function assemble(ir, options = {}) {
 
   // --- Memory section ---
   let memorySection = null;
-  if (ir.memory) {
+  if (ir.memory && !ir.memory.shared) {
     const lim =
       ir.memory.max == null
         ? bytes(0x00, ...u32(ir.memory.initial))
@@ -445,10 +452,37 @@ const NUMERIC_OPCODES = {
 };
 
 
+/** Opcodes after the 0xfe prefix; each is followed by a memarg. */
+const ATOMIC_OPCODES = {
+  "memory.atomic.notify": 0x00,
+  "memory.atomic.wait32": 0x01,
+  "memory.atomic.wait64": 0x02,
+  "i32.atomic.load": 0x10,
+  "i64.atomic.load": 0x11,
+  "i32.atomic.store": 0x17,
+  "i64.atomic.store": 0x18,
+  "i32.atomic.rmw.add": 0x1e,
+  "i64.atomic.rmw.add": 0x1f,
+  "i32.atomic.rmw.sub": 0x25,
+  "i64.atomic.rmw.sub": 0x26,
+  "i32.atomic.rmw.and": 0x2c,
+  "i64.atomic.rmw.and": 0x2d,
+  "i32.atomic.rmw.or": 0x33,
+  "i64.atomic.rmw.or": 0x34,
+  "i32.atomic.rmw.xor": 0x3a,
+  "i64.atomic.rmw.xor": 0x3b,
+  "i32.atomic.rmw.xchg": 0x41,
+  "i64.atomic.rmw.xchg": 0x42,
+  "i32.atomic.rmw.cmpxchg": 0x48,
+  "i64.atomic.rmw.cmpxchg": 0x49,
+};
+
 function encodeInstr(ins, ctx) {
   if (Object.hasOwn(NUMERIC_OPCODES, ins.op)) return [NUMERIC_OPCODES[ins.op]];
   if (Object.hasOwn(SIMD_OPCODES, ins.op)) return bytes(0xfd, u32(SIMD_OPCODES[ins.op]));
   if (Object.hasOwn(SIMD_LANE_OPCODES, ins.op)) return bytes(0xfd, u32(SIMD_LANE_OPCODES[ins.op]), ins.lane);
+  if (Object.hasOwn(ATOMIC_OPCODES, ins.op)) return bytes(0xfe, u32(ATOMIC_OPCODES[ins.op]), ...u32(ins.align), ...u32(ins.offset));
+  if (ins.op === "atomic.fence") return bytes(0xfe, 0x03, 0x00);
 
   switch (ins.op) {
     case "v128.load":

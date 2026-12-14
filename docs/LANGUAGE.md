@@ -1789,6 +1789,43 @@ The usual split is: JavaScript owns the canvas and the clock, Indy owns the simu
 
 [`lib/buffers.indy`](../lib/buffers.indy) is a module (`import buffers`) with `fill_f32`, `gain_f32`, and `peak_f32`. See the [audio buffer](../examples/lab/audio_buffer.indy), [grid buffer](../examples/lab/grid_buffer.indy), and [SIMD particle](../examples/lab/arena_particles_simd.indy) examples for ways to work with arena buffers.
 
+### Threads
+
+`memory 1..N shared` makes the memory one that several threads use at once: the page or Node program starts workers that each run the same module over it. Every thread has an instance of its own, with its own globals, structs, lists and arena; the memory is the only thing they have in common. A shared memory needs a maximum, so it is written with `..`. [HOST.md](HOST.md#threads) starts the workers and says what a browser page needs.
+
+Threads agree through memory. Pass byte offsets and lengths, and rebuild a slice in each thread with `slice_f32(offset, length)` (there is one for every slice type). It panics if the slice would reach past the memory. Then use atomics, so two threads never act on half of each other's work:
+
+| Operation | Behavior |
+|---|---|
+| `atomic_load_i32(ptr)`, `atomic_store_i32(ptr, v)` | Read or write four bytes as one step. |
+| `atomic_add_i32(ptr, v)`, `_sub`, `_and`, `_or`, `_xor`, `_swap` | Change the value as one step, and give the value it had before. |
+| `atomic_cas_i32(ptr, expected, replacement)` | Writes `replacement` only if the value is `expected`, as one step, and gives the value it had. |
+| `atomic_wait_i32(ptr, expected, timeout_ns)` | Sleeps while the value is `expected`, until another thread calls `atomic_notify` here or the timeout passes (`-1` waits for ever). Gives 0 when woken, 1 if the value was not `expected`, 2 on a timeout. |
+| `atomic_notify(ptr, count)` | Wakes up to `count` threads waiting at `ptr`, and gives how many it woke. |
+| `atomic_fence()` | Orders the memory reads and writes before it before those after it. |
+
+Each has an `i64` twin on eight bytes, such as `atomic_add_i64` and `atomic_wait_i64`; `atomic_notify` and `atomic_fence` work for both. The address must be a multiple of the size, four or eight, or the program traps. A program without `shared` can use atomics too, but nothing can wake a wait there, and the main thread of a browser page is not allowed to wait at all.
+
+A common pattern hands out work through a counter, so a thread that finishes early takes more:
+
+```text
+memory 1..64 shared
+
+const NEXT: i32 = 0      # the next row no thread has taken
+const ROWS: i32 = 64     # where the rows start
+
+fn shade(row: i32)
+  store_i32(ROWS + row * 4, row * row)
+
+export fn work(thread: i32, rows: i32)
+  mut row = atomic_add_i32(NEXT, 1)
+  while row < rows
+    shade(row)
+    row = atomic_add_i32(NEXT, 1)
+```
+
+The [swarm](../examples/lab/web_swarm.indy) finds its forces this way, 64 particles at a time, on every core.
+
 ## Calling JavaScript, and being called
 
 `extern fn` declares a function that JavaScript provides. The default Wasm import module is `"env"`. You can name another one with `extern "module" fn`.

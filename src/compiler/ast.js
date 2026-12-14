@@ -15,8 +15,8 @@ export function program(structs, funcs, span, extras = {}) {
 }
 
 /** @param {number} initial pages @param {number|null} max pages */
-export function memoryDef(initial, max, span) {
-  return { kind: "MemoryDef", initial, max, span };
+export function memoryDef(initial, max, span, shared = false) {
+  return { kind: "MemoryDef", initial, max, span, shared };
 }
 
 export function structDef(name, fields, span) {

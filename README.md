@@ -44,6 +44,8 @@ python3 -m http.server 8877 --bind 127.0.0.1
 # http://127.0.0.1:8877/playground/
 ```
 
+`node scripts/serve.mjs` does the same, and also makes the pages cross-origin isolated, which lets modules with shared memory run on several threads.
+
 Open `http://127.0.0.1:8877/tests/browser.html` in a foreground tab to run the playground checks. The page reports compile time, time from Run to the first canvas draw, and draw intervals. Life draws every fourth animation frame. The Mandelbrot check pans the view to keep it rendering.
 
 ## Structs and methods
@@ -111,7 +113,7 @@ Float slices support `samples[start..end]` and `for sample in samples`. Try the 
 
 Run `node scripts/bench_particles.mjs` to compare the [particle kernel](examples/lab/arena_particles.indy) with checked slices, [packed records](examples/lab/arena_particles_packed.indy), [Indy SIMD](examples/lab/arena_particles_simd.indy), raw memory views, GC arrays, and C compiled to Wasm when Clang is available. Add `--c-simd` to compare Clang's scalar and SIMD-enabled `-O3` builds. Add `--wasm-opt` to measure selected Indy builds before and after Binaryen optimization. The benchmark measures warmed-up updates and verifies the checksums. [Performance](docs/PERFORMANCE.md#particles-layout-and-simd) has a recent run.
 
-Run `node scripts/bench_swarm.mjs` to time the [swarm](examples/lab/web_swarm.indy) step, particle life over a neighbor grid with SIMD, against the same step in [JavaScript](examples/lab/web_swarm.js). Indy is about three times as fast. The [page](examples/lab/web_swarm.html) adds a WebGL2 shader to the race; [Performance](docs/PERFORMANCE.md#swarm-indy-javascript-and-a-shader) explains why the shader falls behind as the swarm grows.
+Run `node scripts/bench_swarm.mjs` to time the [swarm](examples/lab/web_swarm.indy) step, particle life over a neighbor grid with SIMD, against the same step in [JavaScript](examples/lab/web_swarm.js). Indy is about three times as fast. Add `--threads 4` to run the step on four threads as well, about three times faster again on a large swarm; `node scripts/serve.mjs` serves the page so it can do the same. The [page](examples/lab/web_swarm.html) adds a WebGL2 shader to the race; [Performance](docs/PERFORMANCE.md#swarm-indy-javascript-and-a-shader) explains why the shader falls behind as the swarm grows.
 
 ## Editors
 

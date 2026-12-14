@@ -21,6 +21,7 @@ run("scripts/test_optimizer.mjs");
 run("scripts/test_arena.mjs");
 run("scripts/test_simd.mjs");
 run("scripts/test_simd_shapes.mjs");
+run("scripts/test_threads.mjs");
 run("scripts/test_generated.mjs");
 run("scripts/test_fuzz.mjs");
 run("scripts/test_host.mjs");

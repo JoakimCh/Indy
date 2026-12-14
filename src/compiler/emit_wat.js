@@ -96,7 +96,8 @@ export function emitWat(ir) {
 
   if (ir.memory) {
     const max = ir.memory.max != null ? ` ${ir.memory.max}` : "";
-    lines.push(`  (memory (export "memory") ${ir.memory.initial}${max})`);
+    if (ir.memory.shared) lines.push(`  (import "indy:thread" "memory" (memory ${ir.memory.initial}${max} shared))`, `  (export "memory" (memory 0))`);
+    else lines.push(`  (memory (export "memory") ${ir.memory.initial}${max})`);
   }
 
   // The module's own globals: variables, and const tables as arrays.
@@ -320,6 +321,7 @@ function formatInstr(ins, ir, funcImports) {
       return `br_if ${ins.depth}`;
     default:
       if (ins.lane !== undefined) return `${ins.op} ${ins.lane}`;
+      if (ins.op.includes("atomic") && ins.align !== undefined) return `${ins.op}${ins.offset ? ` offset=${ins.offset}` : ""}`;
       if (ins.op.includes(".")) return ins.op;
       return `;; ${ins.op}`;
   }

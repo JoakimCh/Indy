@@ -6,6 +6,9 @@
 # particle only looks at the 9 cells around it, and it compares itself
 # with 4 neighbors at a time in SIMD. The page draws the result with
 # WebGL2, straight from this module's memory.
+#
+# Built with shared memory, the forces can also be found on several
+# threads at once: see begin_step, forces and end_step below.
 
 memory 1..96
 
@@ -29,6 +32,24 @@ struct Swarm
   matrix: slice_f32   # SPECIES x SPECIES attractions, -1 to 1
   cells: slice_i32    # grid * grid + 1: where each cell's particles start
   cell_of: slice_i32  # count: each particle's cell
+  header: slice_i32   # where all of the above is, for another thread to find
+
+# The header: a thread has only memory in common with the others, so it
+# rebuilds the Swarm from these numbers.
+const H_COUNT: i32 = 0
+const H_GRID: i32 = 1
+const H_STRIDE: i32 = 2
+const H_WORLD: i32 = 3
+const H_STATE: i32 = 4
+const H_SPARE: i32 = 5
+const H_COEF: i32 = 6
+const H_MATRIX: i32 = 7
+const H_CELLS: i32 = 8
+const H_CELL_OF: i32 = 9
+const H_NEXT_COEF: i32 = 10   # the next particle no thread has taken yet, for each phase
+const H_NEXT_FORCE: i32 = 11
+const HEADER: i32 = 12
+const CHUNK: i32 = 64        # particles a thread takes at a time
 
 global mut arena_ready: bool = false
 global mut rng: u32 = 1
@@ -58,9 +79,20 @@ export fn create(n: i32, seed: i32) -> Swarm?
   let matrix = arena_f32(SPECIES * SPECIES)
   let cells = arena_i32(grid * grid + 1)
   let cell_of = arena_i32(count)
-  if cell_of.len == 0
+  let header = arena_i32(HEADER)
+  if header.len == 0
     return null
-  let s = Swarm(count, world, grid, stride, state, spare, coef, matrix, cells, cell_of)
+  header[H_COUNT] = count
+  header[H_GRID] = grid
+  header[H_STRIDE] = stride
+  store_f32(header.offset + H_WORLD * 4, world)
+  header[H_STATE] = state.offset
+  header[H_SPARE] = spare.offset
+  header[H_COEF] = coef.offset
+  header[H_MATRIX] = matrix.offset
+  header[H_CELLS] = cells.offset
+  header[H_CELL_OF] = cell_of.offset
+  let s = Swarm(count, world, grid, stride, state, spare, coef, matrix, cells, cell_of, header)
   rng = u32(seed) * 2654435761 | 1
   let x = array(s, 0)
   let y = array(s, 1)
@@ -80,8 +112,59 @@ export fn new_rules(s: Swarm, seed: i32)
 
 export fn step(s: Swarm)
   sort_by_cell(s)
-  fill_coefficients(s)
-  apply_forces(s)
+  fill_coefficients(s, 0, s.count)
+  apply_forces(s, 0, s.count)
+  move(s)
+
+# One step on several threads: begin_step on the main thread, then
+# coefficients on every thread at once (the main one too), then forces the
+# same way, then end_step. Sorting and moving are quick; the rest is
+# nearly all of the work.
+export fn begin_step(s: Swarm) -> i32
+  sort_by_cell(s)
+  # Seen by a thread's first atomic_add, after everything written above.
+  atomic_store_i32(s.header.offset + H_NEXT_COEF * 4, 0)
+  atomic_store_i32(s.header.offset + H_NEXT_FORCE * 4, 0)
+  s.header.offset
+
+# The Swarm a header describes, in this thread's instance.
+fn swarm_at(at: i32) -> Swarm
+  let h = slice_i32(at, HEADER)
+  let count = h[H_COUNT]
+  let grid = h[H_GRID]
+  let stride = h[H_STRIDE]
+  let state = slice_f32(h[H_STATE], 5 * stride)
+  let spare = slice_f32(h[H_SPARE], 5 * stride)
+  let coef = slice_f32(h[H_COEF], SPECIES * stride)
+  let matrix = slice_f32(h[H_MATRIX], SPECIES * SPECIES)
+  let cells = slice_i32(h[H_CELLS], grid * grid + 1)
+  let cell_of = slice_i32(h[H_CELL_OF], count)
+  Swarm(count, load_f32(at + H_WORLD * 4), grid, stride, state, spare, coef, matrix, cells, cell_of, h)
+
+# Each thread takes CHUNK particles at a time until none are left. Clumps
+# make some particles far more work than others, so taking work as it
+# comes keeps every thread busy to the end.
+export fn coefficients(thread: i32, header: i32)
+  let s = swarm_at(header)
+  let next = header + H_NEXT_COEF * 4
+  mut first = atomic_add_i32(next, CHUNK)
+  while first < s.count
+    fill_coefficients(s, first, min(first + CHUNK, s.count))
+    first = atomic_add_i32(next, CHUNK)
+
+export fn forces(thread: i32, header: i32)
+  let s = swarm_at(header)
+  # Every thread's last atomic_add on a counter came after its last write
+  # in that phase: reading the counter makes those writes visible here.
+  atomic_load_i32(header + H_NEXT_COEF * 4)
+  let next = header + H_NEXT_FORCE * 4
+  mut first = atomic_add_i32(next, CHUNK)
+  while first < s.count
+    apply_forces(s, first, min(first + CHUNK, s.count))
+    first = atomic_add_i32(next, CHUNK)
+
+export fn end_step(s: Swarm)
+  atomic_load_i32(s.header.offset + H_NEXT_FORCE * 4)
   move(s)
 
 # Counting sort: count each cell, add the counts up into where each cell
@@ -119,18 +202,17 @@ fn sort_by_cell(s: Swarm)
 
 # A row per species of how it feels each particle, so the force loop
 # reads four attractions at once instead of looking each one up.
-fn fill_coefficients(s: Swarm)
+fn fill_coefficients(s: Swarm, first: i32, last: i32)
   let kind = array(s, 4)
   for a in 0..SPECIES
     let row = a * s.stride
-    for j in 0..s.count
+    for j in first..last
       s.coef[row + j] = s.matrix[a * SPECIES + i32(kind[j])]
 
 fn sum(v: f32x4) -> f32
   f32x4_extract_lane(v, 0) + f32x4_extract_lane(v, 1) + f32x4_extract_lane(v, 2) + f32x4_extract_lane(v, 3)
 
-fn apply_forces(s: Swarm)
-  let n = s.count
+fn apply_forces(s: Swarm, first: i32, last: i32)
   let g = s.grid
   let scale = f64(g) / f64(s.world)
   let x = array(s, 0)
@@ -150,7 +232,7 @@ fn apply_forces(s: Swarm)
   let four = f32x4_splat(4.0)
   let lanes = f32x4_replace_lane(f32x4_replace_lane(f32x4_replace_lane(zero, 1, 1.0), 2, 2.0), 3, 3.0)
 
-  for i in 0..n
+  for i in first..last
     let row = i32(kind[i]) * s.stride
     let cx = min(i32(f64(x[i]) * scale), g - 1)
     let cy = min(i32(f64(y[i]) * scale), g - 1)

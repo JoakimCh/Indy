@@ -92,6 +92,35 @@ Use `neededEnv`, in the compiler result and the CLI sidecar JSON, to decide whic
 
 Modules using vector operations require a Wasm engine that supports SIMD. They use the same runtime and need no additional host imports for SIMD. Pass offsets and lengths across the JavaScript interface when sharing vector buffers.
 
+## Threads
+
+A module that says `memory 1..N shared` ([LANGUAGE.md](LANGUAGE.md#threads)) imports its memory, as `"indy:thread"` `"memory"`, instead of making one. `instantiateIndy`, `instantiateWasm` and `load` create a shared `WebAssembly.Memory` for it with the module's limits; `createSharedMemory(bytes)` and `threadImports(bytes, memory)` in `indy-runtime.js` do the same by hand. `compile(source, { sharedMemory: true })` builds a program that says `memory 1..N` as if it said `shared`, so one source can run with threads where the page allows it and without them elsewhere.
+
+`src/indy-threads.js` runs the module on Web Workers in a browser, or on worker threads in Node:
+
+```js
+import { instantiateIndy } from "../src/indy.js";
+import { startThreads } from "../src/indy-threads.js";
+
+const app = (await instantiateIndy(bytes)).exports;
+const pool = await startThreads(bytes, { memory: app.memory, count: 3 });
+const results = await pool.run("work", 1000);   // work(i, 1000) on worker i
+pool.close();
+```
+
+`startThreads` starts `count` workers (by default one per hardware thread), each with an instance of the module over the memory you pass. `run(name, ...args)` calls the export on every worker at once, with the worker's index first, and resolves to what each returned, in worker order. A panic or trap in a worker rejects the run with `worker 2: panic: …`; the workers keep running. While the workers run, the main thread can take part by calling the same export itself, since `run` returns at once: the swarm page does that.
+
+Functions cannot be sent to a worker, so a module with `extern fn` imports passes `env`: the URL of a JavaScript module whose default export holds them. `print` in a worker goes to its console.
+
+A browser gives a page `SharedArrayBuffer`, which a shared memory is, only when the page is cross-origin isolated: served with
+
+```text
+Cross-Origin-Opener-Policy: same-origin
+Cross-Origin-Embedder-Policy: require-corp
+```
+
+`node scripts/serve.mjs` serves the repository with those headers, at `http://127.0.0.1:8877/`. `python3 -m http.server` and GitHub Pages cannot send them, so there a page should check `crossOriginIsolated` and run on one thread, as the [swarm](../examples/lab/web_swarm.html) does. The main thread of a page cannot wait (`atomic_wait_i32` traps there); workers can.
+
 ## Where an error happened
 
 The `.wasm` has no line numbers in it. They live in a source map, a standard `.map` file that `indy compile` and `indy build` write next to the module (`game.wasm.map`; `--no-map` skips it). Deploy it next to the `.wasm` if you want errors to say where they happened.

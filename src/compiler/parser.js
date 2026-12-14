@@ -1267,8 +1267,15 @@ class Parser {
         throw new ParseError(`memory max pages must be <= ${maxWasm32Pages}`, maxTok.line, maxTok.col);
       }
     }
+    // `shared`: one memory for every thread, so the module imports it.
+    let shared = false;
+    if (this.at("IDENT") && this.peek().value === "shared") {
+      const word = this.advance();
+      if (max === null) throw new ParseError("shared memory needs a maximum: memory 1..N shared", word.line, word.col);
+      shared = true;
+    }
     this.expect("NEWLINE", "expected newline after memory");
-    return ast.memoryDef(initial, max, spanOf(start));
+    return ast.memoryDef(initial, max, spanOf(start), shared);
   }
 
   parseFnSignature() {

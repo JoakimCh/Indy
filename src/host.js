@@ -3,7 +3,7 @@
  * Production pages should use ./indy-runtime.js instead.
  */
 
-import { indyEnv, indyStrings, panicImports, compileOptions, stringConstantImports, functionValueImports, describeError, sourceLocation, lineTable, loadSourceMap, explainError } from "./indy-runtime.js";
+import { indyEnv, indyStrings, panicImports, threadImports, compileOptions, stringConstantImports, functionValueImports, describeError, sourceLocation, lineTable, loadSourceMap, explainError } from "./indy-runtime.js";
 
 export const COMPILE_OPTIONS = compileOptions;
 export { compileOptions, indyStrings, stringConstantImports, functionValueImports, describeError, sourceLocation, lineTable, loadSourceMap, explainError };
@@ -61,7 +61,7 @@ export async function instantiateIndy(bytes, onPrint, neededEnv, extraEnv = {}) 
       envNames = undefined;
     }
   }
-  const imports = createImports(onPrint, envNames, extraEnv);
+  const imports = createImports(onPrint, envNames, extraEnv, threadImports(bytes));
   const { instance } = await WebAssembly.instantiate(bytes, imports, COMPILE_OPTIONS);
   imports.bindInstance(instance);
   return instance;
@@ -115,7 +115,8 @@ export async function instantiateWasm(bytes, options = {}) {
   const imports = createImports(
     options.print ?? ((l) => console.log(l)),
     neededEnv,
-    options.env ?? {}
+    options.env ?? {},
+    threadImports(bytes, options.memory)
   );
   const { instance } = await WebAssembly.instantiate(bytes, imports, COMPILE_OPTIONS);
   imports.bindInstance(instance);

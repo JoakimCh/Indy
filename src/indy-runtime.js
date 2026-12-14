@@ -179,6 +179,89 @@ export const panicImports = {
   message: (error) => String(error?.message ?? error),
 };
 
+/**
+ * The limits of the shared memory a module imports as "indy:thread"
+ * "memory" (it says `memory 1..N shared`), or null if it has none.
+ */
+export function sharedMemoryLimits(bytes) {
+  const b = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  let at = 8;
+  const leb = () => {
+    let result = 0;
+    let shift = 0;
+    for (;;) {
+      const byte = b[at++];
+      result += (byte & 0x7f) * 2 ** shift;
+      shift += 7;
+      if (byte < 0x80) return result;
+    }
+  };
+  const text = () => {
+    const length = leb();
+    at += length;
+    return new TextDecoder().decode(b.subarray(at - length, at));
+  };
+  const valType = () => {
+    const kind = b[at++];
+    if (kind === 0x63 || kind === 0x64) leb();
+  };
+  while (at < b.length) {
+    const id = b[at++];
+    const size = leb();
+    if (id !== 2) {
+      at += size;
+      continue;
+    }
+    for (let count = leb(); count > 0; count--) {
+      const module = text();
+      const name = text();
+      const kind = b[at++];
+      if (kind === 0x00) leb();
+      else if (kind === 0x01) {
+        valType();
+        const flags = b[at++];
+        leb();
+        if (flags & 1) leb();
+      } else if (kind === 0x02) {
+        const flags = b[at++];
+        const initial = leb();
+        const maximum = flags & 1 ? leb() : undefined;
+        if (module === "indy:thread" && name === "memory") return { initial, maximum, shared: (flags & 2) !== 0 };
+      } else if (kind === 0x03) {
+        valType();
+        at++;
+      } else if (kind === 0x04) {
+        at++;
+        leb();
+      }
+    }
+    return null;
+  }
+  return null;
+}
+
+/**
+ * A new shared memory for a module that needs one: pass it to the module
+ * and to every worker that runs the module, through threadImports.
+ */
+export function createSharedMemory(bytes) {
+  const limits = sharedMemoryLimits(bytes);
+  if (!limits) return null;
+  try {
+    return new WebAssembly.Memory(limits);
+  } catch (error) {
+    throw new Error(
+      `this module shares its memory between threads, which needs SharedArrayBuffer: a page must be cross-origin isolated (COOP and COEP headers; see HOST.md). ${error.message}`
+    );
+  }
+}
+
+/** The "indy:thread" import module: the shared memory, if the module has one. */
+export function threadImports(bytes, memory = null) {
+  if (!sharedMemoryLimits(bytes)) return {};
+  return { "indy:thread": { memory: memory ?? createSharedMemory(bytes) } };
+}
+
 export const compileOptions = {
   builtins: ["js-string"],
   importedStringConstants: "",
@@ -241,6 +324,7 @@ export async function load(url, extraEnv = {}) {
       env: { ...indyEnv, ...extraEnv },
       "indy:fn": fns.module,
       "indy:panic": panicImports,
+      ...threadImports(bytes),
     },
     compileOptions
   );

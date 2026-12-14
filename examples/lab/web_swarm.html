@@ -87,6 +87,7 @@
         <span class="label">Each step is computed by</span>
         <div class="seg" id="engines">
           <button data-engine="indy" class="on">Indy</button>
+          <button data-engine="threads" hidden>Indy, threads</button>
           <button data-engine="js">JavaScript</button>
           <button data-engine="gpu">WebGL2 shader</button>
         </div>
@@ -107,13 +108,14 @@
         <button id="pause">Pause</button>
       </div>
       <div class="readout"><span class="big" id="ms">–</span><span id="msLabel">ms per step</span></div>
-      <button id="race" class="primary">Race all three</button>
+      <button id="race" class="primary">Race them all</button>
       <table>
         <thead><tr><th>Step computed by</th><th class="num">ms per step</th><th class="num">compared with Indy</th></tr></thead>
         <tbody id="results"></tbody>
       </table>
       <p id="verdict"></p>
       <p class="note" id="gpuNote"></p>
+      <p class="note" id="threadNote"></p>
     </aside>
   </div>
 
@@ -132,6 +134,12 @@
       bitonic sort, or build the grid with the compute shaders of WebGPU. WebGL2 has neither shortcut, and Indy needs no GPU at all.)
     </p>
     <p>
+      <strong>On every core.</strong> Built with shared memory, the same module runs on Web Workers too. The main thread sorts the
+      particles; then every thread takes 64 particles at a time, through an <code>atomic_add_i32</code> on a counter, and finds
+      their forces, until none are left. Clumps make some particles far more work than others, so taking work as it comes keeps
+      every thread busy to the end. A thread's result is the same as one thread's, bit for bit.
+    </p>
+    <p>
       <strong>Nothing is copied.</strong> The page hands Indy's memory to WebGL as it is: one <code>bufferSubData</code> per frame,
       and no JavaScript loop over the particles.
     </p>
@@ -139,9 +147,10 @@
 
   <script type="module">
     import { compile, instantiateIndy } from "../../src/indy.js";
+    import { startThreads, hardwareThreads } from "../../src/indy-threads.js";
     import { createJsStep } from "./web_swarm.js";
 
-    const NAMES = { indy: "Indy", js: "JavaScript", gpu: "WebGL2 shader" };
+    const NAMES = { indy: "Indy", threads: "Indy, threads", js: "JavaScript", gpu: "WebGL2 shader" };
     const PALETTE = [
       [1.0, 0.36, 0.45], [1.0, 0.7, 0.28], [0.98, 0.95, 0.45],
       [0.29, 0.87, 0.5], [0.22, 0.74, 0.97], [0.65, 0.55, 0.98],
@@ -150,8 +159,30 @@
     const source =
       globalThis.__INDY_SOURCE__ ??
       (await fetch(new URL("./web_swarm.indy", import.meta.url)).then((r) => r.text()));
-    const { bytes, neededEnv } = compile(source);
+    // A cross-origin isolated page (see scripts/serve.mjs) can share the
+    // module's memory with workers, which then share the forces between them.
+    const threaded = globalThis.crossOriginIsolated === true && (await hardwareThreads()) > 1;
+    const { bytes, neededEnv } = compile(source, { sharedMemory: threaded });
     const e = (await instantiateIndy(bytes, console.log, neededEnv)).exports;
+    const threadCount = threaded ? await hardwareThreads() : 1;
+    const pool = threaded ? await startThreads(bytes, { memory: e.memory, count: threadCount - 1 }) : null;
+    if (pool) {
+      NAMES.threads = `Indy, ${threadCount} threads`;
+      const button = document.querySelector('[data-engine="threads"]');
+      button.textContent = NAMES.threads;
+      button.hidden = false;
+    }
+
+    /** One step on every thread: workers and this thread share each phase. */
+    async function threadedStep() {
+      const header = e.begin_step(sim.swarm);
+      for (const phase of ["coefficients", "forces"]) {
+        const others = pool.run(phase, header);
+        e[phase](threadCount - 1, header);
+        await others;
+      }
+      e.end_step(sim.swarm);
+    }
 
     // ---- the simulation, as Indy holds it ----
 
@@ -478,15 +509,22 @@
 
     // ---- engines, timing, and the page ----
 
+    if (!pool) {
+      document.getElementById("threadNote").textContent = globalThis.crossOriginIsolated
+        ? "This machine has one thread, so the threaded engine is off."
+        : "To race Indy on every core too, serve the repository with node scripts/serve.mjs: workers can share memory only on a cross-origin isolated page.";
+    }
+
     let engine = "indy";
     let paused = false;
     let racing = false;
     const average = {}; // "engine:count" -> ms per step, smoothed
     const raced = {}; // "engine:count" -> median ms from a race
 
-    function step(which) {
+    async function step(which) {
       const t0 = performance.now();
       if (which === "indy") e.step(sim.swarm);
+      else if (which === "threads") await threadedStep();
       else if (which === "js") sim.jsStep();
       else gpuStep();
       return performance.now() - t0;
@@ -502,13 +540,14 @@
     }
 
     const $ = (id) => document.getElementById(id);
+    const engines = () => (pool ? ["indy", "threads", "js", "gpu"] : ["indy", "js", "gpu"]);
     const fmt = (ms) => (ms >= 100 ? ms.toFixed(0) : ms >= 10 ? ms.toFixed(1) : ms.toFixed(2));
 
     function showResults() {
       const n = sim.layout.count;
       const best = (name) => raced[`${name}:${n}`] ?? average[`${name}:${n}`];
       const indy = best("indy");
-      $("results").innerHTML = ["indy", "js", "gpu"]
+      $("results").innerHTML = engines()
         .map((name) => {
           const ms = best(name);
           const unavailable = name === "gpu" && !gpu;
@@ -527,7 +566,7 @@
       const ms = (name) => raced[`${name}:${n}`];
       const indy = ms("indy");
       const parts = [];
-      for (const name of ["js", "gpu"]) {
+      for (const name of engines().filter((name) => name !== "indy")) {
         const other = ms(name);
         if (!other) continue;
         parts.push(other >= indy ? `${(other / indy).toFixed(1)}× as fast as ${NAMES[name]}` : `${NAMES[name]} was ${(indy / other).toFixed(1)}× faster`);
@@ -542,7 +581,7 @@
       if (engine === "gpu") gpuDownload();
       const start = stateView().slice();
       const n = sim.layout.count;
-      for (const name of ["indy", "js", "gpu"]) {
+      for (const name of engines()) {
         if (name === "gpu" && !gpu) continue;
         $("verdict").textContent = `Timing ${NAMES[name]}…`;
         await new Promise(requestAnimationFrame);
@@ -550,8 +589,8 @@
         if (name === "gpu") gpuUpload();
         const times = [];
         const until = performance.now() + 4000;
-        step(name);
-        for (let t = 0; t < 30 && performance.now() < until; t++) times.push(step(name));
+        await step(name);
+        for (let t = 0; t < 30 && performance.now() < until; t++) times.push(await step(name));
         times.sort((a, b) => a - b);
         raced[`${name}:${n}`] = times[times.length >> 1];
         showResults();
@@ -564,9 +603,9 @@
     }
 
     let shown = 0;
-    function frame() {
+    async function frame() {
       if (!paused && !racing) {
-        const ms = step(engine);
+        const ms = await step(engine);
         const key = `${engine}:${sim.layout.count}`;
         average[key] = average[key] ? average[key] * 0.9 + ms * 0.1 : ms;
         if (performance.now() - shown > 250) {

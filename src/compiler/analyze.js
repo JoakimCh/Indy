@@ -234,7 +234,7 @@ export function analyze(program) {
   }
 
   const memory = program.memory
-    ? { initial: program.memory.initial, max: program.memory.max, span: program.memory.span }
+    ? { initial: program.memory.initial, max: program.memory.max, shared: program.memory.shared, span: program.memory.span }
     : null;
 
   const funcs = new Map();
@@ -342,6 +342,16 @@ export function analyze(program) {
     ["view_f64", [{ name: "ptr", type: tyI32() }], tyMemView("f64")],
     ["memory_size", [], tyI32()],
     ["memory_grow", [{ name: "pages", type: tyI32() }], tyI32()],
+    // Atomics: one indivisible step on memory that other threads also use.
+    ...[["i32", tyI32], ["i64", tyI64]].flatMap(([w, ty]) => [
+      [`atomic_load_${w}`, [{ name: "ptr", type: tyI32() }], ty()],
+      [`atomic_store_${w}`, [{ name: "ptr", type: tyI32() }, { name: "v", type: ty() }], tyVoid()],
+      ...["add", "sub", "and", "or", "xor", "swap"].map((op) => [`atomic_${op}_${w}`, [{ name: "ptr", type: tyI32() }, { name: "v", type: ty() }], ty()]),
+      [`atomic_cas_${w}`, [{ name: "ptr", type: tyI32() }, { name: "expected", type: ty() }, { name: "replacement", type: ty() }], ty()],
+      [`atomic_wait_${w}`, [{ name: "ptr", type: tyI32() }, { name: "expected", type: ty() }, { name: "timeout_ns", type: tyI64() }], tyI32()],
+    ]),
+    ["atomic_notify", [{ name: "ptr", type: tyI32() }, { name: "count", type: tyI32() }], tyI32()],
+    ["atomic_fence", [], tyVoid()],
     [
       "memory_fill",
       [
@@ -384,6 +394,10 @@ export function analyze(program) {
     const type = tyMemSlice(storage);
     arenaBuiltins.set(`arena_${storage}`, {
       target: `slice_${storage}`, params: [{ name: "length", type: tyI32() }], returnType: type,
+    });
+    // slice_f32(offset, length): the slice at a byte offset, as another thread or JavaScript made it.
+    arenaBuiltins.set(`slice_${storage}`, {
+      target: `at_${storage}`, params: [{ name: "offset", type: tyI32() }, { name: "length", type: tyI32() }], returnType: type,
     });
     const subslice = `subslice_${storage}`;
     arenaBuiltins.set(subslice, {
@@ -734,7 +748,7 @@ function isNonNullRef(t) {
 }
 
 export function isReservedGlobal(name) {
-  return name === "print" || name === "str" || name.startsWith("memory_") || name.startsWith("load_") || name.startsWith("store_") || name.startsWith("view_");
+  return name === "print" || name === "str" || name.startsWith("memory_") || name.startsWith("load_") || name.startsWith("store_") || name.startsWith("view_") || name.startsWith("atomic_");
 }
 
 export function integerLiteral(expr, type, sign = 1n) {

@@ -33,6 +33,11 @@ export function compileProgram(source, options) {
     return text;
   });
   const program = linkProgram(parseSource(source, options.file), { ...options, readFile });
+  // sharedMemory: true builds a program that says `memory 1..N` for threads, as if it said `shared`.
+  if (options.sharedMemory && program.memory) {
+    if (program.memory.max == null) throw new Error("sharedMemory needs a memory maximum: memory 1..N");
+    program.memory.shared = true;
+  }
   const ctx = analyze(program);
   ctx.typeInfo = options.typeInfo ?? null;
   let ir = null;

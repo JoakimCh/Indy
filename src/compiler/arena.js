@@ -53,9 +53,20 @@ fn subslice(slice: i64, start_index: i32, length: i32, shift: i64) -> i64
 
 fn offset(slice: i64) -> i32
   i32(slice)
+
+# A slice over memory that is already there, such as one another thread made.
+fn slice_at(offset: i32, length: i32, stride: i32, name: string) -> i64
+  if offset < 0 or length < 0 or i64(offset) + i64(length) * i64(stride) > i64(memory_size()) << 16
+    panic("\\{name}(\\{offset}, \\{length}) is outside memory")
+  if length == 0
+    return 0
+  (i64(length) << 32) | i64(offset)
 ${Object.entries(SLICE_STORAGES).map(([storage, size]) => `
 fn slice_${storage}(length: i32) -> i64
   make_slice(length, ${size})
+
+fn at_${storage}(offset: i32, length: i32) -> i64
+  slice_at(offset, length, ${size}, "slice_${storage}")
 
 fn subslice_${storage}(slice: i64, start_index: i32, length: i32) -> i64
   subslice(slice, start_index, length, ${Math.log2(size)})
