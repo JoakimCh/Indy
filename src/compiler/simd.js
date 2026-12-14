@@ -131,6 +131,58 @@ add("f64x2_convert_low_i32x4", { op: "f64x2.convert_low_i32x4_s", params: [ty("i
 add("f64x2_promote_low_f32x4", { op: "f64x2.promote_low_f32x4", params: [ty("f32x4")], returnType: ty("f64x2") });
 add("f32x4_demote_f64x2", { op: "f32x4.demote_f64x2_zero", params: [ty("f64x2")], returnType: ty("f32x4") });
 
+// Products of the low or high half of two narrower vectors, at the wider
+// width, and the sums of neighboring lanes, at the wider width.
+for (const [wide, narrow] of [["i16x8", "i8x16"], ["i32x4", "i16x8"], ["i64x2", "i32x4"]]) {
+  for (const half of ["low", "high"]) {
+    add(`${wide}_extmul_${half}`, { op: `${wide}.extmul_${half}_${narrow}_s`, params: [ty(narrow), ty(narrow)], returnType: ty(wide) });
+    add(`${wide}_extmul_${half}_u`, { op: `${wide}.extmul_${half}_${narrow}_u`, params: [ty(narrow), ty(narrow)], returnType: ty(wide) });
+  }
+  if (wide !== "i64x2") {
+    add(`${wide}_extadd_pairwise`, { op: `${wide}.extadd_pairwise_${narrow}_s`, params: [ty(narrow)], returnType: ty(wide) });
+    add(`${wide}_extadd_pairwise_u`, { op: `${wide}.extadd_pairwise_${narrow}_u`, params: [ty(narrow)], returnType: ty(wide) });
+  }
+}
+// Fixed-point multiply of Q15 numbers, rounding and saturating.
+add("i16x8_q15mulr_sat", { op: "i16x8.q15mulr_sat_s", params: [ty("i16x8"), ty("i16x8")], returnType: ty("i16x8") });
+add("i32x4_trunc_sat_f64x2", { op: "i32x4.trunc_sat_f64x2_s_zero", params: [ty("f64x2")], returnType: ty("i32x4") });
+add("i32x4_trunc_sat_f64x2_u", { op: "i32x4.trunc_sat_f64x2_u_zero", params: [ty("f64x2")], returnType: ty("i32x4") });
+add("f64x2_convert_low_i32x4_u", { op: "f64x2.convert_low_i32x4_u", params: [ty("i32x4")], returnType: ty("f64x2") });
+// b < a ? b : a, the way C and JavaScript code often writes min: no NaN or zero-sign rules.
+for (const shape of ["f32x4", "f64x2"]) {
+  add(`${shape}_pmin`, { op: `${shape}.pmin`, params: [ty(shape), ty(shape)], returnType: ty(shape) });
+  add(`${shape}_pmax`, { op: `${shape}.pmax`, params: [ty(shape), ty(shape)], returnType: ty(shape) });
+}
+
+// Relaxed SIMD: each is faster than its exact twin on some machine, and
+// its result for some inputs depends on the machine. The name says so;
+// the compiler never picks one by itself.
+for (const shape of ["f32x4", "f64x2"]) {
+  const v = ty(shape);
+  // a * b + c, rounded once or twice.
+  add(`${shape}_relaxed_fma`, { op: `${shape}.relaxed_madd`, params: [v, v, v], returnType: v, relaxed: true });
+  add(`${shape}_relaxed_fnma`, { op: `${shape}.relaxed_nmadd`, params: [v, v, v], returnType: v, relaxed: true });
+  // The answer for NaN and for 0 against -0 depends on the machine.
+  add(`${shape}_relaxed_min`, { op: `${shape}.relaxed_min`, params: [v, v], returnType: v, relaxed: true });
+  add(`${shape}_relaxed_max`, { op: `${shape}.relaxed_max`, params: [v, v], returnType: v, relaxed: true });
+}
+// Lanes of a mask are all ones or all zeros, so these select exactly like _select.
+for (const [shape, op] of [["i8x16", "i8x16"], ["i16x8", "i16x8"], ["i32x4", "i32x4"], ["i64x2", "i64x2"], ["f32x4", "i32x4"], ["f64x2", "i64x2"]]) {
+  add(`${shape}_relaxed_select`, { op: `${op}.relaxed_laneselect`, params: [ty(shape), ty(shape), ty(SHAPES[shape].mask)], returnType: ty(shape), relaxed: true });
+}
+// A selector lane from 16 to 127 gives 0 or a byte of a, by machine.
+add("i8x16_relaxed_swizzle", { op: "i8x16.relaxed_swizzle", params: [ty("i8x16"), ty("i8x16")], returnType: ty("i8x16"), relaxed: true });
+// NaN and lanes out of range give a value that depends on the machine.
+add("i32x4_relaxed_trunc_f32x4", { op: "i32x4.relaxed_trunc_f32x4_s", params: [ty("f32x4")], returnType: ty("i32x4"), relaxed: true });
+add("i32x4_relaxed_trunc_f32x4_u", { op: "i32x4.relaxed_trunc_f32x4_u", params: [ty("f32x4")], returnType: ty("i32x4"), relaxed: true });
+add("i32x4_relaxed_trunc_f64x2", { op: "i32x4.relaxed_trunc_f64x2_s_zero", params: [ty("f64x2")], returnType: ty("i32x4"), relaxed: true });
+add("i32x4_relaxed_trunc_f64x2_u", { op: "i32x4.relaxed_trunc_f64x2_u_zero", params: [ty("f64x2")], returnType: ty("i32x4"), relaxed: true });
+// -32768 times -32768 gives 32767 or -32768.
+add("i16x8_relaxed_q15mulr", { op: "i16x8.relaxed_q15mulr_s", params: [ty("i16x8"), ty("i16x8")], returnType: ty("i16x8"), relaxed: true });
+// Byte dot products. Exact while every lane of b is from 0 to 127.
+add("i16x8_relaxed_dot_i8x16", { op: "i16x8.relaxed_dot_i8x16_i7x16_s", params: [ty("i8x16"), ty("i8x16")], returnType: ty("i16x8"), relaxed: true });
+add("i32x4_relaxed_dot_i8x16_add", { op: "i32x4.relaxed_dot_i8x16_i7x16_add_s", params: [ty("i8x16"), ty("i8x16"), ty("i32x4")], returnType: ty("i32x4"), relaxed: true });
+
 // Masks combine lane by lane; any and all ask about every lane together.
 for (const [name, info] of Object.entries(MASKS)) {
   const mask = ty(name);
@@ -197,7 +249,24 @@ export const SIMD_OPCODES = {
   "f64x2.abs": 236, "f64x2.neg": 237, "f64x2.sqrt": 239, "f64x2.add": 240, "f64x2.sub": 241, "f64x2.mul": 242, "f64x2.div": 243,
   "f64x2.min": 244, "f64x2.max": 245,
   "i32x4.trunc_sat_f32x4_s": 248, "i32x4.trunc_sat_f32x4_u": 249, "f32x4.convert_i32x4_s": 250, "f32x4.convert_i32x4_u": 251,
-  "f64x2.convert_low_i32x4_s": 254,
+  "f64x2.convert_low_i32x4_s": 254, "f64x2.convert_low_i32x4_u": 255,
+  "i32x4.trunc_sat_f64x2_s_zero": 252, "i32x4.trunc_sat_f64x2_u_zero": 253,
+  "i16x8.extadd_pairwise_i8x16_s": 124, "i16x8.extadd_pairwise_i8x16_u": 125,
+  "i32x4.extadd_pairwise_i16x8_s": 126, "i32x4.extadd_pairwise_i16x8_u": 127,
+  "i16x8.q15mulr_sat_s": 130,
+  "i16x8.extmul_low_i8x16_s": 156, "i16x8.extmul_high_i8x16_s": 157, "i16x8.extmul_low_i8x16_u": 158, "i16x8.extmul_high_i8x16_u": 159,
+  "i32x4.extmul_low_i16x8_s": 188, "i32x4.extmul_high_i16x8_s": 189, "i32x4.extmul_low_i16x8_u": 190, "i32x4.extmul_high_i16x8_u": 191,
+  "i64x2.extmul_low_i32x4_s": 220, "i64x2.extmul_high_i32x4_s": 221, "i64x2.extmul_low_i32x4_u": 222, "i64x2.extmul_high_i32x4_u": 223,
+  "f32x4.pmin": 234, "f32x4.pmax": 235, "f64x2.pmin": 246, "f64x2.pmax": 247,
+  // Relaxed SIMD.
+  "i8x16.relaxed_swizzle": 0x100,
+  "i32x4.relaxed_trunc_f32x4_s": 0x101, "i32x4.relaxed_trunc_f32x4_u": 0x102,
+  "i32x4.relaxed_trunc_f64x2_s_zero": 0x103, "i32x4.relaxed_trunc_f64x2_u_zero": 0x104,
+  "f32x4.relaxed_madd": 0x105, "f32x4.relaxed_nmadd": 0x106, "f64x2.relaxed_madd": 0x107, "f64x2.relaxed_nmadd": 0x108,
+  "i8x16.relaxed_laneselect": 0x109, "i16x8.relaxed_laneselect": 0x10a, "i32x4.relaxed_laneselect": 0x10b, "i64x2.relaxed_laneselect": 0x10c,
+  "f32x4.relaxed_min": 0x10d, "f32x4.relaxed_max": 0x10e, "f64x2.relaxed_min": 0x10f, "f64x2.relaxed_max": 0x110,
+  "i16x8.relaxed_q15mulr_s": 0x111,
+  "i16x8.relaxed_dot_i8x16_i7x16_s": 0x112, "i32x4.relaxed_dot_i8x16_i7x16_add_s": 0x113,
 };
 
 /** Lane instructions: the opcode, followed by the lane index. */

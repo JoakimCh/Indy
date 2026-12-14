@@ -100,6 +100,104 @@ const bitwise = (inputs, f) => {
   return out;
 };
 
+/** A check that each lane of the result passes accept(lane, i): for relaxed ops, which allow more than one answer. */
+const eachLane = (shape, accept) => (actual) => [...lanesOf(shape, actual)].every((x, i) => accept(x, i));
+const sameFloat = (x, y) => (Number.isNaN(x) && Number.isNaN(y)) || Object.is(x, y);
+/** Whether two floats are within n units in the last place. */
+function nearFloat(shape, x, y, n) {
+  if (sameFloat(x, y)) return true;
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return false;
+  const [Float, Int] = shape === "f32x4" ? [Float32Array, Int32Array] : [Float64Array, BigInt64Array];
+  const bits = new Int(new Float([x, y]).buffer);
+  const distance = BigInt(bits[0]) - BigInt(bits[1]);
+  return (distance < 0n ? -distance : distance) <= BigInt(n) && Math.sign(x) === Math.sign(y);
+}
+/** a * b + c rounded once, close enough to tell it from the twice-rounded answer. */
+function fusedMultiplyAdd(shape, a, b, c) {
+  if (shape === "f32x4") return Math.fround(a * b + c);
+  // Dekker: a * b is exactly p + e, so the sum is close to correctly rounded.
+  const p = a * b;
+  if (!Number.isFinite(p)) return p + c;
+  const split = (x) => {
+    const t = 134217729 * x;
+    const hi = t - (t - x);
+    return [hi, x - hi];
+  };
+  const [ah, al] = split(a);
+  const [bh, bl] = split(b);
+  const e = ah * bh - p + ah * bl + al * bh + al * bl;
+  const sum = p + c;
+  const bp = sum - p;
+  const t = p - (sum - bp) + (c - bp);
+  return sum + (t + e);
+}
+
+function relaxed(op, v) {
+  const [shape, name] = op.split(".");
+  switch (name) {
+    case "relaxed_madd":
+    case "relaxed_nmadd": {
+      const [a, b, c] = v.map((bytes) => lanesOf(shape, bytes));
+      const round = shape === "f32x4" ? Math.fround : (x) => x;
+      const sign = name === "relaxed_madd" ? 1 : -1;
+      return eachLane(shape, (x, i) => {
+        const twice = round(round(sign * a[i] * b[i]) + c[i]);
+        return sameFloat(x, twice) || nearFloat(shape, x, fusedMultiplyAdd(shape, sign * a[i], b[i], c[i]), 2);
+      });
+    }
+    case "relaxed_min":
+    case "relaxed_max": {
+      const [a, b] = v.map((bytes) => lanesOf(shape, bytes));
+      const exact = name === "relaxed_min" ? Math.min : Math.max;
+      return eachLane(shape, (x, i) => {
+        if (Number.isNaN(a[i]) || Number.isNaN(b[i]) || (a[i] === 0 && b[i] === 0)) return Number.isNaN(x) || Object.is(x, a[i]) || Object.is(x, b[i]);
+        return Object.is(x, exact(a[i], b[i]));
+      });
+    }
+    case "relaxed_swizzle":
+      return (actual) => [...actual].every((x, i) => {
+        const lane = v[1][i];
+        if (lane < 16) return x === v[0][lane];
+        if (lane >= 128) return x === 0;
+        return x === 0 || x === v[0][lane % 16];
+      });
+    case "relaxed_trunc_f32x4_s":
+    case "relaxed_trunc_f32x4_u":
+    case "relaxed_trunc_f64x2_s_zero":
+    case "relaxed_trunc_f64x2_u_zero": {
+      const from = lanesOf(name.includes("f32x4") ? "f32x4" : "f64x2", v[0]);
+      const unsigned = name.includes("_u");
+      const [lo, hi] = range(32, unsigned);
+      return (actual) => [...lanesOf("i32x4", actual, unsigned)].every((x, i) => {
+        if (i >= from.length) return x === 0;
+        const t = Math.trunc(from[i]);
+        return Number.isNaN(t) || t < lo || t > hi || x === t;
+      });
+    }
+    case "relaxed_q15mulr_s": {
+      const [a, b] = v.map((bytes) => lanesOf("i16x8", bytes));
+      return eachLane("i16x8", (x, i) => (a[i] === -32768 && b[i] === -32768 ? x === 32767 || x === -32768 : x === saturate((a[i] * b[i] + 0x4000) >> 15, -32768, 32767)));
+    }
+    case "relaxed_dot_i8x16_i7x16_s":
+    case "relaxed_dot_i8x16_i7x16_add_s": {
+      const a = lanesOf("i8x16", v[0]);
+      const b = lanesOf("i8x16", v[1]);
+      const group = shape === "i16x8" ? 2 : 4;
+      const add = shape === "i32x4" ? lanesOf("i32x4", v[2]) : null;
+      return eachLane(shape, (x, i) => {
+        let sum = add ? add[i] : 0;
+        for (let j = i * group; j < (i + 1) * group; j++) {
+          // A lane of b past 127 is read signed or unsigned, by machine.
+          if (b[j] < 0) return true;
+          sum += a[j] * b[j];
+        }
+        return x === (shape === "i16x8" ? sum : sum | 0);
+      });
+    }
+  }
+  throw new Error(`no model for ${op}`);
+}
+
 /** The result of the instruction op: bytes for a vector, or a number. */
 function model(op, args, spec) {
   const [shape, name] = op.split(".");
@@ -136,6 +234,19 @@ function model(op, args, spec) {
     case "f64x2.convert_low_i32x4_s": return bytesOf(Float64Array.from(lanesOf("i32x4", v[0]).slice(0, 2)));
     case "f64x2.promote_low_f32x4": return bytesOf(Float64Array.from(lanesOf("f32x4", v[0]).slice(0, 2)));
     case "f32x4.demote_f64x2_zero": return bytesOf(Float32Array.from([...lanesOf("f64x2", v[0]), 0, 0]));
+    case "i32x4.trunc_sat_f64x2_s_zero": return bytesOf(Int32Array.from([...lanesOf("f64x2", v[0]), 0, 0], (x) => truncSat(x, ...range(32, false))));
+    case "i32x4.trunc_sat_f64x2_u_zero": return bytesOf(Uint32Array.from([...lanesOf("f64x2", v[0]), 0, 0], (x) => truncSat(x, ...range(32, true))));
+    case "f64x2.convert_low_i32x4_u": return bytesOf(Float64Array.from(lanesOf("i32x4", v[0], true).slice(0, 2)));
+    case "i16x8.q15mulr_sat_s": return lanewise("i16x8", v, (a, b) => saturate((a * b + 0x4000) >> 15, -32768, 32767));
+    case "f32x4.pmin":
+    case "f64x2.pmin": return lanewise(shape, v, (a, b) => (b < a ? b : a));
+    case "f32x4.pmax":
+    case "f64x2.pmax": return lanewise(shape, v, (a, b) => (a < b ? b : a));
+  }
+  if (name.startsWith("relaxed_")) {
+    // Lanes of a mask are all ones or all zeros: exactly a bitselect.
+    if (name === "relaxed_laneselect") return bitwise(v, (a, b, c) => (a & c) | (b & ~c));
+    return relaxed(op, v);
   }
   const unsigned = name.endsWith("_u");
   const base = name.replace(/_[su]$/, "");
@@ -145,6 +256,21 @@ function model(op, args, spec) {
     const out = blank(shape);
     const start = extend[1] === "low" ? 0 : out.length;
     for (let i = 0; i < out.length; i++) out[i] = big ? BigInt(from[start + i]) : from[start + i];
+    return bytesOf(out);
+  }
+  const extmul = /^extmul_(low|high)_(i\w+)$/.exec(base);
+  if (extmul) {
+    const [a, b] = v.map((bytes) => lanesOf(extmul[2], bytes, unsigned));
+    const out = blank(shape);
+    const start = extmul[1] === "low" ? 0 : out.length;
+    for (let i = 0; i < out.length; i++) out[i] = big ? BigInt(a[start + i]) * BigInt(b[start + i]) : a[start + i] * b[start + i];
+    return bytesOf(out);
+  }
+  const pairwise = /^extadd_pairwise_(i\w+)$/.exec(base);
+  if (pairwise) {
+    const from = lanesOf(pairwise[1], v[0], unsigned);
+    const out = blank(shape);
+    for (let i = 0; i < out.length; i++) out[i] = from[2 * i] + from[2 * i + 1];
     return bytesOf(out);
   }
   const narrow = /^narrow_(i\w+)$/.exec(base);
@@ -299,7 +425,9 @@ for (const optimize of [false, true]) {
       for (const role of p.roles) {
         if (role.role === "vector") {
           const input = vectorInput(role.kind);
-          const bytes = input instanceof Uint8Array ? input : input.bytes;
+          let bytes = input instanceof Uint8Array ? input : input.bytes;
+          // The relaxed dot products are exact only while b's lanes fit in 7 bits: mostly keep them there.
+          if (/relaxed_dot/.test(name) && slot === 1 && trial % 4 !== 0) bytes = bytes.map((b) => b & 0x7f);
           memory.set(bytes, 16 * slot++);
           args.push(input instanceof Uint8Array ? bytes : input.mask);
         } else if (role.role === "literal") args.push(role.value);
@@ -322,7 +450,8 @@ for (const optimize of [false, true]) {
       if (p.result === "vector") {
         const actual = memory.slice(16 * slot, 16 * slot + 16);
         const resultShape = spec.memory ? shape : shapeOf(spec.returnType.kind);
-        assert.ok(sameBytes(resultShape, actual, expected), `${label}\n  got      [${actual}]\n  expected [${expected}]`);
+        if (typeof expected === "function") assert.ok(expected(actual), `${label}\n  got [${actual}], which is not an allowed answer`);
+        else assert.ok(sameBytes(resultShape, actual, expected), `${label}\n  got      [${actual}]\n  expected [${expected}]`);
       } else {
         if (typeof expected === "number" && spec.returnType.kind === "f32") expected = Math.fround(expected);
         const ok = Number.isNaN(expected) ? Number.isNaN(returned) : Object.is(returned, expected);

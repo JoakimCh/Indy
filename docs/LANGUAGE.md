@@ -1647,6 +1647,7 @@ Float shapes, `f32x4` and `f64x2`, also have:
 | `f32x4_div`, `f32x4_min`, `f32x4_max` | Per lane. `min` and `max` give NaN if either lane is NaN. |
 | `f32x4_lt`, `f32x4_le`, `f32x4_gt`, `f32x4_ge` | Compare two vectors and return a mask. |
 | `f32x4_sqrt`, `f32x4_floor`, `f32x4_ceil`, `f32x4_trunc`, `f32x4_round` | Apply the function to each lane. `round` rounds a half to the even neighbor. |
+| `f32x4_pmin(a, b)`, `f32x4_pmax(a, b)` | `b < a ? b : a` and `a < b ? b : a` in each lane, the way C and JavaScript often write min and max: no special rule for NaN or for 0 against -0. Faster than `min` and `max` on x86. |
 
 Integer shapes also have:
 
@@ -1660,6 +1661,7 @@ Integer shapes also have:
 | `i32x4_bitmask(v)` | An `i32` with bit `i` set when lane `i` is negative. |
 | `i8x16_add_sat`, `i8x16_sub_sat`, and each with `_u` | On `i8x16` and `i16x8`: arithmetic that stops at the ends of the lane's range instead of wrapping. |
 | `i8x16_avgr_u(a, b)` | On `i8x16` and `i16x8`: the unsigned average of each lane, rounded up. |
+| `i16x8_q15mulr_sat(a, b)` | Multiplies Q15 fixed-point lanes, where 32767 stands for almost 1: `(a * b + 16384) >> 15`, saturating. |
 
 Builtins that change the shape:
 
@@ -1667,18 +1669,37 @@ Builtins that change the shape:
 |---|---|
 | `i16x8_extend_low(v)`, `i16x8_extend_high(v)`, and each with `_u` | Widens the low or high half of an `i8x16`'s lanes. `i32x4_extend_*` widens an `i16x8`, and `i64x2_extend_*` an `i32x4`. |
 | `i8x16_narrow(a, b)`, `i8x16_narrow_u(a, b)` | Packs the lanes of two `i16x8` into one `i8x16`, saturating to the signed or unsigned range. `i16x8_narrow` packs two `i32x4`. |
+| `i16x8_extmul_low(a, b)`, `i16x8_extmul_high(a, b)`, and each with `_u` | Multiplies the low or high half of two `i8x16` at the wider width, so no product wraps. `i32x4_extmul_*` multiplies `i16x8`, and `i64x2_extmul_*` `i32x4`. |
+| `i16x8_extadd_pairwise(v)`, `i16x8_extadd_pairwise_u(v)` | Adds each neighboring pair of `i8x16` lanes at the wider width. `i32x4_extadd_pairwise` adds the pairs of an `i16x8`. |
 | `i32x4_dot_i16x8(a, b)` | Multiplies the `i16x8` lanes and adds each neighboring pair: four `i32` sums. |
 | `i8x16_popcnt(v)` | The number of set bits in each byte. |
 | `i8x16_shuffle(a, b, l0, …, l15)` | Builds a vector from bytes of `a` and `b`: lane `i` is byte `li`, where 0 to 15 pick from `a` and 16 to 31 from `b`. All 16 lanes are integer literals. |
 | `i8x16_swizzle(a, s)` | Lane `i` is byte `s[i]` of `a`, or 0 where that is 16 or more. The lanes of `s` can be computed. |
 | `f32x4_convert_i32x4(v)`, `f32x4_convert_i32x4_u(v)` | Integer lanes to the nearest `f32`. |
 | `i32x4_trunc_sat_f32x4(v)`, `i32x4_trunc_sat_f32x4_u(v)` | Float lanes to integers, rounding toward zero and saturating; NaN gives 0. |
-| `f64x2_convert_low_i32x4(v)`, `f64x2_promote_low_f32x4(v)` | The low two lanes, as `f64`. |
+| `i32x4_trunc_sat_f64x2(v)`, `i32x4_trunc_sat_f64x2_u(v)` | The same for two `f64` lanes, into lanes 0 and 1; lanes 2 and 3 are zero. |
+| `f64x2_convert_low_i32x4(v)`, `f64x2_convert_low_i32x4_u(v)`, `f64x2_promote_low_f32x4(v)` | The low two lanes, as `f64`. |
 | `f32x4_demote_f64x2(v)` | Two `f64` lanes to `f32`, in lanes 0 and 1; lanes 2 and 3 are zero. |
 
 Masks combine with `mask32x4_and(a, b)`, `mask32x4_or(a, b)` and `mask32x4_not(m)`. `mask32x4_any(m)` and `mask32x4_all(m)` are `true` when any lane, or every lane, is true; use `any` to skip work no lane needs. `mask32x4_bitmask(m)` gives one bit per lane. The other masks, `mask64x2`, `mask16x8` and `mask8x16`, have the same six.
 
 Loads and stores check that every lane fits in the slice. The index does not need to be a multiple of the lane count. Process complete groups in a vector loop and handle any remaining elements separately, as in the [SIMD particle example](../examples/lab/arena_particles_simd.indy).
+
+##### Relaxed SIMD
+
+Each relaxed builtin is faster than its exact twin on some machines, and for some inputs its result depends on the machine. Every name contains `relaxed`, and the compiler never chooses one for you. Use one where any of the allowed answers is fine, as in graphics, audio, and machine learning.
+
+| Operation | Behavior | What depends on the machine |
+|---|---|---|
+| `f32x4_relaxed_fma(a, b, c)`, `f64x2_relaxed_fma` | `a * b + c` in each lane. | Whether the product is rounded before the add. |
+| `f32x4_relaxed_fnma(a, b, c)`, `f64x2_relaxed_fnma` | `-(a * b) + c` in each lane. | The same. |
+| `f32x4_relaxed_min(a, b)`, `f32x4_relaxed_max`, and the `f64x2` pair | The smaller or larger lane. | The answer when a lane is NaN, or for 0 against -0. |
+| `i32x4_relaxed_select(yes, no, mask)` and the same for every shape | The same as `_select`. | Nothing, since a mask lane is all ones or all zeros. |
+| `i8x16_relaxed_swizzle(a, s)` | The same as `i8x16_swizzle`. | Lanes of `s` from 16 to 127 give 0 or a byte of `a`. |
+| `i32x4_relaxed_trunc_f32x4(v)`, `_u`, and `i32x4_relaxed_trunc_f64x2(v)`, `_u` | Float lanes to integers, rounding toward zero. | NaN, and lanes out of the `i32` or `u32` range. |
+| `i16x8_relaxed_q15mulr(a, b)` | The same as `i16x8_q15mulr_sat`. | -32768 times -32768 gives 32767 or -32768. |
+| `i16x8_relaxed_dot_i8x16(a, b)` | Multiplies the bytes and adds each neighboring pair: eight `i16` sums. | Lanes of `b` past 127. |
+| `i32x4_relaxed_dot_i8x16_add(a, b, c)` | Multiplies the bytes, adds each group of four, and adds `c`'s lane. | The same. |
 
 ### Memory views
 

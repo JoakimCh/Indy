@@ -46,3 +46,16 @@ fn main()
   let f = f32x4_convert_i32x4(i32x4_splat(-7))
   print(f32x4_extract_lane(f, 2))
   print(i32x4_extract_lane(i32x4_trunc_sat_f32x4(f32x4_splat(3.0e10)), 0))
+
+  # Products and sums at the wider width.
+  let bytes = i8x16_splat(-100)
+  print(i16x8_extract_lane(i16x8_extmul_low(bytes, bytes), 0))
+  print(i16x8_extract_lane(i16x8_extadd_pairwise_u(bytes), 0))
+  print(i16x8_extract_lane(i16x8_q15mulr_sat(i16x8_splat(16384), i16x8_splat(16384)), 0))
+
+  # Relaxed SIMD: exact here, since nothing rounds and no lane is out of range.
+  let a = f32x4_splat(2.0)
+  print(f32x4_extract_lane(f32x4_relaxed_fma(a, f32x4_splat(3.0), f32x4_splat(1.0)), 0))
+  print(f64x2_extract_lane(f64x2_relaxed_fnma(f64x2_splat(2.0), f64x2_splat(3.0), f64x2_splat(1.0)), 1))
+  print(i32x4_extract_lane(i32x4_relaxed_dot_i8x16_add(i8x16_splat(-3), i8x16_splat(5), i32x4_splat(100)), 0))
+  print(i32x4_extract_lane(i32x4_relaxed_trunc_f32x4(f32x4_splat(-2.75)), 3))
