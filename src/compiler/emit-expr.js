@@ -1,5 +1,5 @@
 /** Wasm for expressions: values, operators, calls, lambdas, and the labels that branches count. */
-import { typeError as err, typeName, tyI32, tyI64, tyString, isLinearView, isNumeric, isVector, isInt, isUnsigned, isWide, wasmKind, isNullable, unwrapNullable, asNullable, refNeedsInit, isRefType, reprType } from "./types.js";
+import { typeError as err, typeName, tyI32, tyI64, tyString, tyFunc, tyExtern, isLinearView, isNumeric, isVector, isInt, isUnsigned, isWide, wasmKind, isNullable, unwrapNullable, asNullable, refNeedsInit, isRefType, reprType } from "./types.js";
 import { fusePipeline } from "./fuse.js";
 import { binaryTypes, variantRef, intOpTypes, isCatchAll, inStructScope, freeNames, typeOfExpr, parseCall } from "./check-expressions.js";
 import { lookupName, moduleRecord, visibleMember } from "./resolve-names.js";
@@ -303,6 +303,32 @@ export function emitExpression(expr, env, ctx, tools, state, expected = null) {
         body.push({ op: "select" });
         body.push({ op: "array.copy", typeIdx });
         body.push({ op: "local.get", index: dst }, { op: "ref.as_non_null" });
+        break;
+      }
+      if (fn.tryCall) {
+        // The try_table lives in a helper of its own, made after the
+        // optimizer has run, so no pass needs to know a call can jump to it.
+        const runT = tyFunc([], t);
+        const panicT = tyFunc([tyString()], t);
+        emitExpression(expr.args[0], env, ctx, tools, state, runT);
+        emitExpression(expr.args[1], env, ctx, tools, state, panicT);
+        const helper = tools.helper(`$try:${typeName(t)}`, [runT, panicT], t, {
+          opaque: true,
+          build: ({ body: code, addLocal }, helperTools) => {
+            const run = helperTools.ensureClosureHeap(runT);
+            const onPanic = helperTools.ensureClosureHeap(panicT);
+            const message = addLocal("$message", tyString(), true);
+            code.push({ op: "block", result: tyExtern() }, { op: "try_table", catches: [{ tag: "indy:panic.tag", depth: 0 }] });
+            code.push({ op: "local.get", index: 0 }, { op: "ref.as_non_null" }, { op: "local.get", index: 0 });
+            code.push({ op: "struct.get", typeIdx: run.baseIdx, fieldIdx: 0 }, { op: "call_ref", typeIdx: run.sigIdx }, { op: "return" });
+            code.push({ op: "end" }, { op: "unreachable" }, { op: "end" });
+            // The thrown JavaScript value: an IndyPanic, or an error from JavaScript code.
+            code.push({ op: "call_import", importKey: "indy:panic.message" }, { op: "local.set", index: message });
+            code.push({ op: "local.get", index: 1 }, { op: "ref.as_non_null" }, { op: "local.get", index: message });
+            code.push({ op: "local.get", index: 1 }, { op: "struct.get", typeIdx: onPanic.baseIdx, fieldIdx: 0 }, { op: "call_ref", typeIdx: onPanic.sigIdx });
+          },
+        });
+        body.push({ op: "call", func: helper });
         break;
       }
       if (fn.assertEq) {

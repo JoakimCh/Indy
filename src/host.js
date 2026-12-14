@@ -3,7 +3,7 @@
  * Production pages should use ./indy-runtime.js instead.
  */
 
-import { indyEnv, indyStrings, compileOptions, stringConstantImports, functionValueImports, describeError, sourceLocation, lineTable, loadSourceMap, explainError } from "./indy-runtime.js";
+import { indyEnv, indyStrings, panicImports, compileOptions, stringConstantImports, functionValueImports, describeError, sourceLocation, lineTable, loadSourceMap, explainError } from "./indy-runtime.js";
 
 export const COMPILE_OPTIONS = compileOptions;
 export { compileOptions, indyStrings, stringConstantImports, functionValueImports, describeError, sourceLocation, lineTable, loadSourceMap, explainError };
@@ -40,7 +40,7 @@ export function createImports(onPrint, neededEnv, extraEnv = {}, otherModules = 
   // Always supply "" for string literals — required on Node 22; harmless on 24+/browsers.
   // "indy:fn" carries function values; bindImports ties it to the instance.
   const fns = functionValueImports();
-  const imports = { "": stringConstantImports(), env, "indy:fn": fns.module, ...otherModules };
+  const imports = { "": stringConstantImports(), env, "indy:fn": fns.module, "indy:panic": panicImports, ...otherModules };
   Object.defineProperty(imports, "bindInstance", { value: fns.bind, enumerable: false });
   return imports;
 }

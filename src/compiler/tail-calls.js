@@ -84,7 +84,8 @@ export function useTailCalls(functions, heapTypes, resultKey) {
   const keyOfReturn = (t) => resultKey(t.kind === "void" ? [] : t.kind === "tuple" ? t.elements : [t]);
   for (const fn of functions) {
     const own = keyOfReturn(fn.returnType);
-    if (own === null) continue;
+    // A call in an opaque helper may be inside a try_table, which a tail call would leave.
+    if (own === null || fn.opaque) continue;
     const target = jumps(fn.body);
     const exits = exitsFrom(fn.body, target);
     const body = fn.body;

@@ -1,0 +1,29 @@
+struct P
+  x: i32
+
+fn fail(why: string) -> string
+  panic(why)
+  ""
+
+fn main()
+  mut count = 0
+  let r = catch_panic(fn() -> i32
+    count += 1
+    assert_eq(count, 5)
+    count
+  )
+  print(r.unwrap_err())
+  print(count)
+  let nested = catch_panic(fn() => catch_panic(fn() => fail("inner")).unwrap_err() + "!")
+  print(nested.unwrap())
+  let outer = catch_panic(fn() => catch_panic(fn() => 3).unwrap() + catch_panic(fn() => fail("x")).unwrap().len)
+  print(outer.unwrap_err())
+  print(catch_panic(fn() => P(x: 4)).unwrap().x)
+  print(catch_panic(fn() => 2.5).unwrap())
+  let xs: List[i32] = List()
+  print(catch_panic(fn() => xs.pop()).unwrap_err())
+  # A loop that keeps going after a bad input.
+  for text in ["4", "x", "-2"]
+    match catch_panic(fn() => i32(text))
+      Ok(n) => print("read \{n}")
+      Err(why) => print("skipped: \{why}")

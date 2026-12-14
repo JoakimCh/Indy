@@ -1,0 +1,2 @@
+fn main()
+  let r = catch_panic(fn() => print("x"))

@@ -1158,6 +1158,13 @@ function checkExpression(expr, env, ctx, tools, expected) {
         const ft = typeOfExpr(expr.args[2], env, ctx, tools, at.element);
         if (!isAssignable(ft, at.element)) err(`the fill value must be ${typeName(at.element)}`, expr.args[2].span);
         return at;
+      } else if (fn.tryCall) {
+        if (expr.args.length !== 2) err("__try_call takes a function to run and one to call on a panic", expr.span);
+        const run = typeOfExpr(expr.args[0], env, ctx, tools, expected ? tyFunc([], expected) : undefined);
+        if (run.kind !== "func" || run.params.length || run.ret.kind === "void") err(`__try_call runs a function with no parameters that gives a value, got ${typeName(run)}`, expr.args[0].span);
+        const onPanic = typeOfExpr(expr.args[1], env, ctx, tools, tyFunc([tyString()], run.ret));
+        if (!typeEquals(onPanic, tyFunc([tyString()], run.ret))) err(`the panic handler must be ${typeName(tyFunc([tyString()], run.ret))}, got ${typeName(onPanic)}`, expr.args[1].span);
+        return run.ret;
       } else if (fn.assertEq) {
         if (expr.args.length !== 2) err("assert_eq takes the actual value and the expected one", expr.span);
         let t = typeOfExpr(expr.args[0], env, ctx, tools);

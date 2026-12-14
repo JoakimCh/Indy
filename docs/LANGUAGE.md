@@ -447,6 +447,24 @@ The place is the line in your code, even when the stop came from inside a librar
 
 `assert_eq(actual, expected)` compares two numbers, bools, strings, or plain enum values, and says both when they differ: `expected 5, got 4 at tests.indy:8`.
 
+#### Catching a panic
+
+`catch_panic(f)` runs the function `f` and gives `Ok` with its result, or `Err` with the message if it panics. Use it to keep going after one bad input, or to keep a long-running page alive when one step goes wrong. For mistakes you expect, such as text that is not a number, a `Result` from the start is clearer; see [Errors: Option and Result](#errors-option-and-result).
+
+```text
+fn main()
+  for text in ["4", "x"]
+    match catch_panic(fn() => i32(text) * 2)
+      Ok(n) => print(n)
+      Err(why) => print("skipped: " + why)
+```
+
+This prints `8`, then `skipped: "x" is not an i32`.
+
+It catches `panic`, failed asserts, the panics of library methods (a `List` index out of range, `unwrap` of `None`), and an error thrown by JavaScript code that `f` calls through an `extern fn`. It does not catch a trap: an index past the end of an array, a division by zero, a conversion that does not fit, or too much recursion. Wasm stops the whole call for those, and the host gets the error. Nothing is undone when a panic is caught: what `f` changed before it panicked stays changed. `f` must give a value; write `fn() -> i32` and a body if it needs more than one line.
+
+A panic that nothing catches reaches the host as an `IndyPanic`, and the instance keeps working: the host can call it again. See [HOST.md](HOST.md#default-env).
+
 ### Tests
 
 A `test` block is a named piece of code that checks your program. Put tests at the top level of the file, next to the code they check:
@@ -1794,7 +1812,7 @@ export fn adder(n: i32) -> fn(i32) -> i32
   fn(x) => x + n
 ```
 
-The calls go through the `"indy:fn"` import module, which `load` in `src/indy-runtime.js` and the loaders in `src/host.js` supply. Code that instantiates the module itself passes `functionValueImports().module` as `"indy:fn"`, and calls `bind(instance)` on the same object afterwards.
+The calls go through the `"indy:fn"` import module, which `load` in `src/indy-runtime.js` and the loaders in `src/host.js` supply. Code that instantiates the module itself passes `functionValueImports().module` as `"indy:fn"`, and calls `bind(instance)` on the same object afterwards. A module that uses `catch_panic` also imports `"indy:panic"`: pass `panicImports` from `src/indy-runtime.js`.
 
 `export fn` is the opposite direction: JavaScript can call it. `fn main` is exported even without the keyword.
 

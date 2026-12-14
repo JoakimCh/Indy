@@ -159,6 +159,8 @@ export function lower(program, ctx, optimize, checkOnly = false) {
     { module: "env", name: "str_bool", params: ["i32"], results: ["ref_extern"] },
     { module: "env", name: "__indy_ref_eq", params: ["externref", "externref"], results: ["i32"] },
     { module: "env", name: "__indy_panic", params: ["externref"], results: [] },
+    // What a caught panic says: the "indy:panic" module comes with every host.
+    { module: "indy:panic", name: "message", params: ["externref"], results: ["ref_extern"] },
     {
       module: "wasm:js-string",
       name: "concat",
@@ -305,6 +307,8 @@ export function lower(program, ctx, optimize, checkOnly = false) {
     const ir = { name, params, returnType, locals: [], allLocals: locals, body };
     if (typeof build === "object") {
       ir.sigKey = build.sigKey;
+      // An opaque helper is left as written: no pass rewrites it or inlines it.
+      ir.opaque = build.opaque;
       build = build.build;
     }
     funcIris.push(ir);
@@ -497,6 +501,8 @@ export function lower(program, ctx, optimize, checkOnly = false) {
     imports: usedImports,
     stringConsts: [...stringConsts.keys()],
     functions: funcIris,
+    // A try_table catches what JavaScript throws, through WebAssembly.JSTag.
+    tags: funcIris.some((fn) => fn.body.some((ins) => ins.op === "try_table")) ? [{ module: "indy:panic", name: "tag", key: "indy:panic.tag", params: ["externref"] }] : [],
     exports,
     start: funcIris.some((fn) => fn.name === "$start") ? "$start" : null,
     memory: ctx.memory,

@@ -99,6 +99,8 @@ export function assemble(ir, options = {}) {
   for (const im of ir.imports) {
     im.typeIdx = addFuncTypeAtEnd(im.params, im.results);
   }
+  const tags = ir.tags ?? [];
+  for (const tag of tags) tag.typeIdx = addFuncTypeAtEnd(tag.params, []);
   const flat = (t) => (t.kind === "void" ? [] : t.kind === "tuple" ? t.elements : [t]);
   for (const fn of ir.functions) {
     const results = [...flat(fn.returnType), ...(fn.extraResults ?? [])];
@@ -129,6 +131,7 @@ export function assemble(ir, options = {}) {
       bytes(name(im.module), name(im.name), 0x00, u32(im.typeIdx))
     );
   }
+  for (const tag of tags) importEntries.push(bytes(name(tag.module), name(tag.name), 0x04, 0x00, u32(tag.typeIdx)));
 
   const funcImportCount = ir.imports.length;
   const globalImportCount = ir.stringConsts.length;
@@ -174,6 +177,7 @@ export function assemble(ir, options = {}) {
     globalIndex,
     importIndex: Object.fromEntries(ir.imports.map((im, i) => [`${im.module}.${im.name}`, i])),
     funcIndex: Object.fromEntries(ir.functions.map((f, i) => [f.name, funcImportCount + i])),
+    tagIndex: Object.fromEntries(tags.map((tag, i) => [tag.key, i])),
   };
   const lineMarks = [];
   const bodies = ir.functions.map((fn) => encodeBody(fn, context, lineMarks));
@@ -512,7 +516,10 @@ function encodeInstr(ins, ctx) {
     case "string.const":
       return bytes(0x23, ...u32(ctx.stringGlobalIndex.get(ins.value)));
     case "block":
-      return bytes(0x02, 0x40);
+      return bytes(0x02, ins.result ? encodeValType(ins.result, ctx.heapTypes) : 0x40);
+    case "try_table":
+      // Each catch here is "catch tag label": the thrown value goes to the label.
+      return bytes(0x1f, 0x40, ...u32(ins.catches.length), ...ins.catches.flatMap((c) => [0x00, ...u32(ctx.tagIndex[c.tag]), ...u32(c.depth)]));
     case "loop":
       return bytes(0x03, 0x40);
     case "if":

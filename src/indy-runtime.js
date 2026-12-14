@@ -169,6 +169,16 @@ export const indyEnv = {
   ...indyStrings,
 };
 
+/**
+ * The "indy:panic" import module, for catch_panic: the tag a try_table uses
+ * to catch what JavaScript throws, and the words a caught error gives.
+ */
+export const panicImports = {
+  tag: globalThis.WebAssembly?.JSTag,
+  // A panic's message, or what an error thrown by JavaScript code says.
+  message: (error) => String(error?.message ?? error),
+};
+
 export const compileOptions = {
   builtins: ["js-string"],
   importedStringConstants: "",
@@ -230,6 +240,7 @@ export async function load(url, extraEnv = {}) {
       "": stringConstantImports(),
       env: { ...indyEnv, ...extraEnv },
       "indy:fn": fns.module,
+      "indy:panic": panicImports,
     },
     compileOptions
   );

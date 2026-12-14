@@ -26,7 +26,7 @@ function inlineSmallFunctions(funcIris, roots) {
     // change what gets expanded, and check size after previous expansions.
     const { calls, taken } = callSites(funcIris);
     const candidates = new Map();
-    const inlinable = (fn) => fn.body.length > 0 && !fn.extraResults?.length && fn.returnType.kind !== "tuple" &&
+    const inlinable = (fn) => fn.body.length > 0 && !fn.opaque && !fn.extraResults?.length && fn.returnType.kind !== "tuple" &&
       !fn.body.some((ins) => ins.op === "call" && ins.func === fn.name);
     for (const fn of funcIris) {
       if (inlinable(fn) && fn.body.length <= MAX_CALLEE_INSTRUCTIONS) candidates.set(fn.name, { ...fn, allLocals: fn.allLocals.slice() });
@@ -42,6 +42,7 @@ function inlineSmallFunctions(funcIris, roots) {
     }
     let changed = false;
     for (const [index, caller] of funcIris.entries()) {
+      if (caller.opaque) continue;
       const next = [];
       // Constructs open at each point, to tell whether a call is in a loop.
       const open = [];
@@ -378,10 +379,12 @@ export function optimizeFunctions(functions, heapTypes = null, roots = null, val
     }
   });
   // Cleaned first, so a callee is measured at its real size.
-  for (const fn of functions) cleanupFunction(fn);
+  // An opaque helper (one with a try_table) is left exactly as written.
+  const open = functions.filter((fn) => !fn.opaque);
+  for (const fn of open) cleanupFunction(fn);
   inlineSmallFunctions(functions, roots);
-  if (heapTypes) for (const fn of functions) scalarReplace(fn, heapTypes);
-  for (const fn of functions) strengthReduce(fn);
-  for (const fn of functions) cleanupFunction(fn, { final: true, slotType });
+  if (heapTypes) for (const fn of open) scalarReplace(fn, heapTypes);
+  for (const fn of open) strengthReduce(fn);
+  for (const fn of open) cleanupFunction(fn, { final: true, slotType });
   return roots ? reachable(functions, roots) : functions;
 }

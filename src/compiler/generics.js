@@ -1,6 +1,7 @@
 import { resolveAstType, typeEquals, typeName, unwrapNullable, typeError as err } from "./types.js";
 import { checkBounds } from "./check-expressions.js";
 import { cloneTree } from "./ast.js";
+import { STD_MODULE } from "./std.js";
 
 /**
  * Generic functions are templates. A call works out the type arguments from
@@ -59,6 +60,8 @@ export function inferTypeArgs(template, call, ctx, argType, isLiteral, expected)
   if (template.node.returnType && expected) unify(template.node.returnType, expected, params, bindings, ctx, call, label, true);
   const missing = params.filter((p) => !bindings.has(p));
   if (missing.length) {
+    // catch_panic gives Ok with f's value, so f must give one.
+    if (template.moduleName === STD_MODULE && label === "catch_panic") err("catch_panic runs a function that gives a value, and gives it back in Ok: give the function a result, as in fn() -> i32", call.span);
     err(`cannot tell what ${missing.join(" and ")} ${missing.length === 1 ? "is" : "are"} in this call to ${label}; write ${label}[${params.join(", ")}](...) with types`, call.span);
   }
   return bindings;

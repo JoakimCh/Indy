@@ -269,6 +269,8 @@ export function analyze(program) {
   }
   funcs.set("assert", { name: "assert", builtin: true, assert: true, params: [], returnType: tyVoid() });
   funcs.set("assert_eq", { name: "assert_eq", builtin: true, assertEq: true, params: [], returnType: tyVoid() });
+  // __try_call(run, on_panic): run(), or on_panic(message) if it panics. catch_panic in std is built on it.
+  funcs.set("__try_call", { name: "__try_call", builtin: true, tryCall: true, params: [], returnType: tyVoid() });
   // __resize(xs, n, fill): a new array of n, starting with xs's values and
   // filled out with fill. The library's List grows with it.
   // hash(x): a well-mixed i32 for a number, bool, string or plain enum.

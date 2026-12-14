@@ -130,6 +130,7 @@ export function emitWat(ir) {
     const resultPart = results ? ` (result ${results})` : "";
     lines.push(`  (import "${im.module}" "${im.name}" (func ${paramPart}${resultPart}))`);
   }
+  for (const tag of ir.tags ?? []) lines.push(`  (import "${tag.module}" "${tag.name}" (tag (param ${tag.params.join(" ")})))`);
 
   if (ir.start) lines.push(`  (start $${ir.start})`);
   let importCount = ir.imports.length;
@@ -154,7 +155,7 @@ export function emitWat(ir) {
       let text = formatInstr(ins, ir, funcImports);
       if (/^local\.(get|set|tee) \d+$/.test(text)) text = text.replace(/\d+$/, () => names[ins.index] ?? String(ins.index));
       lines.push(`    ${"  ".repeat(depth)}${text.replace(/ offset=0$/, "")}`);
-      if (ins.op === "block" || ins.op === "loop" || ins.op === "if" || ins.op === "else") depth++;
+      if (ins.op === "block" || ins.op === "loop" || ins.op === "if" || ins.op === "else" || ins.op === "try_table") depth++;
     }
     lines.push(`  )`);
   });
@@ -301,7 +302,9 @@ function formatInstr(ins, ir, funcImports) {
     case "array.len":
       return "array.len";
     case "block":
-      return "block";
+      return ins.result ? `block (result ${valTypeWat(ins.result)})` : "block";
+    case "try_table":
+      return `try_table ${ins.catches.map((c) => `(catch ${(ir.tags ?? []).findIndex((tag) => tag.key === c.tag)} ${c.depth})`).join(" ")}`;
     case "loop":
       return "loop";
     case "if":

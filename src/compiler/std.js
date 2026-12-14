@@ -292,6 +292,12 @@ pub fn Option[T].ok_or[E](self, error: E) -> Result[T, E]
     Some(v) => return Ok(v)
     None => return Err(error)
 
+# Runs f and gives Ok with its result, or Err with the message if it panics.
+global fn catch_panic[T](f: fn() -> T) -> Result[T, string]
+  let run: fn() -> Result[T, string] = fn() => Ok(f())
+  let failed: fn(string) -> Result[T, string] = fn(message) => Err(message)
+  __try_call(run, failed)
+
 pub fn Result[T, E].is_ok(self) -> bool
   match self
     Ok(_) => return true

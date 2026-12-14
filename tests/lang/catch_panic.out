@@ -1,0 +1,10 @@
+expected 5, got 1
+1
+inner!
+unwrap of Err(x)
+4
+2.5
+pop from an empty list
+read 4
+skipped: "x" is not an i32
+read -2

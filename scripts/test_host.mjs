@@ -197,5 +197,57 @@ fn main()
   }
 }
 
+// Panics: catch_panic catches one, and an error thrown by JavaScript;
+// a panic that escapes reaches the host, and the instance keeps working.
+{
+  const source = `extern fn risky(n: i32) -> i32
+
+export fn guarded(n: i32) -> string
+  match catch_panic(fn() => risky(n))
+    Ok(v) => "ok \\{v}"
+    Err(why) => "caught: \\{why}"
+
+export fn halve(n: i32) -> i32
+  if n % 2 != 0
+    panic("odd: \\{n}")
+  n / 2
+
+export fn index(i: i32) -> i32
+  let xs = [1, 2, 3]
+  match catch_panic(fn() => xs[i])
+    Ok(v) => v
+    Err(_) => -1
+`;
+  for (const optimize of [false, true]) {
+    const label = optimize ? " (optimized)" : "";
+    const { bytes, neededEnv } = compile(source, { optimize });
+    const risky = (n) => {
+      if (n < 0) throw new TypeError(`negative: ${n}`);
+      return n * 2;
+    };
+    const instance = await instantiateIndy(bytes, () => {}, neededEnv, { risky });
+    const e = instance.exports;
+    assert(`catch_panic passes a value through${label}`, e.guarded(4) === "ok 8");
+    assert(`catch_panic catches a JavaScript error${label}`, e.guarded(-1) === "caught: negative: -1", e.guarded(-1));
+    let caught = null;
+    try {
+      e.halve(3);
+    } catch (error) {
+      caught = error;
+    }
+    assert(`an escaping panic reaches the host${label}`, caught?.name === "IndyPanic" && caught.message === "odd: 3", String(caught));
+    assert(`the instance works after a panic${label}`, e.halve(8) === 4 && e.guarded(1) === "ok 2");
+    assert(`catch_panic passes a good index${label}`, e.index(1) === 2);
+    let trap = null;
+    try {
+      e.index(7);
+    } catch (error) {
+      trap = error;
+    }
+    assert(`a trap is not caught by catch_panic${label}`, trap instanceof WebAssembly.RuntimeError, String(trap));
+    assert(`the instance works after a trap${label}`, e.index(0) === 1);
+  }
+}
+
 console.log(failed ? `\n${failed} failed` : "\nall host tests passed");
 process.exit(failed ? 1 : 0);
