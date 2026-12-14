@@ -264,7 +264,7 @@ export function emitExpression(expr, env, ctx, tools, state, expected = null) {
         break;
       }
       if (fn.builtin && fn.memory) {
-        emitMemoryBuiltin(name, expr, env, ctx, tools, state);
+        emitMemoryBuiltin(name, expr, env, ctx, tools, state, fn);
         break;
       }
       if (fn.typed) {

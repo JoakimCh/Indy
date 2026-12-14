@@ -7,6 +7,7 @@ export function program(structs, funcs, span, extras = {}) {
     consts: extras.consts ?? [],
     vars: extras.vars ?? [],
     memory: extras.memory ?? null,
+    memories: extras.memories ?? [],
     imports: extras.imports ?? [],
     modules: extras.modules ?? [],
     tests: extras.tests ?? [],
@@ -15,8 +16,8 @@ export function program(structs, funcs, span, extras = {}) {
 }
 
 /** @param {number} initial pages @param {number|null} max pages */
-export function memoryDef(initial, max, span, shared = false) {
-  return { kind: "MemoryDef", initial, max, span, shared };
+export function memoryDef(initial, max, span, shared = false, name = null, wide = false) {
+  return { kind: "MemoryDef", initial, max, span, shared, name, wide };
 }
 
 export function structDef(name, fields, span) {

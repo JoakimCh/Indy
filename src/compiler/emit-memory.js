@@ -1,10 +1,11 @@
 /** Wasm for linear memory: views, slices, loads and stores, SIMD, and the arithmetic idioms that address them. */
-import { typeError as err, tyI32, memViewStride, memViewElementType, isInt, isUnsigned, isWide, wasmKind, asNullable } from "./types.js";
+import { typeError as err, tyI32, tyI64, memViewStride, memViewElementType, isInt, isUnsigned, isWide, wasmKind, asNullable } from "./types.js";
 import { typeOfExpr } from "./check-expressions.js";
 import { lookupName, moduleRecord } from "./resolve-names.js";
 import { integerLiteral } from "./analyze.js";
 import { emitExpression } from "./emit-expr.js";
 import { emitStrOfTop } from "./emit-text.js";
+import { NAMED_ACCESS } from "./memories.js";
 
 export function emitSliceLength(body) {
   body.push({ op: "i64.const", value: 32n }, { op: "i64.shr_s" }, { op: "i32.wrap_i64" });
@@ -612,8 +613,41 @@ for (const [w, align] of [["i32", 2], ["i64", 3]]) {
   }
 }
 
-export function emitMemoryBuiltin(name, expr, env, ctx, tools, state) {
+/** scratch.load_i32(p) and the other methods of a named memory. */
+function emitNamedMemory(fn, expr, env, ctx, tools, state) {
   const { body } = state;
+  const { index: mem, wide } = fn.named;
+  const valueHint = (t) => (isInt(t) || t.kind === "f32" ? t : null);
+  const access = /^(load|store)_(\w+)$/.exec(fn.method);
+  if (access) {
+    const [load, store, align] = NAMED_ACCESS[access[2]];
+    // A 64-bit address goes as it is; a 32-bit one can fold a constant into the offset.
+    let offset = 0;
+    if (wide) emitExpression(expr.args[0], env, ctx, tools, state, tyI64());
+    else offset = emitAddress(expr.args[0], env, ctx, tools, state);
+    if (access[1] === "store") emitExpression(expr.args[1], env, ctx, tools, state, valueHint(fn.params[1].type));
+    body.push({ op: access[1] === "load" ? load : store, align, offset, mem });
+    return;
+  }
+  expr.args.forEach((arg, i) => emitExpression(arg, env, ctx, tools, state, valueHint(fn.params[i].type)));
+  const main = 0;
+  const op = {
+    size: { op: "memory.size", mem },
+    grow: { op: "memory.grow", mem },
+    fill: { op: "memory.fill", mem },
+    copy: { op: "memory.copy", mem, srcMem: mem },
+    copy_in: { op: "memory.copy", mem, srcMem: main },
+    copy_out: { op: "memory.copy", mem: main, srcMem: mem },
+  }[fn.method];
+  body.push(op);
+}
+
+export function emitMemoryBuiltin(name, expr, env, ctx, tools, state, fn = null) {
+  const { body } = state;
+  if (fn?.named) {
+    emitNamedMemory(fn, expr, env, ctx, tools, state);
+    return;
+  }
   const ops = {
     load_i32: ["i32.load", 2],
     load_u8: ["i32.load8_u", 0],

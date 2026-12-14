@@ -13,6 +13,18 @@ export function u32(n) {
   return out;
 }
 
+/** An unsigned LEB128 of any size, for a 64-bit memory's limits. */
+export function u64(n) {
+  const out = [];
+  let x = BigInt(n);
+  do {
+    const b = Number(x & 0x7fn);
+    x >>= 7n;
+    out.push(x === 0n ? b : b | 0x80);
+  } while (x !== 0n);
+  return out;
+}
+
 export function s32(n) {
   const out = [];
   let x = n | 0;

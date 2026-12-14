@@ -84,6 +84,8 @@ exports.analyze(n);
 // After memory_grow(...), call mem.refresh() — old TypedArrays detach.
 ```
 
+A [named memory](LANGUAGE.md#more-memories) is exported under its own name: `memory scratch 1..4` gives `exports.scratch`, and `memViews(exports.scratch)` reads it. Exports that take or give a `memory64` address use `BigInt`, as for any `i64`.
+
 Indy `view_f32` / `view_u8` / … match `mem.f32` / `mem.u8` element indexing when the view base is 0 (or adjust the TypedArray `.subarray` / byte offset accordingly).
 
 A program that uses [arena allocation](LANGUAGE.md#arena-allocation) carries its allocator in the Wasm and needs no extra imports. If an export grows memory through `arena_init`, call `mem.refresh()` before accessing its buffers. Use `offset >>> 0` in JavaScript to interpret a returned `i32` as an unsigned byte offset.

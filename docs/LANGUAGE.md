@@ -1515,7 +1515,7 @@ memory 1            # 1 page
 memory 4..16        # 4 pages now, growable up to 16
 ```
 
-A page is 64 × 1024 bytes. The first number is at least 1. When you write `4..16`, the second number is the maximum and must be at least the first. Both numbers are limited to 65,536 pages. A program has at most one `memory` line, in the file you compile, not in an imported file or a `module` block.
+A page is 64 × 1024 bytes. The first number is at least 1. When you write `4..16`, the second number is the maximum and must be at least the first. Both numbers are limited to 65,536 pages. A program has at most one main `memory` line, in the file you compile, not in an imported file or a `module` block. [More memories](#more-memories) can sit beside it, each with a name.
 
 Addresses are byte offsets of type `i32`. You pick the layout yourself, usually with `const` bases, or let the [arena](#arena-allocation) hand out space.
 
@@ -1825,6 +1825,38 @@ export fn work(thread: i32, rows: i32)
 ```
 
 The [swarm](../examples/lab/web_swarm.indy) finds its forces this way, 64 particles at a time, on every core.
+
+### More memories
+
+A named `memory` line adds a memory beside the main one. A named memory keeps data apart: a bug that writes past the end of one cannot spoil the other. JavaScript gets each one as its own `WebAssembly.Memory`, exported under its name. `memory64` makes a memory whose addresses are `i64`, for buffers past 4 GiB.
+
+```indy
+memory 1
+memory scratch 1..16     # exported as "scratch"
+memory64 big 1..131072   # up to 8 GiB, addressed with i64
+
+export fn stash(n: i32)
+  scratch.copy_in(0, 0, n)              # n bytes from the main memory
+  scratch.store_i32(n, n)
+
+export fn far(i: i64) -> f64
+  big.store_f64(i * 8, 1.5)
+  big.load_f64(i * 8)
+```
+
+Code reaches a named memory through methods on its name. They have the same meanings as the main memory's builtins:
+
+| Method | Behavior |
+|---|---|
+| `scratch.load_i32(p)`, `scratch.store_i32(p, v)` | A load or store, for every type `load_*` and `store_*` have: `i32`, `u32`, `i64`, `u64`, `f32`, `f64`, `i8`, `u8`, `i16`, `u16`. |
+| `scratch.size()`, `scratch.grow(pages)` | Like `memory_size` and `memory_grow`. |
+| `scratch.fill(dst, byte, n)`, `scratch.copy(dst, src, n)` | Like `memory_fill` and `memory_copy`, inside this memory. |
+| `scratch.copy_in(dst, src, n)` | Copies `n` bytes from the main memory at `src` into this one at `dst`. |
+| `scratch.copy_out(dst, src, n)` | Copies `n` bytes from this memory at `src` into the main memory at `dst`. |
+
+In a `memory64` memory, addresses, sizes, page counts and byte counts are `i64`. The one exception is the count for `copy_in` and `copy_out`: it is `i32`, the narrower of the two memories' types. Views, slices, `arena_alloc` and atomics work on the main memory only, and only the main memory can be `shared`. A name cannot be one that a function, global or module in the file already has. A local variable of the same name hides the memory.
+
+Engines added these late. Multiple memories need Chrome 120, Firefox 125 or Node 22. `memory64` needs Chrome 133, Firefox 134 or Node 24. A program that declares neither runs where it did before.
 
 ## Calling JavaScript, and being called
 

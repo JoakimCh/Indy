@@ -35,6 +35,7 @@ import { currentMod, lookupName, moduleRecord, visibleMember } from "./resolve-n
 import { SIMD_OPERATORS, vectorOperator } from "./simd.js";
 import { inferTypeArgs, instantiateFunction, genericMethod } from "./generics.js";
 import { didYouMean } from "./suggest.js";
+import { namedMemory, namedMemoryMethod } from "./memories.js";
 import {
   arrayToList, arrayToSet, becomeEquals, becomeMethodCall, becomeNotEq, compareByCmp,
   indexToTypeArgs, qualifyVariant, rangeToSlice,
@@ -728,6 +729,9 @@ function resolveCall(expr, env, ctx, tools) {
   } else if (callee.kind === "Member") {
     const variant = variantRef(callee, env, ctx);
     if (variant) return { variant };
+    // scratch.load_i32(p): a method of a named memory.
+    const memory = callee.object.kind === "Ident" && namedMemory(callee.object.name, env, ctx);
+    if (memory) return { fn: namedMemoryMethod(memory, callee.name, ctx, callee.span ?? expr.span) };
     const mod = callee.object.kind === "Ident" && moduleRecord(callee.object.name, env, ctx);
     if (mod) {
       hit = visibleMember(mod, callee.name, ctx, expr.span);
@@ -1183,7 +1187,7 @@ function checkExpression(expr, env, ctx, tools, expected) {
         return tyVoid();
       } else if (fn.builtin && !fn.typed) {
         if (fn.memory) {
-          if (!ctx.memory) err(`${name} requires a top-level \`memory N\` declaration`, expr.span);
+          if (!ctx.memory && !fn.named) err(`${name} requires a top-level \`memory N\` declaration`, expr.span);
           if (expr.args.length !== fn.params.length) {
             err(`${name} expects ${fn.params.length} args`, expr.span);
           }

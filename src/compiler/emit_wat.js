@@ -99,6 +99,9 @@ export function emitWat(ir) {
     if (ir.memory.shared) lines.push(`  (import "indy:thread" "memory" (memory ${ir.memory.initial}${max} shared))`, `  (export "memory" (memory 0))`);
     else lines.push(`  (memory (export "memory") ${ir.memory.initial}${max})`);
   }
+  for (const m of ir.memories ?? []) {
+    lines.push(`  (memory $${m.name} (export "${m.name}")${m.wide ? " i64" : ""} ${m.initial}${m.max != null ? ` ${m.max}` : ""})`);
+  }
 
   // The module's own globals: variables, and const tables as arrays.
   for (const g of ir.globals ?? []) {
@@ -154,6 +157,8 @@ export function emitWat(ir) {
     for (const ins of fn.body) {
       if (ins.op === "end" || ins.op === "else") depth = Math.max(0, depth - 1);
       let text = formatInstr(ins, ir, funcImports);
+      // Another memory than the first: its index follows the op's name.
+      if (ins.mem !== undefined) text = text.replace(/^\S+/, (op) => `${op} ${ins.mem}${ins.op === "memory.copy" ? ` ${ins.srcMem ?? ins.mem}` : ""}`);
       if (/^local\.(get|set|tee) \d+$/.test(text)) text = text.replace(/\d+$/, () => names[ins.index] ?? String(ins.index));
       lines.push(`    ${"  ".repeat(depth)}${text.replace(/ offset=0$/, "")}`);
       if (ins.op === "block" || ins.op === "loop" || ins.op === "if" || ins.op === "else" || ins.op === "try_table") depth++;

@@ -1,0 +1,4 @@
+memory scratch 1
+
+export fn scratch() -> i32
+  1

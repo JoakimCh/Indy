@@ -318,7 +318,8 @@ function loadImports(program, options, stack, seen) {
     if (parsed.modules?.length) {
       fail("an imported file is one module; move nested module blocks to the entry file", parsed.modules[0].span);
     }
-    if (parsed.memory) fail("memory belongs to the entry file", parsed.memory.span);
+    const memory = parsed.memory ?? parsed.memories?.[0];
+    if (memory) fail("memory belongs to the entry file", memory.span);
     seen.set(im.alias, parsed);
     loadImports(parsed, { ...options, file: path }, stack, seen);
     stack.delete(path);

@@ -236,6 +236,18 @@ export function analyze(program) {
   const memory = program.memory
     ? { initial: program.memory.initial, max: program.memory.max, shared: program.memory.shared, span: program.memory.span }
     : null;
+  // Named memories come after the main one in Wasm's memory index space.
+  const memories = new Map();
+  const topNames = new Set([
+    ...(program.modules ?? []).map((m) => m.name),
+    ...program.funcs.filter((f) => f.moduleName === program.entryModule).map((f) => f.shortName ?? f.name),
+    ...program.vars.filter((v) => v.moduleName === program.entryModule).map((v) => v.shortName ?? v.name),
+    ...program.consts.filter((c) => c.moduleName === program.entryModule).map((c) => c.shortName ?? c.name),
+  ]);
+  for (const def of program.memories ?? []) {
+    if (topNames.has(def.name)) err(`memory '${def.name}' has the name of something else in this file; rename one`, def.span);
+    memories.set(def.name, { name: def.name, initial: def.initial, max: def.max, wide: def.wide, index: (memory ? 1 : 0) + memories.size, span: def.span });
+  }
 
   const funcs = new Map();
   funcs.set("print", {
@@ -618,6 +630,7 @@ export function analyze(program) {
     aliases,
     consts,
     memory,
+    memories,
     modules,
     globalNS,
     methods,

@@ -1,0 +1,200 @@
+// Named memories and memory64. Every load and store of a named memory must
+// reach that memory and no other: the test writes through Indy and reads
+// through a DataView on each exported buffer, and the other way round, for
+// every access type, in both builds. Then the bulk operations (size, grow,
+// fill, copy, copy_in, copy_out), a shared main memory beside a named one,
+// and the same for a memory64 memory with i64 addresses.
+//
+// memory64 needs Node 24 or newer (Node 22 cannot copy between a 32-bit and
+// a 64-bit memory). Under an older Node that part re-runs with a newer one
+// if there is one at /opt/node24, and is skipped otherwise.
+import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { compile, instantiateIndy } from "../src/indy.js";
+
+const TYPES = {
+  i32: { size: 4, get: "getInt32", set: "setInt32", random: () => (Math.random() * 2 ** 32) | 0 },
+  u32: { size: 4, get: "getInt32", set: "setInt32", random: () => (Math.random() * 2 ** 32) | 0 },
+  i8: { size: 1, get: "getInt8", set: "setInt8", random: () => ((Math.random() * 256) | 0) - 128 },
+  u8: { size: 1, get: "getUint8", set: "setUint8", random: () => (Math.random() * 256) | 0 },
+  i16: { size: 2, get: "getInt16", set: "setInt16", random: () => ((Math.random() * 65536) | 0) - 32768 },
+  u16: { size: 2, get: "getUint16", set: "setUint16", random: () => (Math.random() * 65536) | 0 },
+  i64: { size: 8, get: "getBigInt64", set: "setBigInt64", random: () => BigInt.asIntN(64, BigInt(Math.floor(Math.random() * 2 ** 53)) * 4099n) },
+  u64: { size: 8, get: "getBigInt64", set: "setBigInt64", random: () => BigInt.asIntN(64, BigInt(Math.floor(Math.random() * 2 ** 53)) * 8191n) },
+  f32: { size: 4, get: "getFloat32", set: "setFloat32", random: () => Math.fround((Math.random() - 0.5) * 1e6) },
+  f64: { size: 8, get: "getFloat64", set: "setFloat64", random: () => (Math.random() - 0.5) * 1e12 },
+};
+
+function accessSource(memory, addr) {
+  return Object.keys(TYPES)
+    .map((t) => {
+      const value = t === "u8" || t === "u16" ? "u32" : t === "i8" || t === "i16" ? "i32" : t;
+      return `export fn ${memory}_put_${t}(p: ${addr}, v: ${value})
+  ${memory === "main" ? `store_${t}(p, v)` : `${memory}.store_${t}(p, v)`}
+
+export fn ${memory}_get_${t}(p: ${addr}) -> ${value}
+  ${memory === "main" ? `load_${t}(p)` : `${memory}.load_${t}(p)`}
+`;
+    })
+    .join("\n");
+}
+
+/** Random writes through Indy and through JavaScript, each checked from the other side. */
+function checkAccess(e, memory, buffer, wide, label) {
+  for (let trial = 0; trial < 400; trial++) {
+    const type = Object.keys(TYPES)[trial % Object.keys(TYPES).length];
+    const { size, get, set, random } = TYPES[type];
+    const p = Math.floor(Math.random() * (65536 - size));
+    const addr = wide ? BigInt(p) : p;
+    const view = new DataView(buffer());
+    const v = random();
+    e[`${memory}_put_${type}`](addr, v);
+    assert.equal(new DataView(buffer())[get](p, true), v, `${label}: ${memory}.store_${type} at ${p}`);
+    const w = random();
+    view[set](p, w, true);
+    let got = e[`${memory}_get_${type}`](addr);
+    // JavaScript sees a u32 as the same bits read as signed.
+    if (type === "u32") got = got | 0;
+    assert.equal(got, w, `${label}: ${memory}.load_${type} at ${p}`);
+  }
+}
+
+// --- Two 32-bit memories beside the main one ---
+const source = `memory 1
+memory scratch 1..4
+memory other 1
+
+${accessSource("main", "i32")}
+${accessSource("scratch", "i32")}
+${accessSource("other", "i32")}
+
+export fn scratch_pages() -> i32
+  scratch.size()
+
+export fn scratch_grow(n: i32) -> i32
+  scratch.grow(n)
+
+# Fill main, copy it in, move it inside scratch, clear, and copy it back out.
+export fn shuffle(n: i32) -> i32
+  for i in 0..n
+    store_u8(i, u32(i * 3 + 1))
+  scratch.copy_in(1000, 0, n)
+  scratch.copy(5000, 1000, n)
+  scratch.fill(1000, 0, n)
+  memory_fill(0, 0, n)
+  scratch.copy_out(200, 5000, n)
+  mut sum = 0
+  for i in 0..n
+    sum += i32(load_u8(200 + i)) + i32(scratch.load_u8(1000 + i))
+  sum
+`;
+for (const optimize of [false, true]) {
+  const label = optimize ? "optimized" : "debug";
+  const { bytes } = compile(source, { optimize });
+  const { exports: e } = await instantiateIndy(bytes, () => {});
+  assert.ok(e.scratch instanceof WebAssembly.Memory && e.other instanceof WebAssembly.Memory, `${label}: named memories are exported`);
+  for (const memory of ["main", "scratch", "other"]) {
+    checkAccess(e, memory, () => (memory === "main" ? e.memory : e[memory]).buffer, false, label);
+  }
+  // A store to one memory leaves the others alone.
+  new Uint8Array(e.memory.buffer).fill(0);
+  new Uint8Array(e.scratch.buffer).fill(0);
+  new Uint8Array(e.other.buffer).fill(0);
+  e.scratch_put_i32(64, 12345);
+  assert.equal(new DataView(e.memory.buffer).getInt32(64, true), 0, `${label}: main untouched`);
+  assert.equal(new DataView(e.other.buffer).getInt32(64, true), 0, `${label}: other untouched`);
+  assert.equal(e.main_get_i32(64), 0);
+  assert.equal(e.scratch_get_i32(64), 12345);
+
+  assert.equal(e.scratch_pages(), 1);
+  assert.equal(e.scratch_grow(2), 1);
+  assert.equal(e.scratch_pages(), 3);
+  assert.equal(e.scratch_grow(5), -1, `${label}: past the maximum`);
+  const n = 50;
+  let expected = 0;
+  for (let i = 0; i < n; i++) expected += (i * 3 + 1) & 255;
+  assert.equal(e.shuffle(n), expected, `${label}: copy_in, copy, fill, copy_out`);
+  assert.equal(new Uint8Array(e.scratch.buffer)[5000 + 7], 22);
+}
+
+// --- A shared main memory and a named one: the imported memory comes first ---
+{
+  const shared = `memory 1..2 shared
+memory scratch 1
+
+export fn put(p: i32, v: i32)
+  atomic_store_i32(p, v)
+  scratch.store_i32(p, v + 1)
+
+export fn get(p: i32) -> i32
+  load_i32(p) * 1000 + scratch.load_i32(p)
+`;
+  for (const optimize of [false, true]) {
+    const { exports: e } = await instantiateIndy(compile(shared, { optimize }).bytes, () => {});
+    e.put(8, 4);
+    assert.equal(e.get(8), 4005);
+    assert.ok(e.memory.buffer instanceof SharedArrayBuffer);
+    assert.equal(new DataView(e.scratch.buffer).getInt32(8, true), 5);
+  }
+}
+
+// --- memory64 ---
+const wideSource = `memory 1
+memory64 big 1..8
+
+${accessSource("big", "i64")}
+
+export fn big_pages() -> i64
+  big.size()
+
+export fn big_grow(n: i64) -> i64
+  big.grow(n)
+
+export fn shuffle(n: i32) -> i32
+  let far: i64 = i64(3) << 16
+  for i in 0..n
+    store_u8(i, u32(i * 5 + 2))
+  big.copy_in(far, 0, n)
+  big.copy(100, far, i64(n))
+  big.fill(far, 0, i64(n))
+  memory_fill(0, 0, n)
+  big.copy_out(300, 100, n)
+  mut sum = 0
+  for i in 0..n
+    sum += i32(load_u8(300 + i)) + i32(big.load_u8(far + i64(i)))
+  sum
+`;
+let wideModule = null;
+try {
+  wideModule = await WebAssembly.compile(compile(wideSource).bytes);
+} catch {
+  // An engine without memory64, or without copies between a 32-bit and a 64-bit memory.
+}
+if (!wideModule) {
+  const newer = "/opt/node24/bin/node";
+  if (existsSync(newer) && !process.env.INDY_MEMORY64_RERUN) {
+    const r = spawnSync(newer, [fileURLToPath(import.meta.url)], { stdio: "inherit", env: { ...process.env, INDY_MEMORY64_RERUN: "1" } });
+    process.exit(r.status ?? 1);
+  }
+  console.log(`memories: named memories passed; memory64 skipped, Node ${process.versions.node} cannot run it`);
+  process.exit(0);
+}
+for (const optimize of [false, true]) {
+  const label = optimize ? "optimized memory64" : "debug memory64";
+  const { exports: e } = await instantiateIndy(compile(wideSource, { optimize }).bytes, () => {});
+  assert.equal(e.big_pages(), 1n);
+  assert.equal(e.big_grow(3n), 1n, `${label}: grow gives the old size as i64`);
+  assert.equal(e.big_pages(), 4n);
+  assert.equal(e.big_grow(100n), -1n, `${label}: past the maximum`);
+  checkAccess(e, "big", () => e.big.buffer, true, label);
+  // An address past 4 GiB traps rather than wrapping around to a low one.
+  assert.throws(() => e.big_get_i32(2n ** 32n + 8n), /out of bounds/, `${label}: a far address traps`);
+  const n = 40;
+  let expected = 0;
+  for (let i = 0; i < n; i++) expected += (i * 5 + 2) & 255;
+  assert.equal(e.shuffle(n), expected, `${label}: copy_in, copy, fill, copy_out`);
+}
+
+console.log("memories: all checks passed");

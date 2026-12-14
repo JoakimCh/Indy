@@ -22,12 +22,13 @@ import { compile } from "../compiler/compile.js";
 import { parseSource } from "../compiler/parser.js";
 import { formatIndy } from "../compiler/format.js";
 import { STD_SOURCE } from "../compiler/std.js";
+import { namedMemoryMethods } from "../compiler/memories.js";
 import { identTokens, enclosingItem, declaredIn, callAt, parameterRanges } from "./analysis.js";
 
 const KEYWORDS = [
   "fn", "let", "mut", "const", "struct", "enum", "interface", "type", "if", "elif", "else", "while",
   "for", "in", "by", "match", "return", "break", "continue", "true", "false", "null", "and", "or",
-  "not", "then", "import", "module", "pub", "export", "extern", "inline", "test", "memory", "global",
+  "not", "then", "import", "module", "pub", "export", "extern", "inline", "test", "memory", "memory64", "global",
 ];
 
 const BUILTINS = {
@@ -532,7 +533,12 @@ export class IndyLanguageServer {
           items.push({ label, kind, detail });
         };
         const known = afterDot && qualifier ? this.receiverType(uri, pos, qualifier) : null;
-        if (known) {
+        // scratch.: the methods of a named memory.
+        const memoryLine = afterDot && qualifier && /^\w+$/.test(qualifier) && new RegExp(`^memory(64)?[ \\t]+${qualifier}[ \\t]`, "m").exec(text);
+        if (memoryLine && !known) {
+          const addr = memoryLine[1] ? "i64" : "i32";
+          for (const method of namedMemoryMethods()) push(method, 2, `${qualifier}.${method} (${addr} addresses)`);
+        } else if (known) {
           // Only what a value of that type has.
           const owner = ownerName(known);
           if (/\[\]\??$/.test(known) || known === "string") push("len", 5, "len: i32");

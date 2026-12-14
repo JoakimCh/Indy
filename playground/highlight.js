@@ -10,6 +10,7 @@ const INDENT_KW = new Set([
   "const",
   "type",
   "memory",
+  "memory64",
   "return",
   "if",
   "else",

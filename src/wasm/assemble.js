@@ -1,4 +1,4 @@
-import { u32, s32, s64, f32, f64, bytes, vec, name, section, concatBytes } from "./encode.js";
+import { u32, u64, s32, s64, f32, f64, bytes, vec, name, section, concatBytes } from "./encode.js";
 import { typeName, isNullable, isVector, reprType } from "../compiler/types.js";
 import { heapTypeKey, heapTypeGroups, heapTypeIndices } from "./heap-types.js";
 import { SIMD_OPCODES, SIMD_LANE_OPCODES } from "../compiler/simd.js";
@@ -153,14 +153,11 @@ export function assemble(ir, options = {}) {
   );
 
   // --- Memory section ---
-  let memorySection = null;
-  if (ir.memory && !ir.memory.shared) {
-    const lim =
-      ir.memory.max == null
-        ? bytes(0x00, ...u32(ir.memory.initial))
-        : bytes(0x01, ...u32(ir.memory.initial), ...u32(ir.memory.max));
-    memorySection = vec([lim], (b) => b);
-  }
+  // Limits: bit 0 says a maximum follows, bit 2 that addresses are i64.
+  const limits = (m) =>
+    bytes((m.max == null ? 0x00 : 0x01) | (m.wide ? 0x04 : 0x00), ...u64(m.initial), ...(m.max == null ? [] : u64(m.max)));
+  const definedMemories = [...(ir.memory && !ir.memory.shared ? [ir.memory] : []), ...(ir.memories ?? [])];
+  const memorySection = definedMemories.length ? vec(definedMemories.map(limits), (b) => b) : null;
 
   // --- Export section ---
   const exportSection = vec(
@@ -481,6 +478,17 @@ const ATOMIC_OPCODES = {
   "i64.atomic.rmw.cmpxchg": 0x49,
 };
 
+/**
+ * align and offset, with the memory's index between them when it is not
+ * the first memory: bit 6 of the alignment says an index follows.
+ */
+function memarg(ins, align) {
+  const a = ins.align ?? align;
+  const offset = ins.offset ?? 0;
+  if (!ins.mem) return [...u32(a), ...u32(offset)];
+  return [...u32(a | 0x40), ...u32(ins.mem), ...u32(offset)];
+}
+
 function encodeInstr(ins, ctx) {
   if (Object.hasOwn(NUMERIC_OPCODES, ins.op)) return [NUMERIC_OPCODES[ins.op]];
   if (Object.hasOwn(SIMD_OPCODES, ins.op)) return bytes(0xfd, u32(SIMD_OPCODES[ins.op]));
@@ -584,33 +592,33 @@ function encodeInstr(ins, ctx) {
     case "unreachable":
       return [0x00];
     case "i32.load":
-      return bytes(0x28, ...u32(ins.align ?? 2), ...u32(ins.offset ?? 0));
+      return bytes(0x28, ...memarg(ins, 2));
     case "i32.load8_s":
-      return bytes(0x2c, ...u32(ins.align ?? 0), ...u32(ins.offset ?? 0));
+      return bytes(0x2c, ...memarg(ins, 0));
     case "i32.load16_s":
-      return bytes(0x2e, ...u32(ins.align ?? 1), ...u32(ins.offset ?? 0));
+      return bytes(0x2e, ...memarg(ins, 1));
     case "i32.load8_u":
-      return bytes(0x2d, ...u32(ins.align ?? 0), ...u32(ins.offset ?? 0));
+      return bytes(0x2d, ...memarg(ins, 0));
     case "i32.load16_u":
-      return bytes(0x2f, ...u32(ins.align ?? 1), ...u32(ins.offset ?? 0));
+      return bytes(0x2f, ...memarg(ins, 1));
     case "i64.load":
-      return bytes(0x29, ...u32(ins.align ?? 3), ...u32(ins.offset ?? 0));
+      return bytes(0x29, ...memarg(ins, 3));
     case "i32.store16":
-      return bytes(0x3b, ...u32(ins.align ?? 1), ...u32(ins.offset ?? 0));
+      return bytes(0x3b, ...memarg(ins, 1));
     case "i64.store":
-      return bytes(0x37, ...u32(ins.align ?? 3), ...u32(ins.offset ?? 0));
+      return bytes(0x37, ...memarg(ins, 3));
     case "f32.load":
-      return bytes(0x2a, ...u32(ins.align ?? 2), ...u32(ins.offset ?? 0));
+      return bytes(0x2a, ...memarg(ins, 2));
     case "f64.load":
-      return bytes(0x2b, ...u32(ins.align ?? 3), ...u32(ins.offset ?? 0));
+      return bytes(0x2b, ...memarg(ins, 3));
     case "i32.store":
-      return bytes(0x36, ...u32(ins.align ?? 2), ...u32(ins.offset ?? 0));
+      return bytes(0x36, ...memarg(ins, 2));
     case "i32.store8":
-      return bytes(0x3a, ...u32(ins.align ?? 0), ...u32(ins.offset ?? 0));
+      return bytes(0x3a, ...memarg(ins, 0));
     case "f32.store":
-      return bytes(0x38, ...u32(ins.align ?? 2), ...u32(ins.offset ?? 0));
+      return bytes(0x38, ...memarg(ins, 2));
     case "f64.store":
-      return bytes(0x39, ...u32(ins.align ?? 3), ...u32(ins.offset ?? 0));
+      return bytes(0x39, ...memarg(ins, 3));
     case "f32.demote_f64":
       return [0xb6];
     case "f64.promote_f32":
@@ -640,15 +648,14 @@ function encodeInstr(ins, ctx) {
     case "i64.trunc_sat_f64_u":
       return bytes(0xfc, 0x07);
     case "memory.size":
-      return bytes(0x3f, 0x00);
+      return bytes(0x3f, u32(ins.mem ?? 0));
     case "memory.grow":
-      return bytes(0x40, 0x00);
+      return bytes(0x40, u32(ins.mem ?? 0));
     case "memory.copy":
-      // 0xfc 0x0a destMem=0 srcMem=0
-      return bytes(0xfc, 0x0a, 0x00, 0x00);
+      // 0xfc 0x0a, then the memory copied into and the one copied from.
+      return bytes(0xfc, 0x0a, u32(ins.mem ?? 0), u32(ins.srcMem ?? ins.mem ?? 0));
     case "memory.fill":
-      // 0xfc 0x0b mem=0
-      return bytes(0xfc, 0x0b, 0x00);
+      return bytes(0xfc, 0x0b, u32(ins.mem ?? 0));
     case "struct.new":
       return bytes(0xfb, 0x00, ...u32(ins.typeIdx));
     case "struct.get":

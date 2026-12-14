@@ -1,0 +1,4 @@
+memory64 big 1..4
+
+export fn f(p: i32) -> f64
+  big.load_f64(p)

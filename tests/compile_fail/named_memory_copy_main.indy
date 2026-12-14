@@ -1,0 +1,4 @@
+memory scratch 1..4
+
+export fn f()
+  scratch.copy_in(0, 0, 4)

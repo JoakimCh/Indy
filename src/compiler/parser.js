@@ -1245,8 +1245,15 @@ class Parser {
   }
 
   parseMemory() {
-    const start = this.expect("MEMORY");
-    const maxWasm32Pages = 65536;
+    // `memory64 big 1..N`: a named memory whose addresses are i64.
+    const wide = this.at("IDENT") && this.peek().value === "memory64";
+    const start = wide ? this.advance() : this.expect("MEMORY");
+    // `memory scratch 1..N`: a second memory, used as scratch.load_i32(p).
+    let name = null;
+    if (this.at("IDENT")) name = this.advance().value;
+    else if (wide) throw new ParseError("memory64 needs a name: memory64 big 1..N, used as big.load_i32(p)", start.line, start.col);
+    // A 64-bit memory can hold 2^64 bytes: 2^48 pages of 64 KiB.
+    const maxWasm32Pages = wide ? 2 ** 48 : 65536;
     const initialTok = this.expect("INT", "expected memory size in pages (64KiB)");
     const initial = initialTok.value;
     if (initial < 1) {
@@ -1272,10 +1279,11 @@ class Parser {
     if (this.at("IDENT") && this.peek().value === "shared") {
       const word = this.advance();
       if (max === null) throw new ParseError("shared memory needs a maximum: memory 1..N shared", word.line, word.col);
+      if (name !== null) throw new ParseError("only the main memory can be shared", word.line, word.col);
       shared = true;
     }
     this.expect("NEWLINE", "expected newline after memory");
-    return ast.memoryDef(initial, max, spanOf(start), shared);
+    return ast.memoryDef(initial, max, spanOf(start), shared, name, wide);
   }
 
   parseFnSignature() {
@@ -1411,6 +1419,7 @@ class Parser {
       modules: [],
       tests: [],
       memory: null,
+      memories: [],
     };
   }
 
@@ -1434,7 +1443,7 @@ class Parser {
     this.expect("INDENT", "expected indented module body");
     const inner = this.parseItems({ nested: true });
     this.expect("DEDENT", "expected dedent after module");
-    if (inner.imports.length || inner.modules.length || inner.memory) {
+    if (inner.imports.length || inner.modules.length || inner.memory || inner.memories.length) {
       throw new ParseError(
         "a module body cannot contain import, module, or memory",
         name.line,
@@ -1541,16 +1550,19 @@ class Parser {
       bucket.consts.push(this.parseConst(extras));
       return;
     }
-    if (this.at("MEMORY")) {
+    if (this.at("MEMORY") || (this.at("IDENT") && this.peek().value === "memory64")) {
+      const t = this.peek();
       if (isPub || globalNs || nested) {
-        const t = this.peek();
         throw new ParseError("memory belongs to the entry file", t.line, t.col);
       }
-      if (bucket.memory) {
-        const t = this.peek();
-        throw new ParseError("only one memory declaration is allowed", t.line, t.col);
+      const def = this.parseMemory();
+      if (def.name === null) {
+        if (bucket.memory) throw new ParseError("only one main memory is allowed; name the others: memory scratch 1..N", t.line, t.col);
+        bucket.memory = def;
+      } else {
+        if (bucket.memories.some((m) => m.name === def.name)) throw new ParseError(`memory '${def.name}' is declared twice`, t.line, t.col);
+        bucket.memories.push(def);
       }
-      bucket.memory = this.parseMemory();
       return;
     }
     if (this.at("EXPORT")) {
@@ -1607,6 +1619,7 @@ class Parser {
       consts: items.consts,
       vars: items.vars,
       memory: items.memory,
+      memories: items.memories,
       imports: items.imports,
       modules: items.modules,
       tests: items.tests,

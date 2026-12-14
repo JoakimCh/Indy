@@ -465,6 +465,11 @@ export function lower(program, ctx, optimize, checkOnly = false) {
   if (ctx.memory) {
     exports.push({ name: "memory", kind: "memory", index: 0 });
   }
+  // Each named memory is exported under its name, for JavaScript to read.
+  for (const memory of ctx.memories?.values() ?? []) {
+    if (exports.some((ex) => ex.name === memory.name)) err(`memory '${memory.name}' and an exported function share a name; rename one`, memory.span);
+    exports.push({ name: memory.name, kind: "memory", index: memory.index });
+  }
 
   // Memory builtins used?
   let usesMemory = false;
@@ -472,6 +477,7 @@ export function lower(program, ctx, optimize, checkOnly = false) {
     for (const ins of fn.body) {
       if (
         typeof ins.op === "string" &&
+        ins.mem === undefined &&
         (ins.op.startsWith("i32.load") ||
           ins.op.startsWith("i32.store") ||
           ins.op.startsWith("i64.load") ||
@@ -511,6 +517,7 @@ export function lower(program, ctx, optimize, checkOnly = false) {
     exports,
     start: funcIris.some((fn) => fn.name === "$start") ? "$start" : null,
     memory: ctx.memory,
+    memories: [...(ctx.memories?.values() ?? [])],
     globals: [
       ...(usesArena ? ctx.varList : ctx.varList.filter((v) => v.moduleName !== ARENA_MODULE)),
       ...tableGlobals.filter((g) => usedGlobals.has(g.gid)),

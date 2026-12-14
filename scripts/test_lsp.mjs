@@ -200,6 +200,18 @@ try {
   const bget = await request("textDocument/rename", { textDocument: { uri: twoUri }, position: { line: 16, character: 5 }, newName: "value" });
   assert.deepEqual(spots(bget.changes[twoUri]), [[11, 20], [16, 5]]);
 
+  // A named memory: its methods after the dot, and hover on a call.
+  const memUri = twoUri.replace(/\.indy$/, "_memory.indy");
+  const mem = ["memory 1", "memory64 big 1..8", "", "export fn f(p: i64) -> f64", "  big.load_f64(p)", ""].join("\n");
+  const memReady = nextNote("textDocument/publishDiagnostics", memUri);
+  send({ method: "textDocument/didOpen", params: { textDocument: { uri: memUri, languageId: "indy", version: 1, text: mem } } });
+  assert.deepEqual((await memReady).diagnostics, []);
+  const memItems = await request("textDocument/completion", { textDocument: { uri: memUri }, position: { line: 4, character: 6 } });
+  assert(["load_f64", "store_u8", "copy_in", "grow"].every((m) => memItems.some((i) => i.label === m)));
+  assert(!memItems.some((i) => i.label === "filter"), "only the memory's methods");
+  const memHover = await request("textDocument/hover", { textDocument: { uri: memUri }, position: { line: 4, character: 8 } });
+  assert.match(memHover?.contents.value ?? "", /load_f64/);
+
   // Signature help: the parameters of the call being typed.
   const sig = await request("textDocument/signatureHelp", { textDocument: { uri }, position: { line: 14, character: 20 } });
   assert.equal(sig.signatures[0].label, "fn area(side: i32) -> i32");

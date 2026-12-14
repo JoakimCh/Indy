@@ -1,0 +1,7 @@
+memory data 1
+
+fn data() -> i32
+  1
+
+export fn f() -> i32
+  data()
