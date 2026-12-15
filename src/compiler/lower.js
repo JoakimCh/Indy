@@ -194,8 +194,6 @@ export function lower(program, ctx, optimize, checkOnly = false) {
     });
   }
 
-  const importIndex = Object.fromEntries(imports.map((im, i) => [`${im.module}.${im.name}`, i]));
-
   const definedOrder = [];
   const isInline = (fn) => ctx.funcs.get(fn.name)?.inline;
   const isTemplate = (fn) => fn.typeParams || fn.ownerParams;
@@ -215,7 +213,6 @@ export function lower(program, ctx, optimize, checkOnly = false) {
     ensureLambdaHeap,
     ensureBoxHeap,
     funcIndex,
-    importIndex,
     heapTypes,
     funcs: ctx.funcs,
     optimize,

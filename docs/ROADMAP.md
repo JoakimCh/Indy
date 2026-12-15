@@ -39,8 +39,8 @@ The front end has a plan of its own, [FRONTEND_PLAN.md](FRONTEND_PLAN.md), with 
 
 - [x] **Share what never changes.** The library's declarations and function headers, and the table of built-in functions, are made once per process, frozen, and shared by every compile; type and parse errors carry no stack trace. A one-function program compiles in about 1.0 ms instead of 2.3, and the tests and examples about 17% faster.
 - [x] **Let V8 optimize the hot loops.** `analyze`'s loop over functions is a function of its own, `typeName` makes no closures, and the qualifying walk in `link.js` skips modules with nothing to rename. `analyze` takes about 40% less time, and compiling the tests and examples about 5% less.
-- [ ] **Check library headers once** instead of on every compile.
-- [ ] **Less garbage in checking:** no new `Map`s for a block that changes nothing.
+- [ ] **Check library headers once** instead of on every compile. On hold: about 3% of compile time, and a cache would have to replay how resolving a header makes generic instances.
+- [ ] **Less garbage.** Measured: no one place makes much of it, and the small cuts tried did not change compile time (see the plan).
 - [x] **A cheaper lexer:** operator tables made once, names read as one slice. Lexing takes about a third less time.
 - [ ] **A cheaper parse.**
 - [ ] **The check of generic bodies without a second parse.**
