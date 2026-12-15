@@ -361,8 +361,73 @@ export function nonNegative(expr, env, ctx, tools, state) {
   }
 }
 
+/**
+ * K[i] for a const table K and an index known only at run time: a load from
+ * the memory const tables live in. An index the code around it does not
+ * prove in range picks an address past that memory instead, so it traps
+ * as an array read would.
+ */
+export function emitTableRead(expr, c, env, ctx, tools, state) {
+  const { body } = state;
+  const { offset, shift, load, memory } = tools.tableAddress(c);
+  const length = c.table.values.length;
+  const range = indexRange(expr.index, env, ctx, state);
+  emitExpression(expr.index, env, ctx, tools, state, tyI32());
+  const scaled = shift ? [I.i32(shift), I.op("i32.shl")] : [];
+  if (range && range.min >= 0 && range.max < length) {
+    body.push(...scaled);
+  } else {
+    const at = state.addLocal(`$at${state.locals.length}`, tyI32(), true);
+    body.push(I.tee(at), ...scaled, I.i32(-1));
+    body.push(I.get(at), I.i32(length), I.op("i32.lt_u"), I.select());
+  }
+  body.push(I.mem(load, offset, shift, memory));
+}
+
+/**
+ * The smallest and largest values an i32 index can have, or null if not
+ * known: constants, counters of `for` ranges with constant bounds that the
+ * body does not change, and sums, differences, masks and shifts of those.
+ */
+export function indexRange(expr, env, ctx, state) {
+  const k = constValue(expr, env, ctx, state);
+  if (k !== null) return { min: k, max: k };
+  const self = (e) => indexRange(e, env, ctx, state);
+  if (expr?.kind === "Ident") {
+    const idx = state.localIndex?.get(expr.name);
+    if (idx === undefined || lookupName(expr.name, env, ctx)?.kind !== "local") return null;
+    return state.fnState?.rangeLocals?.get(idx) ?? null;
+  }
+  if (expr?.kind !== "Binary") return null;
+  const a = self(expr.left);
+  const b = self(expr.right);
+  const fits = (r) => (r.min >= -(2 ** 31) && r.max < 2 ** 31 ? r : null);
+  switch (expr.op) {
+    case "+": return a && b ? fits({ min: a.min + b.min, max: a.max + b.max }) : null;
+    case "-": return a && b ? fits({ min: a.min - b.max, max: a.max - b.min }) : null;
+    case "*": return a && b && a.min >= 0 && b.min >= 0 ? fits({ min: a.min * b.min, max: a.max * b.max }) : null;
+    case "&": {
+      // A mask that is not negative bounds the result, whatever the other side.
+      const masks = [a, b].filter((r) => r && r.min >= 0);
+      return masks.length ? { min: 0, max: Math.min(...masks.map((r) => r.max)) } : null;
+    }
+    case ">>":
+    case ">>>":
+      return a && b && a.min >= 0 && b.min === b.max && b.min >= 0 && b.min < 32 ? { min: a.min >> b.min, max: a.max >> b.min } : null;
+    case "%":
+      return a && b && a.min >= 0 && b.min === b.max && b.min > 0 ? { min: 0, max: Math.min(a.max, b.min - 1) } : null;
+    default:
+      return null;
+  }
+}
+
 /** The table of a top-level const array named by expr, or null. */
 export function constTableOf(expr, env, ctx) {
+  return constOf(expr, env, ctx)?.table ?? null;
+}
+
+/** The top-level const named by expr, or null. */
+export function constOf(expr, env, ctx) {
   let c = null;
   if (expr.kind === "Ident") {
     const hit = lookupName(expr.name, env, ctx);
@@ -373,7 +438,7 @@ export function constTableOf(expr, env, ctx) {
     const mod = moduleRecord(expr.object.name, env, ctx);
     if (mod?.consts.has(expr.name)) c = mod.consts.get(expr.name);
   }
-  return c?.table ?? null;
+  return c;
 }
 
 /**

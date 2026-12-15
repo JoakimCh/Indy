@@ -189,7 +189,7 @@ const STEP: f64 = 1.0 / f64(W)
 
 A const can use one declared below it, or one from a module (`math.SIDE`). A const that depends on itself, divides by zero, or calls a function is an error. A global variable can start from the same kind of expression, `global mut left: i32 = N`, or from [any value](#a-module-in-the-same-file).
 
-A `const` can also be an array of numbers, each a literal or a const expression. It is built once, when the program starts, and nothing can write into it. Use it for lookup tables such as round constants or S-boxes.
+A `const` can also be an array of numbers, each a literal or a const expression. It is part of the module, and nothing can write into it. Use it for lookup tables such as round constants or S-boxes.
 
 ```text
 const K: i32[] = [0x428a2f98, 0x71374491, 0xb5c0fbcf]
@@ -200,6 +200,8 @@ fn round_key(i: i32) -> i32
 ```
 
 `K[0] = 1` is an error. In an optimized build, `K[i]` with a known `i` becomes the number itself. A const array holds at most 10,000 numbers.
+
+`K[i]` reads the table from linear memory, as C reads its tables, each entry in the fewest bytes that hold every value: the S-box of AES takes one byte an entry. An index out of range panics with `index out of range`, as for any array. Where the compiler can see the index is in range, as for the counter of `for i in 0..64` over a 64-entry table, a masked `x & 255`, or `(i + 3) % 16` with that counter, the read is a single load with no check. The tables sit in pages after the ones the program asks for: with `memory 1..16` and tables that fit in one page, `memory_size()` starts at 2 and the memory can grow to 17 pages. A program without a `memory` line gets a memory of its own for them, which it does not export. Where the main memory is `shared` or `memory64`, the tables stay arrays in the Wasm heap instead. Using the whole table as a value, as in `sum(K)` or `let copy = K`, gives a copy, so code that writes into that copy cannot change the table; `for k in K` and `K.len` need no copy.
 
 A name exists from the line where it is declared until the end of that indented block. A name declared inside `if` is gone after the `if`. Declaring the same name twice in one block is an error. A name in an inner block can hide a name from an outer block; inside the inner block, the outer one is not visible.
 

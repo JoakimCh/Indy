@@ -11,7 +11,7 @@ const MEMORY_KINDS = new Set([IMM.MEMARG, IMM.MEMARG_EXACT, IMM.MEMORY, IMM.MEMO
 function refTypeName(t, nullable = false) {
   const nullTok = nullable ? "null " : "";
   if (t.kind === "struct") return `(ref ${nullTok}$${t.name})`;
-  if (t.kind === "array") return `(ref ${nullTok}$arr_${sanitize(typeName(t.element))})`;
+  if (t.kind === "array") return `(ref ${nullTok}$${t.readonly ? "const_" : ""}arr_${sanitize(typeName(t.element))})`;
   if (t.kind === "func") return `(ref ${nullTok}$${closureName(t)})`;
   if (t.kind === "sigref") return `(ref ${nullTok}$sig:${t.key})`;
   return "externref";
@@ -88,9 +88,9 @@ export function emitWat(ir) {
         lines.push(`${indent}(type $${ht.name} (func (param ${params})${results ? ` (result ${results})` : ""}))`);
       } else {
         const el = valTypeWat(ht.element);
-        const name = `arr_${sanitize(typeName(ht.element))}`;
+        const name = `${ht.mutable === false ? "const_" : ""}arr_${sanitize(typeName(ht.element))}`;
         ht.watName = name;
-        lines.push(`${indent}(type $${name} (array (mut ${el})))`);
+        lines.push(`${indent}(type $${name} (array ${ht.mutable === false ? el : `(mut ${el})`}))`);
       }
     }
     if (grouped) lines.push("  )");
@@ -110,6 +110,7 @@ export function emitWat(ir) {
   for (const m of ir.memories ?? []) {
     const limits = `${m.wide ? " i64" : ""} ${m.initial}${m.max != null ? ` ${m.max}` : ""}`;
     if (m.shared) lines.push(`  (import "indy:thread" "memory.${m.name}" (memory $${m.name}${limits} shared))`, `  (export "${m.name}" (memory $${m.name}))`);
+    else if (m.hidden) lines.push(`  (memory $${m.name}${limits})`);
     else lines.push(`  (memory $${m.name} (export "${m.name}")${limits})`);
   }
 
@@ -180,6 +181,11 @@ export function emitWat(ir) {
   const referenced = [...new Set(ir.functions.flatMap((fn) => fn.body.filter((ins) => ins.op === OP["ref.func"]).map((ins) => ins.x)))];
   if (referenced.length) lines.push(`  (elem declare func ${referenced.map((f) => `$${f}`).join(" ")})`);
 
+  for (const seg of ir.data ?? []) {
+    const text = [...seg.bytes].map((b) => `\\${b.toString(16).padStart(2, "0")}`).join("");
+    lines.push(`  (data (memory ${seg.memory}) (i32.const ${seg.offset}) "${text}")`);
+  }
+
   for (const ex of ir.exports) {
     if (ex.kind === "memory") continue; // already exported on (memory …)
     const fn = ir.functions[ex.index];
@@ -204,6 +210,8 @@ function localNames(fn) {
     return name;
   });
 }
+
+const SELECT_PLAIN = new Set(["i32", "u32", "i64", "u64", "f32", "f64", "bool", "enum", "memview", "memslice"]);
 
 function formatInstr(ins, op, ir) {
   const name = op.name;
@@ -247,8 +255,12 @@ function formatInstr(ins, op, ir) {
       return ins.a ? `${name} offset=${ins.a}` : name;
     case IMM.SHUFFLE:
       return `${name} ${ins.x.join(" ")}`;
-    case IMM.SELECT:
-      return `;; ${name}`;
+    case IMM.SELECT: {
+      // References need the typed form, numbers the plain one, as the assembler writes them.
+      const t = ins.x;
+      if (!t || typeof t === "string" || SELECT_PLAIN.has(t.kind)) return name;
+      return `${name} (result ${valTypeWat(t)})`;
+    }
     case IMM.BLOCK:
       return ins.x ? `block (result ${valTypeWat(ins.x)})` : "block";
     case IMM.LOOP:

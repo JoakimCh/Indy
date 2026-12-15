@@ -27,8 +27,9 @@ What is planned next, as a checklist. A box is ticked in the commit that finishe
 
 ## Code size
 
-- [x] **A build for small code.** `indy compile --small`, `build --small`, or `optimize: "size"` keeps the optimizer's rewrites but copies no loop bodies, and copies a function into its callers only where that makes the module smaller, or where it is small and the call sits in a loop. The tests and examples are a quarter smaller than the default optimized build and 13% smaller than the unoptimized one. Every hash and cipher kernel is smaller than Clang `-Os`, and all but SHA-256 and SHA-512 run as fast. `test_lang`, `test_compare` and the differential fuzzer run every program in this build as well.
-- [ ] **SHA-2 in the small build.** Its round loop reads `K[i]` from a GC array with a bounds check, where C loads from linear memory, and moves eight words between locals each round. Const tables in linear memory when the program has a memory, and unrolling by the rotation's period (8 rounds) instead of fully, would close the rest.
+- [x] **A build for small code.** `indy compile --small`, `build --small`, or `optimize: "size"` keeps the optimizer's rewrites but copies no loop bodies, and copies a function into its callers only where that makes the module smaller, or where it is small and the call sits in a loop. The tests and examples are a quarter smaller than the default optimized build and 13% smaller than the unoptimized one. Every hash and cipher kernel is smaller than Clang `-Os`, and together they run as fast as it, with none more than 7% slower. `test_lang`, `test_compare` and the differential fuzzer run every program in this build as well.
+- [x] **Const tables in linear memory.** `const` arrays are stored in pages after the main memory's, in the narrowest width that holds every entry, and a read whose index is provably in range is a single load. The small builds of SHA-256 and SHA-512 got 15–20% faster and 10% smaller. Using a whole table as a value now copies it, which fixed a program that could write into a table through a parameter.
+- [ ] **SHA-2 and AES in the small build.** They still run 3–7% slower than Clang `-Os`. SHA-2 moves eight words between locals each round; unrolling by the rotation's period (8 rounds) instead of fully would remove the moves.
 
 ## Compiler speed
 

@@ -91,6 +91,8 @@ exports.analyze(n);
 // After memory_grow(...), call mem.refresh() — old TypedArrays detach.
 ```
 
+A program's `const` arrays live in the pages after the ones it declares, so the exported memory can be a page or two larger than `memory 1..N` says; the bytes Indy code addresses start at 0 as before. A program without a `memory` line keeps its tables in a memory it does not export.
+
 A [named memory](LANGUAGE.md#more-memories) is exported under its own name: `memory scratch 1..4` gives `exports.scratch`, and `memViews(exports.scratch)` reads it. Exports that take or give a `memory64` address use `BigInt`, as for any `i64`.
 
 Indy `view_f32` / `view_u8` / … match `mem.f32` / `mem.u8` element indexing when the view base is 0 (or adjust the TypedArray `.subarray` / byte offset accordingly).

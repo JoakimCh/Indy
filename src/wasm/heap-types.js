@@ -6,7 +6,7 @@ export function heapTypeKey(type) {
   // A function value is a closure: a struct whose first field is the code.
   if (inner.kind === "func") return `struct:${closureName(inner)}`;
   if (inner.kind === "sigref") return `sig:${inner.key}`;
-  if (inner.kind === "array") return `array:${typeName(inner.element)}`;
+  if (inner.kind === "array") return `${inner.readonly ? "constarray" : "array"}:${typeName(inner.element)}`;
   return null;
 }
 

@@ -288,7 +288,7 @@ export async function toWat(bytes) {
   // A copy: a small Node Buffer is a view into a shared pool, and WABT reads
   // the whole backing store.
   const mod = wabt.readWasm(new Uint8Array(bytes), {
-    readDebugNames: true, bulk_memory: true, simd: true, multi_value: true, reference_types: true,
+    readDebugNames: true, bulk_memory: true, simd: true, multi_value: true, reference_types: true, multi_memory: true,
   });
   try {
     mod.generateNames();
@@ -307,8 +307,9 @@ export async function watProblem(text) {
   if (!(await toWat(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0]))) || /\((array|struct|sub|rec)\b/.test(text)) return null;
   let mod;
   try {
-    mod = wabt.parseWat("indy.wat", text, { bulk_memory: true, simd: true, multi_value: true, reference_types: true });
-    mod.validate();
+    const features = { bulk_memory: true, simd: true, multi_value: true, reference_types: true, multi_memory: true };
+    mod = wabt.parseWat("indy.wat", text, features);
+    mod.validate(features);
     return null;
   } catch (e) {
     return e.message.split("\n").slice(0, 3).join(" ");

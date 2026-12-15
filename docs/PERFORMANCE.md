@@ -2,36 +2,66 @@
 
 Four benchmarks, each run in Node. C is compiled by Clang to `wasm32` and run in the same Node, so both languages reach the same V8 backend, and the differences come from the Wasm each compiler hands it.
 
-- [Hashes and ciphers against C](#hashes-and-ciphers-against-c): thirteen real kernels, written the same way in Indy and in C.
-- [Small builds against C](#small-builds-against-c): the same kernels from Indy's build for small code and Clang `-Os`.
+- [Hashes and ciphers against C](#hashes-and-ciphers-against-c): thirteen real kernels, written the same way in Indy and in C, each in Indy's fast and small builds and Clang's `-O3` and `-Os`.
 - [Small kernels against JavaScript and C](#small-kernels-against-javascript-and-c): four loops, one of them almost nothing but calls.
 - [Particles: layout and SIMD](#particles-layout-and-simd): one simulation step, in several data layouts and with SIMD.
 - [Swarm: Indy, JavaScript, and a shader](#swarm-indy-javascript-and-a-shader): particle life with a neighbor grid, against the same code in JavaScript and an all-pairs WebGL2 shader.
 
-The first three sections are written by their scripts, between the comments that mark them. Compile time is measured on its own, with `node scripts/bench_compile.mjs`.
+The first two sections are written by their scripts, between the comments that mark them. Compile time is measured on its own, with `node scripts/bench_compile.mjs`.
 
 <!-- begin: bench_compare -->
 ## Hashes and ciphers against C
 
-Node v22.23.5 on linux x64, 2026-12-13. Both sides compile straight to V8's optimizing tier (`--no-liftoff`). Each kernel processes 1,048,576 bytes per call. Throughput is the fastest of fifteen samples taken after a warmup, alternating Indy and C so both see the same machine load. C is Clang `-O3 -mbulk-memory` for `wasm32`, run in the same Node. “Indy / C” divides Indy's time by C's, so 1.00× is a tie and 2.00× means Indy takes twice as long.
+Node v22.23.5 on linux x64, 2026-12-15. Every module compiles straight to V8's optimizing tier (`--no-liftoff`). Each kernel processes 1,048,576 bytes per call. Four builds of each kernel run in turn, so all see the same machine load, and each keeps the fastest of fifteen samples taken after a warmup:
 
-Before timing, both results must match the reference: `node:crypto`, `zlib`, or a JavaScript version checked against published vectors. `node scripts/test_compare.mjs` checks many more lengths.
+- **Indy fast** is the default optimized build (`indy compile`).
+- **Indy small** is the build for small code (`indy compile --small`, or `optimize: "size"`).
+- **C -O3** and **C -Os** are Clang `-O3 -mbulk-memory` and `-Os -mbulk-memory` for `wasm32`, run in the same Node.
 
-| Kernel | Indy MB/s | C MB/s | Indy / C | Indy bytes | C bytes |
-|---|---:|---:|---:|---:|---:|
-| FNV-1a 32 | 697 | 686 | 0.99× | 169 | 573 |
-| CRC-32 | 883 | 891 | 1.01× | 525 | 1,076 |
-| MurmurHash3 x86_32 | 2580 | 2451 | 0.95× | 366 | 624 |
-| xxHash32 | 5425 | 5513 | 1.02× | 535 | 923 |
-| SipHash-2-4 | 1882 | 1871 | 0.99× | 806 | 1,166 |
-| MD5 | 366 | 355 | 0.97× | 1,154 | 1,785 |
-| SHA-1 | 313 | 259 | 0.83× | 3,772 | 2,211 |
-| SHA-256 | 232 | 188 | 0.81× | 14,085 | 2,747 |
-| SHA-512 | 311 | 289 | 0.93× | 8,580 | 4,380 |
-| SHA3-256 | 340 | 337 | 0.99× | 1,971 | 2,616 |
-| BLAKE2s-256 | 414 | 352 | 0.85× | 7,736 | 2,398 |
-| ChaCha20 | 509 | 527 | 1.04× | 1,383 | 1,917 |
-| AES-128-CTR | 207 | 185 | 0.89× | 4,097 | 2,752 |
+Before timing, every result must match the reference: `node:crypto`, `zlib`, or a JavaScript version checked against published vectors. `node scripts/test_compare.mjs` checks many more lengths.
+
+Throughput in MB/s, higher is better. The fastest build of each kernel is in bold, with any build within 1% of it, which is within the noise.
+
+| Kernel | Indy fast | Indy small | C -O3 | C -Os |
+|---|---:|---:|---:|---:|
+| FNV-1a 32 | **834** | **834** | **835** | **836** |
+| CRC-32 | **1062** | **1061** | **1058** | **1060** |
+| MurmurHash3 x86_32 | **3128** | **3133** | 2903 | 2880 |
+| xxHash32 | **6608** | **6583** | **6594** | **6581** |
+| SipHash-2-4 | 2239 | **2270** | **2263** | **2259** |
+| MD5 | **443** | **442** | 438 | **439** |
+| SHA-1 | **387** | 306 | 311 | 259 |
+| SHA-256 | **277** | 220 | 224 | 226 |
+| SHA-512 | **385** | 332 | 340 | 339 |
+| SHA3-256 | **412** | 407 | 399 | 395 |
+| BLAKE2s-256 | **489** | 401 | 417 | 376 |
+| ChaCha20 | 598 | 599 | **626** | 548 |
+| AES-128-CTR | **253** | 206 | 223 | 220 |
+
+Module size in bytes, lower is better; the smallest build of each kernel is in bold.
+
+| Kernel | Indy fast | Indy small | C -O3 | C -Os |
+|---|---:|---:|---:|---:|
+| FNV-1a 32 | **169** | **169** | 573 | 405 |
+| CRC-32 | 537 | **500** | 1,076 | 792 |
+| MurmurHash3 x86_32 | **366** | **366** | 624 | 624 |
+| xxHash32 | **535** | **535** | 923 | 835 |
+| SipHash-2-4 | 806 | **779** | 1,166 | 1,045 |
+| MD5 | **964** | **964** | 1,785 | 1,598 |
+| SHA-1 | 3,772 | **907** | 2,211 | 1,307 |
+| SHA-256 | 14,078 | **1,310** | 2,747 | 1,677 |
+| SHA-512 | 8,377 | **1,824** | 4,380 | 2,246 |
+| SHA3-256 | 1,967 | **1,642** | 2,616 | 2,128 |
+| BLAKE2s-256 | 7,729 | **1,755** | 2,398 | 2,131 |
+| ChaCha20 | **1,383** | **1,383** | 1,917 | 1,463 |
+| AES-128-CTR | 3,737 | **1,732** | 2,752 | 2,517 |
+
+Each Indy build against each C build, as the geometric mean over the kernels of Indy's time, or bytes, divided by C's. 1.00× is a tie, and below 1.00× Indy is faster, or smaller.
+
+| | Time vs C -O3 | Time vs C -Os | Bytes vs C -O3 | Bytes vs C -Os |
+|---|---:|---:|---:|---:|
+| Indy fast | 0.93× | 0.90× | 0.98× | 1.26× |
+| Indy small | 1.01× | 0.97× | 0.53× | 0.69× |
 
 ### What lets Indy keep up
 
@@ -39,7 +69,7 @@ Each Indy kernel is written in plain Indy, and the C twin in plain portable C. N
 
 - **Integer builtins.** `rotl`, `rotr`, `bswap`, `>>>`, and the unsigned operations are single instructions or short sequences, not calls.
 - **Wide memory access.** `load_i64`, `store_i64`, `view_u16`, and `view_i64` read a whole word at once.
-- **`const` arrays.** Round constants and S-boxes are immutable tables. When the index is known, the entry is folded into a literal.
+- **`const` arrays.** Round constants and S-boxes are immutable tables, stored in linear memory in the narrowest width that holds every entry, as C stores them. When the index is known, the entry is folded into a literal. When the compiler can prove the index in range, as with a loop counter or a masked value, the read is a single load; otherwise one compare guards it.
 - **`mut` parameters.** A quarter round or mixing step can update the caller's locals directly. An optimized build copies a small one into the call site, so 16 cipher words stay in Wasm locals instead of an array.
 - **Full unrolling.** A `for` loop with constant bounds is copied once per step when the counter selects a table entry, a view slot, or an address. Then table reads become literals and addresses become fixed instruction offsets.
 - **Address folding.** A constant part of an address, such as `base + 16`, moves into the load or store instruction's offset.
@@ -47,34 +77,10 @@ Each Indy kernel is written in plain Indy, and the C twin in plain portable C. N
 - **Cleanup after inlining and unrolling.** A counter that unrolling made constant folds into the code around it, so `if i & 3 == 0` in an unrolled loop disappears where it is false. Values nobody reads, code that cannot run, blocks nothing branches to, and unused locals are dropped. Locals whose values are never live at the same time share one slot, so an unrolled SHA-256 needs 14 locals rather than hundreds.
 - **Inlining.** Small functions are copied into their callers. A function called from one place moves there and is dropped, unless it is large and that place is a loop, where V8 runs the call faster.
 
-Before these changes, SHA-3 took 3.7× as long as C, BLAKE2s 2.5×, and ChaCha20 4.5×. Where Indy now runs ahead, as on SHA-256 and BLAKE2s, it has unrolled round loops that Clang keeps rolled. The cost is size: compare the byte columns. Both sides run on the same V8 backend, so the differences come from the Wasm each compiler hands it.
+Before these changes, SHA-3 took 3.7× as long as C, BLAKE2s 2.5×, and ChaCha20 4.5×. Where the fast build runs ahead, as on SHA-1, SHA-256 and BLAKE2s, it has unrolled round loops that Clang keeps rolled; the cost is size. The small build unrolls no loops, and copies a function into its callers only where that makes the module smaller, or where the function is small and the call sits in a loop: there a call costs more time than the copy costs bytes. All four builds run on the same V8 backend, so the differences come from the Wasm each compiler hands it.
 
 The sources are in [tests/compare](../tests/compare). Re-run with `node scripts/bench_compare.mjs`, or add `--write docs/PERFORMANCE.md` to refresh this section. To see why one side is faster, `node scripts/compare_wat.mjs` writes both modules as WAT to `dist/wat` and counts their instructions, locals, loads, stores, branches, and calls.
 <!-- end: bench_compare -->
-
-<!-- begin: bench_compare_small -->
-## Small builds against C
-
-The same kernels and method as above, with Indy's build for small code (`indy compile --small`, or `optimize: "size"`) against Clang `-Os -mbulk-memory`. Node v22.23.5, 2026-12-15.
-
-| Kernel | Indy MB/s | C MB/s | Indy / C | Indy bytes | C bytes |
-|---|---:|---:|---:|---:|---:|
-| FNV-1a 32 | 813 | 822 | 1.01× | 169 | 405 |
-| CRC-32 | 1057 | 1057 | 1.00× | 500 | 792 |
-| MurmurHash3 x86_32 | 3053 | 2743 | 0.90× | 366 | 624 |
-| xxHash32 | 6346 | 5949 | 0.94× | 535 | 835 |
-| SipHash-2-4 | 2305 | 2259 | 0.98× | 779 | 1,045 |
-| MD5 | 278 | 227 | 0.82× | 1,154 | 1,598 |
-| SHA-1 | 295 | 240 | 0.81× | 907 | 1,307 |
-| SHA-256 | 183 | 213 | 1.16× | 1,440 | 1,677 |
-| SHA-512 | 280 | 333 | 1.19× | 2,027 | 2,246 |
-| SHA3-256 | 376 | 377 | 1.00× | 1,646 | 2,128 |
-| BLAKE2s-256 | 352 | 352 | 1.00× | 1,943 | 2,131 |
-| ChaCha20 | 593 | 549 | 0.92× | 1,383 | 1,463 |
-| AES-128-CTR | 200 | 208 | 1.04× | 2,194 | 2,517 |
-
-A small build unrolls no loops, and copies a function into its callers only where that makes the module smaller, or where the function is small and the call sits in a loop: there a call costs more time than the copy costs bytes. Where Indy is slower, on SHA-256 and SHA-512, each round reads its constant from a GC array with a bounds check, while C loads it from linear memory. Re-run with `node scripts/bench_compare.mjs --small --write docs/PERFORMANCE.md`.
-<!-- end: bench_compare_small -->
 
 <!-- begin: bench -->
 ## Small kernels against JavaScript and C

@@ -1,4 +1,5 @@
 /** From checked functions to the Wasm module: heap types, imports, helpers the compiler writes, and each function's body. */
+import { TABLES_MEMORY } from "./memories.js";
 import { TypeError, typeError as err, resolveAstType, typeName, tyI32, tyVoid, tyExtern, isWide, wasmKind, isNullable, unwrapNullable, asNullable, refNeedsInit, reprType } from "./types.js";
 import { typeOfExpr, noteType } from "./check-expressions.js";
 import { optimizeFunctions } from "./optimize.js";
@@ -56,12 +57,13 @@ export function lower(program, ctx, optimize, checkOnly = false) {
     return idx;
   };
 
-  const ensureArrayHeap = (element) => {
-    const key = `array:${typeName(element)}`;
+  // A const table's array is read-only, so V8 may keep its reads in registers.
+  const ensureArrayHeap = (element, readonly = false) => {
+    const key = `${readonly ? "constarray" : "array"}:${typeName(element)}`;
     if (heapIndex.has(key)) return heapIndex.get(key);
     const idx = heapTypes.length;
     heapIndex.set(key, idx);
-    heapTypes.push({ kind: "array", name: key, element, mutable: true });
+    heapTypes.push({ kind: "array", name: key, element, mutable: !readonly });
     ensureTypeHeap(element);
     return idx;
   };
@@ -132,17 +134,6 @@ export function lower(program, ctx, optimize, checkOnly = false) {
   const eager = [...ctx.structs.values()].filter((s) => !s.typeParams?.length && !s.interface && !s.name.startsWith("$std."));
   for (const struct of eager) ensureStructHeap(struct.name);
 
-  const tableGlobals = [];
-  for (const c of ctx.consts.values()) {
-    if (!c.table) continue;
-    const typeIdx = ensureArrayHeap(c.table.element);
-    tableGlobals.push({
-      gid: c.tableGid,
-      type: c.table.type,
-      mutable: false,
-      literal: { kind: "array", typeIdx, element: wasmKind(c.table.element), values: c.table.values },
-    });
-  }
 
   // Intern string consts from top-level const defs.
   for (const c of ctx.consts.values()) {
@@ -203,6 +194,31 @@ export function lower(program, ctx, optimize, checkOnly = false) {
     definedOrder.push(fn.name);
   }
 
+  // Const tables read at a run-time index live in a memory of their own,
+  // where a read is one load: an array read checks its index against the
+  // array's length, which a load does not need when the loop proves it.
+  const tableLayouts = new Map();
+  const tableBytes = [];
+  const tableHome = tablesHome(ctx);
+  const tableBase = tableHome === "main" ? ctx.memory.initial * 65536 : 0;
+  /** Where c's numbers are, or null where tables stay arrays. */
+  const tableAddress = (c) => {
+    if (!tableHome) return null;
+    if (!tableLayouts.has(c.tableGid)) {
+      const layout = tableLayout(c.table);
+      while (tableBytes.length % layout.size) tableBytes.push(0);
+      tableLayouts.set(c.tableGid, { ...layout, offset: tableBase + tableBytes.length, memory: tableHome === "main" ? null : TABLES_MEMORY });
+      const view = new DataView(new ArrayBuffer(8));
+      for (const value of c.table.values) {
+        if (layout.kind === "f64") view.setFloat64(0, value, true);
+        else if (layout.kind === "f32") view.setFloat32(0, value, true);
+        else view.setBigInt64(0, BigInt(value), true);
+        for (let i = 0; i < layout.size; i++) tableBytes.push(view.getUint8(i));
+      }
+    }
+    return tableLayouts.get(c.tableGid);
+  };
+
   // Functions the compiler writes itself, such as the text of an enum.
   const generated = new Set();
   const helperTools = () => ({
@@ -220,6 +236,7 @@ export function lower(program, ctx, optimize, checkOnly = false) {
     small: optimize === "size",
     helper,
     boundary,
+    tableAddress,
   });
 
   // Function values at the JavaScript boundary. An Indy closure goes out as
@@ -459,6 +476,19 @@ export function lower(program, ctx, optimize, checkOnly = false) {
     }
   }
   const usedImports = imports.filter((im) => usedKeys.has(`${im.module}.${im.name}`));
+  // A const table is also an array only where something uses it whole or
+  // loops over it; its reads at an index are loads from the tables' memory.
+  const tableGlobals = [];
+  for (const c of ctx.consts.values()) {
+    if (!c.table || !usedGlobals.has(c.tableGid)) continue;
+    const typeIdx = ensureArrayHeap(c.table.element, true);
+    tableGlobals.push({
+      gid: c.tableGid,
+      type: { ...c.table.type, readonly: true },
+      mutable: false,
+      literal: { kind: "array", typeIdx, element: wasmKind(c.table.element), values: c.table.values },
+    });
+  }
 
   const exports = [];
   for (const name of definedOrder) {
@@ -481,11 +511,19 @@ export function lower(program, ctx, optimize, checkOnly = false) {
   // name; here they get its index. Instructions can be shared between
   // functions, so each tagged one is replaced, not changed.
   const namedMemory = (ins) => typeof ins.x === "string" && MEMORY_KINDS.has(OP_LIST[ins.op].imm);
+  const tablePages = Math.ceil(tableBytes.length / 65536);
+  const tablesMemory = tableBytes.length && tableHome === "own"
+    ? { name: TABLES_MEMORY, initial: tablePages, max: tablePages, hidden: true, index: 0 }
+    : null;
+  // In the program's own memory, the tables take pages after the ones it declares.
+  const mainMemory = tableBytes.length && tableHome === "main"
+    ? { ...ctx.memory, initial: ctx.memory.initial + tablePages, max: ctx.memory.max == null ? null : ctx.memory.max + tablePages }
+    : ctx.memory;
   for (const fn of funcIris) {
     if (!fn.body.some(namedMemory)) continue;
     fn.body = fn.body.map((ins) => {
       if (!namedMemory(ins)) return ins;
-      const memory = ctx.memories?.get(ins.x);
+      const memory = ins.x === TABLES_MEMORY ? tablesMemory : ctx.memories?.get(ins.x);
       if (!memory) err(`there is no memory '${ins.x}'; declare it with memory ${ins.x} 1..N`, { line: 1, col: 1 });
       const out = ins.copy();
       out.x = memory.index;
@@ -521,11 +559,12 @@ export function lower(program, ctx, optimize, checkOnly = false) {
     tags: funcIris.some((fn) => fn.body.some((ins) => ins.op === OP["try_table"])) ? [{ module: "indy:panic", name: "tag", key: "indy:panic.tag", params: ["externref"] }] : [],
     exports,
     start: funcIris.some((fn) => fn.name === "$start") ? "$start" : null,
-    memory: ctx.memory,
-    memories: [...(ctx.memories?.values() ?? [])],
+    memory: mainMemory,
+    memories: [...(ctx.memories?.values() ?? []), ...(tablesMemory ? [tablesMemory] : [])],
+    data: tableBytes.length ? [{ memory: 0, offset: tableBase, bytes: Uint8Array.from(tableBytes) }] : [],
     globals: [
       ...(usesArena ? ctx.varList : ctx.varList.filter((v) => v.moduleName !== ARENA_MODULE)),
-      ...tableGlobals.filter((g) => usedGlobals.has(g.gid)),
+      ...tableGlobals,
     ],
   };
 }
@@ -582,6 +621,43 @@ export function wasmValType(t) {
     default:
       throw new TypeError(`cannot lower type ${typeName(t)}`);
   }
+}
+
+/**
+ * How a const table's numbers are stored in the tables' memory: integers in
+ * the fewest bytes that hold every value, read back with a load that widens
+ * them, so a table of bytes takes one byte each.
+ */
+function tablesHome(ctx) {
+  const tables = [...ctx.consts.values()].filter((c) => c.table);
+  if (!tables.length) return null;
+  // Every table, as if each were read, each at the widest alignment.
+  const most = tables.reduce((n, c) => n + 8 + c.table.values.length * tableLayout(c.table).size, 0);
+  const pages = Math.ceil(most / 65536);
+  const memory = ctx.memory;
+  if (!memory) return ctx.memories?.size ? null : "own";
+  // A 64-bit memory takes i64 addresses; a shared one is set up again by each
+  // thread's instance. There the tables stay arrays.
+  if (memory.shared || memory.wide) return null;
+  return memory.initial + pages <= 65536 && (memory.max == null || memory.max + pages <= 65536) ? "main" : null;
+}
+
+export function tableLayout(table) {
+  const kind = wasmKind(table.element);
+  if (kind === "f32" || kind === "f64") {
+    const size = kind === "f64" ? 8 : 4;
+    return { kind, size, shift: Math.log2(size), load: `${kind}.load` };
+  }
+  const bits = kind === "i64" ? 64 : 32;
+  const values = table.values.map((v) => BigInt.asIntN(bits, BigInt(v)));
+  const fits = (n, signed) => values.every((v) => (signed ? BigInt.asIntN(n, v) : BigInt.asUintN(n, v)) === v);
+  for (const size of bits === 64 ? [1, 2, 4] : [1, 2]) {
+    for (const signed of [false, true]) {
+      if (fits(size * 8, signed)) return { kind, size, shift: Math.log2(size), load: `${kind}.load${size * 8}_${signed ? "s" : "u"}` };
+    }
+  }
+  const size = bits / 8;
+  return { kind, size, shift: Math.log2(size), load: `${kind}.load` };
 }
 
 /**
@@ -705,6 +781,8 @@ export function lowerFunctionOnce(fn, ctx, tools, boxedNames, report) {
     expandInline: null,
     constLocals: new Map(),
     nonNegLocals: new Set(),
+    // Locals whose value stays in a known range: { min, max }.
+    rangeLocals: new Map(),
     self: fn.name,
     mutResults: fn.params.flatMap((p, i) => (p.mutable ? [i] : [])),
     // mut variables a lambda uses: by name, then by local once declared.

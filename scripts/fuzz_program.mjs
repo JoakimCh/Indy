@@ -488,7 +488,16 @@ export class Program {
     }
     // Linear memory.
     const x = a();
-    const kind = this.pick(["i32", "u8", "i8", "u16", "i16", "view"]);
+    const kind = this.pick(["i32", "u8", "i8", "u16", "i16", "view", "table"]);
+    if (kind === "table") {
+      const form = this.below(6);
+      if (form === 0) return { i: `TAB[${x.i} & 7]`, j: `TAB[${x.j} & 7]` };
+      if (form === 1) return { i: `TAB[(${x.i} & 3) + 4]`, j: `TAB[(${x.j} & 3) + 4]` };
+      if (form === 2) return { i: `TAB[${x.i} >>> 29]`, j: `TAB[${x.j} >>> 29]` };
+      if (form === 3) return { i: `i32(TABF[${x.i} & 3] * 4.0)`, j: `sat32(TABF[${x.j} & 3] * 4)` };
+      if (form === 4) return { i: `(poke(TAB, ${x.i}) + TAB[0])`, j: `((poke(TAB, ${x.j}) + TAB[0]) | 0)` };
+      return { i: "TAB.len", j: "8" };
+    }
     if (kind === "i32") return { i: `load_i32((${x.i} & 1023) * 4)`, j: `mem.getInt32((${x.j} & 1023) * 4, true)` };
     if (kind === "view") return { i: `view_i32(0)[${x.i} & 1023]`, j: `mem.getInt32((${x.j} & 1023) * 4, true)` };
     const getter = { u8: "Uint8", i8: "Int8", u16: "Uint16", i16: "Int16" }[kind];
@@ -1998,6 +2007,17 @@ export class Program {
     this.line(1, "f(f(x))", null);
     this.line(0, "", null);
     this.js.push("const twice = (f, x) => f(f(x));");
+    // Const tables, read at indices known only at run time, and passed to a
+    // function that writes into the copy it gets.
+    const ints = Array.from({ length: 8 }, () => this.pick([0, 1, 7, -1, -100, 255, 1000003, 2147483647, -2147483647, 65535]));
+    const floats = Array.from({ length: 4 }, () => this.pick([0.5, -2.25, 1000.125, 0, -0.75, 3]));
+    this.line(0, `const TAB: i32[] = [${ints.join(", ")}]`, `const TAB = [${ints.join(", ")}];`);
+    this.line(0, `const TABF: f64[] = [${floats.map((f) => (Number.isInteger(f) ? `${f}.0` : String(f))).join(", ")}]`, `const TABF = [${floats.join(", ")}];`);
+    this.line(0, "", null);
+    this.line(0, "fn poke(a: i32[], v: i32) -> i32", "const poke = (a, v) => (v + a.length) | 0;");
+    this.line(1, "a[0] = v", null);
+    this.line(1, "a[0] + a.len", null);
+    this.line(0, "", null);
 
     // Functions that give an Option, and one that passes None on with ?.
     for (let m = this.below(2); m >= 0; m--) {

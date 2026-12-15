@@ -6,7 +6,7 @@ import { lookupName, moduleRecord, visibleMember } from "./resolve-names.js";
 import { vectorOperator } from "./simd.js";
 import { conversionOp, integerLiteral } from "./analyze.js";
 import { emitArmTest, emitTry, emitValueEq, emitVariant, withArm } from "./emit-enums.js";
-import { constTableOf, constValue, emitArraySlice, emitIdiom, emitMemViewLoad, emitMemoryBuiltin, emitSimdCall, emitSliceLength, emitSliceRange } from "./emit-memory.js";
+import { constOf, constTableOf, constValue, emitArraySlice, emitTableRead, emitIdiom, emitMemViewLoad, emitMemoryBuiltin, emitSimdCall, emitSliceLength, emitSliceRange } from "./emit-memory.js";
 import { assertEqType, expandsAtCall, inlinableLambdas, mutArgLocal, stdCall } from "./emit-stmt.js";
 import { emitPrint, emitStr, emitStrOfTop, emitString } from "./emit-text.js";
 import { I } from "./ins.js";
@@ -190,6 +190,11 @@ export function emitExpression(expr, env, ctx, tools, state, expected = null) {
         break;
       }
       if (expr.name === "len" && objT.kind === "array") {
+        const table = constTableOf(expr.object, env, ctx);
+        if (table) {
+          body.push(I.i32(table.values.length));
+          break;
+        }
         emitExpression(expr.object, env, ctx, tools, state);
         body.push(I.op("array.len"));
         break;
@@ -233,6 +238,19 @@ export function emitExpression(expr, env, ctx, tools, state, expected = null) {
           body.push(I.num(`${wasmKind(table.element)}.const`, table.values[i]));
           break;
         }
+      }
+      const c = constOf(expr.object, env, ctx);
+      if (c?.tableGid && tools.tableAddress(c)) {
+        emitTableRead(expr, c, env, ctx, tools, state);
+        break;
+      }
+      if (c?.tableGid) {
+        // Where the tables cannot live in memory 0: the array, which is read-only.
+        const ti = tools.ensureArrayHeap(objT.element, true);
+        body.push(I.globalGet(c.tableGid));
+        emitExpression(expr.index, env, ctx, tools, state);
+        body.push(I.typed("array.get", ti));
+        break;
       }
       const typeIdx = tools.ensureArrayHeap(objT.element);
       emitExpression(expr.object, env, ctx, tools, state);
@@ -769,7 +787,9 @@ function floatConst(t, value) {
 export function emitConstValue(c, tools, body) {
   const init = c.init;
   if (c.tableGid) {
-    body.push(I.globalGet(c.tableGid));
+    // Nothing writes into a const table, so the table used whole, passed to
+    // a function or kept in a variable, is a copy of its own.
+    body.push(I.globalGet(c.tableGid), I.call(tableCopy(c.table.element, tools)));
     return;
   }
   if (init.kind === "IntLit") {
@@ -930,3 +950,15 @@ export function pushGlobalGet(body, v) {
   body.push(I.globalGet(v.gid));
   if (v.nonNullRead) body.push(I.op("ref.as_non_null"));
 }
+
+/** The helper that copies a const table into an array the copy's user may change. */
+function tableCopy(element, tools) {
+  const from = tools.ensureArrayHeap(element, true);
+  const to = tools.ensureArrayHeap(element);
+  return tools.helper(`$const.copy:${typeName(element)}`, [{ kind: "array", element, readonly: true }], { kind: "array", element }, (h) => {
+    const copy = h.addLocal("copy", { kind: "array", element });
+    h.body.push(I.get(0), I.op("array.len"), I.typed("array.new_default", to), I.tee(copy));
+    h.body.push(I.i32(0), I.get(0), I.i32(0), I.get(0), I.op("array.len"), I.arrayCopy(to, from), I.get(copy));
+  });
+}
+

@@ -105,6 +105,8 @@ add("f64.const", null, 0x44, IMM.F64, 0, 1, pure);
 for (const [name, code, align, pops, pushes] of [
   ["i32.load", 0x28, 2, 1, 1], ["i64.load", 0x29, 3, 1, 1], ["f32.load", 0x2a, 2, 1, 1], ["f64.load", 0x2b, 3, 1, 1],
   ["i32.load8_s", 0x2c, 0, 1, 1], ["i32.load8_u", 0x2d, 0, 1, 1], ["i32.load16_s", 0x2e, 1, 1, 1], ["i32.load16_u", 0x2f, 1, 1, 1],
+  ["i64.load8_s", 0x30, 0, 1, 1], ["i64.load8_u", 0x31, 0, 1, 1], ["i64.load16_s", 0x32, 1, 1, 1], ["i64.load16_u", 0x33, 1, 1, 1],
+  ["i64.load32_s", 0x34, 2, 1, 1], ["i64.load32_u", 0x35, 2, 1, 1],
   ["i32.store", 0x36, 2, 2, 0], ["i64.store", 0x37, 3, 2, 0], ["f32.store", 0x38, 2, 2, 0], ["f64.store", 0x39, 3, 2, 0],
   ["i32.store8", 0x3a, 0, 2, 0], ["i32.store16", 0x3b, 1, 2, 0],
 ]) {

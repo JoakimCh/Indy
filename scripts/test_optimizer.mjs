@@ -603,6 +603,62 @@ export fn both(n: i32) -> i64
   }
 }
 
+// Const tables read at a run-time index are loads from a memory of their
+// own. A loop between constants needs no check; any other index is checked,
+// and one out of range traps as an array read would.
+{
+  const src = [
+    "const K: i32[] = [10, 20, 30, 40]",
+    "const D: f64[] = [0.5, 1.5]",
+    "export fn at(i: i32) -> i32", "  K[i]",
+    "export fn dat(i: i32) -> f64", "  D[i]",
+    "export fn total() -> i32", "  mut s = 0", "  for i in 0..4", "    s += K[i] * K[3 - i]", "  s",
+    "export fn copy_len() -> i32", "  let k = K", "  k[0] = 7", "  k[0] + k.len + K[0]",
+  ].join("\n");
+  for (const optimize of [true, false, "size"]) {
+    const result = compile(src, { optimize });
+    const e = await instantiate(src, optimize);
+    assert.equal(e.at(3), 40);
+    assert.equal(e.dat(1), 1.5);
+    assert.equal(e.total(), 10 * 40 + 20 * 30 + 30 * 20 + 40 * 10);
+    assert.equal(e.copy_len(), 7 + 4 + 10, "using a table whole gives a copy of it");
+    for (const i of [4, -1, 2147483647, -2147483648]) {
+      assert.throws(() => e.at(i), /out of bounds/, `K[${i}] traps`);
+      assert.throws(() => e.dat(i), /out of bounds/, `D[${i}] traps`);
+    }
+    const body = (name) => result.wat.split("(func $").find((f) => f.startsWith(name + " "));
+    assert.match(body("at"), /i32\.load8_u \d+/, "K[i] is a load from the tables' memory, a byte each for small numbers");
+    assert.match(body("at"), /select/, "an index not known to be in range is checked");
+    if (optimize !== "size" && optimize) continue; // the default build unrolls the loop
+    assert.doesNotMatch(body("total"), /select/, "a loop between constants proves its index in range");
+    assert.doesNotMatch(body("total"), /array\.get/);
+  }
+  // With a memory of its own, the program keeps the pages it declares and
+  // the tables follow them; a let keeps the range it was bound to.
+  const withMemory = [
+    "memory 2..4",
+    "const SIGMA: i32[] = [3, 1, 2, 0, 1, 0, 3, 2]",
+    "export fn pages() -> i32", "  memory_size()",
+    "export fn mixed(x: i32) -> i32", "  mut s = 0", "  for r in 0..2", "    let base = r * 4", "    s = s * 10 + SIGMA[base + (x & 3)]", "  s",
+  ].join("\n");
+  for (const optimize of [true, false, "size"]) {
+    const { wat } = compile(withMemory, { optimize });
+    assert.match(wat, /\(memory \(export "memory"\) 3 5\)/, "one page for the tables, after the program's two");
+    assert.match(wat, /\(data \(memory 0\) \(i32\.const 131072\)/);
+    if (optimize === "size") assert.doesNotMatch(wat.split("(func $mixed")[1], /select/, "r * 4 + (x & 3) is in range");
+    const e = await instantiate(withMemory, optimize);
+    assert.equal(e.pages(), 3);
+    assert.equal(e.mixed(5), 10 * 1 + 0);
+    assert.equal(e.mixed(2), 10 * 2 + 3);
+  }
+  // A shared or 64-bit memory keeps its tables as arrays.
+  for (const memory of ["memory 1..2 shared", "memory64 1..2"]) {
+    const { wat } = compile(`${memory}\nconst K: i32[] = [1, 2]\nexport fn at(i: i32) -> i32\n  K[i]\n`, { optimize: true });
+    assert.match(wat, /array\.get/, `${memory}: K[i] reads the array`);
+    assert.doesNotMatch(wat, /\(data/);
+  }
+}
+
 const large = await instantiate(manyFunctions + `export fn text() -> string\n  "${longString}"\n`, true);
 assert.equal(large.f0(), 0);
 assert.equal(large.f2999(), 2999);

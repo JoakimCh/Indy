@@ -11,7 +11,7 @@ import { assignableVar } from "./analyze.js";
 import { emitArmTest, withArm } from "./emit-enums.js";
 import { boxType, branchDepth, emitExpression, floatRemainder, numberOp, popLabel, pushLabel } from "./emit-expr.js";
 import { UNROLL_WHILE, emitForEach, emitForRange, emitPlainWhile, emitRotatedWhile, emitUnrolledWhile, hoistWhileInvariants } from "./emit-loops.js";
-import { constValue, emitMemViewAddr, emitMemViewStore, emitViewLoadAt, emitViewStoreAt, nonNegative } from "./emit-memory.js";
+import { constValue, indexRange, emitMemViewAddr, emitMemViewStore, emitViewLoadAt, emitViewStoreAt, nonNegative } from "./emit-memory.js";
 import { emitStr } from "./emit-text.js";
 import { didYouMean } from "./suggest.js";
 import { I } from "./ins.js";
@@ -417,6 +417,12 @@ export function emitStmtCode(stmt, ctxx) {
       if (tools.optimize && !stmt.mutable && (t.kind === "i32" || t.kind === "i64") &&
           nonNegative(stmt.init, env, ctx, tools, state)) {
         fnState.nonNegLocals.add(idx);
+      }
+      // A let keeps the range of what it was bound to, as `let s = r * 16`
+      // does for a counter r: then K[s + 15] can be proven in range.
+      if (!stmt.mutable && t.kind === "i32") {
+        const range = indexRange(stmt.init, env, ctx, state);
+        if (range) fnState.rangeLocals.set(idx, range);
       }
       env.types.set(stmt.name, t);
       declared.add(stmt.name);

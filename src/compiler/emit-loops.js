@@ -5,7 +5,7 @@ import { enumOf, indexMethod, typeOfExpr } from "./check-expressions.js";
 import { becomeMethodCall } from "./rewrite.js";
 import { lookupName } from "./resolve-names.js";
 import { emitExpression, popLabel, pushLabel } from "./emit-expr.js";
-import { constTableOf, constValue, emitSliceLength, emitViewLoad, nonNegative, nonNegativeLiteral } from "./emit-memory.js";
+import { constOf, constTableOf, constValue, emitSliceLength, emitViewLoad, nonNegative, nonNegativeLiteral } from "./emit-memory.js";
 import { restoreBinding, saveBinding } from "./emit-stmt.js";
 import { I } from "./ins.js";
 
@@ -405,6 +405,10 @@ export function emitForRange(stmt, ctxx, state) {
     collectAssigned(stmt.body.stmts, assigned);
     if (!assigned.has(stmt.name)) ctxx.fnState.nonNegLocals.add(idx);
   }
+  // A counter between two constants stays between them: K[i] needs no check.
+  const first = constValue(start, env, ctxx.ctx, state);
+  const last = constValue(end, env, ctxx.ctx, state);
+  if (first !== null && last !== null && first < last) ctxx.fnState.rangeLocals.set(idx, { min: first, max: last - 1 });
   body.push(I.block());
   pushLabel(state, "break");
   if (rotate) {
@@ -700,9 +704,13 @@ export function emitForEach(stmt, ctxx, state) {
   const isText = iterT.kind === "string";
   if (iterT.kind !== "array" && !isSlice && !isText) err(`for-in expects an array, slice, string, List, Map or Set, got ${typeName(iterT)}`, stmt.header.iter.span);
   const element = isSlice ? memViewElementType(iterT) : isText ? tyI32() : iterT.element;
-  const arrLocal = addLocal(`$arr${ctxx.locals.length}`, iterT, false);
+  // A loop over a const table reads the table itself, which it cannot change.
+  const table = iterT.kind === "array" ? constOf(stmt.header.iter, env, ctxx.ctx) : null;
+  const tableGid = table?.tableGid ?? null;
+  const arrLocal = addLocal(`$arr${ctxx.locals.length}`, tableGid ? { ...iterT, readonly: true } : iterT, false);
   const iLocal = addLocal(`$i${ctxx.locals.length}`, tyI32(), true);
-  emitExpr(stmt.header.iter);
+  if (tableGid) body.push(I.globalGet(tableGid));
+  else emitExpr(stmt.header.iter);
   body.push(I.set(arrLocal));
   body.push(I.i32(0));
   body.push(I.set(iLocal));
@@ -747,7 +755,7 @@ export function emitForEach(stmt, ctxx, state) {
     body.push(I.callImport("wasm:js-string.charCodeAt"));
   } else {
     body.push(I.get(iLocal));
-    body.push(I.typed("array.get", ctxx.tools.ensureArrayHeap(element)));
+    body.push(I.typed("array.get", ctxx.tools.ensureArrayHeap(element, !!tableGid)));
   }
   body.push(I.set(valLocal));
 

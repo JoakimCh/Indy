@@ -82,7 +82,7 @@ function encodeHeapDef(ht, indices) {
   if (ht.kind === "func") {
     return bytes(0x50, 0, ...encodeFuncType(ht.params, ht.results, indices));
   }
-  return bytes(0x50, 0, 0x5e, encodeHeapValType(ht.element, indices), 1);
+  return bytes(0x50, 0, 0x5e, encodeHeapValType(ht.element, indices), ht.mutable === false ? 0 : 1);
 }
 
 export function assemble(ir, options = {}) {
@@ -243,6 +243,12 @@ export function assemble(ir, options = {}) {
   const before = parts.reduce((n, p) => n + p.length, 0);
   const codeStart = before + 1 + u32(codeSection.length).length + u32(bodies.length).length;
   parts.push(new Uint8Array(section(10, codeSection)));
+  // Active data segments: the bytes of const tables, in a memory of their own.
+  if (ir.data?.length) {
+    parts.push(new Uint8Array(section(11, vec(ir.data, (seg) => bytes(
+      ...(seg.memory === 0 ? [0x00] : [0x02, ...u32(seg.memory)]), 0x41, ...s32(seg.offset), 0x0b, ...u32(seg.bytes.length), ...seg.bytes,
+    )))));
+  }
   if (options.lines) options.lines.push(...absoluteMarks(lineMarks, bodies, codeStart));
   // Debugging extras, only when asked for: function and local names, and
   // where the source map is.
@@ -260,7 +266,7 @@ function typeKey(t) {
   if (typeof t === "string") return t;
   t = reprType(t);
   if (t.kind === "struct") return `struct:${t.name}`;
-  if (t.kind === "array") return `array:${typeName(t.element)}`;
+  if (t.kind === "array") return `${t.readonly ? "constarray" : "array"}:${typeName(t.element)}`;
   if (t.kind === "nullable") return `null:${typeKey(t.inner)}`;
   if (t.kind === "func") return `func:${typeName(t)}`;
   return t.kind;

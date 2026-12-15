@@ -9,6 +9,9 @@ import { tyI32, tyI64, tyU32, tyU64, tyF32, tyF64, tyVoid, tyMemView, tyMemSlice
 /** The library module that makes a named memory's slices, with their bounds check. */
 export const memoryModuleName = (name) => `$mem_${name}`;
 
+/** The memory const tables live in; no Indy name can have a dot. */
+export const TABLES_MEMORY = "indy.tables";
+
 /** Its source: slice_f32(offset, length) and the rest, checked against this memory's size. */
 export function memoryModuleSource(name) {
   return `
