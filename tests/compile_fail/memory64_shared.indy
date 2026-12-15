@@ -1,5 +1,5 @@
 memory 1..4 shared
-memory scratch 1..4 shared
+memory64 big 1..4 shared
 
 export fn f() -> i32
   1

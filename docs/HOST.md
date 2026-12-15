@@ -96,7 +96,7 @@ Modules using vector operations require a Wasm engine that supports SIMD. They u
 
 ## Threads
 
-A module that says `memory 1..N shared` ([LANGUAGE.md](LANGUAGE.md#threads)) imports its memory, as `"indy:thread"` `"memory"`, instead of making one. `instantiateIndy`, `instantiateWasm` and `load` create a shared `WebAssembly.Memory` for it with the module's limits; `createSharedMemory(bytes)` and `threadImports(bytes, memory)` in `indy-runtime.js` do the same by hand. `compile(source, { sharedMemory: true })` builds a program that says `memory 1..N` as if it said `shared`, so one source can run with threads where the page allows it and without them elsewhere.
+A module that says `memory 1..N shared` ([LANGUAGE.md](LANGUAGE.md#threads)) imports its memory, as `"indy:thread"` `"memory"`, instead of making one. `instantiateIndy`, `instantiateWasm` and `load` create a shared `WebAssembly.Memory` for it with the module's limits; `createSharedMemory(bytes)` and `threadImports(bytes, memory)` in `indy-runtime.js` do the same by hand. `compile(source, { sharedMemory: true })` builds a program that says `memory 1..N` as if it said `shared`, so one source can run with threads where the page allows it and without them elsewhere. A shared [named memory](LANGUAGE.md#more-memories) is imported the same way, as `"indy:thread"` `"memory.counts"` for `memory counts 1..N shared`, and exported under its name like any named memory.
 
 `src/indy-threads.js` runs the module on Web Workers in a browser, or on worker threads in Node:
 
@@ -110,7 +110,7 @@ const results = await pool.run("work", 1000);   // work(i, 1000) on worker i
 pool.close();
 ```
 
-`startThreads` starts `count` workers (by default one per hardware thread), each with an instance of the module over the memory you pass. `run(name, ...args)` calls the export on every worker at once, with the worker's index first, and resolves to what each returned, in worker order. A panic or trap in a worker rejects the run with `worker 2: panic: …`; the workers keep running. While the workers run, the main thread can take part by calling the same export itself, since `run` returns at once: the swarm page does that.
+`startThreads` starts `count` workers (by default one per hardware thread), each with an instance of the module over the memory you pass. Pass shared named memories as `memories: { counts: app.counts }`; one you leave out is made new and shared by the workers alone. The pool's `memory` and `memories` hold what the workers use. `run(name, ...args)` calls the export on every worker at once, with the worker's index first, and resolves to what each returned, in worker order. A panic or trap in a worker rejects the run with `worker 2: panic: …`; the workers keep running. While the workers run, the main thread can take part by calling the same export itself, since `run` returns at once: the swarm page does that.
 
 Functions cannot be sent to a worker, so a module with `extern fn` imports passes `env`: the URL of a JavaScript module whose default export holds them. `print` in a worker goes to its console.
 

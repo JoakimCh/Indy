@@ -1,0 +1,5 @@
+memory 1..2
+memory counts 1..2 shared
+
+export fn f() -> i32
+  counts.atomic_add_i32(0, 1)

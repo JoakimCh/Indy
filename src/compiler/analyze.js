@@ -245,9 +245,17 @@ export function analyze(program) {
     ...program.vars.filter((v) => v.moduleName === program.entryModule).map((v) => v.shortName ?? v.name),
     ...program.consts.filter((c) => c.moduleName === program.entryModule).map((c) => c.shortName ?? c.name),
   ]);
-  for (const def of program.memories ?? []) {
+  // Imported memories, the shared ones, come first; the main memory must
+  // stay at index 0, so a shared named memory needs a shared main memory.
+  const named = program.memories ?? [];
+  const firstShared = named.find((def) => def.shared);
+  if (firstShared && memory && !memory.shared) {
+    err(`memory '${firstShared.name}' is shared, so the main memory must be too: memory ${memory.initial}..${memory.max ?? memory.initial} shared`, firstShared.span);
+  }
+  const ordered = [...named.filter((def) => def.shared), ...named.filter((def) => !def.shared)];
+  for (const def of ordered) {
     if (topNames.has(def.name)) err(`memory '${def.name}' has the name of something else in this file; rename one`, def.span);
-    memories.set(def.name, { name: def.name, initial: def.initial, max: def.max, wide: def.wide, index: (memory ? 1 : 0) + memories.size, span: def.span });
+    memories.set(def.name, { name: def.name, initial: def.initial, max: def.max, wide: def.wide, shared: def.shared, index: (memory ? 1 : 0) + memories.size, span: def.span });
   }
   // scratch.view_f32 and scratch.slice_u8 name a memory, which must be a
   // declared one with 32-bit addresses.

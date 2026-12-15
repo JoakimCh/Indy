@@ -140,6 +140,10 @@ export function assemble(ir, options = {}) {
   if (ir.memory?.shared) {
     importEntries.push(bytes(name(SHARED_MEMORY.module), name(SHARED_MEMORY.name), 0x02, 0x03, ...u32(ir.memory.initial), ...u32(ir.memory.max)));
   }
+  // A shared named memory is imported as "memory.<name>", after the main one.
+  for (const m of (ir.memories ?? []).filter((m) => m.shared)) {
+    importEntries.push(bytes(name(SHARED_MEMORY.module), name(`${SHARED_MEMORY.name}.${m.name}`), 0x02, 0x03, ...u32(m.initial), ...u32(m.max)));
+  }
 
   const funcImportCount = ir.imports.length;
   const globalImportCount = ir.stringConsts.length;
@@ -157,7 +161,7 @@ export function assemble(ir, options = {}) {
   // Limits: bit 0 says a maximum follows, bit 2 that addresses are i64.
   const limits = (m) =>
     bytes((m.max == null ? 0x00 : 0x01) | (m.wide ? 0x04 : 0x00), ...u64(m.initial), ...(m.max == null ? [] : u64(m.max)));
-  const definedMemories = [...(ir.memory && !ir.memory.shared ? [ir.memory] : []), ...(ir.memories ?? [])];
+  const definedMemories = [...(ir.memory && !ir.memory.shared ? [ir.memory] : []), ...(ir.memories ?? []).filter((m) => !m.shared)];
   const memorySection = definedMemories.length ? vec(definedMemories.map(limits), (b) => b) : null;
 
   // --- Export section ---

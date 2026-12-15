@@ -1282,7 +1282,7 @@ class Parser {
     if (this.at("IDENT") && this.peek().value === "shared") {
       const word = this.advance();
       if (max === null) throw new ParseError("shared memory needs a maximum: memory 1..N shared", word.line, word.col);
-      if (name !== null) throw new ParseError("only the main memory can be shared", word.line, word.col);
+      if (wide) throw new ParseError("a memory64 memory cannot be shared yet", word.line, word.col);
       shared = true;
     }
     this.expect("NEWLINE", "expected newline after memory");

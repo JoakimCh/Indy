@@ -56,7 +56,7 @@ const THREADS = 4;
 for (const optimize of [false, true]) {
   const { bytes, wat } = compile(source, { optimize });
   assert.match(wat, /\(import "indy:thread" "memory" \(memory 1 4 shared\)\)/);
-  assert.deepEqual(sharedMemoryLimits(bytes), { initial: 1, maximum: 4, shared: true });
+  assert.deepEqual(sharedMemoryLimits(bytes), { name: "memory", initial: 1, maximum: 4, shared: true });
   const main = await instantiateIndy(bytes, () => {});
   const memory = main.exports.memory;
   assert.ok(memory.buffer instanceof SharedArrayBuffer);
@@ -108,6 +108,47 @@ for (const optimize of [false, true]) {
       pool.close();
     }
   }
+}
+
+// A shared named memory: workers count into it with its own atomics, and
+// the main instance, which shares it, sees every count; the unshared named
+// memory stays each instance's own.
+{
+  const source = `memory 1..2 shared
+memory counts 1..2 shared
+memory own 1
+
+export fn tally(thread: i32, n: i32) -> i32
+  let slots = counts.view_i32(0)
+  for i in 0..n
+    counts.atomic_add_i32(4 * (i % 8), 1)
+    own.store_i32(0, own.load_i32(0) + 1)
+  slots[0] + 0 * thread
+
+export fn total() -> i32
+  mut sum = 0
+  for i in 0..8
+    sum += counts.atomic_load_i32(4 * i)
+  sum
+
+export fn mine() -> i32
+  own.load_i32(0)
+`;
+  for (const optimize of [false, true]) {
+    const bytes = compile(source, { optimize }).bytes;
+    const { exports: e } = await instantiateIndy(bytes, () => {});
+    assert.ok(e.counts.buffer instanceof SharedArrayBuffer, "a shared named memory is shared");
+    assert.ok(!(e.own.buffer instanceof SharedArrayBuffer), "an unshared named memory is not");
+    const pool = await startThreads(bytes, { memory: e.memory, memories: { counts: e.counts }, count: THREADS });
+    try {
+      await pool.run("tally", 4000);
+      assert.equal(e.total(), THREADS * 4000, "no count lost in the shared named memory");
+      assert.equal(e.mine(), 0, "the main instance's own memory is its own");
+    } finally {
+      pool.close();
+    }
+  }
+  assert.throws(() => compile("memory 1..2\nmemory counts 1..2 shared\n\nfn main()\n  print(1)\n"), /the main memory must be too/);
 }
 
 // A shared memory must say how far it may grow.

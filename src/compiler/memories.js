@@ -43,7 +43,8 @@ const OTHER_METHODS = ["size", "grow", "fill", "copy", "copy_in", "copy_out"];
 /** Every method a named memory has, for messages and the editor. */
 export function namedMemoryMethods(wide = false) {
   const views = wide ? [] : Object.keys(SLICE_STORAGES).flatMap((t) => [`view_${t}`, `slice_${t}`]);
-  return [...Object.keys(NAMED_ACCESS).flatMap((t) => [`load_${t}`, `store_${t}`]), ...OTHER_METHODS, ...views];
+  const atomics = ["i32", "i64"].flatMap((w) => ["load", "store", "add", "sub", "and", "or", "xor", "swap", "cas", "wait"].map((op) => `atomic_${op}_${w}`));
+  return [...Object.keys(NAMED_ACCESS).flatMap((t) => [`load_${t}`, `store_${t}`]), ...OTHER_METHODS, ...views, ...atomics, "atomic_notify"];
 }
 
 /** The named memory `name` refers to, unless a local of that name hides it. */
@@ -79,6 +80,11 @@ export function namedMemoryMethod(memory, method, ctx, span) {
     if (linear[1] === "view") return record([param("ptr", tyI32)], () => tyMemView(linear[2], memory.name));
     return { ...record([param("offset", tyI32), param("length", tyI32)], () => tyMemSlice(linear[2], memory.name)), memory: false, arena: `${memoryModuleName(memory.name)}.at_${linear[2]}` };
   }
+  // scratch.atomic_add_i32(p, v): the main memory's atomics, on this memory.
+  if (/^atomic_/.test(method) && method !== "atomic_fence" && ctx.funcs.get(method)?.memory) {
+    const main = ctx.funcs.get(method);
+    return record([param("ptr", addr), ...main.params.slice(1)], () => main.returnType);
+  }
   const needsMain = () => {
     if (!ctx.memory) err(`${memory.name}.${method} copies to or from the main memory, so it needs a \`memory N\` line too`, span);
   };
@@ -99,11 +105,13 @@ export function namedMemoryMethod(memory, method, ctx, span) {
       needsMain();
       return record([param("dst", tyI32), param("src", addr), param("n", tyI32)], tyVoid);
   }
-  const has = `load_*, store_*, size, grow, fill, copy, copy_in, copy_out${memory.wide ? "" : ", view_* and slice_*"}`;
+  const has = `load_*, store_*, size, grow, fill, copy, copy_in, copy_out, atomic_*${memory.wide ? "" : ", view_* and slice_*"}`;
   err(
-    /^(arena_|atomic_)/.test(method)
-      ? `${memory.name}.${method}: the arena and atomics use the main memory; a named memory has ${has}`
-      : `memory '${memory.name}' has no method '${method}'; it has ${has}`,
+    /^arena_/.test(method)
+      ? `${memory.name}.${method}: the arena works on the main memory; a named memory has ${has}`
+      : method === "atomic_fence"
+        ? "atomic_fence orders every memory: call it as atomic_fence()"
+        : `memory '${memory.name}' has no method '${method}'; it has ${has}`,
     span
   );
 }

@@ -3,7 +3,7 @@
 // through a DataView on each exported buffer, and the other way round, for
 // every access type, in both builds. Then the bulk operations (size, grow,
 // fill, copy, copy_in, copy_out), a shared main memory beside a named one,
-// and the same for a memory64 memory with i64 addresses.
+// atomics on named memories, a shared named memory, and the same for a memory64 memory with i64 addresses.
 //
 // memory64 needs Node 24 or newer (Node 22 cannot copy between a 32-bit and
 // a 64-bit memory). Under an older Node that part re-runs with a newer one
@@ -218,6 +218,39 @@ export fn get(p: i32) -> i32
     assert.ok(e.memory.buffer instanceof SharedArrayBuffer);
     assert.equal(new DataView(e.scratch.buffer).getInt32(8, true), 5);
   }
+}
+
+// --- Atomics on named memories, and a shared named memory ---
+// Three memories in a mixed order: the imported ones (main, then the shared
+// named one) come first, then the unshared one. Each atomic must reach its own.
+{
+  const source = `memory 1..2 shared
+memory scratch 1
+memory counts 1..2 shared
+
+export fn step(p: i32) -> i32
+  scratch.atomic_store_i32(p, 5)
+  let old = scratch.atomic_add_i32(p, 3)
+  let seen = scratch.atomic_cas_i32(p, 8, 20)
+  counts.atomic_add_i64(p, i64(old))
+  atomic_store_i32(p, 7)
+  old * 100 + seen * 10 + scratch.atomic_load_i32(p) % 10
+
+export fn wake(p: i32) -> i32
+  counts.atomic_notify(p, 1)
+`;
+  for (const optimize of [false, true]) {
+    const { exports: e } = await instantiateIndy(compile(source, { optimize }).bytes, () => {});
+    assert.equal(e.step(16), 580);
+    assert.equal(new DataView(e.scratch.buffer).getInt32(16, true), 20, "scratch atomics reach scratch");
+    assert.equal(new DataView(e.counts.buffer).getBigInt64(16, true), 5n, "counts atomics reach counts");
+    assert.equal(new DataView(e.memory.buffer).getInt32(16, true), 7, "main atomics reach the main memory");
+    assert.ok(e.counts.buffer instanceof SharedArrayBuffer, "a shared named memory is shared");
+    assert.ok(!(e.scratch.buffer instanceof SharedArrayBuffer));
+    assert.equal(e.wake(16), 0, "notify with no waiter wakes none");
+  }
+  const wat = compile(source).wat;
+  assert.match(wat, /\(import "indy:thread" "memory\.counts"/, "the shared named memory is imported as memory.counts");
 }
 
 // --- memory64 ---

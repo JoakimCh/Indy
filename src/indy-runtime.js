@@ -183,7 +183,17 @@ export const panicImports = {
  * The limits of the shared memory a module imports as "indy:thread"
  * "memory" (it says `memory 1..N shared`), or null if it has none.
  */
-export function sharedMemoryLimits(bytes) {
+export function sharedMemoryLimits(bytes, name = "memory") {
+  return sharedMemoryImports(bytes).find((m) => m.name === name) ?? null;
+}
+
+/**
+ * Every memory the module imports from "indy:thread", in order: "memory"
+ * for the main one and "memory.<name>" for a shared named one, with the
+ * limits to create each with.
+ */
+export function sharedMemoryImports(bytes) {
+  const found = [];
   const b = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
   let at = 8;
   const leb = () => {
@@ -226,7 +236,7 @@ export function sharedMemoryLimits(bytes) {
         const flags = b[at++];
         const initial = leb();
         const maximum = flags & 1 ? leb() : undefined;
-        if (module === "indy:thread" && name === "memory") return { initial, maximum, shared: (flags & 2) !== 0 };
+        if (module === "indy:thread") found.push({ name, initial, maximum, shared: (flags & 2) !== 0 });
       } else if (kind === 0x03) {
         valType();
         at++;
@@ -235,20 +245,20 @@ export function sharedMemoryLimits(bytes) {
         leb();
       }
     }
-    return null;
+    return found;
   }
-  return null;
+  return found;
 }
 
 /**
  * A new shared memory for a module that needs one: pass it to the module
  * and to every worker that runs the module, through threadImports.
  */
-export function createSharedMemory(bytes) {
-  const limits = sharedMemoryLimits(bytes);
+export function createSharedMemory(bytes, name = "memory") {
+  const limits = sharedMemoryLimits(bytes, name);
   if (!limits) return null;
   try {
-    return new WebAssembly.Memory(limits);
+    return new WebAssembly.Memory({ initial: limits.initial, maximum: limits.maximum, shared: limits.shared });
   } catch (error) {
     throw new Error(
       `this module shares its memory between threads, which needs SharedArrayBuffer: a page must be cross-origin isolated (COOP and COEP headers; see HOST.md). ${error.message}`
@@ -256,10 +266,20 @@ export function createSharedMemory(bytes) {
   }
 }
 
-/** The "indy:thread" import module: the shared memory, if the module has one. */
-export function threadImports(bytes, memory = null) {
-  if (!sharedMemoryLimits(bytes)) return {};
-  return { "indy:thread": { memory: memory ?? createSharedMemory(bytes) } };
+/**
+ * The "indy:thread" import module: the shared memories the module imports.
+ * `memory` is the main one and `memories` holds named ones by name, as
+ * { scratch: app.exports.scratch }; any not given is made new.
+ */
+export function threadImports(bytes, memory = null, memories = {}) {
+  const wanted = sharedMemoryImports(bytes);
+  if (!wanted.length) return {};
+  const module = {};
+  for (const { name } of wanted) {
+    const given = name === "memory" ? memory : memories[name.slice("memory.".length)];
+    module[name] = given ?? createSharedMemory(bytes, name);
+  }
+  return { "indy:thread": module };
 }
 
 /**

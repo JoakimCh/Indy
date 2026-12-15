@@ -628,6 +628,15 @@ function emitNamedMemory(fn, expr, env, ctx, tools, state) {
     emitExpression(expr.args[0], env, ctx, tools, state, tyI32());
     return;
   }
+  if (Object.hasOwn(ATOMIC_BUILTINS, fn.method)) {
+    const [op, align] = ATOMIC_BUILTINS[fn.method];
+    let offset = 0;
+    if (wide) emitExpression(expr.args[0], env, ctx, tools, state, tyI64());
+    else offset = emitAddress(expr.args[0], env, ctx, tools, state);
+    expr.args.slice(1).forEach((arg, i) => emitExpression(arg, env, ctx, tools, state, valueHint(fn.params[i + 1].type)));
+    body.push({ op, align, offset, mem });
+    return;
+  }
   const access = /^(load|store)_(\w+)$/.exec(fn.method);
   if (access) {
     const [load, store, align] = NAMED_ACCESS[access[2]];

@@ -100,7 +100,9 @@ export function emitWat(ir) {
     else lines.push(`  (memory (export "memory") ${ir.memory.initial}${max})`);
   }
   for (const m of ir.memories ?? []) {
-    lines.push(`  (memory $${m.name} (export "${m.name}")${m.wide ? " i64" : ""} ${m.initial}${m.max != null ? ` ${m.max}` : ""})`);
+    const limits = `${m.wide ? " i64" : ""} ${m.initial}${m.max != null ? ` ${m.max}` : ""}`;
+    if (m.shared) lines.push(`  (import "indy:thread" "memory.${m.name}" (memory $${m.name}${limits} shared))`, `  (export "${m.name}" (memory $${m.name}))`);
+    else lines.push(`  (memory $${m.name} (export "${m.name}")${limits})`);
   }
 
   // The module's own globals: variables, and const tables as arrays.

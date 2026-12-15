@@ -12,7 +12,7 @@
  * who does what. In a browser the page must be cross-origin isolated (COOP
  * and COEP headers): see HOST.md.
  */
-import { compileOptions, createSharedMemory, sharedMemoryLimits } from "./indy-runtime.js";
+import { compileOptions, sharedMemoryImports, createSharedMemory } from "./indy-runtime.js";
 
 const workerUrl = new URL("./indy-worker.js", import.meta.url);
 const inNode = typeof process !== "undefined" && !!process.versions?.node && typeof window === "undefined";
@@ -52,14 +52,19 @@ async function spawn() {
 /**
  * Starts `count` workers (by default one per hardware thread) running the
  * module. `memory` is the shared memory the main instance uses, as
- * `exports.memory`; without one the workers get a new one of their own.
+ * `exports.memory`, and `memories` its shared named ones, as
+ * { scratch: exports.scratch }; any not given is made new for the workers.
  * `env` is the URL of a JavaScript module whose default export holds the
  * module's extern functions, since functions cannot be sent to a worker.
  */
-export async function startThreads(source, { memory = null, count = null, env = null } = {}) {
+export async function startThreads(source, { memory = null, memories = {}, count = null, env = null } = {}) {
   const module = source instanceof WebAssembly.Module ? source : await WebAssembly.compile(source, compileOptions);
   const bytes = source instanceof WebAssembly.Module ? null : source;
-  if (bytes && sharedMemoryLimits(bytes) && !memory) memory = createSharedMemory(bytes);
+  memories = { ...memories };
+  for (const { name } of bytes ? sharedMemoryImports(bytes) : []) {
+    if (name === "memory") memory ??= createSharedMemory(bytes);
+    else memories[name.slice("memory.".length)] ??= createSharedMemory(bytes, name);
+  }
   count ??= await hardwareThreads();
 
   const pending = new Map();
@@ -82,7 +87,7 @@ export async function startThreads(source, { memory = null, count = null, env = 
             else job.resolve(job.results);
           }
         });
-        worker.post({ kind: "start", module, memory, index, env: env && String(env) });
+        worker.post({ kind: "start", module, memory, memories, index, env: env && String(env) });
       });
       return worker;
     })
@@ -91,6 +96,7 @@ export async function startThreads(source, { memory = null, count = null, env = 
   return {
     count,
     memory,
+    memories,
     /**
      * Calls the export `name` on every worker at once, as name(i, ...args)
      * on worker i, and gives back what each returned, in worker order.

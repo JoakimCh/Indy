@@ -119,7 +119,7 @@ export async function instantiateWasm(bytes, options = {}) {
     options.print ?? ((l) => console.log(l)),
     neededEnv,
     options.env ?? {},
-    threadImports(bytes, options.memory)
+    threadImports(bytes, options.memory, options.memories)
   );
   const module = await WebAssembly.compile(bytes, COMPILE_OPTIONS);
   const { instance, exports } = await instantiateModule(module, imports);
