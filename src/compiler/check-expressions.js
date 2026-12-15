@@ -1236,7 +1236,10 @@ function checkExpression(expr, env, ctx, tools, expected) {
         return tyVoid();
       } else if (fn.assert) {
         if (expr.args.length < 1 || expr.args.length > 2) err("assert takes a condition and an optional message", expr.span);
-        if (typeOfExpr(expr.args[0], env, ctx, tools).kind !== "bool") err("assert expects a bool condition", expr.args[0].span);
+        {
+          const given = typeOfExpr(expr.args[0], env, ctx, tools);
+          if (given.kind !== "bool") err(`assert expects a bool condition, got ${typeName(given)}`, expr.args[0].span);
+        }
         if (expr.args[1] && typeOfExpr(expr.args[1], env, ctx, tools, tyString()).kind !== "string") {
           err("the assert message must be a string", expr.args[1].span);
         }
@@ -1311,11 +1314,11 @@ function checkExpression(expr, env, ctx, tools, expected) {
       const innerExpected = (expr.op === "-" || expr.op === "~") && (isInt(expected) || expected?.kind === "f32") ? expected : null;
       const t = typeOfExpr(expr.expr, env, ctx, tools, innerExpected);
       if (expr.op === "not") {
-        if (!typeEquals(t, tyBool())) err("not expects bool", expr.span);
+        if (!typeEquals(t, tyBool())) err(`not expects a bool, got ${typeName(t)}`, expr.span);
         return tyBool();
       }
       if (expr.op === "-") {
-        if (!isNumeric(t)) err("unary - expects number", expr.span);
+        if (!isNumeric(t)) err(`unary - expects a number, got ${typeName(t)}`, expr.span);
         // h > -1 with a u32 h compares with 4294967295: almost never meant.
         if (isUnsigned(t) && expr.expr.kind === "IntLit" && expr.expr.value !== 0 && !expr.conversion) {
           err(`-${expr.expr.raw ?? expr.expr.value} cannot be a ${typeName(t)}, which has no negative values; write ${t.kind}(-${expr.expr.raw ?? expr.expr.value}) if you mean its bits`, expr.span);
@@ -1323,7 +1326,7 @@ function checkExpression(expr, env, ctx, tools, expected) {
         return t;
       }
       if (expr.op === "~") {
-        if (!isInt(t)) err("~ expects an integer", expr.span);
+        if (!isInt(t)) err(`~ expects an integer, got ${typeName(t)}`, expr.span);
         return t;
       }
       err(`unknown unary ${expr.op}`, expr.span);

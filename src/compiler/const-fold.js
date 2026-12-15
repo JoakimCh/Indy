@@ -65,7 +65,7 @@ function evaluate(expr, want, lookup) {
 function unary(expr, want, lookup) {
   const a = evaluate(expr.expr, want, lookup);
   if (expr.op === "not") {
-    if (a.type.kind !== "bool") err("not expects a bool", expr.span);
+    if (a.type.kind !== "bool") err(`not expects a bool, got ${typeName(a.type)}`, expr.span);
     return { type: a.type, value: !a.value };
   }
   if (expr.op === "-" && isFloatType(a.type)) return { type: a.type, value: -a.value, literal: a.literal };

@@ -1,5 +1,5 @@
 /** Wasm for loops: while, for over ranges, arrays, Lists, and Maps, with hoisting and unrolling. */
-import { typeError as err, typeName, tyI32, isLinearView, memViewStride, memViewElementType } from "./types.js";
+import { typeError as err, typeName, conversionHint, tyI32, isLinearView, memViewStride, memViewElementType } from "./types.js";
 import { enumOf, indexMethod, typeOfExpr } from "./check-expressions.js";
 import { becomeMethodCall } from "./rewrite.js";
 import { lookupName } from "./resolve-names.js";
@@ -371,8 +371,9 @@ export function tryUnrollRange(stmt, ctxx, state) {
 export function emitForRange(stmt, ctxx, state) {
   const { body, env, addLocal, localIndex, mutableLocals, typeExpr, emitExpr } = ctxx;
   const { start, end } = stmt.header;
-  if (typeExpr(start).kind !== "i32" || typeExpr(end).kind !== "i32") {
-    err("for range expects i32", stmt.span);
+  for (const bound of [start, end]) {
+    const t = typeExpr(bound);
+    if (t.kind !== "i32") err(`a for range counts in i32, got ${typeName(t)}${conversionHint(t, tyI32())}`, bound.span ?? stmt.span);
   }
   const step = rangeStep(stmt, ctxx, state);
   if (ctxx.tools.optimize && tryUnrollRange(stmt, ctxx, state)) return;
@@ -695,7 +696,7 @@ export function emitForEach(stmt, ctxx, state) {
   if (iterT.kind === "struct" && !enumOf(iterT, ctxx.ctx)) return emitForEachStruct(stmt, iterT, ctxx, state);
   const isSlice = iterT.kind === "memslice";
   const isText = iterT.kind === "string";
-  if (iterT.kind !== "array" && !isSlice && !isText) err("for-in expects an array, slice, or string", stmt.header.iter.span);
+  if (iterT.kind !== "array" && !isSlice && !isText) err(`for-in expects an array, slice, string, List, Map or Set, got ${typeName(iterT)}`, stmt.header.iter.span);
   const element = isSlice ? memViewElementType(iterT) : isText ? tyI32() : iterT.element;
   const arrLocal = addLocal(`$arr${ctxx.locals.length}`, iterT, false);
   const iLocal = addLocal(`$i${ctxx.locals.length}`, tyI32(), true);

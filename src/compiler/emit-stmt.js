@@ -609,7 +609,7 @@ export function emitStmtCode(stmt, ctxx) {
         Object.assign(stmt, { kind: "Match", expr: init, arms, span });
         return emitStmt(stmt, ctxx);
       }
-      if (!isNullable(initT)) err("if let expects a nullable value", stmt.init.span);
+      if (!isNullable(initT)) err(`if let expects an Option or a nullable value, got ${typeName(initT)}`, stmt.init.span);
       const inner = initT.inner;
       const tmp = addLocal(`$iflet${ctxx.locals.length}`, initT, true);
       emitExpr(stmt.init, initT);
