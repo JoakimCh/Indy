@@ -71,6 +71,37 @@ function computesOnly(lambda, env, ctx, tools, state) {
 }
 
 /**
+ * Whether a lambda that only computes can still stop the program: an index
+ * or a range, a division or remainder by anything but a nonzero literal, or
+ * a call that is not a conversion or a builtin that cannot fail.
+ */
+function mayPanic(lambda, tools) {
+  let found = false;
+  const visit = (node) => {
+    if (found || !node || typeof node !== "object") return;
+    if (Array.isArray(node)) return node.forEach(visit);
+    if (node.kind === "Index" || node.kind === "SliceRange") found = true;
+    if (node.kind === "Binary" && (node.op === "/" || node.op === "%")) {
+      const k = node.right;
+      if (!(k.kind === "FloatLit" || (k.kind === "IntLit" && Number(k.value) !== 0))) found = true;
+    }
+    if (node.kind === "Call") {
+      const fn = tools.calls.get(node)?.fn;
+      const safe = !fn || fn.convert || (fn.builtin && !/load|store|atomic|memory/.test(fn.name));
+      if (!safe) found = true;
+    }
+    for (const [key, value] of Object.entries(node)) {
+      if (key !== "span" && value && typeof value === "object") visit(value);
+    }
+  };
+  visit(lambda.value);
+  return found;
+}
+
+// Sinks that can stop before the last item.
+const EARLY_EXIT = new Set(["any", "all", "find"]);
+
+/**
  * Expands call (the end of a pipeline) as one loop, if it is one. Returns
  * false, having emitted nothing, when it is not.
  */
@@ -92,6 +123,12 @@ export function fusePipeline(fn, call, receiver, env, ctx, tools, state) {
   const sinkFn = call.args[call.args.length - 1];
   const lambdas = [...stages.map((s) => s.arg), sinkFn];
   if (!lambdas.every((l) => l?.kind === "Lambda" && computesOnly(l, env, ctx, tools, state))) return false;
+  // The loop runs the lambdas item by item instead of stage by stage. A
+  // panic shows the difference: which of two lambdas panics first, or
+  // whether an early exit skips the item a stage would have panicked on.
+  const panics = lambdas.map((l) => mayPanic(l, tools));
+  if (panics.filter(Boolean).length > 1) return false;
+  if (EARLY_EXIT.has(sinkName) && panics.slice(0, -1).some(Boolean)) return false;
 
   // for i in 0..self.len, then each stage on v0, v1, ... and the end on the last.
   const lines = ["fn pipeline()"];

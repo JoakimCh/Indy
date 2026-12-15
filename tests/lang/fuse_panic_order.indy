@@ -1,0 +1,31 @@
+# A fused List pipeline runs its lambdas item by item. When that could
+# change which panic happens, or skip one, the pipeline is not fused, so
+# both builds stop the same way.
+memory 1
+
+fn show(r: Result[i32, string])
+  match r
+    Ok(v) => print(v)
+    Err(m) => print(m)
+
+# Stage by stage, the index panics at 9 before any division by zero.
+fn two_panics(s: slice_i32, xs: List[i32]) -> i32
+  xs.map(fn(x) => s[x]).filter(fn(y) => 10 / y > 0).len
+
+# Stage by stage, the index panics before any finds a zero.
+fn early_exit(s: slice_i32, xs: List[i32]) -> i32
+  if xs.map(fn(x) => s[x]).any(fn(v) => v == 0) then 1 else 0
+
+# Only one lambda can panic and every item is seen: still one loop.
+fn one_panic(s: slice_i32, xs: List[i32]) -> i32
+  xs.map(fn(x) => x * 2).filter(fn(y) => y > 2).count(fn(v) => s[v] >= 0)
+
+fn main()
+  arena_init(1)
+  let s = arena_i32(4)
+  let xs: List[i32] = [1, 2, 9]
+  show(catch_panic(fn() => two_panics(s, xs)))
+  show(catch_panic(fn() => early_exit(s, xs)))
+  show(catch_panic(fn() => one_panic(s, xs)))
+  let ok: List[i32] = [1, 0]
+  show(catch_panic(fn() => one_panic(s, ok)))

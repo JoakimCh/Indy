@@ -44,6 +44,7 @@ import {
   indexToTypeArgs, qualifyVariant, rangeToSlice,
 } from "./rewrite.js";
 import { cloneTree } from "./ast.js";
+import { STD_MODULE } from "./std.js";
 
 /** T, when t is an Option[T] (which T? also is). */
 export function optionArg(t, ctx) {
@@ -715,7 +716,12 @@ function fieldNames(type, ctx) {
 /** "; did you mean .len?" or "; did you mean .push()?": a field shows as one, a method with its parentheses. */
 function memberHint(name, type, ctx) {
   const fields = fieldNames(type, ctx);
-  return didYouMean(name, memberNames(type, ctx), (c) => (fields.includes(c) ? `.${c}` : `.${c}()`));
+  const hint = didYouMean(name, memberNames(type, ctx), (c) => (fields.includes(c) ? `.${c}` : `.${c}()`));
+  // xs.map(...) on an array: List has it.
+  if (!hint && type?.kind === "array" && ctx.genericMethods.get(`${STD_MODULE}.List`)?.has(name)) {
+    return `; .to_list() copies the array into a List, which has ${name}`;
+  }
+  return hint;
 }
 
 /** The methods and fields a value of this type has, for a hint. */
