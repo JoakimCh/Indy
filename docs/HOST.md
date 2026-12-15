@@ -54,11 +54,13 @@ Allowed host types: `i32`, `i64`, `u32`, `u64`, `f32`, `f64`, `bool`, `string`, 
 
 ## Optional stdlib
 
-[`src/indy-stdlib.js`](../src/indy-stdlib.js) is **not** in the default env. Spread it in:
+Math needs nothing from you: `sin`, `pow`, `random` and the rest of the [math builtins](LANGUAGE.md#integer-builtins) import JavaScript's `Math` object as the `"indy:math"` module, which `instantiateIndy`, `instantiateWasm`, `load` and the thread workers pass. Code that instantiates a module itself passes `"indy:math": Math` too.
+
+[`src/indy-stdlib.js`](../src/indy-stdlib.js) adds `now_ms`. It is **not** in the default env. Spread it in:
 
 ```js
 import { indyStdlib, indyStdlibExterns } from "../src/indy-stdlib.js";
-// Paste indyStdlibExterns into .indy or declare the externs you need.
+// Paste indyStdlibExterns into .indy: extern fn now_ms() -> f64
 await load("./app.wasm", indyStdlib);
 ```
 

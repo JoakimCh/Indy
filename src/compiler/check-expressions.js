@@ -692,15 +692,6 @@ function visibleNames(env, ctx) {
 }
 
 /** The fields a value of this type has: read without parentheses. */
-// What src/indy-stdlib.js gives from JavaScript: math Wasm has no instruction for, and time.
-const JS_MATH = Object.fromEntries([
-  ...["sin", "cos", "tan", "exp", "log", "log2", "log10"].map((f) => [f, "(x: f64) -> f64"]),
-  ["pow", "(a: f64, b: f64) -> f64"],
-  ["atan2", "(y: f64, x: f64) -> f64"],
-  ["random", "() -> f64"],
-  ["now_ms", "() -> f64"],
-]);
-
 /** A struct of a library (List, Map, Set): its fields are its own business. */
 export function libraryStruct(s, ctx) {
   return !!s?.moduleName?.startsWith("$") && !ctx.currentModule?.startsWith("$");
@@ -760,9 +751,6 @@ function resolveCall(expr, env, ctx, tools) {
     }
     const oldConversion = !hit && /^(?:i32|i64|u32|u64|f64)_(i32|i64|u32|u64|f64)$/.exec(callee.name);
     if (oldConversion) err(`'${callee.name}' is gone: write ${oldConversion[1]}(x), which converts from any number type`, callee.span);
-    if (!hit && JS_MATH[callee.name]) {
-      err(`${callee.name} comes from JavaScript: declare it with extern fn ${callee.name}${JS_MATH[callee.name]}, as src/indy-stdlib.js provides`, callee.span);
-    }
     if (!hit) err(`unknown function '${callee.name}'${variantHint(callee.name, ctx) || didYouMean(callee.name, visibleNames(env, ctx))}`, callee.span);
   } else if (callee.kind === "Member") {
     const variant = variantRef(callee, env, ctx);

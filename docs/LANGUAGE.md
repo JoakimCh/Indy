@@ -829,7 +829,17 @@ You don't have to use the rotate builtins. An optimized build recognizes a rotat
 
 `min(a, b)`, `max(a, b)`, and `abs(x)` work on every number type, `f64` and `f32` included. They compare `u32` and `u64` as unsigned. `abs` of the smallest `i32` is itself, because its positive value does not fit.
 
-`sqrt(x)`, `floor(x)`, `ceil(x)`, `trunc(x)`, and `round(x)` take an `f64` or an `f32` and give the same type, and each is one WebAssembly instruction. `trunc` drops the fraction, so `trunc(-1.7)` is `-1.0`. `round` goes to the nearest whole number, and a half goes to the even one: `round(2.5)` is `2.0` and `round(3.5)` is `4.0`. `sin`, `cos`, `exp`, `log`, and `pow` have no instruction; they come from JavaScript (see [Calling JavaScript](#calling-javascript-and-being-called)).
+`sqrt(x)`, `floor(x)`, `ceil(x)`, `trunc(x)`, and `round(x)` take an `f64` or an `f32` and give the same type, and each is one WebAssembly instruction. `trunc` drops the fraction, so `trunc(-1.7)` is `-1.0`. `round` goes to the nearest whole number, and a half goes to the even one: `round(2.5)` is `2.0` and `round(3.5)` is `4.0`. The rest of the usual math has no instruction, so each calls JavaScript's `Math`. They need no declaration and take an `f64` or an `f32` too; an `f32` is worked out as an `f64` and rounded back:
+
+| Function | Gives |
+|---|---|
+| `sin(x)`, `cos(x)`, `tan(x)`, `asin(x)`, `acos(x)`, `atan(x)` | trigonometry, in radians |
+| `sinh(x)`, `cosh(x)`, `tanh(x)`, `asinh(x)`, `acosh(x)`, `atanh(x)` | the hyperbolic ones |
+| `exp(x)`, `expm1(x)`, `log(x)`, `log1p(x)`, `log2(x)`, `log10(x)`, `cbrt(x)` | powers and logarithms: `expm1(x)` is `exp(x) - 1` and `log1p(x)` is `log(1 + x)`, exact for a small `x` |
+| `pow(x, y)`, `atan2(y, x)`, `hypot(x, y)` | `x` to the power `y`, the angle of the point `(x, y)`, and its distance from `(0, 0)` |
+| `random()` | an `f64` from `0` up to but not including `1` |
+
+A function or `extern fn` of the same name in your program takes the place of one of these.
 
 To read an `i32` or `i64` as unsigned for one operation, convert it: `u32(x) / u32(y)`, `u32(a) < u32(b)`. When a value is always unsigned, declare it `u32` or `u64` and use the ordinary operators.
 
@@ -1955,7 +1965,7 @@ A function value that JavaScript calls, such as an event handler, can wait as we
 
 `export fn` is the opposite direction: JavaScript can call it. `fn main` is exported even without the keyword.
 
-A small math and time library lives in `src/indy-stdlib.js` (`sin`, `cos`, `exp`, `pow`, `random`, `now_ms`, and others). It is not linked unless the host passes it in. The matching `extern fn` lines are in that file as `indyStdlibExterns`. Details and `memViews` are in [HOST.md](HOST.md).
+`src/indy-stdlib.js` holds `now_ms`, the time. It is not linked unless the host passes it in; the matching `extern fn` line is in that file as `indyStdlibExterns`. The math is built in (see [Integer builtins](#integer-builtins)). Details and `memViews` are in [HOST.md](HOST.md).
 
 ## Mistakes the compiler names directly
 
@@ -1978,7 +1988,7 @@ The compiler checks every function, and reports the first mistake in each, so on
 | `2 \| 3 => ...` in a `match` | Separate the values with commas: `2, 3 => ...`. |
 | `f(x, times = 2)` | A named argument takes a colon: `times: 2`. |
 | `fn helper(...)` inside a function | Functions are declared at the top level. Inside one, name a lambda: `let helper = fn(x: i32) -> i32 => x * 2`. |
-| `2 ** 10`, or `pow(x, y)` | There is no power operator. `pow`, `sin` and the rest come from JavaScript through `extern fn`; the message gives the line to write. |
+| `2 ** 10` | There is no power operator. Write `pow(2.0, 10.0)` for floats, or `1 << 10` for a power of two. |
 | `assert x == 1`, `print "hi"` | These are functions: `assert(x == 1)`. |
 | `i = 5` inside `for i in ...` | The loop owns `i`. Copy it, or count with `while`. |
 | `"\q"` | An unknown escape. The message lists the ones there are. |

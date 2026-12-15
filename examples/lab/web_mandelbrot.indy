@@ -11,8 +11,6 @@ global mut cx: f64 = -0.5
 global mut cy: f64 = 0.0
 global mut scale: f64 = 3.2
 
-extern fn sin(x: f64) -> f64
-
 # -1..1 to a color byte 0..255
 fn byte(v: f64) -> u32
   u32(floor(min(max((v + 1.0) * 0.5, 0.0), 1.0) * 255.0))

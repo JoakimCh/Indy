@@ -10,14 +10,12 @@ import { join, dirname, basename } from "node:path";
 import { fileURLToPath } from "node:url";
 import { compile, instantiateIndy, runMain } from "../src/indy.js";
 import { COMPILE_OPTIONS } from "../src/host.js";
-import { indyStdlib } from "../src/indy-stdlib.js";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const dir = join(root, "tests/lang");
 
 const EXTRA_ENV = {
   "extern_scale.indy": { scale: (x) => x * 32 },
-  "stdlib_math.indy": indyStdlib,
 };
 
 function normalize(s) {

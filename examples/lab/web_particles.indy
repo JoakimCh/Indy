@@ -13,9 +13,6 @@ const FLOATS_PER: i32 = 4
 const PART_BYTES: i32 = COUNT * FLOATS_PER * 4
 const PIX_OFF: i32 = PART_BYTES
 
-extern fn sin(x: f64) -> f64
-extern fn cos(x: f64) -> f64
-
 export fn particle_count() -> i32
   COUNT
 

@@ -40,7 +40,7 @@ export function createImports(onPrint, neededEnv, extraEnv = {}, otherModules = 
   // Always supply "" for string literals — required on Node 22; harmless on 24+/browsers.
   // "indy:fn" carries function values; bindImports ties it to the instance.
   const fns = functionValueImports();
-  const imports = { "": stringConstantImports(), env, "indy:fn": fns.module, "indy:panic": panicImports, ...otherModules };
+  const imports = { "": stringConstantImports(), env, "indy:fn": fns.module, "indy:panic": panicImports, "indy:math": Math, ...otherModules };
   Object.defineProperty(imports, "bindInstance", { value: fns.bind, enumerable: false });
   return imports;
 }

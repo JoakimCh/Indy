@@ -505,7 +505,7 @@ class Parser {
       return ast.ident(id.value, spanOf(id));
     }
     if (t.kind === "STAR" && this.tokens[this.pos - 1]?.kind === "STAR") {
-      throw new ParseError("there is no ** operator: multiply, use << for powers of two, or declare pow from JavaScript (extern fn pow(a: f64, b: f64) -> f64)", t.line, t.col);
+      throw new ParseError("there is no ** operator: write pow(a, b) for floats, multiply, or use << for powers of two", t.line, t.col);
     }
     throw new ParseError(`unexpected token ${t.kind}`, t.line, t.col);
   }

@@ -1,6 +1,4 @@
-# sqrt, floor, and abs are builtins; pow and log2 come from the host stdlib.
-extern fn pow(a: f64, b: f64) -> f64
-extern fn log2(x: f64) -> f64
+# sqrt, floor, and abs are instructions; pow and log2 call JavaScript's Math.
 
 fn main()
   print(floor(sqrt(9.0)))

@@ -6,7 +6,7 @@ import { useTailCalls } from "./tail-calls.js";
 import { ARENA_MODULE } from "./arena.js";
 import { STD_MODULE } from "./std.js";
 import { closureName } from "../wasm/heap-types.js";
-import { boundaryWasmType, hostWasmParam, hostWasmResult } from "./analyze.js";
+import { boundaryWasmType, hostWasmParam, hostWasmResult, JS_MATH_ONE, JS_MATH_TWO } from "./analyze.js";
 import { checkGenericBodies, checkPendingBounds, combinedError, compile } from "./compile.js";
 import { boxName, capturedMutNames, emitExpression, popLabel, pushLabel } from "./emit-expr.js";
 import { ACC_IDENTITY, emitStmt, notMutable, planTailRecursion } from "./emit-stmt.js";
@@ -170,6 +170,10 @@ export function lower(program, ctx, optimize, checkOnly = false) {
       builtin: true,
     },
     ...JS_STRING_IMPORTS,
+    // JavaScript's Math, for what Wasm has no instruction for.
+    ...JS_MATH_ONE.map((name) => ({ module: "indy:math", name, params: ["f64"], results: ["f64"] })),
+    ...JS_MATH_TWO.map((name) => ({ module: "indy:math", name, params: ["f64", "f64"], results: ["f64"] })),
+    { module: "indy:math", name: "random", params: [], results: ["f64"] },
   ];
 
   for (const fn of program.funcs) {

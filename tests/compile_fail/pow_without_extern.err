@@ -1,1 +1,0 @@
-pow comes from JavaScript: declare it with extern fn pow(a: f64, b: f64) -> f64

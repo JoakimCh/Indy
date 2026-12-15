@@ -34,6 +34,9 @@ export function conversionOp(from, to) {
  * Integer operations that work on either i32 or i64. The first argument picks
  * the width; a literal in the other position adopts it.
  */
+export const JS_MATH_ONE = ["sin", "cos", "tan", "asin", "acos", "atan", "sinh", "cosh", "tanh", "asinh", "acosh", "atanh", "exp", "expm1", "log", "log1p", "log2", "log10", "cbrt"];
+export const JS_MATH_TWO = ["pow", "atan2", "hypot"];
+
 export const INT_OPS = new Map([
   ["rotl", { op: "rotl", arity: 2 }],
   ["rotr", { op: "rotr", arity: 2 }],
@@ -58,6 +61,10 @@ export const INT_OPS = new Map([
   ["ceil", { op: "ceil", arity: 1, float: true }],
   ["trunc", { op: "trunc", arity: 1, float: true }],
   ["round", { op: "nearest", arity: 1, float: true }],
+  // These have no instruction: each calls JavaScript's Math, which every
+  // loader passes as the "indy:math" import module. An f32 goes as an f64.
+  ...JS_MATH_ONE.map((name) => [name, { op: `js:${name}`, arity: 1, float: true }]),
+  ...JS_MATH_TWO.map((name) => [name, { op: `js:${name}`, arity: 2, float: true }]),
 ]);
 
 export function analyze(program) {
@@ -293,6 +300,7 @@ export function analyze(program) {
   // Builtins with fixed parameter types whose code is a fixed sequence.
   const typedBuiltins = [
     ["chr", [["code", tyI32()]], tyString(), [{ op: "call_import", importKey: "wasm:js-string.fromCodePoint" }]],
+    ["random", [], tyF64(), [{ op: "call_import", importKey: "indy:math.random" }]],
     ["panic", [["message", tyString()]], tyVoid(), [{ op: "call_import", importKey: "env.__indy_panic" }, { op: "unreachable" }]],
     ["__substring", [["s", tyString()], ["start", tyI32()], ["end", tyI32()]], tyString(),
       [{ op: "call_import", importKey: "wasm:js-string.substring" }]],

@@ -22,6 +22,7 @@ listen(async (message) => {
         env: { ...indyEnv, ...extra },
         "indy:fn": fns.module,
         "indy:panic": panicImports,
+        "indy:math": Math,
         "indy:thread": {
           ...(message.memory ? { memory: message.memory } : {}),
           ...Object.fromEntries(Object.entries(message.memories ?? {}).map(([name, m]) => [`memory.${name}`, m])),

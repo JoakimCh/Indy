@@ -1,8 +1,5 @@
 # sqrt, floor, abs, min, and max are builtins: one Wasm instruction each.
-# sin and random come from JavaScript: load the module with indyStdlib
-# (see examples/node/stdlib_demo.mjs).
-extern fn sin(x: f64) -> f64
-extern fn random() -> f64
+# sin and random are builtins too, which call JavaScript's Math.
 
 fn main()
   print(floor(sqrt(2.0) * 1000.0))

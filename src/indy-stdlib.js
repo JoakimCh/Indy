@@ -1,15 +1,18 @@
 /**
- * Optional Indy stdlib — pass into load(..., extraEnv), not part of the default env.
+ * Optional Indy stdlib: pass it into load(..., extraEnv). It is not part of
+ * the default env.
  *
  *   import { load } from "./indy-runtime.js";
  *   import { indyStdlib } from "./indy-stdlib.js";
  *   const exports = await load("./app.wasm", indyStdlib);
  *
- * Declare matching `extern fn` in Indy source.
+ * Declare matching `extern fn` in Indy source (indyStdlibExterns).
  *
- * Only what Wasm has no instruction for is here. sqrt, floor, ceil, trunc,
- * round, abs, min, max, the number conversions, and s.parse_i32() are Indy
- * builtins and need no host.
+ * Only what Indy has no builtin for is here: the time. sin, pow, random and
+ * the rest of JavaScript's Math are builtins now, which every loader wires to
+ * Math through the "indy:math" import module; sqrt, floor and the like are
+ * single Wasm instructions. The math entries below stay for programs that
+ * still declare them with extern fn, which wins over the builtin.
  */
 
 export const indyStdlib = {
@@ -27,17 +30,6 @@ export const indyStdlib = {
 };
 
 /** Indy extern declarations for the stdlib (paste / include in source). */
-export const indyStdlibExterns = `# Optional stdlib — load with indyStdlib as extraEnv.
-# sqrt, floor, ceil, trunc, round, abs, min, and max are builtins.
+export const indyStdlibExterns = `# Optional stdlib: load with indyStdlib as extraEnv.
 extern fn now_ms() -> f64
-extern fn random() -> f64
-extern fn sin(x: f64) -> f64
-extern fn cos(x: f64) -> f64
-extern fn tan(x: f64) -> f64
-extern fn atan2(y: f64, x: f64) -> f64
-extern fn exp(x: f64) -> f64
-extern fn log(x: f64) -> f64
-extern fn log2(x: f64) -> f64
-extern fn log10(x: f64) -> f64
-extern fn pow(a: f64, b: f64) -> f64
 `;

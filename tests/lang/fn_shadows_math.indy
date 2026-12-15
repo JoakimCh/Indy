@@ -1,0 +1,7 @@
+# A function of the program takes the place of a math builtin of its name.
+fn log(msg: string)
+  print("log: " + msg)
+
+fn main()
+  log("hi")
+  print(log10(1000.0))

@@ -388,6 +388,7 @@ export async function load(url, extraEnv = {}) {
       env: { ...indyEnv, ...extraEnv },
       "indy:fn": fns.module,
       "indy:panic": panicImports,
+      "indy:math": Math,
       ...threadImports(bytes),
     }
   );

@@ -1,0 +1,15 @@
+fn main()
+  print(sin(0.0))
+  print(pow(2.0, 10.0))
+  print(atan2(1.0, 1.0) * 4.0)
+  let x: f32 = 2.0
+  print(sqrt(x) == f32(pow(f64(x), 0.5)))
+  print(pow(x, x))
+  print(log2(8.0))
+  print(hypot(3.0, 4.0))
+  let r = random()
+  print(r >= 0.0 and r < 1.0)
+  # An f32 goes as an f64 and comes back an f32.
+  let half: f32 = sin(x / x * 0.5235987755982988)
+  print(half)
+  print(cbrt(27.0) + expm1(0.0) + log1p(0.0))

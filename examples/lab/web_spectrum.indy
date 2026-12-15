@@ -15,10 +15,6 @@ const EPS: f64 = 0.0000001
 const SAMPLE_BYTES: i32 = N * 4
 const PIXEL_OFF: i32 = SAMPLE_BYTES
 
-extern fn sin(x: f64) -> f64
-extern fn cos(x: f64) -> f64
-extern fn log10(x: f64) -> f64
-
 # x with its low `bits` bits in reverse order: the FFT's input order.
 fn brev(x: i32, bits: i32) -> i32
   mut v = x

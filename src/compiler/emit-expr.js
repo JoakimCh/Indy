@@ -374,6 +374,17 @@ export function emitExpression(expr, env, ctx, tools, state, expected = null) {
       }
       if (fn.intOp) {
         const { width } = intOpTypes(expr, fn, env, ctx, tools, expected);
+        if (fn.intOp.op.startsWith("js:")) {
+          // Math.sin and the rest work on f64: an f32 widens and narrows back.
+          const f32 = width.kind === "f32";
+          for (const arg of expr.args) {
+            emitExpression(arg, env, ctx, tools, state, width);
+            if (f32) body.push({ op: "f64.promote_f32" });
+          }
+          body.push({ op: "call_import", importKey: `indy:math.${fn.intOp.op.slice(3)}` });
+          if (f32) body.push({ op: "f32.demote_f64" });
+          break;
+        }
         for (const arg of expr.args) emitExpression(arg, env, ctx, tools, state, width);
         emitIntOp(fn.intOp.op, width, state);
         break;
