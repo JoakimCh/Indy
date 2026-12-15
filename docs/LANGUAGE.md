@@ -1921,5 +1921,6 @@ The compiler checks every function, and reports the first mistake in each, so on
 | `inc(x)` when `inc` takes `mut x` | Write `inc(mut x)`, and declare `x` with `mut`. |
 | `a + b` with a `u32` and an `i32` | Number types do not mix. The message names the conversion, such as `u32(b)`. |
 | `K[0] = 1` for a const array | Const arrays are read-only. Copy into a `mut` array first. |
+| `s.length` or `s.len()` | The length is the field `.len`, for strings, arrays, slices and lists. A hint shows a field as `.len` and a method as `.push()`. |
 
 The message starts with `line:column:` so an editor can jump there.

@@ -690,6 +690,20 @@ function visibleNames(env, ctx) {
   return names.filter((n) => !n.includes("."));
 }
 
+/** The fields a value of this type has: read without parentheses. */
+function fieldNames(type, ctx) {
+  if (type?.kind === "struct") return (ctx.structs.get(type.name)?.fields ?? []).map((f) => f.name);
+  if (type?.kind === "string" || type?.kind === "array") return ["len"];
+  if (type?.kind === "memslice") return ["len", "offset"];
+  return [];
+}
+
+/** "; did you mean .len?" or "; did you mean .push()?": a field shows as one, a method with its parentheses. */
+function memberHint(name, type, ctx) {
+  const fields = fieldNames(type, ctx);
+  return didYouMean(name, memberNames(type, ctx), (c) => (fields.includes(c) ? `.${c}` : `.${c}()`));
+}
+
 /** The methods and fields a value of this type has, for a hint. */
 function memberNames(type, ctx) {
   const names = [...(ctx.methods.get(methodKey(type))?.keys() ?? [])];
@@ -757,8 +771,13 @@ function resolveCall(expr, env, ctx, tools) {
         if (field && (unwrapNullable(field.type).kind === "func" || optionArg(field.type, ctx)?.kind === "func")) return closureTarget(field.type, callee);
         const def = ctx.structs.get(type.name);
         if (def?.placeholder) err(`${def.shortName} has no method '${callee.name}': ${def.promise}`, callee.span);
-        if (def && !def.enum && !field) err(`${typeName(type)} has no method '${callee.name}'${didYouMean(callee.name, memberNames(type, ctx))}`, callee.span);
+        if (def && !def.enum && !field) err(`${typeName(type)} has no method '${callee.name}'${memberHint(callee.name, type, ctx)}`, callee.span);
       }
+      // s.len(): len is a field, read without parentheses.
+      if (fieldNames(type, ctx).includes(callee.name)) {
+        err(`'${callee.name}' is a field of ${typeName(type)}, not a method: write .${callee.name} without parentheses`, callee.span);
+      }
+      if (type && type.kind !== "struct" && callee.name) err(`${typeName(type)} has no method '${callee.name}'${memberHint(callee.name, type, ctx)}`, callee.span);
     }
   } else {
     // make_adder(2)(3), handlers[i](x): any value that is a function.
@@ -1031,13 +1050,13 @@ function checkExpression(expr, env, ctx, tools, expected) {
       if (objT.kind === "string" && ctx.methods.get("string")?.has(expr.name)) {
         err(`'${expr.name}' is a method; call it with parentheses`, expr.span);
       }
-      if (objT.kind !== "struct") err(`cannot access field on ${typeName(objT)}${didYouMean(expr.name, memberNames(objT, ctx))}`, expr.span);
+      if (objT.kind !== "struct") err(`${typeName(objT)} has no field '${expr.name}'${memberHint(expr.name, objT, ctx)}`, expr.span);
       const s = ctx.structs.get(objT.name);
       const field = s.fields.find((f) => f.name === expr.name);
       if (!field && ctx.methods?.get(objT.name)?.has(expr.name)) {
         err(`'${expr.name}' is a method; call it with parentheses`, expr.span);
       }
-      if (!field) err(`no field '${expr.name}' on ${typeName(objT)}${didYouMean(expr.name, memberNames(objT, ctx))}`, expr.span);
+      if (!field) err(`no field '${expr.name}' on ${typeName(objT)}${memberHint(expr.name, objT, ctx)}`, expr.span);
       expr.memberOf = typeName(objT);
       return field.type;
     }
