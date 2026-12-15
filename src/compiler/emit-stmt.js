@@ -1,5 +1,5 @@
 /** Wasm for statements: let, assignment, if, match, return, and calls expanded in place. */
-import { typeError as err, typeEquals, isAssignable, typeName, tyI32, isLinearView, memViewElementType, isNumeric, isInt, isWide, conversionHint, wasmKind, isNullable, asNullable, refNeedsInit, nullReps } from "./types.js";
+import { typeError as err, typeEquals, isAssignable, typeName, tyI32, isLinearView, memViewElementType, isNumeric, isInt, isWide, conversionHint, wasmKind, isNullable, asNullable, refNeedsInit, nullReps, storeValueType } from "./types.js";
 import { libraryStruct, optionArg, NO_VALUE_HINT, checkIndex, checkMatch, enumOf, isCatchAll, matchIsExhaustive, indexMethod, freeNames, subscriptAsIndex, typeOfExpr, noteType } from "./check-expressions.js";
 import { becomeMethodCall } from "./rewrite.js";
 import { lookupName, moduleRecord, visibleMember } from "./resolve-names.js";
@@ -8,7 +8,7 @@ import { ARENA_MODULE } from "./arena.js";
 import { STD_MODULE } from "./std.js";
 import { assignableVar } from "./analyze.js";
 import { emitArmTest, withArm } from "./emit-enums.js";
-import { boxType, branchDepth, emitExpression, numberOp, popLabel, pushLabel } from "./emit-expr.js";
+import { boxType, branchDepth, emitExpression, floatRemainder, numberOp, popLabel, pushLabel } from "./emit-expr.js";
 import { UNROLL_WHILE, emitForEach, emitForRange, emitPlainWhile, emitRotatedWhile, emitUnrolledWhile, hoistWhileInvariants } from "./emit-loops.js";
 import { constValue, emitMemViewAddr, emitMemViewStore, emitViewLoadAt, emitViewStoreAt, nonNegative } from "./emit-memory.js";
 import { emitStr } from "./emit-text.js";
@@ -249,7 +249,7 @@ export function emitUpdate(stmt, env, ctx, tools, state) {
     if (!isNumeric(rt) && rt.kind !== "string" && rt.kind !== "bool") {
       err("+= on string expects a string, number, or bool", stmt.span);
     }
-  } else if (["%=", "&=", "|=", "^=", "<<=", ">>=", ">>>="].includes(stmt.op)) {
+  } else if (["&=", "|=", "^=", "<<=", ">>=", ">>>="].includes(stmt.op)) {
     if (!isInt(placeT)) err(`${stmt.op} expects an integer`, stmt.span);
     const rt = typeOfExpr(stmt.value, env, ctx, tools, placeT);
     if (!typeEquals(rt, placeT)) err(`${stmt.op} type mismatch`, stmt.span);
@@ -272,6 +272,8 @@ export function emitUpdate(stmt, env, ctx, tools, state) {
 
   if (placeT.kind === "string") {
     body.push({ op: "call_import", importKey: "wasm:js-string.concat" });
+  } else if (bin === "%" && (placeT.kind === "f64" || placeT.kind === "f32")) {
+    body.push(floatRemainder(placeT));
   } else {
     body.push({ op: numberOp(bin, placeT) });
   }
@@ -369,9 +371,9 @@ export function emitStmtCode(stmt, ctxx) {
       noteType(ctx, stmt.nameSpan, { name: stmt.name, type: typeName(t), decl: stmt.type ? "typed" : "let" });
       if (initT.kind === "void") err(`initializer must produce a value${stmt.init.kind === "Call" ? NO_VALUE_HINT : ""}`, stmt.init.span);
       if (stmt.type && !isAssignable(initT, t)) {
-        // An array where a List is wanted: only a literal becomes one.
+        // An array where a List is wanted: only a literal becomes one by itself.
         const listHint = t.kind === "struct" && t.name.startsWith("$std.List[") && initT.kind === "array"
-          ? ". An array does not become a List: write the values as a literal, [1, 2, 3], or push them into one"
+          ? `. An array does not become a List by itself: ${stmt.init.kind === "Ident" ? stmt.init.name : "the array"}.to_list() copies it into one`
           : "";
         err(`'${stmt.name}' is declared ${typeName(t)}, but its value is ${typeName(initT)}${conversionHint(initT, t)}${listHint}`, stmt.span);
       }
@@ -481,8 +483,10 @@ export function emitStmtCode(stmt, ctxx) {
         checkIndex(stmt.target.index, env, ctx, tools);
         if (isLinearView(objT)) {
           const el = memViewElementType(objT);
-          const vt = typeExpr(stmt.value, el);
-          if (!isAssignable(vt, el)) err(`index assign type mismatch: ${typeName(vt)} into ${typeName(el)}${conversionHint(vt, el)}`, stmt.span);
+          // v[i] = n takes an i32 into a u8 view, as store_u8 does: the bits stored are the same.
+          const vt = typeExpr(stmt.value, storeValueType(stmt.value, el));
+          const sameBits = isInt(vt) && isInt(el) && wasmKind(vt) === wasmKind(el);
+          if (!isAssignable(vt, el) && !sameBits) err(`index assign type mismatch: ${typeName(vt)} into ${typeName(el)}${conversionHint(vt, el)}`, stmt.span);
           emitMemViewStore(objT, stmt.target.object, stmt.target.index, stmt.value, env, ctx, tools, state);
           break;
         }

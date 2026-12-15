@@ -107,7 +107,7 @@ function binary(expr, want, lookup) {
   if (isFloatType(t)) {
     const x = a.value;
     const y = b.value;
-    const exact = op === "+" ? x + y : op === "-" ? x - y : op === "*" ? x * y : op === "/" ? x / y : null;
+    const exact = op === "+" ? x + y : op === "-" ? x - y : op === "*" ? x * y : op === "/" ? x / y : op === "%" ? x % y : null;
     if (exact === null) err(`${op} does not work on ${t.kind}`, expr.span);
     const value = roundTo(t, exact);
     if (!Number.isFinite(value)) err("this const is not a finite number", expr.span);

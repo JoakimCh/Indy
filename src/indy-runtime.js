@@ -27,6 +27,9 @@ export const indyStrings = {
   __indy_str_trim_end: (s) => s.trimEnd(),
   __indy_str_replace: (s, old, replacement) => s.replaceAll(old, () => replacement),
   __indy_fmt_fixed: (x, digits) => x.toFixed(Math.max(0, Math.min(100, digits))),
+  // a % b on floats: Wasm has no instruction for it.
+  __indy_frem: (a, b) => a % b,
+  __indy_frem32: (a, b) => a % b,
   __indy_str_parse_f64: (s) => {
     const text = s.trim().replaceAll("_", "");
     return /^[+-]?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?$/i.test(text) || /^[+-]?Infinity$/.test(text) ? Number(text) : NaN;

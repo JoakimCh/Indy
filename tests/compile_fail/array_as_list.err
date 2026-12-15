@@ -1,1 +1,1 @@
-An array does not become a List
+xs.to_list() copies it into one

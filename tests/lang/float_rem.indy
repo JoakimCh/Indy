@@ -1,0 +1,21 @@
+# % on floats is C's fmod: the result has the sign of the left side.
+const WRAP = 7.5 % 2.0
+
+fn wrap_angle(a: f64) -> f64
+  a % 6.0
+
+fn main()
+  print(7.5 % 2.0)
+  print(-7.5 % 2.0)
+  print(1e17 % 3.0)
+  let a: f32 = 5.5
+  print(a % 2.0)
+  mut b: f32 = 9.25
+  b %= 2.0
+  print(b)
+  mut phase = 10.0
+  phase %= 3.0
+  print(phase)
+  print(WRAP)
+  print(wrap_angle(13.5))
+  print(1.0 % 0.0)

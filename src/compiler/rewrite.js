@@ -44,6 +44,14 @@ export function arrayToList(node, listName) {
   });
 }
 
+/** xs.to_list() on an array: List[T]().__with_array(xs), which copies it. */
+export function arrayToListCall(node, listName) {
+  const { span } = node;
+  const array = node.callee.object;
+  const list = { kind: "StructNew", name: listName, internal: true, args: [], span };
+  return replaceNode(node, { kind: "Call", callee: { ...member(list, "__with_array", span), internal: true }, args: [array], span });
+}
+
 /** Some(3), a std variant written alone: Option.Some(3). */
 export function qualifyVariant(node, enumName, variant = node.name) {
   const { args, span } = node;

@@ -31,6 +31,8 @@ import {
   tyFunc,
   SLICE_STORAGES,
   VECTOR_TYPE_NAMES,
+  wasmKind,
+  storeValueType,
 } from "./types.js";
 import { currentMod, lookupName, moduleRecord, visibleMember } from "./resolve-names.js";
 import { SIMD_OPERATORS, vectorOperator } from "./simd.js";
@@ -38,7 +40,7 @@ import { inferTypeArgs, instantiateFunction, genericMethod } from "./generics.js
 import { didYouMean } from "./suggest.js";
 import { namedMemory, namedMemoryMethod } from "./memories.js";
 import {
-  arrayToList, arrayToSet, becomeEquals, becomeMethodCall, becomeNotEq, compareByCmp,
+  arrayToList, arrayToListCall, arrayToSet, becomeEquals, becomeMethodCall, becomeNotEq, compareByCmp,
   indexToTypeArgs, qualifyVariant, rangeToSlice,
 } from "./rewrite.js";
 import { cloneTree } from "./ast.js";
@@ -725,6 +727,7 @@ function memberNames(type, ctx) {
     if (def?.template) names.push(...(ctx.genericMethods.get(def.template.name)?.keys() ?? []));
   }
   if (type?.kind === "string" || type?.kind === "array") names.push("len");
+  if (type?.kind === "array") names.push("to_list");
   if (type?.kind === "memslice") names.push("len", "offset", "sub");
   return names;
 }
@@ -770,7 +773,16 @@ function resolveCall(expr, env, ctx, tools) {
         // A slice of a named memory gives one of the same memory.
         return { fn: type.memory ? { ...sub, params: [{ ...sub.params[0], type }, ...sub.params.slice(1)], returnType: type } : sub, receiver: callee.object };
       }
+      if (type?.kind === "array" && callee.name === "to_list") {
+        if (expr.args.length) err("to_list takes no arguments", expr.span);
+        arrayToListCall(expr, instantiateStruct(ctx.structs.get("$std.List"), [type.element], ctx.structs, expr.span).name);
+        return resolveCall(expr, env, ctx, tools);
+      }
       const method = findMethod(type, callee.name, ctx, callee.span ?? expr.span);
+      // A library's _methods are its own.
+      if (method && callee.name.startsWith("_") && !callee.internal && method.moduleName?.startsWith("$") && !ctx.currentModule?.startsWith("$")) {
+        err(`'${callee.name}' is private`, expr.span);
+      }
       if (method) {
         // A method an interface asks for can be called by the generic code
         // that asked, in whatever module.
@@ -1238,8 +1250,11 @@ function checkExpression(expr, env, ctx, tools, expected) {
             err(`${name} expects ${fn.params.length} args`, expr.span);
           }
           expr.args.forEach((a, i) => {
-            const at = typeOfExpr(a, env, ctx, tools, fn.params[i].type);
-            if (!isAssignable(at, fn.params[i].type)) {
+            const store = i > 0 && name.includes("store_");
+            const at = typeOfExpr(a, env, ctx, tools, store ? storeValueType(a, fn.params[i].type) : fn.params[i].type);
+            // store_u8(p, n) takes an i32 as well as a u32: the bits stored are the same.
+            const sameBits = store && isInt(at) && isInt(fn.params[i].type) && wasmKind(at) === wasmKind(fn.params[i].type);
+            if (!isAssignable(at, fn.params[i].type) && !sameBits) {
               err(`${name} arg ${i} expects ${typeName(fn.params[i].type)}, got ${typeName(at)}${conversionHint(at, fn.params[i].type)}`, a.span);
             }
           });
@@ -1375,7 +1390,6 @@ function checkExpression(expr, env, ctx, tools, expected) {
         if (!typeEquals(lt, rt) || !isNumeric(lt)) {
           err(`operator ${expr.op} type mismatch: ${typeName(lt)} and ${typeName(rt)}${conversionHint(rt, lt)}`, expr.span);
         }
-        if (expr.op === "%" && !isInt(lt)) err("% expects integers", expr.span);
         return lt;
       }
       if (["==", "!=", "<", ">", "<=", ">="].includes(expr.op)) {

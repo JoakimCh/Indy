@@ -737,9 +737,9 @@ print((1 + 2) * 3)  # 9
 print(0 - 4)        # -4
 ```
 
-On `i32` and `i64`, `/` divides and drops the fractional part toward zero (`7 / 2` is `3`, `-7 / 2` is `-3`). `%` is the remainder of that division (`7 % 2` is `1`). `%` is only for integers.
+On `i32` and `i64`, `/` divides and drops the fractional part toward zero (`7 / 2` is `3`, `-7 / 2` is `-3`). `%` is the remainder of that division (`7 % 2` is `1`), with the sign of the left side (`-7 % 2` is `-1`).
 
-On `f64`, `/` is ordinary division. `%` is not available.
+On `f64` and `f32`, `/` is ordinary division. `%` is the remainder of a division that drops the fractional part, as in C's `fmod`: `7.5 % 2.0` is `1.5`, `-7.5 % 2.0` is `-1.5`, and `x % 0.0` is `NaN`. The result is exact. Wasm has no float remainder, so `%` calls the host's, which is slower than the other operators.
 
 Rounding toward zero costs a few extra instructions when the left side might be negative. In an optimized build, the compiler drops them when it can see the value is never negative. Examples are a `for` counter that starts at zero or above, an array's `.len`, and a `let` bound to one of those. Then `i % 8` becomes a bit mask and `i / 4` a shift.
 
@@ -1011,7 +1011,7 @@ print(ages["Ada"])       # 37
 print(ages)              # {Ada: 37, Linus: 21}
 ```
 
-`List[i32]()` makes an empty list; `List`, `Map` and `Set` take no values in their parentheses. `[1, 2, 3]` makes a list wherever a `List` is expected, so `let xs: List[i32] = [1, 2, 3]` and `total([1, 2])` with `fn total(xs: List[i32])` both work. `xs[i]` and `xs[i] = v` check `i` against `xs.len` and stop the program with a message when it is outside, as an array does.
+`List[i32]()` makes an empty list; `List`, `Map` and `Set` take no values in their parentheses. `[1, 2, 3]` makes a list wherever a `List` is expected, so `let xs: List[i32] = [1, 2, 3]` and `total([1, 2])` with `fn total(xs: List[i32])` both work. An array already made becomes a list with `arr.to_list()`, which copies its values, so changing one does not change the other. `xs[i]` and `xs[i] = v` check `i` against `xs.len` and stop the program with a message when it is outside, as an array does.
 
 | List | What it does |
 |---|---|
@@ -1581,6 +1581,8 @@ memory_grow(1)               # add one page, or fail if that would pass the max
 | `memory_grow(pages)` | add pages |
 | `memory_fill(dst, byte, n)` | set `n` bytes at `dst` to the low 8 bits of `byte` |
 | `memory_copy(dst, src, n)` | copy `n` bytes; overlapping regions are safe |
+
+An integer store takes a signed or unsigned value of its width, since the bits written are the same: `store_u8(p, n)` with an `i32` `n` writes its low byte, `store_u32(p, -1)` writes `0xFFFF_FFFF`, and `store_u64` takes an `i64`. Assigning to a view or slice element works the same way. Loads still give the type in their name.
 
 Memory is little-endian. Use `bswap` to read big-endian words.
 

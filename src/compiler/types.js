@@ -458,6 +458,17 @@ export function isFloat(t) {
 
 const INT_KINDS = { i32: "i32", i64: "i64", u32: "i32", u64: "i64" };
 
+/**
+ * The type a store reads its value as. store_u8(p, n) takes an i32 as well
+ * as a u32, so a negative literal there is read as the signed type.
+ */
+export function storeValueType(arg, t) {
+  const negative = arg?.kind === "Unary" && arg.op === "-" && arg.expr.kind === "IntLit";
+  if (negative && t?.kind === "u32") return tyI32();
+  if (negative && t?.kind === "u64") return tyI64();
+  return t;
+}
+
 export function isInt(t) {
   const u = unwrapNullable(t);
   return !!u && u.kind in INT_KINDS;

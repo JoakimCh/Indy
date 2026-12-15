@@ -11,6 +11,7 @@ What is planned next, as a checklist. A box is ticked in the commit that finishe
 - [x] **Slice methods.** `s.sub(start, n)` and `s.offset` work on every slice type. The old `subslice_f32(s, start, n)` and `slice_offset(s)` still work.
 - [x] **`T?` for every type.** `T?` is the short form of `Option[T]`, so `i32?` is a type and there is one idea of a missing value. `null` is `None`, a `T` becomes `Some` where a `T?` is wanted, `if let`, `??` and `== null` work on both spellings, and `T?` of a reference type is still a nullable reference.
 - [x] **A step after `by` that is known only at run time.** Any `i32` expression works. It is read once before the loop: a step of 0 panics, and its sign picks the direction. A constant 0 is still a compile error.
+- [x] **Second quirks review.** `for` variables are read-only; `List`, `Map` and `Set` hide their internals and compare by content with `==`; string escapes are checked; `sin`, `pow`, `random` and the rest of `Math` are built in; `%` works on `f64` and `f32`; `arr.to_list()` copies an array into a `List`; integer stores take signed or unsigned values of their width; and the errors for common slips from other languages name the Indy spelling.
 
 ## WebAssembly features
 

@@ -1,0 +1,3 @@
+fn main()
+  let l = List[i32]().__with_array([1])
+  print(l)

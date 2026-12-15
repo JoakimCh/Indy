@@ -408,6 +408,13 @@ pub fn List[T].push(self, value: T)
   self._items[self.len] = value
   self.len += 1
 
+# xs.to_list() on an array: a List of a copy of its values.
+pub fn List[T].__with_array(self, xs: T[]) -> List[T]
+  if xs.len > 0
+    self._items = __resize(xs, xs.len, xs[0])
+    self.len = xs.len
+  self
+
 pub fn List[T].pop(self) -> T
   if self.len == 0
     panic("pop from an empty list")

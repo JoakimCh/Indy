@@ -160,6 +160,8 @@ export function lower(program, ctx, optimize, checkOnly = false) {
     { module: "env", name: "str_bool", params: ["i32"], results: ["ref_extern"] },
     { module: "env", name: "__indy_ref_eq", params: ["externref", "externref"], results: ["i32"] },
     { module: "env", name: "__indy_panic", params: ["externref"], results: [] },
+    { module: "env", name: "__indy_frem", params: ["f64", "f64"], results: ["f64"] },
+    { module: "env", name: "__indy_frem32", params: ["f32", "f32"], results: ["f32"] },
     // What a caught panic says: the "indy:panic" module comes with every host.
     { module: "indy:panic", name: "message", params: ["externref"], results: ["ref_extern"] },
     {

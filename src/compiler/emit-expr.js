@@ -515,6 +515,12 @@ export function emitExpression(expr, env, ctx, tools, state, expected = null) {
       const { left: lt, right: rt } = binaryTypes(expr, env, ctx, tools, expected);
       if (tools.optimize && isInt(lt) && emitIdiom(expr, lt, env, ctx, tools, state)) break;
       const hinted = (x) => (isNumeric(x) || x.kind === "struct" ? x : null);
+      if (expr.op === "%" && (lt.kind === "f64" || lt.kind === "f32")) {
+        emitExpression(expr.left, env, ctx, tools, state, lt);
+        emitExpression(expr.right, env, ctx, tools, state, rt);
+        body.push(floatRemainder(lt));
+        break;
+      }
       emitExpression(expr.left, env, ctx, tools, state, hinted(lt));
       emitExpression(expr.right, env, ctx, tools, state, hinted(rt));
       if (isVector(t)) {
@@ -633,6 +639,14 @@ export const SIGNED_OPS = new Set(["div", "rem", "shr", "lt", "gt", "le", "ge"])
  * remainder, right shift, and ordering compare the bits as signed for i32
  * and i64, and as unsigned for u32 and u64.
  */
+/**
+ * Wasm has no float remainder. JavaScript's % is C's fmod, which is exact,
+ * so an f32 remainder computed as an f64 is exact in an f32 too.
+ */
+export function floatRemainder(t) {
+  return { op: "call_import", importKey: t.kind === "f32" ? "env.__indy_frem32" : "env.__indy_frem" };
+}
+
 export function numberOp(op, t) {
   const name = NUMBER_OPS[op];
   if (!name) throw new Error(`no number operator ${op}`);
