@@ -62,6 +62,9 @@ export function declaredIn(text, name, { start, end }) {
   const tokens = identTokens(text).filter((t) => t.line >= start && t.line <= end && t.name === name && !t.afterDot);
   if (!tokens.length) return false;
   const lines = text.split(/\r\n?|\n/);
+  // A regular expression has a size limit: a name too long for one is
+  // taken as declared nowhere here.
+  if (name.length > 1000) return false;
   const escaped = name.replace(/[$]/g, "\\$");
   const patterns = [
     new RegExp(`\\b(let|mut)\\s+(mut\\s+)?${escaped}\\b`),

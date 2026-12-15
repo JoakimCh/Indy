@@ -760,8 +760,10 @@ export function lowerFunctionOnce(fn, ctx, tools, boxedNames, report) {
     // Compile-time block scope: Wasm locals stay function-wide, but names
     // declared in this block must not leak to sibling blocks.
     const typeSnap = new Map(env.types);
-    const localSnap = new Map(localIndex);
-    const mutSnap = new Map(mutableLocals);
+    // Only the names in env.types are put back below, so only theirs are kept:
+    // localIndex also holds every hidden temporary made so far in the function.
+    const localSnap = new Map([...typeSnap.keys()].map((name) => [name, localIndex.get(name)]));
+    const mutSnap = new Map([...typeSnap.keys()].map((name) => [name, mutableLocals.get(name)]));
     const declared = new Set(bindings);
     let terminates = false;
 

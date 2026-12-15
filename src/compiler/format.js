@@ -9,6 +9,13 @@ import { lex } from "./lexer.js";
  * has a comment, or when its statement goes on over more lines (an open
  * bracket, a string over several lines): only its indent changes.
  */
+/** line without spaces and tabs at its end. (/[ \t]+$/ takes time squared on a long run of spaces inside a line.) */
+function trimEnd(line) {
+  let end = line.length;
+  while (end > 0 && (line[end - 1] === " " || line[end - 1] === "\t")) end--;
+  return line.slice(0, end);
+}
+
 export function formatIndy(source) {
   // A file that starts with "# fmt: off" is left as it is written.
   if (/^\s*# fmt: off\s*(\n|$)/.test(source)) return source;
@@ -48,7 +55,7 @@ export function formatIndy(source) {
   lines.forEach((line, index) => {
     const number = index + 1;
     if (stringContinuations.has(number)) return out.push(line);
-    const trimmed = stringStarts.has(number) ? line : line.replace(/[ \t]+$/, "");
+    const trimmed = stringStarts.has(number) ? line : trimEnd(line);
     if (!trimmed) {
       // One blank line at most, and none at the start of the file.
       if (out.length && out.at(-1) !== "") out.push("");

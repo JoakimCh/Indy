@@ -162,8 +162,10 @@ function check(source, path) {
         // Without the optimizer the same program gives the same verdict.
         return null;
       }
-      // A program that imports a missing file, or recurses past the stack, is not a compiler bug.
-      if (e?.code === "ENOENT" || e instanceof RangeError) return null;
+      // A program that imports a missing file is not a compiler bug. One that
+      // overflows the stack is: the parser limits nesting so that none can.
+      if (e?.code === "ENOENT") return null;
+      if (e instanceof RangeError && /call stack/.test(e.message)) return { problem: { kind: "stack overflow", message: e.message, frame: "", optimize } };
       const frame = (e?.stack ?? "").split("\n").find((l) => l.includes("/src/"))?.trim() ?? "";
       return { problem: { kind: "crash", message: `${e?.constructor?.name}: ${e?.message}`, frame, optimize } };
     }

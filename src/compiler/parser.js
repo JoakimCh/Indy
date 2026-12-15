@@ -106,8 +106,18 @@ function looksLikeTypeName(name) {
   return isBuiltinTypeName(name) || /^[A-Z]/.test(name);
 }
 
-function parseExprSource(src, file, origin) {
+/**
+ * How deeply code may nest: brackets, operators in a row, a chain of calls
+ * or members, blocks, elif branches, patterns and types each count one
+ * level. The compiler walks its trees by recursion, so far deeper code
+ * would use up the stack; past this the parser says where, instead.
+ */
+export const MAX_NESTING = 256;
+
+function parseExprSource(src, file, origin, depth = 0) {
   const p = new Parser(src, file, { ...origin, fragment: true });
+  // An interpolation counts as nested inside the string around it.
+  p.depth = depth;
   const expr = p.parseExpr();
   p.skipNewlines();
   if (!p.at("EOF")) {
@@ -117,6 +127,21 @@ function parseExprSource(src, file, origin) {
   return expr;
 }
 
+// Each binary operator token: its operator, and its level; higher binds tighter.
+const BINARY = {
+  OR: ["or", 1],
+  AND: ["and", 2],
+  EQEQ: ["==", 3], NE: ["!=", 3], LT: ["<", 3], GT: [">", 3], LE: ["<=", 3], GE: [">=", 3],
+  PIPE: ["|", 4],
+  CARET: ["^", 5],
+  AMP: ["&", 6],
+  SHL: ["<<", 7], SHR: [">>", 7], USHR: [">>>", 7],
+  PLUS: ["+", 8], MINUS: ["-", 8],
+  STAR: ["*", 9], SLASH: ["/", 9], PERCENT: ["%", 9],
+};
+// A leading not takes in comparisons and everything tighter.
+const NOT_LEVEL = 3;
+
 // Builtins people sometimes write like statements, as in other languages.
 const CALLED_BUILTINS = new Set(["assert", "assert_eq", "print", "panic"]);
 
@@ -125,6 +150,25 @@ class Parser {
     this.tokens = lex(source, origin);
     if (file) for (const token of this.tokens) token.file = file;
     this.pos = 0;
+    this.depth = 0;
+  }
+
+  /** parse() one level deeper, or an error at token t past MAX_NESTING. */
+  nested(parse, t = this.peek()) {
+    this.deeper(t);
+    try {
+      return parse();
+    } finally {
+      this.depth--;
+    }
+  }
+
+  /** One level deeper, until the caller takes it back off this.depth. */
+  deeper(t) {
+    if (++this.depth > MAX_NESTING) {
+      this.depth--;
+      throw new ParseError(`this is nested too deeply: Indy allows ${MAX_NESTING} levels of brackets, operators in a row, calls in a chain and blocks. Split it up with let or a function`, t.line, t.col);
+    }
   }
 
   at(kind) {
@@ -161,6 +205,10 @@ class Parser {
   }
 
   parseType() {
+    return this.nested(() => this.parseTypeHere());
+  }
+
+  parseTypeHere() {
     if (this.at("FN")) {
       // fn(i32, i32) -> bool: a function value's type. No arrow means no result.
       const start = this.advance();
@@ -438,7 +486,7 @@ class Parser {
       const parts = t.value.map((part) => {
         if (part.kind === "text") return part;
         const { source, format } = splitFormat(part.value);
-        const node = { kind: "expr", value: parseExprSource(source, t.file, part.origin) };
+        const node = { kind: "expr", value: parseExprSource(source, t.file, part.origin, this.depth + 1) };
         if (format) node.format = format;
         return node;
       });
@@ -569,6 +617,10 @@ class Parser {
 
   /** One pattern of a match arm. */
   parsePattern() {
+    return this.nested(() => this.parsePatternHere());
+  }
+
+  parsePatternHere() {
     const t = this.peek();
     if (this.atWord("_")) {
       this.advance();
@@ -704,7 +756,18 @@ class Parser {
   }
 
   parseSuffix(expr) {
+    // Each suffix wraps the expression before it: a chain counts as nesting.
+    const start = this.depth;
+    try {
+      return this.parseSuffixes(expr);
+    } finally {
+      this.depth = start;
+    }
+  }
+
+  parseSuffixes(expr) {
     while (true) {
+      if (this.at("QUESTION") || this.at("LPAREN") || this.at("LBRACK") || this.at("DOT")) this.deeper(this.peek());
       if (this.at("QUESTION")) {
         // n.parse_i32()?: the value, or return the error from this function.
         const q = this.advance();
@@ -748,89 +811,63 @@ class Parser {
     if (this.at("MINUS") || this.at("NOT") || this.at("TILDE")) {
       const op = this.advance();
       const text = op.kind === "NOT" ? "not" : op.kind === "TILDE" ? "~" : "-";
-      return ast.unary(text, this.parseUnary(), spanOf(op));
+      return ast.unary(text, this.nested(() => this.parseUnary(), op), spanOf(op));
     }
     return this.parseSuffix(this.parsePrimary());
   }
 
-  parseBinary(next, kinds, map) {
-    let left = next.call(this);
-    while (kinds.includes(this.peek()?.kind)) {
-      const opTok = this.advance();
-      const right = next.call(this);
-      left = ast.binary(map[opTok.kind], left, right, spanOf(opTok));
+  /**
+   * Binary operators by precedence climbing: one function for every level,
+   * so deep brackets take few stack frames. `not` reads looser than a
+   * comparison, as in Python: not a == b is not (a == b). After an operator
+   * it still binds tightly: a == not b.
+   */
+  parseOr(min = 1) {
+    let left;
+    if (min <= NOT_LEVEL && this.at("NOT")) {
+      const op = this.advance();
+      left = ast.unary("not", this.nested(() => this.parseOr(NOT_LEVEL), op), spanOf(op));
+    } else {
+      left = this.parseUnary();
+    }
+    // a + b + c is (a + b) + c: each operator in a row nests the ones before it.
+    const start = this.depth;
+    try {
+      for (let level = BINARY[this.peek()?.kind]?.[1]; level >= min; level = BINARY[this.peek()?.kind]?.[1]) {
+        const opTok = this.advance();
+        this.deeper(opTok);
+        const right = this.parseOr(level + 1);
+        left = ast.binary(BINARY[opTok.kind][0], left, right, spanOf(opTok));
+      }
+    } finally {
+      this.depth = start;
     }
     return left;
-  }
-
-  parseMul() {
-    return this.parseBinary(this.parseUnary, ["STAR", "SLASH", "PERCENT"], {
-      STAR: "*",
-      SLASH: "/",
-      PERCENT: "%",
-    });
-  }
-
-  parseAdd() {
-    return this.parseBinary(this.parseMul, ["PLUS", "MINUS"], { PLUS: "+", MINUS: "-" });
-  }
-
-  parseShift() {
-    return this.parseBinary(this.parseAdd, ["SHL", "SHR", "USHR"], { SHL: "<<", SHR: ">>", USHR: ">>>" });
-  }
-
-  parseBitAnd() {
-    return this.parseBinary(this.parseShift, ["AMP"], { AMP: "&" });
-  }
-
-  parseBitXor() {
-    return this.parseBinary(this.parseBitAnd, ["CARET"], { CARET: "^" });
-  }
-
-  parseBitOr() {
-    return this.parseBinary(this.parseBitXor, ["PIPE"], { PIPE: "|" });
-  }
-
-  parseCmp() {
-    return this.parseBinary(this.parseBitOr, ["EQEQ", "NE", "LT", "GT", "LE", "GE"], {
-      EQEQ: "==",
-      NE: "!=",
-      LT: "<",
-      GT: ">",
-      LE: "<=",
-      GE: ">=",
-    });
-  }
-
-  // `not` reads looser than a comparison, as in Python: not a == b is
-  // not (a == b). After an operator it still binds tightly: a == not b.
-  parseNot() {
-    if (this.at("NOT")) {
-      const op = this.advance();
-      return ast.unary("not", this.parseNot(), spanOf(op));
-    }
-    return this.parseCmp();
-  }
-
-  parseAnd() {
-    return this.parseBinary(this.parseNot, ["AND"], { AND: "and" });
-  }
-
-  parseOr() {
-    return this.parseBinary(this.parseAnd, ["OR"], { OR: "or" });
   }
 
   parseExpr() {
-    let left = this.parseOr();
-    while (this.at("QQ")) {
-      const op = this.advance();
-      const right = this.parseOr();
-      left = ast.binary("??", left, right, spanOf(op));
-    }
-    return left;
+    return this.nested(() => {
+      let left = this.parseOr();
+      const start = this.depth;
+      try {
+        while (this.at("QQ")) {
+          const op = this.advance();
+          this.deeper(op);
+          const right = this.parseOr();
+          left = ast.binary("??", left, right, spanOf(op));
+        }
+      } finally {
+        this.depth = start;
+      }
+      return left;
+    });
   }
 
   parseBlock() {
+    return this.nested(() => this.parseBlockHere());
+  }
+
+  parseBlockHere() {
     this.expect("INDENT", "expected indented block");
     const stmts = [];
     this.skipNewlines();
@@ -855,7 +892,8 @@ class Parser {
       const cond = this.parseExpr();
       this.endCondition("elif");
       const thenBlock = this.parseBlock();
-      const elseBlock = this.parseElseChain();
+      // Each elif is an if inside the else before it.
+      const elseBlock = this.nested(() => this.parseElseChain(), start);
       return ast.ifStmt(cond, thenBlock, elseBlock, spanOf(start));
     }
     if (this.at("ELSE")) {
@@ -1034,7 +1072,8 @@ class Parser {
       const cond = this.parseExpr();
       this.endCondition("if");
       const thenBlock = this.parseBlock();
-      const elseBlock = this.parseElseChain();
+      // Each elif is an if inside the else before it.
+      const elseBlock = this.nested(() => this.parseElseChain(), start);
       return ast.ifStmt(cond, thenBlock, elseBlock, spanOf(start));
     }
 

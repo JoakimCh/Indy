@@ -3,7 +3,7 @@
  * Production pages should use ./indy-runtime.js instead.
  */
 
-import { indyEnv, indyStrings, panicImports, threadImports, instantiateModule, compileOptions, stringConstantImports, functionValueImports, describeError, sourceLocation, lineTable, loadSourceMap, explainError } from "./indy-runtime.js";
+import { indyEnv, indyStrings, panicImports, threadImports, instantiateModule, compileModule, compileOptions, stringConstantImports, functionValueImports, describeError, sourceLocation, lineTable, loadSourceMap, explainError } from "./indy-runtime.js";
 
 export const COMPILE_OPTIONS = compileOptions;
 export { compileOptions, indyStrings, stringConstantImports, functionValueImports, describeError, sourceLocation, lineTable, loadSourceMap, explainError };
@@ -62,7 +62,7 @@ export async function instantiateIndy(bytes, onPrint, neededEnv, extraEnv = {}) 
     }
   }
   const imports = createImports(onPrint, envNames, extraEnv, threadImports(bytes));
-  const module = await WebAssembly.compile(bytes, COMPILE_OPTIONS);
+  const module = await compileModule(bytes);
   const { instance, exports } = await instantiateModule(module, imports);
   imports.bindInstance(instance, exports);
   // With extern async fn, the exports that can wait return promises; the rest are as they were.
@@ -121,7 +121,7 @@ export async function instantiateWasm(bytes, options = {}) {
     options.env ?? {},
     threadImports(bytes, options.memory, options.memories)
   );
-  const module = await WebAssembly.compile(bytes, COMPILE_OPTIONS);
+  const module = await compileModule(bytes);
   const { instance, exports } = await instantiateModule(module, imports);
   imports.bindInstance(instance, exports);
   return wrapInstance(instance, {

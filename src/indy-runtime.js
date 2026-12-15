@@ -332,6 +332,16 @@ export const compileOptions = {
 };
 
 /**
+ * WebAssembly.compile with the options Indy needs. A small module compiles
+ * at once: the engine's async compile waits tens of milliseconds even for a
+ * few kilobytes, and browsers allow a synchronous compile on the main thread
+ * for modules this small.
+ */
+export async function compileModule(bytes) {
+  return bytes.byteLength <= 4096 ? new WebAssembly.Module(bytes, compileOptions) : WebAssembly.compile(bytes, compileOptions);
+}
+
+/**
  * Fallback for engines without native `importedStringConstants` (e.g. Node 22).
  * Import field name → JS string. Engines that honor compileOptions ignore this entry.
  */
@@ -383,7 +393,7 @@ export function functionValueImports() {
 export async function load(url, extraEnv = {}) {
   const bytes = await fetch(url).then((r) => r.arrayBuffer());
   const fns = functionValueImports();
-  const module = await WebAssembly.compile(bytes, compileOptions);
+  const module = await compileModule(bytes);
   const { instance, exports } = await instantiateModule(
     module,
     {

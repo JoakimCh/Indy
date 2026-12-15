@@ -10,6 +10,9 @@ import { constTableOf, constValue, emitArraySlice, emitIdiom, emitMemViewLoad, e
 import { assertEqType, expandsAtCall, inlinableLambdas, mutArgLocal, stdCall } from "./emit-stmt.js";
 import { emitPrint, emitStr, emitStrOfTop, emitString } from "./emit-text.js";
 
+// The most values one array.new_fixed may take.
+const MAX_NEW_FIXED = 10000;
+
 export function emitExpression(expr, env, ctx, tools, state, expected = null) {
   const { body } = state;
   const hoistedIndex = state.hoisted.get(expr);
@@ -107,8 +110,28 @@ export function emitExpression(expr, env, ctx, tools, state, expected = null) {
     case "ArrayLit": {
       const el = t.element;
       const typeIdx = tools.ensureArrayHeap(el);
-      for (const e of expr.elements) emitExpression(e, env, ctx, tools, state, el);
-      body.push({ op: "array.new_fixed", typeIdx, arity: expr.elements.length });
+      const n = expr.elements.length;
+      if (n <= MAX_NEW_FIXED) {
+        for (const e of expr.elements) emitExpression(e, env, ctx, tools, state, el);
+        body.push({ op: "array.new_fixed", typeIdx, arity: n });
+        break;
+      }
+      // array.new_fixed takes at most 10000 values: a longer literal is made
+      // in pieces, in order, each copied into an array filled with the first value.
+      const all = state.addLocal(`$lit${state.locals.length}`, asNullable(t), true);
+      const piece = state.addLocal(`$lit${state.locals.length}`, asNullable(t), true);
+      for (let start = 0; start < n; start += MAX_NEW_FIXED) {
+        const part = expr.elements.slice(start, start + MAX_NEW_FIXED);
+        for (const e of part) emitExpression(e, env, ctx, tools, state, el);
+        body.push({ op: "array.new_fixed", typeIdx, arity: part.length }, { op: "local.set", index: piece });
+        if (start === 0) {
+          body.push({ op: "local.get", index: piece }, { op: "i32.const", value: 0 }, { op: "array.get", typeIdx });
+          body.push({ op: "i32.const", value: n }, { op: "array.new", typeIdx }, { op: "local.set", index: all });
+        }
+        body.push({ op: "local.get", index: all }, { op: "i32.const", value: start }, { op: "local.get", index: piece }, { op: "i32.const", value: 0 });
+        body.push({ op: "i32.const", value: part.length }, { op: "array.copy", typeIdx });
+      }
+      body.push({ op: "local.get", index: all }, { op: "ref.as_non_null" });
       break;
     }
     case "StructNew": {

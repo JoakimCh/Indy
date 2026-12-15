@@ -27,6 +27,7 @@ run("scripts/test_memories.mjs");
 run("scripts/test_generated.mjs");
 run("scripts/test_fuzz.mjs");
 run("scripts/test_crash_fuzz.mjs");
+run("scripts/test_syntax_fuzz.mjs");
 run("scripts/test_host.mjs");
 run("scripts/test_cli.mjs");
 run("scripts/test_lsp.mjs");

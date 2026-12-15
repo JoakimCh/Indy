@@ -24,6 +24,8 @@ Use `compile(source, { optimize: false })` to disable the optimizer when compari
 | `src/indy-runtime.js` → `load(url, extraEnv)` | Production pages: prebuilt `.wasm` only |
 | `src/indy.js` / `src/host.js` | Dev: compile source, richer `instantiateIndy`, CLI, playground |
 
+Both compile with `compileModule(bytes)` from `indy-runtime.js`. A module of at most 4 KiB is compiled at once with `new WebAssembly.Module`, which takes a fraction of a millisecond, while `WebAssembly.compile` would wait for a background task first; a bigger one is compiled in the background so the page does not stall.
+
 ## Default `env`
 
 Always available to the compiler host:

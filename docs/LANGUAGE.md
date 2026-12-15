@@ -769,6 +769,8 @@ if not ready
 
 Parentheses force the order: `(a + b) * c` adds first. They also wrap a call or a constructor when you need the whole value before a field access: `(leaf ?? a).value`.
 
+Brackets, operators in a row, calls and fields in a chain, and indented blocks can nest 256 deep. Past that the compiler stops with an error at the spot, asking you to split the expression with `let` or a function.
+
 ### What happens first
 
 From tightest (happens first) to loosest:
