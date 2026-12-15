@@ -88,7 +88,7 @@ Each stage is one commit or a few. Before each commit, the output for every test
    - `like()` is gone: a new instruction takes `pos` from the one it replaces.
    - The emitters stay as they are. This stage holds most of the speed-up.
 3. **Emitters make `Ins` directly.** Done. Small helpers (`I.get(local)`, `I.i32(value)`, `I.br(depth)` and so on) replace the object literals, and the conversion in stage 2 is deleted. A script did the literals with a fixed op name, using the op table to pick the helper; the rest (memory accesses built from spreads, ops named at run time) were done by hand. About 900 places in all, in one commit, since the same-output check covers them together.
-4. **The structure index.** Replace `toTree`/`flatten` in the cleanup, the arm stacks in `forwardLocals` and `coalesceLocals`, and `jumps` in `tail-calls.js` with the index.
+4. **The structure index.** Replace `toTree`/`flatten` in the cleanup, the arm stacks in `forwardLocals` and `coalesceLocals`, and `jumps` in `tail-calls.js` with the index. On hold: a profile after stage 3 puts all of that code, with what it calls, at a few percent of compile time. `restructure` is 1.65%, of which building and flattening the tree is 0.64%; `forwardLocals` is 2.8% and `coalesceLocals` 2.3%, mostly not their arm stacks; `jumps` is 0.3%. The index would save 1 to 2% and mean rewriting the restructuring rules, which read naturally on the tree. Garbage collection (16%) and the front end (`analyze.js`, `link.js`, `check-expressions.js`, `lower.js`, together about 30%) are bigger targets.
 
 ## What to expect
 
