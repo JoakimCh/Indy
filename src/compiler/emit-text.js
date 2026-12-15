@@ -4,6 +4,7 @@ import { canStringify, noTextError, toStrMethod, typeOfExpr } from "./check-expr
 import { emitEnumTag, emitVariant, enumHeap } from "./emit-enums.js";
 import { emitExpression } from "./emit-expr.js";
 import { stdCall } from "./emit-stmt.js";
+import { I } from "./ins.js";
 
 export function emitStr(expr, env, ctx, tools, state) {
   const t = typeOfExpr(expr, env, ctx, tools);
@@ -16,7 +17,7 @@ export function emitStr(expr, env, ctx, tools, state) {
     // as in "key (a Point) is not in the map", so a Map of Point keys works
     // whether or not Point has to_str. The program's own text must show it.
     if (ctx.currentModule === "$std") {
-      state.body.push({ op: "string.const", value: tools.intern(`(a ${typeName(t)})`) });
+      state.body.push(I.str(tools.intern(`(a ${typeName(t)})`)));
       return;
     }
     err(noTextError(t, ctx), expr.span);
@@ -29,18 +30,18 @@ export function emitStr(expr, env, ctx, tools, state) {
 export function emitStrOfTop(t, ctx, tools, state) {
   const { body } = state;
   if (t.kind === "string") return;
-  if (t.kind === "i32") body.push({ op: "call_import", importKey: "env.str_i32" });
-  else if (t.kind === "i64") body.push({ op: "call_import", importKey: "env.str_i64" });
+  if (t.kind === "i32") body.push(I.callImport("env.str_i32"));
+  else if (t.kind === "i64") body.push(I.callImport("env.str_i64"));
   else if (t.kind === "u32") {
     // Every u32 is exact as an f64, and str_f64 prints it without a fraction.
-    body.push({ op: "f64.convert_i32_u" }, { op: "call_import", importKey: "env.str_f64" });
+    body.push(I.op("f64.convert_i32_u"), I.callImport("env.str_f64"));
   } else if (t.kind === "u64") emitStrU64(state);
-  else if (t.kind === "f64") body.push({ op: "call_import", importKey: "env.str_f64" });
-  else if (t.kind === "f32") body.push({ op: "call_import", importKey: "env.str_f32" });
-  else if (t.kind === "bool") body.push({ op: "call_import", importKey: "env.str_bool" });
+  else if (t.kind === "f64") body.push(I.callImport("env.str_f64"));
+  else if (t.kind === "f32") body.push(I.callImport("env.str_f32"));
+  else if (t.kind === "bool") body.push(I.callImport("env.str_bool"));
   else if (t.kind === "tuple") emitTupleStr(t, ctx, tools, state);
   else if (t.kind === "array") emitArrayStr(t, ctx, tools, state);
-  else if (toStrMethod(t, ctx)) body.push({ op: "call", func: toStrMethod(t, ctx).name });
+  else if (toStrMethod(t, ctx)) body.push(I.call(toStrMethod(t, ctx).name));
   else emitEnumStr(t, ctx, tools, state);
 }
 
@@ -51,46 +52,46 @@ export function emitArrayStr(t, ctx, tools, state) {
     const typeIdx = helperTools.ensureArrayHeap(t.element);
     const i = helperState.addLocal("i", tyI32());
     const text = helperState.addLocal("text", tyString());
-    const literal = (value) => body.push({ op: "string.const", value: helperTools.intern(value) });
-    const concat = () => body.push({ op: "call_import", importKey: "wasm:js-string.concat" });
+    const literal = (value) => body.push(I.str(helperTools.intern(value)));
+    const concat = () => body.push(I.callImport("wasm:js-string.concat"));
     literal("[");
-    body.push({ op: "local.set", index: text });
-    body.push({ op: "block" }, { op: "loop" });
-    body.push({ op: "local.get", index: i }, { op: "local.get", index: 0 }, { op: "array.len" }, { op: "i32.ge_s" }, { op: "br_if", depth: 1 });
-    body.push({ op: "local.get", index: i }, { op: "if", result: null });
-    body.push({ op: "local.get", index: text });
+    body.push(I.set(text));
+    body.push(I.block(), I.loop());
+    body.push(I.get(i), I.get(0), I.op("array.len"), I.op("i32.ge_s"), I.brIf(1));
+    body.push(I.get(i), I.if(null));
+    body.push(I.get(text));
     literal(", ");
     concat();
-    body.push({ op: "local.set", index: text }, { op: "end" });
-    body.push({ op: "local.get", index: text });
-    body.push({ op: "local.get", index: 0 }, { op: "local.get", index: i }, { op: "array.get", typeIdx });
+    body.push(I.set(text), I.end());
+    body.push(I.get(text));
+    body.push(I.get(0), I.get(i), I.typed("array.get", typeIdx));
     emitStrOfTop(t.element, ctx, helperTools, helperState);
     concat();
-    body.push({ op: "local.set", index: text });
-    body.push({ op: "local.get", index: i }, { op: "i32.const", value: 1 }, { op: "i32.add" }, { op: "local.set", index: i });
-    body.push({ op: "br", depth: 0 }, { op: "end" }, { op: "end" });
-    body.push({ op: "local.get", index: text });
+    body.push(I.set(text));
+    body.push(I.get(i), I.i32(1), I.op("i32.add"), I.set(i));
+    body.push(I.br(0), I.end(), I.end());
+    body.push(I.get(text));
     literal("]");
     concat();
-    body.push({ op: "return" });
+    body.push(I.op("return"));
   });
-  state.body.push({ op: "call", func: name });
+  state.body.push(I.call(name));
 }
 
 /** `(1, 2)` */
 export function emitTupleStr(t, ctx, tools, state) {
   const { body } = state;
   const temps = t.elements.map((e) => state.addLocal(`$tuplestr${state.locals.length}`, e, true));
-  for (const index of [...temps].reverse()) body.push({ op: "local.set", index });
-  const text = (value) => body.push({ op: "string.const", value: tools.intern(value) });
-  const concat = () => body.push({ op: "call_import", importKey: "wasm:js-string.concat" });
+  for (const index of [...temps].reverse()) body.push(I.set(index));
+  const text = (value) => body.push(I.str(tools.intern(value)));
+  const concat = () => body.push(I.callImport("wasm:js-string.concat"));
   text("(");
   t.elements.forEach((e, i) => {
     if (i > 0) {
       text(", ");
       concat();
     }
-    body.push({ op: "local.get", index: temps[i] });
+    body.push(I.get(temps[i]));
     emitStrOfTop(e, ctx, tools, state);
     concat();
   });
@@ -101,11 +102,11 @@ export function emitTupleStr(t, ctx, tools, state) {
 /** `Red`, or `Circle(2.5)` for a variant with values: a call to a generated function. */
 export function emitEnumStr(t, ctx, tools, state) {
   const name = tools.helper(`$str.${t.name}`, [t], tyString(), (helperState, helperTools) => {
-    helperState.body.push({ op: "local.get", index: 0 });
+    helperState.body.push(I.get(0));
     emitEnumStrBody(t, ctx, helperTools, helperState);
-    helperState.body.push({ op: "return" });
+    helperState.body.push(I.op("return"));
   });
-  state.body.push({ op: "call", func: name });
+  state.body.push(I.call(name));
 }
 
 export function emitEnumStrBody(t, ctx, tools, state) {
@@ -114,9 +115,9 @@ export function emitEnumStrBody(t, ctx, tools, state) {
   const { variants } = def.enum;
   const tmp = state.addLocal(`$enumstr${state.locals.length}`, def.unitEnum ? t : asNullable(t), true);
   const typeIdx = enumHeap(def, tools);
-  body.push({ op: "local.set", index: tmp });
-  const text = (value) => body.push({ op: "string.const", value: tools.intern(value) });
-  const concat = () => body.push({ op: "call_import", importKey: "wasm:js-string.concat" });
+  body.push(I.set(tmp));
+  const text = (value) => body.push(I.str(tools.intern(value)));
+  const concat = () => body.push(I.callImport("wasm:js-string.concat"));
   const emitVariant = (v) => {
     if (!v.fields.length) return text(v.name);
     text(`${v.name}(`);
@@ -125,10 +126,10 @@ export function emitEnumStrBody(t, ctx, tools, state) {
         text(", ");
         concat();
       }
-      body.push({ op: "local.get", index: tmp });
-      if (typeIdx === null) body.push({ op: "ref.as_non_null" });
-      else body.push({ op: "struct.get", typeIdx, fieldIdx: f.slot });
-      if (typeIdx !== null && refNeedsInit(f.type)) body.push({ op: "ref.as_non_null" });
+      body.push(I.get(tmp));
+      if (typeIdx === null) body.push(I.op("ref.as_non_null"));
+      else body.push(I.field("struct.get", typeIdx, f.slot));
+      if (typeIdx !== null && refNeedsInit(f.type)) body.push(I.op("ref.as_non_null"));
       emitStrOfTop(f.type, ctx, tools, state);
       concat();
     });
@@ -138,11 +139,11 @@ export function emitEnumStrBody(t, ctx, tools, state) {
   variants.forEach((v, i) => {
     if (i === variants.length - 1) return emitVariant(v);
     emitEnumTag(tmp, def, typeIdx, body);
-    body.push({ op: "i32.const", value: v.tag }, { op: "i32.eq" }, { op: "if", result: "externref" });
+    body.push(I.i32(v.tag), I.op("i32.eq"), I.if("externref"));
     emitVariant(v);
-    body.push({ op: "else" });
+    body.push(I.else());
   });
-  for (let i = 1; i < variants.length; i++) body.push({ op: "end" });
+  for (let i = 1; i < variants.length; i++) body.push(I.end());
 }
 
 /**
@@ -152,33 +153,33 @@ export function emitEnumStrBody(t, ctx, tools, state) {
 export function emitStrU64(state) {
   const { body } = state;
   const x = state.addLocal(`$stru64_${state.locals.length}`, tyU64(), true);
-  body.push({ op: "local.tee", index: x }, { op: "i64.const", value: 0n }, { op: "i64.ge_s" });
-  body.push({ op: "if", result: "ref_extern" });
-  body.push({ op: "local.get", index: x }, { op: "call_import", importKey: "env.str_i64" });
-  body.push({ op: "else" });
-  body.push({ op: "local.get", index: x }, { op: "i64.const", value: 10n }, { op: "i64.div_u" });
-  body.push({ op: "call_import", importKey: "env.str_i64" });
-  body.push({ op: "local.get", index: x }, { op: "i64.const", value: 10n }, { op: "i64.rem_u" });
-  body.push({ op: "i32.wrap_i64" }, { op: "call_import", importKey: "env.str_i32" });
-  body.push({ op: "call_import", importKey: "wasm:js-string.concat" });
-  body.push({ op: "end" });
+  body.push(I.tee(x), I.i64(0n), I.op("i64.ge_s"));
+  body.push(I.if("ref_extern"));
+  body.push(I.get(x), I.callImport("env.str_i64"));
+  body.push(I.else());
+  body.push(I.get(x), I.i64(10n), I.op("i64.div_u"));
+  body.push(I.callImport("env.str_i64"));
+  body.push(I.get(x), I.i64(10n), I.op("i64.rem_u"));
+  body.push(I.op("i32.wrap_i64"), I.callImport("env.str_i32"));
+  body.push(I.callImport("wasm:js-string.concat"));
+  body.push(I.end());
 }
 
 export function emitPrint(expr, env, ctx, tools, state) {
   emitStr(expr, env, ctx, tools, state);
-  state.body.push({ op: "call_import", importKey: "env.print_str" });
+  state.body.push(I.callImport("env.print_str"));
 }
 
 export function emitString(expr, env, ctx, tools, state) {
   const { body } = state;
   const parts = expr.parts.filter((p) => !(p.kind === "text" && p.value === ""));
   if (parts.length === 0) {
-    body.push({ op: "string.const", value: tools.intern("") });
+    body.push(I.str(tools.intern("")));
     return;
   }
   const emitPart = (p) => {
     if (p.kind === "text") {
-      body.push({ op: "string.const", value: tools.intern(p.value) });
+      body.push(I.str(tools.intern(p.value)));
     } else if (p.format) {
       emitFormatted(p.value, p.format, env, ctx, tools, state);
     } else {
@@ -188,7 +189,7 @@ export function emitString(expr, env, ctx, tools, state) {
   emitPart(parts[0]);
   for (let i = 1; i < parts.length; i++) {
     emitPart(parts[i]);
-    body.push({ op: "call_import", importKey: "wasm:js-string.concat" });
+    body.push(I.callImport("wasm:js-string.concat"));
   }
 }
 
@@ -200,31 +201,31 @@ export function emitFormatted(value, format, env, ctx, tools, state) {
     // The size as a u64, and whether there is a minus sign.
     const wide = state.addLocal(`$fmt${state.locals.length}`, tyI64(), true);
     emitExpression(value, env, ctx, tools, state, t);
-    if (t.kind === "i32") body.push({ op: "i64.extend_i32_s" });
-    if (t.kind === "u32") body.push({ op: "i64.extend_i32_u" });
-    body.push({ op: "local.set", index: wide });
+    if (t.kind === "i32") body.push(I.op("i64.extend_i32_s"));
+    if (t.kind === "u32") body.push(I.op("i64.extend_i32_u"));
+    body.push(I.set(wide));
     const signed = t.kind === "i32" || t.kind === "i64";
     if (signed) {
-      body.push({ op: "i64.const", value: 0n }, { op: "local.get", index: wide }, { op: "i64.sub" });
-      body.push({ op: "local.get", index: wide }, { op: "local.get", index: wide }, { op: "i64.const", value: 0n }, { op: "i64.lt_s" }, { op: "select" });
-      body.push({ op: "local.get", index: wide }, { op: "i64.const", value: 0n }, { op: "i64.lt_s" });
+      body.push(I.i64(0n), I.get(wide), I.op("i64.sub"));
+      body.push(I.get(wide), I.get(wide), I.i64(0n), I.op("i64.lt_s"), I.select());
+      body.push(I.get(wide), I.i64(0n), I.op("i64.lt_s"));
     } else {
-      body.push({ op: "local.get", index: wide }, { op: "i32.const", value: 0 });
+      body.push(I.get(wide), I.i32(0));
     }
     const base = { x: 16, X: 16, b: 2, o: 8 }[format.radix];
-    body.push({ op: "i32.const", value: base }, { op: "i32.const", value: format.radix === "X" ? 1 : 0 }, stdCall("fmt_radix"));
+    body.push(I.i32(base), I.i32(format.radix === "X" ? 1 : 0), stdCall("fmt_radix"));
   } else if (format.precision != null) {
     emitExpression(value, env, ctx, tools, state, t);
     const toF64 = { i32: "f64.convert_i32_s", u32: "f64.convert_i32_u", i64: "f64.convert_i64_s", u64: "f64.convert_i64_u", f32: "f64.promote_f32" }[t.kind];
-    if (toF64) body.push({ op: toF64 });
-    body.push({ op: "i32.const", value: format.precision }, stdCall("fmt_fixed"));
+    if (toF64) body.push(I.op(toF64));
+    body.push(I.i32(format.precision), stdCall("fmt_fixed"));
   } else {
     emitStr(value, env, ctx, tools, state);
   }
   if (format.width) {
     // Numbers line up on the right unless told otherwise; text on the left.
     const align = format.align || (isNumeric(t) ? 2 : 1);
-    body.push({ op: "i32.const", value: format.width }, { op: "i32.const", value: align }, { op: "i32.const", value: format.zero ? 1 : 0 });
+    body.push(I.i32(format.width), I.i32(align), I.i32(format.zero ? 1 : 0));
     body.push(stdCall("fmt_pad"));
   }
 }

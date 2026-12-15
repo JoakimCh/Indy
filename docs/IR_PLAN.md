@@ -87,14 +87,14 @@ Each stage is one commit or a few. Before each commit, the output for every test
    - The steps after that in `lower.js`, and `optimize.js`, `cleanup.js`, `tail-calls.js`, `emit_wat.js` and `assemble.js`, read `op`, `a`, `b`, `x` and `pos`.
    - `like()` is gone: a new instruction takes `pos` from the one it replaces.
    - The emitters stay as they are. This stage holds most of the speed-up.
-3. **Emitters make `Ins` directly.** Small helpers (`I.get(local)`, `I.i32(value)`, `I.br(depth)` and so on) replace the object literals, one emitter file per commit, until the conversion in stage 2 has nothing left to convert and is deleted. This is mechanical, but it touches about 650 places.
+3. **Emitters make `Ins` directly.** Done. Small helpers (`I.get(local)`, `I.i32(value)`, `I.br(depth)` and so on) replace the object literals, and the conversion in stage 2 is deleted. A script did the literals with a fixed op name, using the op table to pick the helper; the rest (memory accesses built from spreads, ops named at run time) were done by hand. About 900 places in all, in one commit, since the same-output check covers them together.
 4. **The structure index.** Replace `toTree`/`flatten` in the cleanup, the arm stacks in `forwardLocals` and `coalesceLocals`, and `jumps` in `tail-calls.js` with the index.
 
 ## What to expect
 
 - The passes that read instructions should become 3 to 5 times faster. They are about 30% of compile time, so compiles should be 20 to 25% faster in all, with less garbage collection.
 - Stage 0 alone gives about 4.5%. Stage 2 gives most of the rest.
-- Measured: stage 0 made compiling the tests and examples about 6% faster, stage 1 changed nothing, and stage 2 about 15% more (best of 8 runs, 1270 ms to about 1050 ms on a noisy machine).
+- Measured: stage 0 made compiling the tests and examples about 6% faster, stage 1 changed nothing, stage 2 about 15% more (best of 8 runs, 1270 ms to about 1050 ms on a noisy machine), and stage 3 about 4% more.
 - The other half of compile time, checking types and emitting (`check-expressions.js`, `analyze.js`, `lower.js`, `link.js`), is not touched by this plan. It needs a plan of its own, starting with a profile of `checkExpression` and `typeOfExpr`.
 
 ## Risks

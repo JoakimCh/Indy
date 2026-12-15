@@ -9,6 +9,7 @@ import { emitArmTest, emitTry, emitValueEq, emitVariant, withArm } from "./emit-
 import { constTableOf, constValue, emitArraySlice, emitIdiom, emitMemViewLoad, emitMemoryBuiltin, emitSimdCall, emitSliceLength, emitSliceRange } from "./emit-memory.js";
 import { assertEqType, expandsAtCall, inlinableLambdas, mutArgLocal, stdCall } from "./emit-stmt.js";
 import { emitPrint, emitStr, emitStrOfTop, emitString } from "./emit-text.js";
+import { I } from "./ins.js";
 
 // The most values one array.new_fixed may take.
 const MAX_NEW_FIXED = 10000;
@@ -17,20 +18,20 @@ export function emitExpression(expr, env, ctx, tools, state, expected = null) {
   const { body } = state;
   const hoistedIndex = state.hoisted.get(expr);
   if (hoistedIndex !== undefined) {
-    body.push({ op: "local.get", index: hoistedIndex });
+    body.push(I.get(hoistedIndex));
     return;
   }
   const t = typeOfExpr(expr, env, ctx, tools, expected);
 
   switch (expr.kind) {
     case "IntLit":
-      body.push({ op: `${wasmKind(t)}.const`, value: integerLiteral(expr, t) });
+      body.push(I.num(`${wasmKind(t)}.const`, integerLiteral(expr, t)));
       break;
     case "FloatLit":
-      body.push({ op: `${t.kind}.const`, value: t.kind === "f32" ? Math.fround(expr.value) : expr.value });
+      body.push(I.num(`${t.kind}.const`, t.kind === "f32" ? Math.fround(expr.value) : expr.value));
       break;
     case "BoolLit":
-      body.push({ op: "i32.const", value: expr.value ? 1 : 0 });
+      body.push(I.i32(expr.value ? 1 : 0));
       break;
     case "NullLit": {
       const n = expected && isNullable(expected) ? expected : t;
@@ -53,8 +54,8 @@ export function emitExpression(expr, env, ctx, tools, state, expected = null) {
         break;
       }
       if (state.fnState?.boxedLocals?.has(state.localIndex.get(expr.name))) {
-        body.push({ op: "local.get", index: state.localIndex.get(expr.name) });
-        body.push({ op: "struct.get", typeIdx: tools.ensureBoxHeap(t), fieldIdx: 0 });
+        body.push(I.get(state.localIndex.get(expr.name)));
+        body.push(I.field("struct.get", tools.ensureBoxHeap(t), 0));
         break;
       }
       if (hit?.kind === "var") {
@@ -64,12 +65,12 @@ export function emitExpression(expr, env, ctx, tools, state, expected = null) {
       if (t.kind === "tuple") {
         // A tuple lives in one local per value.
         const base = state.localIndex.get(expr.name);
-        t.elements.forEach((_, i) => body.push({ op: "local.get", index: base + i }));
+        t.elements.forEach((_, i) => body.push(I.get(base + i)));
         break;
       }
       {
         const idx = state.localIndex.get(expr.name);
-        body.push({ op: "local.get", index: idx });
+        body.push(I.get(idx));
         const storage = state.locals[idx]?.type;
         const envT = env.types.get(expr.name);
         if (
@@ -79,7 +80,7 @@ export function emitExpression(expr, env, ctx, tools, state, expected = null) {
           !isNullable(envT) &&
           refNeedsInit(envT)
         ) {
-          body.push({ op: "ref.as_non_null" });
+          body.push(I.op("ref.as_non_null"));
         }
       }
       break;
@@ -92,13 +93,13 @@ export function emitExpression(expr, env, ctx, tools, state, expected = null) {
       const typeIdx = tools.ensureArrayHeap(el);
       if (el.kind === "string") {
         // Text slots start as "" rather than null.
-        body.push({ op: "string.const", value: tools.intern("") });
+        body.push(I.str(tools.intern("")));
         emitExpression(expr.length, env, ctx, tools, state);
-        body.push({ op: "array.new", typeIdx });
+        body.push(I.typed("array.new", typeIdx));
         break;
       }
       emitExpression(expr.length, env, ctx, tools, state);
-      body.push({ op: "array.new_default", typeIdx });
+      body.push(I.typed("array.new_default", typeIdx));
       break;
     }
     case "Lambda":
@@ -113,7 +114,7 @@ export function emitExpression(expr, env, ctx, tools, state, expected = null) {
       const n = expr.elements.length;
       if (n <= MAX_NEW_FIXED) {
         for (const e of expr.elements) emitExpression(e, env, ctx, tools, state, el);
-        body.push({ op: "array.new_fixed", typeIdx, arity: n });
+        body.push(I.arrayNewFixed(typeIdx, n));
         break;
       }
       // array.new_fixed takes at most 10000 values: a longer literal is made
@@ -123,15 +124,15 @@ export function emitExpression(expr, env, ctx, tools, state, expected = null) {
       for (let start = 0; start < n; start += MAX_NEW_FIXED) {
         const part = expr.elements.slice(start, start + MAX_NEW_FIXED);
         for (const e of part) emitExpression(e, env, ctx, tools, state, el);
-        body.push({ op: "array.new_fixed", typeIdx, arity: part.length }, { op: "local.set", index: piece });
+        body.push(I.arrayNewFixed(typeIdx, part.length), I.set(piece));
         if (start === 0) {
-          body.push({ op: "local.get", index: piece }, { op: "i32.const", value: 0 }, { op: "array.get", typeIdx });
-          body.push({ op: "i32.const", value: n }, { op: "array.new", typeIdx }, { op: "local.set", index: all });
+          body.push(I.get(piece), I.i32(0), I.typed("array.get", typeIdx));
+          body.push(I.i32(n), I.typed("array.new", typeIdx), I.set(all));
         }
-        body.push({ op: "local.get", index: all }, { op: "i32.const", value: start }, { op: "local.get", index: piece }, { op: "i32.const", value: 0 });
-        body.push({ op: "i32.const", value: part.length }, { op: "array.copy", typeIdx });
+        body.push(I.get(all), I.i32(start), I.get(piece), I.i32(0));
+        body.push(I.i32(part.length), I.arrayCopy(typeIdx));
       }
-      body.push({ op: "local.get", index: all }, { op: "ref.as_non_null" });
+      body.push(I.get(all), I.op("ref.as_non_null"));
       break;
     }
     case "StructNew": {
@@ -143,7 +144,7 @@ export function emitExpression(expr, env, ctx, tools, state, expected = null) {
         if (arg) emitExpression(arg, env, ctx, tools, state, f.type);
         else inStructScope(s, ctx, (scopeEnv) => emitExpression(f.default, scopeEnv, ctx, tools, state, f.type));
       });
-      body.push({ op: "struct.new", typeIdx });
+      body.push(I.typed("struct.new", typeIdx));
       break;
     }
     case "GlobalRef": {
@@ -173,24 +174,24 @@ export function emitExpression(expr, env, ctx, tools, state, expected = null) {
       if (objT.kind === "tuple") {
         const i = Number(expr.name);
         if (expr.object.kind === "Ident" && state.localIndex.has(expr.object.name)) {
-          body.push({ op: "local.get", index: state.localIndex.get(expr.object.name) + i });
+          body.push(I.get(state.localIndex.get(expr.object.name) + i));
           break;
         }
         // Keep value i, drop the others.
         emitExpression(expr.object, env, ctx, tools, state);
         const keep = state.addLocal(`$tuple${state.locals.length}`, objT.elements[i], true);
-        for (let j = objT.elements.length - 1; j >= 0; j--) body.push(j === i ? { op: "local.set", index: keep } : { op: "drop" });
-        body.push({ op: "local.get", index: keep });
+        for (let j = objT.elements.length - 1; j >= 0; j--) body.push(j === i ? I.set(keep) : I.op("drop"));
+        body.push(I.get(keep));
         break;
       }
       if (expr.name === "len" && objT.kind === "string") {
         emitExpression(expr.object, env, ctx, tools, state);
-        body.push({ op: "call_import", importKey: "wasm:js-string.length" });
+        body.push(I.callImport("wasm:js-string.length"));
         break;
       }
       if (expr.name === "len" && objT.kind === "array") {
         emitExpression(expr.object, env, ctx, tools, state);
-        body.push({ op: "array.len" });
+        body.push(I.op("array.len"));
         break;
       }
       if (expr.name === "len" && objT.kind === "memslice") {
@@ -201,14 +202,14 @@ export function emitExpression(expr, env, ctx, tools, state, expected = null) {
       // The byte offset is the low half; an empty slice is all zero.
       if (expr.name === "offset" && objT.kind === "memslice") {
         emitExpression(expr.object, env, ctx, tools, state);
-        body.push({ op: "i32.wrap_i64" });
+        body.push(I.op("i32.wrap_i64"));
         break;
       }
       const s = ctx.structs.get(objT.name);
       const fieldIdx = s.fields.findIndex((f) => f.name === expr.name);
       const typeIdx = tools.ensureStructHeap(objT.name);
       emitExpression(expr.object, env, ctx, tools, state);
-      body.push({ op: "struct.get", typeIdx, fieldIdx });
+      body.push(I.field("struct.get", typeIdx, fieldIdx));
       break;
     }
     case "Index": {
@@ -221,7 +222,7 @@ export function emitExpression(expr, env, ctx, tools, state, expected = null) {
         // The UTF-16 code unit; out of range traps.
         emitExpression(expr.object, env, ctx, tools, state);
         emitExpression(expr.index, env, ctx, tools, state);
-        body.push({ op: "call_import", importKey: "wasm:js-string.charCodeAt" });
+        body.push(I.callImport("wasm:js-string.charCodeAt"));
         break;
       }
       if (tools.optimize) {
@@ -229,14 +230,14 @@ export function emitExpression(expr, env, ctx, tools, state, expected = null) {
         const table = constTableOf(expr.object, env, ctx);
         const i = table && constValue(expr.index, env, ctx, state);
         if (table && i !== null && i >= 0 && i < table.values.length) {
-          body.push({ op: `${wasmKind(table.element)}.const`, value: table.values[i] });
+          body.push(I.num(`${wasmKind(table.element)}.const`, table.values[i]));
           break;
         }
       }
       const typeIdx = tools.ensureArrayHeap(objT.element);
       emitExpression(expr.object, env, ctx, tools, state);
       emitExpression(expr.index, env, ctx, tools, state);
-      body.push({ op: "array.get", typeIdx });
+      body.push(I.typed("array.get", typeIdx));
       break;
     }
     case "TupleLit":
@@ -263,10 +264,10 @@ export function emitExpression(expr, env, ctx, tools, state, expected = null) {
         const { baseIdx, sigIdx } = tools.ensureClosureHeap(closure);
         const held = state.addLocal(`$fn${state.locals.length}`, asNullable(closure), true);
         emitExpression(expr.callee, env, ctx, tools, state, closure);
-        body.push({ op: "local.tee", index: held }, { op: "ref.as_non_null" });
+        body.push(I.tee(held), I.op("ref.as_non_null"));
         expr.args.forEach((arg, i) => emitExpression(arg, env, ctx, tools, state, closure.params[i]));
-        body.push({ op: "local.get", index: held }, { op: "struct.get", typeIdx: baseIdx, fieldIdx: 0 });
-        body.push({ op: "call_ref", typeIdx: sigIdx });
+        body.push(I.get(held), I.field("struct.get", baseIdx, 0));
+        body.push(I.typed("call_ref", sigIdx));
         break;
       }
       if (constructorExpr) {
@@ -292,7 +293,7 @@ export function emitExpression(expr, env, ctx, tools, state, expected = null) {
       }
       if (fn.typed) {
         expr.args.forEach((arg, i) => emitExpression(arg, env, ctx, tools, state, fn.params[i].type));
-        body.push(...fn.ops.map((ins) => ({ ...ins })));
+        body.push(...fn.ops.map((ins) => ins.copy()));
         break;
       }
       if (fn.hash) {
@@ -301,8 +302,8 @@ export function emitExpression(expr, env, ctx, tools, state, expected = null) {
         if (t.kind === "string") body.push(stdCall("hash_string"));
         else if (t.kind === "f64" || t.kind === "f32") {
           // 0.0 and -0.0 are equal, so they must hash the same: adding 0.0 makes -0.0 into 0.0.
-          if (t.kind === "f32") body.push({ op: "f64.promote_f32" });
-          body.push({ op: "f64.const", value: 0 }, { op: "f64.add" }, { op: "i64.reinterpret_f64" }, stdCall("hash_u64"));
+          if (t.kind === "f32") body.push(I.op("f64.promote_f32"));
+          body.push(I.f64(0), I.op("f64.add"), I.op("i64.reinterpret_f64"), stdCall("hash_u64"));
         } else if (t.kind === "i64" || t.kind === "u64") body.push(stdCall("hash_u64"));
         else body.push(stdCall("hash_u32"));
         break;
@@ -312,20 +313,20 @@ export function emitExpression(expr, env, ctx, tools, state, expected = null) {
         const typeIdx = tools.ensureArrayHeap(at.element);
         const src = state.addLocal(`$resize${state.locals.length}`, asNullable(at), true);
         emitExpression(expr.args[0], env, ctx, tools, state, at);
-        body.push({ op: "local.set", index: src });
+        body.push(I.set(src));
         const n = state.addLocal(`$resize${state.locals.length}`, tyI32(), true);
         emitExpression(expr.args[1], env, ctx, tools, state, tyI32());
-        body.push({ op: "local.set", index: n });
+        body.push(I.set(n));
         const dst = state.addLocal(`$resize${state.locals.length}`, asNullable(at), true);
         emitExpression(expr.args[2], env, ctx, tools, state, at.element);
-        body.push({ op: "local.get", index: n }, { op: "array.new", typeIdx }, { op: "local.tee", index: dst });
+        body.push(I.get(n), I.typed("array.new", typeIdx), I.tee(dst));
         // array.copy dst 0 src 0 min(n, src.len)
-        body.push({ op: "i32.const", value: 0 }, { op: "local.get", index: src }, { op: "i32.const", value: 0 });
-        body.push({ op: "local.get", index: n }, { op: "local.get", index: src }, { op: "array.len" });
-        body.push({ op: "local.get", index: n }, { op: "local.get", index: src }, { op: "array.len" }, { op: "i32.lt_s" });
-        body.push({ op: "select" });
-        body.push({ op: "array.copy", typeIdx });
-        body.push({ op: "local.get", index: dst }, { op: "ref.as_non_null" });
+        body.push(I.i32(0), I.get(src), I.i32(0));
+        body.push(I.get(n), I.get(src), I.op("array.len"));
+        body.push(I.get(n), I.get(src), I.op("array.len"), I.op("i32.lt_s"));
+        body.push(I.select());
+        body.push(I.arrayCopy(typeIdx));
+        body.push(I.get(dst), I.op("ref.as_non_null"));
         break;
       }
       if (fn.tryCall) {
@@ -341,17 +342,17 @@ export function emitExpression(expr, env, ctx, tools, state, expected = null) {
             const run = helperTools.ensureClosureHeap(runT);
             const onPanic = helperTools.ensureClosureHeap(panicT);
             const message = addLocal("$message", tyString(), true);
-            code.push({ op: "block", result: tyExtern() }, { op: "try_table", catches: [{ tag: "indy:panic.tag", depth: 0 }] });
-            code.push({ op: "local.get", index: 0 }, { op: "ref.as_non_null" }, { op: "local.get", index: 0 });
-            code.push({ op: "struct.get", typeIdx: run.baseIdx, fieldIdx: 0 }, { op: "call_ref", typeIdx: run.sigIdx }, { op: "return" });
-            code.push({ op: "end" }, { op: "unreachable" }, { op: "end" });
+            code.push(I.block(tyExtern()), I.tryTable([{ tag: "indy:panic.tag", depth: 0 }]));
+            code.push(I.get(0), I.op("ref.as_non_null"), I.get(0));
+            code.push(I.field("struct.get", run.baseIdx, 0), I.typed("call_ref", run.sigIdx), I.op("return"));
+            code.push(I.end(), I.op("unreachable"), I.end());
             // The thrown JavaScript value: an IndyPanic, or an error from JavaScript code.
-            code.push({ op: "call_import", importKey: "indy:panic.message" }, { op: "local.set", index: message });
-            code.push({ op: "local.get", index: 1 }, { op: "ref.as_non_null" }, { op: "local.get", index: message });
-            code.push({ op: "local.get", index: 1 }, { op: "struct.get", typeIdx: onPanic.baseIdx, fieldIdx: 0 }, { op: "call_ref", typeIdx: onPanic.sigIdx });
+            code.push(I.callImport("indy:panic.message"), I.set(message));
+            code.push(I.get(1), I.op("ref.as_non_null"), I.get(message));
+            code.push(I.get(1), I.field("struct.get", onPanic.baseIdx, 0), I.typed("call_ref", onPanic.sigIdx));
           },
         });
-        body.push({ op: "call", func: helper });
+        body.push(I.call(helper));
         break;
       }
       if (fn.assertEq) {
@@ -360,35 +361,35 @@ export function emitExpression(expr, env, ctx, tools, state, expected = null) {
         const [actual, wanted] = expr.args.map((arg) => {
           const index = state.addLocal(`$assert${state.locals.length}`, vt, true);
           emitExpression(arg, env, ctx, tools, state, vt);
-          body.push({ op: "local.set", index });
+          body.push(I.set(index));
           return index;
         });
-        body.push({ op: "local.get", index: actual }, { op: "local.get", index: wanted });
-        if (vt.kind === "string") body.push({ op: "call_import", importKey: "wasm:js-string.equals" });
-        else body.push({ op: `${vt.kind === "f64" ? "f64" : wasmKind(vt.kind === "bool" ? "i32" : vt)}.eq` });
-        body.push({ op: "i32.eqz" }, { op: "if", result: null });
-        const text = (value) => body.push({ op: "string.const", value: tools.intern(value) });
-        const concat = () => body.push({ op: "call_import", importKey: "wasm:js-string.concat" });
+        body.push(I.get(actual), I.get(wanted));
+        if (vt.kind === "string") body.push(I.callImport("wasm:js-string.equals"));
+        else body.push(I.op(`${vt.kind === "f64" ? "f64" : wasmKind(vt.kind === "bool" ? "i32" : vt)}.eq`));
+        body.push(I.op("i32.eqz"), I.if(null));
+        const text = (value) => body.push(I.str(tools.intern(value)));
+        const concat = () => body.push(I.callImport("wasm:js-string.concat"));
         text("expected ");
-        body.push({ op: "local.get", index: wanted });
+        body.push(I.get(wanted));
         emitStrOfTop(vt, ctx, tools, state);
         concat();
         text(", got ");
         concat();
-        body.push({ op: "local.get", index: actual });
+        body.push(I.get(actual));
         emitStrOfTop(vt, ctx, tools, state);
         concat();
-        body.push({ op: "call_import", importKey: "env.__indy_panic" }, { op: "unreachable" }, { op: "end" });
+        body.push(I.callImport("env.__indy_panic"), I.op("unreachable"), I.end());
         break;
       }
       if (fn.assert) {
         emitExpression(expr.args[0], env, ctx, tools, state);
-        body.push({ op: "i32.eqz" }, { op: "if", result: null });
+        body.push(I.op("i32.eqz"), I.if(null));
         if (expr.args[1]) emitExpression(expr.args[1], env, ctx, tools, state, tyString());
         else {
-          body.push({ op: "string.const", value: tools.intern("assertion failed") });
+          body.push(I.str(tools.intern("assertion failed")));
         }
-        body.push({ op: "call_import", importKey: "env.__indy_panic" }, { op: "unreachable" }, { op: "end" });
+        body.push(I.callImport("env.__indy_panic"), I.op("unreachable"), I.end());
         break;
       }
       if (fn.simd) {
@@ -402,10 +403,10 @@ export function emitExpression(expr, env, ctx, tools, state, expected = null) {
           const f32 = width.kind === "f32";
           for (const arg of expr.args) {
             emitExpression(arg, env, ctx, tools, state, width);
-            if (f32) body.push({ op: "f64.promote_f32" });
+            if (f32) body.push(I.op("f64.promote_f32"));
           }
-          body.push({ op: "call_import", importKey: `indy:math.${fn.intOp.op.slice(3)}` });
-          if (f32) body.push({ op: "f32.demote_f64" });
+          body.push(I.callImport(`indy:math.${fn.intOp.op.slice(3)}`));
+          if (f32) body.push(I.op("f32.demote_f64"));
           break;
         }
         for (const arg of expr.args) emitExpression(arg, env, ctx, tools, state, width);
@@ -417,7 +418,7 @@ export function emitExpression(expr, env, ctx, tools, state, expected = null) {
         emitExpression(expr.args[1], env, ctx, tools, state, width);
         emitExpression(expr.args[2], env, ctx, tools, state, width);
         emitExpression(expr.args[0], env, ctx, tools, state);
-        body.push({ op: "select", type: width });
+        body.push(I.select(width));
         break;
       }
       if (fn.convert) {
@@ -437,7 +438,7 @@ export function emitExpression(expr, env, ctx, tools, state, expected = null) {
         }
         emitExpression(expr.args[0], env, ctx, tools, state, from);
         const op = conversionOp(from.kind, fn.convert.kind);
-        if (op && op !== "nop") body.push({ op });
+        if (op && op !== "nop") body.push(I.op(op));
         break;
       }
       for (const arg of expr.args) {
@@ -463,24 +464,21 @@ export function emitExpression(expr, env, ctx, tools, state, expected = null) {
         const param = fn.params[i + offset];
         if (param.mutable) {
           const index = mutArgLocal(expr.args[i], fn, copyBack, state);
-          body.push({ op: "local.get", index });
+          body.push(I.get(index));
           copyBack.push(index);
           continue;
         }
         emitExpression(expr.args[i], env, ctx, tools, state, param.type);
       }
       if (fn.extern && fn.crossesFn) {
-        body.push({ op: "call", func: tools.boundary.adapter(fn, "extern") });
+        body.push(I.call(tools.boundary.adapter(fn, "extern")));
       } else if (fn.extern) {
-        body.push({
-          op: "call_import",
-          importKey: `${fn.importModule}.${name}`,
-        });
+        body.push(I.callImport(`${fn.importModule}.${name}`));
       } else {
         const target = fn.arena ?? name;
-        body.push({ op: "call", func: target, index: tools.funcIndex.get(target) });
+        body.push(I.call(target));
       }
-      for (const index of copyBack.reverse()) body.push({ op: "local.set", index });
+      for (const index of copyBack.reverse()) body.push(I.set(index));
       break;
     }
     case "Unary": {
@@ -488,23 +486,23 @@ export function emitExpression(expr, env, ctx, tools, state, expected = null) {
       if (expr.op === "-" && isInt(t)) {
         const op = `${wasmKind(t)}.const`;
         if (expr.expr.kind === "IntLit") {
-          body.push({ op, value: integerLiteral(expr.expr, t, -1n) });
+          body.push(I.num(op, integerLiteral(expr.expr, t, -1n)));
         } else {
-          body.push({ op, value: isWide(t) ? 0n : 0 });
+          body.push(I.num(op, isWide(t) ? 0n : 0));
           emitExpression(expr.expr, env, ctx, tools, state, innerExpected);
-          body.push({ op: `${wasmKind(t)}.sub` });
+          body.push(I.op(`${wasmKind(t)}.sub`));
         }
         break;
       }
       emitExpression(expr.expr, env, ctx, tools, state, innerExpected);
       if (expr.op === "not") {
-        body.push({ op: "i32.eqz" });
+        body.push(I.op("i32.eqz"));
       } else if (expr.op === "-") {
-        body.push({ op: `${t.kind}.neg` });
+        body.push(I.op(`${t.kind}.neg`));
       } else if (expr.op === "~") {
-        if (isWide(t)) body.push({ op: "i64.const", value: -1n });
-        else body.push({ op: "i32.const", value: -1 });
-        body.push({ op: isWide(t) ? "i64.xor" : "i32.xor" });
+        if (isWide(t)) body.push(I.i64(-1n));
+        else body.push(I.i32(-1));
+        body.push(I.op(isWide(t) ? "i64.xor" : "i32.xor"));
       }
       break;
     }
@@ -516,23 +514,23 @@ export function emitExpression(expr, env, ctx, tools, state, expected = null) {
       if ((expr.op === "==" || expr.op === "!=") && (expr.left.kind === "NullLit" || expr.right.kind === "NullLit")) {
         const other = expr.left.kind === "NullLit" ? expr.right : expr.left;
         emitExpression(other, env, ctx, tools, state);
-        body.push({ op: "ref.is_null" });
-        if (expr.op === "!=") body.push({ op: "i32.eqz" });
+        body.push(I.op("ref.is_null"));
+        if (expr.op === "!=") body.push(I.op("i32.eqz"));
         break;
       }
       if (expr.op === "and" || expr.op === "or") {
         emitExpression(expr.left, env, ctx, tools, state);
-        if (expr.op === "or") body.push({ op: "i32.eqz" });
-        body.push({ op: "if", result: "i32" });
+        if (expr.op === "or") body.push(I.op("i32.eqz"));
+        body.push(I.if("i32"));
         emitExpression(expr.right, env, ctx, tools, state);
-        body.push({ op: "i32.eqz" }, { op: "i32.eqz" }, { op: "else" });
-        body.push({ op: "i32.const", value: expr.op === "or" ? 1 : 0 }, { op: "end" });
+        body.push(I.op("i32.eqz"), I.op("i32.eqz"), I.else());
+        body.push(I.i32(expr.op === "or" ? 1 : 0), I.end());
         break;
       }
       if (expr.op === "+" && t.kind === "string") {
         emitStr(expr.left, env, ctx, tools, state);
         emitStr(expr.right, env, ctx, tools, state);
-        body.push({ op: "call_import", importKey: "wasm:js-string.concat" });
+        body.push(I.callImport("wasm:js-string.concat"));
         break;
       }
       const { left: lt, right: rt } = binaryTypes(expr, env, ctx, tools, expected);
@@ -547,29 +545,29 @@ export function emitExpression(expr, env, ctx, tools, state, expected = null) {
       emitExpression(expr.left, env, ctx, tools, state, hinted(lt));
       emitExpression(expr.right, env, ctx, tools, state, hinted(rt));
       if (isVector(t)) {
-        body.push({ op: vectorOperator(expr.op, t) });
+        body.push(I.op(vectorOperator(expr.op, t)));
         break;
       }
       if (lt.kind === "string" && rt.kind === "string" && expr.op !== "==" && expr.op !== "!=") {
         // compare gives -1, 0, or 1 in UTF-16 code unit order.
-        body.push({ op: "call_import", importKey: "wasm:js-string.compare" }, { op: "i32.const", value: 0 });
-        body.push({ op: numberOp(expr.op, tyI32()) });
+        body.push(I.callImport("wasm:js-string.compare"), I.i32(0));
+        body.push(I.op(numberOp(expr.op, tyI32())));
         break;
       }
       if (lt.kind === "struct" && ctx.structs.get(lt.name)?.enum) {
         // Enums with values are equal when they are the same variant with equal values.
         emitValueEq(lt, ctx, tools, state);
-        if (expr.op === "!=") body.push({ op: "i32.eqz" });
+        if (expr.op === "!=") body.push(I.op("i32.eqz"));
         break;
       }
       if (isRefType(lt)) {
         const kind = unwrapNullable(lt).kind;
-        if (kind === "struct" || kind === "array" || kind === "func") body.push({ op: "ref.eq" });
-        else body.push({ op: "call_import", importKey: "env.__indy_ref_eq" });
-        if (expr.op === "!=") body.push({ op: "i32.eqz" });
+        if (kind === "struct" || kind === "array" || kind === "func") body.push(I.op("ref.eq"));
+        else body.push(I.callImport("env.__indy_ref_eq"));
+        if (expr.op === "!=") body.push(I.op("i32.eqz"));
         break;
       }
-      body.push({ op: numberOp(expr.op, lt) });
+      body.push(I.op(numberOp(expr.op, lt)));
       break;
     }
     case "IfExpr": {
@@ -579,18 +577,18 @@ export function emitExpression(expr, env, ctx, tools, state, expected = null) {
         emitExpression(expr.then, env, ctx, tools, state, t);
         emitExpression(expr.else, env, ctx, tools, state, t);
         emitExpression(expr.cond, env, ctx, tools, state);
-        body.push({ op: "select", type: t });
+        body.push(I.select(t));
         break;
       }
       emitExpression(expr.cond, env, ctx, tools, state);
-      body.push({ op: "if", result });
+      body.push(I.if(result));
       pushLabel(state, "if");
       emitExpression(expr.then, env, ctx, tools, state, result);
       if (expr.else) {
-        body.push({ op: "else" });
+        body.push(I.else());
         emitExpression(expr.else, env, ctx, tools, state, result);
       }
-      body.push({ op: "end" });
+      body.push(I.end());
       popLabel(state);
       break;
     }
@@ -599,7 +597,7 @@ export function emitExpression(expr, env, ctx, tools, state, expected = null) {
       const result = t.kind === "void" ? null : t;
       const tmp = state.addLocal(`$match${state.locals.length}`, subject, true);
       emitExpression(expr.subject, env, ctx, tools, state);
-      body.push({ op: "local.set", index: tmp });
+      body.push(I.set(tmp));
       let opened = 0;
       let closed = false;
       for (const arm of expr.arms) {
@@ -612,15 +610,15 @@ export function emitExpression(expr, env, ctx, tools, state, expected = null) {
           break;
         }
         emitArmTest(arm, tmp, subject, env, ctx, tools, state);
-        body.push({ op: "if", result });
+        body.push(I.if(result));
         pushLabel(state, "if");
         opened++;
         value();
-        body.push({ op: "else" });
+        body.push(I.else());
       }
-      if (!closed && result) body.push({ op: "unreachable" });
+      if (!closed && result) body.push(I.op("unreachable"));
       for (let i = 0; i < opened; i++) {
-        body.push({ op: "end" });
+        body.push(I.end());
         popLabel(state);
       }
       break;
@@ -667,7 +665,7 @@ export const SIGNED_OPS = new Set(["div", "rem", "shr", "lt", "gt", "le", "ge"])
  * so an f32 remainder computed as an f64 is exact in an f32 too.
  */
 export function floatRemainder(t) {
-  return { op: "call_import", importKey: t.kind === "f32" ? "env.__indy_frem32" : "env.__indy_frem" };
+  return I.callImport(t.kind === "f32" ? "env.__indy_frem32" : "env.__indy_frem");
 }
 
 export function numberOp(op, t) {
@@ -696,29 +694,29 @@ export function emitIntOp(op, width, state) {
   const { body } = state;
   const kind = wasmKind(width);
   if (width.kind === "f64" || width.kind === "f32") {
-    body.push({ op: `${width.kind}.${op}` });
+    body.push(I.op(`${width.kind}.${op}`));
     return;
   }
   if (op === "bswap") {
     // Wasm has no byte swap. Swap byte pairs with masks and rotates.
     const x = state.addLocal(`$bswap${state.locals.length}`, { kind }, true);
     if (kind === "i32") {
-      body.push({ op: "local.tee", index: x }, { op: "i32.const", value: 0xff00ff00 | 0 }, { op: "i32.and" });
-      body.push({ op: "i32.const", value: 8 }, { op: "i32.rotl" });
-      body.push({ op: "local.get", index: x }, { op: "i32.const", value: 0x00ff00ff }, { op: "i32.and" });
-      body.push({ op: "i32.const", value: 8 }, { op: "i32.rotr" }, { op: "i32.or" });
+      body.push(I.tee(x), I.i32(0xff00ff00 | 0), I.op("i32.and"));
+      body.push(I.i32(8), I.op("i32.rotl"));
+      body.push(I.get(x), I.i32(0x00ff00ff), I.op("i32.and"));
+      body.push(I.i32(8), I.op("i32.rotr"), I.op("i32.or"));
       return;
     }
     const swap = (mask, shift) => {
-      body.push({ op: "local.set", index: x });
-      body.push({ op: "local.get", index: x }, { op: "i64.const", value: shift }, { op: "i64.shr_u" });
-      body.push({ op: "i64.const", value: mask }, { op: "i64.and" });
-      body.push({ op: "local.get", index: x }, { op: "i64.const", value: mask }, { op: "i64.and" });
-      body.push({ op: "i64.const", value: shift }, { op: "i64.shl" }, { op: "i64.or" });
+      body.push(I.set(x));
+      body.push(I.get(x), I.i64(shift), I.op("i64.shr_u"));
+      body.push(I.i64(mask), I.op("i64.and"));
+      body.push(I.get(x), I.i64(mask), I.op("i64.and"));
+      body.push(I.i64(shift), I.op("i64.shl"), I.op("i64.or"));
     };
     swap(0x00ff00ff00ff00ffn, 8n);
     swap(0x0000ffff0000ffffn, 16n);
-    body.push({ op: "i64.const", value: 32n }, { op: "i64.rotl" });
+    body.push(I.i64(32n), I.op("i64.rotl"));
     return;
   }
   const sign = isUnsigned(width) ? "u" : "s";
@@ -726,25 +724,25 @@ export function emitIntOp(op, width, state) {
     // Keep both operands, then pick one with a comparison.
     const a = state.addLocal(`$minmax_a${state.locals.length}`, { kind }, true);
     const b = state.addLocal(`$minmax_b${state.locals.length}`, { kind }, true);
-    body.push({ op: "local.set", index: b }, { op: "local.set", index: a });
-    body.push({ op: "local.get", index: a }, { op: "local.get", index: b });
-    body.push({ op: "local.get", index: a }, { op: "local.get", index: b });
-    body.push({ op: `${kind}.${op === "min" ? "lt" : "gt"}_${sign}` });
-    body.push({ op: "select", type: { kind } });
+    body.push(I.set(b), I.set(a));
+    body.push(I.get(a), I.get(b));
+    body.push(I.get(a), I.get(b));
+    body.push(I.op(`${kind}.${op === "min" ? "lt" : "gt"}_${sign}`));
+    body.push(I.select({ kind }));
     return;
   }
   if (op === "abs") {
     if (sign === "u") return;
     const x = state.addLocal(`$abs${state.locals.length}`, { kind }, true);
-    const zero = { op: `${kind}.const`, value: kind === "i64" ? 0n : 0 };
-    body.push({ op: "local.set", index: x });
-    body.push(zero, { op: "local.get", index: x }, { op: `${kind}.sub` });
-    body.push({ op: "local.get", index: x });
-    body.push({ op: "local.get", index: x }, { ...zero }, { op: `${kind}.lt_s` });
-    body.push({ op: "select", type: { kind } });
+    const zero = I.num(`${kind}.const`, kind === "i64" ? 0n : 0);
+    body.push(I.set(x));
+    body.push(zero, I.get(x), I.op(`${kind}.sub`));
+    body.push(I.get(x));
+    body.push(I.get(x), zero.copy(), I.op(`${kind}.lt_s`));
+    body.push(I.select({ kind }));
     return;
   }
-  body.push({ op: `${kind}.${op}` });
+  body.push(I.op(`${kind}.${op}`));
 }
 
 /**
@@ -765,24 +763,24 @@ function floatOfLiteral(arg, t) {
 }
 
 function floatConst(t, value) {
-  return t?.kind === "f32" ? { op: "f32.const", value: Math.fround(value) } : { op: "f64.const", value };
+  return t?.kind === "f32" ? I.f32(Math.fround(value)) : I.f64(value);
 }
 
 export function emitConstValue(c, tools, body) {
   const init = c.init;
   if (c.tableGid) {
-    body.push({ op: "global.get", gid: c.tableGid });
+    body.push(I.globalGet(c.tableGid));
     return;
   }
   if (init.kind === "IntLit") {
-    body.push({ op: `${wasmKind(c.type)}.const`, value: integerLiteral(init, c.type) });
+    body.push(I.num(`${wasmKind(c.type)}.const`, integerLiteral(init, c.type)));
   } else if (init.kind === "FloatLit") body.push(floatConst(c.type, init.value));
-  else if (init.kind === "BoolLit") body.push({ op: "i32.const", value: init.value ? 1 : 0 });
+  else if (init.kind === "BoolLit") body.push(I.i32(init.value ? 1 : 0));
   else if (init.kind === "StringLit") {
     const text = init.parts.map((p) => p.value).join("");
-    body.push({ op: "string.const", value: tools.intern(text) });
+    body.push(I.str(tools.intern(text)));
   } else if (init.kind === "Unary" && init.op === "-" && init.expr.kind === "IntLit") {
-    body.push({ op: `${wasmKind(c.type)}.const`, value: integerLiteral(init.expr, c.type, -1n) });
+    body.push(I.num(`${wasmKind(c.type)}.const`, integerLiteral(init.expr, c.type, -1n)));
   } else if (init.kind === "Unary" && init.op === "-" && init.expr.kind === "FloatLit") {
     body.push(floatConst(c.type, -init.expr.value));
   } else err("bad const", c.span);
@@ -791,13 +789,13 @@ export function emitConstValue(c, tools, body) {
 export function emitNull(nullableType, tools, body) {
   const inner = unwrapNullable(reprType(nullableType));
   if (inner.kind === "struct") {
-    body.push({ op: "ref.null", heap: "struct", typeIdx: tools.ensureStructHeap(inner.name) });
+    body.push(I.refNull(tools.ensureStructHeap(inner.name), "struct"));
   } else if (inner.kind === "array") {
-    body.push({ op: "ref.null", heap: "array", typeIdx: tools.ensureArrayHeap(inner.element) });
+    body.push(I.refNull(tools.ensureArrayHeap(inner.element), "array"));
   } else if (inner.kind === "func") {
-    body.push({ op: "ref.null", heap: "struct", typeIdx: tools.ensureClosureHeap(inner).baseIdx });
+    body.push(I.refNull(tools.ensureClosureHeap(inner).baseIdx, "struct"));
   } else {
-    body.push({ op: "ref.null", heap: "extern" });
+    body.push(I.refNull(0, "extern"));
   }
 }
 
@@ -811,19 +809,19 @@ export function emitNullCoalesce(expr, env, ctx, tools, state, resultT) {
     refNeedsInit(resultT) ? asNullable(resultT) : resultT;
   const out = state.addLocal(`$qqo${state.locals.length}`, outT, true);
   emitExpression(expr.left, env, ctx, tools, state, nullT);
-  body.push({ op: "local.set", index: tmp });
-  body.push({ op: "local.get", index: tmp });
-  body.push({ op: "ref.is_null" });
-  body.push({ op: "if", result: null });
+  body.push(I.set(tmp));
+  body.push(I.get(tmp));
+  body.push(I.op("ref.is_null"));
+  body.push(I.if(null));
   emitExpression(expr.right, env, ctx, tools, state, nullT);
-  body.push({ op: "local.set", index: out });
-  body.push({ op: "else" });
-  body.push({ op: "local.get", index: tmp });
-  body.push({ op: "local.set", index: out });
-  body.push({ op: "end" });
-  body.push({ op: "local.get", index: out });
+  body.push(I.set(out));
+  body.push(I.else());
+  body.push(I.get(tmp));
+  body.push(I.set(out));
+  body.push(I.end());
+  body.push(I.get(out));
   if (refNeedsInit(resultT)) {
-    body.push({ op: "ref.as_non_null" });
+    body.push(I.op("ref.as_non_null"));
   }
 }
 
@@ -889,12 +887,12 @@ export function emitLambda(expr, ft, env, ctx, tools, state) {
     lambda: { closureIdx, captures: captures.map((c, i) => ({ ...c, stored: stored[i] })) },
     sigKey: `sig:${typeName(ft)}`,
   });
-  body.push({ op: "ref.func", func: name });
+  body.push(I.refFunc(name));
   for (const c of captures) {
-    if (c.boxed) body.push({ op: "local.get", index: c.index });
+    if (c.boxed) body.push(I.get(c.index));
     else emitExpression({ kind: "Ident", name: c.name, span: expr.span }, env, ctx, tools, state, c.type);
   }
-  body.push({ op: "struct.new", typeIdx: closureIdx });
+  body.push(I.typed("struct.new", closureIdx));
 }
 
 /** A named function as a value: a closure around a small function that calls it. */
@@ -903,13 +901,13 @@ export function emitFunctionValue(fn, ft, tools, state) {
   const name = tools.helper(`$fnref.${fn.name}`, [ft, ...ft.params], ft.ret, {
     sigKey: `sig:${typeName(ft)}`,
     build: (helperState) => {
-      ft.params.forEach((_, i) => helperState.body.push({ op: "local.get", index: i + 1 }));
-      if (fn.extern && fn.crossesFn) helperState.body.push({ op: "call", func: tools.boundary.adapter(fn, "extern") });
-      else if (fn.extern) helperState.body.push({ op: "call_import", importKey: `${fn.importModule}.${fn.name}` });
-      else helperState.body.push({ op: "call", func: fn.arena ?? fn.name });
+      ft.params.forEach((_, i) => helperState.body.push(I.get(i + 1)));
+      if (fn.extern && fn.crossesFn) helperState.body.push(I.call(tools.boundary.adapter(fn, "extern")));
+      else if (fn.extern) helperState.body.push(I.callImport(`${fn.importModule}.${fn.name}`));
+      else helperState.body.push(I.call(fn.arena ?? fn.name));
     },
   });
-  state.body.push({ op: "ref.func", func: name }, { op: "struct.new", typeIdx: baseIdx });
+  state.body.push(I.refFunc(name), I.typed("struct.new", baseIdx));
 }
 
 export function pushLabel(state, kind) {
@@ -929,6 +927,6 @@ export function branchDepth(state, targetIdx) {
  * nullable reference until its init runs, so a non-null read checks it.
  */
 export function pushGlobalGet(body, v) {
-  body.push({ op: "global.get", gid: v.gid });
-  if (v.nonNullRead) body.push({ op: "ref.as_non_null" });
+  body.push(I.globalGet(v.gid));
+  if (v.nonNullRead) body.push(I.op("ref.as_non_null"));
 }

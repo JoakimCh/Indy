@@ -7,14 +7,16 @@ import { emitExpression } from "./emit-expr.js";
 import { emitStrOfTop } from "./emit-text.js";
 import { NAMED_ACCESS } from "./memories.js";
 import { stdCall } from "./emit-stmt.js";
+import { I } from "./ins.js";
 
 /** A view or slice of a named memory: its accesses name that memory, which lower turns into its index. */
-export function onMemory(type) {
-  return type?.memory ? { memName: type.memory } : {};
+/** The named memory a view or slice type is on, or null for the main one. */
+export function memoryName(type) {
+  return type?.memory ? type.memory : null;
 }
 
 export function emitSliceLength(body) {
-  body.push({ op: "i64.const", value: 32n }, { op: "i64.shr_s" }, { op: "i32.wrap_i64" });
+  body.push(I.i64(32n), I.op("i64.shr_s"), I.op("i32.wrap_i64"));
 }
 
 /** xs[a..b] on an array: a new array with a copy of those values. */
@@ -25,20 +27,20 @@ export function emitArraySlice(expr, type, env, ctx, tools, state) {
   const start = addLocal(`$arrStart${locals.length}`, tyI32());
   const end = addLocal(`$arrEnd${locals.length}`, tyI32());
   emitExpression(expr.object, env, ctx, tools, state, type);
-  body.push({ op: "local.set", index: src });
+  body.push(I.set(src));
   emitExpression(expr.start, env, ctx, tools, state, tyI32());
-  body.push({ op: "local.set", index: start });
+  body.push(I.set(start));
   if (expr.end) emitExpression(expr.end, env, ctx, tools, state, tyI32());
-  else body.push({ op: "local.get", index: src }, { op: "array.len" });
-  body.push({ op: "local.set", index: end });
+  else body.push(I.get(src), I.op("array.len"));
+  body.push(I.set(end));
   // 0 <= start <= end <= len, or stop with a message.
-  body.push({ op: "local.get", index: start }, { op: "local.get", index: end }, { op: "i32.gt_u" });
-  body.push({ op: "local.get", index: end }, { op: "local.get", index: src }, { op: "array.len" }, { op: "i32.gt_u" }, { op: "i32.or" });
-  body.push({ op: "if", result: null });
-  const text = (value) => body.push({ op: "string.const", value: tools.intern(value) });
-  const concat = () => body.push({ op: "call_import", importKey: "wasm:js-string.concat" });
+  body.push(I.get(start), I.get(end), I.op("i32.gt_u"));
+  body.push(I.get(end), I.get(src), I.op("array.len"), I.op("i32.gt_u"), I.op("i32.or"));
+  body.push(I.if(null));
+  const text = (value) => body.push(I.str(tools.intern(value)));
+  const concat = () => body.push(I.callImport("wasm:js-string.concat"));
   const num = (index) => {
-    body.push({ op: "local.get", index });
+    body.push(I.get(index));
     emitStrOfTop(tyI32(), ctx, tools, state);
     concat();
   };
@@ -49,21 +51,21 @@ export function emitArraySlice(expr, type, env, ctx, tools, state) {
   num(end);
   text(" is outside 0..");
   concat();
-  body.push({ op: "local.get", index: src }, { op: "array.len" });
+  body.push(I.get(src), I.op("array.len"));
   emitStrOfTop(tyI32(), ctx, tools, state);
   concat();
-  body.push({ op: "call_import", importKey: "env.__indy_panic" }, { op: "unreachable" }, { op: "end" });
+  body.push(I.callImport("env.__indy_panic"), I.op("unreachable"), I.end());
   // An empty slice needs no value to fill with; any other starts as copies of the first.
-  body.push({ op: "local.get", index: start }, { op: "local.get", index: end }, { op: "i32.eq" });
-  body.push({ op: "if", result: type });
-  body.push({ op: "array.new_fixed", typeIdx, arity: 0 });
-  body.push({ op: "else" });
+  body.push(I.get(start), I.get(end), I.op("i32.eq"));
+  body.push(I.if(type));
+  body.push(I.arrayNewFixed(typeIdx, 0));
+  body.push(I.else());
   const dst = addLocal(`$arrDst${locals.length}`, asNullable(type));
-  body.push({ op: "local.get", index: src }, { op: "local.get", index: start }, { op: "array.get", typeIdx });
-  body.push({ op: "local.get", index: end }, { op: "local.get", index: start }, { op: "i32.sub" }, { op: "array.new", typeIdx }, { op: "local.tee", index: dst });
-  body.push({ op: "i32.const", value: 0 }, { op: "local.get", index: src }, { op: "local.get", index: start });
-  body.push({ op: "local.get", index: end }, { op: "local.get", index: start }, { op: "i32.sub" }, { op: "array.copy", typeIdx, srcTypeIdx: typeIdx });
-  body.push({ op: "local.get", index: dst }, { op: "ref.as_non_null" }, { op: "end" });
+  body.push(I.get(src), I.get(start), I.typed("array.get", typeIdx));
+  body.push(I.get(end), I.get(start), I.op("i32.sub"), I.typed("array.new", typeIdx), I.tee(dst));
+  body.push(I.i32(0), I.get(src), I.get(start));
+  body.push(I.get(end), I.get(start), I.op("i32.sub"), I.arrayCopy(typeIdx, typeIdx));
+  body.push(I.get(dst), I.op("ref.as_non_null"), I.end());
 }
 
 export function emitSliceRange(expr, type, env, ctx, tools, state) {
@@ -73,24 +75,24 @@ export function emitSliceRange(expr, type, env, ctx, tools, state) {
   const end = addLocal(`$rangeEnd${locals.length}`, tyI32());
   for (const [value, index] of [[expr.object, slice], [expr.start, start], [expr.end, end]]) {
     emitExpression(value, env, ctx, tools, state);
-    body.push({ op: "local.set", index });
+    body.push(I.set(index));
   }
-  body.push({ op: "local.get", index: start }, { op: "local.get", index: end }, { op: "i32.gt_u" });
-  body.push({ op: "local.get", index: end }, { op: "local.get", index: slice });
+  body.push(I.get(start), I.get(end), I.op("i32.gt_u"));
+  body.push(I.get(end), I.get(slice));
   emitSliceLength(body);
-  body.push({ op: "i32.gt_u" }, { op: "i32.or" }, { op: "if" });
-  body.push({ op: "local.get", index: start }, { op: "local.get", index: end }, { op: "local.get", index: slice });
+  body.push(I.op("i32.gt_u"), I.op("i32.or"), I.if());
+  body.push(I.get(start), I.get(end), I.get(slice));
   emitSliceLength(body);
-  body.push(stdCall("__slice_range_failed"), { op: "unreachable" }, { op: "end" });
+  body.push(stdCall("__slice_range_failed"), I.op("unreachable"), I.end());
 
   // An empty range has no address, including at the end of a 4 GiB memory.
-  body.push({ op: "local.get", index: start }, { op: "local.get", index: end }, { op: "i32.eq" });
-  body.push({ op: "if", result: "i64" }, { op: "i64.const", value: 0n }, { op: "else" });
-  body.push({ op: "local.get", index: end }, { op: "local.get", index: start }, { op: "i32.sub" });
-  body.push({ op: "i64.extend_i32_u" }, { op: "i64.const", value: 32n }, { op: "i64.shl" });
-  body.push({ op: "local.get", index: slice }, { op: "i32.wrap_i64" }, { op: "local.get", index: start });
-  body.push({ op: "i32.const", value: memViewStride(type) }, { op: "i32.mul" }, { op: "i32.add" });
-  body.push({ op: "i64.extend_i32_u" }, { op: "i64.or" }, { op: "end" });
+  body.push(I.get(start), I.get(end), I.op("i32.eq"));
+  body.push(I.if("i64"), I.i64(0n), I.else());
+  body.push(I.get(end), I.get(start), I.op("i32.sub"));
+  body.push(I.op("i64.extend_i32_u"), I.i64(32n), I.op("i64.shl"));
+  body.push(I.get(slice), I.op("i32.wrap_i64"), I.get(start));
+  body.push(I.i32(memViewStride(type)), I.op("i32.mul"), I.op("i32.add"));
+  body.push(I.op("i64.extend_i32_u"), I.op("i64.or"), I.end());
 }
 
 export function nonNegativeLiteral(expr) {
@@ -197,11 +199,11 @@ export function emitIdiom(expr, t, env, ctx, tools, state) {
   if (rotate) {
     emitExpression(rotate.value, env, ctx, tools, state, t);
     if (rotate.amount === null) {
-      state.body.push({ op: `${wasmKind(t)}.const`, value: isWide(t) ? BigInt(rotate.constant) : rotate.constant });
+      state.body.push(I.num(`${wasmKind(t)}.const`, isWide(t) ? BigInt(rotate.constant) : rotate.constant));
     } else {
       emitExpression(rotate.amount, env, ctx, tools, state, t);
     }
-    state.body.push({ op: `${wasmKind(t)}.${rotate.op}` });
+    state.body.push(I.op(`${wasmKind(t)}.${rotate.op}`));
     return true;
   }
   if ((expr.op === "/" || expr.op === "%") && !isUnsigned(t)) {
@@ -209,12 +211,12 @@ export function emitIdiom(expr, t, env, ctx, tools, state) {
     if (d === null || d <= 0 || !nonNegative(expr.left, env, ctx, tools, state)) return false;
     emitExpression(expr.left, env, ctx, tools, state, t);
     const kind = wasmKind(t);
-    const literal = (v) => ({ op: `${kind}.const`, value: isWide(t) ? BigInt(v) : v });
+    const literal = (v) => I.num(`${kind}.const`, isWide(t) ? BigInt(v) : v);
     if (Number.isInteger(Math.log2(d))) {
-      if (expr.op === "/") state.body.push(literal(Math.log2(d)), { op: `${kind}.shr_u` });
-      else state.body.push(literal(d - 1), { op: `${kind}.and` });
+      if (expr.op === "/") state.body.push(literal(Math.log2(d)), I.op(`${kind}.shr_u`));
+      else state.body.push(literal(d - 1), I.op(`${kind}.and`));
     } else {
-      state.body.push(literal(d), { op: `${kind}.${expr.op === "/" ? "div_u" : "rem_u"}` });
+      state.body.push(literal(d), I.op(`${kind}.${expr.op === "/" ? "div_u" : "rem_u"}`));
     }
     return true;
   }
@@ -409,7 +411,7 @@ export function emitAddress(expr, env, ctx, tools, state) {
     const { dyn, off } = splitAddress(expr, env, ctx, state);
     if (off <= MAX_OFFSET) {
       if (dyn) emitExpression(dyn, env, ctx, tools, state, tyI32());
-      else state.body.push({ op: "i32.const", value: 0 });
+      else state.body.push(I.i32(0));
       return off;
     }
   }
@@ -428,10 +430,10 @@ export function emitMemViewAddr(viewT, viewExpr, indexExpr, env, ctx, tools, sta
       if (base.dyn) emitExpression(base.dyn, env, ctx, tools, state);
       if (index.dyn) {
         emitExpression(index.dyn, env, ctx, tools, state, tyI32());
-        body.push({ op: "i32.const", value: elementSize }, { op: "i32.mul" });
-        if (base.dyn) body.push({ op: "i32.add" });
+        body.push(I.i32(elementSize), I.op("i32.mul"));
+        if (base.dyn) body.push(I.op("i32.add"));
       }
-      if (!base.dyn && !index.dyn) body.push({ op: "i32.const", value: 0 });
+      if (!base.dyn && !index.dyn) body.push(I.i32(0));
       return off;
     }
   }
@@ -439,36 +441,36 @@ export function emitMemViewAddr(viewT, viewExpr, indexExpr, env, ctx, tools, sta
   const elementSize = memViewStride(viewT);
   emitExpression(viewExpr, env, ctx, tools, state);
   if (access) {
-    body.push({ op: "i32.wrap_i64" });
+    body.push(I.op("i32.wrap_i64"));
     emitExpression(access.counter, env, ctx, tools, state);
   } else if (viewT.kind === "memslice") {
     const slice = state.addLocal(`$slice${state.locals.length}`, viewT);
     const index = state.addLocal(`$sliceIndex${state.locals.length}`, tyI32());
-    body.push({ op: "local.tee", index: slice }, { op: "i32.wrap_i64" });
+    body.push(I.tee(slice), I.op("i32.wrap_i64"));
     emitExpression(indexExpr, env, ctx, tools, state);
-    body.push({ op: "local.tee", index });
+    body.push(I.tee(index));
     if (width === 1) {
-      body.push({ op: "local.get", index: slice });
+      body.push(I.get(slice));
       emitSliceLength(body);
       // The unsigned comparison also rejects negative indices.
-      body.push({ op: "i32.ge_u" });
+      body.push(I.op("i32.ge_u"));
     } else {
       // Widen before adding the width so even i32 boundary indices cannot wrap.
-      body.push({ op: "i64.extend_i32_u" }, { op: "i64.const", value: BigInt(width) }, { op: "i64.add" });
-      body.push({ op: "local.get", index: slice }, { op: "i64.const", value: 32n }, { op: "i64.shr_s" });
-      body.push({ op: "i64.gt_u" });
+      body.push(I.op("i64.extend_i32_u"), I.i64(BigInt(width)), I.op("i64.add"));
+      body.push(I.get(slice), I.i64(32n), I.op("i64.shr_s"));
+      body.push(I.op("i64.gt_u"));
     }
     // Outside the slice: a panic that says which index, then the trap.
-    body.push({ op: "if" }, { op: "local.get", index }, { op: "local.get", index: slice });
+    body.push(I.if(), I.get(index), I.get(slice));
     emitSliceLength(body);
-    body.push({ op: "i32.const", value: width }, stdCall("__slice_index_failed"), { op: "unreachable" }, { op: "end" });
-    body.push({ op: "local.get", index });
+    body.push(I.i32(width), stdCall("__slice_index_failed"), I.op("unreachable"), I.end());
+    body.push(I.get(index));
   } else {
     emitExpression(indexExpr, env, ctx, tools, state);
   }
-  body.push({ op: "i32.const", value: elementSize * (access?.stride ?? 1) });
-  body.push({ op: "i32.mul" });
-  body.push({ op: "i32.add" });
+  body.push(I.i32(elementSize * (access?.stride ?? 1)));
+  body.push(I.op("i32.mul"));
+  body.push(I.op("i32.add"));
   return elementSize * (access?.offset ?? 0);
 }
 
@@ -479,19 +481,19 @@ export function emitSimdCall(simd, args, env, ctx, tools, state) {
     const slice = typeOfExpr(args[0], env, ctx, tools);
     const offset = emitMemViewAddr(slice, args[0], args[1], env, ctx, tools, state, simd.lanes);
     if (op === "v128.store") emitExpression(args[2], env, ctx, tools, state, params[2]);
-    state.body.push({ op, align: Math.log2(memViewStride(slice)), offset, ...onMemory(slice) });
+    state.body.push(I.mem(op, offset, Math.log2(memViewStride(slice)), memoryName(slice)));
     return;
   }
   if (simd.lane) {
     emitExpression(args[0], env, ctx, tools, state, params[0]);
     if (params.length === 3) emitExpression(args[2], env, ctx, tools, state, params[2]);
-    state.body.push({ op, lane: args[1].value });
+    state.body.push(I.lane(op, args[1].value));
     return;
   }
   if (simd.shuffle) {
     emitExpression(args[0], env, ctx, tools, state, params[0]);
     emitExpression(args[1], env, ctx, tools, state, params[1]);
-    state.body.push({ op, lanes: args.slice(2).map((lane) => lane.value) });
+    state.body.push(I.shuffle(args.slice(2).map((lane) => lane.value)));
     return;
   }
   if (simd.anyVector) {
@@ -500,7 +502,7 @@ export function emitSimdCall(simd, args, env, ctx, tools, state) {
     return;
   }
   args.forEach((arg, i) => emitExpression(arg, env, ctx, tools, state, params[i]));
-  state.body.push({ op });
+  state.body.push(I.op(op));
 }
 
 export function emitMemViewLoad(viewT, viewExpr, indexExpr, env, ctx, tools, state) {
@@ -509,40 +511,40 @@ export function emitMemViewLoad(viewT, viewExpr, indexExpr, env, ctx, tools, sta
 }
 
 export function emitViewLoadAt(viewT, addrIndex, body, offset) {
-  body.push({ op: "local.get", index: addrIndex });
+  body.push(I.get(addrIndex));
   emitViewLoad(viewT, body, offset);
 }
 
 export function emitViewLoad(viewT, body, offset) {
-  const memarg = (align) => ({ align, offset, ...onMemory(viewT) });
+  const memarg = (name, align) => I.mem(name, offset, align, memoryName(viewT));
   switch (viewT.storage) {
     case "i32":
-      body.push({ op: "i32.load", ...memarg(2) });
+      body.push(memarg("i32.load", 2));
       break;
     case "u8":
-      body.push({ op: "i32.load8_u", ...memarg(0) });
+      body.push(memarg("i32.load8_u", 0));
       break;
     case "u16":
-      body.push({ op: "i32.load16_u", ...memarg(1) });
+      body.push(memarg("i32.load16_u", 1));
       break;
     case "i8":
-      body.push({ op: "i32.load8_s", ...memarg(0) });
+      body.push(memarg("i32.load8_s", 0));
       break;
     case "i16":
-      body.push({ op: "i32.load16_s", ...memarg(1) });
+      body.push(memarg("i32.load16_s", 1));
       break;
     case "i64":
     case "u64":
-      body.push({ op: "i64.load", ...memarg(3) });
+      body.push(memarg("i64.load", 3));
       break;
     case "u32":
-      body.push({ op: "i32.load", ...memarg(2) });
+      body.push(memarg("i32.load", 2));
       break;
     case "f32":
-      body.push({ op: "f32.load", ...memarg(2) });
+      body.push(memarg("f32.load", 2));
       break;
     case "f64":
-      body.push({ op: "f64.load", ...memarg(3) });
+      body.push(memarg("f64.load", 3));
       break;
     default:
       err(`bad memory view ${viewT.storage}`, null);
@@ -550,33 +552,33 @@ export function emitViewLoad(viewT, body, offset) {
 }
 
 export function emitViewStoreAt(viewT, addrIndex, valueIndex, body, offset) {
-  const memarg = (align) => ({ align, offset, ...onMemory(viewT) });
-  body.push({ op: "local.get", index: addrIndex });
-  body.push({ op: "local.get", index: valueIndex });
+  const memarg = (name, align) => I.mem(name, offset, align, memoryName(viewT));
+  body.push(I.get(addrIndex));
+  body.push(I.get(valueIndex));
   switch (viewT.storage) {
     case "i32":
-      body.push({ op: "i32.store", ...memarg(2) });
+      body.push(memarg("i32.store", 2));
       break;
     case "i8":
     case "u8":
-      body.push({ op: "i32.store8", ...memarg(0) });
+      body.push(memarg("i32.store8", 0));
       break;
     case "i16":
     case "u16":
-      body.push({ op: "i32.store16", ...memarg(1) });
+      body.push(memarg("i32.store16", 1));
       break;
     case "i64":
     case "u64":
-      body.push({ op: "i64.store", ...memarg(3) });
+      body.push(memarg("i64.store", 3));
       break;
     case "u32":
-      body.push({ op: "i32.store", ...memarg(2) });
+      body.push(memarg("i32.store", 2));
       break;
     case "f32":
-      body.push({ op: "f32.store", ...memarg(2) });
+      body.push(memarg("f32.store", 2));
       break;
     case "f64":
-      body.push({ op: "f64.store", ...memarg(3) });
+      body.push(memarg("f64.store", 3));
       break;
     default:
       err(`bad memory view ${viewT.storage}`, null);
@@ -587,32 +589,32 @@ export function emitMemViewStore(viewT, viewExpr, indexExpr, valueExpr, env, ctx
   const { body } = state;
   const el = memViewElementType(viewT);
   const offset = emitMemViewAddr(viewT, viewExpr, indexExpr, env, ctx, tools, state);
-  const memarg = (align) => ({ align, offset, ...onMemory(viewT) });
+  const memarg = (name, align) => I.mem(name, offset, align, memoryName(viewT));
   emitExpression(valueExpr, env, ctx, tools, state, storeValueType(valueExpr, el));
   switch (viewT.storage) {
     case "i32":
-      body.push({ op: "i32.store", ...memarg(2) });
+      body.push(memarg("i32.store", 2));
       break;
     case "i8":
     case "u8":
-      body.push({ op: "i32.store8", ...memarg(0) });
+      body.push(memarg("i32.store8", 0));
       break;
     case "i16":
     case "u16":
-      body.push({ op: "i32.store16", ...memarg(1) });
+      body.push(memarg("i32.store16", 1));
       break;
     case "i64":
     case "u64":
-      body.push({ op: "i64.store", ...memarg(3) });
+      body.push(memarg("i64.store", 3));
       break;
     case "u32":
-      body.push({ op: "i32.store", ...memarg(2) });
+      body.push(memarg("i32.store", 2));
       break;
     case "f32":
-      body.push({ op: "f32.store", ...memarg(2) });
+      body.push(memarg("f32.store", 2));
       break;
     case "f64":
-      body.push({ op: "f64.store", ...memarg(3) });
+      body.push(memarg("f64.store", 3));
       break;
     default:
       err(`bad memory view ${viewT.storage}`, viewExpr.span);
@@ -650,7 +652,7 @@ function emitNamedMemory(fn, expr, env, ctx, tools, state) {
     if (wide) emitExpression(expr.args[0], env, ctx, tools, state, tyI64());
     else offset = emitAddress(expr.args[0], env, ctx, tools, state);
     expr.args.slice(1).forEach((arg, i) => emitExpression(arg, env, ctx, tools, state, valueHint(fn.params[i + 1].type)));
-    body.push({ op, align, offset, mem });
+    body.push(I.mem(op, offset, align, mem));
     return;
   }
   const access = /^(load|store)_(\w+)$/.exec(fn.method);
@@ -661,18 +663,18 @@ function emitNamedMemory(fn, expr, env, ctx, tools, state) {
     if (wide) emitExpression(expr.args[0], env, ctx, tools, state, tyI64());
     else offset = emitAddress(expr.args[0], env, ctx, tools, state);
     if (access[1] === "store") emitExpression(expr.args[1], env, ctx, tools, state, valueHint(storeValueType(expr.args[1], fn.params[1].type)));
-    body.push({ op: access[1] === "load" ? load : store, align, offset, mem });
+    body.push(I.mem(access[1] === "load" ? load : store, offset, align, mem));
     return;
   }
   expr.args.forEach((arg, i) => emitExpression(arg, env, ctx, tools, state, valueHint(fn.params[i].type)));
   const main = 0;
   const op = {
-    size: { op: "memory.size", mem },
-    grow: { op: "memory.grow", mem },
-    fill: { op: "memory.fill", mem },
-    copy: { op: "memory.copy", mem, srcMem: mem },
-    copy_in: { op: "memory.copy", mem, srcMem: main },
-    copy_out: { op: "memory.copy", mem: main, srcMem: mem },
+    size: I.memory("memory.size", mem),
+    grow: I.memory("memory.grow", mem),
+    fill: I.memory("memory.fill", mem),
+    copy: I.memoryCopy(mem, mem),
+    copy_in: I.memoryCopy(mem, main),
+    copy_out: I.memoryCopy(main, mem),
   }[fn.method];
   body.push(op);
 }
@@ -717,7 +719,7 @@ export function emitMemoryBuiltin(name, expr, env, ctx, tools, state, fn = null)
     const params = ctx.funcs.get(name).params;
     const offset = params.length ? address(expr.args[0]) : 0;
     expr.args.slice(1).forEach((arg, i) => emitExpression(arg, env, ctx, tools, state, params[i + 1].type));
-    body.push(op === "atomic.fence" ? { op } : { op, align, offset });
+    body.push(op === "atomic.fence" ? I.op(op) : I.mem(op, offset, align));
     return;
   }
   if (Object.hasOwn(ops, name)) {
@@ -727,7 +729,7 @@ export function emitMemoryBuiltin(name, expr, env, ctx, tools, state, fn = null)
       const valueType = storeValueType(expr.args[1], ctx.funcs.get(name).params[1].type);
       emitExpression(expr.args[1], env, ctx, tools, state, isInt(valueType) || valueType.kind === "f32" ? valueType : null);
     }
-    body.push({ op, align, offset });
+    body.push(I.mem(op, offset, align));
     return;
   }
   switch (name) {
@@ -745,14 +747,14 @@ export function emitMemoryBuiltin(name, expr, env, ctx, tools, state, fn = null)
       emitExpression(expr.args[0], env, ctx, tools, state);
       break;
     case "memory_size":
-      body.push({ op: "memory.size" });
+      body.push(I.memory("memory.size"));
       break;
     case "memory_grow":
     case "memory_fill":
     case "memory_copy": {
       const params = ctx.funcs.get(name).params;
       expr.args.forEach((arg, i) => emitExpression(arg, env, ctx, tools, state, wide ? params[i].type : undefined));
-      body.push({ op: name.replace("_", ".") });
+      body.push(I.op(name.replace("_", ".")));
       break;
     }
     default:

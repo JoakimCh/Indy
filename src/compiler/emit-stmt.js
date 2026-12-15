@@ -13,6 +13,7 @@ import { UNROLL_WHILE, emitForEach, emitForRange, emitPlainWhile, emitRotatedWhi
 import { constValue, emitMemViewAddr, emitMemViewStore, emitViewLoadAt, emitViewStoreAt, nonNegative } from "./emit-memory.js";
 import { emitStr } from "./emit-text.js";
 import { didYouMean } from "./suggest.js";
+import { I } from "./ins.js";
 
 /** The error for assigning to a name no let or mut made. */
 function undeclared(name, env) {
@@ -64,8 +65,8 @@ export function bindPlace(target, env, ctx, tools, state) {
         pushGlobalGet(body, rec);
       },
       store(val) {
-        body.push({ op: "local.get", index: val });
-        body.push({ op: "global.set", gid: rec.gid });
+        body.push(I.get(val));
+        body.push(I.globalSet(rec.gid));
       },
     };
   }
@@ -82,10 +83,10 @@ export function bindPlace(target, env, ctx, tools, state) {
       type: tupleT.elements[i],
       capture() {},
       load() {
-        body.push({ op: "local.get", index });
+        body.push(I.get(index));
       },
       store(val) {
-        body.push({ op: "local.get", index: val }, { op: "local.set", index });
+        body.push(I.get(val), I.set(index));
       },
     };
   }
@@ -104,10 +105,10 @@ export function bindPlace(target, env, ctx, tools, state) {
         type,
         capture() {},
         load() {
-          body.push({ op: "local.get", index }, { op: "struct.get", typeIdx, fieldIdx: 0 });
+          body.push(I.get(index), I.field("struct.get", typeIdx, 0));
         },
         store(val) {
-          body.push({ op: "local.get", index }, { op: "local.get", index: val }, { op: "struct.set", typeIdx, fieldIdx: 0 });
+          body.push(I.get(index), I.get(val), I.field("struct.set", typeIdx, 0));
         },
       };
     }
@@ -115,11 +116,11 @@ export function bindPlace(target, env, ctx, tools, state) {
       type,
       capture() {},
       load() {
-        body.push({ op: "local.get", index });
+        body.push(I.get(index));
       },
       store(val) {
-        body.push({ op: "local.get", index: val });
-        body.push({ op: "local.set", index });
+        body.push(I.get(val));
+        body.push(I.set(index));
       },
     };
   }
@@ -137,7 +138,7 @@ export function bindPlace(target, env, ctx, tools, state) {
         capture() {
           addr = addLocal(`$addr${state.locals.length}`, tyI32(), true);
           offset = emitMemViewAddr(objT, target.object, target.index, env, ctx, tools, state);
-          body.push({ op: "local.set", index: addr });
+          body.push(I.set(addr));
         },
         load() {
           emitViewLoadAt(objT, addr, body, offset);
@@ -157,21 +158,21 @@ export function bindPlace(target, env, ctx, tools, state) {
       capture() {
         obj = addLocal(`$obj${state.locals.length}`, objT, true);
         emitExpression(target.object, env, ctx, tools, state);
-        body.push({ op: "local.set", index: obj });
+        body.push(I.set(obj));
         idx = addLocal(`$idx${state.locals.length}`, tyI32(), true);
         emitExpression(target.index, env, ctx, tools, state);
-        body.push({ op: "local.set", index: idx });
+        body.push(I.set(idx));
       },
       load() {
-        body.push({ op: "local.get", index: obj });
-        body.push({ op: "local.get", index: idx });
-        body.push({ op: "array.get", typeIdx });
+        body.push(I.get(obj));
+        body.push(I.get(idx));
+        body.push(I.typed("array.get", typeIdx));
       },
       store(val) {
-        body.push({ op: "local.get", index: obj });
-        body.push({ op: "local.get", index: idx });
-        body.push({ op: "local.get", index: val });
-        body.push({ op: "array.set", typeIdx });
+        body.push(I.get(obj));
+        body.push(I.get(idx));
+        body.push(I.get(val));
+        body.push(I.typed("array.set", typeIdx));
       },
     };
   }
@@ -191,16 +192,16 @@ export function bindPlace(target, env, ctx, tools, state) {
       capture() {
         obj = addLocal(`$obj${state.locals.length}`, objT, true);
         emitExpression(target.object, env, ctx, tools, state);
-        body.push({ op: "local.set", index: obj });
+        body.push(I.set(obj));
       },
       load() {
-        body.push({ op: "local.get", index: obj });
-        body.push({ op: "struct.get", typeIdx, fieldIdx });
+        body.push(I.get(obj));
+        body.push(I.field("struct.get", typeIdx, fieldIdx));
       },
       store(val) {
-        body.push({ op: "local.get", index: obj });
-        body.push({ op: "local.get", index: val });
-        body.push({ op: "struct.set", typeIdx, fieldIdx });
+        body.push(I.get(obj));
+        body.push(I.get(val));
+        body.push(I.field("struct.set", typeIdx, fieldIdx));
       },
     };
   }
@@ -221,7 +222,7 @@ export function emitIndexUpdate(stmt, objT, env, ctx, tools, state) {
     const index = state.addLocal(name, type, false);
     env.types.set(name, type);
     emitExpression(expr, env, ctx, tools, state, type);
-    body.push({ op: "local.set", index });
+    body.push(I.set(index));
     return { kind: "Ident", name, span: expr.span };
   };
   const object = hold(stmt.target.object, objT);
@@ -239,7 +240,7 @@ export function emitIndexUpdate(stmt, objT, env, ctx, tools, state) {
   const call = becomeMethodCall({ span: stmt.span }, { ...object }, "set", [{ ...key }, update]);
   const t = typeOfExpr(call, env, ctx, tools);
   emitExpression(call, env, ctx, tools, state);
-  if (t.kind !== "void") body.push({ op: "drop" });
+  if (t.kind !== "void") body.push(I.op("drop"));
 }
 
 export function emitUpdate(stmt, env, ctx, tools, state) {
@@ -273,9 +274,9 @@ export function emitUpdate(stmt, env, ctx, tools, state) {
 
   place.load();
   if (stmt.op === "++" || stmt.op === "--") {
-    if (isWide(placeT)) body.push({ op: "i64.const", value: 1n });
-    else if (placeT.kind === "f64" || placeT.kind === "f32") body.push({ op: `${placeT.kind}.const`, value: 1 });
-    else body.push({ op: "i32.const", value: 1 });
+    if (isWide(placeT)) body.push(I.i64(1n));
+    else if (placeT.kind === "f64" || placeT.kind === "f32") body.push(I.num(`${placeT.kind}.const`, 1));
+    else body.push(I.i32(1));
   } else if (stmt.op === "+=" && placeT.kind === "string") {
     emitStr(stmt.value, env, ctx, tools, state);
   } else {
@@ -283,14 +284,14 @@ export function emitUpdate(stmt, env, ctx, tools, state) {
   }
 
   if (placeT.kind === "string") {
-    body.push({ op: "call_import", importKey: "wasm:js-string.concat" });
+    body.push(I.callImport("wasm:js-string.concat"));
   } else if (bin === "%" && (placeT.kind === "f64" || placeT.kind === "f32")) {
     body.push(floatRemainder(placeT));
   } else {
-    body.push({ op: numberOp(bin, placeT) });
+    body.push(I.op(numberOp(bin, placeT)));
   }
   const val = addLocal(`$upd${state.locals.length}`, placeT, true);
-  body.push({ op: "local.set", index: val });
+  body.push(I.set(val));
   place.store(val);
 }
 
@@ -307,12 +308,9 @@ export function emitStmt(stmt, ctxx) {
   if (!line || ctx.currentModule === STD_MODULE || ctx.currentModule === ARENA_MODULE) return result;
   // Only the file's name: a module should not carry the path it was built in.
   const file = stmt.span.file ? stmt.span.file.split(/[\\/]/).pop() : null;
+  const pos = { line, col: stmt.span.col, file };
   for (let i = start; i < body.length; i++) {
-    if (body[i].line === undefined) {
-      body[i].line = line;
-      body[i].col = stmt.span.col;
-      if (file) body[i].file = file;
-    }
+    if (body[i].pos === null) body[i].pos = pos;
   }
   return result;
 }
@@ -365,7 +363,7 @@ export function emitStmtCode(stmt, ctxx) {
           if (declared.has(name) || stmt.names.indexOf(name) !== i) err(`redeclaration of '${name}'`, stmt.span);
           return addLocal(name, initT.elements[i], !!stmt.mutable, stmt.span);
         });
-        for (let i = n - 1; i >= 0; i--) body.push(indices[i] === null ? { op: "drop" } : { op: "local.set", index: indices[i] });
+        for (let i = n - 1; i >= 0; i--) body.push(indices[i] === null ? I.op("drop") : I.set(indices[i]));
         stmt.names.forEach((name, i) => {
           if (name === "_") return;
           env.types.set(name, initT.elements[i]);
@@ -392,18 +390,18 @@ export function emitStmtCode(stmt, ctxx) {
       emitExpr(stmt.init, t);
       if (stmt.mutable && fnState.boxedNames.has(stmt.name) && t.kind !== "tuple") {
         // A lambda uses this variable: keep it in a box both can reach.
-        body.push({ op: "struct.new", typeIdx: tools.ensureBoxHeap(t) });
+        body.push(I.typed("struct.new", tools.ensureBoxHeap(t)));
         const idx = addLocal(stmt.name, asNullable(boxType(t)), true, stmt.span);
         fnState.boxedLocals.add(idx);
         env.types.set(stmt.name, t);
         declared.add(stmt.name);
-        body.push({ op: "local.set", index: idx });
+        body.push(I.set(idx));
         break;
       }
       if (t.kind === "tuple") {
         const base = ctxx.locals.length;
         t.elements.forEach((e, i) => addLocal(`${stmt.name}.${i}`, e, !!stmt.mutable, stmt.span));
-        for (let i = t.elements.length - 1; i >= 0; i--) body.push({ op: "local.set", index: base + i });
+        for (let i = t.elements.length - 1; i >= 0; i--) body.push(I.set(base + i));
         localIndex.set(stmt.name, base);
         mutableLocals.set(stmt.name, !!stmt.mutable);
         env.types.set(stmt.name, t);
@@ -421,7 +419,7 @@ export function emitStmtCode(stmt, ctxx) {
       }
       env.types.set(stmt.name, t);
       declared.add(stmt.name);
-      body.push({ op: "local.set", index: idx });
+      body.push(I.set(idx));
       break;
     }
     case "Update": {
@@ -442,7 +440,7 @@ export function emitStmtCode(stmt, ctxx) {
         const vt = typeExpr(stmt.value, ft);
         if (!isAssignable(vt, ft)) err(`assign type mismatch: ${typeName(vt)} into ${typeName(ft)}${conversionHint(vt, ft)}`, stmt.span);
         emitExpr(stmt.value, ft);
-        body.push({ op: "local.set", index: localIndex.get(name) + Number(stmt.target.name) });
+        body.push(I.set(localIndex.get(name) + Number(stmt.target.name)));
         break;
       }
       subscriptAsIndex(stmt.target, env, ctx);
@@ -451,7 +449,7 @@ export function emitStmtCode(stmt, ctxx) {
         const vt = typeExpr(stmt.value, rec.type);
         if (!isAssignable(vt, rec.type)) err(`assign type mismatch: ${typeName(vt)} into ${typeName(rec.type)}${conversionHint(vt, rec.type)}`, stmt.span);
         emitExpr(stmt.value, rec.type);
-        body.push({ op: "global.set", gid: rec.gid });
+        body.push(I.globalSet(rec.gid));
         break;
       }
       if (stmt.target.kind === "Ident") {
@@ -468,18 +466,18 @@ export function emitStmtCode(stmt, ctxx) {
         const vt = typeExpr(stmt.value, t);
         if (!isAssignable(vt, t)) err(`assign type mismatch: ${typeName(vt)} into ${typeName(t)}${conversionHint(vt, t)}`, stmt.span);
         if (fnState.boxedLocals.has(localIndex.get(stmt.target.name))) {
-          body.push({ op: "local.get", index: localIndex.get(stmt.target.name) });
+          body.push(I.get(localIndex.get(stmt.target.name)));
           emitExpr(stmt.value, t);
-          body.push({ op: "struct.set", typeIdx: tools.ensureBoxHeap(t), fieldIdx: 0 });
+          body.push(I.field("struct.set", tools.ensureBoxHeap(t), 0));
           break;
         }
         emitExpr(stmt.value, t);
         if (t.kind === "tuple") {
           const base = localIndex.get(stmt.target.name);
-          for (let i = t.elements.length - 1; i >= 0; i--) body.push({ op: "local.set", index: base + i });
+          for (let i = t.elements.length - 1; i >= 0; i--) body.push(I.set(base + i));
           break;
         }
-        body.push({ op: "local.set", index: localIndex.get(stmt.target.name) });
+        body.push(I.set(localIndex.get(stmt.target.name)));
         break;
       }
       if (stmt.target.kind === "Index") {
@@ -509,7 +507,7 @@ export function emitStmtCode(stmt, ctxx) {
         emitExpr(stmt.target.object);
         emitExpr(stmt.target.index);
         emitExpr(stmt.value, objT.element);
-        body.push({ op: "array.set", typeIdx });
+        body.push(I.typed("array.set", typeIdx));
         break;
       }
       if (stmt.target.kind === "Member") {
@@ -529,11 +527,7 @@ export function emitStmtCode(stmt, ctxx) {
         if (!isAssignable(vt, ft)) err(`field assign type mismatch: ${typeName(vt)} into ${typeName(ft)}${conversionHint(vt, ft)}`, stmt.span);
         emitExpr(stmt.target.object);
         emitExpr(stmt.value, ft);
-        body.push({
-          op: "struct.set",
-          typeIdx: tools.ensureStructHeap(objT.name),
-          fieldIdx,
-        });
+        body.push(I.field("struct.set", tools.ensureStructHeap(objT.name), fieldIdx));
         break;
       }
       err("invalid assignment target", stmt.span);
@@ -558,13 +552,13 @@ export function emitStmtCode(stmt, ctxx) {
       if (!loops.length) err("break outside loop", stmt.span);
       const loop = loops[loops.length - 1];
       loop.hasBreak = true;
-      body.push({ op: "br", depth: branchDepth(state, loop.breakIdx) });
+      body.push(I.br(branchDepth(state, loop.breakIdx)));
       break;
     }
     case "Continue": {
       if (!loops.length) err("continue outside loop", stmt.span);
       const loop = loops[loops.length - 1];
-      body.push({ op: "br", depth: branchDepth(state, loop.continueIdx) });
+      body.push(I.br(branchDepth(state, loop.continueIdx)));
       break;
     }
     case "ExprStmt": {
@@ -581,8 +575,8 @@ export function emitStmtCode(stmt, ctxx) {
         err(`this function gives ${typeName(expectedReturn)}, but its last line is ${typeName(t)}${conversionHint(t, expectedReturn)}`, stmt.expr.span ?? stmt.span);
       }
       emitExpr(stmt.expr, implicitResult ? expectedReturn : null);
-      if (t.kind === "tuple") t.elements.forEach(() => body.push({ op: "drop" }));
-      else if (t.kind !== "void") body.push({ op: "drop" });
+      if (t.kind === "tuple") t.elements.forEach(() => body.push(I.op("drop")));
+      else if (t.kind !== "void") body.push(I.op("drop"));
       // panic(...) does not come back, so nothing after it needs a value.
       if (stmt.expr.kind === "Call" && stmt.expr.callee.kind === "Ident" && lookupName(stmt.expr.callee.name, env, ctx)?.fn?.name === "panic") return true;
       break;
@@ -590,14 +584,14 @@ export function emitStmtCode(stmt, ctxx) {
     case "If": {
       if (typeExpr(stmt.cond).kind !== "bool") err("if condition must be bool", stmt.cond.span);
       emitExpr(stmt.cond);
-      body.push({ op: "if", result: null });
+      body.push(I.if(null));
       pushLabel(state, "if");
       // The last statement of a function can be an indented if: each
       // branch's last line then gives the function's result.
       const thenReturns = checkBlock(stmt.thenBlock, expectedReturn, [], implicitResult);
-      body.push({ op: "else" });
+      body.push(I.else());
       const elseReturns = emitElse(stmt.elseBlock, ctxx);
-      body.push({ op: "end" });
+      body.push(I.end());
       popLabel(state);
       if (stmt.cond.kind === "BoolLit") return stmt.cond.value ? thenReturns : elseReturns;
       return thenReturns && elseReturns;
@@ -620,24 +614,24 @@ export function emitStmtCode(stmt, ctxx) {
       const inner = initT.inner;
       const tmp = addLocal(`$iflet${ctxx.locals.length}`, initT, true);
       emitExpr(stmt.init, initT);
-      body.push({ op: "local.set", index: tmp });
-      body.push({ op: "local.get", index: tmp });
-      body.push({ op: "ref.is_null" });
-      body.push({ op: "i32.eqz" });
-      body.push({ op: "if", result: null });
+      body.push(I.set(tmp));
+      body.push(I.get(tmp));
+      body.push(I.op("ref.is_null"));
+      body.push(I.op("i32.eqz"));
+      body.push(I.if(null));
       pushLabel(state, "if");
       const saved = saveBinding(env, localIndex, mutableLocals, stmt.name);
       const bindStorage =
         refNeedsInit(inner) ? asNullable(inner) : inner;
       const bindIdx = addLocal(stmt.name, bindStorage, false, stmt.span);
       env.types.set(stmt.name, inner);
-      body.push({ op: "local.get", index: tmp });
-      body.push({ op: "local.set", index: bindIdx });
+      body.push(I.get(tmp));
+      body.push(I.set(bindIdx));
       const thenReturns = checkBlock(stmt.thenBlock, expectedReturn, [stmt.name], implicitResult);
       restoreBinding(env, localIndex, mutableLocals, stmt.name, saved);
-      body.push({ op: "else" });
+      body.push(I.else());
       const elseReturns = emitElse(stmt.elseBlock, ctxx);
-      body.push({ op: "end" });
+      body.push(I.end());
       popLabel(state);
       return thenReturns && elseReturns;
     }
@@ -660,8 +654,8 @@ export function emitStmtCode(stmt, ctxx) {
       const subject = checkMatch(stmt, env, ctx, tools);
       const tmp = addLocal(`$match${ctxx.locals.length}`, subject, true);
       emitExpr(stmt.expr);
-      body.push({ op: "local.set", index: tmp });
-      body.push({ op: "block" });
+      body.push(I.set(tmp));
+      body.push(I.block());
       pushLabel(state, "match");
       let armsReturn = true;
       for (const arm of stmt.arms) {
@@ -669,19 +663,19 @@ export function emitStmtCode(stmt, ctxx) {
         if (always) {
           const returns = withArm(arm, tmp, subject, env, ctx, tools, state, () => checkBlock(arm.body, expectedReturn, [], implicitResult));
           armsReturn &&= returns;
-          body.push({ op: "br", depth: 0 });
+          body.push(I.br(0));
           break;
         }
         emitArmTest(arm, tmp, subject, env, ctx, tools, state);
-        body.push({ op: "if", result: null });
+        body.push(I.if(null));
         pushLabel(state, "if");
         const returns = withArm(arm, tmp, subject, env, ctx, tools, state, () => checkBlock(arm.body, expectedReturn, [], implicitResult));
         armsReturn &&= returns;
-        body.push({ op: "br", depth: 1 }); // exit match
-        body.push({ op: "end" });
+        body.push(I.br(1)); // exit match
+        body.push(I.end());
         popLabel(state);
       }
-      body.push({ op: "end" });
+      body.push(I.end());
       popLabel(state);
       return armsReturn && matchIsExhaustive(stmt.arms, subject, ctx);
     }
@@ -811,11 +805,11 @@ export function emitTupleAssign(stmt, ctxx, state) {
     if (index !== null && state.fnState?.boxedLocals?.has(index)) {
       // A variable a lambda shares: through its box.
       const held = state.addLocal(`$val${state.locals.length}`, types[i], true);
-      body.push({ op: "local.set", index: held }, { op: "local.get", index }, { op: "local.get", index: held });
-      body.push({ op: "struct.set", typeIdx: ctxx.tools.ensureBoxHeap(types[i]), fieldIdx: 0 });
+      body.push(I.set(held), I.get(index), I.get(held));
+      body.push(I.field("struct.set", ctxx.tools.ensureBoxHeap(types[i]), 0));
       continue;
     }
-    body.push(index !== null ? { op: "local.set", index } : { op: "drop" });
+    body.push(index !== null ? I.set(index) : I.op("drop"));
   }
 }
 
@@ -834,7 +828,7 @@ export function assertEqType(expr, env, ctx, tools) {
 
 /** A call to a std library function; lowering adds the function when used. */
 export function stdCall(name) {
-  return { op: "call", func: `${STD_MODULE}.${name}` };
+  return I.call(`${STD_MODULE}.${name}`);
 }
 
 /** The value, if any, is on the stack. */
@@ -843,16 +837,16 @@ export function emitReturn(state) {
   if (!target) {
     const tail = state.fnState?.tail;
     if (tail?.acc != null) {
-      state.body.push({ op: "local.get", index: tail.acc }, { op: tail.wasmOp });
+      state.body.push(I.get(tail.acc), I.op(tail.wasmOp));
     }
-    for (const index of state.fnState?.mutResults ?? []) state.body.push({ op: "local.get", index });
-    state.body.push({ op: "return" });
+    for (const index of state.fnState?.mutResults ?? []) state.body.push(I.get(index));
+    state.body.push(I.op("return"));
     return;
   }
   if (target.result !== null) {
-    for (const index of [...target.result].reverse()) state.body.push({ op: "local.set", index });
+    for (const index of [...target.result].reverse()) state.body.push(I.set(index));
   }
-  state.body.push({ op: "br", depth: branchDepth(state, target.labelIdx) });
+  state.body.push(I.br(branchDepth(state, target.labelIdx)));
 }
 
 // Associative, commutative integer operators an accumulator can collect.
@@ -960,14 +954,14 @@ export function emitTailReturn(expr, ctxx, state) {
       emitReturn(state);
     };
     ctxx.emitExpr(expr.cond);
-    state.body.push({ op: "if", result: null });
+    state.body.push(I.if(null));
     pushLabel(state, "if");
     side(expr.then);
-    state.body.push({ op: "else" });
+    state.body.push(I.else());
     side(expr.else);
-    state.body.push({ op: "end" });
+    state.body.push(I.end());
     popLabel(state);
-    state.body.push({ op: "unreachable" });
+    state.body.push(I.op("unreachable"));
     return true;
   }
   const shape = tailShape(expr, tail.self, ctxx.ctx);
@@ -976,19 +970,19 @@ export function emitTailReturn(expr, ctxx, state) {
   ctxx.typeExpr(expr, ctxx.expectedReturn);
   if (shape.op) {
     ctxx.emitExpr(shape.other, ctxx.expectedReturn);
-    body.push({ op: "local.get", index: tail.acc }, { op: tail.wasmOp }, { op: "local.set", index: tail.acc });
+    body.push(I.get(tail.acc), I.op(tail.wasmOp), I.set(tail.acc));
   }
   const temps = shape.call.args.map((arg, i) => {
     const { type } = tail.params[i];
     const index = state.addLocal(`$tailArg${state.locals.length}`, type, true);
     ctxx.emitExpr(arg, type);
-    body.push({ op: "local.set", index });
+    body.push(I.set(index));
     return index;
   });
   temps.forEach((index, i) => {
-    body.push({ op: "local.get", index }, { op: "local.set", index: tail.params[i].index });
+    body.push(I.get(index), I.set(tail.params[i].index));
   });
-  body.push({ op: "br", depth: branchDepth(state, tail.labelIdx) });
+  body.push(I.br(branchDepth(state, tail.labelIdx)));
   return true;
 }
 
@@ -1010,14 +1004,14 @@ export function emitBranchedReturn(expr, ctxx, state) {
     emitReturn(state);
   };
   ctxx.emitExpr(expr.cond);
-  body.push({ op: "if", result: null });
+  body.push(I.if(null));
   pushLabel(state, "if");
   side(expr.then);
-  body.push({ op: "else" });
+  body.push(I.else());
   side(expr.else);
-  body.push({ op: "end" });
+  body.push(I.end());
   popLabel(state);
-  body.push({ op: "unreachable" });
+  body.push(I.op("unreachable"));
   return true;
 }
 

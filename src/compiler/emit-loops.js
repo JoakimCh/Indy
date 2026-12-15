@@ -6,6 +6,7 @@ import { lookupName } from "./resolve-names.js";
 import { emitExpression, popLabel, pushLabel } from "./emit-expr.js";
 import { constTableOf, constValue, emitSliceLength, emitViewLoad, nonNegative, nonNegativeLiteral } from "./emit-memory.js";
 import { restoreBinding, saveBinding } from "./emit-stmt.js";
+import { I } from "./ins.js";
 
 /** Names passed as `mut name` anywhere inside node. */
 export function collectMutArgs(node, set) {
@@ -56,7 +57,7 @@ export function hoistExpr(expr, assigned, ctx, state, env, tools) {
       if (idx === undefined) {
         idx = state.addLocal(`$hoist${state.locals.length}`, type);
         emitExpression(expr, env, ctx, tools, state, type);
-        state.body.push({ op: "local.set", index: idx });
+        state.body.push(I.set(idx));
         state.hoistTemps.set(key, idx);
       }
       state.hoisted.set(expr, idx);
@@ -131,20 +132,20 @@ export function emitUnrolledWhile(stmt, ctxx, state) {
 
   const { body, labelStack, loops } = state;
   const { emitExpr, checkBlock, expectedReturn } = ctxx;
-  body.push({ op: "block" });
+  body.push(I.block());
   pushLabel(state, "break");
-  body.push({ op: "loop" });
+  body.push(I.loop());
   pushLabel(state, "continue");
   loops.push({ breakIdx: labelStack.length - 2, continueIdx: labelStack.length - 1 });
   for (let step = 0; step < 4; step++) {
     emitExpr(cond);
-    body.push({ op: "i32.eqz" });
-    body.push({ op: "br_if", depth: 1 });
+    body.push(I.op("i32.eqz"));
+    body.push(I.brIf(1));
     checkBlock(stmt.body, expectedReturn);
   }
-  body.push({ op: "br", depth: 0 });
-  body.push({ op: "end" });
-  body.push({ op: "end" });
+  body.push(I.br(0));
+  body.push(I.end());
+  body.push(I.end());
   loops.pop();
   popLabel(state);
   popLabel(state);
@@ -155,16 +156,16 @@ export const UNROLL_WHILE = false;
 
 export function emitPlainWhile(stmt, ctxx, state) {
   const { body, labelStack, loops } = state;
-  body.push({ op: "block" });
+  body.push(I.block());
   pushLabel(state, "break");
-  body.push({ op: "loop" });
+  body.push(I.loop());
   pushLabel(state, "continue");
   const loop = { breakIdx: labelStack.length - 2, continueIdx: labelStack.length - 1 };
   loops.push(loop);
   ctxx.emitExpr(stmt.cond);
-  body.push({ op: "i32.eqz" }, { op: "br_if", depth: 1 });
+  body.push(I.op("i32.eqz"), I.brIf(1));
   ctxx.checkBlock(stmt.body, ctxx.expectedReturn);
-  body.push({ op: "br", depth: 0 }, { op: "end" }, { op: "end" });
+  body.push(I.br(0), I.end(), I.end());
   loops.pop();
   popLabel(state);
   popLabel(state);
@@ -178,22 +179,22 @@ export function emitPlainWhile(stmt, ctxx, state) {
  */
 export function emitRotatedWhile(stmt, ctxx, state) {
   const { body, labelStack, loops } = state;
-  body.push({ op: "block" });
+  body.push(I.block());
   pushLabel(state, "break");
   ctxx.emitExpr(stmt.cond);
-  body.push({ op: "i32.eqz" }, { op: "br_if", depth: 0 });
-  body.push({ op: "loop" });
+  body.push(I.op("i32.eqz"), I.brIf(0));
+  body.push(I.loop());
   pushLabel(state, "loop");
-  body.push({ op: "block" });
+  body.push(I.block());
   pushLabel(state, "continue");
   const loop = { breakIdx: labelStack.length - 3, continueIdx: labelStack.length - 1 };
   loops.push(loop);
   ctxx.checkBlock(stmt.body, ctxx.expectedReturn);
   loops.pop();
   popLabel(state);
-  body.push({ op: "end" });
+  body.push(I.end());
   ctxx.emitExpr(stmt.cond);
-  body.push({ op: "br_if", depth: 0 }, { op: "end" }, { op: "end" });
+  body.push(I.brIf(0), I.end(), I.end());
   popLabel(state);
   popLabel(state);
   return loop;
@@ -203,7 +204,7 @@ export function emitRotatedWhile(stmt, ctxx, state) {
 /** `extra`: blocks opened between the loop and its body. */
 export function emitForBody(stmt, ctxx, state, sliceRange = null, extra = 0) {
   const { body, labelStack, loops } = state;
-  body.push({ op: "block" });
+  body.push(I.block());
   pushLabel(state, "continue");
   loops.push({ breakIdx: labelStack.length - 3 - extra, continueIdx: labelStack.length - 1, sliceRange });
   const bindings = [stmt.name];
@@ -211,7 +212,7 @@ export function emitForBody(stmt, ctxx, state, sliceRange = null, extra = 0) {
   ctxx.checkBlock(stmt.body, ctxx.expectedReturn, bindings);
   loops.pop();
   popLabel(state);
-  body.push({ op: "end" });
+  body.push(I.end());
 }
 
 // A nonnegative literal start and an exclusive length bound prove direct
@@ -359,7 +360,7 @@ export function tryUnrollRange(stmt, ctxx, state) {
   const idx = addLocal(stmt.name, tyI32(), false, stmt.span);
   env.types.set(stmt.name, tyI32());
   for (const k of values) {
-    body.push({ op: "i32.const", value: k }, { op: "local.set", index: idx });
+    body.push(I.i32(k), I.set(idx));
     fnState.constLocals.set(idx, k);
     ctxx.checkBlock(stmt.body, ctxx.expectedReturn, [stmt.name]);
   }
@@ -390,11 +391,11 @@ export function emitForRange(stmt, ctxx, state) {
   const endLocal = addLocal(`$end${ctxx.locals.length}`, tyI32(), false);
   emitExpr(start);
   emitExpr(end);
-  body.push({ op: "local.set", index: endLocal });
+  body.push(I.set(endLocal));
   const idx = addLocal(stmt.name, tyI32(), true, stmt.span);
   mutableLocals.set(stmt.name, null); // the loop sets it; the body only reads it
   env.types.set(stmt.name, tyI32());
-  body.push({ op: "local.set", index: idx });
+  body.push(I.set(idx));
   const rotate = ctxx.tools.optimize;
   if (rotate && nonNegative(start, env, ctxx.ctx, ctxx.tools, state)) {
     // The counter runs from start up to end, so it stays non-negative
@@ -403,35 +404,35 @@ export function emitForRange(stmt, ctxx, state) {
     collectAssigned(stmt.body.stmts, assigned);
     if (!assigned.has(stmt.name)) ctxx.fnState.nonNegLocals.add(idx);
   }
-  body.push({ op: "block" });
+  body.push(I.block());
   pushLabel(state, "break");
   if (rotate) {
     // Check once on entry, then at the bottom of each iteration.
-    body.push({ op: "local.get", index: idx }, { op: "local.get", index: endLocal });
-    body.push({ op: "i32.ge_s" }, { op: "br_if", depth: 0 });
+    body.push(I.get(idx), I.get(endLocal));
+    body.push(I.op("i32.ge_s"), I.brIf(0));
   }
-  body.push({ op: "loop" });
+  body.push(I.loop());
   pushLabel(state, "loop");
   if (!rotate) {
-    body.push({ op: "local.get", index: idx });
-    body.push({ op: "local.get", index: endLocal });
-    body.push({ op: "i32.ge_s" });
-    body.push({ op: "br_if", depth: 1 });
+    body.push(I.get(idx));
+    body.push(I.get(endLocal));
+    body.push(I.op("i32.ge_s"));
+    body.push(I.brIf(1));
   }
   if (sliceRange) sliceRange.indexLocal = idx;
   emitForBody(stmt, ctxx, state, sliceRange);
-  body.push({ op: "local.get", index: idx });
-  body.push({ op: "i32.const", value: 1 });
-  body.push({ op: "i32.add" });
+  body.push(I.get(idx));
+  body.push(I.i32(1));
+  body.push(I.op("i32.add"));
   if (rotate) {
-    body.push({ op: "local.tee", index: idx }, { op: "local.get", index: endLocal });
-    body.push({ op: "i32.lt_s" }, { op: "br_if", depth: 0 });
+    body.push(I.tee(idx), I.get(endLocal));
+    body.push(I.op("i32.lt_s"), I.brIf(0));
   } else {
-    body.push({ op: "local.set", index: idx });
-    body.push({ op: "br", depth: 0 });
+    body.push(I.set(idx));
+    body.push(I.br(0));
   }
-  body.push({ op: "end" });
-  body.push({ op: "end" });
+  body.push(I.end());
+  body.push(I.end());
   popLabel(state);
   popLabel(state);
   restoreBinding(env, localIndex, mutableLocals, stmt.name, saved);
@@ -465,42 +466,42 @@ export function emitRuntimeStepRange(stmt, ctxx, state) {
   const sizeLocal = addLocal(`$size${ctxx.locals.length}`, tyI32(), false);
   emitExpr(start);
   emitExpr(end);
-  body.push({ op: "local.set", index: endLocal });
+  body.push(I.set(endLocal));
   // The step is read before the counter is bound, so it sees the outer names.
   emitExpr(step);
-  body.push({ op: "local.tee", index: stepLocal }, { op: "i32.eqz" }, { op: "if", result: null });
-  body.push({ op: "string.const", value: ctxx.tools.intern("the step after by is 0") });
-  body.push({ op: "call_import", importKey: "env.__indy_panic" }, { op: "unreachable" }, { op: "end" });
+  body.push(I.tee(stepLocal), I.op("i32.eqz"), I.if(null));
+  body.push(I.str(ctxx.tools.intern("the step after by is 0")));
+  body.push(I.callImport("env.__indy_panic"), I.op("unreachable"), I.end());
   const idx = addLocal(stmt.name, tyI32(), true, stmt.span);
   mutableLocals.set(stmt.name, null); // the loop sets it; the body only reads it
   env.types.set(stmt.name, tyI32());
-  body.push({ op: "local.set", index: idx });
-  const get = (index) => ({ op: "local.get", index });
-  body.push(get(stepLocal), { op: "i32.const", value: 0 }, { op: "i32.gt_s" }, { op: "local.set", index: upLocal });
+  body.push(I.set(idx));
+  const get = (index) => I.get(index);
+  body.push(get(stepLocal), I.i32(0), I.op("i32.gt_s"), I.set(upLocal));
   // The size of one step: |step|, read as unsigned so the smallest i32 works.
-  body.push(get(stepLocal), { op: "i32.const", value: 0 }, get(stepLocal), { op: "i32.sub" }, get(upLocal), { op: "select" });
-  body.push({ op: "local.set", index: sizeLocal });
-  body.push({ op: "block" });
+  body.push(get(stepLocal), I.i32(0), get(stepLocal), I.op("i32.sub"), get(upLocal), I.select());
+  body.push(I.set(sizeLocal));
+  body.push(I.block());
   pushLabel(state, "break");
   // Skip the loop when the range is empty.
-  body.push(get(idx), get(endLocal), { op: inclusive ? "i32.gt_s" : "i32.ge_s" });
-  body.push(get(idx), get(endLocal), { op: inclusive ? "i32.lt_s" : "i32.le_s" });
-  body.push(get(upLocal), { op: "select" }, { op: "br_if", depth: 0 });
-  body.push({ op: "loop" });
+  body.push(get(idx), get(endLocal), I.op(inclusive ? "i32.gt_s" : "i32.ge_s"));
+  body.push(get(idx), get(endLocal), I.op(inclusive ? "i32.lt_s" : "i32.le_s"));
+  body.push(get(upLocal), I.select(), I.brIf(0));
+  body.push(I.loop());
   pushLabel(state, "loop");
   emitForBody(stmt, ctxx, state, null);
   // Stop when the distance left is smaller than one step (or equal, when
   // the end itself is excluded).
-  body.push(get(endLocal), get(idx), { op: "i32.sub" });
-  body.push(get(idx), get(endLocal), { op: "i32.sub" });
-  body.push(get(upLocal), { op: "select" });
-  body.push(get(sizeLocal), { op: inclusive ? "i32.lt_u" : "i32.le_u" });
-  body.push({ op: "br_if", depth: 1 });
-  body.push(get(idx), get(stepLocal), { op: "i32.add" });
-  body.push({ op: "local.set", index: idx }, { op: "br", depth: 0 });
-  body.push({ op: "end" });
+  body.push(get(endLocal), get(idx), I.op("i32.sub"));
+  body.push(get(idx), get(endLocal), I.op("i32.sub"));
+  body.push(get(upLocal), I.select());
+  body.push(get(sizeLocal), I.op(inclusive ? "i32.lt_u" : "i32.le_u"));
+  body.push(I.brIf(1));
+  body.push(get(idx), get(stepLocal), I.op("i32.add"));
+  body.push(I.set(idx), I.br(0));
+  body.push(I.end());
   popLabel(state);
-  body.push({ op: "end" });
+  body.push(I.end());
   popLabel(state);
   restoreBinding(env, localIndex, mutableLocals, stmt.name, saved);
 }
@@ -519,37 +520,37 @@ export function emitSteppedRange(stmt, ctxx, state, step) {
   const endLocal = addLocal(`$end${ctxx.locals.length}`, tyI32(), false);
   emitExpr(start);
   emitExpr(end);
-  body.push({ op: "local.set", index: endLocal });
+  body.push(I.set(endLocal));
   const idx = addLocal(stmt.name, tyI32(), true, stmt.span);
   mutableLocals.set(stmt.name, null); // the loop sets it; the body only reads it
   env.types.set(stmt.name, tyI32());
-  body.push({ op: "local.set", index: idx });
+  body.push(I.set(idx));
   if (ctxx.tools.optimize) {
     const assigned = new Set();
     collectAssigned(stmt.body.stmts, assigned);
     const bound = up ? start : end;
     if (!assigned.has(stmt.name) && nonNegative(bound, env, ctxx.ctx, ctxx.tools, state)) ctxx.fnState.nonNegLocals.add(idx);
   }
-  body.push({ op: "block" });
+  body.push(I.block());
   pushLabel(state, "break");
   // Skip the loop when the range is empty.
-  body.push({ op: "local.get", index: idx }, { op: "local.get", index: endLocal });
-  body.push({ op: up ? (inclusive ? "i32.gt_s" : "i32.ge_s") : (inclusive ? "i32.lt_s" : "i32.le_s") });
-  body.push({ op: "br_if", depth: 0 });
-  body.push({ op: "loop" });
+  body.push(I.get(idx), I.get(endLocal));
+  body.push(I.op(up ? (inclusive ? "i32.gt_s" : "i32.ge_s") : (inclusive ? "i32.lt_s" : "i32.le_s")));
+  body.push(I.brIf(0));
+  body.push(I.loop());
   pushLabel(state, "loop");
   emitForBody(stmt, ctxx, state, null);
   // Stop when the distance left is smaller than one step (or equal, when
   // the end itself is excluded).
   const [a, b] = up ? [endLocal, idx] : [idx, endLocal];
-  body.push({ op: "local.get", index: a }, { op: "local.get", index: b }, { op: "i32.sub" });
-  body.push({ op: "i32.const", value: size }, { op: inclusive ? "i32.lt_u" : "i32.le_u" });
-  body.push({ op: "br_if", depth: 1 });
-  body.push({ op: "local.get", index: idx }, { op: "i32.const", value: step }, { op: "i32.add" });
-  body.push({ op: "local.set", index: idx }, { op: "br", depth: 0 });
-  body.push({ op: "end" });
+  body.push(I.get(a), I.get(b), I.op("i32.sub"));
+  body.push(I.i32(size), I.op(inclusive ? "i32.lt_u" : "i32.le_u"));
+  body.push(I.brIf(1));
+  body.push(I.get(idx), I.i32(step), I.op("i32.add"));
+  body.push(I.set(idx), I.br(0));
+  body.push(I.end());
   popLabel(state);
-  body.push({ op: "end" });
+  body.push(I.end());
   popLabel(state);
   restoreBinding(env, localIndex, mutableLocals, stmt.name, saved);
 }
@@ -577,7 +578,7 @@ export function emitForEachMap(stmt, iterT, ctxx, state) {
   const map = named("$map", iterT, false);
   const i = named("$i", tyI32(), true);
   emitExpr(stmt.header.iter);
-  body.push({ op: "local.set", index: map.index }, { op: "i32.const", value: 0 }, { op: "local.set", index: i.index });
+  body.push(I.set(map.index), I.i32(0), I.set(i.index));
   const field = (name) => ({ kind: "Member", object: map.ident(), name, span, internal: true });
   const at = (name) => ({ kind: "Index", object: field(name), index: i.ident(), span });
   const emit = (expr) => {
@@ -595,32 +596,32 @@ export function emitForEachMap(stmt, iterT, ctxx, state) {
   const valueLocal = valueName ? addLocal(valueName, valueT, false, stmt.span) : null;
   if (valueName) mutableLocals.set(valueName, null);
 
-  body.push({ op: "block" });
+  body.push(I.block());
   pushLabel(state, "break");
-  body.push({ op: "loop" });
+  body.push(I.loop());
   pushLabel(state, "loop");
-  body.push({ op: "local.get", index: i.index });
+  body.push(I.get(i.index));
   emit(field("_count"));
-  body.push({ op: "i32.ge_s" }, { op: "br_if", depth: 1 });
+  body.push(I.op("i32.ge_s"), I.brIf(1));
   // A removed entry: on to the next.
-  body.push({ op: "block" });
+  body.push(I.block());
   pushLabel(state, "skip");
   emit(at("_alive"));
-  body.push({ op: "i32.eqz" }, { op: "br_if", depth: 0 });
+  body.push(I.op("i32.eqz"), I.brIf(0));
   emit(at("_keys"));
-  body.push({ op: "local.set", index: keyLocal });
+  body.push(I.set(keyLocal));
   if (valueName) {
     emit(at("_values"));
-    body.push({ op: "local.set", index: valueLocal });
+    body.push(I.set(valueLocal));
   }
   env.types.set(keyName, keyT);
   if (valueName) env.types.set(valueName, valueT);
   emitForBody(stmt, ctxx, state, null, 1);
-  body.push({ op: "end" });
+  body.push(I.end());
   popLabel(state);
 
-  body.push({ op: "local.get", index: i.index }, { op: "i32.const", value: 1 }, { op: "i32.add" }, { op: "local.set", index: i.index });
-  body.push({ op: "br", depth: 0 }, { op: "end" }, { op: "end" });
+  body.push(I.get(i.index), I.i32(1), I.op("i32.add"), I.set(i.index));
+  body.push(I.br(0), I.end(), I.end());
   popLabel(state);
   popLabel(state);
   restoreBinding(env, localIndex, mutableLocals, keyName, savedKey);
@@ -652,7 +653,7 @@ export function emitForEachStruct(stmt, iterT, ctxx, state) {
   const list = named("$list", iterT, false);
   const i = named("$i", tyI32(), true);
   emitExpr(stmt.header.iter);
-  body.push({ op: "local.set", index: list.index }, { op: "i32.const", value: 0 }, { op: "local.set", index: i.index });
+  body.push(I.set(list.index), I.i32(0), I.set(i.index));
 
   const indexName = stmt.header.indexName;
   const savedVal = saveBinding(env, localIndex, mutableLocals, stmt.name);
@@ -664,26 +665,26 @@ export function emitForEachStruct(stmt, iterT, ctxx, state) {
   if (indexName) indexLocal = addLocal(indexName, tyI32(), false, stmt.span);
   if (indexName) mutableLocals.set(indexName, null);
 
-  body.push({ op: "block" });
+  body.push(I.block());
   pushLabel(state, "break");
-  body.push({ op: "loop" });
+  body.push(I.loop());
   pushLabel(state, "loop");
-  body.push({ op: "local.get", index: i.index });
+  body.push(I.get(i.index));
   emitExpression({ kind: "Member", object: list.ident(), name: "len", span }, env, ctx, tools, state);
-  body.push({ op: "i32.ge_s" }, { op: "br_if", depth: 1 });
-  if (indexLocal != null) body.push({ op: "local.get", index: i.index }, { op: "local.set", index: indexLocal });
+  body.push(I.op("i32.ge_s"), I.brIf(1));
+  if (indexLocal != null) body.push(I.get(i.index), I.set(indexLocal));
   const call = becomeMethodCall({ span }, list.ident(), "get", [i.ident()]);
   typeOfExpr(call, env, ctx, tools);
   emitExpression(call, env, ctx, tools, state);
-  body.push({ op: "local.set", index: valLocal });
+  body.push(I.set(valLocal));
   // The loop's own names are visible only in its body.
   env.types.set(stmt.name, element);
   if (indexName) env.types.set(indexName, tyI32());
 
   emitForBody(stmt, ctxx, state);
 
-  body.push({ op: "local.get", index: i.index }, { op: "i32.const", value: 1 }, { op: "i32.add" }, { op: "local.set", index: i.index });
-  body.push({ op: "br", depth: 0 }, { op: "end" }, { op: "end" });
+  body.push(I.get(i.index), I.i32(1), I.op("i32.add"), I.set(i.index));
+  body.push(I.br(0), I.end(), I.end());
   popLabel(state);
   popLabel(state);
   restoreBinding(env, localIndex, mutableLocals, stmt.name, savedVal);
@@ -701,9 +702,9 @@ export function emitForEach(stmt, ctxx, state) {
   const arrLocal = addLocal(`$arr${ctxx.locals.length}`, iterT, false);
   const iLocal = addLocal(`$i${ctxx.locals.length}`, tyI32(), true);
   emitExpr(stmt.header.iter);
-  body.push({ op: "local.set", index: arrLocal });
-  body.push({ op: "i32.const", value: 0 });
-  body.push({ op: "local.set", index: iLocal });
+  body.push(I.set(arrLocal));
+  body.push(I.i32(0));
+  body.push(I.set(iLocal));
 
   const indexName = stmt.header.indexName;
   const savedVal = saveBinding(env, localIndex, mutableLocals, stmt.name);
@@ -718,46 +719,46 @@ export function emitForEach(stmt, ctxx, state) {
     env.types.set(indexName, tyI32());
   }
 
-  body.push({ op: "block" });
+  body.push(I.block());
   pushLabel(state, "break");
-  body.push({ op: "loop" });
+  body.push(I.loop());
   pushLabel(state, "loop");
 
-  body.push({ op: "local.get", index: iLocal });
-  body.push({ op: "local.get", index: arrLocal });
+  body.push(I.get(iLocal));
+  body.push(I.get(arrLocal));
   if (isSlice) emitSliceLength(body);
-  else if (isText) body.push({ op: "call_import", importKey: "wasm:js-string.length" });
-  else body.push({ op: "array.len" });
-  body.push({ op: "i32.ge_s" });
-  body.push({ op: "br_if", depth: 1 });
+  else if (isText) body.push(I.callImport("wasm:js-string.length"));
+  else body.push(I.op("array.len"));
+  body.push(I.op("i32.ge_s"));
+  body.push(I.brIf(1));
 
   if (indexLocal != null) {
-    body.push({ op: "local.get", index: iLocal });
-    body.push({ op: "local.set", index: indexLocal });
+    body.push(I.get(iLocal));
+    body.push(I.set(indexLocal));
   }
-  body.push({ op: "local.get", index: arrLocal });
+  body.push(I.get(arrLocal));
   if (isSlice) {
-    body.push({ op: "i32.wrap_i64" }, { op: "local.get", index: iLocal });
-    body.push({ op: "i32.const", value: memViewStride(iterT) }, { op: "i32.mul" }, { op: "i32.add" });
+    body.push(I.op("i32.wrap_i64"), I.get(iLocal));
+    body.push(I.i32(memViewStride(iterT)), I.op("i32.mul"), I.op("i32.add"));
     emitViewLoad(iterT, body, 0);
   } else if (isText) {
-    body.push({ op: "local.get", index: iLocal });
-    body.push({ op: "call_import", importKey: "wasm:js-string.charCodeAt" });
+    body.push(I.get(iLocal));
+    body.push(I.callImport("wasm:js-string.charCodeAt"));
   } else {
-    body.push({ op: "local.get", index: iLocal });
-    body.push({ op: "array.get", typeIdx: ctxx.tools.ensureArrayHeap(element) });
+    body.push(I.get(iLocal));
+    body.push(I.typed("array.get", ctxx.tools.ensureArrayHeap(element)));
   }
-  body.push({ op: "local.set", index: valLocal });
+  body.push(I.set(valLocal));
 
   emitForBody(stmt, ctxx, state);
 
-  body.push({ op: "local.get", index: iLocal });
-  body.push({ op: "i32.const", value: 1 });
-  body.push({ op: "i32.add" });
-  body.push({ op: "local.set", index: iLocal });
-  body.push({ op: "br", depth: 0 });
-  body.push({ op: "end" });
-  body.push({ op: "end" });
+  body.push(I.get(iLocal));
+  body.push(I.i32(1));
+  body.push(I.op("i32.add"));
+  body.push(I.set(iLocal));
+  body.push(I.br(0));
+  body.push(I.end());
+  body.push(I.end());
   popLabel(state);
   popLabel(state);
 

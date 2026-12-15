@@ -33,6 +33,9 @@
  * `pos` is where in the source the instruction comes from, `{ line, col,
  * file }`, shared by the instructions of one statement, or null.
  *
+ * The emitters make instructions with `I` (at the end of this file):
+ * `I.get(local)`, `I.i32(value)`, `I.br(depth)`, `I.op("i32.add")`.
+ *
  * Inlining puts a callee's instructions into its callers as they are, so an
  * instruction can be in more than one body: a pass that changes one makes a
  * new one (`copy`, `withA`), and never changes it in place.
@@ -260,3 +263,110 @@ export function show(body) {
     })
     .join("\n");
 }
+
+const LOCAL_GET = OP["local.get"];
+const LOCAL_SET = OP["local.set"];
+const LOCAL_TEE = OP["local.tee"];
+const GLOBAL_GET = OP["global.get"];
+const GLOBAL_SET = OP["global.set"];
+const I32_CONST = OP["i32.const"];
+const I64_CONST = OP["i64.const"];
+const F32_CONST = OP["f32.const"];
+const F64_CONST = OP["f64.const"];
+const STRING_CONST = OP["string.const"];
+const CALL = OP["call"];
+const CALL_IMPORT = OP["call_import"];
+const REF_FUNC = OP["ref.func"];
+const REF_NULL = OP["ref.null"];
+const BR = OP["br"];
+const BR_IF = OP["br_if"];
+const BLOCK = OP["block"];
+const LOOP = OP["loop"];
+const IF = OP["if"];
+const ELSE = OP["else"];
+const END = OP["end"];
+const SELECT = OP["select"];
+const SHUFFLE = OP["i8x16.shuffle"];
+const TRY_TABLE = OP["try_table"];
+const ARRAY_NEW_FIXED = OP["array.new_fixed"];
+const ARRAY_COPY = OP["array.copy"];
+const MEMORY_COPY = OP["memory.copy"];
+
+/** The op named, checked to take the kind of immediate given. */
+function opOfKind(name, ...kinds) {
+  const op = opOf(name);
+  if (!kinds.includes(op.imm)) throw new Error(`${name} does not take ${kinds.join(" or ")}`);
+  return op.id;
+}
+
+/**
+ * Instructions by kind, for the emitters. Where an immediate may be left
+ * out, it is the same as in the object form: no result type, no memory
+ * named (the first), not nullable.
+ */
+export const I = {
+  /** An op with no immediates, by name. */
+  op(name) {
+    const op = opOf(name);
+    switch (op.imm) {
+      case IMM.NONE:
+      case IMM.FENCE:
+      case IMM.LOOP:
+      case IMM.SELECT:
+      case IMM.BLOCK:
+      case IMM.MEMORY:
+        return new Ins(op.id);
+      case IMM.IF:
+        return new Ins(op.id, -1);
+      case IMM.MEMORY_COPY:
+        return new Ins(op.id, 0, -1);
+      default:
+        throw new Error(`${name} needs immediates`);
+    }
+  },
+  get: (index) => new Ins(LOCAL_GET, index),
+  set: (index) => new Ins(LOCAL_SET, index),
+  tee: (index) => new Ins(LOCAL_TEE, index),
+  globalGet: (gid) => new Ins(GLOBAL_GET, 0, 0, gid),
+  globalSet: (gid) => new Ins(GLOBAL_SET, 0, 0, gid),
+  i32: (value) => new Ins(I32_CONST, 0, 0, value),
+  i64: (value) => new Ins(I64_CONST, 0, 0, value),
+  f32: (value) => new Ins(F32_CONST, 0, 0, value),
+  f64: (value) => new Ins(F64_CONST, 0, 0, value),
+  /** A constant of the op named: i32.const and the others. */
+  num: (name, value) => new Ins(opOfKind(name, IMM.I32, IMM.I64, IMM.F32, IMM.F64), 0, 0, value),
+  str: (value) => new Ins(STRING_CONST, 0, 0, value),
+  call: (func) => new Ins(CALL, 0, 0, func),
+  callImport: (importKey) => new Ins(CALL_IMPORT, 0, 0, importKey),
+  refFunc: (func) => new Ins(REF_FUNC, 0, 0, func),
+  br: (depth) => new Ins(BR, depth),
+  brIf: (depth) => new Ins(BR_IF, depth),
+  block: (result = null) => new Ins(BLOCK, 0, 0, result ?? null),
+  loop: () => new Ins(LOOP),
+  if: (result = null) => new Ins(IF, -1, 0, result ?? null),
+  else: () => new Ins(ELSE),
+  end: () => new Ins(END),
+  select: (type = null) => new Ins(SELECT, 0, 0, type ?? null),
+  /** An op whose one immediate is a type: struct.new, array.get, call_ref… */
+  typed: (name, typeIdx) => new Ins(opOfKind(name, IMM.TYPE), typeIdx),
+  /** struct.get or struct.set. */
+  field: (name, typeIdx, fieldIdx) => new Ins(opOfKind(name, IMM.TYPE_FIELD), typeIdx, fieldIdx),
+  arrayNewFixed: (typeIdx, arity) => new Ins(ARRAY_NEW_FIXED, typeIdx, arity),
+  arrayCopy: (typeIdx, srcTypeIdx) => new Ins(ARRAY_COPY, typeIdx, srcTypeIdx ?? typeIdx),
+  /** ref.cast or ref.test. */
+  cast: (name, typeIdx, nullable = false) => new Ins(opOfKind(name, IMM.CAST), typeIdx, nullable ? 1 : 0),
+  refNull: (typeIdx, heap = null) => new Ins(REF_NULL, typeIdx ?? 0, 0, heap ?? null),
+  /** A load, a store or an atomic: mem is the memory's index or name. */
+  mem: (name, offset, align, mem = null) => {
+    if (typeof offset !== "number" || typeof align !== "number") throw new Error(`${name} needs an offset and an alignment`);
+    return new Ins(opOfKind(name, IMM.MEMARG, IMM.MEMARG_EXACT), offset, align, mem ?? null);
+  },
+  /** memory.size, memory.grow or memory.fill. */
+  memory: (name, mem = null) => new Ins(opOfKind(name, IMM.MEMORY), 0, 0, mem ?? null),
+  memoryCopy: (mem = null, srcMem = null) => new Ins(MEMORY_COPY, 0, srcMem ?? -1, mem ?? null),
+  lane: (name, lane) => new Ins(opOfKind(name, IMM.LANE), lane),
+  shuffle: (lanes) => new Ins(SHUFFLE, 0, 0, lanes),
+  tryTable: (catches) => new Ins(TRY_TABLE, 0, 0, catches),
+  /** From the object form, for an op chosen at run time. */
+  from: (o) => toIns(o),
+};

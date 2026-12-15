@@ -32,5 +32,5 @@ The stages of [IR_PLAN.md](IR_PLAN.md). Each leaves the output the same, as `scr
 - [x] **WAT only when asked.** `compile()` prints WAT the first time something reads `wat`, in the compile's own type state, which it keeps for that. Compiling the tests and examples got about 6% faster.
 - [x] **One op table.** `src/wasm/ops.js` lists every op with its encoding, immediates, stack effect and flags, and the assembler, the WAT printer and the cleanup use it. A one-off check gave every op sample immediates and got the same bytes and text from the old code and the new; `test_assemble` checks the table itself.
 - [x] **The back end on instructions of one shape.** Each lowered function becomes `Ins` objects; the optimizer, cleanup, tail calls, WAT printer and assembler work on them. They are still never changed in place, since inlining shares them and the cleanup's shortcuts compare them by identity. Compiling the tests and examples got about 15% faster.
-- [ ] **Emitters make `Ins` directly.**
+- [x] **Emitters make `Ins` directly.** `I.get(local)`, `I.i32(value)`, `I.br(depth)` and the like in `ins.js` replace about 900 object literals, and the conversion before the optimizer is gone. About 4% faster again.
 - [ ] **A structure index** instead of trees and stacks rebuilt in each pass.

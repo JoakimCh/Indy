@@ -7,6 +7,7 @@ import { STD_MODULE } from "./std.js";
 import { SIMD_BUILTINS } from "./simd.js";
 import { foldConstant } from "./const-fold.js";
 import { fnDef, assignStmt, ident, globalRef } from "./ast.js";
+import { I } from "./ins.js";
 
 /**
  * Conversions the compiler emits as Wasm instructions, not host calls. Each
@@ -299,11 +300,11 @@ export function analyze(program) {
   });
   // Builtins with fixed parameter types whose code is a fixed sequence.
   const typedBuiltins = [
-    ["chr", [["code", tyI32()]], tyString(), [{ op: "call_import", importKey: "wasm:js-string.fromCodePoint" }]],
-    ["random", [], tyF64(), [{ op: "call_import", importKey: "indy:math.random" }]],
-    ["panic", [["message", tyString()]], tyVoid(), [{ op: "call_import", importKey: "env.__indy_panic" }, { op: "unreachable" }]],
+    ["chr", [["code", tyI32()]], tyString(), [I.callImport("wasm:js-string.fromCodePoint")]],
+    ["random", [], tyF64(), [I.callImport("indy:math.random")]],
+    ["panic", [["message", tyString()]], tyVoid(), [I.callImport("env.__indy_panic"), I.op("unreachable")]],
     ["__substring", [["s", tyString()], ["start", tyI32()], ["end", tyI32()]], tyString(),
-      [{ op: "call_import", importKey: "wasm:js-string.substring" }]],
+      [I.callImport("wasm:js-string.substring")]],
   ];
   for (const [name, params, returnType, ops] of typedBuiltins) {
     funcs.set(name, {

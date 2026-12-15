@@ -7,7 +7,7 @@ import { ARENA_MODULE } from "./arena.js";
 import { STD_MODULE } from "./std.js";
 import { closureName } from "../wasm/heap-types.js";
 import { IMM, OP_LIST } from "../wasm/ops.js";
-import { OP, toInsBody } from "./ins.js";
+import { I, OP } from "./ins.js";
 import { boundaryWasmType, hostWasmParam, hostWasmResult, JS_MATH_ONE, JS_MATH_TWO } from "./analyze.js";
 import { checkGenericBodies, checkPendingBounds, combinedError, compile } from "./compile.js";
 import { boxName, capturedMutNames, emitExpression, popLabel, pushLabel } from "./emit-expr.js";
@@ -243,21 +243,21 @@ export function lower(program, ctx, optimize, checkOnly = false) {
       const invoker = helper(`__indy_call:${key}`, [tyExtern(), ...ft.params], ft.ret, (h) => {
         const { baseIdx, sigIdx } = ensureClosureHeap(ft);
         const c = h.addLocal("c", asNullable(ft));
-        h.body.push({ op: "local.get", index: 0 }, { op: "any.convert_extern" }, { op: "ref.cast", typeIdx: baseIdx, nullable: true });
-        h.body.push({ op: "local.tee", index: c }, { op: "ref.as_non_null" });
-        ft.params.forEach((_, i) => h.body.push({ op: "local.get", index: i + 1 }));
-        h.body.push({ op: "local.get", index: c }, { op: "struct.get", typeIdx: baseIdx, fieldIdx: 0 }, { op: "call_ref", typeIdx: sigIdx });
+        h.body.push(I.get(0), I.op("any.convert_extern"), I.cast("ref.cast", baseIdx, true));
+        h.body.push(I.tee(c), I.op("ref.as_non_null"));
+        ft.params.forEach((_, i) => h.body.push(I.get(i + 1)));
+        h.body.push(I.get(c), I.field("struct.get", baseIdx, 0), I.typed("call_ref", sigIdx));
       });
       if (!extraExports.includes(invoker)) extraExports.push(invoker);
       // A JS function that came in goes back out as itself.
       const js = jsClosure(ft);
       const held = state.addLocal(`$out${state.locals.length}`, asNullable(ft));
-      state.body.push({ op: "local.tee", index: held }, { op: "ref.test", typeIdx: js, nullable: false });
-      state.body.push({ op: "if", result: "externref" });
-      state.body.push({ op: "local.get", index: held }, { op: "ref.cast", typeIdx: js, nullable: false }, { op: "struct.get", typeIdx: js, fieldIdx: 1 });
-      state.body.push({ op: "else" });
-      state.body.push({ op: "local.get", index: held }, { op: "extern.convert_any" }, { op: "call_import", importKey: `indy:fn.wrap:${key}` });
-      state.body.push({ op: "end" });
+      state.body.push(I.tee(held), I.cast("ref.test", js, false));
+      state.body.push(I.if("externref"));
+      state.body.push(I.get(held), I.cast("ref.cast", js, false), I.field("struct.get", js, 1));
+      state.body.push(I.else());
+      state.body.push(I.get(held), I.op("extern.convert_any"), I.callImport(`indy:fn.wrap:${key}`));
+      state.body.push(I.end());
     },
     /** The JS function (externref) on the stack, as a closure of type t. */
     fromJs(t, state) {
@@ -268,20 +268,20 @@ export function lower(program, ctx, optimize, checkOnly = false) {
       const code = helper(`$jsfn.code:${key}`, [ft, ...ft.params], ft.ret, {
         sigKey: `sig:${key}`,
         build: (h) => {
-          h.body.push({ op: "local.get", index: 0 }, { op: "ref.cast", typeIdx: js, nullable: false }, { op: "struct.get", typeIdx: js, fieldIdx: 1 });
-          ft.params.forEach((_, i) => h.body.push({ op: "local.get", index: i + 1 }));
-          h.body.push({ op: "call_import", importKey: `indy:fn.apply:${key}` });
+          h.body.push(I.get(0), I.cast("ref.cast", js, false), I.field("struct.get", js, 1));
+          ft.params.forEach((_, i) => h.body.push(I.get(i + 1)));
+          h.body.push(I.callImport(`indy:fn.apply:${key}`));
         },
       });
       const held = state.addLocal(`$in${state.locals.length}`, tyExtern());
-      state.body.push({ op: "local.set", index: held });
-      const make = () => state.body.push({ op: "ref.func", func: code }, { op: "local.get", index: held }, { op: "struct.new", typeIdx: js });
+      state.body.push(I.set(held));
+      const make = () => state.body.push(I.refFunc(code), I.get(held), I.typed("struct.new", js));
       if (!isNullable(reprType(t))) return make();
       const { baseIdx } = ensureClosureHeap(ft);
-      state.body.push({ op: "local.get", index: held }, { op: "ref.is_null" }, { op: "if", result: t });
-      state.body.push({ op: "ref.null", heap: "struct", typeIdx: baseIdx }, { op: "else" });
+      state.body.push(I.get(held), I.op("ref.is_null"), I.if(t));
+      state.body.push(I.refNull(baseIdx, "struct"), I.else());
       make();
-      state.body.push({ op: "end" });
+      state.body.push(I.end());
     },
     /** fn as JavaScript sees it: function values as JS functions. */
     adapter(info, direction) {
@@ -291,13 +291,13 @@ export function lower(program, ctx, optimize, checkOnly = false) {
       const ret = out ? hostType(info.returnType) : info.returnType;
       return helper(`$${direction}.${info.name}`, params, ret, (h) => {
         info.params.forEach((p, i) => {
-          h.body.push({ op: "local.get", index: i });
+          h.body.push(I.get(i));
           if (unwrapNullable(reprType(p.type)).kind !== "func") return;
           if (out) boundary.fromJs(p.type, h);
           else boundary.toJs(unwrapNullable(reprType(p.type)), h);
         });
-        if (out) h.body.push({ op: "call", func: info.name });
-        else h.body.push({ op: "call_import", importKey: `${info.importModule}.${info.name}` });
+        if (out) h.body.push(I.call(info.name));
+        else h.body.push(I.callImport(`${info.importModule}.${info.name}`));
         if (unwrapNullable(reprType(info.returnType)).kind !== "func") return;
         if (out) boundary.toJs(unwrapNullable(reprType(info.returnType)), h);
         else boundary.fromJs(info.returnType, h);
@@ -394,9 +394,9 @@ export function lower(program, ctx, optimize, checkOnly = false) {
     attempt(() => checkPendingBounds(ctx));
     if (scanned >= funcIris.length) break;
     for (const ins of funcIris[scanned].body) {
-      if (ins.op !== "call" || !libraryFns.has(ins.func)) continue;
-      const fn = libraryFns.get(ins.func);
-      libraryFns.delete(ins.func);
+      if (ins.op !== OP["call"] || !libraryFns.has(ins.x)) continue;
+      const fn = libraryFns.get(ins.x);
+      libraryFns.delete(ins.x);
       attempt(() => lowerDefinedFunction(fn));
     }
   }
@@ -419,14 +419,11 @@ export function lower(program, ctx, optimize, checkOnly = false) {
       extraResults: [],
       locals: [],
       allLocals: [],
-      body: inits.map((fn) => ({ op: "call", func: fn.name })),
+      body: inits.map((fn) => I.call(fn.name)),
     });
     extraRoots.push("$start");
   }
   const usesArena = funcIris.some((fn) => fn.name.startsWith(`${ARENA_MODULE}.`));
-
-  // From here on each body is instructions of one class (see ins.js).
-  for (const fn of funcIris) fn.body = toInsBody(fn.body);
 
   if (optimize) {
     // What the module exports; anything they cannot reach is dropped.
@@ -723,11 +720,11 @@ export function lowerFunctionOnce(fn, ctx, tools, boxedNames, report) {
     // into locals of the names the body uses.
     const { closureIdx, captures } = fn.lambda;
     const self = addLocal("$self", asNullable({ kind: "struct", name: `$closure:${fn.name}` }), false);
-    body.push({ op: "local.get", index: 0 }, { op: "ref.cast", typeIdx: closureIdx }, { op: "local.set", index: self });
+    body.push(I.get(0), I.cast("ref.cast", closureIdx), I.set(self));
     captures.forEach((c, i) => {
       const index = addLocal(c.name, c.boxed ? c.stored : c.type, c.boxed, fn.span);
       env.types.set(c.name, c.type);
-      body.push({ op: "local.get", index: self }, { op: "struct.get", typeIdx: closureIdx, fieldIdx: i + 1 }, { op: "local.set", index });
+      body.push(I.get(self), I.field("struct.get", closureIdx, i + 1), I.set(index));
       if (c.boxed) fnState.boxedLocals.add(index);
     });
   }
@@ -839,12 +836,12 @@ export function lowerFunctionOnce(fn, ctx, tools, boxedNames, report) {
     const result = resultType.kind === "void"
       ? null
       : resultParts.map((t) => addLocal(`$${name}.result${locals.length}`, isRef(t) ? asNullable(t) : t, true));
-    body.push({ op: "block" });
+    body.push(I.block());
     pushLabel({ labelStack }, "inline");
     fnState.inlineReturn = { labelIdx: labelStack.length - 1, result };
     checkBlock(block, resultType, bindings.map((b) => b.name), true);
     popLabel({ labelStack });
-    body.push({ op: "end" });
+    body.push(I.end());
 
     env.types.clear();
     localIndex.clear();
@@ -859,8 +856,8 @@ export function lowerFunctionOnce(fn, ctx, tools, boxedNames, report) {
     fnState.inlineReturn = saved.inlineReturn;
     if (result !== null) {
       result.forEach((index, i) => {
-        body.push({ op: "local.get", index });
-        if (isRef(resultParts[i])) body.push({ op: "ref.as_non_null" });
+        body.push(I.get(index));
+        if (isRef(resultParts[i])) body.push(I.op("ref.as_non_null"));
       });
     }
   };
@@ -890,7 +887,7 @@ export function lowerFunctionOnce(fn, ctx, tools, boxedNames, report) {
       }
       const index = addLocal(`$${name}.${param.name}${locals.length}`, param.type, false);
       emitExpr(arg, param.type);
-      body.push({ op: "local.set", index });
+      body.push(I.set(index));
       bindings.push({ name: param.name, index, type: param.type, mutable: false });
     };
     const offset = receiver ? 1 : 0;
@@ -927,7 +924,7 @@ export function lowerFunctionOnce(fn, ctx, tools, boxedNames, report) {
     const bindings = lambda.params.map((p, i) => {
       const index = addLocal(`$lambda.${p.name}${locals.length}`, type.params[i], false);
       emitExpr(call.args[i], type.params[i]);
-      body.push({ op: "local.set", index });
+      body.push(I.set(index));
       return { name: p.name, index, type: type.params[i], mutable: false };
     });
     const block = lambda.body ?? { kind: "Block", stmts: [{ kind: "ExprStmt", expr: lambda.value, span: lambda.value.span }], span: lambda.span };
@@ -960,11 +957,11 @@ export function lowerFunctionOnce(fn, ctx, tools, boxedNames, report) {
     // parameters and jumps back; `x op self(...)` folds x into acc first.
     if (tail.op) {
       tail.acc = addLocal(`$acc${locals.length}`, returnType, true);
-      body.push({ op: `${wasmKind(returnType)}.const`, value: isWide(returnType) ? BigInt(ACC_IDENTITY[tail.op]) : ACC_IDENTITY[tail.op] });
-      body.push({ op: "local.set", index: tail.acc });
+      body.push(I.num(`${wasmKind(returnType)}.const`, isWide(returnType) ? BigInt(ACC_IDENTITY[tail.op]) : ACC_IDENTITY[tail.op]));
+      body.push(I.set(tail.acc));
     }
     tail.params = fn.params.map((p, i) => ({ index: i, type: resolve(p.type) }));
-    body.push({ op: "loop" });
+    body.push(I.loop());
     pushLabel({ labelStack }, "tail");
     tail.labelIdx = labelStack.length - 1;
     fnState.tail = tail;
@@ -973,16 +970,16 @@ export function lowerFunctionOnce(fn, ctx, tools, boxedNames, report) {
   const terminates = checkBlock(fn.body, returnType, fn.params.map((p) => p.name), true);
   if (tail) {
     popLabel({ labelStack });
-    body.push({ op: "end" });
+    body.push(I.end());
   }
 
   // Wasm does not treat nested `return` as covering the function; keep the
   // type checker happy when every branch already returned.
   if (returnType.kind !== "void") {
     if (!terminates) err(`function '${fn.shortName || fn.name}' can exit without returning ${typeName(returnType)}`, fn.span);
-    body.push({ op: "unreachable" });
+    body.push(I.op("unreachable"));
   } else if (!terminates) {
-    for (const index of fnState.mutResults) body.push({ op: "local.get", index });
+    for (const index of fnState.mutResults) body.push(I.get(index));
   }
 
   return {
