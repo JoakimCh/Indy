@@ -1627,7 +1627,7 @@ A slice is a run of numbers of one type in the arena, with its length. `arena_f3
 | `arena_f32(n)` | `slice_f32` | `f32` |
 | `arena_f64(n)` | `slice_f64` | `f64` |
 
-An invalid size, allocation failure, or zero-length request returns an empty slice. Its `.len` is the number of elements. Indexing outside that range traps, even if the address would be inside the same Wasm memory. Writing keeps the bits that fit: a `slice_u8` or `slice_i8` stores the low 8 bits, so 200 written to a `slice_i8` reads back as -56.
+An invalid size, allocation failure, or zero-length request returns an empty slice. Its `.len` is the number of elements. Indexing outside that range panics with the index and the length (`slice index 5 is outside 0..4`), even if the address would be inside the same Wasm memory. Writing keeps the bits that fit: a `slice_u8` or `slice_i8` stores the low 8 bits, so 200 written to a `slice_i8` reads back as -56.
 
 ```text
 fn fill_first(samples: slice_f32)
@@ -1643,9 +1643,9 @@ for i, sample in window
   print("sample \{i}: \{sample}")
 ```
 
-`samples[start..end]` returns an alias of the elements from `start` up to but excluding `end`. Both bounds are required, and each is evaluated once. Both must be `i32` values satisfying `0 <= start <= end <= samples.len`. Equal bounds give an empty slice. Invalid bounds trap. The result shares storage with the original slice and its indices start at zero.
+`samples[start..end]` returns an alias of the elements from `start` up to but excluding `end`. Both bounds are required, and each is evaluated once. Both must be `i32` values satisfying `0 <= start <= end <= samples.len`. Equal bounds give an empty slice. Invalid bounds panic (`slice range 1..9 is outside 0..4`). The result shares storage with the original slice and its indices start at zero.
 
-`samples.sub(start, length)` is the same kind of view, by start and length. It returns an empty slice instead of trapping when the range does not fit, so it suits ranges computed at run time:
+`samples.sub(start, length)` is the same kind of view, by start and length. It returns an empty slice instead of panicking when the range does not fit, so it suits ranges computed at run time:
 
 ```text
 let rows = arena_i32(64 * 64)

@@ -86,13 +86,13 @@ for (const optimize of [false, true]) {
         wasm.store_at(n, i);
         assert.equal(wasm.load_at(n, i), 10);
       } else {
-        assert.throws(() => wasm.store_at(n, i), WebAssembly.RuntimeError);
-        assert.throws(() => wasm.load_at(n, i), WebAssembly.RuntimeError);
+        assert.throws(() => wasm.store_at(n, i), /are outside 0\.\.|is outside 0\.\./);
+        assert.throws(() => wasm.load_at(n, i), /are outside 0\.\.|is outside 0\.\./);
       }
     }
   }
   assert.equal(wasm.complete_groups(), 3);
-  assert.throws(() => wasm.partial_group(), WebAssembly.RuntimeError);
+  assert.throws(() => wasm.partial_group(), /are outside 0\.\.|is outside 0\.\./);
 
   const tail = compile(tailSource, { optimize });
   const { exports } = await instantiateIndy(tail.bytes, () => {}, tail.neededEnv);

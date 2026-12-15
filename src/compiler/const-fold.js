@@ -7,8 +7,9 @@
  */
 import { typeError as err, typeName, typeEquals, tyI32, tyI64, tyU32, tyU64, tyF32, tyF64, tyBool, tyString, isInt, isUnsigned, isWide } from "./types.js";
 
-const INT_TYPES = { i32: tyI32, i64: tyI64, u32: tyU32, u64: tyU64 };
-const FLOAT_TYPES = { f32: tyF32, f64: tyF64 };
+// Looked up by names from the program, so nothing such as toString is inherited.
+const INT_TYPES = { __proto__: null, i32: tyI32, i64: tyI64, u32: tyU32, u64: tyU64 };
+const FLOAT_TYPES = { __proto__: null, f32: tyF32, f64: tyF64 };
 const isFloatType = (t) => t?.kind === "f32" || t?.kind === "f64";
 /** A float value rounded to the precision of t. */
 const roundTo = (t, v) => (t.kind === "f32" ? Math.fround(v) : v);

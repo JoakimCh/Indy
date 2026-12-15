@@ -402,6 +402,16 @@ pub struct List[T]
   _items: T[] = []
   len: i32 = 0
 
+# A slice index outside the slice: width is 1, or a vector's lane count.
+fn __slice_index_failed(index: i32, length: i32, width: i32)
+  if width == 1
+    panic("slice index \\{index} is outside 0..\\{length}")
+  panic("slice lanes \\{index}..\\{i64(index) + i64(width)} are outside 0..\\{length}")
+
+# A slice range outside the slice.
+fn __slice_range_failed(start: i32, end: i32, length: i32)
+  panic("slice range \\{start}..\\{end} is outside 0..\\{length}")
+
 pub fn List[T].push(self, value: T)
   if self.len == self._items.len
     self._items = __resize(self._items, self.len * 2 + 4, value)

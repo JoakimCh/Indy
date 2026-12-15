@@ -6,6 +6,7 @@ import { integerLiteral } from "./analyze.js";
 import { emitExpression } from "./emit-expr.js";
 import { emitStrOfTop } from "./emit-text.js";
 import { NAMED_ACCESS } from "./memories.js";
+import { stdCall } from "./emit-stmt.js";
 
 /** A view or slice of a named memory: its accesses name that memory, which lower turns into its index. */
 export function onMemory(type) {
@@ -77,7 +78,10 @@ export function emitSliceRange(expr, type, env, ctx, tools, state) {
   body.push({ op: "local.get", index: start }, { op: "local.get", index: end }, { op: "i32.gt_u" });
   body.push({ op: "local.get", index: end }, { op: "local.get", index: slice });
   emitSliceLength(body);
-  body.push({ op: "i32.gt_u" }, { op: "i32.or" }, { op: "if" }, { op: "unreachable" }, { op: "end" });
+  body.push({ op: "i32.gt_u" }, { op: "i32.or" }, { op: "if" });
+  body.push({ op: "local.get", index: start }, { op: "local.get", index: end }, { op: "local.get", index: slice });
+  emitSliceLength(body);
+  body.push(stdCall("__slice_range_failed"), { op: "unreachable" }, { op: "end" });
 
   // An empty range has no address, including at the end of a 4 GiB memory.
   body.push({ op: "local.get", index: start }, { op: "local.get", index: end }, { op: "i32.eq" });
@@ -445,7 +449,10 @@ export function emitMemViewAddr(viewT, viewExpr, indexExpr, env, ctx, tools, sta
       body.push({ op: "local.get", index: slice }, { op: "i64.const", value: 32n }, { op: "i64.shr_s" });
       body.push({ op: "i64.gt_u" });
     }
-    body.push({ op: "if" }, { op: "unreachable" }, { op: "end" });
+    // Outside the slice: a panic that says which index, then the trap.
+    body.push({ op: "if" }, { op: "local.get", index }, { op: "local.get", index: slice });
+    emitSliceLength(body);
+    body.push({ op: "i32.const", value: width }, stdCall("__slice_index_failed"), { op: "unreachable" }, { op: "end" });
     body.push({ op: "local.get", index });
   } else {
     emitExpression(indexExpr, env, ctx, tools, state);

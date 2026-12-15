@@ -32,6 +32,8 @@ const KEYWORDS = [
 ];
 
 const BUILTINS = {
+  // Looked up by names from the program: no toString or __proto__ inherited.
+  __proto__: null,
   print: ["fn print(value)", "Prints a value on its own line."],
   str: ["fn str(value) -> string", "A value as text, as print shows it."],
   panic: ["fn panic(message: string)", "Stops the program with a message."],

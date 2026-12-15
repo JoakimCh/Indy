@@ -188,7 +188,7 @@ export fn outside(offset: i32, n: i32) -> i32
       if (type === "u32") got |= 0;
       assert.equal(got, w, `${label}: other.slice_${type} read`);
       // An index past the slice's length traps, even inside the memory.
-      assert.throws(() => e[`slice_get_${type}`](base, n, n), WebAssembly.RuntimeError, `${label}: slice bounds`);
+      assert.throws(() => e[`slice_get_${type}`](base, n, n), /are outside 0\.\.|is outside 0\.\./, `${label}: slice bounds`);
     }
     // Nothing reached the main memory.
     assert.ok(new Uint8Array(e.memory.buffer).every((b) => b === 0), `${label}: main memory untouched`);

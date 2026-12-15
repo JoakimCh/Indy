@@ -2,6 +2,9 @@ import assert from "node:assert/strict";
 import Indy, { compile, instantiateIndy, COMPILE_OPTIONS } from "../src/indy.js";
 import { load } from "../src/indy-runtime.js";
 
+// A slice index or range outside the slice panics, saying what was asked for.
+const OUTSIDE = /is outside 0\.\.|are outside 0\.\./;
+
 const source = `
 memory 1..4
 
@@ -112,9 +115,9 @@ for (const optimize of [true, false]) {
   });
   const wasm = instance.exports;
   assert.equal(wasm.access(0), 1.25);
-  assert.throws(() => wasm.access(1), WebAssembly.RuntimeError);
-  assert.throws(() => wasm.access(-1), WebAssembly.RuntimeError);
-  assert.throws(() => wasm.write(1), WebAssembly.RuntimeError);
+  assert.throws(() => wasm.access(1), OUTSIDE);
+  assert.throws(() => wasm.access(-1), OUTSIDE);
+  assert.throws(() => wasm.write(1), OUTSIDE);
   assert.deepEqual(seen, [0, 1, -1]);
   assert.equal(new Float32Array(wasm.memory.buffer, 65540, 1)[0], 123);
   assert.equal(wasm.empty_lengths(), 16384);
@@ -231,7 +234,7 @@ for (const optimize of [true, false]) {
     ["shadowed_index", [7]], ["negative_start", [-1]],
   ]) {
     trace.length = 0;
-    assert.throws(() => wasm[name](), WebAssembly.RuntimeError, name);
+    assert.throws(() => wasm[name](), OUTSIDE, name);
     assert.deepEqual(trace, expected, name);
   }
 }
@@ -285,7 +288,7 @@ for (const optimize of [true, false]) {
       }
       const label = `optimize=${optimize}: ${c.start}..${c.bound}, i*${c.stride}+${c.lane}, length=${length}`;
       const run = wasm[`check_${i}`];
-      if (expected === null) assert.throws(() => run(length), WebAssembly.RuntimeError, label);
+      if (expected === null) assert.throws(() => run(length), OUTSIDE, label);
       else assert.equal(run(length), expected, label);
     }
   }
@@ -335,7 +338,7 @@ for (const optimize of [true, false]) {
       if (start >= 0 && start <= end && end <= 5) {
         assert.equal(wasm.select(start, end), [1, 2, 3, 4, 5].slice(start, end).reduce((a, b) => a + b, 0));
       } else {
-        assert.throws(() => wasm.select(start, end), WebAssembly.RuntimeError);
+        assert.throws(() => wasm.select(start, end), OUTSIDE);
       }
       assert.deepEqual(trace, [11, start, end]);
     }

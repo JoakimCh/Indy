@@ -585,7 +585,7 @@ export function variantRef(expr, env, ctx) {
 }
 
 /** Variants of Option and Result that can be written without the enum's name. */
-const STD_VARIANTS = { Some: "Option", None: "Option", Ok: "Result", Err: "Result" };
+const STD_VARIANTS = { __proto__: null, Some: "Option", None: "Option", Ok: "Result", Err: "Result" };
 
 /** Turns a bare Some, None, Ok, or Err into Option.Some and so on, in place. */
 function qualifyStdVariant(node) {

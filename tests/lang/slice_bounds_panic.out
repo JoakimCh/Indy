@@ -1,0 +1,6 @@
+slice index 4 is outside 0..4
+slice index -1 is outside 0..4
+slice range 1..9 is outside 0..4
+slice index 0 is outside 0..0
+slice lanes 4..8 are outside 0..6
+0

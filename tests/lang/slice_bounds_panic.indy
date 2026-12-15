@@ -1,0 +1,19 @@
+# A slice index or range outside the slice panics with what was asked for.
+memory 1
+
+fn show(r: Result[i32, string])
+  match r
+    Ok(v) => print(v)
+    Err(m) => print(m)
+
+fn main()
+  arena_init(1)
+  let s = arena_i32(4)
+  show(catch_panic(fn() => s[4]))
+  show(catch_panic(fn() => s[-1]))
+  show(catch_panic(fn() => s[1..9].len))
+  let empty = arena_i32(0)
+  show(catch_panic(fn() => empty[0]))
+  let f = arena_f32(6)
+  show(catch_panic(fn() => i32(f32x4_extract_lane(f32x4_load(f, 4), 0))))
+  show(catch_panic(fn() => s[3]))
