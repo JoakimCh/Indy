@@ -112,6 +112,10 @@ const fbits = (w, a) => {
 };
 const truncSat = (x, u) => (Number.isNaN(x) ? 0 : u ? sx(32, clamp(Math.trunc(x), 0, 4294967295)) : clamp(Math.trunc(x), -2147483648, 2147483647));
 const vbitmask = (a) => a.reduce((m, x, i) => (x < 0 ? m | (1 << i) : m), 0);
+// Indy evaluates every argument of a call, so the twin's pick and
+// unwrap_or do too: a panic in an unused one must still happen.
+const pick = (c, a, b) => (c ? a : b);
+const orElse = (v, d) => v ?? d;
 // A slice index outside the slice stops the program, as in Indy.
 class Panic extends Error {}
 const at = (s, i) => {
@@ -276,7 +280,7 @@ class Program {
       const y = a();
       return this.chance(0.5)
         ? { i: `(if ${c.i} then ${x.i} else ${y.i})`, j: `(${c.j} ? ${x.j} : ${y.j})` }
-        : { i: `select(${c.i}, ${x.i}, ${y.i})`, j: `(${c.j} ? ${x.j} : ${y.j})` };
+        : { i: `select(${c.i}, ${x.i}, ${y.i})`, j: `pick(${c.j}, ${x.j}, ${y.j})` };
     }
     if (choice < 15 && this.helpers.length) {
       const h = this.pick(this.helpers);
@@ -323,7 +327,7 @@ class Program {
       if (this.chance(0.3)) return { i: `${m}.len`, j: `${m}.size` };
       const k = a();
       const d = a();
-      return { i: `${m}.get_or(${k.i} & 15, ${d.i})`, j: `(${m}.has(${k.j} & 15) ? ${m}.get(${k.j} & 15) : ${d.j})` };
+      return { i: `${m}.get_or(${k.i} & 15, ${d.i})`, j: `((k, d) => (${m}.has(k) ? ${m}.get(k) : d))(${k.j} & 15, ${d.j})` };
     }
     if (choice === 29) {
       const kind = this.below(3);
@@ -337,7 +341,7 @@ class Program {
       const x = a();
       const y = a();
       const d = a();
-      return { i: `both(${x.i}, ${y.i}).unwrap_or(${d.i})`, j: `((r) => (r.ok ? r.v : ${d.j}))(both(${x.j}, ${y.j}))` };
+      return { i: `both(${x.i}, ${y.i}).unwrap_or(${d.i})`, j: `((r, d) => (r.ok ? r.v : d))(both(${x.j}, ${y.j}), ${d.j})` };
     }
     if (choice === 31) {
       const x = a();
@@ -358,7 +362,7 @@ class Program {
       const c = this.bool(scope, d);
       const x = a();
       const y = a();
-      if (this.chance(0.5)) return { i: `pick(${c.i}, ${x.i}, ${y.i})`, j: `(${c.j} ? ${x.j} : ${y.j})` };
+      if (this.chance(0.5)) return { i: `pick(${c.i}, ${x.i}, ${y.i})`, j: `pick(${c.j}, ${x.j}, ${y.j})` };
       const k = this.literal();
       return { i: `twice(fn(t) => t * ${k.i} + 1, ${x.i})`, j: `twice((t) => (Math.imul(t, ${k.j}) + 1) | 0, ${x.j})` };
     }
@@ -1091,7 +1095,7 @@ class Program {
     if (sink === 2) {
       const [li, lj] = this.lambdaBool(scope, depth);
       const d = this.literal();
-      return { i: `${i}.find(${li}).unwrap_or(${d.i})`, j: `(${j}.find(${lj}) ?? ${d.j})` };
+      return { i: `${i}.find(${li}).unwrap_or(${d.i})`, j: `orElse(${j}.find(${lj}), ${d.j})` };
     }
     return { i: `${i}.len`, j: `${j}.length` };
   }
@@ -1103,12 +1107,12 @@ class Program {
     const d = this.int(scope, depth);
     const call = { i: `${m}(${x.i})`, j: `${m}(${x.j})` };
     const choice = this.below(3);
-    if (choice === 0) return { i: `${call.i}.unwrap_or(${d.i})`, j: `(${call.j} ?? ${d.j})` };
+    if (choice === 0) return { i: `${call.i}.unwrap_or(${d.i})`, j: `orElse(${call.j}, ${d.j})` };
     if (choice === 1) {
       const [li, lj] = this.lambdaInt(scope, depth);
-      return { i: `${call.i}.map(${li}).unwrap_or(${d.i})`, j: `((o) => o === null ? ${d.j} : (${lj})(o))(${call.j})` };
+      return { i: `${call.i}.map(${li}).unwrap_or(${d.i})`, j: `orElse(((o) => (o === null ? null : (${lj})(o)))(${call.j}), ${d.j})` };
     }
-    return { i: `chain(${x.i}).unwrap_or(${d.i})`, j: `(chain(${x.j}) ?? ${d.j})` };
+    return { i: `chain(${x.i}).unwrap_or(${d.i})`, j: `orElse(chain(${x.j}), ${d.j})` };
   }
 
   pointInt(scope, depth) {
