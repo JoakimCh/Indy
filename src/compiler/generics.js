@@ -1,4 +1,4 @@
-import { resolveAstType, typeEquals, typeName, unwrapNullable, typeError as err } from "./types.js";
+import { resolveAstType, typeEquals, typeName, typeKey, unwrapNullable, typeError as err } from "./types.js";
 import { checkBounds } from "./check-expressions.js";
 import { cloneTree } from "./ast.js";
 import { STD_MODULE } from "./std.js";
@@ -138,7 +138,9 @@ function substitute(node, bindings, ctx) {
  */
 export function instantiateFunction(template, bindings, ctx, makeInfo, span = null) {
   const label = template.typeParams.map((p) => typeName(bindings.get(p))).join(", ");
-  if (template.instances.has(label)) return template.instances.get(label);
+  // Two stand-ins named T are different types, so the cache and the copy's name use typeKey.
+  const key = template.typeParams.map((p) => typeKey(bindings.get(p))).join(", ");
+  if (template.instances.has(key)) return template.instances.get(key);
   checkBounds(template.node.typeBounds, template.typeParams, template.typeParams.map((p) => bindings.get(p)), ctx, span, template.shortName);
   const node = cloneTree(template.node);
   const owner = template.methodOf ? ctx.structs.get(template.methodOf) : null;
@@ -151,11 +153,12 @@ export function instantiateFunction(template, bindings, ctx, makeInfo, span = nu
     const ownerType = resolveAstType({ kind: "TypeNamed", name: owner.name, args: ownerParams.map((p) => ({ kind: "TypeNamed", name: p })) }, ctx.structs, scope);
     const own = template.node.typeParams ?? [];
     const ownLabel = own.length ? `[${own.map((p) => typeName(bindings.get(p))).join(", ")}]` : "";
+    const ownKey = own.length ? `[${own.map((p) => typeKey(bindings.get(p))).join(", ")}]` : "";
     node.methodOf = ownerType.name;
-    node.name = `${ownerType.name}.${template.shortName}${ownLabel}`;
+    node.name = `${ownerType.name}.${template.shortName}${ownKey}`;
     node.shortName = `${template.shortName}${ownLabel}`;
   } else {
-    node.name = `${template.name}[${label}]`;
+    node.name = `${template.name}[${key}]`;
     node.shortName = `${template.shortName}[${label}]`;
   }
   node.typeParams = null;
@@ -164,7 +167,7 @@ export function instantiateFunction(template, bindings, ctx, makeInfo, span = nu
   const info = makeInfo(node, scope);
   info.typeScope = scope;
   info.instanceOf = template;
-  template.instances.set(label, info);
+  template.instances.set(key, info);
   ctx.funcs.set(node.name, info);
   if (!info.inline) ctx.pendingInstances.push(node);
   return info;

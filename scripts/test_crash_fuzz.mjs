@@ -11,6 +11,10 @@
  *   node scripts/test_crash_fuzz.mjs --seeds 20000   (more, from seed 1)
  *   node scripts/test_crash_fuzz.mjs --seed 1234     (one, printing its program)
  *
+ * One program in four comes from the differential fuzzer's generator
+ * (scripts/fuzz_program.mjs) instead, so the changes also land in
+ * generated code: long expressions, pipelines, matches and vectors.
+ *
  * Each distinct crash is printed once, with the seed of its smallest
  * program, and that program is written to crash-<seed>.indy.
  */
@@ -24,6 +28,7 @@ import { LexError } from "../src/compiler/lexer.js";
 import { ParseError } from "../src/compiler/parser.js";
 import { TypeError as IndyTypeError } from "../src/compiler/types.js";
 import { compileOptions } from "../src/indy-runtime.js";
+import { Program } from "./fuzz_program.mjs";
 
 const { values } = parseArgs({
   options: {
@@ -275,7 +280,12 @@ async function runBoth(builds, source) {
 
 async function run(seed, print) {
   const m = new Mutator(seed);
-  const { path, source } = corpus[m.below(corpus.length)];
+  let { path, source } = corpus[m.below(corpus.length)];
+  if (m.below(4) === 0) {
+    const n = 1 + m.below(1000000);
+    path = join(root, `generated-${n}.indy`);
+    source = new Program(n).build().indy;
+  }
   const mutant = m.mutate(source);
   if (print) console.log(mutant);
   const checked = check(mutant, path);

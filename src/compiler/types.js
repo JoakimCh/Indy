@@ -177,18 +177,34 @@ export function isAssignable(from, to) {
 }
 
 export function typeName(t) {
+  return typeText(t, false);
+}
+
+/**
+ * typeName for the names of copies of generic structs and functions. It
+ * differs only for the stand-ins of type parameters (see placeholderType):
+ * there it keeps the stand-in's own name, so the T of one generic function
+ * and the T of another make different copies of List[T].
+ */
+export function typeKey(t) {
+  return typeText(t, true);
+}
+
+function typeText(t, key) {
   if (!t) return "?";
+  const text = (x) => typeText(x, key);
   // $param:3:T is the stand-in for a type parameter T while its function is checked.
-  if (t.kind === "struct" && t.name.startsWith("$param:")) return t.name.slice(t.name.indexOf(":", 7) + 1);
+  const shown = (name) => (key ? name : name.replace(/\$param:\d+:/g, ""));
+  if (t.kind === "struct" && t.name.startsWith("$param:")) return key ? t.name : t.name.slice(t.name.indexOf(":", 7) + 1);
   // Option[T] is written T?, except around a function type, where ? would be read as part of its result.
-  if (t.kind === "struct" && t.name.startsWith("$std.Option[") && !t.name.startsWith("$std.Option[fn(")) return `${t.name.slice("$std.Option[".length, -1)}?`;
-  if (t.kind === "struct" || t.kind === "enum") return t.name.startsWith("$std.") ? t.name.slice(5) : t.name;
-  if (t.kind === "array") return `${typeName(t.element)}[]`;
-  if (t.kind === "nullable") return `${typeName(t.inner)}?`;
-  if (t.kind === "tuple") return `(${t.elements.map(typeName).join(", ")})`;
+  if (t.kind === "struct" && t.name.startsWith("$std.Option[") && !t.name.startsWith("$std.Option[fn(")) return `${shown(t.name.slice("$std.Option[".length, -1))}?`;
+  if (t.kind === "struct" || t.kind === "enum") return shown(t.name.startsWith("$std.") ? t.name.slice(5) : t.name);
+  if (t.kind === "array") return `${text(t.element)}[]`;
+  if (t.kind === "nullable") return `${text(t.inner)}?`;
+  if (t.kind === "tuple") return `(${t.elements.map(text).join(", ")})`;
   if (t.kind === "memview") return `${t.memory ? `${t.memory}.` : ""}view_${t.storage}`;
   if (t.kind === "memslice") return `${t.memory ? `${t.memory}.` : ""}slice_${t.storage}`;
-  if (t.kind === "func") return `fn(${t.params.map(typeName).join(", ")})${t.ret.kind === "void" ? "" : ` -> ${typeName(t.ret)}`}`;
+  if (t.kind === "func") return `fn(${t.params.map(text).join(", ")})${t.ret.kind === "void" ? "" : ` -> ${text(t.ret)}`}`;
   return t.kind;
 }
 
@@ -381,7 +397,7 @@ export function instantiateStruct(def, args, structs, span) {
     typeError(`a Map key must be a number, bool, string, plain enum, or struct with hash and eq methods, not ${typeName(key)}`, span);
   }
   const label = args.map(typeName).join(", ");
-  const name = `${def.name}[${label}]`;
+  const name = `${def.name}[${args.map(typeKey).join(", ")}]`;
   if (!structs.has(name)) {
     // Interfaces are checked once every method is known.
     const via = origin?.name;

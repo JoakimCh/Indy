@@ -1,0 +1,855 @@
+/**
+ * Language features for the differential fuzzer (scripts/test_fuzz.mjs):
+ * match in every form, enums with data and their nested patterns, a generic
+ * enum, interfaces, tuples, default and named arguments, List methods, Set,
+ * while let, catch_panic, and the Option and Result methods. Each generator
+ * writes Indy and the JavaScript that means the same, as the rest of the
+ * fuzzer does. They are methods of the fuzzer's Program, added with
+ * Object.assign, so `this` is the program being written.
+ */
+
+// Declarations every program starts with.
+export const FEATURE_INDY = [
+  "enum Op", "  Lit(v: i32)", "  Add(a: Op, b: Op)", "  Mul(a: Op, b: Op)", "  Neg(a: Op)", "",
+  "fn eval(o: Op) -> i32", "  match o", "    Lit(v) => v", "    Add(a, b) => eval(a) + eval(b)", "    Mul(a, b) => eval(a) * eval(b)", "    Neg(a) => -eval(a)", "",
+  "enum Color", "  Red", "  Green", "  Blue", "",
+  "fn color(n: i32) -> Color", "  match n & 3", "    0 => Color.Red", "    1 => Color.Green", "    _ => Color.Blue", "",
+  "enum Either[A, B]", "  Left(A)", "  Right(B)", "",
+  "fn side(e: Either[i32, bool]) -> i32", "  match e", "    Left(n) => n", "    Right(b) => if b then 1 else 0", "",
+  "struct V", "  k: i32", "",
+  // V sorts from the largest k down, and two are equal when their low bits are.
+  "fn V.cmp(self, other: V) -> i32", "  other.k.cmp(self.k)", "",
+  "fn V.eq(self, other: V) -> bool", "  (self.k & 7) == (other.k & 7)", "",
+  "interface Score", "  fn score(self) -> i32", "",
+  "fn V.score(self) -> i32", "  self.k * 3", "",
+  "fn total[T: Score](xs: List[T]) -> i32", "  mut s = 0", "  for x in xs", "    s += x.score()", "  s", "",
+  "fn divmod(a: i32, b: i32) -> (i32, i32)", "  (a / b, a % b)", "",
+  "fn scale(x: i32, k: i32 = 3, c: i32 = 1) -> i32", "  x * k + c", "",
+  // One generic function for numbers and for V, through Ord's > and V.cmp.
+  "fn biggest[T: Ord](xs: List[T], fallback: T) -> T", "  if xs.len == 0", "    return fallback", "  mut best = xs[0]", "  for x in xs", "    if x > best", "      best = x", "  best", "",
+];
+
+// Their JavaScript, and the helpers the twins call. Written as functions
+// here and turned back into source for the twin.
+const helpers = {
+  Lit: (v) => ({ t: "Lit", v }),
+  Add: (a, b) => ({ t: "Add", a, b }),
+  Mul: (a, b) => ({ t: "Mul", a, b }),
+  Neg: (a) => ({ t: "Neg", a }),
+  evalOp: (o) => (o.t === "Lit" ? o.v : o.t === "Add" ? (evalOp(o.a) + evalOp(o.b)) | 0 : o.t === "Mul" ? Math.imul(evalOp(o.a), evalOp(o.b)) : -evalOp(o.a) | 0),
+  showOp: (o) => (o.t === "Lit" ? "Lit(" + o.v + ")" : o.t === "Neg" ? "Neg(" + showOp(o.a) + ")" : o.t + "(" + showOp(o.a) + ", " + showOp(o.b) + ")"),
+  eqOp: (x, y) => x.t === y.t && (x.t === "Lit" ? x.v === y.v : eqOp(x.a, y.a) && (x.t === "Neg" || eqOp(x.b, y.b))),
+  COLORS: ["Red", "Green", "Blue"],
+  color: (n) => ((n & 3) === 0 ? 0 : (n & 3) === 1 ? 1 : 2),
+  side: (e) => (e.l ? e.v : e.v ? 1 : 0),
+  showEither: (e) => (e.l ? "Left(" + e.v + ")" : "Right(" + e.v + ")"),
+  vEq: (a, b) => (a & 7) === (b & 7),
+  total: (ks) => ks.reduce((s, k) => (s + Math.imul(k, 3)) | 0, 0),
+  biggest: (xs, fallback, gt) => (xs.length ? xs.reduce((best, x) => (gt(x, best) ? x : best)) : fallback),
+  divmod: (a, b) => [div(a, b), (a % b) | 0],
+  scale: (x, k = 3, c = 1) => (Math.imul(x, k) + c) | 0,
+  showList: (xs) => "[" + xs.join(", ") + "]",
+  showSet: (s) => "{" + [...s].join(", ") + "}",
+  showMap: (m) => "{" + [...m].map(([k, v]) => k + ": " + v).join(", ") + "}",
+  showTuple: (t) => "(" + t.join(", ") + ")",
+  showOpt: (o) => (o === null ? "None" : "Some(" + o + ")"),
+  showRes: (r) => (r.ok ? "Ok(" + r.v + ")" : "Err(" + r.e + ")"),
+  catchP: (f) => {
+    try {
+      return { ok: true, v: f() };
+    } catch (e) {
+      if (!(e instanceof Panic)) throw e;
+      return { ok: false, e: e.message };
+    }
+  },
+  lidx: (xs, i) => {
+    if (i < 0 || i >= xs.length) throw new Panic("list index " + i + " is outside 0.." + xs.length);
+    return i;
+  },
+  lget: (xs, i) => xs[lidx(xs, i)],
+  lset: (xs, i, v) => {
+    xs[lidx(xs, i)] = v;
+  },
+  lpop: (xs) => {
+    if (!xs.length) throw new Panic("pop from an empty list");
+    return xs.pop();
+  },
+  lfirst: (xs) => {
+    if (!xs.length) throw new Panic("first of an empty list");
+    return xs[0];
+  },
+  llast: (xs) => {
+    if (!xs.length) throw new Panic("last of an empty list");
+    return xs[xs.length - 1];
+  },
+  lremove: (xs, i) => xs.splice(lidx(xs, i), 1)[0],
+  linsert: (xs, i, v) => {
+    if (i < 0 || i > xs.length) throw new Panic("insert at " + i + " is outside 0..=" + xs.length);
+    xs.splice(i, 0, v);
+  },
+  lslice: (xs, a, b) => {
+    if (a < 0 || b > xs.length || a > b) throw new Panic("list slice " + a + ".." + b + " is outside 0.." + xs.length);
+    return xs.slice(a, b);
+  },
+  unwrapO: (o) => {
+    if (o === null) throw new Panic("unwrap of None");
+    return o;
+  },
+  expectO: (o, why) => {
+    if (o === null) throw new Panic(why);
+    return o;
+  },
+  listEq: (a, b) => a.length === b.length && a.every((x, i) => x === b[i]),
+  setEq: (a, b) => a.size === b.size && [...a].every((x) => b.has(x)),
+  union: (a, b) => new Set([...a, ...b]),
+  intersect: (a, b) => new Set([...a].filter((x) => b.has(x))),
+  difference: (a, b) => new Set([...a].filter((x) => !b.has(x))),
+};
+export const FEATURE_JS = Object.entries(helpers)
+  .map(([name, value]) => `const ${name} = ${typeof value === "function" ? value.toString() : JSON.stringify(value)};`)
+  .join("\n");
+
+// --focus names for these, and what each covers.
+export const FEATURE_AREAS = ["match", "enums", "tuples", "lists", "sets", "catch", "options"];
+
+// A scope a lambda's body sees: a lambda cannot capture a tuple.
+export const lambdaScope = (scope, names) => ({ ...scope, tuples: [], ints: [...scope.ints, ...names.map((name) => ({ name, mut: false }))] });
+
+const SMALL = [-3, -1, 0, 1, 2, 3, 4, 5, 7, 8, 10, 100];
+
+export const featureMethods = {
+  // One of several choices, each with a weight; choices whose weight is 0 are left out.
+  weighted(choices) {
+    const live = choices.filter(([w]) => w > 0);
+    let r = this.random() * live.reduce((s, [w]) => s + w, 0);
+    for (const [w, f] of live) {
+      r -= w;
+      if (r < 0) return f();
+    }
+    return live.at(-1)[1]();
+  },
+
+  // An Op tree; its twin is nested objects.
+  opExpr(scope, depth) {
+    if (scope.ops.length && this.chance(0.3)) {
+      const o = this.pick(scope.ops);
+      return { i: o, j: o };
+    }
+    if (depth <= 0 || this.chance(0.3)) {
+      const e = this.int(scope, 1);
+      return { i: `Op.Lit(${e.i})`, j: `Lit(${e.j})` };
+    }
+    const kind = this.pick(["Add", "Mul", "Neg"]);
+    const a = this.opExpr(scope, depth - 1);
+    if (kind === "Neg") return { i: `Op.Neg(${a.i})`, j: `Neg(${a.j})` };
+    const b = this.opExpr(scope, depth - 1);
+    return { i: `Op.${kind}(${a.i}, ${b.i})`, j: `${kind}(${a.j}, ${b.j})` };
+  },
+
+  // An i32 that often panics: a List index or slice outside, an unwrap of None.
+  panickyInt(scope, d) {
+    const lists = scope.lists;
+    return this.weighted([
+      [lists.length ? 3 : 0, () => {
+        const xs = this.pick(lists);
+        const k = this.int(scope, d);
+        return { i: `${xs}[${k.i} % 9]`, j: `lget(${xs}, ${k.j} % 9)` };
+      }],
+      [lists.length ? 1 : 0, () => {
+        const xs = this.pick(lists);
+        const [li, lj] = this.lambdaBool(scope, d);
+        const word = this.pick(["first", "last"]);
+        return { i: `${xs}.filter(${li}).${word}()`, j: `l${word}(${xs}.filter(${lj}))` };
+      }],
+      [this.maybes.length ? 2 : 0, () => {
+        const m = this.pick(this.maybes);
+        const x = this.int(scope, d);
+        return this.chance(0.5) ? { i: `${m}(${x.i}).unwrap()`, j: `unwrapO(${m}(${x.j}))` } : { i: `${m}(${x.i}).expect("gone")`, j: `expectO(${m}(${x.j}), "gone")` };
+      }],
+      [1, () => this.int(scope, d)],
+    ]);
+  },
+
+  // An i32 from the features above.
+  featureInt(scope, d) {
+    const W = this.featureWeights;
+    const a = () => this.int(scope, d);
+    return this.weighted([
+      [W.enums, () => {
+        const o = this.opExpr(scope, 2);
+        return { i: `eval(${o.i})`, j: `evalOp(${o.j})` };
+      }],
+      [W.enums, () => {
+        if (this.chance(0.5)) {
+          const x = a();
+          return { i: `side(Either.Left(${x.i}))`, j: `side({ l: true, v: ${x.j} })` };
+        }
+        const b = this.bool(scope, d);
+        return { i: `side(Either.Right(${b.i}))`, j: `side({ l: false, v: ${b.j} })` };
+      }],
+      [W.enums, () => {
+        if (scope.lists.length && this.chance(0.5)) {
+          const xs = this.pick(scope.lists);
+          const x = this.fresh("x");
+          return { i: `total(${xs}.map(fn(${x}) => V(${x})))`, j: `total(${xs})` };
+        }
+        const x = a();
+        const y = a();
+        return { i: `total([V(${x.i}), V(${y.i})])`, j: `total([${x.j}, ${y.j}])` };
+      }],
+      [scope.lists.length ? W.enums : 0, () => {
+        // biggest for i32, and for V, where > means a smaller k.
+        const xs = this.pick(scope.lists);
+        const f = a();
+        if (this.chance(0.5)) return { i: `biggest(${xs}, ${f.i})`, j: `biggest(${xs}, ${f.j}, (p, q) => p > q)` };
+        const x = this.fresh("x");
+        return { i: `biggest(${xs}.map(fn(${x}) => V(${x})), V(${f.i})).k`, j: `biggest(${xs}, ${f.j}, (p, q) => q > p)` };
+      }],
+      [W.enums, () => {
+        // Default and named arguments, in the order of the parameters.
+        const x = a();
+        const form = this.below(4);
+        if (form === 0) return { i: `scale(${x.i})`, j: `scale(${x.j})` };
+        const y = a();
+        if (form === 1) return { i: `scale(${x.i}, k: ${y.i})`, j: `scale(${x.j}, ${y.j})` };
+        if (form === 2) return { i: `scale(${x.i}, c: ${y.i})`, j: `scale(${x.j}, 3, ${y.j})` };
+        const z = a();
+        return { i: `scale(${x.i}, ${y.i}, ${z.i})`, j: `scale(${x.j}, ${y.j}, ${z.j})` };
+      }],
+      [scope.lists.length ? W.lists * 3 : 0, () => {
+        const xs = this.pick(scope.lists);
+        const form = this.below(6);
+        if (form === 0) {
+          const e = a();
+          return { i: `${xs}.index_of(${e.i})`, j: `${xs}.indexOf(${e.j})` };
+        }
+        if (form === 1) {
+          const [li, lj] = this.lambdaBool(scope, d);
+          return { i: `${xs}.find_index(${li})`, j: `${xs}.findIndex(${lj})` };
+        }
+        if (form === 2) {
+          const word = this.pick(["first", "last"]);
+          return { i: `${xs}.${word}()`, j: `l${word}(${xs})` };
+        }
+        if (form === 3) {
+          // An index that may be outside, or one that is inside unless the List is empty.
+          const k = a();
+          if (this.chance(0.5)) return { i: `${xs}.get(${k.i} % 9)`, j: `lget(${xs}, ${k.j} % 9)` };
+          return { i: `${xs}.get((${k.i} & 1023) % max(${xs}.len, 1))`, j: `lget(${xs}, (${k.j} & 1023) % Math.max(${xs}.length, 1))` };
+        }
+        if (form === 4) return { i: `${xs}.to_set().len`, j: `new Set(${xs}).size` };
+        const x = a();
+        const y = a();
+        const s = this.fresh("s");
+        const v = this.fresh("x");
+        return {
+          i: `${xs}.slice(${x.i} & 3, (${x.i} & 3) + (${y.i} & 3)).reduce(0, fn(${s}, ${v}) => ${s} + ${v})`,
+          j: `lslice(${xs}, ${x.j} & 3, (${x.j} & 3) + (${y.j} & 3)).reduce((${s}, ${v}) => (${s} + ${v}) | 0, 0)`,
+        };
+      }],
+      [W.tuples, () => {
+        if (scope.tuples.length && this.chance(0.6)) {
+          const t = this.pick(scope.tuples);
+          const k = this.below(t.n);
+          return { i: `${t.name}.${k}`, j: `${t.name}[${k}]` };
+        }
+        const x = a();
+        const y = a();
+        const k = this.below(2);
+        return { i: `divmod(${x.i}, (${y.i} & 7) + 1).${k}`, j: `divmod(${x.j}, (${y.j} & 7) + 1)[${k}]` };
+      }],
+      [W.catch * 2, () => {
+        const e = this.panickyInt(lambdaScope(scope, []), d);
+        const dflt = a();
+        return { i: `catch_panic(fn() => ${e.i}).unwrap_or(${dflt.i})`, j: `((r, d) => (r.ok ? r.v : d))(catchP(() => ${e.j}), ${dflt.j})` };
+      }],
+      [this.maybes.length ? W.options * 3 : 0, () => this.optionMore(scope, d)],
+      [scope.sets.length ? W.sets : 0, () => {
+        const s = this.pick(scope.sets);
+        if (this.chance(0.5) || scope.sets.length < 2) return { i: `${s}.len`, j: `${s}.size` };
+        const t = this.pick(scope.sets);
+        const op = this.pick(["union", "intersect", "difference"]);
+        return { i: `${s}.${op}(${t}).len`, j: `${op}(${s}, ${t}).size` };
+      }],
+      [W.catch, () => this.panickyInt(scope, d)],
+    ]);
+  },
+
+  // The Option methods the rest of the fuzzer leaves out.
+  optionMore(scope, d) {
+    const m = this.pick(this.maybes);
+    const x = this.int(scope, d);
+    const call = { i: `${m}(${x.i})`, j: `${m}(${x.j})` };
+    const form = this.below(6);
+    if (form === 5) return this.chance(0.5) ? { i: `${call.i}.unwrap()`, j: `unwrapO(${call.j})` } : { i: `${call.i}.expect("gone")`, j: `expectO(${call.j}, "gone")` };
+    if (form === 4) {
+      // unwrap_or_else runs its function only for None.
+      const y = this.int(lambdaScope(scope, []), d);
+      return { i: `${call.i}.unwrap_or_else(fn() => ${y.i})`, j: `((o) => (o === null ? ${y.j} : o))(${call.j})` };
+    }
+    const dflt = this.int(scope, d);
+    let i = call.i;
+    let j = call.j;
+    if (form === 0) {
+      const v = this.fresh("x");
+      const m2 = this.pick(this.maybes);
+      const e = this.int(lambdaScope(scope, [v]), d);
+      i += `.and_then(fn(${v}) => ${m2}(${e.i}))`;
+      j = `((o) => (o === null ? null : ((${v}) => ${m2}(${e.j}))(o)))(${j})`;
+    } else if (form === 1) {
+      const [li, lj] = this.lambdaBool(scope, d);
+      i += `.filter(${li})`;
+      j = `((o) => (o === null || !(${lj})(o) ? null : o))(${j})`;
+    } else if (form === 2) {
+      const m2 = this.pick(this.maybes);
+      const y = this.int(lambdaScope(scope, []), d);
+      i += `.or_else(fn() => ${m2}(${y.i}))`;
+      j = `((o) => (o === null ? ${m2}(${y.j}) : o))(${j})`;
+    } else {
+      i += `.ok_or("none")`;
+    }
+    return { i: `${i}.unwrap_or(${dflt.i})`, j: `orElse(${j}, ${dflt.j})` };
+  },
+
+  // A bool from the features above.
+  featureBool(scope, d) {
+    const W = this.featureWeights;
+    const a = () => this.int(scope, d);
+    return this.weighted([
+      [W.enums, () => {
+        const x = this.opExpr(scope, 2);
+        const y = this.chance(0.5) ? x : this.opExpr(scope, 2);
+        const op = this.pick(["==", "!="]);
+        return { i: `(${x.i} ${op} ${y.i})`, j: `(${op === "!=" ? "!" : ""}eqOp(${x.j}, ${y.j}))` };
+      }],
+      [W.enums, () => {
+        const x = a();
+        if (this.chance(0.5)) {
+          const c = this.below(3);
+          return { i: `(color(${x.i}) == Color.${["Red", "Green", "Blue"][c]})`, j: `(color(${x.j}) === ${c})` };
+        }
+        const y = a();
+        return { i: `(color(${x.i}) != color(${y.i}))`, j: `(color(${x.j}) !== color(${y.j}))` };
+      }],
+      [W.enums, () => {
+        // V compares through its cmp and eq methods.
+        const x = a();
+        const y = a();
+        const op = this.pick(["<", "<=", ">", ">=", "==", "!="]);
+        if (op === "==" || op === "!=") return { i: `(V(${x.i}) ${op} V(${y.i}))`, j: `(${op === "!=" ? "!" : ""}vEq(${x.j}, ${y.j}))` };
+        return { i: `(V(${x.i}) ${op} V(${y.i}))`, j: `((p, q) => q ${op} p)(${x.j}, ${y.j})` };
+      }],
+      [scope.lists.length ? W.lists * 2 : 0, () => {
+        const xs = this.pick(scope.lists);
+        const form = this.below(4);
+        if (form === 0) {
+          const e = a();
+          return { i: `${xs}.contains(${e.i})`, j: `${xs}.includes(${e.j})` };
+        }
+        if (form === 3) {
+          const ys = this.pick(scope.lists);
+          return { i: `(${xs} == ${ys})`, j: `listEq(${xs}, ${ys})` };
+        }
+        const [li, lj] = this.lambdaBool(scope, d);
+        return form === 1 ? { i: `${xs}.any(${li})`, j: `${xs}.some(${lj})` } : { i: `${xs}.all(${li})`, j: `${xs}.every(${lj})` };
+      }],
+      [scope.sets.length ? W.sets : 0, () => {
+        const s = this.pick(scope.sets);
+        if (this.chance(0.3)) {
+          const t = this.pick(scope.sets);
+          return { i: `(${s} == ${t})`, j: `setEq(${s}, ${t})` };
+        }
+        const e = a();
+        return { i: `${s}.has(${e.i} & 15)`, j: `${s}.has(${e.j} & 15)` };
+      }],
+      [this.maybes.length ? W.options : 0, () => {
+        const m = this.pick(this.maybes);
+        const x = a();
+        const form = this.below(4);
+        if (form === 0) return { i: `${m}(${x.i}).is_some()`, j: `(${m}(${x.j}) !== null)` };
+        if (form === 1) return { i: `${m}(${x.i}).is_none()`, j: `(${m}(${x.j}) === null)` };
+        if (form === 2) return { i: `(${m}(${x.i}) == None)`, j: `(${m}(${x.j}) === null)` };
+        const v = a();
+        return { i: `(${m}(${x.i}) == Some(${v.i}))`, j: `((o, v) => o === v)(${m}(${x.j}), ${v.j})` };
+      }],
+      [W.catch, () => {
+        const e = this.panickyInt(lambdaScope(scope, []), d);
+        return { i: `catch_panic(fn() => ${e.i}).is_ok()`, j: `catchP(() => ${e.j}).ok` };
+      }],
+    ]);
+  },
+
+  // A line that only main may have: helpers print nothing, so a helper a
+  // fused pipeline calls has no effect to reorder. In a helper, a change
+  // to one of its own mut locals instead, or nothing.
+  effect(scope, flags, e) {
+    if (!flags.inHelper) return { i: `print(${e.i})`, j: `print(${e.j});` };
+    const muts = scope.ints.filter((v) => v.mut);
+    if (!muts.length) return null;
+    const v = this.pick(muts);
+    return { i: `${v.name} += ${e.i}`, j: `${v.name} = (${v.name} + ${e.j}) | 0;` };
+  },
+
+  // A pattern over an Op at path (its twin's text), its test, and the names it binds.
+  opPattern(path, depth, binds) {
+    const r = this.below(10);
+    if (depth <= 0 || r < 2) return { i: "_", test: "true" };
+    if (r < 5) {
+      const form = this.below(3);
+      if (form === 0) {
+        const k = this.pick(SMALL);
+        return { i: `Lit(${k})`, test: `${path}.t === "Lit" && ${path}.v === ${k}` };
+      }
+      if (form === 1) {
+        const n = this.fresh("n");
+        binds.push({ name: n, j: `${path}.v`, op: false });
+        return { i: `Lit(${n})`, test: `${path}.t === "Lit"` };
+      }
+      return { i: "Lit(_)", test: `${path}.t === "Lit"` };
+    }
+    if (r < 7) {
+      const a = this.opPattern(`${path}.a`, depth - 1, binds);
+      return { i: `Neg(${a.i})`, test: `${path}.t === "Neg" && ${a.test}` };
+    }
+    if (r < 9) {
+      const kind = this.pick(["Add", "Mul"]);
+      const a = this.opPattern(`${path}.a`, depth - 1, binds);
+      const b = this.opPattern(`${path}.b`, depth - 1, binds);
+      return { i: `${kind}(${a.i}, ${b.i})`, test: `${path}.t === "${kind}" && ${a.test} && ${b.test}` };
+    }
+    // A bare name names a variant at the top, so only a value inside one binds a name.
+    if (!path.includes(".")) return { i: "_", test: "true" };
+    const n = this.fresh("o");
+    binds.push({ name: n, j: path, op: true });
+    return { i: n, test: "true" };
+  },
+
+  // let v = match ...: over an i32 with numbers, ranges, alternatives,
+  // names and guards; over an Op with nested patterns; over text; or over a bool.
+  matchLet(scope, depth) {
+    const name = this.fresh("mv");
+    const t = this.fresh("t");
+    const label = this.fresh("L");
+    const kind = this.weighted([[3, () => "int"], [this.featureWeights.enums * 2, () => "op"], [1, () => "str"], [1, () => "bool"]]);
+    const arm = (pat, test, binds, guard) => {
+      const armScope = { ...scope, ints: [...scope.ints], ops: [...scope.ops] };
+      for (const b of binds) (b.op ? armScope.ops : armScope.ints).push(b.op ? b.name : { name: b.name, mut: false });
+      const g = guard ? this.bool(armScope, 1) : null;
+      const opBind = binds.find((b) => b.op);
+      const e = opBind && this.chance(0.5) ? { i: `eval(${opBind.name})`, j: `evalOp(${opBind.name})` } : this.int(armScope, 2);
+      const lets = binds.map((b) => `const ${b.name} = ${b.j}; `).join("");
+      this.line(depth + 1, `${pat}${g ? ` if ${g.i}` : ""} => ${e.i}`, `if (${test}) { ${lets}if (${g ? g.j : "true"}) { ${name} = ${e.j}; break ${label}; } }`);
+    };
+    if (kind === "bool") {
+      const b = this.bool(scope, 2);
+      this.line(depth, `let ${name} = match ${b.i}`, `let ${name}; ${label}: { const ${t} = ${b.j};`);
+      const first = this.chance(0.5);
+      arm(String(first), `${t} === ${first}`, [], false);
+      const e = this.int(scope, 2);
+      this.line(depth + 1, `${!first} => ${e.i}`, `${name} = ${e.j}; }`);
+    } else if (kind === "str") {
+      const x = this.int(scope, 2);
+      this.line(depth, `let ${name} = match str(${x.i} & 3)`, `let ${name}; ${label}: { const ${t} = String(${x.j} & 3);`);
+      for (let n = 1 + this.below(3); n > 0; n--) {
+        const words = [...new Set([this.below(4), this.below(4)])].slice(0, 1 + this.below(2));
+        arm(words.map((w) => `"${w}"`).join(", "), words.map((w) => `${t} === "${w}"`).join(" || "), [], this.chance(0.2));
+      }
+      const e = this.int(scope, 2);
+      this.line(depth + 1, `_ => ${e.i}`, `${name} = ${e.j}; }`);
+    } else if (kind === "op") {
+      const o = this.opExpr(scope, 3);
+      this.line(depth, `let ${name} = match ${o.i}`, `let ${name}; ${label}: { const ${t} = ${o.j};`);
+      for (let n = 1 + this.below(4); n > 0; n--) {
+        const binds = [];
+        const p = this.opPattern(t, 3, binds);
+        arm(p.i, p.test, binds, this.chance(0.3));
+      }
+      const e = this.int(scope, 2);
+      this.line(depth + 1, `_ => ${e.i}`, `${name} = ${e.j}; }`);
+    } else {
+      const x = this.int(scope, 2);
+      this.line(depth, `let ${name} = match ${x.i}`, `let ${name}; ${label}: { const ${t} = ${x.j};`);
+      for (let n = 1 + this.below(5); n > 0; n--) {
+        const form = this.below(5);
+        if (form === 0) {
+          const k = this.pick(SMALL);
+          arm(String(k), `${t} === ${k}`, [], this.chance(0.2));
+        } else if (form === 1) {
+          const ks = [this.pick(SMALL), this.pick(SMALL), this.pick(SMALL)].slice(0, 2 + this.below(2));
+          arm(ks.join(", "), ks.map((k) => `${t} === ${k}`).join(" || "), [], this.chance(0.2));
+        } else if (form === 2) {
+          const lo = this.below(14) - 5;
+          const hi = lo + 1 + this.below(8);
+          const inclusive = this.chance(0.4);
+          arm(`${lo}${inclusive ? "..=" : ".."}${hi}`, `${t} >= ${lo} && ${t} ${inclusive ? "<=" : "<"} ${hi}`, [], this.chance(0.3));
+        } else {
+          const v = this.fresh("n");
+          arm(v, "true", [{ name: v, j: t, op: false }], true);
+        }
+      }
+      if (this.chance(0.5)) {
+        const e = this.int(scope, 2);
+        this.line(depth + 1, `_ => ${e.i}`, `${name} = ${e.j}; }`);
+      } else {
+        const v = this.fresh("n");
+        const e = this.int({ ...scope, ints: [...scope.ints, { name: v, mut: false }] }, 2);
+        this.line(depth + 1, `${v} => ${e.i}`, `{ const ${v} = ${t}; ${name} = ${e.j}; } }`);
+      }
+    }
+    scope.ints.push({ name, mut: false });
+  },
+
+  // The end of a helper: its result, or a block if or match whose
+  // branches each end in one.
+  helperTail(inner) {
+    // A module sees only its own names, and its helpers keep to libInt.
+    const tail = this.inLib ? "plain" : this.weighted([[8, () => "plain"], [this.featureWeights.match, () => "if"], [this.featureWeights.match, () => "match"]]);
+    const flags = { inHelper: true, inLoop: false };
+    const branch = (depth, js) => {
+      const scope = copyScopeLite(inner);
+      for (let n = this.below(3); n > 0; n--) this.statement(scope, depth, flags);
+      const e = this.int(scope, 2);
+      this.line(depth, e.i, `return ${e.j};${js}`);
+    };
+    if (tail === "plain") {
+      const r = this.int(inner, 3);
+      this.line(1, r.i, `return ${r.j};`);
+    } else if (tail === "if") {
+      const c = this.bool(inner, 2);
+      this.line(1, `if ${c.i}`, `if (${c.j}) {`);
+      branch(2, "");
+      this.line(1, "else", "} else {");
+      branch(2, " }");
+    } else {
+      const x = this.int(inner, 2);
+      const t = this.fresh("t");
+      this.line(1, `match ${x.i}`, `{ const ${t} = ${x.j};`);
+      for (let n = 1 + this.below(3); n > 0; n--) {
+        const lo = this.below(10) - 3;
+        const range = this.chance(0.5);
+        const hi = lo + 1 + this.below(5);
+        this.line(2, range ? `${lo}..${hi}` : String(lo), range ? `if (${t} >= ${lo} && ${t} < ${hi}) {` : `if (${t} === ${lo}) {`);
+        branch(3, " }");
+      }
+      this.line(2, "_", "{");
+      branch(3, " } }");
+    }
+  },
+
+  // A statement from the features above.
+  featureStatement(scope, depth, flags) {
+    const W = this.featureWeights;
+    const nest = depth < 3;
+    const muts = scope.ints.filter((v) => v.mut);
+    const done = this.weighted([
+      [W.match * 3, () => this.matchLet(scope, depth)],
+      [nest ? W.enums : 0, () => {
+        // A statement match over a plain enum; arms may be missing.
+        const x = this.int(scope, 2);
+        const c = this.fresh("c");
+        const order = [0, 1, 2].sort(() => this.random() - 0.5);
+        const groups = [];
+        while (order.length) groups.push(order.splice(0, 1 + this.below(2)));
+        if (this.chance(0.3)) groups.pop();
+        const wild = this.chance(0.3);
+        const arms = groups.map((g) => [g.map((k) => helpersColorName(k)).join(", "), g.map((k) => `${c} === ${k}`).join(" || ")]);
+        if (wild) arms.push(["_", "true"]);
+        const lines = [];
+        for (const [pat, test] of arms) {
+          const e = this.int(scope, 2);
+          const fx = this.effect(scope, flags, e);
+          if (fx) lines.push([pat, test, fx]);
+        }
+        if (!lines.length) return false;
+        this.line(depth, `match color(${x.i})`, `{ const ${c} = color(${x.j});`);
+        lines.forEach(([pat, test, fx], k) => this.line(depth + 1, `${pat} => ${fx.i}`, `${k ? "else " : ""}if (${test}) { ${fx.j} }${k === lines.length - 1 ? " }" : ""}`));
+        return true;
+      }],
+      [W.tuples * 2, () => {
+        const form = this.below(4);
+        if (form === 0) {
+          const q = this.fresh("q");
+          const r = this.fresh("r");
+          const x = this.int(scope, 2);
+          const y = this.int(scope, 2);
+          const skip = this.chance(0.2);
+          this.line(depth, `let (${q}, ${skip ? "_" : r}) = divmod(${x.i}, (${y.i} & 7) + 1)`, `const [${q}, ${r}] = divmod(${x.j}, (${y.j} & 7) + 1);`);
+          scope.ints.push({ name: q, mut: false });
+          if (!skip) scope.ints.push({ name: r, mut: false });
+          return true;
+        }
+        if (form === 1 || !scope.tuples.length) {
+          const t = this.fresh("tu");
+          const n = 2 + this.below(2);
+          const items = Array.from({ length: n }, () => this.int(scope, 2));
+          this.line(depth, `mut ${t} = (${items.map((x) => x.i).join(", ")})`, `const ${t} = [${items.map((x) => x.j).join(", ")}];`);
+          scope.tuples.push({ name: t, n, mut: true });
+          return true;
+        }
+        if (form === 2) {
+          const t = this.pick(scope.tuples);
+          const k = this.below(t.n);
+          const e = this.int(scope, 2);
+          const op = this.pick(["=", "+=", "^="]);
+          this.line(depth, `${t.name}.${k} ${op} ${e.i}`, `${t.name}[${k}] = ${op === "=" ? e.j : `(${t.name}[${k}] ${op[0]} ${e.j}) | 0`};`);
+          return true;
+        }
+        if (muts.length >= 2) {
+          // Both right-hand values are computed before either is stored.
+          const [a, b] = [this.pick(muts), this.pick(muts)];
+          if (a === b) return false;
+          if (this.chance(0.5)) this.line(depth, `(${a.name}, ${b.name}) = (${b.name}, ${a.name})`, `;[${a.name}, ${b.name}] = [${b.name}, ${a.name}];`);
+          else {
+            const x = this.int(scope, 2);
+            const y = this.int(scope, 2);
+            this.line(depth, `(${a.name}, ${b.name}) = (${x.i}, ${y.i})`, `;[${a.name}, ${b.name}] = [${x.j}, ${y.j}];`);
+          }
+          return true;
+        }
+        if (flags.inHelper) return false;
+        const t = this.pick(scope.tuples);
+        this.line(depth, `print(${t.name})`, `print(showTuple(${t.name}));`);
+        return true;
+      }],
+      [W.enums, () => {
+        const o = this.fresh("op");
+        const e = this.opExpr(scope, 3);
+        this.line(depth, `let ${o} = ${e.i}`, `const ${o} = ${e.j};`);
+        scope.ops.push(o);
+        if (!flags.inHelper) {
+          if (this.chance(0.5)) this.line(depth, `print(${o})`, `print(showOp(${o}));`);
+          else this.line(depth, `print(str(${o}).len + eval(${o}))`, `print((showOp(${o}).length + evalOp(${o})) | 0);`);
+        }
+        return true;
+      }],
+      [nest ? W.enums : 0, () => {
+        // A generic enum, and a match with a guard over it.
+        const e = this.fresh("ei");
+        const c = this.bool(scope, 2);
+        const x = this.int(scope, 2);
+        const b = this.bool(scope, 2);
+        this.line(depth, `let ${e}: Either[i32, bool] = if ${c.i} then Either.Left(${x.i}) else Either.Right(${b.i})`, `const ${e} = ${c.j} ? { l: true, v: ${x.j} } : { l: false, v: ${b.j} };`);
+        const n = this.fresh("n");
+        const f = this.fresh("f");
+        const g = this.bool(lambdaScope(scope, [n]), 1);
+        const arms = [
+          [`Left(${n}) if ${g.i}`, `${e}.l && ((${n}) => ${g.j})(${e}.v)`, this.int({ ...scope, ints: [...scope.ints, { name: n, mut: false }] }, 2), n],
+          [`Left(${n})`, `${e}.l`, this.int({ ...scope, ints: [...scope.ints, { name: n, mut: false }] }, 2), n],
+          [`Right(${f})`, "true", this.int(scope, 2), null],
+        ];
+        const lines = arms.map(([p, test, v, bound]) => [p, test, this.effect(scope, flags, v), bound]).filter((a) => a[2]);
+        if (lines.length < 3) return false;
+        this.line(depth, `match ${e}`, "{");
+        lines.forEach(([p, test, fx, bound], k) =>
+          this.line(depth + 1, `${p} => ${fx.i}`, `${k ? "else " : ""}if (${test}) { ${bound ? `const ${bound} = ${e}.v; ` : ""}${fx.j} }${k === 2 ? " }" : ""}`),
+        );
+        if (!flags.inHelper && this.chance(0.5)) this.line(depth, `print(${e})`, `print(showEither(${e}));`);
+        return true;
+      }],
+      [scope.pushable.length ? W.lists * 3 : 0, () => this.listStatement(scope, depth, flags)],
+      [W.sets * 2, () => this.setStatement(scope, depth, flags)],
+      [nest && scope.pushable.length ? W.lists : 0, () => {
+        // while let over a List that loses a value each time round.
+        const xs = this.pick(scope.pushable);
+        const v = this.fresh("wv");
+        const [li, lj] = this.lambdaBool(scope, 1);
+        this.line(depth, `while let Some(${v}) = ${xs}.find(${li})`, `for (;;) { const ${v} = ${xs}.find(${lj}); if (${v} === undefined) break;`);
+        this.line(depth + 1, `${xs}.remove(${xs}.index_of(${v}))`, `${xs}.splice(${xs}.indexOf(${v}), 1);`);
+        const inner = { ...copyScopeLite(scope), pushable: scope.pushable.filter((p) => p !== xs) };
+        inner.ints.push({ name: v, mut: false });
+        this.block(inner, depth + 1, 1 + this.below(2), { ...flags, inLoop: true });
+        this.line(depth, "", "}");
+        this.indy.pop();
+        return true;
+      }],
+      [W.catch * 2, () => this.catchStatement(scope, depth, flags)],
+      [W.enums, () => {
+        // Sorting through V's cmp, which puts the largest first.
+        if (!scope.lists.length) return false;
+        const xs = this.pick(scope.lists);
+        const vs = this.fresh("vs");
+        const x = this.fresh("x");
+        this.line(depth, `mut ${vs} = ${xs}.map(fn(${x}) => V(${x} & 15))`, `const ${vs} = ${xs}.map((${x}) => ${x} & 15);`);
+        this.line(depth, `${vs}.sort()`, `${vs}.sort((a, b) => b - a);`);
+        if (flags.inHelper) return true;
+        if (this.chance(0.5)) this.line(depth, `print(${vs}.map(fn(${x}) => ${x}.k))`, `print(showList(${vs}));`);
+        else this.line(depth, `print(total(${vs}))`, `print(total(${vs}));`);
+        return true;
+      }],
+      [flags.inHelper ? 0 : W.options + W.catch, () => {
+        // Printing an Option, a Result, a Map or a caught panic whole.
+        const form = this.below(4);
+        if (form === 0 && this.maybes.length) {
+          const m = this.pick(this.maybes);
+          const x = this.int(scope, 2);
+          this.line(depth, `print(${m}(${x.i}))`, `print(showOpt(${m}(${x.j})));`);
+        } else if (form === 1) {
+          const x = this.int(scope, 2);
+          const y = this.int(scope, 2);
+          this.line(depth, `print(both(${x.i}, ${y.i}))`, `print(((r) => (r.ok ? "Ok(" + r.v + ")" : "Err(" + r.e + ")"))(both(${x.j}, ${y.j})));`);
+        } else if (form === 2 && scope.maps.length) {
+          const m = this.pick(scope.maps);
+          this.line(depth, `print(${m})`, `print(showMap(${m}));`);
+        } else {
+          const e = this.panickyInt(lambdaScope(scope, []), 2);
+          this.line(depth, `print(catch_panic(fn() => ${e.i}))`, `print(showRes(catchP(() => ${e.j})));`);
+        }
+        return true;
+      }],
+    ]);
+    // A choice that found nothing to do writes an ordinary statement.
+    if (done === false) this.statement(scope, depth, { ...flags, noFeature: true });
+  },
+
+  // A change to a List: pop, insert, remove, sort, reverse, an index out of
+  // range, a slice of it, or a print.
+  listStatement(scope, depth, flags) {
+    const xs = this.pick(scope.pushable);
+    const form = this.below(10);
+    if (form === 0) {
+      const v = this.fresh("pv");
+      if (this.chance(0.7)) {
+        this.line(depth, `let ${v} = if ${xs}.len > 0 then ${xs}.pop() else 0`, `const ${v} = ${xs}.length > 0 ? ${xs}.pop() : 0;`);
+      } else this.line(depth, `let ${v} = ${xs}.pop()`, `const ${v} = lpop(${xs});`);
+      scope.ints.push({ name: v, mut: false });
+    } else if (form === 1) {
+      const k = this.int(scope, 2);
+      const e = this.int(scope, 2);
+      this.line(depth, `${xs}.insert(${k.i} % (${xs}.len + 1), ${e.i})`, `linsert(${xs}, ${k.j} % (${xs}.length + 1), ${e.j});`);
+    } else if (form === 2) {
+      const k = this.int(scope, 2);
+      const v = this.fresh("rv");
+      if (this.chance(0.3)) this.line(depth, `let ${v} = ${xs}.remove(${k.i} & 7)`, `const ${v} = lremove(${xs}, ${k.j} & 7);`);
+      else this.line(depth, `let ${v} = ${xs}.remove((${k.i} & 1023) % max(${xs}.len, 1))`, `const ${v} = lremove(${xs}, (${k.j} & 1023) % Math.max(${xs}.length, 1));`);
+      scope.ints.push({ name: v, mut: false });
+    } else if (form === 3) {
+      this.line(depth, `${xs}.sort()`, `${xs}.sort((a, b) => a - b);`);
+    } else if (form === 4) {
+      this.line(depth, `${xs}.reverse()`, `${xs}.reverse();`);
+    } else if (form === 5) {
+      // sort_by with a key, so the order is the same whatever the algorithm; equal keys keep their order.
+      const a = this.fresh("a");
+      const b = this.fresh("b");
+      const c = this.pick([0, 5, 255, -1]);
+      const m = this.pick([3, 7, 15, 255]);
+      this.line(depth, `${xs}.sort_by(fn(${a}, ${b}) => ((${a} ^ ${c}) & ${m}) < ((${b} ^ ${c}) & ${m}))`, `${xs}.sort((p, q) => ((p ^ ${c}) & ${m}) - ((q ^ ${c}) & ${m}));`);
+    } else if (form === 6) {
+      const k = this.int(scope, 2);
+      const e = this.int(scope, 2);
+      this.line(depth, `${xs}[${k.i} % 9] = ${e.i}`, `lset(${xs}, ${k.j} % 9, ${e.j});`);
+    } else if (form === 7) {
+      const ys = this.fresh("ys");
+      const x = this.int(scope, 2);
+      const y = this.int(scope, 2);
+      if (this.chance(0.5)) this.line(depth, `mut ${ys} = ${xs}[(${x.i} & 3)..(${x.i} & 3) + (${y.i} & 3)]`, `const ${ys} = lslice(${xs}, ${x.j} & 3, (${x.j} & 3) + (${y.j} & 3));`);
+      else this.line(depth, `mut ${ys} = ${xs}[(${x.i} & 3)..]`, `const ${ys} = lslice(${xs}, ${x.j} & 3, ${xs}.length);`);
+      scope.lists.push(ys);
+      scope.pushable.push(ys);
+    } else if (form === 8 && this.chance(0.3)) {
+      this.line(depth, `${xs}.clear()`, `${xs}.length = 0;`);
+    } else if (!flags.inHelper) {
+      this.line(depth, `print(${xs})`, `print(showList(${xs}));`);
+    } else return false;
+    return true;
+  },
+
+  // A Set: made from values or a List, changed, combined, walked, printed.
+  setStatement(scope, depth, flags) {
+    const form = this.below(7);
+    const mutSets = scope.mutSets;
+    if (form === 0 || !scope.sets.length) {
+      const s = this.fresh("st");
+      if (scope.lists.length && this.chance(0.3)) {
+        const xs = this.pick(scope.lists);
+        this.line(depth, `mut ${s} = ${xs}.to_set()`, `const ${s} = new Set(${xs});`);
+      } else {
+        const items = Array.from({ length: this.below(4) }, () => this.int(scope, 2));
+        this.line(depth, `mut ${s}: Set[i32] = [${items.map((x) => `${x.i} & 15`).join(", ")}]`, `const ${s} = new Set([${items.map((x) => `${x.j} & 15`).join(", ")}]);`);
+      }
+      scope.sets.push(s);
+      mutSets.push(s);
+      return true;
+    }
+    if (form <= 2 && mutSets.length) {
+      const s = this.pick(mutSets);
+      const e = this.int(scope, 2);
+      const word = form === 1 ? "add" : "remove";
+      this.line(depth, `${s}.${word}(${e.i} & 15)`, `${s}.${form === 1 ? "add" : "delete"}(${e.j} & 15);`);
+      return true;
+    }
+    if (form === 3) {
+      const s = this.fresh("st");
+      const a = this.pick(scope.sets);
+      const b = this.pick(scope.sets);
+      const op = this.pick(["union", "intersect", "difference"]);
+      this.line(depth, `mut ${s} = ${a}.${op}(${b})`, `const ${s} = ${op}(${a}, ${b});`);
+      scope.sets.push(s);
+      mutSets.push(s);
+      return true;
+    }
+    if (form === 4 && depth < 3) {
+      const s = this.pick(scope.sets);
+      const v = this.fresh("sv");
+      this.line(depth, `for ${v} in ${s}`, `for (const ${v} of [...${s}]) {`);
+      const inner = { ...copyScopeLite(scope), mutSets: mutSets.filter((x) => x !== s) };
+      inner.ints.push({ name: v, mut: false });
+      this.block(inner, depth + 1, 1 + this.below(2), { ...flags, inLoop: true });
+      this.line(depth, "", "}");
+      this.indy.pop();
+      return true;
+    }
+    if (flags.inHelper) return false;
+    const s = this.pick(scope.sets);
+    if (form === 5) this.line(depth, `print(${s})`, `print(showSet(${s}));`);
+    else this.line(depth, `print(${s}.values())`, `print(showList([...${s}]));`);
+    return true;
+  },
+
+  // catch_panic around a one-line lambda, or around a block lambda that
+  // changes a variable it captures and then may panic: the change stays.
+  catchStatement(scope, depth, flags) {
+    const muts = scope.ints.filter((v) => v.mut);
+    if (this.chance(0.5) || flags.inHelper) {
+      const e = this.panickyInt(lambdaScope(scope, []), 2);
+      const v = this.fresh("ok");
+      const why = this.fresh("why");
+      const t = this.fresh("t");
+      const okFx = this.effect({ ...scope, ints: [...scope.ints] }, flags, { i: v, j: `${t}.v` });
+      if (!okFx) return false;
+      const errFx = flags.inHelper ? okFx : null;
+      this.line(depth, `match catch_panic(fn() => ${e.i})`, `{ const ${t} = catchP(() => ${e.j});`);
+      this.line(depth + 1, `Ok(${v}) => ${okFx.i}`, `if (${t}.ok) { ${okFx.j} }`);
+      if (errFx) this.line(depth + 1, `Err(${why}) => ${errFx.i.replace(v, `${why}.len`)}`, `else { ${errFx.j.replace(`${t}.v`, `${t}.e.length`)} } }`);
+      else this.line(depth + 1, `Err(${why}) => print("caught: " + ${why})`, `else print("caught: " + ${t}.e); }`);
+      return true;
+    }
+    const g = this.fresh("risky");
+    const target = muts.length ? this.pick(muts) : null;
+    this.line(depth, `let ${g} = fn() -> i32`, `const ${g} = () => {`);
+    if (target) {
+      const e = this.int(lambdaScope(scope, []), 2);
+      this.line(depth + 1, `${target.name} += ${e.i}`, `${target.name} = (${target.name} + ${e.j}) | 0;`);
+    }
+    const c = this.bool(lambdaScope(scope, []), 2);
+    if (this.chance(0.5)) {
+      const shown = target ? target.name : "0";
+      this.line(depth + 1, `if ${c.i}`, `if (${c.j}) throw new Panic("stop " + ${shown});`);
+      this.line(depth + 2, `panic("stop \\{${shown}}")`, null);
+    } else {
+      this.line(depth + 1, `assert(not (${c.i}))`, `if (${c.j}) throw new Panic("assertion failed");`);
+    }
+    const r = this.panickyInt(lambdaScope(scope, []), 2);
+    this.line(depth + 1, r.i, `return ${r.j};`);
+    this.line(depth, "", "};");
+    this.indy.pop();
+    const res = this.fresh("res");
+    this.line(depth, `let ${res} = catch_panic(${g})`, `const ${res} = catchP(${g});`);
+    if (this.chance(0.5)) this.line(depth, `print(${res})`, `print(showRes(${res}));`);
+    else this.line(depth, `print(${res}.is_err())`, `print(!${res}.ok);`);
+    if (target) this.line(depth, `print(${target.name})`, `print(${target.name});`);
+    return true;
+  },
+};
+
+const helpersColorName = (k) => ["Red", "Green", "Blue"][k];
+const copyScopeLite = (scope) => Object.fromEntries(Object.entries(scope).map(([k, v]) => [k, Array.isArray(v) ? [...v] : v]));

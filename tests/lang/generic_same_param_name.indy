@@ -1,0 +1,33 @@
+# Two generic functions that both call their type parameter T, with
+# different interfaces. Each body is checked on its own with a stand-in for
+# T, and List[T] of one must not be taken for List[T] of the other.
+interface Score
+  fn score(self) -> i32
+
+struct V
+  k: i32
+
+fn V.cmp(self, other: V) -> i32
+  other.k.cmp(self.k)
+
+fn V.score(self) -> i32
+  self.k * 3
+
+fn total[T: Score](xs: List[T]) -> i32
+  mut s = 0
+  for x in xs
+    s += x.score()
+  s
+
+fn biggest[T: Ord](xs: List[T], fallback: T) -> T
+  mut best = fallback
+  for x in xs
+    if x > best
+      best = x
+  best
+
+fn main()
+  let xs: List[i32] = [1, 5]
+  print(total([V(0), V(2)]))
+  print(biggest(xs.map(fn(x) => V(x)), V(9)).k)
+  print(biggest(xs, 2))
