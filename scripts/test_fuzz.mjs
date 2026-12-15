@@ -15,6 +15,10 @@
  *   node scripts/test_fuzz.mjs                  (the fixed seeds CI runs)
  *   node scripts/test_fuzz.mjs --seeds 2000     (more, from seed 1)
  *   node scripts/test_fuzz.mjs --seed 1234      (one, printing its program)
+ *   node scripts/test_fuzz.mjs --focus f32x4,panics --seeds 2000
+ *                                               (more of some areas: simd, a
+ *                                               vector shape, slices, panics,
+ *                                               modules)
  *
  * A failure prints the seed and writes the program to fuzz-<seed>.indy.
  */
@@ -28,8 +32,43 @@ const { values } = parseArgs({
     start: { type: "string" },
     seed: { type: "string" },
     keep: { type: "boolean" },
+    focus: { type: "string" },
   },
 });
+
+// --focus asks for more of some areas. Without it every weight keeps its
+// usual value, so a seed always gives the same program.
+const FOCUS_AREAS = ["simd", "i8x16", "i16x8", "i32x4", "i64x2", "f32x4", "f64x2", "slices", "panics", "modules"];
+const FOCUS = new Set((values.focus ?? "").split(",").map((a) => a.trim()).filter(Boolean));
+for (const area of FOCUS) {
+  if (!FOCUS_AREAS.includes(area)) {
+    console.error(`unknown focus '${area}': choose from ${FOCUS_AREAS.join(", ")}`);
+    process.exit(2);
+  }
+}
+const FOCUS_SHAPES = [...FOCUS].filter((a) => /x\d/.test(a));
+const on = (area) => FOCUS.has(area);
+const simdOn = on("simd") || FOCUS_SHAPES.length > 0;
+const slicesOn = on("slices") || on("panics");
+const T = {
+  simdProgram: simdOn ? 1 : 0.5,
+  vecStatement: simdOn ? 0.4 : 0.15,
+  vecExpr: simdOn ? 0.2 : 0.05,
+  vecFloat: simdOn ? 0.3 : 0.1,
+  mask64: on("f64x2") || on("i64x2") ? 0.4 : 0.15,
+  i64Int: on("i64x2") ? 0.5 : 0.1,
+  i64Bool: on("i64x2") ? 0.5 : 0.15,
+  slicesProgram: slicesOn || simdOn ? 1 : 0.4,
+  sliceKind: slicesOn || simdOn ? 1 : 0.6,
+  sliceRead: slicesOn ? 0.2 : 0.06,
+  sliceStatement: slicesOn ? 0.3 : 0.12,
+  outsideRead: on("panics") ? 0.3 : 0.06,
+  outsideWrite: on("panics") ? 0.3 : 0.05,
+  overrun: on("panics") ? 0.6 : 0.2,
+  module: on("modules") ? 1 : 0.4,
+  libStatement: on("modules") ? 0.25 : 0.06,
+  libLeaf: on("modules") ? 0.25 : 0.08,
+};
 
 function mulberry32(seed) {
   return () => {
@@ -274,7 +313,7 @@ class Program {
     if (this.inLib) return this.libInt(scope, depth);
     const vars = scope.ints;
     if (depth <= 0 || this.chance(0.25)) {
-      if (this.lib && this.chance(0.08)) {
+      if (this.lib && this.chance(T.libLeaf)) {
         // The module's const, or its shared counter.
         const name = this.pick(["K", "ticks"]);
         return { i: this.inLib ? name : `${this.lib}.${name}`, j: `lib_${name}` };
@@ -287,8 +326,8 @@ class Program {
     }
     const d = depth - 1;
     if (scope.lists.length && this.chance(0.12)) return this.listInt(scope, depth - 1);
-    if (scope.slices.length && this.chance(0.06)) return this.sliceRead(scope, d);
-    if (this.simd && depth >= 2 && this.chance(0.05)) return this.vecInt(scope, d);
+    if (scope.slices.length && this.chance(T.sliceRead)) return this.sliceRead(scope, d);
+    if (this.simd && depth >= 2 && this.chance(T.vecExpr)) return this.vecInt(scope, d);
     const choice = this.below(42);
     const a = () => this.int(scope, d);
     if (choice >= 34) return this.intMore(choice, scope, d);
@@ -493,7 +532,7 @@ class Program {
       const k = this.below(half);
       i = `${s.name}[${k}..${k + half}][${x.i} & ${half - 1}]`;
       j = `${s.name}[${k} + (${x.j} & ${half - 1})]`;
-    } else if (this.chance(0.06)) {
+    } else if (this.chance(T.outsideRead)) {
       // An index that can fall outside the slice, on either side.
       const wide = this.chance(0.5);
       i = wide ? `${s.name}[${x.i} & ${2 * s.length - 1}]` : `${s.name}[${x.i} % ${s.length}]`;
@@ -521,7 +560,7 @@ class Program {
       // reading s[i + k]. Sometimes the loop overruns, by one step too many
       // or an offset past what the bound leaves, so a bounds check dropped
       // by mistake shows.
-      const over = this.chance(0.2) ? this.pick(["step", "offset"]) : null;
+      const over = this.chance(T.overrun) ? this.pick(["step", "offset"]) : null;
       const strided = this.chance(0.5);
       const m = strided ? 4 : 1 + this.below(3);
       const k = over === "offset" ? m + this.below(2) : this.below(m);
@@ -547,7 +586,7 @@ class Program {
       return;
     }
     const a = this.int(scope, 2);
-    const outside = this.chance(0.05);
+    const outside = this.chance(T.outsideWrite);
     const at = outside
       ? { i: `${s.name}[${a.i} & ${2 * s.length - 1}]`, j: `at(${s.name}, ${a.j} & ${2 * s.length - 1})` }
       : this.chance(0.3)
@@ -1064,15 +1103,15 @@ class Program {
 
   // An i32 from a vector or a mask.
   vecInt(scope, d) {
-    if (this.chance(0.15)) {
+    if (this.chance(T.mask64)) {
       const m = this.mask("mask64x2", scope, d);
       return { i: `mask64x2_bitmask(${m.i})`, j: `vbitmask(${m.j})` };
     }
-    if (this.chance(0.1)) {
+    if (this.chance(T.i64Int)) {
       const a = this.lvec(scope, d);
       return { i: `i64x2_bitmask(${a.i})`, j: `vbitmask(${a.j})` };
     }
-    const shape = this.pick(Object.keys(SHAPES));
+    const shape = this.intShape();
     const { w, mask } = SHAPES[shape];
     const choice = this.below(4);
     if (choice < 2) {
@@ -1090,11 +1129,11 @@ class Program {
   }
 
   vecBool(scope, d) {
-    if (this.chance(0.15)) {
+    if (this.chance(T.i64Bool)) {
       const a = this.lvec(scope, d);
       return { i: `i64x2_all_true(${a.i})`, j: `${a.j}.every((x) => x !== 0n)` };
     }
-    const shape = this.pick(Object.keys(SHAPES));
+    const shape = this.intShape();
     const mask = this.chance(0.2) ? "mask64x2" : SHAPES[shape].mask;
     if (this.chance(0.4)) {
       const a = this.vec(shape, scope, d);
@@ -1107,7 +1146,22 @@ class Program {
 
   // A vector local, an update of one, a store, a vector loop over a slice,
   // or a print of something read from a vector.
+  // The integer shape to use: a focused one, most of the time, if any.
+  intShape() {
+    const focused = FOCUS_SHAPES.filter((shape) => SHAPES[shape]);
+    if (focused.length && this.chance(0.8)) return this.pick(focused);
+    return this.pick(Object.keys(SHAPES));
+  }
+
   vecStatement(scope, depth) {
+    if (FOCUS_SHAPES.length && this.chance(0.85)) {
+      const shape = this.pick(FOCUS_SHAPES);
+      if (shape === "f64x2") this.fvecStatement(scope, depth);
+      else if (shape === "i64x2") this.lvecStatement(scope, depth);
+      else if (shape === "f32x4") this.qvecStatement(scope, depth);
+      else this.intVecStatement(scope, depth, shape);
+      return;
+    }
     const kind = this.below(10);
     if (kind < 3) {
       this.fvecStatement(scope, depth);
@@ -1121,7 +1175,10 @@ class Program {
       this.qvecStatement(scope, depth);
       return;
     }
-    const shape = this.pick(Object.keys(SHAPES));
+    this.intVecStatement(scope, depth, this.intShape());
+  }
+
+  intVecStatement(scope, depth, shape) {
     const { w } = SHAPES[shape];
     const lanes = 128 / w;
     const muts = scope.vecs.filter((x) => x.mut && SHAPES[x.shape]);
@@ -1184,7 +1241,7 @@ class Program {
       if (v === "MIN") return { i: "(i64(-9223372036854775807) - i64(1))", j: "(-9223372036854775808n)" };
       return { i: `i64(${v})`, j: `(${v}n)` };
     }
-    if (this.simd && depth >= 2 && this.chance(0.05)) {
+    if (this.simd && depth >= 2 && this.chance(T.vecExpr)) {
       const v = this.lvec(scope, d);
       const k = this.below(2);
       return { i: `i64x2_extract_lane(${v.i}, ${k})`, j: `${v.j}[${k}]` };
@@ -1270,8 +1327,9 @@ class Program {
       const v = this.pick(["0.0", "1.5", "(-2.25)", "0.1", "3.0", "1e300", "(-7.75)", "1000000.5", "0.3333", "(-0.0)"]);
       return { i: v, j: v };
     }
-    if (this.simd && depth >= 2 && this.chance(0.1)) {
-      if (this.chance(0.5)) {
+    if (this.simd && depth >= 2 && this.chance(T.vecFloat)) {
+      const quad = on("f32x4") && !on("f64x2") ? true : on("f64x2") && !on("f32x4") ? false : this.chance(0.5);
+      if (quad) {
         const v = this.qvec(scope, d);
         const k = this.below(4);
         return { i: `f64(f32x4_extract_lane(${v.i}, ${k}))`, j: `${v.j}[${k}]` };
@@ -1331,7 +1389,7 @@ class Program {
       const v = this.chance(0.5);
       return { i: String(v), j: String(v) };
     }
-    if (this.simd && depth >= 2 && this.chance(0.05)) return this.vecBool(scope, d);
+    if (this.simd && depth >= 2 && this.chance(T.vecExpr)) return this.vecBool(scope, d);
     const choice = this.below(18);
     if (choice === 16) {
       const op = this.pick(["<", "<=", ">", ">=", "==", "!="]);
@@ -1517,17 +1575,17 @@ class Program {
   }
 
   statement(scope, depth, flags) {
-    if (scope.slices.length && this.chance(0.12)) {
+    if (scope.slices.length && this.chance(T.sliceStatement)) {
       this.sliceStatement(scope, depth);
       return;
     }
-    if (this.simd && this.chance(0.15)) {
+    if (this.simd && this.chance(T.vecStatement)) {
       this.vecStatement(scope, depth);
       return;
     }
     // The module's counter changes only in statements of main, never inside
     // an expression, so no lambda in a List pipeline sees it change.
-    if (this.lib && !flags.inHelper && this.chance(0.06)) {
+    if (this.lib && !flags.inHelper && this.chance(T.libStatement)) {
       const e = this.int(scope, 2);
       const choice = this.below(4);
       if (choice === 0) {
@@ -1974,7 +2032,7 @@ class Program {
 
     // Sometimes the helpers live in a module, with a const, a counter that
     // main changes, and a private function only they can call.
-    if (this.chance(0.4)) {
+    if (this.chance(T.module)) {
       this.lib = "lib";
       const k = this.literal();
       this.line(0, "module lib", null);
@@ -2046,11 +2104,11 @@ class Program {
       start.bools.push({ name: "flag", mut: true });
     }
     // Some have arena slices of several element types.
-    if (this.chance(0.4)) {
+    if (this.chance(T.slicesProgram)) {
       this.line(1, "if not arena_init(1)", null);
       this.line(2, "return", null);
       for (const [kind, length, array] of [["i32", 64, "Int32Array"], ["u8", 64, "Uint8Array"], ["i16", 64, "Int16Array"], ["i64", 32, "BigInt64Array"], ["f64", 32, "Float64Array"], ["f32", 32, "Float32Array"]]) {
-        if (!this.chance(0.6)) continue;
+        if (!this.chance(T.sliceKind)) continue;
         const name = this.fresh("s");
         this.line(1, `let ${name} = arena_${kind}(${length})`, `const ${name} = new ${array}(${length});`);
         start.slices.push({ name, kind, length });
@@ -2073,7 +2131,7 @@ class Program {
       }
     }
     // Some use integer vectors, in main only.
-    this.simd = this.chance(0.5);
+    this.simd = this.chance(T.simdProgram);
     this.block(start, 1, 6 + this.below(10));
     this.line(0, "", "}");
     this.indy.pop();
