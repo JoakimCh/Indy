@@ -24,3 +24,13 @@ What is planned next, as a checklist. A box is ticked in the commit that finishe
 - [x] **Threads.** `memory 1..N shared`, atomics (`atomic_load_i32`, `atomic_add_i32`, `atomic_cas_i32`, `atomic_wait_i32`, `atomic_notify`, `atomic_fence` and the `i64` twins), `slice_f32(offset, length)` to rebuild a slice in another thread, and `startThreads` in `src/indy-threads.js`, which runs exports on Web Workers or Node worker threads over the same memory. `scripts/serve.mjs` serves the repository cross-origin isolated. The swarm finds its forces on every core, about 3× as fast on four threads, and the same bit for bit.
 - [x] **JS Promise Integration.** An `extern async fn` whose JavaScript returns a promise; Indy calls it like any function and the instance suspends until it settles. Only where the browser supports JSPI.
 - [x] **Multiple memories and memory64.** `memory scratch 1..N` adds a named memory beside the main one, reached as `scratch.load_i32(p)`, `scratch.copy_in(dst, src, n)` and so on, and exported to JavaScript under its name. `memory64 big 1..N` is one with `i64` addresses, for buffers past 4 GiB, and `memory64 1..N` makes the main memory 64-bit (its builtins take `i64` addresses; it has no views, slices or arena). A 32-bit named memory has views and slices too (`scratch.slice_f32(offset, n)`, of type `scratch.slice_f32`). A named memory has its own atomics (`counts.atomic_add_i32(p, 1)`) and can be `shared`, imported as `"indy:thread"` `"memory.counts"` and passed to `startThreads` as `memories`. The arena stays on the main memory.
+
+## Compiler speed
+
+The stages of [IR_PLAN.md](IR_PLAN.md). Each leaves the output the same, as `scripts/check_same_output.mjs` checks.
+
+- [ ] **WAT only when asked.** `compile()` prints WAT the first time something reads `wat`.
+- [ ] **One op table.** `src/wasm/ops.js` lists every op with its encoding, immediates, stack effect and flags, and the assembler, the WAT printer and the cleanup use it.
+- [ ] **The back end on instructions of one shape.** Each lowered function becomes `Ins` objects; the optimizer, cleanup, tail calls, WAT printer and assembler work on them, and change them in place.
+- [ ] **Emitters make `Ins` directly.**
+- [ ] **A structure index** instead of trees and stacks rebuilt in each pass.
