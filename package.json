@@ -4,7 +4,8 @@
   "description": "Indy compiler, runtime, and tools. Nothing here is needed to use Indy; the dev dependencies let the test suite drive the playground page and print C modules as WAT.",
   "type": "module",
   "scripts": {
-    "test": "node scripts/test_all.mjs"
+    "test": "node scripts/test_all.mjs",
+    "test:quick": "node scripts/test_quick.mjs"
   },
   "devDependencies": {
     "jsdom": "^26.1.0",

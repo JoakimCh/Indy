@@ -153,6 +153,8 @@ fn main()
 node scripts/test_all.mjs
 ```
 
+While you work, `node scripts/test_quick.mjs` (or `npm run test:quick`) runs every suite in about a third of the time: several at a time, one per core, with the three fuzzers on the first few dozen or hundred of their seeds. It prints a line per suite and the output of any that fail; `node scripts/test_quick.mjs lang optimizer` runs only the suites whose names hold one of the words. Run the full suite before a commit.
+
 The suite covers language behavior, compiler diagnostics, the Wasm encoder, host wiring, the CLI, the language server, the programs in the docs, random programs checked against a JavaScript twin, the playground page, the hash and cipher comparison, and every lab example. The playground check drives the page with jsdom, the one development dependency: run `npm install` once, or the check is skipped. CI installs it and runs every suite on each push and pull request.
 
 [tests/compare](tests/compare) holds thirteen hashes and ciphers, each written twice, once in Indy and once in C: FNV-1a, CRC-32, MurmurHash3, xxHash32, SipHash, MD5, SHA-1, SHA-256, SHA-512, SHA3-256, BLAKE2s, ChaCha20, and AES-128-CTR. `node scripts/test_compare.mjs` checks both versions against `node:crypto`, `zlib`, or a JavaScript reference at 35 input lengths. The C side runs when Clang and `wasm-ld` are installed. `node scripts/bench_compare.mjs` measures their throughput; see [Performance](docs/PERFORMANCE.md#hashes-and-ciphers-against-c). `node scripts/compare_wat.mjs` writes the Wasm of both sides as text to `dist/wat` and counts what each does.
