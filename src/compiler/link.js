@@ -226,47 +226,56 @@ function tagEntry(program, entryName) {
 }
 
 /**
- * The standard library and the arena, parsed and named once per process.
- * Each compile gets its own copy, since checking rewrites the tree in place.
+ * The standard library and the arena, parsed and named once per process,
+ * and frozen. Checking rewrites function bodies in place, so each compile
+ * gets its own copy of a body; everything else (structs, consts, function
+ * headers) nothing changes, so every compile shares it.
  */
 const libraries = new Map();
 function libraryModule(source, moduleName) {
   if (!libraries.has(moduleName)) {
     const parsed = parseSource(source);
     mangleModule(parsed, moduleName);
-    libraries.set(moduleName, { parsed, fast: onlySpansShared(parsed) });
+    const fast = onlySpansShared(parsed);
+    if (fast) deepFreeze(parsed);
+    libraries.set(moduleName, { parsed, fast });
   }
   const { parsed, fast } = libraries.get(moduleName);
   if (!fast) return cloneTree(parsed);
   const copy = {};
-  for (const key in parsed) copy[key] = key === "funcs" ? parsed.funcs.map(lazyBody) : cloneSpansShared(parsed[key]);
+  for (const key in parsed) copy[key] = key === "funcs" ? parsed.funcs.map(lazyBody) : parsed[key];
   return copy;
 }
 
+function deepFreeze(x) {
+  if (x === null || typeof x !== "object" || Object.isFrozen(x)) return;
+  for (const key in x) deepFreeze(x[key]);
+  Object.freeze(x);
+}
+
 /**
- * A copy of a library function whose body is copied only when something
- * reads it: most programs call few of the library's functions, and those
- * nothing calls are never lowered.
+ * A library function for one compile: its header is shared, and its body is
+ * copied only when something reads it. Most programs call few of the
+ * library's functions, and those nothing calls are never lowered.
  */
 function lazyBody(fn) {
-  const copy = {};
-  for (const key in fn) if (key !== "body") copy[key] = cloneSpansShared(fn[key]);
-  if (!("body" in fn)) return copy;
-  const own = (target, value) => Object.defineProperty(target, "body", { value, writable: true, enumerable: true, configurable: true });
-  Object.defineProperty(copy, "body", {
-    get() {
-      const body = cloneSpansShared(fn.body);
-      own(this, body);
-      return body;
-    },
-    set(value) {
-      own(this, value);
-    },
-    enumerable: true,
-    configurable: true,
-  });
+  const copy = "body" in fn ? Object.create(LAZY_BODY) : {};
+  for (const key in fn) if (key !== "body") copy[key] = fn[key];
+  if ("body" in fn) copy[SOURCE] = fn;
   return copy;
 }
+
+const SOURCE = Symbol("library function");
+const ownBody = (fn, value) => Object.defineProperty(fn, "body", { value, writable: true, enumerable: true, configurable: true });
+// An object literal's accessors are enumerable, so for-in still finds the body.
+const LAZY_BODY = {
+  get body() {
+    return ownBody(this, cloneSpansShared(this[SOURCE].body)).body;
+  },
+  set body(value) {
+    ownBody(this, value);
+  },
+};
 
 
 function mangleModule(bucket, moduleName) {

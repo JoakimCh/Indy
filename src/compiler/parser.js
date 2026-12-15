@@ -1,9 +1,13 @@
 import { lex, LexError } from "./lexer.js";
 import * as ast from "./ast.js";
 
+/** A syntax error. Like TypeError, it has no stack trace: the parser throws many while it tries readings. */
 export class ParseError extends Error {
   constructor(message, line, col) {
+    const limit = Error.stackTraceLimit;
+    Error.stackTraceLimit = 0;
     super(`${line}:${col}: ${message}`);
+    Error.stackTraceLimit = limit;
     this.detail = message;
     this.line = line;
     this.col = col;

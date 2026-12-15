@@ -34,3 +34,11 @@ The stages of [IR_PLAN.md](IR_PLAN.md). Each leaves the output the same, as `scr
 - [x] **The back end on instructions of one shape.** Each lowered function becomes `Ins` objects; the optimizer, cleanup, tail calls, WAT printer and assembler work on them. They are still never changed in place, since inlining shares them and the cleanup's shortcuts compare them by identity. Compiling the tests and examples got about 15% faster.
 - [x] **Emitters make `Ins` directly.** `I.get(local)`, `I.i32(value)`, `I.br(depth)` and the like in `ins.js` replace about 900 object literals, and the conversion before the optimizer is gone. About 4% faster again.
 - [ ] **A structure index** instead of trees and stacks rebuilt in each pass. On hold: measured at 1 to 2% to gain (see the plan).
+
+The front end has a plan of its own, [FRONTEND_PLAN.md](FRONTEND_PLAN.md), with the same rule.
+
+- [x] **Share what never changes.** The library's declarations and function headers, and the table of built-in functions, are made once per process, frozen, and shared by every compile; type and parse errors carry no stack trace. A one-function program compiles in about 1.0 ms instead of 2.3, and the tests and examples about 17% faster.
+- [ ] **Check library headers once** instead of on every compile.
+- [ ] **Less garbage in checking:** no new `Map`s for a block that changes nothing.
+- [ ] **A cheaper parse and qualifying walk.**
+- [ ] **The check of generic bodies without a second parse.**

@@ -285,201 +285,9 @@ export function analyze(program) {
   const own = (items) => items.filter((item) => !item.moduleName?.startsWith("$"));
   checkTypes([own(program.funcs), own(program.structs), own(program.vars), own(program.consts), own(program.aliases)]);
 
-  const funcs = new Map();
-  funcs.set("print", {
-    name: "print",
-    builtin: true,
-    params: [{ name: "v", type: null }],
-    returnType: tyVoid(),
-  });
-  funcs.set("str", {
-    name: "str",
-    builtin: true,
-    params: [{ name: "v", type: null }],
-    returnType: tyString(),
-  });
-  // Builtins with fixed parameter types whose code is a fixed sequence.
-  const typedBuiltins = [
-    ["chr", [["code", tyI32()]], tyString(), [I.callImport("wasm:js-string.fromCodePoint")]],
-    ["random", [], tyF64(), [I.callImport("indy:math.random")]],
-    ["panic", [["message", tyString()]], tyVoid(), [I.callImport("env.__indy_panic"), I.op("unreachable")]],
-    ["__substring", [["s", tyString()], ["start", tyI32()], ["end", tyI32()]], tyString(),
-      [I.callImport("wasm:js-string.substring")]],
-  ];
-  for (const [name, params, returnType, ops] of typedBuiltins) {
-    funcs.set(name, {
-      name,
-      builtin: true,
-      typed: true,
-      ops,
-      params: params.map(([pname, type]) => ({ name: pname, type })),
-      returnType,
-    });
-  }
-  funcs.set("assert", { name: "assert", builtin: true, assert: true, params: [], returnType: tyVoid() });
-  funcs.set("assert_eq", { name: "assert_eq", builtin: true, assertEq: true, params: [], returnType: tyVoid() });
-  // __try_call(run, on_panic): run(), or on_panic(message) if it panics. catch_panic in std is built on it.
-  funcs.set("__try_call", { name: "__try_call", builtin: true, tryCall: true, params: [], returnType: tyVoid() });
-  // __resize(xs, n, fill): a new array of n, starting with xs's values and
-  // filled out with fill. The library's List grows with it.
-  // hash(x): a well-mixed i32 for a number, bool, string or plain enum.
-  // The library's Map calls it as __hash, which a program cannot replace.
-  for (const name of ["hash", "__hash"]) funcs.set(name, { name, builtin: true, hash: true, params: [], returnType: tyI32() });
-  // __same(a, b): how the library's Map compares keys. a.eq(b) for a struct.
-  funcs.set("__same", { name: "__same", builtin: true, same: true, params: [], returnType: tyBool() });
-  funcs.set("__resize", { name: "__resize", builtin: true, resize: true, params: [], returnType: null });
-
-  // `f64(n)`, `u32(x)`: convert any number to the named type.
-  for (const [name, make] of Object.entries(NUMBER_TYPES)) {
-    funcs.set(name, {
-      name,
-      builtin: true,
-      convert: make(),
-      params: [{ name: "value", type: null }],
-      returnType: make(),
-    });
-  }
-
-  for (const [name, intOp] of INT_OPS) {
-    funcs.set(name, {
-      name,
-      builtin: true,
-      intOp,
-      params: Array.from({ length: intOp.arity }, (_, i) => ({ name: `a${i}`, type: null })),
-      returnType: intOp.bool ? tyBool() : null,
-    });
-  }
-  funcs.set("select", {
-    name: "select",
-    builtin: true,
-    select: true,
-    params: [{ name: "cond", type: tyBool() }, { name: "a", type: null }, { name: "b", type: null }],
-    returnType: null,
-  });
-
-  // Linear-memory builtins (require `memory N`).
-  const memBuiltins = [
-    ["load_i32", [{ name: "ptr", type: tyI32() }], tyI32()],
-    ["store_i32", [{ name: "ptr", type: tyI32() }, { name: "v", type: tyI32() }], tyVoid()],
-    ["load_u8", [{ name: "ptr", type: tyI32() }], tyU32()],
-    ["store_u8", [{ name: "ptr", type: tyI32() }, { name: "v", type: tyU32() }], tyVoid()],
-    ["load_u16", [{ name: "ptr", type: tyI32() }], tyU32()],
-    ["store_u16", [{ name: "ptr", type: tyI32() }, { name: "v", type: tyU32() }], tyVoid()],
-    ["load_i8", [{ name: "ptr", type: tyI32() }], tyI32()],
-    ["store_i8", [{ name: "ptr", type: tyI32() }, { name: "v", type: tyI32() }], tyVoid()],
-    ["load_i16", [{ name: "ptr", type: tyI32() }], tyI32()],
-    ["store_i16", [{ name: "ptr", type: tyI32() }, { name: "v", type: tyI32() }], tyVoid()],
-    ["load_i64", [{ name: "ptr", type: tyI32() }], tyI64()],
-    ["store_i64", [{ name: "ptr", type: tyI32() }, { name: "v", type: tyI64() }], tyVoid()],
-    ["load_u32", [{ name: "ptr", type: tyI32() }], tyU32()],
-    ["store_u32", [{ name: "ptr", type: tyI32() }, { name: "v", type: tyU32() }], tyVoid()],
-    ["load_u64", [{ name: "ptr", type: tyI32() }], tyU64()],
-    ["store_u64", [{ name: "ptr", type: tyI32() }, { name: "v", type: tyU64() }], tyVoid()],
-    ["load_f32", [{ name: "ptr", type: tyI32() }], tyF32()],
-    ["store_f32", [{ name: "ptr", type: tyI32() }, { name: "v", type: tyF32() }], tyVoid()],
-    ["load_f64", [{ name: "ptr", type: tyI32() }], tyF64()],
-    ["store_f64", [{ name: "ptr", type: tyI32() }, { name: "v", type: tyF64() }], tyVoid()],
-    ["view_i32", [{ name: "ptr", type: tyI32() }], tyMemView("i32")],
-    ["view_u8", [{ name: "ptr", type: tyI32() }], tyMemView("u8")],
-    ["view_u16", [{ name: "ptr", type: tyI32() }], tyMemView("u16")],
-    ["view_i8", [{ name: "ptr", type: tyI32() }], tyMemView("i8")],
-    ["view_i16", [{ name: "ptr", type: tyI32() }], tyMemView("i16")],
-    ["view_i64", [{ name: "ptr", type: tyI32() }], tyMemView("i64")],
-    ["view_u32", [{ name: "ptr", type: tyI32() }], tyMemView("u32")],
-    ["view_u64", [{ name: "ptr", type: tyI32() }], tyMemView("u64")],
-    ["view_f32", [{ name: "ptr", type: tyI32() }], tyMemView("f32")],
-    ["view_f64", [{ name: "ptr", type: tyI32() }], tyMemView("f64")],
-    ["memory_size", [], tyI32()],
-    ["memory_grow", [{ name: "pages", type: tyI32() }], tyI32()],
-    // Atomics: one indivisible step on memory that other threads also use.
-    ...[["i32", tyI32], ["i64", tyI64]].flatMap(([w, ty]) => [
-      [`atomic_load_${w}`, [{ name: "ptr", type: tyI32() }], ty()],
-      [`atomic_store_${w}`, [{ name: "ptr", type: tyI32() }, { name: "v", type: ty() }], tyVoid()],
-      ...["add", "sub", "and", "or", "xor", "swap"].map((op) => [`atomic_${op}_${w}`, [{ name: "ptr", type: tyI32() }, { name: "v", type: ty() }], ty()]),
-      [`atomic_cas_${w}`, [{ name: "ptr", type: tyI32() }, { name: "expected", type: ty() }, { name: "replacement", type: ty() }], ty()],
-      [`atomic_wait_${w}`, [{ name: "ptr", type: tyI32() }, { name: "expected", type: ty() }, { name: "timeout_ns", type: tyI64() }], tyI32()],
-    ]),
-    ["atomic_notify", [{ name: "ptr", type: tyI32() }, { name: "count", type: tyI32() }], tyI32()],
-    ["atomic_fence", [], tyVoid()],
-    [
-      "memory_fill",
-      [
-        { name: "dst", type: tyI32() },
-        { name: "byte", type: tyI32() },
-        { name: "n", type: tyI32() },
-      ],
-      tyVoid(),
-    ],
-    [
-      "memory_copy",
-      [
-        { name: "dst", type: tyI32() },
-        { name: "src", type: tyI32() },
-        { name: "n", type: tyI32() },
-      ],
-      tyVoid(),
-    ],
-  ];
-  // A memory64 main memory takes and gives i64 addresses, sizes and page
-  // counts; a value stored, memory_fill's byte and atomic_notify's count stay.
-  const wideMemory = (name, params, returnType) => {
-    if (!memory?.wide || name.startsWith("view_")) return [params, returnType];
-    const i64 = (p) => ({ ...p, type: tyI64() });
-    if (name === "memory_size") return [params, tyI64()];
-    if (name === "memory_grow") return [params.map(i64), tyI64()];
-    if (name === "memory_fill") return [[i64(params[0]), params[1], i64(params[2])], returnType];
-    if (name === "memory_copy") return [params.map(i64), returnType];
-    if (params.length) return [[i64(params[0]), ...params.slice(1)], returnType];
-    return [params, returnType];
-  };
-  for (const [name, ...signature] of memBuiltins) {
-    const [params, returnType] = wideMemory(name, ...signature);
-    funcs.set(name, { name, builtin: true, memory: true, params, returnType });
-  }
-
-  const arenaBuiltins = new Map([
-    ["arena_init", { target: "init", params: [{ name: "pages", type: tyI32() }], returnType: tyBool() }],
-    ["arena_alloc", {
-      target: "alloc",
-      params: [{ name: "size", type: tyI32() }, { name: "alignment", type: tyI32() }],
-      returnType: tyI32(),
-    }],
-    ["arena_reset", { target: "reset", params: [], returnType: tyVoid() }],
-    ["slice_offset", {
-      target: "offset",
-      params: [{ name: "slice", type: tyMemSlice("f32") }],
-      returnType: tyI32(),
-      anySlice: true,
-    }],
-  ]);
-  for (const storage of Object.keys(SLICE_STORAGES)) {
-    const type = tyMemSlice(storage);
-    arenaBuiltins.set(`arena_${storage}`, {
-      target: `slice_${storage}`, params: [{ name: "length", type: tyI32() }], returnType: type,
-    });
-    // slice_f32(offset, length): the slice at a byte offset, as another thread or JavaScript made it.
-    arenaBuiltins.set(`slice_${storage}`, {
-      target: `at_${storage}`, params: [{ name: "offset", type: tyI32() }, { name: "length", type: tyI32() }], returnType: type,
-    });
-    const subslice = `subslice_${storage}`;
-    arenaBuiltins.set(subslice, {
-      target: subslice,
-      params: [
-        { name: "slice", type },
-        { name: "start", type: tyI32() },
-        { name: "length", type: tyI32() },
-      ],
-      returnType: type,
-    });
-  }
-  for (const [name, { target, ...signature }] of arenaBuiltins) {
-    const arena = `${ARENA_MODULE}.${target}`;
-    funcs.set(name, { ...signature, name, builtin: true, arena });
-  }
-  for (const [name, simd] of SIMD_BUILTINS) {
-    const params = simd.params.map((type) => ({ type }));
-    funcs.set(name, { name, builtin: true, simd, params, returnType: simd.returnType });
-  }
+  const builtins = builtinTable(!!memory?.wide);
+  const funcs = new Map(builtins.funcs);
+  const arenaBuiltins = builtins.arena;
 
   // fn largest[T](...) and fn Stack[T].push(...) are templates: each use
   // with new types makes a function of its own when it is checked.
@@ -719,6 +527,221 @@ export function analyze(program) {
     entryModule: program.entryModule || "main",
     currentModule: program.entryModule || "main",
   };
+}
+
+/**
+ * The built-in functions, made once per process for each width of the main
+ * memory and frozen: a compile copies the table, never its entries.
+ */
+const builtinTables = new Map();
+function builtinTable(wide) {
+  let table = builtinTables.get(wide);
+  if (table) return table;
+  const funcs = new Map();
+  funcs.set("print", {
+    name: "print",
+    builtin: true,
+    params: [{ name: "v", type: null }],
+    returnType: tyVoid(),
+  });
+  funcs.set("str", {
+    name: "str",
+    builtin: true,
+    params: [{ name: "v", type: null }],
+    returnType: tyString(),
+  });
+  // Builtins with fixed parameter types whose code is a fixed sequence.
+  const typedBuiltins = [
+    ["chr", [["code", tyI32()]], tyString(), [I.callImport("wasm:js-string.fromCodePoint")]],
+    ["random", [], tyF64(), [I.callImport("indy:math.random")]],
+    ["panic", [["message", tyString()]], tyVoid(), [I.callImport("env.__indy_panic"), I.op("unreachable")]],
+    ["__substring", [["s", tyString()], ["start", tyI32()], ["end", tyI32()]], tyString(),
+      [I.callImport("wasm:js-string.substring")]],
+  ];
+  for (const [name, params, returnType, ops] of typedBuiltins) {
+    funcs.set(name, {
+      name,
+      builtin: true,
+      typed: true,
+      ops,
+      params: params.map(([pname, type]) => ({ name: pname, type })),
+      returnType,
+    });
+  }
+  funcs.set("assert", { name: "assert", builtin: true, assert: true, params: [], returnType: tyVoid() });
+  funcs.set("assert_eq", { name: "assert_eq", builtin: true, assertEq: true, params: [], returnType: tyVoid() });
+  // __try_call(run, on_panic): run(), or on_panic(message) if it panics. catch_panic in std is built on it.
+  funcs.set("__try_call", { name: "__try_call", builtin: true, tryCall: true, params: [], returnType: tyVoid() });
+  // __resize(xs, n, fill): a new array of n, starting with xs's values and
+  // filled out with fill. The library's List grows with it.
+  // hash(x): a well-mixed i32 for a number, bool, string or plain enum.
+  // The library's Map calls it as __hash, which a program cannot replace.
+  for (const name of ["hash", "__hash"]) funcs.set(name, { name, builtin: true, hash: true, params: [], returnType: tyI32() });
+  // __same(a, b): how the library's Map compares keys. a.eq(b) for a struct.
+  funcs.set("__same", { name: "__same", builtin: true, same: true, params: [], returnType: tyBool() });
+  funcs.set("__resize", { name: "__resize", builtin: true, resize: true, params: [], returnType: null });
+
+  // `f64(n)`, `u32(x)`: convert any number to the named type.
+  for (const [name, make] of Object.entries(NUMBER_TYPES)) {
+    funcs.set(name, {
+      name,
+      builtin: true,
+      convert: make(),
+      params: [{ name: "value", type: null }],
+      returnType: make(),
+    });
+  }
+
+  for (const [name, intOp] of INT_OPS) {
+    funcs.set(name, {
+      name,
+      builtin: true,
+      intOp,
+      params: Array.from({ length: intOp.arity }, (_, i) => ({ name: `a${i}`, type: null })),
+      returnType: intOp.bool ? tyBool() : null,
+    });
+  }
+  funcs.set("select", {
+    name: "select",
+    builtin: true,
+    select: true,
+    params: [{ name: "cond", type: tyBool() }, { name: "a", type: null }, { name: "b", type: null }],
+    returnType: null,
+  });
+
+  // Linear-memory builtins (require `memory N`).
+  const memBuiltins = [
+    ["load_i32", [{ name: "ptr", type: tyI32() }], tyI32()],
+    ["store_i32", [{ name: "ptr", type: tyI32() }, { name: "v", type: tyI32() }], tyVoid()],
+    ["load_u8", [{ name: "ptr", type: tyI32() }], tyU32()],
+    ["store_u8", [{ name: "ptr", type: tyI32() }, { name: "v", type: tyU32() }], tyVoid()],
+    ["load_u16", [{ name: "ptr", type: tyI32() }], tyU32()],
+    ["store_u16", [{ name: "ptr", type: tyI32() }, { name: "v", type: tyU32() }], tyVoid()],
+    ["load_i8", [{ name: "ptr", type: tyI32() }], tyI32()],
+    ["store_i8", [{ name: "ptr", type: tyI32() }, { name: "v", type: tyI32() }], tyVoid()],
+    ["load_i16", [{ name: "ptr", type: tyI32() }], tyI32()],
+    ["store_i16", [{ name: "ptr", type: tyI32() }, { name: "v", type: tyI32() }], tyVoid()],
+    ["load_i64", [{ name: "ptr", type: tyI32() }], tyI64()],
+    ["store_i64", [{ name: "ptr", type: tyI32() }, { name: "v", type: tyI64() }], tyVoid()],
+    ["load_u32", [{ name: "ptr", type: tyI32() }], tyU32()],
+    ["store_u32", [{ name: "ptr", type: tyI32() }, { name: "v", type: tyU32() }], tyVoid()],
+    ["load_u64", [{ name: "ptr", type: tyI32() }], tyU64()],
+    ["store_u64", [{ name: "ptr", type: tyI32() }, { name: "v", type: tyU64() }], tyVoid()],
+    ["load_f32", [{ name: "ptr", type: tyI32() }], tyF32()],
+    ["store_f32", [{ name: "ptr", type: tyI32() }, { name: "v", type: tyF32() }], tyVoid()],
+    ["load_f64", [{ name: "ptr", type: tyI32() }], tyF64()],
+    ["store_f64", [{ name: "ptr", type: tyI32() }, { name: "v", type: tyF64() }], tyVoid()],
+    ["view_i32", [{ name: "ptr", type: tyI32() }], tyMemView("i32")],
+    ["view_u8", [{ name: "ptr", type: tyI32() }], tyMemView("u8")],
+    ["view_u16", [{ name: "ptr", type: tyI32() }], tyMemView("u16")],
+    ["view_i8", [{ name: "ptr", type: tyI32() }], tyMemView("i8")],
+    ["view_i16", [{ name: "ptr", type: tyI32() }], tyMemView("i16")],
+    ["view_i64", [{ name: "ptr", type: tyI32() }], tyMemView("i64")],
+    ["view_u32", [{ name: "ptr", type: tyI32() }], tyMemView("u32")],
+    ["view_u64", [{ name: "ptr", type: tyI32() }], tyMemView("u64")],
+    ["view_f32", [{ name: "ptr", type: tyI32() }], tyMemView("f32")],
+    ["view_f64", [{ name: "ptr", type: tyI32() }], tyMemView("f64")],
+    ["memory_size", [], tyI32()],
+    ["memory_grow", [{ name: "pages", type: tyI32() }], tyI32()],
+    // Atomics: one indivisible step on memory that other threads also use.
+    ...[["i32", tyI32], ["i64", tyI64]].flatMap(([w, ty]) => [
+      [`atomic_load_${w}`, [{ name: "ptr", type: tyI32() }], ty()],
+      [`atomic_store_${w}`, [{ name: "ptr", type: tyI32() }, { name: "v", type: ty() }], tyVoid()],
+      ...["add", "sub", "and", "or", "xor", "swap"].map((op) => [`atomic_${op}_${w}`, [{ name: "ptr", type: tyI32() }, { name: "v", type: ty() }], ty()]),
+      [`atomic_cas_${w}`, [{ name: "ptr", type: tyI32() }, { name: "expected", type: ty() }, { name: "replacement", type: ty() }], ty()],
+      [`atomic_wait_${w}`, [{ name: "ptr", type: tyI32() }, { name: "expected", type: ty() }, { name: "timeout_ns", type: tyI64() }], tyI32()],
+    ]),
+    ["atomic_notify", [{ name: "ptr", type: tyI32() }, { name: "count", type: tyI32() }], tyI32()],
+    ["atomic_fence", [], tyVoid()],
+    [
+      "memory_fill",
+      [
+        { name: "dst", type: tyI32() },
+        { name: "byte", type: tyI32() },
+        { name: "n", type: tyI32() },
+      ],
+      tyVoid(),
+    ],
+    [
+      "memory_copy",
+      [
+        { name: "dst", type: tyI32() },
+        { name: "src", type: tyI32() },
+        { name: "n", type: tyI32() },
+      ],
+      tyVoid(),
+    ],
+  ];
+  // A memory64 main memory takes and gives i64 addresses, sizes and page
+  // counts; a value stored, memory_fill's byte and atomic_notify's count stay.
+  const wideMemory = (name, params, returnType) => {
+    if (!wide || name.startsWith("view_")) return [params, returnType];
+    const i64 = (p) => ({ ...p, type: tyI64() });
+    if (name === "memory_size") return [params, tyI64()];
+    if (name === "memory_grow") return [params.map(i64), tyI64()];
+    if (name === "memory_fill") return [[i64(params[0]), params[1], i64(params[2])], returnType];
+    if (name === "memory_copy") return [params.map(i64), returnType];
+    if (params.length) return [[i64(params[0]), ...params.slice(1)], returnType];
+    return [params, returnType];
+  };
+  for (const [name, ...signature] of memBuiltins) {
+    const [params, returnType] = wideMemory(name, ...signature);
+    funcs.set(name, { name, builtin: true, memory: true, params, returnType });
+  }
+
+  const arenaBuiltins = new Map([
+    ["arena_init", { target: "init", params: [{ name: "pages", type: tyI32() }], returnType: tyBool() }],
+    ["arena_alloc", {
+      target: "alloc",
+      params: [{ name: "size", type: tyI32() }, { name: "alignment", type: tyI32() }],
+      returnType: tyI32(),
+    }],
+    ["arena_reset", { target: "reset", params: [], returnType: tyVoid() }],
+    ["slice_offset", {
+      target: "offset",
+      params: [{ name: "slice", type: tyMemSlice("f32") }],
+      returnType: tyI32(),
+      anySlice: true,
+    }],
+  ]);
+  for (const storage of Object.keys(SLICE_STORAGES)) {
+    const type = tyMemSlice(storage);
+    arenaBuiltins.set(`arena_${storage}`, {
+      target: `slice_${storage}`, params: [{ name: "length", type: tyI32() }], returnType: type,
+    });
+    // slice_f32(offset, length): the slice at a byte offset, as another thread or JavaScript made it.
+    arenaBuiltins.set(`slice_${storage}`, {
+      target: `at_${storage}`, params: [{ name: "offset", type: tyI32() }, { name: "length", type: tyI32() }], returnType: type,
+    });
+    const subslice = `subslice_${storage}`;
+    arenaBuiltins.set(subslice, {
+      target: subslice,
+      params: [
+        { name: "slice", type },
+        { name: "start", type: tyI32() },
+        { name: "length", type: tyI32() },
+      ],
+      returnType: type,
+    });
+  }
+  for (const [name, { target, ...signature }] of arenaBuiltins) {
+    const arena = `${ARENA_MODULE}.${target}`;
+    funcs.set(name, { ...signature, name, builtin: true, arena });
+  }
+  for (const [name, simd] of SIMD_BUILTINS) {
+    const params = simd.params.map((type) => ({ type }));
+    funcs.set(name, { name, builtin: true, simd, params, returnType: simd.returnType });
+  }
+  for (const info of funcs.values()) deepFreeze(info);
+  table = { funcs, arena: new Set(arenaBuiltins.keys()) };
+  builtinTables.set(wide, table);
+  return table;
+}
+
+function deepFreeze(x) {
+  if (x === null || typeof x !== "object" || Object.isFrozen(x)) return;
+  for (const key in x) deepFreeze(x[key]);
+  Object.freeze(x);
 }
 
 /**

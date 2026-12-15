@@ -95,7 +95,7 @@ Each stage is one commit or a few. Before each commit, the output for every test
 - The passes that read instructions should become 3 to 5 times faster. They are about 30% of compile time, so compiles should be 20 to 25% faster in all, with less garbage collection.
 - Stage 0 alone gives about 4.5%. Stage 2 gives most of the rest.
 - Measured: stage 0 made compiling the tests and examples about 6% faster, stage 1 changed nothing, stage 2 about 15% more (best of 8 runs, 1270 ms to about 1050 ms on a noisy machine), and stage 3 about 4% more.
-- The other half of compile time, checking types and emitting (`check-expressions.js`, `analyze.js`, `lower.js`, `link.js`), is not touched by this plan. It needs a plan of its own, starting with a profile of `checkExpression` and `typeOfExpr`.
+- The other half of compile time, checking types and emitting (`check-expressions.js`, `analyze.js`, `lower.js`, `link.js`), is not touched by this plan. [FRONTEND_PLAN.md](FRONTEND_PLAN.md) is its plan.
 
 ## Risks
 

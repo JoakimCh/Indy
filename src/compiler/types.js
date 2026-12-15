@@ -3,10 +3,18 @@ import { cloneTree } from "./ast.js";
 
 const BUILTIN_TYPE_NAMES = ["i32", "i64", "u32", "u64", "f32", "f64", "bool", "string", "Extern", "List", "Map", "Set", "Option", "Result"];
 
+/**
+ * A compile error in the program. Checking throws and catches many of these
+ * while it tries one reading of an expression and then another, so it makes
+ * them without a stack trace: the message and span say where the error is.
+ */
 export class TypeError extends Error {
   constructor(message, span) {
     const loc = span ? `${span.line}:${span.col}: ` : "";
+    const limit = Error.stackTraceLimit;
+    Error.stackTraceLimit = 0;
     super(loc + message);
+    Error.stackTraceLimit = limit;
     this.detail = message;
     this.span = span;
   }
