@@ -5,8 +5,8 @@
  * optimized build, the unoptimized build, and the JavaScript print the same
  * lines. The programs mix what the optimizer rewrites: small functions it
  * inlines, Options it keeps in locals, List pipelines it fuses, mut variables
- * that lambdas capture, structs, generics, loops of every form, and formatted
- * text.
+ * that lambdas capture, structs, generics, loops of every form, bools compared
+ * with == and !=, and formatted text.
  *
  *   node scripts/test_fuzz.mjs                  (the fixed seeds CI runs)
  *   node scripts/test_fuzz.mjs --seeds 2000     (more, from seed 1)
@@ -72,7 +72,7 @@ const fmt = (v, { zero, width, base, align }) => {
 };
 `;
 
-const emptyScope = () => ({ ints: [], lists: [], points: [], lambdas: [], pushable: [], maps: [], mutableMaps: [], strings: [] });
+const emptyScope = () => ({ ints: [], bools: [], lists: [], points: [], lambdas: [], pushable: [], maps: [], mutableMaps: [], strings: [] });
 const copyScope = (scope) => Object.fromEntries(Object.entries(scope).map(([k, v]) => [k, [...v]]));
 
 class Program {
@@ -259,7 +259,22 @@ class Program {
       const v = this.chance(0.5);
       return { i: String(v), j: String(v) };
     }
-    const choice = this.below(13);
+    const choice = this.below(16);
+    if (choice >= 13) {
+      // bools compared with == and !=, and bool locals.
+      if (choice === 13) {
+        if (scope.bools.length && this.chance(0.6)) {
+          const v = this.pick(scope.bools);
+          return { i: v.name, j: v.name };
+        }
+        const x = this.int(scope, d);
+        return { i: `odd(${x.i})`, j: `odd(${x.j})` };
+      }
+      const op = this.pick(["==", "!="]);
+      const x = choice === 15 && scope.bools.length ? (() => { const v = this.pick(scope.bools); return { i: v.name, j: v.name }; })() : this.bool(scope, d);
+      const y = this.chance(0.3) ? (this.chance(0.5) ? { i: "true", j: "true" } : { i: "false", j: "false" }) : this.bool(scope, d);
+      return { i: `(${x.i} ${op} ${y.i})`, j: `(${x.j} ${op === "==" ? "===" : "!=="} ${y.j})` };
+    }
     if (choice < 6) {
       const op = this.pick(["<", "<=", ">", ">=", "==", "!="]);
       const x = this.int(scope, d);
@@ -414,7 +429,7 @@ class Program {
   }
 
   statement(scope, depth, flags) {
-    const choice = this.below(40);
+    const choice = this.below(45);
     const muts = scope.ints.filter((v) => v.mut);
     const nest = depth < 3;
     if (choice < 5) {
@@ -673,6 +688,31 @@ class Program {
       this.line(depth + 1, `Err(${v}) => print("error: " + ${v})`, `else print("error: " + ${tmp}.e); }`);
       return;
     }
+    if (choice === 40 || choice === 41) {
+      // A bool local, sometimes mut and sometimes typed.
+      const mut = this.chance(0.5);
+      const name = this.fresh("flag");
+      const b = this.bool(scope, 2);
+      const typed = this.chance(0.3) ? ": bool" : "";
+      this.line(depth, `${mut ? "mut" : "let"} ${name}${typed} = ${b.i}`, `let ${name} = ${b.j};`);
+      scope.bools.push({ name, mut });
+      return;
+    }
+    const mutBools = scope.bools.filter((v) => v.mut);
+    if (choice === 43 && scope.bools.length && !flags.inHelper) {
+      const v = this.pick(scope.bools);
+      const b = this.bool(scope, 2);
+      const op = this.pick(["==", "!="]);
+      this.line(depth, `print(${v.name} ${op} ${b.i})`, `print(${v.name} ${op}= ${b.j});`);
+      return;
+    }
+    if (choice >= 42 && mutBools.length) {
+      const v = this.pick(mutBools);
+      const b = this.bool(scope, 2);
+      if (this.chance(0.5)) this.line(depth, `${v.name} = ${b.i}`, `${v.name} = ${b.j};`);
+      else this.line(depth, `${v.name} = ${v.name} != ${b.i}`, `${v.name} = ${v.name} !== ${b.j};`);
+      return;
+    }
     const e = this.int(scope, 3);
     if (!flags.inHelper) this.line(depth, `print(${e.i})`, `print(${e.j});`);
   }
@@ -704,6 +744,10 @@ class Program {
     this.line(0, "fn pick[T](c: bool, a: T, b: T) -> T", null);
     this.line(1, "if c then a else b", null);
     this.line(0, "", null);
+    this.line(0, "fn odd(n: i32) -> bool", null);
+    this.line(1, "(n & 1) != 0", null);
+    this.line(0, "", null);
+    this.js.push("const odd = (n) => (n & 1) !== 0;");
     this.line(0, "fn twice[T](f: fn(T) -> T, x: T) -> T", null);
     this.line(1, "f(f(x))", null);
     this.line(0, "", null);
@@ -755,6 +799,12 @@ class Program {
       this.line(1, `mut xs: List[i32] = [${items.map((x) => x.i).join(", ")}]`, `const xs = [${items.map((x) => x.j).join(", ")}];`);
       start.lists.push("xs");
       start.pushable.push("xs");
+    }
+    // Many have a bool, so bool comparisons are common too.
+    if (this.chance(0.5)) {
+      const b = this.bool(start, 2);
+      this.line(1, `mut flag = ${b.i}`, `let flag = ${b.j};`);
+      start.bools.push({ name: "flag", mut: true });
     }
     this.block(start, 1, 6 + this.below(10));
     this.line(0, "", "}");
