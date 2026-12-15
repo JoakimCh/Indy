@@ -8,7 +8,7 @@
  * that lambdas capture, structs, generics, loops of every form, bools compared
  * with == and !=, formatted text, i64 and u64 arithmetic (as BigInt in the
  * JavaScript), f64 and f32 arithmetic, constant divisors, rotates, bit counts,
- * loads and stores in linear memory, and arena slices. A few slice indices
+ * loads and stores in linear memory, integer vectors, and arena slices. A few slice indices
  * reach past the end on purpose: both sides then panic with the same message.
  *
  *   node scripts/test_fuzz.mjs                  (the fixed seeds CI runs)
@@ -44,6 +44,55 @@ function mulberry32(seed) {
 const PRELUDE = `
 const out = [];
 const print = (v) => out.push(String(v));
+// SIMD: a vector is an array of its lanes, each kept as a signed value.
+const sx = (w, x) => (w === 32 ? x | 0 : (x << (32 - w)) >> (32 - w));
+const ux = (w, x) => (w === 32 ? x >>> 0 : x & ((1 << w) - 1));
+const clamp = (x, lo, hi) => Math.min(hi, Math.max(lo, x));
+const vsplat = (w, x) => new Array(128 / w).fill(sx(w, x));
+const vload = (w, s, k) => Array.from(s.slice(k, k + 128 / w), (x) => sx(w, x));
+const vstore = (s, k, v) => v.forEach((x, i) => { s[k + i] = x; });
+const vzip = (w, a, b, f) => a.map((x, i) => sx(w, f(x, b[i], w)));
+const vmap = (w, a, f) => a.map((x) => sx(w, f(x, w)));
+const BIN = {
+  add: (x, y) => x + y, sub: (x, y) => x - y, mul: (x, y) => Math.imul(x, y),
+  and: (x, y) => x & y, or: (x, y) => x | y, xor: (x, y) => x ^ y, and_not: (x, y) => x & ~y,
+  min: (x, y) => Math.min(x, y), max: (x, y) => Math.max(x, y),
+  min_u: (x, y, w) => (ux(w, x) <= ux(w, y) ? x : y), max_u: (x, y, w) => (ux(w, x) >= ux(w, y) ? x : y),
+  add_sat: (x, y, w) => clamp(x + y, -(2 ** (w - 1)), 2 ** (w - 1) - 1),
+  sub_sat: (x, y, w) => clamp(x - y, -(2 ** (w - 1)), 2 ** (w - 1) - 1),
+  add_sat_u: (x, y, w) => clamp(ux(w, x) + ux(w, y), 0, 2 ** w - 1),
+  sub_sat_u: (x, y, w) => clamp(ux(w, x) - ux(w, y), 0, 2 ** w - 1),
+  avgr_u: (x, y, w) => (ux(w, x) + ux(w, y) + 1) >>> 1,
+  q15mulr_sat: (x, y) => clamp((x * y + 16384) >> 15, -32768, 32767),
+};
+const UN = { abs: (x) => Math.abs(x), neg: (x) => -x, not: (x) => ~x, popcnt: (x, w) => popcnt32(ux(w, x)) };
+const vshift = (w, a, n, op) => a.map((x) => sx(w, op === "shl" ? x << (n & (w - 1)) : op === "shr" ? x >> (n & (w - 1)) : ux(w, x) >>> (n & (w - 1))));
+const CMP = {
+  eq: (x, y) => x === y, ne: (x, y) => x !== y, lt: (x, y) => x < y, le: (x, y) => x <= y, gt: (x, y) => x > y, ge: (x, y) => x >= y,
+  lt_u: (x, y, w) => ux(w, x) < ux(w, y), le_u: (x, y, w) => ux(w, x) <= ux(w, y),
+  gt_u: (x, y, w) => ux(w, x) > ux(w, y), ge_u: (x, y, w) => ux(w, x) >= ux(w, y),
+};
+const vcmp = (w, a, b, op) => a.map((x, i) => (CMP[op](x, b[i], w) ? -1 : 0));
+const vselect = (a, b, m) => a.map((x, i) => (m[i] ? x : b[i]));
+const vreplace = (w, a, k, x) => a.map((y, i) => (i === k ? sx(w, x) : y));
+const toBytes = (w, a) => a.flatMap((x) => Array.from({ length: w / 8 }, (_, i) => sx(8, x >> (8 * i))));
+const fromBytes = (w, b) => Array.from({ length: 128 / w }, (_, i) => {
+  let x = 0;
+  for (let k = w / 8 - 1; k >= 0; k--) x = (x << 8) | ux(8, b[i * (w / 8) + k]);
+  return sx(w, x);
+});
+const vbits = (from, to, a) => fromBytes(to, toBytes(from, a));
+const vextend = (hw, a, high, u) => a.slice(high ? a.length / 2 : 0, high ? a.length : a.length / 2).map((x) => (u ? ux(hw, x) : x));
+const vextmul = (hw, a, b, high, u) => {
+  const y = vextend(hw, b, high, u);
+  return vextend(hw, a, high, u).map((x, i) => sx(2 * hw, x * y[i]));
+};
+const vextadd = (hw, a, u) => Array.from({ length: a.length / 2 }, (_, i) => (u ? ux(hw, a[2 * i]) + ux(hw, a[2 * i + 1]) : a[2 * i] + a[2 * i + 1]));
+const vdot = (a, b) => Array.from({ length: 4 }, (_, i) => (a[2 * i] * b[2 * i] + a[2 * i + 1] * b[2 * i + 1]) | 0);
+const vnarrow = (w, a, b, u) => [...a, ...b].map((x) => sx(w, u ? clamp(x, 0, 2 ** w - 1) : clamp(x, -(2 ** (w - 1)), 2 ** (w - 1) - 1)));
+const vshuffle = (a, b, lanes) => lanes.map((l) => (l < 16 ? a[l] : b[l - 16]));
+const vswizzle = (a, s) => s.map((x) => (ux(8, x) < 16 ? a[ux(8, x)] : 0));
+const vbitmask = (a) => a.reduce((m, x, i) => (x < 0 ? m | (1 << i) : m), 0);
 // A slice index outside the slice stops the program, as in Indy.
 class Panic extends Error {}
 const at = (s, i) => {
@@ -104,7 +153,16 @@ const fmt = (v, { zero, width, base, align }) => {
 };
 `;
 
-const emptyScope = () => ({ ints: [], wides: [], floats: [], bools: [], lists: [], points: [], lambdas: [], pushable: [], maps: [], mutableMaps: [], strings: [], slices: [] });
+const emptyScope = () => ({ ints: [], wides: [], floats: [], bools: [], lists: [], points: [], lambdas: [], pushable: [], maps: [], mutableMaps: [], strings: [], slices: [], vecs: [] });
+// The integer vector shapes: lane width, mask, the slice they load from,
+// and the shapes with half and double the lane width.
+const SHAPES = {
+  i32x4: { w: 32, mask: "mask32x4", slice: "i32", half: "i16x8", double: null },
+  i16x8: { w: 16, mask: "mask16x8", slice: "i16", half: "i8x16", double: "i32x4" },
+  i8x16: { w: 8, mask: "mask8x16", slice: "u8", half: null, double: "i16x8" },
+};
+const SHAPE_OF_MASK = { mask32x4: "i32x4", mask16x8: "i16x8", mask8x16: "i8x16" };
+
 const copyScope = (scope) => Object.fromEntries(Object.entries(scope).map(([k, v]) => [k, [...v]]));
 
 class Program {
@@ -156,6 +214,7 @@ class Program {
     const d = depth - 1;
     if (scope.lists.length && this.chance(0.12)) return this.listInt(scope, depth - 1);
     if (scope.slices.length && this.chance(0.06)) return this.sliceRead(scope, d);
+    if (this.simd && depth >= 2 && this.chance(0.05)) return this.vecInt(scope, d);
     const choice = this.below(42);
     const a = () => this.int(scope, d);
     if (choice >= 34) return this.intMore(choice, scope, d);
@@ -432,6 +491,200 @@ class Program {
     this.line(depth, `${at.i} ${op} ${s.kind === "u8" ? `u32(${value.i})` : value.i}`, `{ const ${k} = ${at.j}; ${s.name}[${k}] = ${s.kind === "i64" ? `W(${next})` : `(${next})`}; }`);
   }
 
+  // --- SIMD: integer vectors and masks; the twin is an array of lanes -----
+
+  vec(shape, scope, depth) {
+    const { w, half, double } = SHAPES[shape];
+    const d = depth - 1;
+    const v = () => this.vec(shape, scope, d);
+    if (depth <= 0 || this.chance(0.2)) {
+      const locals = scope.vecs.filter((x) => x.shape === shape);
+      if (locals.length && this.chance(0.6)) {
+        const x = this.pick(locals);
+        return { i: x.name, j: x.name };
+      }
+      const slices = scope.slices.filter((s) => s.kind === SHAPES[shape].slice);
+      const x = this.int(scope, 1);
+      if (slices.length && this.chance(0.4)) {
+        const s = this.pick(slices);
+        return { i: `${shape}_load(${s.name}, ${x.i} & 31)`, j: `vload(${w}, ${s.name}, ${x.j} & 31)` };
+      }
+      return { i: `${shape}_splat(${x.i})`, j: `vsplat(${w}, ${x.j})` };
+    }
+    const choice = this.below(11);
+    if (choice < 3) {
+      const ops = ["add", "sub", "and", "or", "xor", "and_not", "min", "max", "min_u", "max_u"];
+      if (shape !== "i8x16") ops.push("mul");
+      if (shape !== "i32x4") ops.push("add_sat", "sub_sat", "add_sat_u", "sub_sat_u", "avgr_u");
+      if (shape === "i16x8") ops.push("q15mulr_sat");
+      const op = this.pick(ops);
+      const a = v();
+      const b = v();
+      const sym = { add: "+", sub: "-", mul: "*", and: "&", or: "|", xor: "^" }[op];
+      const i = sym && this.chance(0.5) ? `(${a.i} ${sym} ${b.i})` : `${shape}_${op}(${a.i}, ${b.i})`;
+      return { i, j: `vzip(${w}, ${a.j}, ${b.j}, BIN.${op})` };
+    }
+    if (choice === 3) {
+      const op = this.pick(shape === "i8x16" ? ["abs", "neg", "not", "popcnt"] : ["abs", "neg", "not"]);
+      const a = v();
+      return { i: `${shape}_${op}(${a.i})`, j: `vmap(${w}, ${a.j}, UN.${op})` };
+    }
+    if (choice === 4) {
+      const op = this.pick(["shl", "shr", "shr_u"]);
+      const a = v();
+      const n = this.int(scope, 1);
+      return { i: `${shape}_${op}(${a.i}, ${n.i})`, j: `vshift(${w}, ${a.j}, ${n.j}, "${op}")` };
+    }
+    if (choice === 5) {
+      const a = v();
+      const b = v();
+      const m = this.mask(SHAPES[shape].mask, scope, d);
+      return { i: `${shape}_select(${a.i}, ${b.i}, ${m.i})`, j: `vselect(${a.j}, ${b.j}, ${m.j})` };
+    }
+    if (choice === 6) {
+      const a = v();
+      const k = this.below(128 / w);
+      const x = this.int(scope, 1);
+      return { i: `${shape}_replace_lane(${a.i}, ${k}, ${x.i})`, j: `vreplace(${w}, ${a.j}, ${k}, ${x.j})` };
+    }
+    if (choice === 7) {
+      const from = this.pick(Object.keys(SHAPES));
+      const a = this.vec(from, scope, d);
+      return { i: `${shape}_bits(${a.i})`, j: `vbits(${SHAPES[from].w}, ${w}, ${a.j})` };
+    }
+    const u = this.chance(0.5);
+    const us = u ? "_u" : "";
+    if (choice === 8 && half) {
+      // Wider lanes from a vector with half their width.
+      const hw = w / 2;
+      const a = this.vec(half, scope, d);
+      const high = this.chance(0.5);
+      const part = high ? "high" : "low";
+      const kind = this.below(4);
+      if (kind === 0) return { i: `${shape}_extend_${part}${us}(${a.i})`, j: `vextend(${hw}, ${a.j}, ${high}, ${u})` };
+      if (kind === 3) return { i: `${shape}_extadd_pairwise${us}(${a.i})`, j: `vextadd(${hw}, ${a.j}, ${u})` };
+      const b = this.vec(half, scope, d);
+      if (kind === 2 && shape === "i32x4") return { i: `i32x4_dot_i16x8(${a.i}, ${b.i})`, j: `vdot(${a.j}, ${b.j})` };
+      return { i: `${shape}_extmul_${part}${us}(${a.i}, ${b.i})`, j: `vextmul(${hw}, ${a.j}, ${b.j}, ${high}, ${u})` };
+    }
+    if (choice === 9 && double) {
+      const a = this.vec(double, scope, d);
+      const b = this.vec(double, scope, d);
+      return { i: `${shape}_narrow${us}(${a.i}, ${b.i})`, j: `vnarrow(${w}, ${a.j}, ${b.j}, ${u})` };
+    }
+    if (shape === "i8x16" && choice >= 8) {
+      const a = v();
+      const b = v();
+      if (this.chance(0.5)) return { i: `i8x16_swizzle(${a.i}, ${b.i})`, j: `vswizzle(${a.j}, ${b.j})` };
+      const lanes = Array.from({ length: 16 }, () => this.below(32));
+      return { i: `i8x16_shuffle(${a.i}, ${b.i}, ${lanes.join(", ")})`, j: `vshuffle(${a.j}, ${b.j}, [${lanes.join(", ")}])` };
+    }
+    return this.vec(shape, scope, 0);
+  }
+
+  // A mask: a comparison of two vectors, or masks combined.
+  mask(mask, scope, depth) {
+    const shape = SHAPE_OF_MASK[mask];
+    const { w } = SHAPES[shape];
+    const d = depth - 1;
+    if (depth > 0 && this.chance(0.3)) {
+      const op = this.pick(["and", "or", "not"]);
+      const a = this.mask(mask, scope, d);
+      if (op === "not") return { i: `${mask}_not(${a.i})`, j: `vmap(${w}, ${a.j}, UN.not)` };
+      const b = this.mask(mask, scope, d);
+      return { i: `${mask}_${op}(${a.i}, ${b.i})`, j: `vzip(${w}, ${a.j}, ${b.j}, BIN.${op})` };
+    }
+    const op = this.pick(["eq", "ne", "lt", "le", "gt", "ge", "lt_u", "le_u", "gt_u", "ge_u"]);
+    const a = this.vec(shape, scope, d);
+    const b = this.vec(shape, scope, d);
+    return { i: `${shape}_${op}(${a.i}, ${b.i})`, j: `vcmp(${w}, ${a.j}, ${b.j}, "${op}")` };
+  }
+
+  // An i32 from a vector or a mask.
+  vecInt(scope, d) {
+    const shape = this.pick(Object.keys(SHAPES));
+    const { w, mask } = SHAPES[shape];
+    const choice = this.below(4);
+    if (choice < 2) {
+      const a = this.vec(shape, scope, d);
+      const k = this.below(128 / w);
+      const u = w < 32 && this.chance(0.4);
+      return { i: `${shape}_extract_lane${u ? "_u" : ""}(${a.i}, ${k})`, j: u ? `ux(${w}, ${a.j}[${k}])` : `${a.j}[${k}]` };
+    }
+    if (choice === 2) {
+      const a = this.vec(shape, scope, d);
+      return { i: `${shape}_bitmask(${a.i})`, j: `vbitmask(${a.j})` };
+    }
+    const m = this.mask(mask, scope, d);
+    return { i: `${mask}_bitmask(${m.i})`, j: `vbitmask(${m.j})` };
+  }
+
+  vecBool(scope, d) {
+    const shape = this.pick(Object.keys(SHAPES));
+    const { mask } = SHAPES[shape];
+    if (this.chance(0.4)) {
+      const a = this.vec(shape, scope, d);
+      return { i: `${shape}_all_true(${a.i})`, j: `${a.j}.every((x) => x !== 0)` };
+    }
+    const m = this.mask(mask, scope, d);
+    const f = this.pick(["any", "all"]);
+    return { i: `${mask}_${f}(${m.i})`, j: `${m.j}.${f === "any" ? "some" : "every"}((x) => x !== 0)` };
+  }
+
+  // A vector local, an update of one, a store, a vector loop over a slice,
+  // or a print of something read from a vector.
+  vecStatement(scope, depth) {
+    const shape = this.pick(Object.keys(SHAPES));
+    const { w } = SHAPES[shape];
+    const lanes = 128 / w;
+    const muts = scope.vecs.filter((x) => x.mut);
+    const slices = scope.slices.filter((s) => s.kind === SHAPES[shape].slice);
+    const choice = this.below(5);
+    if (choice === 1 && muts.length) {
+      const x = this.pick(muts);
+      const xw = SHAPES[x.shape].w;
+      const e = this.vec(x.shape, scope, 2);
+      if (this.chance(0.5)) this.line(depth, `${x.name} = ${e.i}`, `${x.name} = ${e.j};`);
+      else this.line(depth, `${x.name} = ${x.name} ^ ${e.i}`, `${x.name} = vzip(${xw}, ${x.name}, ${e.j}, BIN.xor);`);
+      return;
+    }
+    if (choice === 2 && slices.length) {
+      const s = this.pick(slices);
+      const x = this.int(scope, 2);
+      const e = this.vec(shape, scope, 2);
+      this.line(depth, `${shape}_store(${s.name}, ${x.i} & 31, ${e.i})`, `vstore(${s.name}, ${x.j} & 31, ${e.j});`);
+      return;
+    }
+    if (choice === 3 && slices.length) {
+      // A loop the way vector code is written: a vector accumulator over a slice.
+      const s = this.pick(slices);
+      const acc = this.fresh("vacc");
+      const i = this.fresh("i");
+      const op = this.pick(["+", "^", "max"]);
+      this.line(depth, `mut ${acc} = ${shape}_splat(0)`, `let ${acc} = vsplat(${w}, 0);`);
+      this.line(depth, `for ${i} in 0..${s.name}.len / ${lanes}`, `for (let ${i} = 0; ${i} < ${s.length / lanes}; ${i}++) {`);
+      const load = `${shape}_load(${s.name}, ${i} * ${lanes})`;
+      const jload = `vload(${w}, ${s.name}, ${i} * ${lanes})`;
+      const fn = { "+": "add", "^": "xor", max: "max" }[op];
+      const next = op === "max" ? `${shape}_max(${acc}, ${load})` : `${acc} ${op} ${load}`;
+      this.line(depth + 1, `${acc} = ${next}`, `${acc} = vzip(${w}, ${acc}, ${jload}, BIN.${fn});`);
+      this.line(depth, "", "}");
+      this.indy.pop();
+      scope.vecs.push({ name: acc, shape, mut: true });
+      return;
+    }
+    if (choice === 4) {
+      const e = this.vecInt(scope, 3);
+      this.line(depth, `print(${e.i})`, `print(${e.j});`);
+      return;
+    }
+    const name = this.fresh("vec");
+    const mut = this.chance(0.5);
+    const e = this.vec(shape, scope, 3);
+    this.line(depth, `${mut ? "mut" : "let"} ${name} = ${e.i}`, `let ${name} = ${e.j};`);
+    scope.vecs.push({ name, shape, mut });
+  }
+
   // An i64 expression; its JavaScript twin is a BigInt.
   wide(scope, depth) {
     const d = depth - 1;
@@ -576,6 +829,7 @@ class Program {
       const v = this.chance(0.5);
       return { i: String(v), j: String(v) };
     }
+    if (this.simd && depth >= 2 && this.chance(0.05)) return this.vecBool(scope, d);
     const choice = this.below(18);
     if (choice === 16) {
       const op = this.pick(["<", "<=", ">", ">=", "==", "!="]);
@@ -763,6 +1017,10 @@ class Program {
   statement(scope, depth, flags) {
     if (scope.slices.length && this.chance(0.12)) {
       this.sliceStatement(scope, depth);
+      return;
+    }
+    if (this.simd && this.chance(0.1)) {
+      this.vecStatement(scope, depth);
       return;
     }
     const choice = this.below(53);
@@ -1245,6 +1503,8 @@ class Program {
         start.slices.push({ name, kind, length });
       }
     }
+    // Some use integer vectors, in main only.
+    this.simd = this.chance(0.35);
     this.block(start, 1, 6 + this.below(10));
     this.line(0, "", "}");
     this.indy.pop();
