@@ -8,7 +8,8 @@
  * that lambdas capture, structs, generics, loops of every form, bools compared
  * with == and !=, formatted text, i64 and u64 arithmetic (as BigInt in the
  * JavaScript), f64 and f32 arithmetic, constant divisors, rotates, bit counts,
- * loads and stores in linear memory, vectors of every shape, and arena slices. A few slice indices
+ * loads and stores in linear memory, vectors of every shape, arena slices,
+ * and a module block that holds the helpers. A few slice indices
  * reach past the end on purpose: both sides then panic with the same message.
  *
  *   node scripts/test_fuzz.mjs                  (the fixed seeds CI runs)
@@ -235,6 +236,11 @@ class Program {
     this.js = [];
     this.helpers = [];
     this.maybes = [];
+    // A module block around the helpers: lines inside are indented one
+    // more, and inside it names are written without "lib.".
+    this.base = 0;
+    this.lib = null;
+    this.inLib = false;
   }
   below(n) {
     return Math.floor(this.random() * n);
@@ -252,7 +258,7 @@ class Program {
   }
   // A line in both languages, at an indent depth.
   line(depth, indy, js) {
-    this.indy.push("  ".repeat(depth) + indy);
+    this.indy.push("  ".repeat(depth + this.base) + indy);
     if (js !== null) this.js.push("  ".repeat(depth) + js);
   }
 
@@ -265,8 +271,14 @@ class Program {
   }
 
   int(scope, depth) {
+    if (this.inLib) return this.libInt(scope, depth);
     const vars = scope.ints;
     if (depth <= 0 || this.chance(0.25)) {
+      if (this.lib && this.chance(0.08)) {
+        // The module's const, or its shared counter.
+        const name = this.pick(["K", "ticks"]);
+        return { i: this.inLib ? name : `${this.lib}.${name}`, j: `lib_${name}` };
+      }
       if (vars.length && this.chance(0.7)) {
         const v = this.pick(vars);
         return { i: v.name, j: v.name };
@@ -324,7 +336,8 @@ class Program {
     if (choice < 15 && this.helpers.length) {
       const h = this.pick(this.helpers);
       const args = h.params.map(() => a());
-      return { i: `${h.name}(${args.map((x) => x.i).join(", ")})`, j: `${h.name}(${args.map((x) => x.j).join(", ")})` };
+      const name = this.lib && !this.inLib ? `${this.lib}.${h.name}` : h.name;
+      return { i: `${name}(${args.map((x) => x.i).join(", ")})`, j: `${h.name}(${args.map((x) => x.j).join(", ")})` };
     }
     if (choice < 16 && scope.lambdas.length) {
       const f = this.pick(scope.lambdas);
@@ -1004,6 +1017,51 @@ class Program {
     scope.vecs.push({ name, shape: "f32x4", mut });
   }
 
+  // An i32 inside the module, which sees only its own names: arithmetic,
+  // its const and counter, its private mix, and the helpers before.
+  libInt(scope, depth) {
+    if (depth <= 0 || this.chance(0.3)) {
+      if (scope.ints.length && this.chance(0.6)) {
+        const v = this.pick(scope.ints);
+        return { i: v.name, j: v.name };
+      }
+      if (this.chance(0.3)) {
+        const name = this.pick(["K", "ticks"]);
+        return { i: name, j: `lib_${name}` };
+      }
+      return this.literal();
+    }
+    const d = depth - 1;
+    const a = () => this.libInt(scope, d);
+    const choice = this.below(7);
+    if (choice < 2) {
+      const op = this.pick(["+", "-", "*", "&", "|", "^"]);
+      const x = a();
+      const y = a();
+      return { i: `(${x.i} ${op} ${y.i})`, j: op === "*" ? `Math.imul(${x.j}, ${y.j})` : `((${x.j} ${op} ${y.j}) | 0)` };
+    }
+    if (choice === 2) {
+      const op = this.pick(["<<", ">>", ">>>"]);
+      const x = a();
+      const k = this.below(32);
+      return { i: `(${x.i} ${op} ${k})`, j: `((${x.j} ${op} ${k}) | 0)` };
+    }
+    if (choice === 3 && this.helpers.length) {
+      const h = this.pick(this.helpers);
+      const args = h.params.map(() => a());
+      return { i: `${h.name}(${args.map((x) => x.i).join(", ")})`, j: `${h.name}(${args.map((x) => x.j).join(", ")})` };
+    }
+    if (choice === 4) {
+      const x = a();
+      return { i: `mix(${x.i})`, j: `lib_mix(${x.j})` };
+    }
+    const x = a();
+    const y = a();
+    const p = a();
+    const q = a();
+    return { i: `(if ${x.i} < ${y.i} then ${p.i} else ${q.i})`, j: `(${x.j} < ${y.j} ? ${p.j} : ${q.j})` };
+  }
+
   // An i32 from a vector or a mask.
   vecInt(scope, d) {
     if (this.chance(0.15)) {
@@ -1467,6 +1525,20 @@ class Program {
       this.vecStatement(scope, depth);
       return;
     }
+    // The module's counter changes only in statements of main, never inside
+    // an expression, so no lambda in a List pipeline sees it change.
+    if (this.lib && !flags.inHelper && this.chance(0.06)) {
+      const e = this.int(scope, 2);
+      const choice = this.below(4);
+      if (choice === 0) {
+        const v = this.fresh("v");
+        this.line(depth, `let ${v} = lib.bump(${e.i})`, `let ${v} = lib_bump(${e.j});`);
+        scope.ints.push({ name: v, mut: false });
+      } else if (choice === 1) this.line(depth, `lib.ticks = ${e.i}`, `lib_ticks = ${e.j};`);
+      else if (choice === 2) this.line(depth, `lib.ticks += ${e.i}`, `lib_ticks = (lib_ticks + ${e.j}) | 0;`);
+      else this.line(depth, "print(lib.ticks)", "print(lib_ticks);");
+      return;
+    }
     const choice = this.below(53);
     if (choice >= 45) {
       this.statementMore(choice, scope, depth, flags);
@@ -1900,11 +1972,30 @@ class Program {
     this.line(1, `Some(v * 3 + 1)`, "return (Math.imul(v, 3) + 1) | 0;");
     this.line(0, "", "}");
 
+    // Sometimes the helpers live in a module, with a const, a counter that
+    // main changes, and a private function only they can call.
+    if (this.chance(0.4)) {
+      this.lib = "lib";
+      const k = this.literal();
+      this.line(0, "module lib", null);
+      this.base = 1;
+      this.inLib = true;
+      this.line(0, `pub const K: i32 = ${k.i}`, `const lib_K = ${k.j};`);
+      this.line(0, "pub mut ticks: i32 = 0", "let lib_ticks = 0;");
+      this.line(0, "", null);
+      this.line(0, "fn mix(n: i32) -> i32", "function lib_mix(n) {");
+      this.line(1, "(n ^ K) * 31 + ticks", "return (Math.imul(n ^ lib_K, 31) + lib_ticks) | 0;");
+      this.line(0, "", "}");
+      this.line(0, "pub fn bump(n: i32) -> i32", "function lib_bump(n) {");
+      this.line(1, "ticks += n", "lib_ticks = (lib_ticks + n) | 0;");
+      this.line(1, "ticks", "return lib_ticks;");
+      this.line(0, "", "}");
+    }
     // Small functions the optimizer inlines, each calling only those before it.
     for (let h = this.below(4); h >= 0; h--) {
       const name = this.fresh("f");
       const params = ["a", "b"].slice(0, 1 + this.below(2));
-      this.line(0, `fn ${name}(${params.map((p) => `${p}: i32`).join(", ")}) -> i32`, `function ${name}(${params.join(", ")}) {`);
+      this.line(0, `${this.lib ? "pub " : ""}fn ${name}(${params.map((p) => `${p}: i32`).join(", ")}) -> i32`, `function ${name}(${params.join(", ")}) {`);
       const inner = { ...emptyScope(), ints: params.map((p) => ({ name: p, mut: false })) };
       for (let n = this.below(3); n > 0; n--) {
         const v = this.fresh("v");
@@ -1913,13 +2004,31 @@ class Program {
         this.line(1, `${mut ? "mut" : "let"} ${v} = ${e.i}`, `let ${v} = ${e.j};`);
         inner.ints.push({ name: v, mut });
       }
-      // Some have control flow: branches, loops, and early returns.
-      for (let n = this.chance(0.5) ? this.below(4) : 0; n > 0; n--) this.statement(inner, 1, { inHelper: true, inLoop: false });
+      // Some have control flow: branches, loops, and early returns. Inside
+      // the module, a counting loop instead.
+      if (this.inLib) {
+        if (this.chance(0.5)) {
+          const acc = this.fresh("acc");
+          const i = this.fresh("i");
+          const n = this.libInt(inner, 1);
+          this.line(1, `mut ${acc} = 0`, `let ${acc} = 0;`);
+          this.line(1, `for ${i} in 0..(${n.i} & 7)`, `for (let ${i} = 0; ${i} < (${n.j} & 7); ${i}++) {`);
+          const e = this.libInt({ ...inner, ints: [...inner.ints, { name: i, mut: false }, { name: acc, mut: false }] }, 2);
+          this.line(2, `${acc} = ${e.i}`, `${acc} = ${e.j};`);
+          this.line(1, "", "}");
+          this.indy.pop();
+          inner.ints.push({ name: acc, mut: false });
+        }
+      } else {
+        for (let n = this.chance(0.5) ? this.below(4) : 0; n > 0; n--) this.statement(inner, 1, { inHelper: true, inLoop: false });
+      }
       const r = this.int(inner, 3);
       this.line(1, r.i, `return ${r.j};`);
       this.line(0, "", "}");
       this.helpers.push({ name, params });
     }
+    this.base = 0;
+    this.inLib = false;
 
     this.line(0, "fn main()", "function main() {");
     // Most programs start with a List, so pipelines are common.
