@@ -28,15 +28,16 @@ export function arrayToSet(node, listType) {
   return object;
 }
 
-/** [1, 2, 3] where a List is wanted: List(items: [1, 2, 3], len: 3). */
+/** [1, 2, 3] where a List is wanted: List(_items: [1, 2, 3], len: 3). */
 export function arrayToList(node, listName) {
   const span = node.span;
   const items = { kind: "ArrayLit", elements: node.elements, span };
   return replaceNode(node, {
     kind: "StructNew",
     name: listName,
+    internal: true,
     args: [
-      { kind: "LabeledArg", name: "items", value: items, span },
+      { kind: "LabeledArg", name: "_items", value: items, span },
       { kind: "LabeledArg", name: "len", value: { kind: "IntLit", value: items.elements.length, span }, span },
     ],
     span,

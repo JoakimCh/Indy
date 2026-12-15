@@ -691,8 +691,28 @@ function visibleNames(env, ctx) {
 }
 
 /** The fields a value of this type has: read without parentheses. */
+// What src/indy-stdlib.js gives from JavaScript: math Wasm has no instruction for, and time.
+const JS_MATH = Object.fromEntries([
+  ...["sin", "cos", "tan", "exp", "log", "log2", "log10"].map((f) => [f, "(x: f64) -> f64"]),
+  ["pow", "(a: f64, b: f64) -> f64"],
+  ["atan2", "(y: f64, x: f64) -> f64"],
+  ["random", "() -> f64"],
+  ["now_ms", "() -> f64"],
+]);
+
+/** A struct of a library (List, Map, Set): its fields are its own business. */
+export function libraryStruct(s, ctx) {
+  return !!s?.moduleName?.startsWith("$") && !ctx.currentModule?.startsWith("$");
+}
+
+/** The fields code here may read: a library struct's _fields are its own. */
+function visibleFields(s, ctx) {
+  const fields = s?.fields ?? [];
+  return libraryStruct(s, ctx) ? fields.filter((f) => !f.name.startsWith("_")) : fields;
+}
+
 function fieldNames(type, ctx) {
-  if (type?.kind === "struct") return (ctx.structs.get(type.name)?.fields ?? []).map((f) => f.name);
+  if (type?.kind === "struct") return visibleFields(ctx.structs.get(type.name), ctx).map((f) => f.name);
   if (type?.kind === "string" || type?.kind === "array") return ["len"];
   if (type?.kind === "memslice") return ["len", "offset"];
   return [];
@@ -709,7 +729,7 @@ function memberNames(type, ctx) {
   const names = [...(ctx.methods.get(methodKey(type))?.keys() ?? [])];
   if (type?.kind === "struct") {
     const def = ctx.structs.get(type.name);
-    names.push(...(def?.fields ?? []).map((f) => f.name));
+    names.push(...visibleFields(def, ctx).map((f) => f.name));
     if (def?.template) names.push(...(ctx.genericMethods.get(def.template.name)?.keys() ?? []));
   }
   if (type?.kind === "string" || type?.kind === "array") names.push("len");
@@ -739,6 +759,9 @@ function resolveCall(expr, env, ctx, tools) {
     }
     const oldConversion = !hit && /^(?:i32|i64|u32|u64|f64)_(i32|i64|u32|u64|f64)$/.exec(callee.name);
     if (oldConversion) err(`'${callee.name}' is gone: write ${oldConversion[1]}(x), which converts from any number type`, callee.span);
+    if (!hit && JS_MATH[callee.name]) {
+      err(`${callee.name} comes from JavaScript: declare it with extern fn ${callee.name}${JS_MATH[callee.name]}, as src/indy-stdlib.js provides`, callee.span);
+    }
     if (!hit) err(`unknown function '${callee.name}'${variantHint(callee.name, ctx) || didYouMean(callee.name, visibleNames(env, ctx))}`, callee.span);
   } else if (callee.kind === "Member") {
     const variant = variantRef(callee, env, ctx);
@@ -961,6 +984,11 @@ function checkExpression(expr, env, ctx, tools, expected) {
       const s = found.generic ? ctx.structs.get(structInstance(found, expr, env, ctx, tools, expected).name) : found;
       if (expr.typeArgs && !found.generic) err(`${found.shortName} takes no type arguments`, expr.span);
       if (s.enum) err(`${s.shortName} is an enum; make a value with ${s.shortName}.${s.enum.variants[0].name}`, expr.span);
+      if (libraryStruct(s, ctx) && expr.args.length && !expr.internal) {
+        const short = found.shortName ?? found.name;
+        const list = short === "List" ? ", or write [1, 2, 3] where a List is expected" : "";
+        err(`${short}(...) takes no values: ${short}[...]() makes an empty one${list}`, expr.span);
+      }
       const required = s.fields.filter((f) => !f.default).length;
       const positionalCount = expr.args.filter((a) => a.kind !== "LabeledArg").length;
       if (positionalCount && (expr.args.length > s.fields.length || s.fields.slice(expr.args.length).some((f) => !f.default))) {
@@ -1054,7 +1082,7 @@ function checkExpression(expr, env, ctx, tools, expected) {
       }
       if (objT.kind !== "struct") err(`${typeName(objT)} has no field '${expr.name}'${memberHint(expr.name, objT, ctx)}`, expr.span);
       const s = ctx.structs.get(objT.name);
-      const field = s.fields.find((f) => f.name === expr.name);
+      const field = (expr.internal ? s.fields : visibleFields(s, ctx)).find((f) => f.name === expr.name);
       if (!field && ctx.methods?.get(objT.name)?.has(expr.name)) {
         err(`'${expr.name}' is a method; call it with parentheses`, expr.span);
       }
@@ -1361,6 +1389,9 @@ function checkExpression(expr, env, ctx, tools, expected) {
           err(`use ${shape} comparison functions for vectors, such as ${shape}_eq and ${shape}_lt`, expr.span);
         }
         if (!typeEquals(lt, rt) && !(isNullable(lt) && typeEquals(unwrapNullable(lt), rt)) && !(isNullable(rt) && typeEquals(unwrapNullable(rt), lt))) {
+          // 1 < x < 10: the first comparison gives a bool.
+          const chained = expr.left.kind === "Binary" && ["<", ">", "<=", ">=", "==", "!="].includes(expr.left.op) && lt.kind === "bool";
+          if (chained) err(`comparisons do not chain: write a ${expr.left.op} b and b ${expr.op} c`, expr.span);
           err(`comparison type mismatch: ${typeName(lt)} and ${typeName(rt)}${conversionHint(rt, lt)}`, expr.span);
         }
         if (lt.kind === "enum" && expr.op !== "==" && expr.op !== "!=") err(`${typeName(lt)} values support only == and !=`, expr.span);

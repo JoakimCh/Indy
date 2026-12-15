@@ -98,7 +98,7 @@ export function fusePipeline(fn, call, receiver, env, ctx, tools, state) {
   const at = (depth, text) => lines.push("  ".repeat(depth) + text);
   for (const line of sink.pre ?? []) at(1, line);
   at(1, "for i in 0..self.len");
-  at(2, "let v0 = self.items[i]");
+  at(2, "let v0 = self._items[i]");
   let depth = 2;
   stages.forEach((stage, k) => {
     if (stage.name === "map") at(depth, `let v${k + 1} = f${k}(v${k})`);

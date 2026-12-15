@@ -1,1 +1,1 @@
-let type string != init i32
+is declared string, but its value is i32

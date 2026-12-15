@@ -13,7 +13,8 @@ for (const bits of [32, 64]) {
   const type = `i${bits}`;
   for (const [i, k] of constants.entries()) {
     arithmetic += `export fn mix${bits}_${i}(x: ${type}, y: ${type}) -> ${type}\n`;
-    arithmetic += `  ((x * ${k}) + (y << ${bits + 5})) ^ (x >> -3)\n`;
+    // A literal too big for the type is an error, so each is written as its bits at that width.
+    arithmetic += `  ((x * ${BigInt.asIntN(bits, k)}) + (y << ${bits + 5})) ^ (x >> -3)\n`;
   }
   arithmetic += `export fn div${bits}(x: ${type}, y: ${type}) -> ${type}\n  x / y\n`;
   arithmetic += `export fn rem${bits}(x: ${type}, y: ${type}) -> ${type}\n  x % y\n`;

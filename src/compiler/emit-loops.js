@@ -391,6 +391,7 @@ export function emitForRange(stmt, ctxx, state) {
   emitExpr(end);
   body.push({ op: "local.set", index: endLocal });
   const idx = addLocal(stmt.name, tyI32(), true, stmt.span);
+  mutableLocals.set(stmt.name, null); // the loop sets it; the body only reads it
   env.types.set(stmt.name, tyI32());
   body.push({ op: "local.set", index: idx });
   const rotate = ctxx.tools.optimize;
@@ -470,6 +471,7 @@ export function emitRuntimeStepRange(stmt, ctxx, state) {
   body.push({ op: "string.const", value: ctxx.tools.intern("the step after by is 0") });
   body.push({ op: "call_import", importKey: "env.__indy_panic" }, { op: "unreachable" }, { op: "end" });
   const idx = addLocal(stmt.name, tyI32(), true, stmt.span);
+  mutableLocals.set(stmt.name, null); // the loop sets it; the body only reads it
   env.types.set(stmt.name, tyI32());
   body.push({ op: "local.set", index: idx });
   const get = (index) => ({ op: "local.get", index });
@@ -518,6 +520,7 @@ export function emitSteppedRange(stmt, ctxx, state, step) {
   emitExpr(end);
   body.push({ op: "local.set", index: endLocal });
   const idx = addLocal(stmt.name, tyI32(), true, stmt.span);
+  mutableLocals.set(stmt.name, null); // the loop sets it; the body only reads it
   env.types.set(stmt.name, tyI32());
   body.push({ op: "local.set", index: idx });
   if (ctxx.tools.optimize) {
@@ -574,7 +577,7 @@ export function emitForEachMap(stmt, iterT, ctxx, state) {
   const i = named("$i", tyI32(), true);
   emitExpr(stmt.header.iter);
   body.push({ op: "local.set", index: map.index }, { op: "i32.const", value: 0 }, { op: "local.set", index: i.index });
-  const field = (name) => ({ kind: "Member", object: map.ident(), name, span });
+  const field = (name) => ({ kind: "Member", object: map.ident(), name, span, internal: true });
   const at = (name) => ({ kind: "Index", object: field(name), index: i.ident(), span });
   const emit = (expr) => {
     typeOfExpr(expr, env, ctx, tools);
@@ -587,7 +590,9 @@ export function emitForEachMap(stmt, iterT, ctxx, state) {
   const savedKey = saveBinding(env, localIndex, mutableLocals, keyName);
   const savedValue = valueName ? saveBinding(env, localIndex, mutableLocals, valueName) : null;
   const keyLocal = addLocal(keyName, keyT, false, stmt.span);
+  mutableLocals.set(keyName, null);
   const valueLocal = valueName ? addLocal(valueName, valueT, false, stmt.span) : null;
+  if (valueName) mutableLocals.set(valueName, null);
 
   body.push({ op: "block" });
   pushLabel(state, "break");
@@ -628,7 +633,7 @@ export function emitForEachStruct(stmt, iterT, ctxx, state) {
   if (def.template?.name === "$std.Set") {
     // A Set's values are the keys of the Map inside it.
     if (stmt.header.indexName) err("for over a Set gives one value at a time: for v in s", stmt.header.iter.span);
-    const iter = { kind: "Member", object: stmt.header.iter, name: "_m", span: stmt.header.iter.span };
+    const iter = { kind: "Member", object: stmt.header.iter, name: "_m", span: stmt.header.iter.span, internal: true };
     return emitForEachMap({ ...stmt, header: { ...stmt.header, iter } }, def.fields.find((f) => f.name === "_m").type, ctxx, state);
   }
   const lenField = def.fields.find((f) => f.name === "len");
@@ -653,8 +658,10 @@ export function emitForEachStruct(stmt, iterT, ctxx, state) {
   const savedIdx = indexName ? saveBinding(env, localIndex, mutableLocals, indexName) : null;
   const element = get.returnType;
   const valLocal = addLocal(stmt.name, element, false, stmt.span);
+  mutableLocals.set(stmt.name, null);
   let indexLocal = null;
   if (indexName) indexLocal = addLocal(indexName, tyI32(), false, stmt.span);
+  if (indexName) mutableLocals.set(indexName, null);
 
   body.push({ op: "block" });
   pushLabel(state, "break");
@@ -702,6 +709,7 @@ export function emitForEach(stmt, ctxx, state) {
   const savedIdx = indexName ? saveBinding(env, localIndex, mutableLocals, indexName) : null;
 
   const valLocal = addLocal(stmt.name, element, false, stmt.span);
+  mutableLocals.set(stmt.name, null);
   env.types.set(stmt.name, element);
   let indexLocal = null;
   if (indexName) {

@@ -178,14 +178,6 @@ export fn wrong_lane()
     observe(i)
     s[i * 4 + 4] = 1.0
 
-export fn changed_index()
-  arena_reset()
-  let s = arena_f32(1)
-  for i in 0..s.len
-    observe(i)
-    i += 1
-    s[i] = 1.0
-
 export fn changed_slice()
   arena_reset()
   mut s = arena_f32(2)
@@ -235,7 +227,7 @@ for (const optimize of [true, false]) {
   assert.equal(fold.some(({ op }) => op === "i32.ge_u"), !optimize);
   assert.equal(fold.some(({ op, offset }) => op === "f32.store" && offset === 12), optimize);
   for (const [name, expected] of [
-    ["wrong_lane", [0]], ["changed_index", [0]], ["changed_slice", [0, 1]], ["other_slice", [0, 1]],
+    ["wrong_lane", [0]], ["changed_slice", [0, 1]], ["other_slice", [0, 1]],
     ["shadowed_index", [7]], ["negative_start", [-1]],
   ]) {
     trace.length = 0;

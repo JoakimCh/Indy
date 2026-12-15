@@ -117,6 +117,9 @@ function parseExprSource(src, file, origin) {
   return expr;
 }
 
+// Builtins people sometimes write like statements, as in other languages.
+const CALLED_BUILTINS = new Set(["assert", "assert_eq", "print", "panic"]);
+
 class Parser {
   constructor(source, file, origin) {
     this.tokens = lex(source, origin);
@@ -318,6 +321,9 @@ class Parser {
         const nameTok = this.advance();
         this.advance();
         args.push(ast.labeledArg(nameTok.value, this.parseExpr(), spanOf(nameTok)));
+      } else if (this.at("IDENT") && this.tokens[this.pos + 1]?.kind === "EQ") {
+        const t = this.tokens[this.pos + 1];
+        throw new ParseError(`a named argument is written with a colon: ${this.peek().value}: value`, t.line, t.col);
       } else {
         args.push(this.parseExpr());
       }
@@ -334,6 +340,10 @@ class Parser {
    */
   parseLambda() {
     const start = this.expect("FN");
+    if (this.at("IDENT")) {
+      const name = this.peek().value;
+      throw new ParseError(`a function is declared at the top level, not inside another; here, give a lambda a name: let ${name} = fn(x: i32) -> i32 => x * 2`, start.line, start.col);
+    }
     this.expect("LPAREN", "expected ( after fn");
     const params = [];
     while (!this.at("RPAREN")) {
@@ -488,7 +498,14 @@ class Parser {
         }
         return ast.call(ast.ident(id.value, spanOf(id)), args, spanOf(id));
       }
+      // assert x == 1, print "hi": these are calls, with parentheses.
+      if (CALLED_BUILTINS.has(id.value) && ["IDENT", "INT", "FLOAT", "STRING", "NOT"].includes(this.peek()?.kind) && this.peek().line === id.line) {
+        throw new ParseError(`${id.value} is a function: write ${id.value}(...)`, this.peek().line, this.peek().col);
+      }
       return ast.ident(id.value, spanOf(id));
+    }
+    if (t.kind === "STAR" && this.tokens[this.pos - 1]?.kind === "STAR") {
+      throw new ParseError("there is no ** operator: multiply, use << for powers of two, or declare pow from JavaScript (extern fn pow(a: f64, b: f64) -> f64)", t.line, t.col);
     }
     throw new ParseError(`unexpected token ${t.kind}`, t.line, t.col);
   }
@@ -621,6 +638,7 @@ class Parser {
           else arms.push({ patterns, guard, body: ast.block([part.stmt], part.stmt.span), span: spanOf(armStart) });
         }
       } else {
+        if (this.at("PIPE")) throw new ParseError("an arm that matches several values separates them with commas: 2, 3 => ...", this.peek().line, this.peek().col);
         if (expressionOnly) this.expect("FATARROW", "expected => after the pattern");
         this.expect("NEWLINE", "expected => or a newline after match pattern");
         arms.push({ patterns, guard, body: this.parseBlock(), span: spanOf(armStart) });

@@ -1,0 +1,4 @@
+fn main()
+  fn helper(x: i32) -> i32
+    x * 2
+  print(helper(2))

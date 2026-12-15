@@ -1,6 +1,6 @@
 /** Wasm for statements: let, assignment, if, match, return, and calls expanded in place. */
 import { typeError as err, typeEquals, isAssignable, typeName, tyI32, isLinearView, memViewElementType, isNumeric, isInt, isWide, conversionHint, wasmKind, isNullable, asNullable, refNeedsInit, nullReps } from "./types.js";
-import { optionArg, NO_VALUE_HINT, checkIndex, checkMatch, enumOf, isCatchAll, matchIsExhaustive, indexMethod, freeNames, subscriptAsIndex, typeOfExpr, noteType } from "./check-expressions.js";
+import { libraryStruct, optionArg, NO_VALUE_HINT, checkIndex, checkMatch, enumOf, isCatchAll, matchIsExhaustive, indexMethod, freeNames, subscriptAsIndex, typeOfExpr, noteType } from "./check-expressions.js";
 import { becomeMethodCall } from "./rewrite.js";
 import { lookupName, moduleRecord, visibleMember } from "./resolve-names.js";
 import { pushGlobalGet } from "./emit-expr.js";
@@ -66,7 +66,7 @@ export function bindPlace(target, env, ctx, tools, state) {
       env.types.get(target.object.name)?.kind === "tuple") {
     // One value of a tuple local is a local of its own.
     const name = target.object.name;
-    if (!state.mutableLocals.get(name)) err(`'${name}' is not mutable — did you mean \`mut ${name}\`?`, target.span);
+    if (!state.mutableLocals.get(name)) err(notMutable(name, state.mutableLocals), target.span);
     const tupleT = env.types.get(name);
     const i = Number(target.name);
     if (i >= tupleT.elements.length) err(`a ${typeName(tupleT)} has fields .0 to .${tupleT.elements.length - 1}`, target.span);
@@ -87,10 +87,7 @@ export function bindPlace(target, env, ctx, tools, state) {
     if (hit?.kind === "const") err(`cannot assign to const '${target.name}'`, target.span);
     if (!env.types.has(target.name)) err(`undefined '${target.name}'`, target.span);
     if (!state.mutableLocals.get(target.name)) {
-      err(
-        `'${target.name}' is not mutable — did you mean \`mut ${target.name}\`?`,
-        target.span
-      );
+      err(notMutable(target.name, state.mutableLocals), target.span);
     }
     const type = env.types.get(target.name);
     const index = state.localIndex.get(target.name);
@@ -362,7 +359,7 @@ export function emitStmtCode(stmt, ctxx) {
         });
         break;
       }
-      if (declared.has(stmt.name)) err(`redeclaration of '${stmt.name}'`, stmt.span);
+      if (declared.has(stmt.name)) err(`'${stmt.name}' is already declared in this block; give the new value its own name, or declare the first with mut and assign to it`, stmt.span);
       if (stmt.init.kind === "Lambda" && !env.types.has(stmt.name) && freeNames(stmt.init).has(stmt.name) && !lookupName(stmt.name, env, ctx)) {
         err(`a lambda cannot call itself by the name it is being given; write a named fn ${stmt.name}(...) instead`, stmt.init.span);
       }
@@ -372,7 +369,11 @@ export function emitStmtCode(stmt, ctxx) {
       noteType(ctx, stmt.nameSpan, { name: stmt.name, type: typeName(t), decl: stmt.type ? "typed" : "let" });
       if (initT.kind === "void") err(`initializer must produce a value${stmt.init.kind === "Call" ? NO_VALUE_HINT : ""}`, stmt.init.span);
       if (stmt.type && !isAssignable(initT, t)) {
-        err(`let type ${typeName(t)} != init ${typeName(initT)}${conversionHint(initT, t)}`, stmt.span);
+        // An array where a List is wanted: only a literal becomes one.
+        const listHint = t.kind === "struct" && t.name.startsWith("$std.List[") && initT.kind === "array"
+          ? ". An array does not become a List: write the values as a literal, [1, 2, 3], or push them into one"
+          : "";
+        err(`'${stmt.name}' is declared ${typeName(t)}, but its value is ${typeName(initT)}${conversionHint(initT, t)}${listHint}`, stmt.span);
       }
       emitExpr(stmt.init, t);
       if (stmt.mutable && fnState.boxedNames.has(stmt.name) && t.kind !== "tuple") {
@@ -422,7 +423,7 @@ export function emitStmtCode(stmt, ctxx) {
       if (stmt.target.kind === "Member" && /^[0-9]+$/.test(stmt.target.name) && stmt.target.object.kind === "Ident" &&
           env.types.get(stmt.target.object.name)?.kind === "tuple") {
         const name = stmt.target.object.name;
-        if (!mutableLocals.get(name)) err(`'${name}' is not mutable — did you mean \`mut ${name}\`?`, stmt.span);
+        if (!mutableLocals.get(name)) err(notMutable(name, mutableLocals), stmt.span);
         const ft = typeExpr(stmt.target);
         const vt = typeExpr(stmt.value, ft);
         if (!isAssignable(vt, ft)) err(`assign type mismatch: ${typeName(vt)} into ${typeName(ft)}${conversionHint(vt, ft)}`, stmt.span);
@@ -445,7 +446,7 @@ export function emitStmtCode(stmt, ctxx) {
         if (!env.types.has(stmt.target.name)) err(`undefined '${stmt.target.name}'`, stmt.span);
         if (!mutableLocals.get(stmt.target.name)) {
           err(
-            `'${stmt.target.name}' is not mutable — did you mean \`mut ${stmt.target.name}\`?`,
+            notMutable(stmt.target.name, mutableLocals),
             stmt.target.span ?? stmt.span
           );
         }
@@ -501,6 +502,10 @@ export function emitStmtCode(stmt, ctxx) {
         const s = ctx.structs.get(objT.name);
         const fieldIdx = s.fields.findIndex((f) => f.name === stmt.target.name);
         if (fieldIdx < 0) err(`no field '${stmt.target.name}'`, stmt.span);
+        if (libraryStruct(s, ctx)) {
+          const short = s.template?.shortName ?? s.shortName;
+          err(`${short}'s ${stmt.target.name} cannot be set; change a ${short} through its methods`, stmt.span);
+        }
         const heap = tools.heapTypes[tools.ensureStructHeap(objT.name)];
         heap.fields[fieldIdx].mutable = true;
         const ft = s.fields[fieldIdx].type;
@@ -748,7 +753,7 @@ export function mutArgLocal(arg, fn, taken, state) {
     err(`'${local}' is used by a lambda, so it cannot be passed as mut; copy it into another local first`, arg.span);
   }
   if (!state.mutableLocals.get(local)) {
-    err(`'${local}' is not mutable — did you mean \`mut ${local}\`?`, arg.target.span);
+    err(notMutable(local, state.mutableLocals), arg.target.span);
   }
   const index = state.localIndex.get(local);
   if (taken.includes(index)) err(`'${local}' is passed to two mut parameters of ${fn.shortName || fn.name}`, arg.span);
@@ -756,6 +761,14 @@ export function mutArgLocal(arg, fn, taken, state) {
 }
 
 /** `(a, b) = (b, a)`: the right side is computed in full, then stored. */
+/** Why a name cannot be assigned: a loop's own variable, or a let. */
+export function notMutable(name, mutableLocals) {
+  if (mutableLocals?.get(name) === null) {
+    return `'${name}' is the for loop's variable, which the loop sets each time round; copy it to change it (mut j = ${name}), or count with while`;
+  }
+  return `'${name}' is not mutable — did you mean \`mut ${name}\`?`;
+}
+
 export function emitTupleAssign(stmt, ctxx, state) {
   const { env, body, typeExpr, emitExpr, mutableLocals, localIndex } = ctxx;
   const targets = stmt.target.elements;
@@ -763,7 +776,7 @@ export function emitTupleAssign(stmt, ctxx, state) {
     if (tg.kind !== "Ident") err("each place in (a, b) = ... must be a mut local or _", tg.span);
     if (tg.name === "_") return null;
     if (!env.types.has(tg.name)) err(`undefined '${tg.name}'`, tg.span);
-    if (!mutableLocals.get(tg.name)) err(`'${tg.name}' is not mutable — did you mean \`mut ${tg.name}\`?`, tg.span);
+    if (!mutableLocals.get(tg.name)) err(notMutable(tg.name, mutableLocals), tg.span);
     const t = env.types.get(tg.name);
     if (t.kind === "tuple") err("a tuple cannot hold another tuple", tg.span);
     return t;

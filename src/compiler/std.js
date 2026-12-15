@@ -399,40 +399,40 @@ pub fn hash_string(s: string) -> i32
 # A list that grows as values are added. xs[i] calls get, xs[i] = v calls set.
 
 pub struct List[T]
-  items: T[] = []
+  _items: T[] = []
   len: i32 = 0
 
 pub fn List[T].push(self, value: T)
-  if self.len == self.items.len
-    self.items = __resize(self.items, self.len * 2 + 4, value)
-  self.items[self.len] = value
+  if self.len == self._items.len
+    self._items = __resize(self._items, self.len * 2 + 4, value)
+  self._items[self.len] = value
   self.len += 1
 
 pub fn List[T].pop(self) -> T
   if self.len == 0
     panic("pop from an empty list")
   self.len -= 1
-  self.items[self.len]
+  self._items[self.len]
 
 pub fn List[T].get(self, i: i32) -> T
   if u32(i) >= u32(self.len)
     panic("list index \\{i} is outside 0..\\{self.len}")
-  self.items[i]
+  self._items[i]
 
 pub fn List[T].set(self, i: i32, value: T)
   if u32(i) >= u32(self.len)
     panic("list index \\{i} is outside 0..\\{self.len}")
-  self.items[i] = value
+  self._items[i] = value
 
 pub fn List[T].first(self) -> T
   if self.len == 0
     panic("first of an empty list")
-  self.items[0]
+  self._items[0]
 
 pub fn List[T].last(self) -> T
   if self.len == 0
     panic("last of an empty list")
-  self.items[self.len - 1]
+  self._items[self.len - 1]
 
 pub fn List[T].clear(self)
   self.len = 0
@@ -443,20 +443,20 @@ pub fn List[T].insert(self, i: i32, value: T)
   self.push(value)
   mut j = self.len - 1
   while j > i
-    self.items[j] = self.items[j - 1]
+    self._items[j] = self._items[j - 1]
     j -= 1
-  self.items[i] = value
+  self._items[i] = value
 
 pub fn List[T].remove(self, i: i32) -> T
   let value = self.get(i)
   for j in i..self.len - 1
-    self.items[j] = self.items[j + 1]
+    self._items[j] = self._items[j + 1]
   self.len -= 1
   value
 
 pub fn List[T].index_of(self, value: T) -> i32
   for i in 0..self.len
-    if self.items[i] == value
+    if self._items[i] == value
       return i
   -1
 
@@ -467,24 +467,24 @@ pub fn List[T].reverse(self)
   mut a = 0
   mut b = self.len - 1
   while a < b
-    let t = self.items[a]
-    self.items[a] = self.items[b]
-    self.items[b] = t
+    let t = self._items[a]
+    self._items[a] = self._items[b]
+    self._items[b] = t
     a += 1
     b -= 1
 
 pub fn List[T].to_array(self) -> T[]
   if self.len == 0
     return []
-  __resize(self.items, self.len, self.items[0])
+  __resize(self._items, self.len, self._items[0])
 
 # A stable merge sort, by <.
 pub fn List[T].sort(self)
   let n = self.len
   if n < 2
     return
-  mut src = self.items
-  mut dst = __resize(self.items, self.items.len, self.items[0])
+  mut src = self._items
+  mut dst = __resize(self._items, self._items.len, self._items[0])
   mut width = 1
   while width < n
     mut lo = 0
@@ -505,15 +505,15 @@ pub fn List[T].sort(self)
     src = dst
     dst = t
     width *= 2
-  self.items = src
+  self._items = src
 
 # Sorts by less(a, b): whether a goes before b. Equal values keep their order.
 pub fn List[T].sort_by(self, less: fn(T, T) -> bool)
   let n = self.len
   if n < 2
     return
-  mut src = self.items
-  mut dst = __resize(self.items, self.items.len, self.items[0])
+  mut src = self._items
+  mut dst = __resize(self._items, self._items.len, self._items[0])
   mut width = 1
   while width < n
     mut lo = 0
@@ -534,41 +534,41 @@ pub fn List[T].sort_by(self, less: fn(T, T) -> bool)
     src = dst
     dst = t
     width *= 2
-  self.items = src
+  self._items = src
 
 pub fn List[T].each(self, f: fn(T))
   for i in 0..self.len
-    f(self.items[i])
+    f(self._items[i])
 
 pub fn List[T].map[U](self, f: fn(T) -> U) -> List[U]
   let out = List[U]()
   for i in 0..self.len
-    out.push(f(self.items[i]))
+    out.push(f(self._items[i]))
   out
 
 pub fn List[T].filter(self, keep: fn(T) -> bool) -> List[T]
   let out = List[T]()
   for i in 0..self.len
-    if keep(self.items[i])
-      out.push(self.items[i])
+    if keep(self._items[i])
+      out.push(self._items[i])
   out
 
 pub fn List[T].reduce[A](self, start: A, f: fn(A, T) -> A) -> A
   mut acc = start
   for i in 0..self.len
-    acc = f(acc, self.items[i])
+    acc = f(acc, self._items[i])
   acc
 
 pub fn List[T].find_index(self, test: fn(T) -> bool) -> i32
   for i in 0..self.len
-    if test(self.items[i])
+    if test(self._items[i])
       return i
   -1
 
 pub fn List[T].find(self, test: fn(T) -> bool) -> Option[T]
   for i in 0..self.len
-    if test(self.items[i])
-      return Some(self.items[i])
+    if test(self._items[i])
+      return Some(self._items[i])
   None
 
 pub fn List[T].any(self, test: fn(T) -> bool) -> bool
@@ -576,14 +576,14 @@ pub fn List[T].any(self, test: fn(T) -> bool) -> bool
 
 pub fn List[T].all(self, test: fn(T) -> bool) -> bool
   for i in 0..self.len
-    if not test(self.items[i])
+    if not test(self._items[i])
       return false
   true
 
 pub fn List[T].count(self, test: fn(T) -> bool) -> i32
   mut n = 0
   for i in 0..self.len
-    if test(self.items[i])
+    if test(self._items[i])
       n += 1
   n
 
@@ -592,7 +592,7 @@ pub fn List[T].to_str(self) -> string
   for i in 0..self.len
     if i > 0
       text += ", "
-    text += str(self.items[i])
+    text += str(self._items[i])
   text + "]"
 
 # A hash map that keeps keys in the order they were first set. Entries sit
@@ -860,7 +860,7 @@ pub fn List[T].slice(self, start: i32, end: i32) -> List[T]
     panic("list slice \\{start}..\\{end} is outside 0..\\{self.len}")
   let out = List[T]()
   for i in start..end
-    out.push(self.items[i])
+    out.push(self._items[i])
   out
 
 pub fn List[T].slice_from(self, start: i32) -> List[T]
@@ -869,7 +869,7 @@ pub fn List[T].slice_from(self, start: i32) -> List[T]
 pub fn List[T].to_set(self) -> Set[T]
   let out = Set[T](Map[T, bool]())
   for i in 0..self.len
-    out.add(self.items[i])
+    out.add(self._items[i])
   out
 
 # Formatting for "\\{x:...}": fixed decimals, a base, and padding.

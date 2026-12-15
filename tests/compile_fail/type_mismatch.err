@@ -1,1 +1,1 @@
-let type i32 != init f64
+is declared i32, but its value is f64

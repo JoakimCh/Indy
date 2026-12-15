@@ -1,1 +1,1 @@
-let type f32 != init f64. Convert with f32(...)
+is declared f32, but its value is f64. Convert with f32(...)

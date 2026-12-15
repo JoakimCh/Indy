@@ -9,7 +9,7 @@ import { closureName } from "../wasm/heap-types.js";
 import { boundaryWasmType, hostWasmParam, hostWasmResult } from "./analyze.js";
 import { checkGenericBodies, checkPendingBounds, combinedError, compile } from "./compile.js";
 import { boxName, capturedMutNames, emitExpression, popLabel, pushLabel } from "./emit-expr.js";
-import { ACC_IDENTITY, emitStmt, planTailRecursion } from "./emit-stmt.js";
+import { ACC_IDENTITY, emitStmt, notMutable, planTailRecursion } from "./emit-stmt.js";
 
 /** JavaScript string builtins (the `wasm:js-string` module), imported when used. */
 export const JS_STRING_IMPORTS = [
@@ -900,7 +900,7 @@ export function lowerFunctionOnce(fn, ctx, tools, boxedNames, report) {
       if (!param.mutable) return bindValue(param, arg);
       const local = arg.target.name;
       if (!mutableLocals.get(local)) {
-        err(`'${local}' is not mutable — did you mean \`mut ${local}\`?`, arg.target.span);
+        err(notMutable(local, mutableLocals), arg.target.span);
       }
       const index = localIndex.get(local);
       if (aliased.has(index)) err(`'${local}' is passed to two mut parameters of ${name}`, arg.span);

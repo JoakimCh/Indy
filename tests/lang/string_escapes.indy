@@ -1,0 +1,7 @@
+fn main()
+  print("a\u{41}\u{1F600}b")
+  print("\u{1F600}".len)
+  print('\u{1F600}')
+  print('\u{41}' == 'A')
+  print("it\'s \"quoted\"")
+  print("nul:\0:".len)

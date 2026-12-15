@@ -26,7 +26,7 @@
           "endCaptures": { "0": { "name": "punctuation.section.interpolation.end.indy" } },
           "patterns": [{ "include": "$self" }]
         },
-        { "name": "constant.character.escape.indy", "match": "\\\\." }
+        { "name": "constant.character.escape.indy", "match": "\\\\(u\\{[0-9A-Fa-f_]+\\}|.)" }
       ]
     },
     "char": { "name": "string.quoted.single.indy", "match": "'(\\\\.|[^'\\\\])'" },

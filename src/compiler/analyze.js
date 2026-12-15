@@ -807,7 +807,16 @@ export function isReservedGlobal(name) {
 }
 
 export function integerLiteral(expr, type, sign = 1n) {
-  const value = sign * BigInt(expr.raw ?? expr.value);
+  const magnitude = BigInt(expr.raw ?? expr.value);
+  // A literal gives its bits, as an i32 or a u32 alike; one too big for
+  // either is a mistake, not a bit pattern.
+  const bits = isWide(type) ? 64n : 32n;
+  if (magnitude >= 1n << bits) {
+    const text = expr.raw ?? String(expr.value);
+    const wider = bits === 32n ? `; for a bigger number make it an i64: let n: i64 = ${text}` : "";
+    err(`${text} does not fit in ${bits} bits, so it cannot be ${typeName(type)}${wider}`, expr.span);
+  }
+  const value = sign * magnitude;
   if (isWide(type)) return BigInt.asIntN(64, value);
   return Number(BigInt.asIntN(32, value));
 }

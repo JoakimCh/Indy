@@ -1,0 +1,3 @@
+fn main()
+  let m = Map[string, i32]()
+  print(m._count)

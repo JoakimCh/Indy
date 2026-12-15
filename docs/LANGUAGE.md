@@ -81,7 +81,7 @@ A whole-number literal such as `1` or `42` has type `i32`. A literal with a deci
 
 Number types do not convert into each other automatically. An integer literal defaults to `i32` and can take its type from the surrounding expression. For example, `let mask: i64 = 1 << (30 + 10)` evaluates the integer expression at 64 bits. With an `i64` variable `x`, both `x + 1` and `1 + x` use an `i64` literal. The same goes for `u32` and `u64`: with a `u32` variable `h`, `h * 33` multiplies by a `u32` literal. Values whose types are already declared keep their types. Use `i64(some_i32)` to widen an existing `i32`.
 
-Integer literals use the low 32 or 64 bits of the written value. For example, `4294967295` as an `i32` is `-1`, and as a `u32` it is `4294967295`.
+A literal gives its bits to a signed and an unsigned type alike: `4294967295` as an `i32` is `-1`, and as a `u32` it is `4294967295`. A literal too big for 32 bits cannot be an `i32` or `u32`, and one too big for 64 bits cannot be anything: `let n = 99999999999` is an error that asks for `let n: i64 = 99999999999`.
 
 ### Unsigned numbers
 
@@ -673,6 +673,8 @@ The step is any `i32` other than `0`. It is read once, after the start and the e
 
 `for x in xs` walks an array or a float slice from the first element to the last. `for i, x in xs` also gives you the index, starting at `0`. The collection expression is evaluated once before the loop starts.
 
+The loop sets its variables each time round, so the body can read them but not assign them. To skip ahead, count with `while`, or copy the counter: `mut j = i`.
+
 `break` and `continue` work in `for` the same way as in `while`.
 
 ### match
@@ -873,9 +875,13 @@ A string is written in double quotes. Inside a string:
 | `\n` | new line |
 | `\t` | tab |
 | `\r` | carriage return |
-| `\"` | a quote character |
+| `\0` | the character with code 0 |
+| `\"`, `\'` | a quote character |
 | `\\` | a backslash |
+| `\u{1F600}` | the character with that code point, in hex: 😀 |
 | `\{expr}` | the value of `expr`, turned into text |
+
+Any other letter after a backslash is an error.
 
 `+` joins strings. If either side is a string, the other side is converted when it is a number or a bool.
 
@@ -894,7 +900,7 @@ Text longer than the width is left as it is. `.digits` takes any number; a base 
 
 ### Characters
 
-`'a'` is the number of one character, an `i32` (`'a'` is `97`). It takes the same escapes as a string, plus `\'` and `\0`. Use it to compare and compute with characters:
+`'a'` is the number of one character, an `i32` (`'a'` is `97`). It takes the same escapes as a string, so `'\u{1F600}'` is `128512`. Use it to compare and compute with characters:
 
 ```text
 if c >= 'a' and c <= 'z'
@@ -992,11 +998,11 @@ print(ages["Ada"])       # 37
 print(ages)              # {Ada: 37, Linus: 21}
 ```
 
-`List[i32]()` makes an empty list. `[1, 2, 3]` makes a list wherever a `List` is expected, so `let xs: List[i32] = [1, 2, 3]` and `total([1, 2])` with `fn total(xs: List[i32])` both work. `xs[i]` and `xs[i] = v` check `i` against `xs.len` and stop the program with a message when it is outside, as an array does.
+`List[i32]()` makes an empty list; `List`, `Map` and `Set` take no values in their parentheses. `[1, 2, 3]` makes a list wherever a `List` is expected, so `let xs: List[i32] = [1, 2, 3]` and `total([1, 2])` with `fn total(xs: List[i32])` both work. `xs[i]` and `xs[i] = v` check `i` against `xs.len` and stop the program with a message when it is outside, as an array does.
 
 | List | What it does |
 |---|---|
-| `xs.len` | the number of values |
+| `xs.len` | the number of values. It changes as you add and remove; you cannot set it. |
 | `xs.push(v)` | adds `v` at the end |
 | `xs.pop()` | removes the last value and returns it |
 | `xs[i]`, `xs.get(i)` | the value at `i` |
@@ -1367,7 +1373,7 @@ fn eval(e: Expr) -> i64
 
 `print` and `str` show a variant by name, with its values: `Circle(2)`, `Add(Num(1), Num(2))`.
 
-An enum without values is stored as a number, so it costs nothing, and `==` compares it. An enum with values is a reference, like a struct. Compare those with `match`, not `==`. Enums can be `pub` in a module, and used as `module.Enum.Variant`.
+An enum without values is stored as a number, so it costs nothing, and `==` compares it. An enum with values is a reference, like a struct, and `==` compares it whole, as above. Enums can be `pub` in a module, and used as `module.Enum.Variant`.
 
 An enum can take type parameters, as a struct can (see [Generics](#generics)):
 
@@ -1634,7 +1640,7 @@ if third.len == 0
 
 The older spellings `subslice_f32(samples, start, length)`, `subslice_i32(...)` and so on, and `slice_offset(samples)`, still work and do the same.
 
-The optimizer can use a range loop's bounds to omit redundant element checks. For example, `for i in 0..samples.len / 4` provides enough information for `samples[i * 4 + 3]` when the loop counter stays unchanged and the slice binding is immutable.
+The optimizer can use a range loop's bounds to omit redundant element checks. For example, `for i in 0..samples.len / 4` provides enough information for `samples[i * 4 + 3]` when the slice binding is immutable.
 
 #### SIMD
 
@@ -1962,5 +1968,13 @@ The compiler checks every function, and reports the first mistake in each, so on
 | `a + b` with a `u32` and an `i32` | Number types do not mix. The message names the conversion, such as `u32(b)`. |
 | `K[0] = 1` for a const array | Const arrays are read-only. Copy into a `mut` array first. |
 | `s.length` or `s.len()` | The length is the field `.len`, for strings, arrays, slices and lists. A hint shows a field as `.len` and a method as `.push()`. |
+| `1 < x < 10` | Comparisons do not chain. Write `1 < x and x < 10`. |
+| `2 \| 3 => ...` in a `match` | Separate the values with commas: `2, 3 => ...`. |
+| `f(x, times = 2)` | A named argument takes a colon: `times: 2`. |
+| `fn helper(...)` inside a function | Functions are declared at the top level. Inside one, name a lambda: `let helper = fn(x: i32) -> i32 => x * 2`. |
+| `2 ** 10`, or `pow(x, y)` | There is no power operator. `pow`, `sin` and the rest come from JavaScript through `extern fn`; the message gives the line to write. |
+| `assert x == 1`, `print "hi"` | These are functions: `assert(x == 1)`. |
+| `i = 5` inside `for i in ...` | The loop owns `i`. Copy it, or count with `while`. |
+| `"\q"` | An unknown escape. The message lists the ones there are. |
 
 The message starts with `line:column:` so an editor can jump there.

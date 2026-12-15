@@ -90,6 +90,25 @@ export function lex(source, { line = 1, col = 1, fragment = false, indentTabWidt
     }
     return ch;
   };
+  // After a backslash: \n \t \r \0 \\ \" \' and \u{1F600}, a code point in hex.
+  const readEscape = (quote, where) => {
+    const escLine = line;
+    const escCol = col - 1;
+    const esc = advance();
+    const map = { n: "\n", t: "\t", r: "\r", 0: "\0", '"': '"', "'": "'", "\\": "\\" };
+    if (esc in map) return map[esc];
+    if (esc === "u" && peek() === "{") {
+      advance();
+      let hex = "";
+      while (peek() && /[0-9A-Fa-f_]/.test(peek())) hex += advance();
+      const code = parseInt(hex.replaceAll("_", ""), 16);
+      if (peek() !== "}" || !hex || !(code <= 0x10ffff)) throw new LexError("\\u{...} holds a code point in hex, from 0 to 10FFFF: \\u{1F600}", escLine, escCol);
+      advance();
+      return String.fromCodePoint(code);
+    }
+    const shown = esc === undefined || esc === "\n" ? "" : esc;
+    throw new LexError(`unknown escape '\\${shown}' in ${where}; the escapes are \\n \\t \\r \\0 \\\\ \\${quote} \\u{hex}${quote === '"' ? " and \\{expr}" : ""}`, escLine, escCol);
+  };
 
   const push = (kind, value = null, startLine = line, startCol = col, raw = undefined) => {
     tokens.push({ kind, value, line: startLine, col: startCol, ...(raw === undefined ? {} : { raw }) });
@@ -174,10 +193,7 @@ export function lex(source, { line = 1, col = 1, fragment = false, indentTabWidt
       let text = "";
       if (peek() === "\\") {
         advance();
-        const esc = advance();
-        const map = { n: "\n", t: "\t", r: "\r", 0: "\0", "'": "'", '"': '"', "\\": "\\" };
-        if (!(esc in map)) throw new LexError(`unknown escape '\\${esc}' in a character`, startLine, startCol);
-        text = map[esc];
+        text = readEscape("'", "a character");
       } else {
         while (peek() && peek() !== "'" && peek() !== "\n") text += advance();
       }
@@ -216,9 +232,7 @@ export function lex(source, { line = 1, col = 1, fragment = false, indentTabWidt
           parts.push({ kind: "expr", value: expr, origin });
         } else if (peek() === "\\") {
           advance();
-          const esc = advance();
-          const map = { n: "\n", t: "\t", r: "\r", '"': '"', "\\": "\\" };
-          buf += map[esc] ?? esc;
+          buf += readEscape('"', "a string");
         } else {
           buf += advance();
         }

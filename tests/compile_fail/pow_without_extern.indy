@@ -1,0 +1,2 @@
+fn main()
+  print(pow(2.0, 8.0))
