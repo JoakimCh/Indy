@@ -15,6 +15,7 @@ export const EXAMPLES = [
   { id: "fizzbuzz", title: "fizzbuzz", group: "Flow", blurb: "classic nested ifs" },
   { id: "enums", title: "enums", group: "Flow", blurb: "variants with values, match, a generic tree" },
   { id: "results", title: "results", group: "Flow", blurb: "Option, Result, and ?" },
+  { id: "panics", title: "panics", group: "Flow", blurb: "catch_panic turns a panic into an Err" },
   { id: "lambdas", title: "lambdas", group: "Flow", blurb: "functions as values, closures" },
   { id: "arrays", title: "arrays", group: "Data", blurb: "sum, max, reverse" },
   { id: "lists", title: "lists", group: "Data", blurb: "List: push, sort, map, filter, find" },
@@ -30,6 +31,8 @@ export const EXAMPLES = [
   { id: "arena_particles", title: "arena particles", group: "Data", blurb: "particle updates in checked f32 slices" },
   { id: "arena_particles_packed", title: "packed particles", group: "Data", blurb: "interleaved particle records in one f32 slice" },
   { id: "arena_particles_simd", title: "SIMD particles", group: "Data", blurb: "four particle updates per vector" },
+  { id: "simd_bytes", title: "SIMD bytes", group: "Data", blurb: "count a letter 16 bytes at a time" },
+  { id: "memories", title: "memories", group: "Data", blurb: "a named second memory for scratch work" },
   { id: "fibonacci", title: "fibonacci", group: "Numbers", blurb: "recursion" },
   { id: "factorial", title: "factorial", group: "Numbers", blurb: "recursive factorial" },
   { id: "recursion_tree", title: "recursion tree", group: "Numbers", blurb: "binary tree node count" },
@@ -50,8 +53,9 @@ export const EXAMPLES = [
   { id: "web_life", title: "life", group: "Web", blurb: "Conway, click a cell", web: true },
   { id: "web_mandelbrot", title: "mandelbrot", group: "Web", blurb: "drag, wheel, and arrow keys", web: true },
   { id: "web_spectrum", title: "spectrum", group: "Web", blurb: "FFT waterfall, tone or mic", web: true },
-  { id: "web_swarm", title: "swarm", group: "Web", blurb: "particle life: Indy SIMD vs JS vs WebGL2", web: true },
+  { id: "web_swarm", title: "swarm", group: "Web", blurb: "particle life: Indy SIMD and threads vs JS vs WebGL2", web: true },
   { id: "extern_demo", title: "extern", group: "Web", blurb: "extern fn supplied by the page", web: true },
+  { id: "web_fetch", title: "fetch", group: "Web", blurb: "extern async fn: Indy waits for fetch", web: true },
 ];
 
 /** Default page when an example has no .html — still shows the load pattern. */

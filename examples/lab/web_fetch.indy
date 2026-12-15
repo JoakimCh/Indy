@@ -1,0 +1,37 @@
+# Indy waits for JavaScript: fetch_text gives a promise, and the code reads
+# as if the file were already there. Needs JSPI (Chrome 137, Node 24).
+extern async fn fetch_text(path: string) -> string
+extern async fn sleep(ms: i32)
+extern fn show(line: string)
+
+struct Stats
+  lines: i32
+  words: i32
+  longest: string
+
+fn stats_of(text: string) -> Stats
+  mut words = 0
+  mut longest = ""
+  let lines = text.lines()
+  for line in lines
+    for word in line.split(" ")
+      if word.len > 0
+        words += 1
+    if line.len > longest.len
+      longest = line
+  Stats(lines.len, words, longest.trim())
+
+# Each file is fetched while the page stays responsive; a missing file is a
+# rejected promise, which catch_panic turns into an Err.
+export fn survey(paths: string) -> i32
+  mut total = 0
+  for part in paths.split(",")
+    let path = part.trim()
+    match catch_panic(fn() => fetch_text(path))
+      Ok(text)
+        let s = stats_of(text)
+        total += s.words
+        show("\{path}: \{s.lines} lines, \{s.words} words; longest: \{s.longest}")
+      Err(message) => show("\{path}: \{message}")
+    sleep(150)
+  total

@@ -605,7 +605,10 @@ class Parser {
         guard = this.parseExpr();
       }
       if (this.at("FATARROW")) {
-        this.advance();
+        const arrow = this.advance();
+        if (this.at("NEWLINE")) {
+          throw new ParseError("an arm with an indented block has no =>: end the line after the pattern", arrow.line, arrow.col);
+        }
         if (expressionOnly) {
           const value = this.parseExpr();
           this.expect("NEWLINE", "expected newline after match arm");

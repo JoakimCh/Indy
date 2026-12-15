@@ -15,11 +15,23 @@ const EXTRA = {
   "web_particles.indy": indyStdlib,
   "web_plasma.indy": indyStdlib,
   "web_mandelbrot.indy": indyStdlib,
+  "web_fetch.indy": {
+    fetch_text: async (path) => readFileSync(join(dir, path), "utf8"),
+    sleep: async () => {},
+    show: () => {},
+  },
 };
+// These wait for promises, which needs JavaScript Promise Integration (Node 24).
+const ASYNC = new Set(["web_fetch.indy"]);
 
 let failed = 0;
 for (const file of files) {
   const source = readFileSync(join(dir, file), "utf8");
+  if (ASYNC.has(file) && typeof WebAssembly.Suspending !== "function") {
+    compile(source);
+    console.log(`OK  ${file}  (compiled; running it needs JSPI, which Node ${process.versions.node} lacks)`);
+    continue;
+  }
   try {
     const { bytes, neededEnv } = compile(source, {
       file: join(dir, file),
@@ -28,7 +40,11 @@ for (const file of files) {
     const lines = [];
     const extraEnv = EXTRA[file] ?? {};
     const instance = await instantiateIndy(bytes, (s) => lines.push(s), neededEnv, extraEnv);
-    if (typeof instance.exports.main === "function") runMain(instance);
+    if (typeof instance.exports.main === "function") await runMain(instance);
+    if (file === "web_fetch.indy") {
+      const words = await instance.exports.survey("hello.indy, missing.indy");
+      if (!(words > 0)) throw new Error(`survey counted ${words} words`);
+    }
     console.log(`OK  ${file}  (${bytes.length} B, env=[${neededEnv}], ${lines.length} lines)`);
   } catch (e) {
     failed++;

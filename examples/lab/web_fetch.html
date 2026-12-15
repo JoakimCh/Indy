@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Indy fetch</title>
+  <style>
+    body { font-family: system-ui, sans-serif; margin: 2rem; background: #12151c; color: #e8ecf4; }
+    code { color: #8cf0c0; }
+    input { width: 32rem; max-width: 100%; padding: 0.4rem; background: #0b0e14; color: inherit; border: 1px solid #333a48; border-radius: 6px; }
+    button { padding: 0.4rem 1rem; margin-left: 0.5rem; }
+    pre { background: #0b0e14; padding: 1rem; border-radius: 8px; white-space: pre-wrap; min-height: 6rem; }
+    .note { color: #f0b48c; }
+  </style>
+</head>
+<body>
+  <h1>extern async fn</h1>
+  <p>Indy's <code>survey</code> calls <code>fetch_text</code>, which returns a promise. Indy waits for each file, while this page keeps running: the clock below does not stop.</p>
+  <p><input id="paths" value="hello.indy, fizzbuzz.indy, missing.indy, web_fetch.html" /><button id="go">Survey</button></p>
+  <p>Clock: <code id="clock">0</code></p>
+  <pre id="out"></pre>
+
+  <script type="module">
+    import { compile, instantiateIndy } from "../../src/indy.js";
+
+    const out = document.getElementById("out");
+    const clock = document.getElementById("clock");
+    const start = performance.now();
+    setInterval(() => (clock.textContent = ((performance.now() - start) / 1000).toFixed(1) + " s"), 100);
+
+    if (typeof WebAssembly.Suspending !== "function") {
+      out.innerHTML = '<span class="note">This browser has no JavaScript Promise Integration yet (Chrome 137 and newer have it), so Indy cannot wait for a promise here.</span>';
+    } else {
+      const source =
+        globalThis.__INDY_SOURCE__ ??
+        (await fetch(new URL("./web_fetch.indy", import.meta.url)).then((r) => r.text()));
+      const env = {
+        fetch_text: async (path) => {
+          const response = await fetch(path);
+          if (!response.ok) throw new Error(`${response.status} ${response.statusText || "not found"}`);
+          return response.text();
+        },
+        sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+        show: (line) => (out.textContent += line + "\n"),
+      };
+      const { bytes, neededEnv } = compile(source);
+      const app = await instantiateIndy(bytes, (line) => (out.textContent += line + "\n"), neededEnv, env);
+      const go = document.getElementById("go");
+      go.onclick = async () => {
+        go.disabled = true;
+        out.textContent = "";
+        try {
+          // survey can wait, so JavaScript gets a promise from it.
+          const words = await app.exports.survey(document.getElementById("paths").value);
+          out.textContent += `\n${words} words in all\n`;
+        } catch (error) {
+          out.textContent += `\n${error.message}\n`;
+        } finally {
+          go.disabled = false;
+        }
+      };
+      go.click();
+    }
+  </script>
+</body>
+</html>

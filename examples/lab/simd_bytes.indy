@@ -1,0 +1,37 @@
+# Count a letter sixteen bytes at a time, with i8x16 vectors.
+memory 1
+
+# The text as bytes, in a slice the vectors can load from.
+fn bytes_of(text: string) -> slice_u8
+  let out = arena_u8(text.len)
+  for i in 0..text.len
+    out[i] = u32(text[i])
+  out
+
+# One byte at a time, for comparison.
+fn count_slow(text: slice_u8, letter: i32) -> i32
+  mut n = 0
+  for b in text
+    if i32(b) == letter
+      n += 1
+  n
+
+# Sixteen at a time: compare every lane with the letter, then count the
+# lanes that matched. The few bytes past the last full vector go one by one.
+fn count_fast(text: slice_u8, letter: i32) -> i32
+  let wanted = i8x16_splat(letter)
+  let whole = text.len / 16 * 16
+  mut n = 0
+  for i in 0..whole by 16
+    let same = i8x16_eq(i8x16_load(text, i), wanted)
+    n += popcnt(mask8x16_bitmask(same))
+  n + count_slow(text[whole..text.len], letter)
+
+fn main()
+  if not arena_init(1)
+    print("no room for the arena")
+    return
+  let text = bytes_of("the quick brown fox jumps over the lazy dog, then naps in the sun for an hour")
+  for letter in ["o", "n", "t", "z"]
+    let code = letter[0]
+    print("\{letter}: \{count_fast(text, code)} (one at a time: \{count_slow(text, code)})")

@@ -169,6 +169,22 @@ found at 1
 
 There is no exception to forget to catch. A function that can fail returns a `Result`: `Ok` with the value or `Err` with why. One that may have nothing to give returns an `Option`: `Some` or `None`. `?` takes the value out of an `Ok`, or returns the `Err` to the caller at once. `if let` runs its block only when the pattern fits.
 
+A mistake the program cannot go on from, such as an index past the end of a list, is a panic instead. It stops the program and names the line. When one part of a program may panic and the rest should carry on, `catch_panic` runs that part and gives a `Result`:
+
+```indy
+fn main()
+  let pages: List[i32] = [412, 96]
+  for i in [1, 2]
+    match catch_panic(fn() => pages[i])
+      Ok(n) => print("book \{i}: \{n} pages")
+      Err(why) => print("book \{i}: \{why}")
+```
+
+```output
+book 1: 96 pages
+book 2: list index 2 is outside 0..2
+```
+
 ## 7. Maps
 
 ```indy
@@ -284,8 +300,25 @@ books.on_each((i) => console.log(i), 3); // 0, 1, 2
 
 Numbers, bools, strings, and functions cross over as themselves. [HOST.md](HOST.md) covers loading, memory, and errors with line numbers.
 
+A JavaScript function that returns a promise, such as one around `fetch`, is declared `extern async fn`. Indy calls it like any other and waits for the answer, while the page keeps running. An export that can wait gives JavaScript a promise, so the page writes `await`:
+
+```text
+extern async fn fetch_text(url: string) -> string
+
+export fn word_count(url: string) -> i32
+  fetch_text(url).split(" ").len
+```
+
+```js
+const books = await load("books.wasm", { fetch_text: async (url) => (await fetch(url)).text() });
+console.log(await books.word_count("dune.txt"));
+```
+
+This needs a browser with JavaScript Promise Integration, such as Chrome 137, or Node 24.
+
 ## Where next
 
 - The [language guide](LANGUAGE.md) has the rest: tuples, ranges, `while let`, sets, slices, modules, and arenas and SIMD for work on raw memory.
+- For speed: [SIMD](LANGUAGE.md#simd) works on 16 bytes or 4 floats per instruction, [threads](LANGUAGE.md#threads) run one module on every core over a shared memory, and [named memories](LANGUAGE.md#more-memories) keep scratch data apart from the main memory, or go past 4 GiB with `memory64`.
 - The [playground](https://joakimch.github.io/Indy/playground/) has examples for each part, and runs pages that use Indy.
 - [EDITORS.md](EDITORS.md) sets up an editor with errors as you type, hover, rename, and formatting.

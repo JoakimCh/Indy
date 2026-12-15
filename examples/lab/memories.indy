@@ -1,0 +1,23 @@
+# A second memory keeps scratch work apart from the main one.
+memory 1
+memory scratch 1..4
+
+const RESULTS: i32 = 0
+
+# Squares go into scratch first; only the finished sums are copied out.
+fn running_sums(n: i32)
+  for i in 0..n
+    scratch.store_i32(4 * i, i * i)
+  for i in 1..n
+    scratch.store_i32(4 * i, scratch.load_i32(4 * i) + scratch.load_i32(4 * (i - 1)))
+  scratch.copy_out(RESULTS, 0, 4 * n)
+  # Scratch can be wiped without touching what was kept.
+  scratch.fill(0, 0, 4 * n)
+
+fn main()
+  running_sums(8)
+  for i in 0..8
+    print("\{i}: \{load_i32(RESULTS + 4 * i)}")
+  print("scratch is clear: \{scratch.load_i32(28) == 0}")
+  let before = scratch.grow(1)
+  print("scratch grew from \{before} page to \{scratch.size()}")
