@@ -94,7 +94,9 @@ export function checkGenericCopies(program, makeProgram) {
     if (!(fn.typeParams || fn.ownerParams) || !isUser(fn)) continue;
     const owner = fn.ownerParams ? ctx.structs.get(fn.methodOf) : null;
     const params = [...(fn.ownerParams ?? []), ...(fn.typeParams ?? [])];
-    const boundsOf = (p) => [...(owner?.bounds?.[p] ?? []), ...(fn.typeBounds?.[p] ?? [])];
+    // The struct's bounds, under the names the method gives its parameters.
+    const ownerName = (p) => owner?.typeParams[fn.ownerParams.indexOf(p)];
+    const boundsOf = (p) => [...(owner?.bounds?.[ownerName(p)] ?? []), ...(fn.typeBounds?.[p] ?? [])];
     // A Key may be a number, which has no methods: such a T may be many things too.
     const open = params.filter((p) => {
       const bounds = boundsOf(p);

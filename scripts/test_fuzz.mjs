@@ -6,7 +6,9 @@
  * lines. The programs mix what the optimizer rewrites: small functions it
  * inlines, Options it keeps in locals, List pipelines it fuses, mut variables
  * that lambdas capture, structs, generics, loops of every form, bools compared
- * with == and !=, and formatted text.
+ * with == and !=, formatted text, i64 and u64 arithmetic (as BigInt in the
+ * JavaScript), f64 and f32 arithmetic, constant divisors, rotates, bit counts,
+ * and loads and stores in linear memory.
  *
  *   node scripts/test_fuzz.mjs                  (the fixed seeds CI runs)
  *   node scripts/test_fuzz.mjs --seeds 2000     (more, from seed 1)
@@ -64,6 +66,29 @@ const both = (a, b) => {
 };
 const tri = (n) => (n <= 0 ? 0 : (n + tri(n - 1)) | 0);
 const adder = (k) => (x) => (x + k) | 0;
+// i64 values are BigInts, wrapped to 64 bits after each step.
+const W = (x) => BigInt.asIntN(64, x);
+const U = (x) => BigInt.asUintN(64, x);
+const rotl32 = (x, k) => ((x << (k & 31)) | (x >>> ((32 - (k & 31)) & 31))) | 0;
+const rotr32 = (x, k) => rotl32(x, 32 - (k & 31));
+const ctz32 = (x) => (x === 0 ? 32 : 31 - Math.clz32(x & -x));
+const popcnt32 = (x) => { let n = 0; for (let v = x >>> 0; v; v >>>= 1) n += v & 1; return n; };
+const bswap32 = (x) => (((x & 0xff) << 24) | ((x & 0xff00) << 8) | ((x >>> 8) & 0xff00) | (x >>> 24)) | 0;
+const rotl64 = (x, k) => { const s = BigInt(Number(U(k) & 63n)); return W((U(x) << s) | (U(x) >> ((64n - s) & 63n))); };
+const rotr64 = (x, k) => rotl64(x, 64n - (U(k) & 63n));
+const clz64 = (x) => { const u = U(x); return u === 0n ? 64n : BigInt(64 - u.toString(2).length); };
+const ctz64 = (x) => { let u = U(x); if (u === 0n) return 64n; let n = 0n; while (!(u & 1n)) { u >>= 1n; n++; } return n; };
+const popcnt64 = (x) => BigInt([...U(x).toString(2)].filter((c) => c === "1").length);
+const bswap64 = (x) => { let u = U(x), r = 0n; for (let i = 0; i < 8; i++) { r = (r << 8n) | (u & 255n); u >>= 8n; } return W(r); };
+const abs64 = (x) => W(x < 0n ? -x : x);
+const min64 = (a, b) => (a < b ? a : b);
+const max64 = (a, b) => (a > b ? a : b);
+// Wasm's nearest rounds a half to the even neighbour.
+const nearest = (x) => { if (!Number.isFinite(x)) return x; const f = Math.floor(x), d = x - f; const r = d < 0.5 ? f : d > 0.5 ? f + 1 : (f % 2 === 0 ? f : f + 1); return r === 0 && (x < 0 || Object.is(x, -0)) ? -0 : r; };
+const fmin = (a, b) => (Number.isNaN(a) || Number.isNaN(b) ? NaN : Math.min(a, b));
+const fmax = (a, b) => (Number.isNaN(a) || Number.isNaN(b) ? NaN : Math.max(a, b));
+// Linear memory, little-endian like Wasm's.
+const mem = new DataView(new ArrayBuffer(65536));
 const fmt = (v, { zero, width, base, align }) => {
   const sign = v < 0 ? "-" : "";
   let digits = Math.abs(v).toString(base);
@@ -72,7 +97,7 @@ const fmt = (v, { zero, width, base, align }) => {
 };
 `;
 
-const emptyScope = () => ({ ints: [], bools: [], lists: [], points: [], lambdas: [], pushable: [], maps: [], mutableMaps: [], strings: [] });
+const emptyScope = () => ({ ints: [], wides: [], floats: [], bools: [], lists: [], points: [], lambdas: [], pushable: [], maps: [], mutableMaps: [], strings: [] });
 const copyScope = (scope) => Object.fromEntries(Object.entries(scope).map(([k, v]) => [k, [...v]]));
 
 class Program {
@@ -123,8 +148,9 @@ class Program {
     }
     const d = depth - 1;
     if (scope.lists.length && this.chance(0.12)) return this.listInt(scope, depth - 1);
-    const choice = this.below(34);
+    const choice = this.below(42);
     const a = () => this.int(scope, d);
+    if (choice >= 34) return this.intMore(choice, scope, d);
     if (choice < 6) {
       const op = this.pick(["+", "-", "*", "&", "|", "^"]);
       const x = a();
@@ -253,13 +279,222 @@ class Program {
     return this.literal();
   }
 
+  // i32 forms the optimizer rewrites: constant divisors, rotates, bit
+  // counts, and values from i64, floats and memory.
+  intMore(choice, scope, d) {
+    const a = () => this.int(scope, d);
+    if (choice === 34) {
+      const x = a();
+      const k = this.pick([1, 2, 3, 4, 5, 7, 8, 10, 16, 100, 1000, 65536, 2147483647, -2, -3, -7, -8, -16, -1000]);
+      const op = this.pick(["/", "%"]);
+      if (this.chance(0.4) && k > 0) {
+        // Unsigned, by a constant.
+        return { i: `i32(u32(${x.i}) ${op} ${k})`, j: op === "/" ? `(Math.floor((${x.j} >>> 0) / ${k}) | 0)` : `(((${x.j} >>> 0) % ${k}) | 0)` };
+      }
+      const ki = k < 0 ? `(${k})` : String(k);
+      return { i: `(${x.i} ${op} ${ki})`, j: op === "/" ? `div(${x.j}, ${k})` : `((${x.j} % ${k}) | 0)` };
+    }
+    if (choice === 35) {
+      const x = a();
+      if (this.chance(0.5)) {
+        // The rotate idiom, by a constant.
+        const k = 1 + this.below(31);
+        return this.chance(0.5)
+          ? { i: `((${x.i} << ${k}) | (${x.i} >>> ${32 - k}))`, j: `rotl32(${x.j}, ${k})` }
+          : { i: `((${x.i} >>> ${k}) | (${x.i} << ${32 - k}))`, j: `rotr32(${x.j}, ${k})` };
+      }
+      const y = a();
+      const f = this.pick(["rotl", "rotr"]);
+      return { i: `${f}(${x.i}, ${y.i})`, j: `${f}32(${x.j}, ${y.j})` };
+    }
+    if (choice === 36) {
+      const x = a();
+      const f = this.pick(["clz", "ctz", "popcnt", "bswap"]);
+      return { i: `${f}(${x.i})`, j: f === "clz" ? `Math.clz32(${x.j})` : `${f}32(${x.j})` };
+    }
+    if (choice === 37 || choice === 38) {
+      const w = this.wide(scope, d + 1);
+      if (this.chance(0.3)) {
+        const f = this.pick(["clz", "ctz", "popcnt"]);
+        return { i: `i32(${f}(${w.i}))`, j: `Number(${f}64(${w.j}))` };
+      }
+      return { i: `i32(${w.i})`, j: `Number(BigInt.asIntN(32, ${w.j}))` };
+    }
+    if (choice === 39) {
+      const f = this.float(scope, d + 1);
+      const g = this.pick(["", "floor", "ceil", "round", "trunc"]);
+      return g ? { i: `i32(${g}(${f.i}))`, j: `sat32(${g === "round" ? "nearest" : `Math.${g}`}(${f.j}))` } : { i: `i32(${f.i})`, j: `sat32(${f.j})` };
+    }
+    // Linear memory.
+    const x = a();
+    const kind = this.pick(["i32", "u8", "i8", "u16", "i16", "view"]);
+    if (kind === "i32") return { i: `load_i32((${x.i} & 1023) * 4)`, j: `mem.getInt32((${x.j} & 1023) * 4, true)` };
+    if (kind === "view") return { i: `view_i32(0)[${x.i} & 1023]`, j: `mem.getInt32((${x.j} & 1023) * 4, true)` };
+    const getter = { u8: "Uint8", i8: "Int8", u16: "Uint16", i16: "Int16" }[kind];
+    const call = `load_${kind}(${x.i} & 4095)`;
+    return { i: kind.startsWith("u") ? `i32(${call})` : call, j: `mem.get${getter}(${x.j} & 4095, true)` };
+  }
+
+  // An i64 expression; its JavaScript twin is a BigInt.
+  wide(scope, depth) {
+    const d = depth - 1;
+    if (depth <= 0 || this.chance(0.25)) {
+      if (scope.wides.length && this.chance(0.7)) {
+        const v = this.pick(scope.wides);
+        return { i: v.name, j: v.name };
+      }
+      const v = this.pick(["0", "1", "-1", "7", "-5", "4294967295", "4294967296", "1234567890123", "-987654321987", "9223372036854775807", "MIN"]);
+      if (v === "MIN") return { i: "(i64(-9223372036854775807) - i64(1))", j: "(-9223372036854775808n)" };
+      return { i: `i64(${v})`, j: `(${v}n)` };
+    }
+    const w = () => this.wide(scope, d);
+    const choice = this.below(13);
+    if (choice < 3) {
+      const op = this.pick(["+", "-", "*", "&", "|", "^"]);
+      const x = w();
+      const y = w();
+      return { i: `(${x.i} ${op} ${y.i})`, j: `W(${x.j} ${op} ${y.j})` };
+    }
+    if (choice === 3) {
+      const x = w();
+      const op = this.pick(["<<", ">>", ">>>"]);
+      const byVar = this.chance(0.4);
+      const y = byVar ? w() : null;
+      const si = byVar ? `(${y.i} & 63)` : String(this.below(64));
+      const sj = byVar ? `(U(${y.j}) & 63n)` : `${si}n`;
+      if (op === "<<") return { i: `(${x.i} << ${si})`, j: `W(${x.j} << ${sj})` };
+      if (op === ">>") return { i: `(${x.i} >> ${si})`, j: `(${x.j} >> ${sj})` };
+      return { i: `(${x.i} >>> ${si})`, j: `W(U(${x.j}) >> ${sj})` };
+    }
+    if (choice === 4) {
+      const x = w();
+      const k = this.pick([1, 2, 3, 7, 10, 16, 1000, 4294967296, -3, -16, -1000000007]);
+      const op = this.pick(["/", "%"]);
+      if (this.chance(0.4) && k > 0) return { i: `i64(u64(${x.i}) ${op} ${k})`, j: `W(U(${x.j}) ${op} ${k}n)` };
+      return { i: `(${x.i} ${op} ${k < 0 ? `(${k})` : k})`, j: `(${x.j} ${op} ${k}n)` };
+    }
+    if (choice === 5) {
+      // A divisor from 1 to 256.
+      const x = w();
+      const y = w();
+      const op = this.pick(["/", "%"]);
+      return { i: `(${x.i} ${op} ((${y.i} & 255) + 1))`, j: `(${x.j} ${op} ((${y.j} & 255n) + 1n))` };
+    }
+    if (choice === 6) {
+      const x = this.int(scope, d);
+      return this.chance(0.5) ? { i: `i64(${x.i})`, j: `BigInt(${x.j})` } : { i: `i64(u32(${x.i}))`, j: `BigInt(${x.j} >>> 0)` };
+    }
+    if (choice === 7) {
+      const x = w();
+      const f = this.pick(["clz", "ctz", "popcnt", "bswap", "abs", "neg", "not"]);
+      if (f === "neg") return { i: `(-${x.i})`, j: `W(-${x.j})` };
+      if (f === "not") return { i: `(~${x.i})`, j: `W(~${x.j})` };
+      return { i: `${f}(${x.i})`, j: `${f}64(${x.j})` };
+    }
+    if (choice === 8) {
+      const x = w();
+      const y = w();
+      const f = this.pick(["rotl", "rotr", "min", "max"]);
+      return { i: `${f}(${x.i}, ${y.i})`, j: `${f}64(${x.j}, ${y.j})` };
+    }
+    if (choice === 9) {
+      const c = this.bool(scope, d);
+      const x = w();
+      const y = w();
+      return { i: `(if ${c.i} then ${x.i} else ${y.i})`, j: `(${c.j} ? ${x.j} : ${y.j})` };
+    }
+    if (choice === 10) {
+      const x = this.int(scope, d);
+      return { i: `load_i64((${x.i} & 511) * 8)`, j: `mem.getBigInt64((${x.j} & 511) * 8, true)` };
+    }
+    if (choice === 11) {
+      // u64 comparison, as an i64 of 0 or 1.
+      const x = w();
+      const y = w();
+      return { i: `(if u64(${x.i}) < u64(${y.i}) then i64(1) else i64(0))`, j: `(U(${x.j}) < U(${y.j}) ? 1n : 0n)` };
+    }
+    const x = this.float(scope, d);
+    return { i: `i64(trunc(${x.i} * 1000.0))`, j: `((f) => (Number.isNaN(f) ? 0n : f >= 9223372036854775807 ? 9223372036854775807n : f <= -9223372036854775808 ? -9223372036854775808n : BigInt(Math.trunc(f))))(Math.trunc(${x.j} * 1000))` };
+  }
+
+  // An f64 expression. f32 steps round each result with Math.fround.
+  float(scope, depth) {
+    const d = depth - 1;
+    if (depth <= 0 || this.chance(0.25)) {
+      if (scope.floats.length && this.chance(0.7)) {
+        const v = this.pick(scope.floats);
+        return { i: v.name, j: v.name };
+      }
+      const v = this.pick(["0.0", "1.5", "(-2.25)", "0.1", "3.0", "1e300", "(-7.75)", "1000000.5", "0.3333", "(-0.0)"]);
+      return { i: v, j: v };
+    }
+    const f = () => this.float(scope, d);
+    const choice = this.below(10);
+    if (choice < 3) {
+      const op = this.pick(["+", "-", "*", "/", "%"]);
+      const x = f();
+      const y = f();
+      return { i: `(${x.i} ${op} ${y.i})`, j: `(${x.j} ${op} ${y.j})` };
+    }
+    if (choice === 3) {
+      const x = f();
+      const g = this.pick(["sqrt", "floor", "ceil", "trunc", "round", "abs", "neg"]);
+      if (g === "neg") return { i: `(-${x.i})`, j: `(-${x.j})` };
+      return { i: `${g}(${x.i})`, j: g === "round" ? `nearest(${x.j})` : `Math.${g}(${x.j})` };
+    }
+    if (choice === 4) {
+      const x = f();
+      const y = f();
+      const g = this.pick(["min", "max"]);
+      return { i: `${g}(${x.i}, ${y.i})`, j: `f${g}(${x.j}, ${y.j})` };
+    }
+    if (choice === 5) {
+      const x = this.int(scope, d);
+      return { i: `f64(${x.i})`, j: `(${x.j})` };
+    }
+    if (choice === 6) {
+      // Through f32: each step rounds to single precision.
+      const x = f();
+      const y = f();
+      const op = this.pick(["+", "-", "*", "/"]);
+      return { i: `f64(f32(${x.i}) ${op} f32(${y.i}))`, j: `Math.fround(Math.fround(${x.j}) ${op} Math.fround(${y.j}))` };
+    }
+    if (choice === 7) {
+      const c = this.bool(scope, d);
+      const x = f();
+      const y = f();
+      return { i: `(if ${c.i} then ${x.i} else ${y.i})`, j: `(${c.j} ? ${x.j} : ${y.j})` };
+    }
+    if (choice === 8) {
+      const x = this.int(scope, d);
+      return { i: `load_f64((${x.i} & 511) * 8)`, j: `mem.getFloat64((${x.j} & 511) * 8, true)` };
+    }
+    const x = this.wide(scope, d);
+    return { i: `f64(${x.i})`, j: `Number(${x.j})` };
+  }
+
   bool(scope, depth) {
     const d = depth - 1;
     if (depth <= 0 || this.chance(0.2)) {
       const v = this.chance(0.5);
       return { i: String(v), j: String(v) };
     }
-    const choice = this.below(16);
+    const choice = this.below(18);
+    if (choice === 16) {
+      const op = this.pick(["<", "<=", ">", ">=", "==", "!="]);
+      const x = this.wide(scope, d);
+      const y = this.wide(scope, d);
+      const jop = op === "==" ? "===" : op === "!=" ? "!==" : op;
+      return this.chance(0.3)
+        ? { i: `(u64(${x.i}) ${op} u64(${y.i}))`, j: `(U(${x.j}) ${jop} U(${y.j}))` }
+        : { i: `(${x.i} ${op} ${y.i})`, j: `(${x.j} ${jop} ${y.j})` };
+    }
+    if (choice === 17) {
+      const op = this.pick(["<", "<=", ">", ">=", "==", "!="]);
+      const x = this.float(scope, d);
+      const y = this.float(scope, d);
+      return { i: `(${x.i} ${op} ${y.i})`, j: `(${x.j} ${op === "==" ? "===" : op === "!=" ? "!==" : op} ${y.j})` };
+    }
     if (choice >= 13) {
       // bools compared with == and !=, and bool locals.
       if (choice === 13) {
@@ -429,7 +664,11 @@ class Program {
   }
 
   statement(scope, depth, flags) {
-    const choice = this.below(45);
+    const choice = this.below(53);
+    if (choice >= 45) {
+      this.statementMore(choice, scope, depth, flags);
+      return;
+    }
     const muts = scope.ints.filter((v) => v.mut);
     const nest = depth < 3;
     if (choice < 5) {
@@ -717,10 +956,92 @@ class Program {
     if (!flags.inHelper) this.line(depth, `print(${e.i})`, `print(${e.j});`);
   }
 
+  // i64 and f64 locals, compound updates, and stores to memory.
+  statementMore(choice, scope, depth, flags) {
+    const muts = scope.ints.filter((v) => v.mut);
+    if (choice === 45 || choice === 46) {
+      const float = choice === 46;
+      const mut = this.chance(0.5);
+      const name = this.fresh(float ? "fl" : "w");
+      const e = float ? this.float(scope, 3) : this.wide(scope, 3);
+      this.line(depth, `${mut ? "mut" : "let"} ${name} = ${e.i}`, `let ${name} = ${e.j};`);
+      (float ? scope.floats : scope.wides).push({ name, mut });
+      return;
+    }
+    const mutWides = scope.wides.filter((v) => v.mut);
+    if (choice === 47 && mutWides.length) {
+      const v = this.pick(mutWides);
+      const op = this.pick(["=", "+=", "-=", "*=", "^=", "&=", "|=", "<<=", ">>=", "/=", "%="]);
+      if (op === "<<=" || op === ">>=") {
+        const k = this.below(64);
+        this.line(depth, `${v.name} ${op} ${k}`, `${v.name} = W(${v.name} ${op.slice(0, -1)} ${k}n);`);
+      } else if (op === "/=" || op === "%=") {
+        const k = this.pick([3, 10, -7, 256]);
+        this.line(depth, `${v.name} ${op} ${k < 0 ? `(${k})` : k}`, `${v.name} = ${v.name} ${op[0]} ${k}n;`);
+      } else {
+        const e = this.wide(scope, 2);
+        this.line(depth, `${v.name} ${op} ${e.i}`, op === "=" ? `${v.name} = ${e.j};` : `${v.name} = W(${v.name} ${op.slice(0, -1)} ${e.j});`);
+      }
+      return;
+    }
+    const mutFloats = scope.floats.filter((v) => v.mut);
+    if (choice === 48 && mutFloats.length) {
+      const v = this.pick(mutFloats);
+      const op = this.pick(["=", "+=", "-=", "*=", "/=", "%="]);
+      const e = this.float(scope, 2);
+      this.line(depth, `${v.name} ${op} ${e.i}`, op === "=" ? `${v.name} = ${e.j};` : `${v.name} = ${v.name} ${op[0]} ${e.j};`);
+      return;
+    }
+    if (choice === 49 && muts.length) {
+      // i32 compound updates the rest of the generator leaves out.
+      const v = this.pick(muts);
+      const op = this.pick(["/=", "%=", ">>=", ">>>=", "&="]);
+      if (op === "/=" || op === "%=") {
+        const k = this.pick([3, 7, 16, -5, 1000]);
+        this.line(depth, `${v.name} ${op} ${k < 0 ? `(${k})` : k}`, op === "/=" ? `${v.name} = div(${v.name}, ${k});` : `${v.name} = (${v.name} % ${k}) | 0;`);
+      } else {
+        const e = this.int(scope, 2);
+        this.line(depth, `${v.name} ${op} ${e.i}`, `${v.name} = (${v.name} ${op.slice(0, -1)} ${e.j}) | 0;`);
+      }
+      return;
+    }
+    if (choice === 50) {
+      const a = this.int(scope, 2);
+      const kind = this.pick(["i32", "u8", "i8", "u16", "i16", "i64", "f64", "view"]);
+      if (kind === "i64") {
+        const w = this.wide(scope, 2);
+        this.line(depth, `store_i64((${a.i} & 511) * 8, ${w.i})`, `mem.setBigInt64((${a.j} & 511) * 8, ${w.j}, true);`);
+      } else if (kind === "f64") {
+        const f = this.float(scope, 2);
+        this.line(depth, `store_f64((${a.i} & 511) * 8, ${f.i})`, `mem.setFloat64((${a.j} & 511) * 8, ${f.j}, true);`);
+      } else {
+        const x = this.int(scope, 2);
+        if (kind === "i32") this.line(depth, `store_i32((${a.i} & 1023) * 4, ${x.i})`, `mem.setInt32((${a.j} & 1023) * 4, ${x.j}, true);`);
+        else if (kind === "view") this.line(depth, `view_i32(0)[${a.i} & 1023] = ${x.i}`, `mem.setInt32((${a.j} & 1023) * 4, ${x.j}, true);`);
+        else {
+          const setter = { u8: "Uint8", i8: "Int8", u16: "Uint16", i16: "Int16" }[kind];
+          this.line(depth, `store_${kind}(${a.i} & 4095, ${x.i})`, `mem.set${setter}(${a.j} & 4095, ${x.j}, true);`);
+        }
+      }
+      return;
+    }
+    if (flags.inHelper) return;
+    if (choice === 51) {
+      const w = this.wide(scope, 3);
+      if (this.chance(0.3)) this.line(depth, `print(u64(${w.i}))`, `print(U(${w.j}));`);
+      else this.line(depth, `print(${w.i})`, `print(${w.j});`);
+      return;
+    }
+    const f = this.float(scope, 3);
+    this.line(depth, `print(${f.i})`, `print(${f.j});`);
+  }
+
   // --- the whole program ------------------------------------------------------
 
   build() {
     const empty = emptyScope();
+    this.line(0, "memory 1", null);
+    this.line(0, "", null);
     for (const text of [
       "enum Shape", "  Circle(r: i32)", "  Rect(w: i32, h: i32)", "  Empty", "",
       "fn area(s: Shape) -> i32", "  match s", "    Circle(r) => r * r * 3", "    Rect(w, h) => w * h", "    Empty => 0", "",

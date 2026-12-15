@@ -1,0 +1,24 @@
+# A store's value is typed as ordinary arithmetic: literals in it follow the other operands.
+memory 1
+fn f(x: i32) -> i32
+  x * 2
+fn main()
+  let v = 300
+  let u: u32 = 7
+  store_u8(0, (if true then v else v) & 5)
+  store_u8(1, 255 - f(3))
+  store_u8(2, (-2147483647 - 1))
+  store_u32(4, 4000000000)
+  store_u32(8, u * 3)
+  store_u64(16, 1 << 40)
+  store_u16(24, u + 1)
+  let w = view_u8(32)
+  w[0] = 255 - f(1)
+  print(load_u8(0))
+  print(load_u8(1))
+  print(load_u8(2))
+  print(load_u32(4))
+  print(load_u32(8))
+  print(load_u64(16))
+  print(load_u16(24))
+  print(w[0])

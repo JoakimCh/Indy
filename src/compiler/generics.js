@@ -176,7 +176,9 @@ export function genericMethod(structType, name, ctx, makeInfo, span = null) {
   if (!def?.template) return null;
   const template = ctx.genericMethods.get(def.template.name)?.get(name);
   if (!template) return null;
-  const bindings = new Map(def.template.typeParams.map((p, i) => [p, def.typeArgs[i]]));
+  // The method may name the struct's type parameters its own way: fn Box[U].get.
+  const names = template.node.ownerParams ?? def.template.typeParams;
+  const bindings = new Map(names.map((p, i) => [p, def.typeArgs[i]]));
   if (template.node.typeParams?.length) {
     // The method has type parameters of its own, found at each call.
     return { ...template, typeParams: template.node.typeParams, ownerBindings: bindings, methodTemplate: template };

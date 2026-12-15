@@ -120,7 +120,8 @@ export function provenSliceAccess(slice, index, state, width) {
 export function constValue(expr, env, ctx, state) {
   switch (expr?.kind) {
     case "IntLit":
-      return integerLiteral(expr, tyI32());
+      // A literal past 32 bits belongs to an i64 or u64: no i32 value.
+      return BigInt(expr.raw ?? expr.value) < 2n ** 32n ? integerLiteral(expr, tyI32()) : null;
     case "Unary": {
       const v = constValue(expr.expr, env, ctx, state);
       if (v === null) return null;
@@ -300,6 +301,13 @@ export function rotateIdiom(expr, t, env, ctx, tools, state) {
  */
 export function nonNegative(expr, env, ctx, tools, state) {
   const self = (e) => nonNegative(e, env, ctx, tools, state);
+  // constValue folds as i32, which says nothing about an i64: there,
+  // (-1) * 65536 * 65536 folds to 0. An i64 takes only literals.
+  const wide = expr?.kind === "Binary" && isWide(typeOfExpr(expr, env, ctx, tools));
+  const constant = (e) => {
+    if (!wide) return constValue(e, env, ctx, state);
+    return e.kind === "IntLit" && BigInt(e.raw ?? e.value) < 2n ** 31n ? Number(e.raw ?? e.value) : null;
+  };
   switch (expr?.kind) {
     case "IntLit":
       return BigInt(expr.raw ?? expr.value) < 2n ** 31n;
@@ -320,16 +328,16 @@ export function nonNegative(expr, env, ctx, tools, state) {
         case "^": return self(expr.left) && self(expr.right);
         case ">>": return self(expr.left);
         case ">>>": {
-          const k = constValue(expr.right, env, ctx, state);
-          return (k !== null && (k & 31) > 0) || self(expr.left);
+          const k = constant(expr.right);
+          return (k !== null && (k & (wide ? 63 : 31)) > 0) || self(expr.left);
         }
         case "%": return self(expr.left);
         case "/": {
-          const d = constValue(expr.right, env, ctx, state);
+          const d = constant(expr.right);
           return d !== null && d > 0 && self(expr.left);
         }
         default: {
-          const v = constValue(expr, env, ctx, state);
+          const v = wide ? null : constValue(expr, env, ctx, state);
           return v !== null && v >= 0;
         }
       }
@@ -337,11 +345,12 @@ export function nonNegative(expr, env, ctx, tools, state) {
       if (expr.callee.kind !== "Ident") return false;
       const fn = lookupName(expr.callee.name, env, ctx)?.fn;
       if (fn?.intOp && ["clz", "ctz", "popcnt"].includes(fn.intOp.op)) return true;
-      // i64(x) of a u32, or of an i32 that is never negative.
+      // i64(x) of a u32, or of an i32 or i64 that is never negative. Not
+      // i32(x) of an i64: keeping the low 32 bits of 2^31 gives -2^31.
       if (fn?.convert && expr.args.length === 1 && (fn.convert.kind === "i64" || fn.convert.kind === "i32")) {
         const from = typeOfExpr(expr.args[0], env, ctx, tools).kind;
         if (fn.convert.kind === "i64" && from === "u32") return true;
-        if (from === "i32" || from === "i64") return self(expr.args[0]);
+        if (from === "i32" || (from === "i64" && fn.convert.kind === "i64")) return self(expr.args[0]);
       }
       return false;
     }

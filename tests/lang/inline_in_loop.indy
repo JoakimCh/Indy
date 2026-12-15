@@ -1,0 +1,18 @@
+# A function inlined into a loop runs from the start each time: its locals
+# do not keep the last pass's values.
+enum Dir
+  Up
+  Down(n: i32)
+
+fn count_up(n: i32) -> i32
+  mut total = 0
+  for i in 0..n
+    total += i
+  total
+
+fn main()
+  for n in 3..0 by -1
+    print([1, 2, n])
+    print((n, [n]))
+    print(Dir.Down(n))
+    print(count_up(n))

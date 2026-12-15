@@ -1,0 +1,11 @@
+# i32(x) of an i64 that is never negative can still be negative, so its
+# remainder and quotient stay signed in the optimized build.
+fn main()
+  let x = -100
+  let wide = i64(u32(x))
+  print(wide)
+  print(i32(wide) % 6)
+  print(i32(wide) / 7)
+  print(i32(i64(u32(x))) % 6)
+  let big = i64(2147483648)
+  print(i32(big) % 10)

@@ -1,0 +1,13 @@
+# i64 arithmetic with constants past 32 bits, in the optimized build too.
+fn main()
+  let w = (i64(4294967296) / 4294967296)
+  print(w)
+  let a = i64(7)
+  print(a % 4294967296)
+  let b = i64(-1) * 65536 * 65536
+  print(b / 3)
+  print(b % 7)
+  let c = i64(-8) >>> 32
+  print(c / 3)
+  let d: i64 = 9223372036854775807
+  print(d / 4294967296)

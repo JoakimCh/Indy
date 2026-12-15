@@ -1,4 +1,4 @@
-import { asNullable, refNeedsInit } from "./types.js";
+import { asNullable, refNeedsInit, wasmKind } from "./types.js";
 import { cleanupFunction } from "./cleanup.js";
 
 const MAX_CALLEE_INSTRUCTIONS = 100;
@@ -19,6 +19,45 @@ function callSites(funcIris) {
   return { calls, taken };
 }
 
+/**
+ * The locals of a function, other than its parameters, that it may read
+ * before it writes them: they rely on the zero (or null) every local starts
+ * with. Only a write in the function's own straight-line code, before any
+ * block, loop or if, surely comes first.
+ */
+function readBeforeWrite(fn) {
+  const written = new Set();
+  const early = new Set();
+  let depth = 0;
+  for (const ins of fn.body) {
+    if (ins.op === "block" || ins.op === "loop" || ins.op === "if") depth++;
+    else if (ins.op === "end") depth--;
+    else if (ins.index >= fn.params.length && !written.has(ins.index)) {
+      if (ins.op === "local.get") early.add(ins.index);
+      else if ((ins.op === "local.set" || ins.op === "local.tee") && depth === 0) written.add(ins.index);
+    }
+  }
+  return early;
+}
+
+// The zero a number local starts with, set again in an inlined copy.
+const ZERO = { i32: 0, i64: 0n, f32: 0, f64: 0 };
+
+/**
+ * A copy placed inside a loop runs many times in one call of the caller, so
+ * the locals the callee reads before writing must start from zero each
+ * time. Null for a reference or vector local: such a callee is not inlined.
+ */
+function zeroInits(fn, map) {
+  const out = [];
+  for (const local of readBeforeWrite(fn)) {
+    const kind = wasmKind(fn.allLocals[local].type);
+    if (!Object.hasOwn(ZERO, kind)) return null;
+    out.push({ op: `${kind}.const`, value: ZERO[kind] }, { op: "local.set", index: map[local] });
+  }
+  return out;
+}
+
 function inlineSmallFunctions(funcIris, roots) {
   const growthLeft = funcIris.map((fn) => Math.min(MAX_INLINE_GROWTH, Math.max(100, fn.body.length)));
   for (let pass = 0; pass < 6; pass++) {
@@ -27,7 +66,7 @@ function inlineSmallFunctions(funcIris, roots) {
     const { calls, taken } = callSites(funcIris);
     const candidates = new Map();
     const inlinable = (fn) => fn.body.length > 0 && !fn.opaque && !fn.extraResults?.length && fn.returnType.kind !== "tuple" &&
-      !fn.body.some((ins) => ins.op === "call" && ins.func === fn.name);
+      !fn.body.some((ins) => ins.op === "call" && ins.func === fn.name) && zeroInits(fn, fn.allLocals.map((_, i) => i)) !== null;
     for (const fn of funcIris) {
       if (inlinable(fn) && fn.body.length <= MAX_CALLEE_INSTRUCTIONS) candidates.set(fn.name, { ...fn, allLocals: fn.allLocals.slice() });
     }
@@ -93,6 +132,7 @@ function expandInline(caller, callee) {
   for (let i = callee.params.length - 1; i >= 0; i--) {
     seq.push({ op: "local.set", index: map[i] });
   }
+  seq.push(...zeroInits(callee, map));
   seq.push({ op: "block" });
   let depth = 1;
   for (const ins of callee.body) {

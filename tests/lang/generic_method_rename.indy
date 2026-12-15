@@ -1,0 +1,22 @@
+# A method can name its struct's type parameters its own way.
+struct Box[T]
+  item: T
+
+fn Box[U].get(self) -> U
+  self.item
+
+fn Box[U].pair[V](self, v: V) -> (U, V)
+  (self.item, v)
+
+struct Best[T: Ord]
+  a: T
+  b: T
+
+fn Best[X].pick(self) -> X
+  if self.a < self.b then self.b else self.a
+
+fn main()
+  print(Box(item: 1).get())
+  print(Box(item: "s").pair(2.5))
+  print(Best(a: 3, b: 9).pick())
+  print(Best(a: "pear", b: "apple").pick())

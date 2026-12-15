@@ -460,13 +460,14 @@ const INT_KINDS = { i32: "i32", i64: "i64", u32: "i32", u64: "i64" };
 
 /**
  * The type a store reads its value as. store_u8(p, n) takes an i32 as well
- * as a u32, so a negative literal there is read as the signed type.
+ * as a u32, so the value is read as the signed type, as most arithmetic is;
+ * a u32 operand still makes it a u32. Only a lone literal is read as the
+ * unsigned type, so store_u32(p, 4000000000) fits.
  */
 export function storeValueType(arg, t) {
-  const negative = arg?.kind === "Unary" && arg.op === "-" && arg.expr.kind === "IntLit";
-  if (negative && t?.kind === "u32") return tyI32();
-  if (negative && t?.kind === "u64") return tyI64();
-  return t;
+  const signed = t?.kind === "u32" ? tyI32() : t?.kind === "u64" ? tyI64() : null;
+  if (!signed) return t;
+  return arg?.kind === "IntLit" ? t : signed;
 }
 
 export function isInt(t) {
