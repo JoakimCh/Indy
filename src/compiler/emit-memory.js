@@ -689,17 +689,24 @@ export function emitMemoryBuiltin(name, expr, env, ctx, tools, state, fn = null)
     store_f32: ["f32.store", 2],
     store_f64: ["f64.store", 3],
   };
+  // A memory64 main memory takes its address as an i64, without folding.
+  const wide = !!ctx.memory?.wide;
+  const address = (arg) => {
+    if (!wide) return emitAddress(arg, env, ctx, tools, state);
+    emitExpression(arg, env, ctx, tools, state, tyI64());
+    return 0;
+  };
   if (Object.hasOwn(ATOMIC_BUILTINS, name)) {
     const [op, align] = ATOMIC_BUILTINS[name];
     const params = ctx.funcs.get(name).params;
-    const offset = params.length ? emitAddress(expr.args[0], env, ctx, tools, state) : 0;
+    const offset = params.length ? address(expr.args[0]) : 0;
     expr.args.slice(1).forEach((arg, i) => emitExpression(arg, env, ctx, tools, state, params[i + 1].type));
     body.push(op === "atomic.fence" ? { op } : { op, align, offset });
     return;
   }
   if (Object.hasOwn(ops, name)) {
     const [op, align] = ops[name];
-    const offset = emitAddress(expr.args[0], env, ctx, tools, state);
+    const offset = address(expr.args[0]);
     if (name.startsWith("store_")) {
       const valueType = ctx.funcs.get(name).params[1].type;
       emitExpression(expr.args[1], env, ctx, tools, state, isInt(valueType) || valueType.kind === "f32" ? valueType : null);
@@ -725,21 +732,13 @@ export function emitMemoryBuiltin(name, expr, env, ctx, tools, state, fn = null)
       body.push({ op: "memory.size" });
       break;
     case "memory_grow":
-      emitExpression(expr.args[0], env, ctx, tools, state);
-      body.push({ op: "memory.grow" });
-      break;
     case "memory_fill":
-      emitExpression(expr.args[0], env, ctx, tools, state);
-      emitExpression(expr.args[1], env, ctx, tools, state);
-      emitExpression(expr.args[2], env, ctx, tools, state);
-      body.push({ op: "memory.fill" });
+    case "memory_copy": {
+      const params = ctx.funcs.get(name).params;
+      expr.args.forEach((arg, i) => emitExpression(arg, env, ctx, tools, state, wide ? params[i].type : undefined));
+      body.push({ op: name.replace("_", ".") });
       break;
-    case "memory_copy":
-      emitExpression(expr.args[0], env, ctx, tools, state);
-      emitExpression(expr.args[1], env, ctx, tools, state);
-      emitExpression(expr.args[2], env, ctx, tools, state);
-      body.push({ op: "memory.copy" });
-      break;
+    }
     default:
       err(`unknown memory builtin ${name}`, expr.span);
   }

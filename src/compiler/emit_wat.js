@@ -95,9 +95,10 @@ export function emitWat(ir) {
   }
 
   if (ir.memory) {
-    const max = ir.memory.max != null ? ` ${ir.memory.max}` : "";
+    const max = `${ir.memory.max != null ? ` ${ir.memory.max}` : ""}`;
+    const kind = ir.memory.wide ? "i64 " : "";
     if (ir.memory.shared) lines.push(`  (import "indy:thread" "memory" (memory ${ir.memory.initial}${max} shared))`, `  (export "memory" (memory 0))`);
-    else lines.push(`  (memory (export "memory") ${ir.memory.initial}${max})`);
+    else lines.push(`  (memory (export "memory") ${kind}${ir.memory.initial}${max})`);
   }
   for (const m of ir.memories ?? []) {
     const limits = `${m.wide ? " i64" : ""} ${m.initial}${m.max != null ? ` ${m.max}` : ""}`;

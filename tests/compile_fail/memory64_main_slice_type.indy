@@ -1,0 +1,4 @@
+memory64 1..4
+
+export fn total(s: slice_u8) -> i32
+  s.len

@@ -1,0 +1,5 @@
+memory64 1..4
+
+export fn f() -> f32
+  let v = view_f32(0)
+  v[0]

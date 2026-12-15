@@ -1,0 +1,4 @@
+memory64 1..4
+
+export fn f(p: i32) -> i32
+  load_i32(p)

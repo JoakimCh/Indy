@@ -1248,13 +1248,12 @@ class Parser {
   }
 
   parseMemory() {
-    // `memory64 big 1..N`: a named memory whose addresses are i64.
+    // `memory64 1..N` and `memory64 big 1..N`: a memory whose addresses are i64.
     const wide = this.at("IDENT") && this.peek().value === "memory64";
     const start = wide ? this.advance() : this.expect("MEMORY");
     // `memory scratch 1..N`: a second memory, used as scratch.load_i32(p).
     let name = null;
     if (this.at("IDENT")) name = this.advance().value;
-    else if (wide) throw new ParseError("memory64 needs a name: memory64 big 1..N, used as big.load_i32(p)", start.line, start.col);
     // A 64-bit memory can hold 2^64 bytes: 2^48 pages of 64 KiB.
     const maxWasm32Pages = wide ? 2 ** 48 : 65536;
     const initialTok = this.expect("INT", "expected memory size in pages (64KiB)");

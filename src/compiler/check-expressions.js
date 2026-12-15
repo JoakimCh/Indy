@@ -1156,6 +1156,9 @@ function checkExpression(expr, env, ctx, tools, expected) {
         if (((fn.arena && !fn.named) || (fn.simd?.memory && !ctx.memories?.size)) && !ctx.memory) {
           err(`${name} requires a top-level \`memory N\` declaration`, expr.span);
         }
+        if (fn.arena && !fn.named && ctx.memory?.wide) {
+          err(`${name}: the arena and slices hold 32-bit offsets, so a memory64 main memory has neither; use load_* and store_* with i64 addresses`, expr.span);
+        }
       } else if (fn.hash) {
         if (expr.args.length !== 1) err("hash takes one value", expr.span);
         const t = typeOfExpr(expr.args[0], env, ctx, tools);
@@ -1209,13 +1212,16 @@ function checkExpression(expr, env, ctx, tools, expected) {
       } else if (fn.builtin && !fn.typed) {
         if (fn.memory) {
           if (!ctx.memory && !fn.named) err(`${name} requires a top-level \`memory N\` declaration`, expr.span);
+          if (ctx.memory?.wide && !fn.named && name.startsWith("view_")) {
+            err(`${name}: views hold 32-bit offsets, so a memory64 main memory has none; use load_* and store_* with i64 addresses`, expr.span);
+          }
           if (expr.args.length !== fn.params.length) {
             err(`${name} expects ${fn.params.length} args`, expr.span);
           }
           expr.args.forEach((a, i) => {
             const at = typeOfExpr(a, env, ctx, tools, fn.params[i].type);
             if (!isAssignable(at, fn.params[i].type)) {
-              err(`${name} arg ${i} expects ${typeName(fn.params[i].type)}`, a.span);
+              err(`${name} arg ${i} expects ${typeName(fn.params[i].type)}, got ${typeName(at)}${conversionHint(at, fn.params[i].type)}`, a.span);
             }
           });
           return fn.returnType;

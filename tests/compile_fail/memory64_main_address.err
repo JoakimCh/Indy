@@ -1,0 +1,1 @@
+load_i32 arg 0 expects i64, got i32. Convert with i64(...)

@@ -36,6 +36,7 @@ export function compileProgram(source, options) {
   // sharedMemory: true builds a program that says `memory 1..N` for threads, as if it said `shared`.
   if (options.sharedMemory && program.memory) {
     if (program.memory.max == null) throw new Error("sharedMemory needs a memory maximum: memory 1..N");
+    if (program.memory.wide) throw new Error("sharedMemory: a memory64 memory cannot be shared yet");
     program.memory.shared = true;
   }
   const ctx = analyze(program);

@@ -99,11 +99,13 @@ export function namedMemoryMethod(memory, method, ctx, span) {
       return record([param("dst", addr), param("src", addr), param("n", addr)], tyVoid);
     // Between two memories the count has the narrower address type.
     case "copy_in":
+    case "copy_out": {
       needsMain();
-      return record([param("dst", addr), param("src", tyI32), param("n", tyI32)], tyVoid);
-    case "copy_out":
-      needsMain();
-      return record([param("dst", tyI32), param("src", addr), param("n", tyI32)], tyVoid);
+      const main = ctx.memory?.wide ? tyI64 : tyI32;
+      const n = memory.wide && ctx.memory?.wide ? tyI64 : tyI32;
+      if (method === "copy_in") return record([param("dst", addr), param("src", main), param("n", n)], tyVoid);
+      return record([param("dst", main), param("src", addr), param("n", n)], tyVoid);
+    }
   }
   const has = `load_*, store_*, size, grow, fill, copy, copy_in, copy_out, atomic_*${memory.wide ? "" : ", view_* and slice_*"}`;
   err(

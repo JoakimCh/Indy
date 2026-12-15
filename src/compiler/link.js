@@ -387,7 +387,8 @@ export function linkProgram(program, options = {}) {
   }
 
   const funcs = [...program.funcs];
-  if (program.memory) {
+  // The arena works in 32-bit offsets, so a memory64 main memory has none.
+  if (program.memory && !program.memory.wide) {
     modules.push({ ...libraryModule(ARENA_SOURCE, ARENA_MODULE), name: ARENA_MODULE });
   }
   // Each named 32-bit memory makes its slices in a small library of its own.

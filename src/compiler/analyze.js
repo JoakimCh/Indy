@@ -235,7 +235,7 @@ export function analyze(program) {
   }
 
   const memory = program.memory
-    ? { initial: program.memory.initial, max: program.memory.max, shared: program.memory.shared, span: program.memory.span }
+    ? { initial: program.memory.initial, max: program.memory.max, shared: program.memory.shared, wide: program.memory.wide, span: program.memory.span }
     : null;
   // Named memories come after the main one in Wasm's memory index space.
   const memories = new Map();
@@ -264,6 +264,8 @@ export function analyze(program) {
     if (!node || typeof node !== "object" || seen.has(node)) return;
     seen.add(node);
     if (Array.isArray(node)) return node.forEach(checkTypes);
+    const main = memory?.wide && node.kind === "TypeNamed" && /^(view|slice)_(\w+)$/.exec(node.name);
+    if (main && Object.hasOwn(SLICE_STORAGES, main[2])) err(`${node.name}: views and slices hold 32-bit offsets, so a memory64 main memory has none`, node.span);
     const named = node.kind === "TypeNamed" && /^([A-Za-z_]\w*)\.(view|slice)_(\w+)$/.exec(node.name);
     if (named && Object.hasOwn(SLICE_STORAGES, named[3])) {
       const target = memories.get(named[1]);
@@ -409,7 +411,20 @@ export function analyze(program) {
       tyVoid(),
     ],
   ];
-  for (const [name, params, returnType] of memBuiltins) {
+  // A memory64 main memory takes and gives i64 addresses, sizes and page
+  // counts; a value stored, memory_fill's byte and atomic_notify's count stay.
+  const wideMemory = (name, params, returnType) => {
+    if (!memory?.wide || name.startsWith("view_")) return [params, returnType];
+    const i64 = (p) => ({ ...p, type: tyI64() });
+    if (name === "memory_size") return [params, tyI64()];
+    if (name === "memory_grow") return [params.map(i64), tyI64()];
+    if (name === "memory_fill") return [[i64(params[0]), params[1], i64(params[2])], returnType];
+    if (name === "memory_copy") return [params.map(i64), returnType];
+    if (params.length) return [[i64(params[0]), ...params.slice(1)], returnType];
+    return [params, returnType];
+  };
+  for (const [name, ...signature] of memBuiltins) {
+    const [params, returnType] = wideMemory(name, ...signature);
     funcs.set(name, { name, builtin: true, memory: true, params, returnType });
   }
 

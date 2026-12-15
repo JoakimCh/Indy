@@ -310,4 +310,65 @@ for (const optimize of [false, true]) {
   assert.equal(e.shuffle(n), expected, `${label}: copy_in, copy, fill, copy_out`);
 }
 
+// --- A memory64 main memory ---
+// load_*, store_*, memory_* and atomics take i64 addresses; a 32-bit named
+// memory beside it copies with an i32 count, a memory64 one with an i64 count.
+{
+  const source = `memory64 1..8
+memory scratch 1
+memory64 big 1..2
+
+export fn put(p: i64, v: i32)
+  store_i32(p, v)
+
+export fn get(p: i64) -> i32
+  load_i32(p)
+
+export fn pages() -> i64
+  memory_size()
+
+export fn grow(n: i64) -> i64
+  memory_grow(n)
+
+export fn shuffle(n: i32) -> i32
+  for i in 0..n
+    store_i8(i64(i), (i * 5 + 2) & 255)
+  memory_copy(4096, 0, i64(n))
+  memory_fill(0, 0, i64(n))
+  scratch.copy_in(0, 4096, n)
+  big.copy_in(64, 4096, i64(n))
+  big.copy_out(8192, 64, i64(n))
+  scratch.copy_out(16384, 0, n)
+  mut sum = 0
+  for i in 0..n
+    sum += i32(load_u8(8192 + i64(i)) + load_u8(16384 + i64(i)) + load_u8(i64(i)))
+  sum
+
+export fn count(p: i64, k: i32) -> i32
+  for i in 0..k
+    atomic_add_i32(p, 1)
+  atomic_cas_i32(p, k, -k)
+`;
+  for (const optimize of [false, true]) {
+    const label = optimize ? "optimized memory64 main" : "debug memory64 main";
+    const { exports: e } = await instantiateIndy(compile(source, { optimize }).bytes, () => {});
+    e.put(65532n, 0x12345678);
+    assert.equal(new DataView(e.memory.buffer).getInt32(65532, true), 0x12345678, `${label}: a store reaches the main memory`);
+    new DataView(e.memory.buffer).setInt32(100, -9, true);
+    assert.equal(e.get(100n), -9, `${label}: a load reads it`);
+    assert.equal(e.pages(), 1n);
+    assert.equal(e.grow(3n), 1n, `${label}: grow gives the old size as i64`);
+    assert.equal(e.grow(100n), -1n, `${label}: past the maximum`);
+    assert.equal(e.pages(), 4n);
+    assert.throws(() => e.get(2n ** 32n + 8n), /out of bounds/, `${label}: a far address traps`);
+    const n = 40;
+    let expected = 0;
+    for (let i = 0; i < n; i++) expected += 2 * ((i * 5 + 2) & 255);
+    assert.equal(e.shuffle(n), expected, `${label}: copies between all three memories`);
+    assert.equal(e.count(256n, 7), 7, `${label}: atomics`);
+    assert.equal(new DataView(e.memory.buffer).getInt32(256, true), -7);
+  }
+  assert.match(compile(source).wat, /\(memory \(export "memory"\) i64 1 8\)/);
+}
+
 console.log("memories: all checks passed");

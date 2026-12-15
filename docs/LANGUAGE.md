@@ -1517,7 +1517,16 @@ memory 4..16        # 4 pages now, growable up to 16
 
 A page is 64 × 1024 bytes. The first number is at least 1. When you write `4..16`, the second number is the maximum and must be at least the first. Both numbers are limited to 65,536 pages. A program has at most one main `memory` line, in the file you compile, not in an imported file or a `module` block. [More memories](#more-memories) can sit beside it, each with a name.
 
-Addresses are byte offsets of type `i32`. You pick the layout yourself, usually with `const` bases, or let the [arena](#arena-allocation) hand out space.
+`memory64 1..N` makes the main memory 64-bit, for data past 4 GiB: then `load_*`, `store_*`, the atomics, `memory_size`, `memory_grow`, `memory_fill` and `memory_copy` take and give `i64` addresses, sizes and page counts, while the values stored stay as they are. Views, slices, the arena and so the vector loads hold 32-bit offsets, so a `memory64` main memory has none of them; use [a named memory](#more-memories) beside it for those. A `memory64` memory cannot be `shared` yet. Engines run `memory64` from Chrome 133, Firefox 134 and Node 24.
+
+```indy
+memory64 1..131072                 # up to 8 GiB
+
+export fn put(i: i64, v: f64)
+  store_f64(i * 8, v)
+```
+
+Otherwise addresses are byte offsets of type `i32`. You pick the layout yourself, usually with `const` bases, or let the [arena](#arena-allocation) hand out space.
 
 ```text
 const HEADER: i32 = 0
@@ -1872,7 +1881,7 @@ export fn mean(offset: i32, n: i32) -> f32
   total(scratch.slice_f32(offset, n)) / f32(n)
 ```
 
-In a `memory64` memory, addresses, sizes, page counts and byte counts are `i64`. The one exception is the count for `copy_in` and `copy_out`: it is `i32`, the narrower of the two memories' types. A `memory64` memory has no views or slices, since they hold 32-bit offsets. The arena works on the main memory only.
+In a `memory64` memory, addresses, sizes, page counts and byte counts are `i64`. The one exception is the count for `copy_in` and `copy_out`: it has the narrower of the two memories' types, so it is `i32` unless both are `memory64`. With a [`memory64` main memory](#memory), the main memory's side of `copy_in` and `copy_out` is an `i64` address. A `memory64` memory has no views or slices, since they hold 32-bit offsets. The arena works on the main memory only.
 
 A named memory can be `shared` too, so that [threads](#threads) see it: `memory counts 1..4 shared`. It needs a maximum, like a shared main memory, and the main memory, if there is one, must be shared as well, so that every thread sees the same data in both. A `memory64` memory cannot be shared yet. Threads coordinate through a named memory's own atomics:
 
