@@ -537,7 +537,7 @@ export class IndyLanguageServer {
         const memoryLine = afterDot && qualifier && /^\w+$/.test(qualifier) && new RegExp(`^memory(64)?[ \\t]+${qualifier}[ \\t]`, "m").exec(text);
         if (memoryLine && !known) {
           const addr = memoryLine[1] ? "i64" : "i32";
-          for (const method of namedMemoryMethods()) push(method, 2, `${qualifier}.${method} (${addr} addresses)`);
+          for (const method of namedMemoryMethods(addr === "i64")) push(method, 2, `${qualifier}.${method} (${addr} addresses)`);
         } else if (known) {
           // Only what a value of that type has.
           const owner = ownerName(known);

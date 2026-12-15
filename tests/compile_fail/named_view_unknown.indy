@@ -1,0 +1,4 @@
+memory scratch 1
+
+fn f(v: scrach.view_i32) -> i32
+  v[0]

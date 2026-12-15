@@ -1,6 +1,0 @@
-memory 1
-memory scratch 1..4
-
-export fn f() -> i32
-  let v = scratch.view_i32(0)
-  v[0]

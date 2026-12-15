@@ -6,6 +6,7 @@ import { parseSource } from "./parser.js";
 import { TypeError } from "./types.js";
 import { ARENA_MODULE, ARENA_SOURCE } from "./arena.js";
 import { STD_MODULE, STD_SOURCE } from "./std.js";
+import { memoryModuleName, memoryModuleSource } from "./memories.js";
 import { cloneSpansShared, cloneTree, onlySpansShared } from "./ast.js";
 
 const RESERVED_MODULES = new Set(["global", "env"]);
@@ -388,6 +389,10 @@ export function linkProgram(program, options = {}) {
   const funcs = [...program.funcs];
   if (program.memory) {
     modules.push({ ...libraryModule(ARENA_SOURCE, ARENA_MODULE), name: ARENA_MODULE });
+  }
+  // Each named 32-bit memory makes its slices in a small library of its own.
+  for (const def of program.memories ?? []) {
+    if (!def.wide) modules.push({ ...libraryModule(memoryModuleSource(def.name), memoryModuleName(def.name)), name: memoryModuleName(def.name) });
   }
   modules.push({ ...libraryModule(STD_SOURCE, STD_MODULE), name: STD_MODULE });
   const structs = [...program.structs];

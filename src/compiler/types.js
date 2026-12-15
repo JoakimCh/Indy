@@ -57,16 +57,16 @@ export function tyNullable(inner) {
 }
 
 /** Typed window on linear memory: stored as i32 byte base, indexed by element. */
-export function tyMemView(storage) {
-  return { kind: "memview", storage };
+export function tyMemView(storage, memory = null) {
+  return memory ? { kind: "memview", storage, memory } : { kind: "memview", storage };
 }
 
 /** The element types a slice or a view can hold, and the bytes each takes. */
 export const SLICE_STORAGES = { i8: 1, u8: 1, i16: 2, u16: 2, i32: 4, u32: 4, i64: 8, u64: 8, f32: 4, f64: 8 };
 
 /** The low 32 bits hold the byte offset, the high 32 bits the element count. */
-export function tyMemSlice(storage) {
-  return { kind: "memslice", storage };
+export function tyMemSlice(storage, memory = null) {
+  return memory ? { kind: "memslice", storage, memory } : { kind: "memslice", storage };
 }
 
 export function isLinearView(t) {
@@ -164,7 +164,8 @@ export function typeEquals(a, b) {
   if (a.kind === "nullable") return typeEquals(a.inner, b.inner);
   if (a.kind === "tuple") return a.elements.length === b.elements.length && a.elements.every((e, i) => typeEquals(e, b.elements[i]));
   if (a.kind === "func") return a.params.length === b.params.length && a.params.every((p, i) => typeEquals(p, b.params[i])) && typeEquals(a.ret, b.ret);
-  if (isLinearView(a)) return a.storage === b.storage;
+  // A view or slice of a named memory is not one of the main memory.
+  if (isLinearView(a)) return a.storage === b.storage && (a.memory ?? null) === (b.memory ?? null);
   return true;
 }
 
@@ -185,8 +186,8 @@ export function typeName(t) {
   if (t.kind === "array") return `${typeName(t.element)}[]`;
   if (t.kind === "nullable") return `${typeName(t.inner)}?`;
   if (t.kind === "tuple") return `(${t.elements.map(typeName).join(", ")})`;
-  if (t.kind === "memview") return `view_${t.storage}`;
-  if (t.kind === "memslice") return `slice_${t.storage}`;
+  if (t.kind === "memview") return `${t.memory ? `${t.memory}.` : ""}view_${t.storage}`;
+  if (t.kind === "memslice") return `${t.memory ? `${t.memory}.` : ""}slice_${t.storage}`;
   if (t.kind === "func") return `fn(${t.params.map(typeName).join(", ")})${t.ret.kind === "void" ? "" : ` -> ${typeName(t.ret)}`}`;
   return t.kind;
 }
@@ -269,6 +270,11 @@ export function resolveAstType(node, structs, aliases = new Map()) {
       case "mask8x16":
         return { kind: node.name };
       default: {
+        // scratch.view_f32, scratch.slice_u8: a view or slice of a named memory.
+        const named = /^([A-Za-z_]\w*)\.(view|slice)_(\w+)$/.exec(node.name);
+        if (named && Object.hasOwn(SLICE_STORAGES, named[3])) {
+          return named[2] === "view" ? tyMemView(named[3], named[1]) : tyMemSlice(named[3], named[1]);
+        }
         // List and Map come from the std module.
         const def = structs.get(node.name) ?? structs.get(`$std.${node.name}`);
         if (!def) {

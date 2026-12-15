@@ -1,4 +1,5 @@
 /** The program's names and types before any code is made: structs, enums, functions, constants, and what crosses to JavaScript. */
+import { didYouMean } from "./suggest.js";
 import { TypeError, typeError as err, resolveAstType, typeEquals, isAssignable, typeName, tyI32, tyI64, tyU32, tyU64, tyF32, tyF64, tyBool, tyString, tyVoid, tyMemView, tyMemSlice, tyArray, isVector, isNumeric, isInt, isWide, wasmKind, unwrapNullable, asNullable, isRefType, reprType, boundChecks, SLICE_STORAGES } from "./types.js";
 import { lookupName, moduleRecord, visibleMember } from "./resolve-names.js";
 import { ARENA_MODULE } from "./arena.js";
@@ -248,6 +249,23 @@ export function analyze(program) {
     if (topNames.has(def.name)) err(`memory '${def.name}' has the name of something else in this file; rename one`, def.span);
     memories.set(def.name, { name: def.name, initial: def.initial, max: def.max, wide: def.wide, index: (memory ? 1 : 0) + memories.size, span: def.span });
   }
+  // scratch.view_f32 and scratch.slice_u8 name a memory, which must be a
+  // declared one with 32-bit addresses.
+  const seen = new Set();
+  const checkTypes = (node) => {
+    if (!node || typeof node !== "object" || seen.has(node)) return;
+    seen.add(node);
+    if (Array.isArray(node)) return node.forEach(checkTypes);
+    const named = node.kind === "TypeNamed" && /^([A-Za-z_]\w*)\.(view|slice)_(\w+)$/.exec(node.name);
+    if (named && Object.hasOwn(SLICE_STORAGES, named[3])) {
+      const target = memories.get(named[1]);
+      if (!target) err(`there is no memory '${named[1]}' for ${node.name}${didYouMean(named[1], [...memories.keys()])}`, node.span);
+      if (target.wide) err(`${node.name}: a memory64 memory has no views or slices`, node.span);
+    }
+    for (const key in node) if (key !== "span") checkTypes(node[key]);
+  };
+  const own = (items) => items.filter((item) => !item.moduleName?.startsWith("$"));
+  checkTypes([own(program.funcs), own(program.structs), own(program.vars), own(program.consts), own(program.aliases)]);
 
   const funcs = new Map();
   funcs.set("print", {

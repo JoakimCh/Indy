@@ -7,6 +7,11 @@ import { emitExpression } from "./emit-expr.js";
 import { emitStrOfTop } from "./emit-text.js";
 import { NAMED_ACCESS } from "./memories.js";
 
+/** A view or slice of a named memory: its accesses name that memory, which lower turns into its index. */
+export function onMemory(type) {
+  return type?.memory ? { memName: type.memory } : {};
+}
+
 export function emitSliceLength(body) {
   body.push({ op: "i64.const", value: 32n }, { op: "i64.shr_s" }, { op: "i32.wrap_i64" });
 }
@@ -458,7 +463,7 @@ export function emitSimdCall(simd, args, env, ctx, tools, state) {
     const slice = typeOfExpr(args[0], env, ctx, tools);
     const offset = emitMemViewAddr(slice, args[0], args[1], env, ctx, tools, state, simd.lanes);
     if (op === "v128.store") emitExpression(args[2], env, ctx, tools, state, params[2]);
-    state.body.push({ op, align: Math.log2(memViewStride(slice)), offset });
+    state.body.push({ op, align: Math.log2(memViewStride(slice)), offset, ...onMemory(slice) });
     return;
   }
   if (simd.lane) {
@@ -493,7 +498,7 @@ export function emitViewLoadAt(viewT, addrIndex, body, offset) {
 }
 
 export function emitViewLoad(viewT, body, offset) {
-  const memarg = (align) => ({ align, offset });
+  const memarg = (align) => ({ align, offset, ...onMemory(viewT) });
   switch (viewT.storage) {
     case "i32":
       body.push({ op: "i32.load", ...memarg(2) });
@@ -529,7 +534,7 @@ export function emitViewLoad(viewT, body, offset) {
 }
 
 export function emitViewStoreAt(viewT, addrIndex, valueIndex, body, offset) {
-  const memarg = (align) => ({ align, offset });
+  const memarg = (align) => ({ align, offset, ...onMemory(viewT) });
   body.push({ op: "local.get", index: addrIndex });
   body.push({ op: "local.get", index: valueIndex });
   switch (viewT.storage) {
@@ -566,7 +571,7 @@ export function emitMemViewStore(viewT, viewExpr, indexExpr, valueExpr, env, ctx
   const { body } = state;
   const el = memViewElementType(viewT);
   const offset = emitMemViewAddr(viewT, viewExpr, indexExpr, env, ctx, tools, state);
-  const memarg = (align) => ({ align, offset });
+  const memarg = (align) => ({ align, offset, ...onMemory(viewT) });
   emitExpression(valueExpr, env, ctx, tools, state, el);
   switch (viewT.storage) {
     case "i32":
@@ -618,6 +623,11 @@ function emitNamedMemory(fn, expr, env, ctx, tools, state) {
   const { body } = state;
   const { index: mem, wide } = fn.named;
   const valueHint = (t) => (isInt(t) || t.kind === "f32" ? t : null);
+  if (fn.method.startsWith("view_")) {
+    // A view is its byte base; the type says which memory it reads.
+    emitExpression(expr.args[0], env, ctx, tools, state, tyI32());
+    return;
+  }
   const access = /^(load|store)_(\w+)$/.exec(fn.method);
   if (access) {
     const [load, store, align] = NAMED_ACCESS[access[2]];

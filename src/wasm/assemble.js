@@ -494,13 +494,13 @@ function encodeInstr(ins, ctx) {
   if (Object.hasOwn(NUMERIC_OPCODES, ins.op)) return [NUMERIC_OPCODES[ins.op]];
   if (Object.hasOwn(SIMD_OPCODES, ins.op)) return bytes(0xfd, u32(SIMD_OPCODES[ins.op]));
   if (Object.hasOwn(SIMD_LANE_OPCODES, ins.op)) return bytes(0xfd, u32(SIMD_LANE_OPCODES[ins.op]), ins.lane);
-  if (Object.hasOwn(ATOMIC_OPCODES, ins.op)) return bytes(0xfe, u32(ATOMIC_OPCODES[ins.op]), ...u32(ins.align), ...u32(ins.offset));
+  if (Object.hasOwn(ATOMIC_OPCODES, ins.op)) return bytes(0xfe, u32(ATOMIC_OPCODES[ins.op]), ...memarg(ins, ins.align));
   if (ins.op === "atomic.fence") return bytes(0xfe, 0x03, 0x00);
 
   switch (ins.op) {
     case "v128.load":
     case "v128.store":
-      return bytes(0xfd, ins.op === "v128.load" ? 0x00 : 0x0b, u32(ins.align), u32(ins.offset));
+      return bytes(0xfd, ins.op === "v128.load" ? 0x00 : 0x0b, ...memarg(ins, ins.align));
     case "i8x16.shuffle":
       return bytes(0xfd, u32(13), ...ins.lanes);
     case "i32.const":

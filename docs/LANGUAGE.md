@@ -1853,8 +1853,25 @@ Code reaches a named memory through methods on its name. They have the same mean
 | `scratch.fill(dst, byte, n)`, `scratch.copy(dst, src, n)` | Like `memory_fill` and `memory_copy`, inside this memory. |
 | `scratch.copy_in(dst, src, n)` | Copies `n` bytes from the main memory at `src` into this one at `dst`. |
 | `scratch.copy_out(dst, src, n)` | Copies `n` bytes from this memory at `src` into the main memory at `dst`. |
+| `scratch.view_f32(p)` | A [view](#memory-views) of this memory, for every type `view_*` has. Its type is `scratch.view_f32`. |
+| `scratch.slice_f32(offset, length)` | A [slice](#checked-slices) of this memory at a byte offset, for every slice type. It panics if the slice would reach past the memory. Its type is `scratch.slice_f32`. |
 
-In a `memory64` memory, addresses, sizes, page counts and byte counts are `i64`. The one exception is the count for `copy_in` and `copy_out`: it is `i32`, the narrower of the two memories' types. Views, slices, `arena_alloc` and atomics work on the main memory only, and only the main memory can be `shared`. A name cannot be one that a function, global or module in the file already has. A local variable of the same name hides the memory.
+A view or slice of a named memory works like one of the main memory: index it, take `.len`, `.sub` and `s[a..b]`, loop over it, and load vectors from it with `f32x4_load`. Every access goes to its memory. Its type says which memory that is, so a function that takes a `scratch.slice_f32` cannot be given a `slice_f32` of the main memory by mistake:
+
+```indy
+memory scratch 1..16
+
+fn total(samples: scratch.slice_f32) -> f32
+  mut sum: f32 = 0.0
+  for x in samples
+    sum += x
+  sum
+
+export fn mean(offset: i32, n: i32) -> f32
+  total(scratch.slice_f32(offset, n)) / f32(n)
+```
+
+In a `memory64` memory, addresses, sizes, page counts and byte counts are `i64`. The one exception is the count for `copy_in` and `copy_out`: it is `i32`, the narrower of the two memories' types. A `memory64` memory has no views or slices, since they hold 32-bit offsets. The arena and atomics work on the main memory only, and only the main memory can be `shared`. A name cannot be one that a function, global or module in the file already has. A local variable of the same name hides the memory.
 
 Engines added these late. Multiple memories need Chrome 120, Firefox 125 or Node 22. `memory64` needs Chrome 133, Firefox 134 or Node 24. A program that declares neither runs where it did before.
 

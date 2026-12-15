@@ -1,0 +1,8 @@
+memory 1
+memory scratch 1
+
+fn f(s: scratch.slice_f32) -> f32
+  s[0]
+
+export fn g() -> f32
+  f(arena_f32(4))

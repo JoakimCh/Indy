@@ -4,7 +4,25 @@
  * name, as scratch.load_i32(p) or big.copy_in(dst, src, n). A memory64
  * memory takes and gives i64 addresses and sizes.
  */
-import { tyI32, tyI64, tyU32, tyU64, tyF32, tyF64, tyVoid, typeError as err } from "./types.js";
+import { tyI32, tyI64, tyU32, tyU64, tyF32, tyF64, tyVoid, tyMemView, tyMemSlice, SLICE_STORAGES, typeError as err } from "./types.js";
+
+/** The library module that makes a named memory's slices, with their bounds check. */
+export const memoryModuleName = (name) => `$mem_${name}`;
+
+/** Its source: slice_f32(offset, length) and the rest, checked against this memory's size. */
+export function memoryModuleSource(name) {
+  return `
+fn slice_at(offset: i32, length: i32, stride: i32, kind: string) -> i64
+  if offset < 0 or length < 0 or i64(offset) + i64(length) * i64(stride) > i64(${name}.size()) << 16
+    panic("${name}.\\{kind}(\\{offset}, \\{length}) is outside memory '${name}'")
+  if length == 0
+    return 0
+  (i64(length) << 32) | i64(offset)
+${Object.entries(SLICE_STORAGES).map(([storage, size]) => `
+fn at_${storage}(offset: i32, length: i32) -> i64
+  slice_at(offset, length, ${size}, "slice_${storage}")
+`).join("")}`;
+}
 
 /** load_X and store_X: the Wasm op, its natural alignment, and the value type. */
 export const NAMED_ACCESS = {
@@ -23,8 +41,9 @@ export const NAMED_ACCESS = {
 const OTHER_METHODS = ["size", "grow", "fill", "copy", "copy_in", "copy_out"];
 
 /** Every method a named memory has, for messages and the editor. */
-export function namedMemoryMethods() {
-  return [...Object.keys(NAMED_ACCESS).flatMap((t) => [`load_${t}`, `store_${t}`]), ...OTHER_METHODS];
+export function namedMemoryMethods(wide = false) {
+  const views = wide ? [] : Object.keys(SLICE_STORAGES).flatMap((t) => [`view_${t}`, `slice_${t}`]);
+  return [...Object.keys(NAMED_ACCESS).flatMap((t) => [`load_${t}`, `store_${t}`]), ...OTHER_METHODS, ...views];
 }
 
 /** The named memory `name` refers to, unless a local of that name hides it. */
@@ -52,6 +71,14 @@ export function namedMemoryMethod(memory, method, ctx, span) {
     const value = NAMED_ACCESS[access[2]][3];
     return access[1] === "load" ? record([param("ptr", addr)], value) : record([param("ptr", addr), param("v", value)], tyVoid);
   }
+  // scratch.view_f32(p) and scratch.slice_f32(offset, length): like the main
+  // memory's, but every access goes to this memory.
+  const linear = /^(view|slice)_(\w+)$/.exec(method);
+  if (linear && Object.hasOwn(SLICE_STORAGES, linear[2])) {
+    if (memory.wide) err(`${memory.name}.${method}: views and slices hold 32-bit offsets, so a memory64 memory has none; use ${memory.name}.load_* and store_*`, span);
+    if (linear[1] === "view") return record([param("ptr", tyI32)], () => tyMemView(linear[2], memory.name));
+    return { ...record([param("offset", tyI32), param("length", tyI32)], () => tyMemSlice(linear[2], memory.name)), memory: false, arena: `${memoryModuleName(memory.name)}.at_${linear[2]}` };
+  }
   const needsMain = () => {
     if (!ctx.memory) err(`${memory.name}.${method} copies to or from the main memory, so it needs a \`memory N\` line too`, span);
   };
@@ -72,11 +99,11 @@ export function namedMemoryMethod(memory, method, ctx, span) {
       needsMain();
       return record([param("dst", tyI32), param("src", addr), param("n", tyI32)], tyVoid);
   }
-  const mainOnly = /^(view_|slice_|arena_|atomic_)/.test(method);
+  const has = `load_*, store_*, size, grow, fill, copy, copy_in, copy_out${memory.wide ? "" : ", view_* and slice_*"}`;
   err(
-    mainOnly
-      ? `${memory.name}.${method}: views, slices, arena_alloc and atomics use the main memory; a named memory has load_*, store_*, size, grow, fill, copy, copy_in and copy_out`
-      : `memory '${memory.name}' has no method '${method}'; it has load_*, store_*, size, grow, fill, copy, copy_in and copy_out`,
+    /^(arena_|atomic_)/.test(method)
+      ? `${memory.name}.${method}: the arena and atomics use the main memory; a named memory has ${has}`
+      : `memory '${memory.name}' has no method '${method}'; it has ${has}`,
     span
   );
 }

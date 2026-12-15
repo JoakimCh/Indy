@@ -119,6 +119,86 @@ for (const optimize of [false, true]) {
   assert.equal(new Uint8Array(e.scratch.buffer)[5000 + 7], 22);
 }
 
+// --- Views and slices of named memories ---
+{
+  const views = `memory 1
+memory scratch 1..4
+memory other 1
+
+${Object.keys(TYPES)
+  .map((t) => {
+    const value = t === "u8" || t === "u16" ? "u32" : t === "i8" || t === "i16" ? "i32" : t;
+    return `export fn view_put_${t}(base: i32, i: i32, v: ${value})
+  let w = scratch.view_${t}(base)
+  w[i] = v
+
+export fn view_get_${t}(base: i32, i: i32) -> ${value}
+  let w = scratch.view_${t}(base)
+  w[i]
+
+export fn slice_put_${t}(offset: i32, n: i32, i: i32, v: ${value})
+  let s = other.slice_${t}(offset, n)
+  s[i] = v
+
+export fn slice_get_${t}(offset: i32, n: i32, i: i32) -> ${value}
+  let s = other.slice_${t}(offset, n)
+  s[i]
+`;
+  })
+  .join("\n")}
+# A slice of a named memory passed on, iterated, cut, and loaded as vectors.
+fn total(s: scratch.slice_f32) -> f32
+  mut sum: f32 = 0.0
+  for x in s
+    sum += x
+  sum
+
+export fn sums(offset: i32, n: i32) -> f32
+  let s = scratch.slice_f32(offset, n)
+  for i in 0..n
+    s[i] = f32(i + 1)
+  let doubled = s.sub(4, 4)
+  f32x4_store(doubled, 0, f32x4_load(s, 0) * f32x4_splat(2.0))
+  total(s[0..4]) * 1000.0 + total(doubled)
+
+export fn outside(offset: i32, n: i32) -> i32
+  other.slice_u8(offset, n).len
+`;
+  for (const optimize of [false, true]) {
+    const label = optimize ? "optimized views" : "debug views";
+    const { exports: e } = await instantiateIndy(compile(views, { optimize }).bytes, () => {});
+    for (let trial = 0; trial < 300; trial++) {
+      const type = Object.keys(TYPES)[trial % 10];
+      const { size, get, set, random } = TYPES[type];
+      const base = Math.floor(Math.random() * 1000) * 8;
+      const i = Math.floor(Math.random() * 64);
+      const v = random();
+      e[`view_put_${type}`](base, i, v);
+      assert.equal(new DataView(e.scratch.buffer)[get](base + i * size, true), v, `${label}: scratch.view_${type} write`);
+      const w = random();
+      new DataView(e.scratch.buffer)[set](base + i * size, w, true);
+      let got = e[`view_get_${type}`](base, i);
+      if (type === "u32") got |= 0;
+      assert.equal(got, w, `${label}: scratch.view_${type} read`);
+      const n = 64;
+      e[`slice_put_${type}`](base, n, i, v);
+      assert.equal(new DataView(e.other.buffer)[get](base + i * size, true), v, `${label}: other.slice_${type} write`);
+      new DataView(e.other.buffer)[set](base + i * size, w, true);
+      got = e[`slice_get_${type}`](base, n, i);
+      if (type === "u32") got |= 0;
+      assert.equal(got, w, `${label}: other.slice_${type} read`);
+      // An index past the slice's length traps, even inside the memory.
+      assert.throws(() => e[`slice_get_${type}`](base, n, n), WebAssembly.RuntimeError, `${label}: slice bounds`);
+    }
+    // Nothing reached the main memory.
+    assert.ok(new Uint8Array(e.memory.buffer).every((b) => b === 0), `${label}: main memory untouched`);
+    assert.equal(e.sums(256, 8), 10000 + (2 + 4 + 6 + 8), `${label}: iterate, cut, pass, and vector loads`);
+    assert.deepEqual([...new Float32Array(e.scratch.buffer, 256, 8)], [1, 2, 3, 4, 2, 4, 6, 8]);
+    assert.equal(e.outside(65536 - 10, 10), 10);
+    assert.throws(() => e.outside(65536 - 10, 11), /other\.slice_u8\(65526, 11\) is outside memory 'other'/, `${label}: a slice past the memory`);
+  }
+}
+
 // --- A shared main memory and a named one: the imported memory comes first ---
 {
   const shared = `memory 1..2 shared

@@ -754,7 +754,9 @@ function resolveCall(expr, env, ctx, tools) {
       if (isNullable(type)) err("dereference nullable with if let or ?? first", callee.span);
       // s.sub(start, length): a view of part of a slice, as subslice_f32 gives.
       if (type?.kind === "memslice" && callee.name === "sub") {
-        return { fn: ctx.funcs.get(`subslice_${type.storage}`), receiver: callee.object };
+        const sub = ctx.funcs.get(`subslice_${type.storage}`);
+        // A slice of a named memory gives one of the same memory.
+        return { fn: type.memory ? { ...sub, params: [{ ...sub.params[0], type }, ...sub.params.slice(1)], returnType: type } : sub, receiver: callee.object };
       }
       const method = findMethod(type, callee.name, ctx, callee.span ?? expr.span);
       if (method) {
@@ -1151,7 +1153,7 @@ function checkExpression(expr, env, ctx, tools, expected) {
         return intOpTypes(expr, fn, env, ctx, tools, expected).result;
       }
       if (fn.arena || fn.simd) {
-        if ((fn.arena || fn.simd.memory) && !ctx.memory) {
+        if (((fn.arena && !fn.named) || (fn.simd?.memory && !ctx.memories?.size)) && !ctx.memory) {
           err(`${name} requires a top-level \`memory N\` declaration`, expr.span);
         }
       } else if (fn.hash) {

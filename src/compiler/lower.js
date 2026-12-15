@@ -474,6 +474,20 @@ export function lower(program, ctx, optimize, checkOnly = false) {
     exports.push({ name: memory.name, kind: "memory", index: memory.index });
   }
 
+  // A view or slice of a named memory tagged its accesses with the memory's
+  // name; here they get its index. Instructions can be shared between
+  // functions, so each tagged one is replaced, not changed.
+  for (const fn of funcIris) {
+    if (!fn.body.some((ins) => ins.memName)) continue;
+    fn.body = fn.body.map((ins) => {
+      if (!ins.memName) return ins;
+      const memory = ctx.memories?.get(ins.memName);
+      if (!memory) err(`there is no memory '${ins.memName}'; declare it with memory ${ins.memName} 1..N`, { line: 1, col: 1 });
+      const { memName, ...rest } = ins;
+      return { ...rest, mem: memory.index };
+    });
+  }
+
   // Memory builtins used?
   let usesMemory = false;
   for (const fn of funcIris) {
@@ -529,7 +543,7 @@ export function lower(program, ctx, optimize, checkOnly = false) {
 }
 
 export function retainUsedLibraryFunctions(functions) {
-  const isHelper = (name) => name.startsWith(`${ARENA_MODULE}.`) || name.startsWith(`${STD_MODULE}.`);
+  const isHelper = (name) => name.startsWith(`${ARENA_MODULE}.`) || name.startsWith(`${STD_MODULE}.`) || name.startsWith("$mem_");
   const helpers = new Map(functions.filter((fn) => isHelper(fn.name)).map((fn) => [fn.name, fn]));
   const used = new Set();
   function followCalls(fn) {

@@ -209,6 +209,7 @@ try {
   const memItems = await request("textDocument/completion", { textDocument: { uri: memUri }, position: { line: 4, character: 6 } });
   assert(["load_f64", "store_u8", "copy_in", "grow"].every((m) => memItems.some((i) => i.label === m)));
   assert(!memItems.some((i) => i.label === "filter"), "only the memory's methods");
+  assert(!memItems.some((i) => i.label === "view_f32"), "a memory64 memory has no views");
   const memHover = await request("textDocument/hover", { textDocument: { uri: memUri }, position: { line: 4, character: 8 } });
   assert.match(memHover?.contents.value ?? "", /load_f64/);
 

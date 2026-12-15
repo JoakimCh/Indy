@@ -1,0 +1,5 @@
+memory 1
+memory scratch 1
+
+export fn f() -> i32
+  scratch.atomic_add_i32(0, 1)
