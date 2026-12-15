@@ -8,7 +8,8 @@
  * that lambdas capture, structs, generics, loops of every form, bools compared
  * with == and !=, formatted text, i64 and u64 arithmetic (as BigInt in the
  * JavaScript), f64 and f32 arithmetic, constant divisors, rotates, bit counts,
- * and loads and stores in linear memory.
+ * loads and stores in linear memory, and arena slices. A few slice indices
+ * reach past the end on purpose: both sides then panic with the same message.
  *
  *   node scripts/test_fuzz.mjs                  (the fixed seeds CI runs)
  *   node scripts/test_fuzz.mjs --seeds 2000     (more, from seed 1)
@@ -43,6 +44,12 @@ function mulberry32(seed) {
 const PRELUDE = `
 const out = [];
 const print = (v) => out.push(String(v));
+// A slice index outside the slice stops the program, as in Indy.
+class Panic extends Error {}
+const at = (s, i) => {
+  if (i < 0 || i >= s.length) throw new Panic(\`slice index \${i} is outside 0..\${s.length}\`);
+  return i;
+};
 const div = (a, b) => (a / b) | 0;
 const P = (a, b) => ({ a, b });
 const P_sum = (p) => (p.a + p.b) | 0;
@@ -97,7 +104,7 @@ const fmt = (v, { zero, width, base, align }) => {
 };
 `;
 
-const emptyScope = () => ({ ints: [], wides: [], floats: [], bools: [], lists: [], points: [], lambdas: [], pushable: [], maps: [], mutableMaps: [], strings: [] });
+const emptyScope = () => ({ ints: [], wides: [], floats: [], bools: [], lists: [], points: [], lambdas: [], pushable: [], maps: [], mutableMaps: [], strings: [], slices: [] });
 const copyScope = (scope) => Object.fromEntries(Object.entries(scope).map(([k, v]) => [k, [...v]]));
 
 class Program {
@@ -148,6 +155,7 @@ class Program {
     }
     const d = depth - 1;
     if (scope.lists.length && this.chance(0.12)) return this.listInt(scope, depth - 1);
+    if (scope.slices.length && this.chance(0.06)) return this.sliceRead(scope, d);
     const choice = this.below(42);
     const a = () => this.int(scope, d);
     if (choice >= 34) return this.intMore(choice, scope, d);
@@ -333,6 +341,95 @@ class Program {
     const getter = { u8: "Uint8", i8: "Int8", u16: "Uint16", i16: "Int16" }[kind];
     const call = `load_${kind}(${x.i} & 4095)`;
     return { i: kind.startsWith("u") ? `i32(${call})` : call, j: `mem.get${getter}(${x.j} & 4095, true)` };
+  }
+
+  // An element of an arena slice, by index, through sub(), or through a
+  // range. Indices stay in range: the twin does not model panics.
+  sliceRead(scope, d) {
+    const s = this.pick(scope.slices);
+    const x = this.int(scope, d);
+    const half = s.length / 2;
+    const form = this.below(4);
+    let i, j;
+    if (form === 0) {
+      const k = this.below(half);
+      i = `${s.name}.sub(${k}, ${half})[${x.i} & ${half - 1}]`;
+      j = `${s.name}[${k} + (${x.j} & ${half - 1})]`;
+    } else if (form === 1) {
+      const k = this.below(half);
+      i = `${s.name}[${k}..${k + half}][${x.i} & ${half - 1}]`;
+      j = `${s.name}[${k} + (${x.j} & ${half - 1})]`;
+    } else if (this.chance(0.06)) {
+      // An index that can fall outside the slice, on either side.
+      const wide = this.chance(0.5);
+      i = wide ? `${s.name}[${x.i} & ${2 * s.length - 1}]` : `${s.name}[${x.i} % ${s.length}]`;
+      j = `${s.name}[at(${s.name}, ${wide ? `${x.j} & ${2 * s.length - 1}` : `(${x.j} % ${s.length}) | 0`})]`;
+    } else {
+      i = `${s.name}[${x.i} & ${s.length - 1}]`;
+      j = `${s.name}[${x.j} & ${s.length - 1}]`;
+    }
+    if (this.chance(0.1)) return { i: `${s.name}.len`, j: String(s.length) };
+    if (s.kind === "u8") return { i: `i32(${i})`, j };
+    if (s.kind === "i64") return { i: `i32(${i})`, j: `Number(BigInt.asIntN(32, ${j}))` };
+    if (s.kind === "f64") return { i: `i32(${i})`, j: `sat32(${j})` };
+    return { i, j };
+  }
+
+  // A write to an arena slice, a compound update, or a loop over one.
+  sliceStatement(scope, depth) {
+    const s = this.pick(scope.slices);
+    const choice = this.below(4);
+    if (choice === 0) {
+      // The loop form whose bounds checks the optimizer can drop.
+      const acc = this.fresh("acc");
+      const i = this.fresh("i");
+      // Two shapes: 0..s.len / 4 reading s[i * 4 + k], and 0..s.len - m
+      // reading s[i + k]. Sometimes the loop overruns, by one step too many
+      // or an offset past what the bound leaves, so a bounds check dropped
+      // by mistake shows.
+      const over = this.chance(0.2) ? this.pick(["step", "offset"]) : null;
+      const strided = this.chance(0.5);
+      const m = strided ? 4 : 1 + this.below(3);
+      const k = over === "offset" ? m + this.below(2) : this.below(m);
+      const conv = s.kind === "i32" || s.kind === "i16" ? null : s.kind;
+      this.line(depth, `mut ${acc} = 0`, `let ${acc} = 0;`);
+      if (s.kind === "f64") {
+        const v = this.fresh("e");
+        this.line(depth, `for ${v} in ${s.name}`, `for (const ${v} of ${s.name}) {`);
+        this.line(depth + 1, `${acc} += i32(${v})`, `${acc} = (${acc} + sat32(${v})) | 0;`);
+      } else {
+        const index = strided ? `${i} * 4 + ${k}` : `${i} + ${k}`;
+        const el = over ? `${s.name}[at(${s.name}, ${index})]` : `${s.name}[${index}]`;
+        const trips = (strided ? s.length / 4 : s.length - m) + (over === "step" ? 1 : 0);
+        const bound = (strided ? `${s.name}.len / 4` : `${s.name}.len - ${m}`) + (over === "step" ? " + 1" : "");
+        this.line(depth, `for ${i} in 0..${bound}`, `for (let ${i} = 0; ${i} < ${trips}; ${i}++) {`);
+        const indyEl = `${s.name}[${index}]`;
+        const jv = conv === "i64" ? `Number(BigInt.asIntN(32, ${el}))` : el;
+        this.line(depth + 1, `${acc} += ${conv ? `i32(${indyEl})` : indyEl}`, `${acc} = (${acc} + ${jv}) | 0;`);
+      }
+      this.line(depth, "", "}");
+      this.indy.pop();
+      scope.ints.push({ name: acc, mut: true });
+      return;
+    }
+    const a = this.int(scope, 2);
+    const outside = this.chance(0.05);
+    const at = outside
+      ? { i: `${s.name}[${a.i} & ${2 * s.length - 1}]`, j: `at(${s.name}, ${a.j} & ${2 * s.length - 1})` }
+      : this.chance(0.3)
+      ? { i: `${s.name}[${s.length / 4}..${(3 * s.length) / 4}][${a.i} & ${s.length / 2 - 1}]`, j: `${s.length / 4} + (${a.j} & ${s.length / 2 - 1})` }
+      : { i: `${s.name}[${a.i} & ${s.length - 1}]`, j: `${a.j} & ${s.length - 1}` };
+    const value = s.kind === "i64" ? this.wide(scope, 2) : s.kind === "f64" ? this.float(scope, 2) : this.int(scope, 2);
+    const compound = choice === 1 && s.kind !== "f64";
+    if (!compound) {
+      this.line(depth, `${at.i} = ${value.i}`, `${s.name}[${at.j}] = ${value.j};`);
+      return;
+    }
+    const op = this.pick(["+=", "-=", "^=", "|="]);
+    // The twin reads the index once, as Indy does; typed arrays wrap the result.
+    const k = this.fresh("k");
+    const next = `${s.name}[${k}] ${op.slice(0, -1)} ${value.j}`;
+    this.line(depth, `${at.i} ${op} ${s.kind === "u8" ? `u32(${value.i})` : value.i}`, `{ const ${k} = ${at.j}; ${s.name}[${k}] = ${s.kind === "i64" ? `W(${next})` : `(${next})`}; }`);
   }
 
   // An i64 expression; its JavaScript twin is a BigInt.
@@ -664,6 +761,10 @@ class Program {
   }
 
   statement(scope, depth, flags) {
+    if (scope.slices.length && this.chance(0.12)) {
+      this.sliceStatement(scope, depth);
+      return;
+    }
     const choice = this.below(53);
     if (choice >= 45) {
       this.statementMore(choice, scope, depth, flags);
@@ -1127,10 +1228,21 @@ class Program {
       this.line(1, `mut flag = ${b.i}`, `let flag = ${b.j};`);
       start.bools.push({ name: "flag", mut: true });
     }
+    // Some have arena slices of several element types.
+    if (this.chance(0.4)) {
+      this.line(1, "if not arena_init(1)", null);
+      this.line(2, "return", null);
+      for (const [kind, length, array] of [["i32", 64, "Int32Array"], ["u8", 64, "Uint8Array"], ["i16", 64, "Int16Array"], ["i64", 32, "BigInt64Array"], ["f64", 32, "Float64Array"]]) {
+        if (!this.chance(0.6)) continue;
+        const name = this.fresh("s");
+        this.line(1, `let ${name} = arena_${kind}(${length})`, `const ${name} = new ${array}(${length});`);
+        start.slices.push({ name, kind, length });
+      }
+    }
     this.block(start, 1, 6 + this.below(10));
     this.line(0, "", "}");
     this.indy.pop();
-    this.js.push("main();");
+    this.js.push("try { main(); } catch (e) { if (!(e instanceof Panic)) throw e; out.push(`panic: ${e.message}`); }");
     return { indy: this.indy.join("\n") + "\n", js: PRELUDE + this.js.join("\n") + "\nreturn out;" };
   }
 }
@@ -1140,7 +1252,13 @@ async function runIndy(source, optimize) {
   if (!WebAssembly.validate(bytes, COMPILE_OPTIONS)) throw new Error("the module does not validate");
   const lines = [];
   const instance = await instantiateIndy(bytes, (s) => lines.push(String(s)), neededEnv);
-  runMain(instance);
+  try {
+    runMain(instance);
+  } catch (error) {
+    // A panic ends the program; the twin records it the same way.
+    if (error?.name !== "IndyPanic") throw error;
+    lines.push(`panic: ${error.message}`);
+  }
   return lines;
 }
 
@@ -1163,9 +1281,11 @@ async function check(seed) {
       }
     }
   }
+  if (expected.at(-1)?.startsWith("panic: ")) panics++;
   return null;
 }
 
+let panics = 0;
 const first = Number(values.seed ?? values.start ?? 1);
 const count = values.seed ? 1 : Number(values.seeds ?? 150);
 let failures = 0;
@@ -1184,4 +1304,4 @@ if (failures) {
   console.error(`\n${failures} fuzz programs disagree`);
   process.exit(1);
 }
-console.log(`all ${count} fuzz programs agree in both builds and with JavaScript`);
+console.log(`all ${count} fuzz programs agree in both builds and with JavaScript (${panics} end in a slice panic)`);

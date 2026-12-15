@@ -966,8 +966,9 @@ function checkExpression(expr, env, ctx, tools, expected) {
         : typeOfExpr(expr.elements[0], env, ctx, tools);
       if (el.kind === "void") err("array elements must produce a value", expr.span);
       for (const e of expr.elements) {
-        if (!isAssignable(typeOfExpr(e, env, ctx, tools, el), el)) {
-          err("array literal element type mismatch", e.span);
+        const given = typeOfExpr(e, env, ctx, tools, el);
+        if (!isAssignable(given, el)) {
+          err(`array literal element type mismatch: ${typeName(given)} where ${typeName(el)} is expected${conversionHint(given, el)}`, e.span);
         }
       }
       return tyArray(el);

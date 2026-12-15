@@ -1,6 +1,6 @@
 /** The program's names and types before any code is made: structs, enums, functions, constants, and what crosses to JavaScript. */
 import { didYouMean } from "./suggest.js";
-import { TypeError, typeError as err, resolveAstType, typeEquals, isAssignable, typeName, tyI32, tyI64, tyU32, tyU64, tyF32, tyF64, tyBool, tyString, tyVoid, tyMemView, tyMemSlice, tyArray, isVector, isNumeric, isInt, isWide, wasmKind, unwrapNullable, asNullable, isRefType, reprType, boundChecks, SLICE_STORAGES } from "./types.js";
+import { TypeError, typeError as err, resolveAstType, typeEquals, isAssignable, typeName, conversionHint, tyI32, tyI64, tyU32, tyU64, tyF32, tyF64, tyBool, tyString, tyVoid, tyMemView, tyMemSlice, tyArray, isVector, isNumeric, isInt, isWide, wasmKind, unwrapNullable, asNullable, isRefType, reprType, boundChecks, SLICE_STORAGES } from "./types.js";
 import { lookupName, moduleRecord, visibleMember } from "./resolve-names.js";
 import { ARENA_MODULE } from "./arena.js";
 import { STD_MODULE } from "./std.js";
@@ -611,7 +611,7 @@ export function analyze(program) {
     const folded = v.runtimeInit ? null : foldConstant(v.init, annotated, folding.lookupFrom(v.moduleName));
     const initT = folded?.type ?? annotated;
     const t = annotated ?? initT;
-    if (!isAssignable(initT, t)) err("variable type mismatch", v.span);
+    if (!isAssignable(initT, t)) err(`variable type mismatch: ${typeName(initT)} into ${typeName(t)}${conversionHint(initT, t)}`, v.span);
     if (isVector(t) || t.kind === "tuple" || t.kind === "void") err(`a global cannot hold ${typeName(t)}`, v.span);
     if (v.globalNs && isReservedGlobal(v.shortName)) err(`'${v.shortName}' is reserved`, v.span);
     const rec = {

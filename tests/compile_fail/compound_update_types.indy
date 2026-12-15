@@ -1,0 +1,8 @@
+memory 1
+
+fn main()
+  if not arena_init(1)
+    return
+  let bytes = arena_u8(4)
+  let n: i32 = 3
+  bytes[0] |= n

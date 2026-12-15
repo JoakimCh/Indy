@@ -257,11 +257,11 @@ export function emitUpdate(stmt, env, ctx, tools, state) {
   } else if (["&=", "|=", "^=", "<<=", ">>=", ">>>="].includes(stmt.op)) {
     if (!isInt(placeT)) err(`${stmt.op} expects an integer`, stmt.span);
     const rt = typeOfExpr(stmt.value, env, ctx, tools, placeT);
-    if (!typeEquals(rt, placeT)) err(`${stmt.op} type mismatch`, stmt.span);
+    if (!typeEquals(rt, placeT)) err(`${stmt.op} type mismatch: ${typeName(placeT)} and ${typeName(rt)}${conversionHint(rt, placeT)}`, stmt.span);
   } else {
     if (!isNumeric(placeT)) err(`${stmt.op} expects a number`, stmt.span);
     const rt = typeOfExpr(stmt.value, env, ctx, tools, placeT);
-    if (!typeEquals(rt, placeT)) err(`${stmt.op} type mismatch`, stmt.span);
+    if (!typeEquals(rt, placeT)) err(`${stmt.op} type mismatch: ${typeName(placeT)} and ${typeName(rt)}${conversionHint(rt, placeT)}`, stmt.span);
   }
 
   place.load();
