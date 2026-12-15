@@ -17,6 +17,8 @@
  *   node scripts/test_fuzz.mjs                  (the fixed seeds CI runs)
  *   node scripts/test_fuzz.mjs --seeds 2000     (more, from seed 1)
  *   node scripts/test_fuzz.mjs --seed 1234      (one, printing its program)
+ *   node scripts/test_fuzz.mjs --jobs 2         (on 2 threads; the default is
+ *                                               one per core but one)
  *   node scripts/test_fuzz.mjs --focus f32x4,panics --seeds 2000
  *                                               (more of some areas: simd, a
  *                                               vector shape, slices, panics,
@@ -30,6 +32,7 @@ import { writeFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { compile, instantiateIndy, runMain, COMPILE_OPTIONS } from "../src/indy.js";
 import { Program, FOCUS_AREAS, setFocus } from "./fuzz_program.mjs";
+import { inWorker, jobsFrom, runSeeds, serveSeeds } from "./fuzz_pool.mjs";
 
 const { values } = parseArgs({
   options: {
@@ -38,6 +41,7 @@ const { values } = parseArgs({
     seed: { type: "string" },
     keep: { type: "boolean" },
     focus: { type: "string" },
+    jobs: { type: "string" },
   },
 });
 
@@ -65,6 +69,7 @@ async function runIndy(source, optimize) {
   return lines;
 }
 
+/** null when the program agrees, or what went wrong; panicked when it ended in a panic. */
 async function check(seed) {
   const { indy, js } = new Program(seed).build();
   const expected = new Function(js)();
@@ -84,27 +89,34 @@ async function check(seed) {
       }
     }
   }
-  if (expected.at(-1)?.startsWith("panic: ")) panics++;
-  return null;
+  return { panicked: expected.at(-1)?.startsWith("panic: ") ?? false };
 }
 
-let panics = 0;
-const first = Number(values.seed ?? values.start ?? 1);
-const count = values.seed ? 1 : Number(values.seeds ?? 150);
-let failures = 0;
-for (let seed = first; seed < first + count; seed++) {
-  const failure = await check(seed);
-  if (values.seed) console.log(new Program(seed).build().indy);
-  if (!failure) continue;
-  failures++;
-  const file = `fuzz-${seed}.indy`;
-  writeFileSync(file, failure.indy);
-  if (values.keep) writeFileSync(`fuzz-${seed}.js`, failure.js);
-  console.error(`FAIL seed ${seed}: ${failure.why} (program in ${file})`);
-  if (failures >= 5) break;
+if (inWorker) {
+  serveSeeds(check);
+} else {
+  let panics = 0;
+  const first = Number(values.seed ?? values.start ?? 1);
+  const count = values.seed ? 1 : Number(values.seeds ?? 150);
+  const jobs = values.seed ? 1 : jobsFrom(values.jobs);
+  const seeds = Array.from({ length: count }, (_, k) => first + k);
+  let failures = 0;
+  await runSeeds(import.meta.url, seeds, jobs, check, (seed, failure) => {
+    if (values.seed) console.log(new Program(seed).build().indy);
+    if (failure.panicked !== undefined) {
+      if (failure.panicked) panics++;
+      return;
+    }
+    failures++;
+    const file = `fuzz-${seed}.indy`;
+    writeFileSync(file, failure.indy);
+    if (values.keep) writeFileSync(`fuzz-${seed}.js`, failure.js);
+    console.error(`FAIL seed ${seed}: ${failure.why} (program in ${file})`);
+    if (failures >= 5) return false;
+  });
+  if (failures) {
+    console.error(`\n${failures} fuzz programs disagree`);
+    process.exit(1);
+  }
+  console.log(`all ${count} fuzz programs agree in both builds and with JavaScript (${panics} end in a panic, ${jobs} ${jobs === 1 ? "thread" : "threads"})`);
 }
-if (failures) {
-  console.error(`\n${failures} fuzz programs disagree`);
-  process.exit(1);
-}
-console.log(`all ${count} fuzz programs agree in both builds and with JavaScript (${panics} end in a panic)`);

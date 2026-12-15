@@ -25,6 +25,9 @@
  *   node scripts/test_syntax_fuzz.mjs --seeds 20000    (more, from seed 1)
  *   node scripts/test_syntax_fuzz.mjs --kind nesting   (only one kind)
  *   node scripts/test_syntax_fuzz.mjs --seed 1234      (one, printing its text)
+ *   node scripts/test_syntax_fuzz.mjs --jobs 2         (2 checkers at once; the
+ *                                                      default is one per core
+ *                                                      but one)
  *
  * Each distinct problem is printed once, made as small as it will go, and
  * written to syntax-<seed>.indy.
@@ -34,6 +37,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { Worker, isMainThread, parentPort } from "node:worker_threads";
+import { jobsFrom, ordered } from "./fuzz_pool.mjs";
 
 const KINDS = ["chars", "nesting", "huge", "tokens", "grammar"];
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -452,6 +456,7 @@ async function mainThread() {
       start: { type: "string" },
       seed: { type: "string" },
       kind: { type: "string" },
+      jobs: { type: "string" },
     },
   });
   if (values.kind && !KINDS.includes(values.kind)) {
@@ -463,34 +468,44 @@ async function mainThread() {
   const corpus = [...indyFiles(join(root, "tests")), ...indyFiles(join(root, "examples"))].sort().map((p) => readFileSync(p, "utf8"));
   const makeGenerated = (n) => new Program(n).build().indy;
 
-  let worker = null;
+  // One checker worker for each job, started again after a hang.
+  const jobs = values.seed ? 1 : jobsFrom(values.jobs);
+  const workers = new Array(jobs).fill(null);
   const pending = new Map();
   let nextId = 1;
-  const start = () => {
-    worker = new Worker(fileURLToPath(import.meta.url), { workerData: { checker: true } });
+  const start = (slot) => {
+    const worker = new Worker(fileURLToPath(import.meta.url), { workerData: { checker: true } });
     worker.on("message", ({ id, problem }) => {
-      pending.get(id)?.(problem);
+      pending.get(id)?.resolve(problem);
       pending.delete(id);
     });
     worker.on("error", (e) => {
-      for (const [id, resolve] of pending) resolve({ kind: "checker died", message: e.message });
-      pending.clear();
-      worker = null;
+      for (const [id, entry] of pending) {
+        if (entry.slot !== slot) continue;
+        entry.resolve({ kind: "checker died", message: e.message });
+        pending.delete(id);
+      }
+      workers[slot] = null;
     });
+    return (workers[slot] = worker);
   };
-  const check = (source, seed, server) => {
-    if (!worker) start();
+  const stopAll = () => workers.forEach((w) => w?.terminate());
+  const check = (source, seed, server, slot = 0) => {
+    const worker = workers[slot] ?? start(slot);
     const id = nextId++;
     return new Promise((resolve) => {
       const timer = setTimeout(() => {
         pending.delete(id);
         worker.terminate();
-        worker = null;
+        workers[slot] = null;
         resolve({ kind: "hang", message: `no answer in ${TIMEOUT_MS} ms for ${source.length} characters` });
       }, TIMEOUT_MS);
-      pending.set(id, (problem) => {
-        clearTimeout(timer);
-        resolve(problem);
+      pending.set(id, {
+        slot,
+        resolve: (problem) => {
+          clearTimeout(timer);
+          resolve(problem);
+        },
       });
       worker.postMessage({ id, source, seed, server });
     });
@@ -534,7 +549,7 @@ async function mainThread() {
     console.log(source.length > 4000 ? `${source.slice(0, 4000)}\n... (${source.length} characters)` : source);
     const problem = await check(source, seed, source.length < 200000);
     console.log(`(${kind})`, problem ? `${problem.kind}: ${problem.message}\n  ${problem.frame ?? ""}` : "no problem");
-    worker?.terminate();
+    stopAll();
     process.exit(problem ? 1 : 0);
   }
 
@@ -559,14 +574,16 @@ async function mainThread() {
         main(`  print(${"-".repeat(400)}1)`),
         main(`  let x: ${"List[".repeat(400)}i32${"]".repeat(400)} = []`),
       ];
-  for (const [n, source] of regressions.entries()) {
-    const problem = await check(source, n, true);
-    if (problem) {
-      console.log(`FAIL regression ${n + 1}: ${problem.kind}: ${String(problem.message).split("\n")[0].slice(0, 300)}`);
-      if (problem.frame) console.log(`  ${problem.frame}`);
-      worker?.terminate();
-      process.exit(1);
-    }
+  let failed = false;
+  await ordered([...regressions.keys()], jobs, (n, slot) => check(regressions[n], n, true, slot), (n, problem) => {
+    if (!problem) return;
+    console.log(`FAIL regression ${n + 1}: ${problem.kind}: ${String(problem.message).split("\n")[0].slice(0, 300)}`);
+    if (problem.frame) console.log(`  ${problem.frame}`);
+    failed = true;
+  });
+  if (failed) {
+    stopAll();
+    process.exit(1);
   }
   if (regressions.length) console.log(`all ${regressions.length} regression texts pass`);
 
@@ -574,16 +591,20 @@ async function mainThread() {
   const count = Number(values.seeds ?? 300);
   const found = new Map();
   const tally = Object.fromEntries(KINDS.map((k) => [k, 0]));
-  for (let seed = first; seed < first + count; seed++) {
+  const seeds = Array.from({ length: count }, (_, k) => first + k);
+  const checkSeed = async (seed, slot) => {
     const { kind, source } = make(seed);
+    const problem = await check(source, seed, source.length < 200000, slot);
+    return { kind, source: problem ? source : "", problem };
+  };
+  await ordered(seeds, jobs, checkSeed, (seed, { kind, source, problem }) => {
     tally[kind]++;
-    const problem = await check(source, seed, source.length < 200000);
-    if (!problem) continue;
+    if (!problem) return;
     const key = keyOf(problem);
     const prev = found.get(key);
     if (prev) prev.count++;
     else found.set(key, { seed, kind, source, problem, count: 1 });
-  }
+  });
   for (const entry of found.values()) {
     const small = entry.problem.kind === "hang" || entry.problem.kind === "slow" ? entry.source : await shrink(entry.source, keyOf(entry.problem), entry.seed);
     writeFileSync(`syntax-${entry.seed}.indy`, small);
@@ -592,7 +613,7 @@ async function mainThread() {
     if (entry.problem.options) console.log(`  compiled with ${entry.problem.options}`);
     console.log(`  ${small.length} characters in syntax-${entry.seed}.indy`);
   }
-  worker?.terminate();
+  stopAll();
   console.log(`inputs: ${KINDS.map((k) => `${tally[k]} ${k}`).join(", ")}`);
   if (found.size) {
     console.log(`\n${found.size} distinct problems in ${count} inputs`);

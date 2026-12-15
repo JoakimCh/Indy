@@ -10,6 +10,8 @@
  *   node scripts/test_crash_fuzz.mjs                 (the fixed seeds CI runs)
  *   node scripts/test_crash_fuzz.mjs --seeds 20000   (more, from seed 1)
  *   node scripts/test_crash_fuzz.mjs --seed 1234     (one, printing its program)
+ *   node scripts/test_crash_fuzz.mjs --jobs 2        (on 2 threads; the default
+ *                                                    is one per core but one)
  *
  * One program in four comes from the differential fuzzer's generator
  * (scripts/fuzz_program.mjs) instead, so the changes also land in
@@ -22,19 +24,21 @@ import { readdirSync, readFileSync, writeFileSync, statSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { Worker, isMainThread, parentPort } from "node:worker_threads";
+import { Worker, parentPort, workerData } from "node:worker_threads";
 import { compile } from "../src/compiler/compile.js";
 import { LexError } from "../src/compiler/lexer.js";
 import { ParseError } from "../src/compiler/parser.js";
 import { TypeError as IndyTypeError } from "../src/compiler/types.js";
 import { compileOptions } from "../src/indy-runtime.js";
 import { Program } from "./fuzz_program.mjs";
+import { inWorker, jobsFrom, runSeeds, serveSeeds } from "./fuzz_pool.mjs";
 
 const { values } = parseArgs({
   options: {
     seeds: { type: "string" },
     start: { type: "string" },
     seed: { type: "string" },
+    jobs: { type: "string" },
   },
 });
 
@@ -308,15 +312,16 @@ async function mainThread() {
   const start = Number(values.start ?? 1);
   const count = Number(values.seeds ?? 1500);
   const found = new Map();
-  for (let seed = start; seed < start + count; seed++) {
-    const { path, mutant, problem } = await run(seed, false);
-    if (!problem) continue;
+  const seeds = Array.from({ length: count }, (_, k) => start + k);
+  await runSeeds(import.meta.url, seeds, jobsFrom(values.jobs), checkSeed, (seed, { path, mutant, problem, counted }) => {
+    for (const [key, n] of Object.entries(counted)) tally[key] += n;
+    if (!problem) return;
     const message = problem.kind === "builds disagree" ? "" : problem.message.split("\n")[0].replace(/\d+/g, "N");
     const key = `${problem.kind}|${message}|${problem.frame}`;
     const prev = found.get(key);
     if (!prev || mutant.length < prev.mutant.length) found.set(key, { seed, path, mutant, problem, count: (prev?.count ?? 0) + 1 });
     else prev.count++;
-  }
+  });
   worker?.terminate();
   for (const { seed, path, mutant, problem, count: n } of found.values()) {
     writeFileSync(`crash-${seed}.indy`, mutant);
@@ -331,5 +336,15 @@ async function mainThread() {
   console.log(`all ${count} changed programs compile or give a located error, and the builds agree`);
 }
 
-if (isMainThread) await mainThread();
-else await runnerThread();
+/** One seed, with what it added to the tally; the program only when it has a problem. */
+async function checkSeed(seed) {
+  const before = { ...tally };
+  const { path, mutant, problem } = await run(seed, false);
+  const counted = Object.fromEntries(Object.keys(tally).map((key) => [key, tally[key] - before[key]]));
+  Object.assign(tally, before);
+  return { path, mutant: problem ? mutant : "", problem, counted };
+}
+
+if (inWorker) serveSeeds(checkSeed);
+else if (workerData?.runner) await runnerThread();
+else await mainThread();
