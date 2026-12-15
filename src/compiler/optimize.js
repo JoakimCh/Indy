@@ -420,11 +420,14 @@ export function optimizeFunctions(functions, heapTypes = null, roots = null, val
   });
   // Cleaned first, so a callee is measured at its real size.
   // An opaque helper (one with a try_table) is left exactly as written.
-  const open = functions.filter((fn) => !fn.opaque);
-  for (const fn of open) cleanupFunction(fn);
+  for (const fn of functions) if (!fn.opaque) cleanupFunction(fn);
   inlineSmallFunctions(functions, roots);
+  // A function inlined into every caller is gone: the rest of the work is
+  // only for those still called. (Cleanup can drop calls, never add one.)
+  const live = roots ? reachable(functions, roots) : functions;
+  const open = live.filter((fn) => !fn.opaque);
   if (heapTypes) for (const fn of open) scalarReplace(fn, heapTypes);
   for (const fn of open) strengthReduce(fn);
   for (const fn of open) cleanupFunction(fn, { final: true, slotType });
-  return roots ? reachable(functions, roots) : functions;
+  return roots ? reachable(live, roots) : live;
 }

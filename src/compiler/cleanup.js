@@ -101,7 +101,10 @@ const IDENTITY_I64 = {
   1: ["i64.mul", "i64.div_s", "i64.div_u"],
   [-1]: ["i64.and"],
 };
-const isIdentity = (table, op, value) => table[String(value)]?.includes(op) ?? false;
+// Each op's identity value, for a quick look-up.
+const identities = (table, convert) => new Map(Object.entries(table).flatMap(([value, ops]) => ops.map((op) => [op, convert(value)])));
+const IDENTITY_OF_I32 = identities(IDENTITY_I32, Number);
+const IDENTITY_OF_I64 = identities(IDENTITY_I64, BigInt);
 
 // What an instruction with no side effect and no trap takes and gives.
 const PURE_BINARY = new Set([
@@ -139,10 +142,19 @@ function like(from, ins) {
   return { ...ins, line: from.line, col: from.col, ...(from.file ? { file: from.file } : {}) };
 }
 
-const CONST_OP = { i32: "i32.const", i64: "i64.const" };
-const isConst = (ins, kind) => ins !== undefined && ins.op === CONST_OP[kind];
 const constI32 = (ins) => i32(ins.value);
 const constI64 = (ins) => BigInt(ins.value);
+
+// Which rule of peephole an op is for; the ops of no rule pass straight through.
+const P_BIN32 = 1, P_BIN64 = 2, P_UN32 = 3, P_FROM_I64 = 4, P_EXTEND = 5, P_BR_IF = 6, P_SELECT = 7, P_GET = 8, P_SET = 9, P_DROP = 10;
+const PEEPHOLE_RULE = new Map([
+  ...Object.keys(BINARY_I32).map((op) => [op, P_BIN32]),
+  ...[...Object.keys(BINARY_I64), ...Object.keys(COMPARE_I64)].map((op) => [op, P_BIN64]),
+  ...Object.keys(UNARY_I32).map((op) => [op, P_UN32]),
+  ["i64.eqz", P_FROM_I64], ["i32.wrap_i64", P_FROM_I64],
+  ["i64.extend_i32_s", P_EXTEND], ["i64.extend_i32_u", P_EXTEND],
+  ["br_if", P_BR_IF], ["select", P_SELECT], ["local.get", P_GET], ["local.set", P_SET], ["local.tee", P_SET], ["drop", P_DROP],
+]);
 
 /**
  * One pass over straight-line code: folds constants and identities, turns
@@ -151,83 +163,110 @@ const constI64 = (ins) => BigInt(ins.value);
 function peephole(body, deadLocals) {
   const out = [];
   let changed = false;
-  const replaceTail = (n, ...ins) => {
+  const replaceTail = (n, ins) => {
     out.length -= n;
-    out.push(...ins);
+    if (ins) out.push(ins);
     changed = true;
   };
   for (const ins of body) {
-    const a = out.at(-2);
-    const b = out.at(-1);
     const op = ins.op;
-    if (BINARY_I32[op] && isConst(a, "i32") && isConst(b, "i32")) {
-      const value = BINARY_I32[op](constI32(a), constI32(b));
-      if (value !== null) {
-        replaceTail(2, like(ins, { op: "i32.const", value }));
-        continue;
+    const rule = PEEPHOLE_RULE.get(op);
+    if (rule === undefined) {
+      out.push(ins);
+      continue;
+    }
+    const n = out.length;
+    const b = n > 0 ? out[n - 1] : undefined;
+    const bOp = b?.op;
+    switch (rule) {
+      case P_BIN32: {
+        if (bOp !== "i32.const") break;
+        const a = n > 1 ? out[n - 2] : undefined;
+        if (a?.op === "i32.const") {
+          const value = BINARY_I32[op](constI32(a), constI32(b));
+          if (value !== null) {
+            replaceTail(2, like(ins, { op: "i32.const", value }));
+            continue;
+          }
+        }
+        if (IDENTITY_OF_I32.get(op) === constI32(b)) {
+          replaceTail(1);
+          continue;
+        }
+        break;
       }
-    }
-    if ((BINARY_I64[op] || COMPARE_I64[op]) && isConst(a, "i64") && isConst(b, "i64")) {
-      const value = BINARY_I64[op]
-        ? BINARY_I64[op](constI64(a), constI64(b))
-        : bool(COMPARE_I64[op](constI64(a), constI64(b)));
-      if (value !== null) {
-        replaceTail(2, like(ins, BINARY_I64[op] ? { op: "i64.const", value } : { op: "i32.const", value }));
-        continue;
+      case P_BIN64: {
+        if (bOp !== "i64.const") break;
+        const a = n > 1 ? out[n - 2] : undefined;
+        if (a?.op === "i64.const") {
+          const binary = BINARY_I64[op];
+          const value = binary ? binary(constI64(a), constI64(b)) : bool(COMPARE_I64[op](constI64(a), constI64(b)));
+          if (value !== null) {
+            replaceTail(2, like(ins, binary ? { op: "i64.const", value } : { op: "i32.const", value }));
+            continue;
+          }
+        }
+        if (IDENTITY_OF_I64.has(op) && IDENTITY_OF_I64.get(op) === constI64(b)) {
+          replaceTail(1);
+          continue;
+        }
+        break;
       }
-    }
-    if (UNARY_I32[op] && isConst(b, "i32")) {
-      replaceTail(1, like(ins, { op: "i32.const", value: UNARY_I32[op](constI32(b)) }));
-      continue;
-    }
-    if (isConst(b, "i64")) {
-      const v = constI64(b);
-      const folded = op === "i64.eqz" ? { op: "i32.const", value: bool(v === 0n) }
-        : op === "i32.wrap_i64" ? { op: "i32.const", value: Number(BigInt.asIntN(32, v)) }
-        : null;
-      if (folded) {
-        replaceTail(1, like(ins, folded));
+      case P_UN32:
+        if (bOp === "i32.const") {
+          replaceTail(1, like(ins, { op: "i32.const", value: UNARY_I32[op](constI32(b)) }));
+          continue;
+        }
+        break;
+      case P_FROM_I64:
+        if (bOp === "i64.const") {
+          const v = constI64(b);
+          replaceTail(1, like(ins, op === "i64.eqz" ? { op: "i32.const", value: bool(v === 0n) } : { op: "i32.const", value: Number(BigInt.asIntN(32, v)) }));
+          continue;
+        }
+        break;
+      case P_EXTEND:
+        if (bOp === "i32.const") {
+          const v = constI32(b);
+          replaceTail(1, like(ins, { op: "i64.const", value: op === "i64.extend_i32_s" ? BigInt(v) : BigInt(v >>> 0) }));
+          continue;
+        }
+        break;
+      case P_BR_IF:
+        if (bOp === "i32.const") {
+          replaceTail(1, constI32(b) !== 0 ? like(ins, { op: "br", depth: ins.depth }) : undefined);
+          continue;
+        }
+        break;
+      case P_SELECT:
+        if (bOp === "i32.const" && constI32(b) !== 0) {
+          // The first value stays; the second is dropped.
+          out.pop();
+          changed = true;
+          dropInto(out, { op: "drop" });
+          continue;
+        }
+        break;
+      case P_GET:
+        if (bOp === "local.set" && b.index === ins.index) {
+          replaceTail(1, like(b, { op: "local.tee", index: ins.index }));
+          continue;
+        }
+        break;
+      case P_SET:
+        if (deadLocals.has(ins.index)) {
+          changed = true;
+          if (op === "local.set") dropInto(out, like(ins, { op: "drop" }));
+          continue;
+        }
+        break;
+      case P_DROP:
+        if (bOp === "local.tee") {
+          replaceTail(1, like(b, { op: "local.set", index: b.index }));
+          continue;
+        }
+        if (dropInto(out, ins)) changed = true;
         continue;
-      }
-    }
-    if (isConst(b, "i32") && (op === "i64.extend_i32_s" || op === "i64.extend_i32_u")) {
-      const v = constI32(b);
-      replaceTail(1, like(ins, { op: "i64.const", value: op === "i64.extend_i32_s" ? BigInt(v) : BigInt(v >>> 0) }));
-      continue;
-    }
-    if ((isConst(b, "i32") && isIdentity(IDENTITY_I32, op, constI32(b))) ||
-        (isConst(b, "i64") && isIdentity(IDENTITY_I64, op, constI64(b)))) {
-      replaceTail(1);
-      continue;
-    }
-    if (op === "br_if" && isConst(b, "i32")) {
-      if (constI32(b) !== 0) replaceTail(1, like(ins, { op: "br", depth: ins.depth }));
-      else replaceTail(1);
-      continue;
-    }
-    if (op === "select" && isConst(b, "i32") && constI32(b) !== 0) {
-      // The first value stays; the second is dropped.
-      out.pop();
-      changed = true;
-      dropInto(out, { op: "drop" });
-      continue;
-    }
-    if (op === "local.get" && b?.op === "local.set" && b.index === ins.index) {
-      replaceTail(1, like(b, { op: "local.tee", index: ins.index }));
-      continue;
-    }
-    if (deadLocals.has(ins.index) && (op === "local.set" || op === "local.tee")) {
-      changed = true;
-      if (op === "local.set") dropInto(out, like(ins, { op: "drop" }));
-      continue;
-    }
-    if (op === "drop") {
-      if (b?.op === "local.tee") {
-        replaceTail(1, like(b, { op: "local.set", index: b.index }));
-        continue;
-      }
-      if (dropInto(out, ins)) changed = true;
-      continue;
     }
     out.push(ins);
   }
@@ -347,26 +386,34 @@ function branchesTo(items, node) {
   return n;
 }
 
-/** Cleans one arm of `owner`, a construct or the function's root. */
-function cleanArm(items, owner) {
+/**
+ * Cleans one arm of `owner`, a construct or the function's root. Counts
+ * each change in `edits.count`, so an arm with none need not be rebuilt.
+ */
+function cleanArm(items, owner, edits) {
   const out = [];
   for (let k = 0; k < items.length; k++) {
     const node = items[k];
     if (!node.head) {
       out.push(node);
       if (ENDS_FLOW.has(node.op)) {
+        if (k + 1 < items.length) edits.count++;
         forget(items.slice(k + 1)); // the rest cannot run
         break;
       }
       continue;
     }
-    node.then = cleanArm(node.then, node);
-    if (node.else) node.else = cleanArm(node.else, node);
+    node.then = cleanArm(node.then, node, edits);
+    if (node.else) node.else = cleanArm(node.else, node, edits);
     const op = node.head.op;
     const valued = op === "if" && (node.head.result || node.head.blockTypeIdx !== undefined);
     if (op === "block" || op === "loop") {
-      if (node.targets === 0) out.push(...node.then);
-      else out.push(node);
+      if (node.targets === 0) {
+        out.push(...node.then);
+        edits.count++;
+      } else {
+        out.push(node);
+      }
       continue;
     }
     // if
@@ -375,6 +422,7 @@ function cleanArm(items, owner) {
       const taken = constI32(cond) !== 0;
       const arm = taken ? node.then : (node.else ?? []);
       const other = taken ? (node.else ?? []) : node.then;
+      edits.count++;
       if (node.targets === branchesTo(other, node)) {
         forget(other);
         out.pop();
@@ -393,13 +441,18 @@ function cleanArm(items, owner) {
       }
     }
     if (!valued) {
-      if (node.else && node.else.length === 0) node.else = null;
+      if (node.else && node.else.length === 0) {
+        node.else = null;
+        edits.count++;
+      }
       if (node.then.length === 0 && node.else) {
+        edits.count++;
         out.push(like(node.head, { op: "i32.eqz" }));
         node.then = node.else;
         node.else = null;
       }
       if (node.then.length === 0 && !node.else) {
+        edits.count++;
         out.push(like(node.head, { op: "drop" }));
         continue;
       }
@@ -411,18 +464,76 @@ function cleanArm(items, owner) {
   if (last?.target === owner && last.op === "br" && owner.head?.op !== "loop") {
     out.pop();
     owner.targets--;
+    edits.count++;
   } else if (!owner.head && last && !last.head && last.op === "return") {
     out.pop();
+    edits.count++;
   }
   return out;
 }
 
+/**
+ * False when cleanArm would find nothing to change: one pass with no tree,
+ * looking for what its rules need. A branch that ends the flow with code
+ * after it, a block or loop no branch goes to, an if after a constant or
+ * with an empty arm, a br to the construct it ends, or a return that ends
+ * the function. True as well for anything toTree would have to judge.
+ */
+function mayRestructure(body) {
+  const targets = []; // branches to each open construct, innermost last
+  const kinds = [];
+  for (let i = 0; i < body.length; i++) {
+    const ins = body[i];
+    const next = i + 1 < body.length ? body[i + 1].op : "end";
+    switch (ins.op) {
+      case "block":
+      case "loop":
+        targets.push(0);
+        kinds.push(ins.op);
+        break;
+      case "if":
+        if ((i > 0 && body[i - 1].op === "i32.const") || next === "else" || next === "end") return true;
+        targets.push(0);
+        kinds.push("if");
+        break;
+      case "else":
+        if (!kinds.length || next === "end") return true;
+        break;
+      case "end":
+        if (!kinds.length) return true;
+        if (targets.pop() === 0 && kinds.pop() !== "if") return true;
+        kinds.length = targets.length;
+        break;
+      case "br":
+      case "br_if": {
+        const at = targets.length - 1 - ins.depth;
+        if (at < -1) return true;
+        if (at >= 0) targets[at]++;
+        if (ins.op === "br" && (next === "end" || next === "else" ? ins.depth === 0 && kinds.at(-1) !== "loop" : true)) return true;
+        break;
+      }
+      case "return":
+      case "unreachable":
+        if ((next !== "end" && next !== "else") || i === body.length - 1) return true;
+        break;
+      case "br_table":
+      case "try":
+      case "delegate":
+        return false;
+    }
+  }
+  return kinds.length !== 0;
+}
+
+/** The body with its structure cleaned; the same array when nothing changed. */
 function restructure(body) {
+  if (!mayRestructure(body)) return body;
   const tree = toTree(body);
   if (!tree) return null;
   try {
-    tree.then = cleanArm(tree.then, tree);
-    return flatten(tree);
+    const edits = { count: 0 };
+    tree.then = cleanArm(tree.then, tree, edits);
+    return edits.count ? flatten(tree) : body;
   } catch {
     return null;
   }
@@ -437,11 +548,24 @@ function restructure(body) {
 function forwardLocals(fn) {
   const body = fn.body;
   const n = fn.allLocals.length;
+  // Only a local set right after a constant or a read can be forwarded.
+  const candidate = new Uint8Array(n);
+  let candidates = 0;
+  for (let s = 1; s < body.length; s++) {
+    const set = body[s];
+    if (set.op !== "local.set" || set.index < fn.params.length || candidate[set.index]) continue;
+    const before = body[s - 1].op;
+    if (before === "i32.const" || before === "i64.const" || before === "local.get") {
+      candidate[set.index] = 1;
+      candidates++;
+    }
+  }
+  if (!candidates) return false;
   // Arms: the function's root (0), each construct's arm, and each else arm.
   const armOf = new Int32Array(body.length);
   const arms = [{ end: body.length, parent: -1, loopWrites: null }];
   const stack = [0];
-  const occurrences = Array.from({ length: n }, () => []);
+  const occurrences = new Map(); // of each candidate
   const written = new Uint8Array(n);
   for (let i = 0; i < body.length; i++) {
     const ins = body[i];
@@ -462,11 +586,13 @@ function forwardLocals(fn) {
     if (OPENS.has(op)) {
       stack.push(arms.push({ end: body.length, parent: stack.at(-1), loopWrites: op === "loop" ? new Set() : null }) - 1);
     } else if (op === "local.get" || op === "local.set" || op === "local.tee") {
-      occurrences[ins.index].push(i);
-      if (op !== "local.get") {
-        written[ins.index] = 1;
-        for (const a of stack) arms[a].loopWrites?.add(ins.index);
-      }
+      const local = ins.index;
+      if (op !== "local.get") written[local] = 1;
+      if (!candidate[local]) continue;
+      const at = occurrences.get(local);
+      if (at) at.push(i);
+      else occurrences.set(local, [i]);
+      if (op !== "local.get") for (const a of stack) arms[a].loopWrites?.add(local);
     }
   }
   const seen = new Int32Array(n); // occurrences of each local passed so far
@@ -475,6 +601,7 @@ function forwardLocals(fn) {
     const set = body[s];
     if (set.op !== "local.get" && set.op !== "local.set" && set.op !== "local.tee") continue;
     const local = set.index;
+    if (!candidate[local]) continue;
     const k = seen[local]++;
     if (set.op !== "local.set" || local < fn.params.length || s === 0) continue;
     const source = replace.get(s - 1) ?? body[s - 1];
@@ -484,7 +611,7 @@ function forwardLocals(fn) {
     if (!constant && !copy) continue;
     const home = armOf[s];
     const end = arms[home].end;
-    const at = occurrences[local];
+    const at = occurrences.get(local);
     for (let j = k + 1; j < at.length; j++) {
       const g = at[j];
       if (g >= end || body[g].op !== "local.get") break;
@@ -608,15 +735,24 @@ function coalesceLocals(fn, slotType) {
   const loops = []; // { start, end }
   const stack = [];
   const occurrences = Array.from({ length: n }, () => []);
+  // Accesses between two changes of the stack share one copy of it.
+  let shared = null;
   body.forEach((ins, i) => {
-    if (ins.op === "else") stack[stack.length - 1] = -stack[stack.length - 1] - 1;
+    if (ins.op === "else") {
+      stack[stack.length - 1] = -stack[stack.length - 1] - 1;
+      shared = null;
+    }
     if (ins.op === "end") {
       const open = stack.pop();
+      shared = null;
       if (body[open]?.op === "loop") loops.push({ start: open, end: i });
     }
-    if (OPENS.has(ins.op)) stack.push(i);
-    else if ((ins.op === "local.get" || ins.op === "local.set" || ins.op === "local.tee") && keys[ins.index]) {
-      arms.set(i, stack.slice());
+    if (OPENS.has(ins.op)) {
+      stack.push(i);
+      shared = null;
+    } else if ((ins.op === "local.get" || ins.op === "local.set" || ins.op === "local.tee") && keys[ins.index]) {
+      shared ??= stack.slice();
+      arms.set(i, shared);
       occurrences[ins.index].push(i);
     }
   });
@@ -679,24 +815,52 @@ function coalesceLocals(fn, slotType) {
   dropUnusedLocals(fn);
 }
 
+// A function's body as the last cleanup left it when no step could change
+// it further, with its number of locals. Every step reads only these.
+const settled = new WeakMap();
+
+/** True when the two bodies hold the same instructions, object for object. */
+function sameBody(a, b) {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
+
 /** `final`: no more inlining will copy this function elsewhere. */
 export function cleanupFunction(fn, { final = false, slotType = null } = {}) {
   pinLines(fn);
-  for (let round = 0; round < 12; round++) {
+  // A function that inlining and the other passes left as the first cleanup
+  // made it needs no second: every step would find nothing to change.
+  const before = settled.get(fn);
+  const unchanged = before && before.locals === fn.allLocals.length && sameBody(before.body, fn.body);
+  // Each step makes a new body when it changes something, so a step can skip
+  // the very body it last left as it was: it would leave it so again.
+  let peepholeDone = null;
+  let shapeDone = null;
+  for (let round = 0; round < 12 && !unchanged; round++) {
     let changed = forwardLocals(fn);
-    const peep = peephole(fn.body, deadLocalsOf(fn));
-    if (peep.changed) {
-      fn.body = peep.body;
-      changed = true;
+    if (fn.body !== peepholeDone) {
+      const peep = peephole(fn.body, deadLocalsOf(fn));
+      if (peep.changed) {
+        fn.body = peep.body;
+        changed = true;
+      } else {
+        peepholeDone = fn.body;
+      }
     }
-    const shaped = restructure(fn.body);
-    if (shaped && shaped.length !== fn.body.length) {
-      fn.body = shaped;
-      changed = true;
-    } else if (shaped) {
-      fn.body = shaped;
+    if (fn.body !== shapeDone) {
+      const shaped = restructure(fn.body);
+      if (!shaped || shaped === fn.body) {
+        shapeDone = fn.body;
+      } else {
+        if (shaped.length !== fn.body.length) changed = true;
+        fn.body = shaped;
+      }
     }
-    if (!changed) break;
+    if (!changed) {
+      if (shapeDone === fn.body) settled.set(fn, { body: fn.body, locals: fn.allLocals.length });
+      break;
+    }
   }
   if (final) dropZeroInits(fn);
   dropUnusedLocals(fn);
