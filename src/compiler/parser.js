@@ -763,8 +763,18 @@ class Parser {
     });
   }
 
+  // `not` reads looser than a comparison, as in Python: not a == b is
+  // not (a == b). After an operator it still binds tightly: a == not b.
+  parseNot() {
+    if (this.at("NOT")) {
+      const op = this.advance();
+      return ast.unary("not", this.parseNot(), spanOf(op));
+    }
+    return this.parseCmp();
+  }
+
   parseAnd() {
-    return this.parseBinary(this.parseCmp, ["AND"], { AND: "and" });
+    return this.parseBinary(this.parseNot, ["AND"], { AND: "and" });
   }
 
   parseOr() {

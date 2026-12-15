@@ -1,0 +1,3 @@
+fn main()
+  let h: u32 = 5
+  print(h > -1)

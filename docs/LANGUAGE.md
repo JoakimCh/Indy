@@ -95,6 +95,8 @@ print(h > 1)      # true
 print(h + 1)      # 0: it wraps around
 ```
 
+A negative literal cannot be a `u32` or `u64`: `h > -1` would compare with 4294967295, so it is an error. Write `u32(-1)` when you mean the bits.
+
 `/`, `%`, `<`, `<=`, `>`, `>=`, and `>>` treat the value as unsigned. `+`, `-`, `*`, and the bit operators work the same as for signed numbers, wrapping at 2³² or 2⁶⁴. `-h` is `0 - h`, wrapped. `print`, `str`, and `\{h}` show the unsigned value.
 
 A `u32` can index an array or a view.
@@ -747,7 +749,7 @@ The two sides of `+ - * / %` must be the same numeric type. `"ab" + "c"` is the 
 
 `==` equal, `!=` not equal, `<` `>` `<=` `>=` ordered.
 
-The result is a `bool`. Compare values of the same type. `==` and `!=` can also compare a nullable value with a value of its inner type or with `null`. Strings compare by text, and `<` puts them in dictionary order. Structs and arrays compare by identity. An `Extern` value uses JavaScript strict equality. Reference types support equality comparisons.
+The result is a `bool`. Compare values of the same type. Two `bool`s compare with `==` and `!=`; tuples do not compare whole, so compare their values. `==` and `!=` can also compare a nullable value with a value of its inner type or with `null`. Strings compare by text, and `<` puts them in dictionary order. Structs and arrays compare by identity. An `Extern` value uses JavaScript strict equality. Reference types support equality comparisons.
 
 ### and, or, not
 
@@ -773,7 +775,7 @@ From tightest (happens first) to loosest:
 
 | Level | Operators |
 |---|---|
-| 1 | unary `-` `~` `not`, and calls, indexing, fields |
+| 1 | unary `-` `~`, and calls, indexing, fields |
 | 2 | `* / %` |
 | 3 | `+ -` |
 | 4 | `<< >>` |
@@ -781,11 +783,12 @@ From tightest (happens first) to loosest:
 | 6 | `^` |
 | 7 | `\|` |
 | 8 | `== != < > <= >=` |
-| 9 | `and` |
-| 10 | `or` |
-| 11 | `??` |
+| 9 | `not` |
+| 10 | `and` |
+| 11 | `or` |
+| 12 | `??` |
 
-So `1 & 1 == 1` means `(1 & 1) == 1`, and `2 << 1 + 1` means `2 << (1 + 1)`. When you are unsure, add parentheses.
+So `1 & 1 == 1` means `(1 & 1) == 1`, `2 << 1 + 1` means `2 << (1 + 1)`, and `not a == b` means `not (a == b)`, as in Python. Comparisons do not chain: write `a < b and b < c`. When you are unsure, add parentheses.
 
 ### Bits
 
@@ -1976,5 +1979,6 @@ The compiler checks every function, and reports the first mistake in each, so on
 | `assert x == 1`, `print "hi"` | These are functions: `assert(x == 1)`. |
 | `i = 5` inside `for i in ...` | The loop owns `i`. Copy it, or count with `while`. |
 | `"\q"` | An unknown escape. The message lists the ones there are. |
+| `s[0] == "a"` | Indexing a string gives a character's number. Compare with `'a'`. |
 
 The message starts with `line:column:` so an editor can jump there.

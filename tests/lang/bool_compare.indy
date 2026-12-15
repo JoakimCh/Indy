@@ -1,0 +1,20 @@
+fn flip(b: bool) -> bool
+  not b
+
+fn main()
+  let a = 1
+  let done = false
+  # not reads looser than a comparison
+  print(not a == 2)
+  print(not a == 1)
+  print(not done and a == 1)
+  print(not (a < 0) and not false)
+  print(true == not false)
+  # two bools compare with == and !=
+  print(done == false)
+  print(flip(done) != done)
+  mut same = 0
+  for b in [true, false, true]
+    if b == flip(false)
+      same += 1
+  print(same)

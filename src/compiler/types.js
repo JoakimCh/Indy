@@ -484,7 +484,7 @@ export function isWide(t) {
  */
 export function wasmKind(t) {
   const kind = typeof t === "string" ? t : t.kind;
-  if (kind === "enum") return "i32";
+  if (kind === "enum" || kind === "bool") return "i32";
   return INT_KINDS[kind] ?? kind;
 }
 

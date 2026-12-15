@@ -19,6 +19,7 @@ import {
   isVector,
   isNumeric,
   isInt,
+  isUnsigned,
   isFloat,
   conversionHint,
   isNullable,
@@ -1165,6 +1166,8 @@ function checkExpression(expr, env, ctx, tools, expected) {
         if (arg.kind === "LabeledArg") err("argument labels are only for struct constructors", arg.span);
       }
       if (fn.convert) {
+        // u32(-1) asks for the bits of -1.
+        if (expr.args[0]?.kind === "Unary") expr.args[0].conversion = true;
         const parsed = parseTarget(expr, fn, env, ctx, tools);
         if (parsed) return parsed;
         if (expr.args.length !== 1 || expr.args[0].kind === "LabeledArg" || expr.args[0].kind === "MutArg") {
@@ -1309,6 +1312,10 @@ function checkExpression(expr, env, ctx, tools, expected) {
       }
       if (expr.op === "-") {
         if (!isNumeric(t)) err("unary - expects number", expr.span);
+        // h > -1 with a u32 h compares with 4294967295: almost never meant.
+        if (isUnsigned(t) && expr.expr.kind === "IntLit" && expr.expr.value !== 0 && !expr.conversion) {
+          err(`-${expr.expr.raw ?? expr.expr.value} cannot be a ${typeName(t)}, which has no negative values; write ${t.kind}(-${expr.expr.raw ?? expr.expr.value}) if you mean its bits`, expr.span);
+        }
         return t;
       }
       if (expr.op === "~") {
@@ -1392,9 +1399,18 @@ function checkExpression(expr, env, ctx, tools, expected) {
           // 1 < x < 10: the first comparison gives a bool.
           const chained = expr.left.kind === "Binary" && ["<", ">", "<=", ">=", "==", "!="].includes(expr.left.op) && lt.kind === "bool";
           if (chained) err(`comparisons do not chain: write a ${expr.left.op} b and b ${expr.op} c`, expr.span);
+          // s[0] == "a": indexing a string gives a character's number.
+          const oneChar = (e) => e.kind === "StringLit" && e.parts?.length === 1 && e.parts[0].kind === "text" && [...e.parts[0].value].length === 1;
+          const charSide = isInt(lt) && oneChar(expr.right) ? expr.right : isInt(rt) && oneChar(expr.left) ? expr.left : null;
+          if (charSide) err(`s[i] is a character's number, not a string; compare it with '${charSide.parts[0].value}'`, expr.span);
           err(`comparison type mismatch: ${typeName(lt)} and ${typeName(rt)}${conversionHint(rt, lt)}`, expr.span);
         }
         if (lt.kind === "enum" && expr.op !== "==" && expr.op !== "!=") err(`${typeName(lt)} values support only == and !=`, expr.span);
+        if (lt.kind === "tuple") {
+          const parts = lt.elements.map((_, i) => `a.${i} ${expr.op === "!=" ? "!=" : "=="} b.${i}`).join(expr.op === "!=" ? " or " : " and ");
+          err(`tuples do not compare whole; compare their values: ${parts}`, expr.span);
+        }
+        if (lt.kind === "bool" && expr.op !== "==" && expr.op !== "!=") err("bool values support only == and !=", expr.span);
         const ordered = operatorMethod(lt, rt, expr.op, ctx);
         if (ordered) {
           // a < b on a struct with cmp is a.cmp(b) < 0; a == b with eq is a.eq(b).

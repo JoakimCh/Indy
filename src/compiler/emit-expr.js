@@ -639,6 +639,8 @@ export function convertSource(expr, fn, env, ctx, tools) {
   const arg = expr.args[0];
   const literal = arg.kind === "IntLit" || (arg.kind === "Unary" && arg.op === "-" && arg.expr.kind === "IntLit");
   const hint = literal ? (isInt(fn.convert) ? fn.convert : tyI64()) : null;
+  // u32(-1) asks for the bits of -1.
+  if (arg.kind === "Unary") arg.conversion = true;
   return typeOfExpr(arg, env, ctx, tools, hint);
 }
 
