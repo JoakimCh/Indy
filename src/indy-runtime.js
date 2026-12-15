@@ -347,7 +347,9 @@ export function functionValueImports() {
       },
     }
   );
-  return { module, bind: (instance) => void (exports = instance.exports) };
+  // With extern async fn, pass the wrapped exports too: a function value
+  // that can wait then gives JavaScript a promise instead of failing.
+  return { module, bind: (instance, wrapped = instance.exports) => void (exports = wrapped) };
 }
 
 /**
@@ -369,6 +371,6 @@ export async function load(url, extraEnv = {}) {
       ...threadImports(bytes),
     }
   );
-  fns.bind(instance);
+  fns.bind(instance, exports);
   return exports;
 }

@@ -73,7 +73,8 @@ function encodeFuncType(params, results, heapTypes) {
 function encodeHeapDef(ht, indices) {
   const supers = ht.supertype == null ? [0] : bytes(1, ...u32(ht.supertype));
   if (ht.kind === "struct") {
-    return bytes(0x50, ...supers, 0x5f, vec(ht.fields, (field) => encodeFieldType(field, indices)));
+    // A final type (0x4f) is a type of its own even where another has the same fields.
+    return bytes(ht.final ? 0x4f : 0x50, ...supers, 0x5f, vec(ht.fields, (field) => encodeFieldType(field, indices)));
   }
   if (ht.kind === "func") {
     return bytes(0x50, 0, ...encodeFuncType(ht.params, ht.results, indices));

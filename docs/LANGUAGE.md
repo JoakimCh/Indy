@@ -1899,7 +1899,7 @@ export fn word_count(url: string) -> i32
 
 An exported function that can reach such a call, directly or through other functions, returns a promise to JavaScript, so the caller writes `await word_count(url)`. Exports that cannot wait stay plain functions. A promise that rejects is a panic at the call, and `catch_panic` catches it.
 
-Two limits. A global's starting value cannot wait, because the module starts before anything can be awaited: compute it in a function instead. And a function value that JavaScript calls, such as an event handler, cannot wait: the call stops with an error if it tries. This uses JavaScript Promise Integration, which Chrome 137 and Node 24 have and Firefox and Safari do not yet. On those a module with `extern async fn` fails to load with a message that says so. A module without one loads everywhere. [HOST.md](HOST.md#waiting-for-javascript) has the details.
+A function value that JavaScript calls, such as an event handler, can wait as well, and JavaScript then gets a promise from it. That goes by the function's type: if one function value of a type can wait, JavaScript gets a promise from every function value of that type. A global's starting value cannot wait, because the module starts before anything can be awaited: compute it in a function instead. This uses JavaScript Promise Integration, which Chrome 137 and Node 24 have and Firefox and Safari do not yet. On those a module with `extern async fn` fails to load with a message that says so. A module without one loads everywhere. [HOST.md](HOST.md#waiting-for-javascript) has the details.
 
 `export fn` is the opposite direction: JavaScript can call it. `fn main` is exported even without the keyword.
 

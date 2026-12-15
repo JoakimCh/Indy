@@ -89,7 +89,7 @@ export function lower(program, ctx, optimize, checkOnly = false) {
     return { baseIdx, sigIdx };
   };
 
-  const ensureLambdaHeap = (name, funcType, captureTypes) => {
+  const ensureLambdaHeap = (name, funcType, captureTypes, final = false) => {
     const { baseIdx } = ensureClosureHeap(funcType);
     // A function lowered twice (see lowerFunctionBody) makes its lambdas
     // again under the same names: the entry is reused.
@@ -99,6 +99,7 @@ export function lower(program, ctx, optimize, checkOnly = false) {
       kind: "struct",
       name,
       supertype: baseIdx,
+      final,
       fields: [
         { name: "code", type: { kind: "sigref", key: typeName(funcType) }, mutable: false },
         ...captureTypes.map((type, i) => ({ name: `c${i}`, type, mutable: false })),
@@ -222,7 +223,9 @@ export function lower(program, ctx, optimize, checkOnly = false) {
   const ensureImport = (im) => {
     if (!imports.some((x) => x.module === im.module && x.name === im.name)) imports.push(im);
   };
-  const jsClosure = (ft) => ensureLambdaHeap(`$jsfn:${typeName(ft)}`, ft, [tyExtern()]);
+  // Final, so a lambda that captures one externref is not mistaken for it:
+  // Wasm GC types with the same fields and finality are the same type.
+  const jsClosure = (ft) => ensureLambdaHeap(`$jsfn:${typeName(ft)}`, ft, [tyExtern()], true);
   const boundary = {
     /** The closure on the stack, as a JS function (externref). */
     toJs(ft, state) {
@@ -503,7 +506,7 @@ export function lower(program, ctx, optimize, checkOnly = false) {
     err("memory load/store used but no `memory N` declaration", { line: 1, col: 1 });
   }
 
-  const { asyncImports, asyncExports } = suspendingExports(funcIris, usedImports, exports, inits);
+  const { asyncImports, asyncExports } = suspendingExports(funcIris, usedImports, exports, inits, heapIndex);
 
   return {
     heapTypes,
@@ -580,21 +583,28 @@ export function wasmValType(t) {
  * a suspending import: through direct calls, and, for a call through a
  * function value, if any function used as a value can.
  */
-function suspendingExports(funcIris, imports, exports, inits) {
+function suspendingExports(funcIris, imports, exports, inits, heapIndex) {
   const asyncImports = imports.filter((im) => im.async).map((im) => [im.module, im.name]);
   if (!asyncImports.length) return { asyncImports: [], asyncExports: [] };
   const waits = new Set(asyncImports.map(([module, name]) => `${module}.${name}`));
+  // A call through a function value can wait when some function of that
+  // signature, taken as a value somewhere, can.
+  const byName = new Map(funcIris.map((fn) => [fn.name, fn]));
   const taken = new Set(funcIris.flatMap((fn) => fn.body.filter((ins) => ins.op === "ref.func").map((ins) => ins.func)));
+  const signatureOf = (name) => {
+    const key = byName.get(name)?.sigKey;
+    return key ? heapIndex.get(key) : undefined;
+  };
   const suspends = new Set();
   for (let changed = true; changed; ) {
     changed = false;
-    const valueSuspends = [...taken].some((name) => suspends.has(name));
+    const waitingSignatures = new Set([...taken].filter((name) => suspends.has(name)).map(signatureOf));
     for (const fn of funcIris) {
       if (suspends.has(fn.name)) continue;
       const can = fn.body.some((ins) =>
         (ins.op === "call_import" && waits.has(ins.importKey)) ||
         ((ins.op === "call" || ins.op === "return_call") && suspends.has(ins.func)) ||
-        ((ins.op === "call_ref" || ins.op === "return_call_ref") && valueSuspends));
+        ((ins.op === "call_ref" || ins.op === "return_call_ref") && (waitingSignatures.has(ins.typeIdx) || waitingSignatures.has(undefined))));
       if (can) {
         suspends.add(fn.name);
         changed = true;

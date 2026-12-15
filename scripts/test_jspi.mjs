@@ -44,6 +44,14 @@ export fn through_value(name: string) -> string
 
 export fn unguarded(name: string) -> i32
   fetch_text(name).len
+
+# Function values JavaScript calls: one that can wait, and one of another
+# signature that cannot, which stays synchronous.
+export fn fetcher(suffix: string) -> fn(string) -> string
+  fn(name) => fetch_text(name) + suffix
+
+export fn adder(n: i32) -> fn(i32) -> i32
+  fn(x) => x + n
 `;
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 1));
@@ -86,6 +94,12 @@ for (const optimize of [false, true]) {
   assert.equal(await e.guarded("ok"), "ok-text", `${build}: catch_panic around a wait that succeeds`);
   assert.equal(await e.guarded("bad"), "failed: no such page", `${build}: a rejected promise is a catchable panic`);
   await assert.rejects(e.unguarded("bad"), /no such page/, `${build}: an uncaught rejection reaches the caller`);
+
+  // A function value handed to JavaScript that can wait gives a promise.
+  const fetchBang = e.fetcher("!");
+  assert.ok(fetchBang("f") instanceof Promise, `${build}: a waiting function value gives a promise`);
+  assert.equal(await fetchBang("g"), "g-text!", `${build}: a waiting function value`);
+  assert.equal(e.adder(2)(5), 7, `${build}: a function value of another signature stays synchronous`);
 
   // Calls that overlap each wait on their own stack.
   const both = await Promise.all([e.total(3), e.greet("x"), e.total(2)]);

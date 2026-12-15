@@ -74,7 +74,7 @@ export function emitWat(ir) {
           })
           .join(" ");
         const sup = ht.supertype == null ? "" : ` $${ir.heapTypes[ht.supertype].name}`;
-        lines.push(`${indent}(type $${ht.name} (sub${sup} (struct ${fields})))`);
+        lines.push(`${indent}(type $${ht.name} (sub${ht.final ? " final" : ""}${sup} (struct ${fields})))`);
       } else if (ht.kind === "func") {
         const params = ht.params.map(valTypeWat).join(" ");
         const results = ht.results.map(valTypeWat).join(" ");

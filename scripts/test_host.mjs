@@ -96,6 +96,10 @@ mut total = 0
 export fn adder(n: i32) -> fn(i32) -> i32
   fn(x) => x + n
 
+# Captures one string: the same fields as a JS function held as a closure.
+export fn suffixer(suffix: string) -> fn(string) -> string
+  fn(name) => name + suffix
+
 export fn apply(f: fn(i32, i32) -> i32, a: i32, b: i32) -> i32
   f(a, b)
 
@@ -126,6 +130,7 @@ fn main()
     const e = instance.exports;
     const mode = optimize ? "optimized" : "unoptimized";
     assert(`Indy lambda called from JS (${mode})`, e.adder(3)(4) === 7);
+    assert(`lambda that captures one string is not taken for a JS function (${mode})`, e.suffixer("!")("hi") === "hi!");
     assert(`JS function called from Indy (${mode})`, e.apply((a, b) => a * b, 6, 7) === 42);
     const g = (text) => text.length > 2;
     assert(`a JS function comes back as itself (${mode})`, e.echo(g) === g);

@@ -24,7 +24,7 @@ listen(async (message) => {
         "indy:panic": panicImports,
         ...(message.memory ? { "indy:thread": { memory: message.memory } } : {}),
       });
-      fns.bind(instance);
+      fns.bind(instance, wrapped);
       exports = wrapped;
       index = message.index;
       port.postMessage({ kind: "ready" });

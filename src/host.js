@@ -64,7 +64,7 @@ export async function instantiateIndy(bytes, onPrint, neededEnv, extraEnv = {}) 
   const imports = createImports(onPrint, envNames, extraEnv, threadImports(bytes));
   const module = await WebAssembly.compile(bytes, COMPILE_OPTIONS);
   const { instance, exports } = await instantiateModule(module, imports);
-  imports.bindInstance(instance);
+  imports.bindInstance(instance, exports);
   // With extern async fn, the exports that can wait return promises; the rest are as they were.
   return exports === instance.exports ? instance : { exports, instance };
 }
@@ -123,7 +123,7 @@ export async function instantiateWasm(bytes, options = {}) {
   );
   const module = await WebAssembly.compile(bytes, COMPILE_OPTIONS);
   const { instance, exports } = await instantiateModule(module, imports);
-  imports.bindInstance(instance);
+  imports.bindInstance(instance, exports);
   return wrapInstance(instance, {
     exports,
     bytes: bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes),
