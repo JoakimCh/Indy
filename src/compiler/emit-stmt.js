@@ -12,6 +12,13 @@ import { boxType, branchDepth, emitExpression, floatRemainder, numberOp, popLabe
 import { UNROLL_WHILE, emitForEach, emitForRange, emitPlainWhile, emitRotatedWhile, emitUnrolledWhile, hoistWhileInvariants } from "./emit-loops.js";
 import { constValue, emitMemViewAddr, emitMemViewStore, emitViewLoadAt, emitViewStoreAt, nonNegative } from "./emit-memory.js";
 import { emitStr } from "./emit-text.js";
+import { didYouMean } from "./suggest.js";
+
+/** The error for assigning to a name no let or mut made. */
+function undeclared(name, env) {
+  const locals = [...env.types.keys()].filter((n) => /^[A-Za-z_]\w*$/.test(n));
+  return `cannot assign to '${name}': it is not declared. Write 'mut ${name} = ...' to make a variable${didYouMean(name, locals)}`;
+}
 
 export const UPDATE_BIN = {
   "+=": "+",
@@ -85,7 +92,7 @@ export function bindPlace(target, env, ctx, tools, state) {
   if (target.kind === "Ident") {
     const hit = lookupName(target.name, env, ctx);
     if (hit?.kind === "const") err(`cannot assign to const '${target.name}'`, target.span);
-    if (!env.types.has(target.name)) err(`undefined '${target.name}'`, target.span);
+    if (!env.types.has(target.name)) err(undeclared(target.name, env), target.span);
     if (!state.mutableLocals.get(target.name)) {
       err(notMutable(target.name, state.mutableLocals), target.span);
     }
@@ -450,7 +457,7 @@ export function emitStmtCode(stmt, ctxx) {
       if (stmt.target.kind === "Ident") {
         const hit = lookupName(stmt.target.name, env, ctx);
         if (hit?.kind === "const") err(`cannot assign to const '${stmt.target.name}'`, stmt.span);
-        if (!env.types.has(stmt.target.name)) err(`undefined '${stmt.target.name}'`, stmt.span);
+        if (!env.types.has(stmt.target.name)) err(undeclared(stmt.target.name, env), stmt.span);
         if (!mutableLocals.get(stmt.target.name)) {
           err(
             notMutable(stmt.target.name, mutableLocals),
@@ -784,7 +791,7 @@ export function emitTupleAssign(stmt, ctxx, state) {
   const types = targets.map((tg) => {
     if (tg.kind !== "Ident") err("each place in (a, b) = ... must be a mut local or _", tg.span);
     if (tg.name === "_") return null;
-    if (!env.types.has(tg.name)) err(`undefined '${tg.name}'`, tg.span);
+    if (!env.types.has(tg.name)) err(undeclared(tg.name, env), tg.span);
     if (!mutableLocals.get(tg.name)) err(notMutable(tg.name, mutableLocals), tg.span);
     const t = env.types.get(tg.name);
     if (t.kind === "tuple") err("a tuple cannot hold another tuple", tg.span);

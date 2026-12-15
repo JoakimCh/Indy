@@ -1,0 +1,1 @@
+3:3: cannot assign to 'totl': it is not declared. Write 'mut totl = ...' to make a variable; did you mean 'total'?

@@ -1,0 +1,4 @@
+fn main()
+  mut total = 0
+  totl = 1
+  print(total)

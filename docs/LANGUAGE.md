@@ -1979,6 +1979,7 @@ The compiler checks every function, and reports the first mistake in each, so on
 |---|---|
 | A tab character | Indent with spaces. |
 | `x = 1` when `x` is `let` | Use `mut x`, or `const` is never assignable. |
+| `x = 1` with no `let` or `mut` before | A variable is made with `mut x = 1`; `=` alone only changes one. |
 | `if 1` | The condition must be `true` or `false`, not a number. |
 | `1 + 1.0` | `i32` and `f64` are different types. Pick one. |
 | `n.value` when `n` is `Node?` | Use `if let` or `??` first. |
