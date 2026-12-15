@@ -219,6 +219,11 @@ export function emitIndexUpdate(stmt, objT, env, ctx, tools, state) {
   };
   const object = hold(stmt.target.object, objT);
   const keyType = indexMethod(objT, "get", ctx).params[1]?.type ?? typeOfExpr(stmt.target.index, env, ctx, tools);
+  // The key is held in a local first, so check it here, as the get call would.
+  const keyGiven = typeOfExpr(stmt.target.index, env, ctx, tools, keyType);
+  if (!isAssignable(keyGiven, keyType)) {
+    err(`arg 0 expects ${typeName(keyType)}, got ${typeName(keyGiven)}${conversionHint(keyGiven, keyType)}`, stmt.target.index.span);
+  }
   const key = hold(stmt.target.index, keyType);
   const current = becomeMethodCall({ span: stmt.span }, object, "get", [key]);
   const op = stmt.op === "++" ? "+" : stmt.op === "--" ? "-" : stmt.op.slice(0, -1);

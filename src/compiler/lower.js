@@ -48,6 +48,9 @@ export function lower(program, ctx, optimize, checkOnly = false) {
       name,
       fields: s.fields.map((f) => ({ name: f.name, type: f.type, mutable: false })),
     });
+    // A field's type must have its heap type too, even if nothing else
+    // makes one: a struct nobody builds can still name Option[i32].
+    for (const f of s.fields) ensureTypeHeap(f.type);
     return idx;
   };
 
@@ -65,6 +68,7 @@ export function lower(program, ctx, optimize, checkOnly = false) {
     const inner = unwrapNullable(reprType(type));
     if (inner.kind === "array") ensureArrayHeap(inner.element);
     if (inner.kind === "func") ensureClosureHeap(inner);
+    if (inner.kind === "struct" && ctx.structs.has(inner.name)) ensureStructHeap(inner.name);
   };
 
   // A function value is a closure: a struct whose first field is the code,
@@ -125,9 +129,6 @@ export function lower(program, ctx, optimize, checkOnly = false) {
   // only once something uses them.
   const eager = [...ctx.structs.values()].filter((s) => !s.typeParams?.length && !s.interface && !s.name.startsWith("$std."));
   for (const struct of eager) ensureStructHeap(struct.name);
-  for (const struct of eager) {
-    for (const field of struct.fields) ensureTypeHeap(field.type);
-  }
 
   const tableGlobals = [];
   for (const c of ctx.consts.values()) {

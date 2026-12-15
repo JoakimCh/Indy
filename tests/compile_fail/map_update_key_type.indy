@@ -1,0 +1,5 @@
+fn main()
+  let counts: Map[string, i32] = Map()
+  counts["a"] = 1
+  counts[3] += 10
+  print(counts["a"])

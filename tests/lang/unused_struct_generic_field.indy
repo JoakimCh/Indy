@@ -1,0 +1,10 @@
+# Structs that nothing builds still need their fields' heap types: an
+# Option, a List of Maps, an array.
+struct Point
+  x: Option[i32]
+  tags: List[Map[string, i32]]
+  raw: i64[]
+
+fn main()
+  let xs: List[Map[string, i32]] = List()
+  print(xs.len)
