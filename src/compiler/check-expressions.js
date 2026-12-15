@@ -107,7 +107,7 @@ export function typeOfExpr(expr, env, ctx, tools, expected = null) {
     return typeOfExpr(expr, env, ctx, tools, expected);
   }
   checked.set(key, type);
-  if ((expr.kind === "Ident" || expr.kind === "Member") && checked.size === 1) {
+  if (ctx.typeInfo && (expr.kind === "Ident" || expr.kind === "Member") && checked.size === 1) {
     noteType(ctx, expr.span, { name: expr.name, type: typeName(type), ...(expr.memberOf ? { owner: expr.memberOf } : {}) });
   }
   return type;

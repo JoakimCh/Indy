@@ -198,23 +198,29 @@ export function typeKey(t) {
   return typeText(t, true);
 }
 
+// Checking names types often (a cache key for each expression it checks), so
+// this makes no closures and runs the regular expression only when it can match.
 function typeText(t, key) {
   if (!t) return "?";
-  const text = (x) => typeText(x, key);
-  // $param:3:T is the stand-in for a type parameter T while its function is checked.
-  const shown = (name) => (key ? name : name.replace(/\$param:\d+:/g, ""));
-  if (t.kind === "struct" && t.name.startsWith("$param:")) return key ? t.name : t.name.slice(t.name.indexOf(":", 7) + 1);
-  // Option[T] is written T?, except around a function type, where ? would be read as part of its result.
-  if (t.kind === "struct" && t.name.startsWith("$std.Option[") && !t.name.startsWith("$std.Option[fn(")) return `${shown(t.name.slice("$std.Option[".length, -1))}?`;
-  if (t.kind === "struct" || t.kind === "enum") return shown(t.name.startsWith("$std.") ? t.name.slice(5) : t.name);
-  if (t.kind === "array") return `${text(t.element)}[]`;
-  if (t.kind === "nullable") return `${text(t.inner)}?`;
-  if (t.kind === "tuple") return `(${t.elements.map(text).join(", ")})`;
-  if (t.kind === "memview") return `${t.memory ? `${t.memory}.` : ""}view_${t.storage}`;
-  if (t.kind === "memslice") return `${t.memory ? `${t.memory}.` : ""}slice_${t.storage}`;
-  if (t.kind === "func") return `fn(${t.params.map(text).join(", ")})${t.ret.kind === "void" ? "" : ` -> ${text(t.ret)}`}`;
-  return t.kind;
+  const kind = t.kind;
+  if (kind === "struct" || kind === "enum") {
+    const name = t.name;
+    // $param:3:T is the stand-in for a type parameter T while its function is checked.
+    if (kind === "struct" && name.startsWith("$param:")) return key ? name : name.slice(name.indexOf(":", 7) + 1);
+    // Option[T] is written T?, except around a function type, where ? would be read as part of its result.
+    if (kind === "struct" && name.startsWith("$std.Option[") && !name.startsWith("$std.Option[fn(")) return `${shownName(name.slice("$std.Option[".length, -1), key)}?`;
+    return shownName(name.startsWith("$std.") ? name.slice(5) : name, key);
+  }
+  if (kind === "array") return `${typeText(t.element, key)}[]`;
+  if (kind === "nullable") return `${typeText(t.inner, key)}?`;
+  if (kind === "tuple") return `(${t.elements.map((x) => typeText(x, key)).join(", ")})`;
+  if (kind === "memview") return `${t.memory ? `${t.memory}.` : ""}view_${t.storage}`;
+  if (kind === "memslice") return `${t.memory ? `${t.memory}.` : ""}slice_${t.storage}`;
+  if (kind === "func") return `fn(${t.params.map((x) => typeText(x, key)).join(", ")})${t.ret.kind === "void" ? "" : ` -> ${typeText(t.ret, key)}`}`;
+  return kind;
 }
+
+const shownName = (name, key) => (key || !name.includes("$param:") ? name : name.replace(/\$param:\d+:/g, ""));
 
 export function resolveAstType(node, structs, aliases = new Map()) {
   if (node.kind === "TypeNullable") {

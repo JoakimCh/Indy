@@ -27,10 +27,16 @@ A program with one function took 2.1 ms to compile, and almost all of that was t
    - The built-in function table is made once per process for each memory width, also frozen, and each compile copies the `Map`.
    - `TypeError` and `ParseError` are made without a stack trace. Checking and parsing throw and catch many of them while trying one reading and then another, and a stack trace cost more than the rest of the error. Their messages and spans are unchanged.
    - A one-function program now compiles in about 1.0 ms instead of 2.3. Compiling the tests and examples is about 17% faster (904 ms to 746, best of 8 runs).
-2. **Check library headers once.** `analyze` still resolves the types of all 143 library function headers on every compile. Resolving can make instances of generic structs, which belong to the compile's type state, so a cache has to record those and replay them, or resolve a header only when the program first names the function.
-3. **Less garbage in checking.** `checkBlock` makes three `Map`s for each block it checks, and the scope snapshots copy `Map`s. Undo logs, or maps made only when a block changes something, would cut that.
-4. **The parser and the qualifying walk.** Parsing is about 9%, of which the lexer is a third. `qualifyNode` in `link.js` walks every user node again after parsing; the parser could record what it needs.
-5. **The check of generic bodies** parses and links the program a second time. It could take a copy of the first parse instead.
+2. **Let V8 optimize the hot loops; skip work nobody asked for.** Done.
+   - `analyze` is too big for V8 to optimize, so the loop over every function (143 of them the library's) ran in V8's baseline tier. Its body is now a function of its own, and so is the step that turns the module table into `Map`s, which also reads the tables with `for`-`in` instead of making arrays of entries. `analyze` over the tests and examples went from about 60 ms to 36.
+   - `typeName`, which checking calls for a cache key on every expression, makes no closures and runs its regular expression only on names that hold a type parameter. `typeOfExpr` names a type for the language server only when the language server asked for types.
+   - Qualifying names in `link.js` only renames the names a module declares, so a module that declares no structs or aliases is not walked. The walk no longer makes arrays and closures at every node.
+   - Compiling the tests and examples is about 5% faster again (736 ms to 690, best of 8).
+   - A prototype per library function, holding its header, so that a compile would make only an empty object for each, was slower: every function then had a hidden class of its own, and reading its fields went megamorphic.
+3. **Check library headers once.** `analyze` still resolves the types of all 143 library function headers on every compile. Resolving can make instances of generic structs, which belong to the compile's type state, so a cache has to record those and replay them, or resolve a header only when the program first names the function.
+4. **Less garbage in checking.** `checkBlock` makes three `Map`s for each block it checks, and the scope snapshots copy `Map`s. Undo logs, or maps made only when a block changes something, would cut that. A profile puts the snapshots at about 0.5% of compile time, plus the garbage they leave.
+5. **The parser.** Parsing is about 9%, of which the lexer is a third.
+6. **The check of generic bodies** parses and links the program a second time. It could take a copy of the first parse instead.
 
 ## Checking a step
 

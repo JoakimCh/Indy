@@ -152,6 +152,9 @@ function walkStmt(stmt, fn) {
   if (stmt.kind === "Let" || stmt.kind === "VarDef" || stmt.kind === "ConstDef") qualifyType(stmt.type, fn.known ?? new Map());
 }
 
+const CHILD_KEYS = ["type", "returnType", "left", "right", "expr", "init", "value", "cond", "object", "index", "start", "end", "callee", "target", "length", "default"];
+const CHILD_LIST_KEYS = ["args", "elements", "stmts", "params", "fields", "arms", "variants", "typeArgs", "methods"];
+
 function qualifyNode(node, known) {
   if (!node || typeof node !== "object") return;
   if (node.kind === "TypeNamed" || node.kind === "TypeArray" || node.kind === "TypeNullable" || node.kind === "TypeTuple" || node.kind === "TypeFn") {
@@ -162,11 +165,12 @@ function qualifyNode(node, known) {
     node.name = known.get(node.name);
   }
   if (node.kind === "ArrayNew") qualifyType(node.elementType, known);
-  for (const key of ["type", "returnType", "left", "right", "expr", "init", "value", "cond", "object", "index", "start", "end", "callee", "target", "length", "default"]) {
+  for (const key of CHILD_KEYS) {
     if (node[key]) qualifyNode(node[key], known);
   }
-  for (const key of ["args", "elements", "stmts", "params", "fields", "arms", "variants", "typeArgs", "methods"]) {
-    if (Array.isArray(node[key])) node[key].forEach((child) => qualifyNode(child, known));
+  for (const key of CHILD_LIST_KEYS) {
+    const list = node[key];
+    if (Array.isArray(list)) for (const child of list) qualifyNode(child, known);
   }
   if (node.typeBounds) {
     for (const list of Object.values(node.typeBounds)) list.forEach((b) => qualifyType(b, known));
@@ -187,11 +191,13 @@ function qualifyBucket(bucket) {
     qualifyType(a.type, known);
     known.set(a.shortName || a.name, a.name);
   }
-  for (const s of bucket.structs) qualifyNode(s, known);
-  for (const c of bucket.consts) qualifyNode(c, known);
-  for (const v of bucket.vars) qualifyNode(v, known);
+  // Qualifying only renames the names in known, so with none there is nothing to walk.
+  const walk = known.size > 0;
+  if (walk) for (const s of bucket.structs) qualifyNode(s, known);
+  if (walk) for (const c of bucket.consts) qualifyNode(c, known);
+  if (walk) for (const v of bucket.vars) qualifyNode(v, known);
   for (const fn of bucket.funcs) {
-    if (!fn.extern) qualifyNode(fn, known);
+    if (walk && !fn.extern) qualifyNode(fn, known);
     if (fn.methodOf && known.has(fn.methodOf)) fn.methodOf = known.get(fn.methodOf);
     if (fn.methodOf) fn.name = `${fn.methodOf}.${fn.shortName || fn.name}`;
   }

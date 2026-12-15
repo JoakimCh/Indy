@@ -325,8 +325,10 @@ export function analyze(program) {
     }
   }
 
-  for (const fn of program.funcs) {
-    if (fn.typeParams || fn.ownerParams) continue;
+  // A function of its own, not a loop body: analyze is too big for V8 to
+  // optimize, and this runs for each of the library's functions in every compile.
+  const addFunction = (fn) => {
+    if (fn.typeParams || fn.ownerParams) return;
     const name = fn.globalNs ? fn.shortName : fn.name;
     if (arenaBuiltins.has(name) || SIMD_BUILTINS.has(name)) {
       err(`'${fn.shortName}' is a built-in function`, fn.span);
@@ -412,7 +414,8 @@ export function analyze(program) {
       if (isReservedGlobal(info.shortName)) err(`'${info.shortName}' is reserved`, fn.span);
       globalNS.funcs.set(info.shortName, info);
     }
-  }
+  };
+  for (const fn of program.funcs) addFunction(fn);
 
   const varList = [];
   for (const v of program.vars ?? []) {
@@ -457,7 +460,7 @@ export function analyze(program) {
   }
 
   const modules = new Map();
-  for (const [modName, table] of Object.entries(program.moduleTable ?? {})) {
+  const moduleOf = (modName, table) => {
     const mod = {
       name: modName,
       funcs: new Map(),
@@ -466,21 +469,24 @@ export function analyze(program) {
       structs: new Map(Object.entries(table.structs ?? {})),
       aliases: new Map(Object.entries(table.aliases ?? {})),
     };
-    for (const [short, internal] of Object.entries(table.funcs ?? {})) {
+    // The tables have no prototype, so for-in sees just their own names.
+    for (const short in table.funcs) {
       if (!short) continue;
-      const info = funcs.get(internal);
+      const info = funcs.get(table.funcs[short]);
       if (info) mod.funcs.set(short, info);
     }
-    for (const [short, internal] of Object.entries(table.consts ?? {})) {
-      const c = consts.get(internal);
+    for (const short in table.consts) {
+      const c = consts.get(table.consts[short]);
       if (c) mod.consts.set(short, c);
     }
-    for (const [short, gid] of Object.entries(table.vars ?? {})) {
+    for (const short in table.vars) {
+      const gid = table.vars[short];
       const rec = varList.find((r) => r.gid === gid);
       if (rec) mod.vars.set(short, rec);
     }
-    modules.set(modName, mod);
-  }
+    return mod;
+  };
+  for (const modName in program.moduleTable) modules.set(modName, moduleOf(modName, program.moduleTable[modName]));
 
   return {
     structs,
