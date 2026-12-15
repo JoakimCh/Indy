@@ -237,7 +237,35 @@ function libraryModule(source, moduleName) {
     libraries.set(moduleName, { parsed, fast: onlySpansShared(parsed) });
   }
   const { parsed, fast } = libraries.get(moduleName);
-  return fast ? cloneSpansShared(parsed) : cloneTree(parsed);
+  if (!fast) return cloneTree(parsed);
+  const copy = {};
+  for (const key in parsed) copy[key] = key === "funcs" ? parsed.funcs.map(lazyBody) : cloneSpansShared(parsed[key]);
+  return copy;
+}
+
+/**
+ * A copy of a library function whose body is copied only when something
+ * reads it: most programs call few of the library's functions, and those
+ * nothing calls are never lowered.
+ */
+function lazyBody(fn) {
+  const copy = {};
+  for (const key in fn) if (key !== "body") copy[key] = cloneSpansShared(fn[key]);
+  if (!("body" in fn)) return copy;
+  const own = (target, value) => Object.defineProperty(target, "body", { value, writable: true, enumerable: true, configurable: true });
+  Object.defineProperty(copy, "body", {
+    get() {
+      const body = cloneSpansShared(fn.body);
+      own(this, body);
+      return body;
+    },
+    set(value) {
+      own(this, value);
+    },
+    enumerable: true,
+    configurable: true,
+  });
+  return copy;
 }
 
 
