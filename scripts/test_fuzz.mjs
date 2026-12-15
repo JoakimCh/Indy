@@ -8,7 +8,7 @@
  * that lambdas capture, structs, generics, loops of every form, bools compared
  * with == and !=, formatted text, i64 and u64 arithmetic (as BigInt in the
  * JavaScript), f64 and f32 arithmetic, constant divisors, rotates, bit counts,
- * loads and stores in linear memory, integer and f64x2 vectors, and arena slices. A few slice indices
+ * loads and stores in linear memory, vectors of every shape, and arena slices. A few slice indices
  * reach past the end on purpose: both sides then panic with the same message.
  *
  *   node scripts/test_fuzz.mjs                  (the fixed seeds CI runs)
@@ -75,8 +75,13 @@ const CMP = {
 const vcmp = (w, a, b, op) => a.map((x, i) => (CMP[op](x, b[i], w) ? -1 : 0));
 const vselect = (a, b, m) => a.map((x, i) => (m[i] ? x : b[i]));
 const vreplace = (w, a, k, x) => a.map((y, i) => (i === k ? sx(w, x) : y));
-const toBytes = (w, a) => a.flatMap((x) => Array.from({ length: w / 8 }, (_, i) => sx(8, x >> (8 * i))));
+const toBytes = (w, a) => a.flatMap((x) => Array.from({ length: w / 8 }, (_, i) => (w === 64 ? Number(BigInt.asIntN(8, x >> BigInt(8 * i))) : sx(8, x >> (8 * i)))));
 const fromBytes = (w, b) => Array.from({ length: 128 / w }, (_, i) => {
+  if (w === 64) {
+    let y = 0n;
+    for (let k = 7; k >= 0; k--) y = (y << 8n) | BigInt(ux(8, b[i * 8 + k]));
+    return W(y);
+  }
   let x = 0;
   for (let k = w / 8 - 1; k >= 0; k--) x = (x << 8) | ux(8, b[i * (w / 8) + k]);
   return sx(w, x);
@@ -111,6 +116,40 @@ const fbits = (w, a) => {
   return [view.getFloat64(0, true), view.getFloat64(8, true)];
 };
 const truncSat = (x, u) => (Number.isNaN(x) ? 0 : u ? sx(32, clamp(Math.trunc(x), 0, 4294967295)) : clamp(Math.trunc(x), -2147483648, 2147483647));
+// i64x2: an array of two BigInts.
+const pair = (x) => [x, x];
+const lanes2 = (s, k) => Array.from(s.slice(k, k + 2));
+const LBIN = {
+  add: (x, y) => W(x + y), sub: (x, y) => W(x - y), mul: (x, y) => W(x * y),
+  and: (x, y) => x & y, or: (x, y) => x | y, xor: (x, y) => x ^ y, and_not: (x, y) => x & ~y,
+};
+const LUN = { abs: (x) => (x < 0n ? W(-x) : x), neg: (x) => W(-x), not: (x) => ~x };
+const lshift = (a, n, op) => a.map((x) => {
+  const k = BigInt(n & 63);
+  return op === "shl" ? W(x << k) : op === "shr" ? x >> k : W(U(x) >> k);
+});
+const lextend = (a, high, u) => a.slice(high ? 2 : 0, high ? 4 : 2).map((x) => BigInt(u ? x >>> 0 : x));
+const lextmul = (a, b, high, u) => {
+  const y = lextend(b, high, u);
+  return lextend(a, high, u).map((x, i) => W(x * y[i]));
+};
+// f32x4: an array of four numbers, each already rounded to f32.
+const R = Math.fround;
+const quad = (x) => [x, x, x, x];
+const lanes4 = (s, k) => Array.from(s.slice(k, k + 4));
+const QBIN = {
+  add: (x, y) => R(x + y), sub: (x, y) => R(x - y), mul: (x, y) => R(x * y), div: (x, y) => R(x / y),
+  min: (x, y) => fmin(x, y), max: (x, y) => fmax(x, y),
+  pmin: (x, y) => (y < x ? y : x), pmax: (x, y) => (x < y ? y : x),
+};
+const QUN = {
+  sqrt: (x) => R(Math.sqrt(x)), floor: Math.floor, ceil: Math.ceil, trunc: Math.trunc,
+  round: (x) => nearest(x), abs: Math.abs, neg: (x) => -x,
+};
+const qbits = (w, a) => {
+  const view = new DataView(new Uint8Array(toBytes(w, a)).buffer);
+  return [0, 1, 2, 3].map((i) => view.getFloat32(4 * i, true));
+};
 const vbitmask = (a) => a.reduce((m, x, i) => (x < 0 ? m | (1 << i) : m), 0);
 // Indy evaluates every argument of a call, so the twin's pick and
 // unwrap_or do too: a panic in an unused one must still happen.
@@ -453,7 +492,7 @@ class Program {
     if (this.chance(0.1)) return { i: `${s.name}.len`, j: String(s.length) };
     if (s.kind === "u8") return { i: `i32(${i})`, j };
     if (s.kind === "i64") return { i: `i32(${i})`, j: `Number(BigInt.asIntN(32, ${j}))` };
-    if (s.kind === "f64") return { i: `i32(${i})`, j: `sat32(${j})` };
+    if (s.kind === "f64" || s.kind === "f32") return { i: `i32(${i})`, j: `sat32(${j})` };
     return { i, j };
   }
 
@@ -475,7 +514,7 @@ class Program {
       const k = over === "offset" ? m + this.below(2) : this.below(m);
       const conv = s.kind === "i32" || s.kind === "i16" ? null : s.kind;
       this.line(depth, `mut ${acc} = 0`, `let ${acc} = 0;`);
-      if (s.kind === "f64") {
+      if (s.kind === "f64" || s.kind === "f32") {
         const v = this.fresh("e");
         this.line(depth, `for ${v} in ${s.name}`, `for (const ${v} of ${s.name}) {`);
         this.line(depth + 1, `${acc} += i32(${v})`, `${acc} = (${acc} + sat32(${v})) | 0;`);
@@ -501,8 +540,12 @@ class Program {
       : this.chance(0.3)
       ? { i: `${s.name}[${s.length / 4}..${(3 * s.length) / 4}][${a.i} & ${s.length / 2 - 1}]`, j: `${s.length / 4} + (${a.j} & ${s.length / 2 - 1})` }
       : { i: `${s.name}[${a.i} & ${s.length - 1}]`, j: `${a.j} & ${s.length - 1}` };
-    const value = s.kind === "i64" ? this.wide(scope, 2) : s.kind === "f64" ? this.float(scope, 2) : this.int(scope, 2);
-    const compound = choice === 1 && s.kind !== "f64";
+    const float = () => {
+      const f = this.float(scope, 2);
+      return s.kind === "f32" ? { i: `f32(${f.i})`, j: f.j } : f;
+    };
+    const value = s.kind === "i64" ? this.wide(scope, 2) : s.kind === "f64" || s.kind === "f32" ? float() : this.int(scope, 2);
+    const compound = choice === 1 && s.kind !== "f64" && s.kind !== "f32";
     if (!compound) {
       this.line(depth, `${at.i} = ${value.i}`, `${s.name}[${at.j}] = ${value.j};`);
       return;
@@ -570,15 +613,20 @@ class Program {
       const x = this.int(scope, 1);
       return { i: `${shape}_replace_lane(${a.i}, ${k}, ${x.i})`, j: `vreplace(${w}, ${a.j}, ${k}, ${x.j})` };
     }
+    if (choice === 7 && shape === "i32x4" && this.chance(0.15)) {
+      const u = this.chance(0.5);
+      const a = this.qvec(scope, d);
+      return { i: `i32x4_trunc_sat_f32x4${u ? "_u" : ""}(${a.i})`, j: `${a.j}.map((x) => truncSat(x, ${u}))` };
+    }
     if (choice === 7 && shape === "i32x4" && this.chance(0.3)) {
       const u = this.chance(0.5);
       const a = this.fvec(scope, d);
       return { i: `i32x4_trunc_sat_f64x2${u ? "_u" : ""}(${a.i})`, j: `[...${a.j}.map((x) => truncSat(x, ${u})), 0, 0]` };
     }
     if (choice === 7) {
-      const from = this.pick(Object.keys(SHAPES));
-      const a = this.vec(from, scope, d);
-      return { i: `${shape}_bits(${a.i})`, j: `vbits(${SHAPES[from].w}, ${w}, ${a.j})` };
+      const from = this.pick([...Object.keys(SHAPES), "i64x2"]);
+      const a = from === "i64x2" ? this.lvec(scope, d) : this.vec(from, scope, d);
+      return { i: `${shape}_bits(${a.i})`, j: `vbits(${from === "i64x2" ? 64 : SHAPES[from].w}, ${w}, ${a.j})` };
     }
     const u = this.chance(0.5);
     const us = u ? "_u" : "";
@@ -617,10 +665,13 @@ class Program {
     const d = depth - 1;
     const combine = depth > 0 && this.chance(0.3);
     if (shape === "f64x2" && !combine) {
+      // Both f64x2 and i64x2 comparisons give a mask64x2.
       const op = this.pick(["eq", "ne", "lt", "le", "gt", "ge"]);
-      const a = this.fvec(scope, d);
-      const b = this.fvec(scope, d);
-      return { i: `f64x2_${op}(${a.i}, ${b.i})`, j: `fcmp(${a.j}, ${b.j}, "${op}")` };
+      const long = this.chance(0.5);
+      const g = () => (long ? this.lvec(scope, d) : this.fvec(scope, d));
+      const a = g();
+      const b = g();
+      return { i: `${long ? "i64x2" : "f64x2"}_${op}(${a.i}, ${b.i})`, j: `fcmp(${a.j}, ${b.j}, "${op}")` };
     }
     if (combine) {
       const op = this.pick(["and", "or", "not"]);
@@ -628,6 +679,12 @@ class Program {
       if (op === "not") return { i: `${mask}_not(${a.i})`, j: `vmap(${w}, ${a.j}, UN.not)` };
       const b = this.mask(mask, scope, d);
       return { i: `${mask}_${op}(${a.i}, ${b.i})`, j: `vzip(${w}, ${a.j}, ${b.j}, BIN.${op})` };
+    }
+    if (shape === "i32x4" && this.chance(0.3)) {
+      const op = this.pick(["eq", "ne", "lt", "le", "gt", "ge"]);
+      const a = this.qvec(scope, d);
+      const b = this.qvec(scope, d);
+      return { i: `f32x4_${op}(${a.i}, ${b.i})`, j: `fcmp(${a.j}, ${b.j}, "${op}")` };
     }
     const op = this.pick(["eq", "ne", "lt", "le", "gt", "ge", "lt_u", "le_u", "gt_u", "ge_u"]);
     const a = this.vec(shape, scope, d);
@@ -650,10 +707,10 @@ class Program {
       if (slices.length && this.chance(0.4)) {
         const s = this.pick(slices);
         const x = this.int(scope, 1);
-        return { i: `f64x2_load(${s.name}, ${x.i} & 15)`, j: `Array.from(${s.name}.slice(${x.j} & 15, (${x.j} & 15) + 2))` };
+        return { i: `f64x2_load(${s.name}, ${x.i} & 15)`, j: `lanes2(${s.name}, ${x.j} & 15)` };
       }
       const x = this.float(scope, 1);
-      return { i: `f64x2_splat(${x.i})`, j: `[${x.j}, ${x.j}]` };
+      return { i: `f64x2_splat(${x.i})`, j: `pair(${x.j})` };
     }
     const choice = this.below(8);
     if (choice < 3) {
@@ -681,14 +738,18 @@ class Program {
       const x = this.float(scope, 1);
       return { i: `f64x2_replace_lane(${a.i}, ${k}, ${x.i})`, j: `${a.j}.map((y, i) => (i === ${k} ? ${x.j} : y))` };
     }
+    if (choice === 6 && this.chance(0.3)) {
+      const a = this.qvec(scope, d);
+      return { i: `f64x2_promote_low_f32x4(${a.i})`, j: `${a.j}.slice(0, 2)` };
+    }
     if (choice === 6) {
       const u = this.chance(0.5);
       const a = this.vec("i32x4", scope, d);
       return { i: `f64x2_convert_low_i32x4${u ? "_u" : ""}(${a.i})`, j: `${a.j}.slice(0, 2).map((x) => ${u ? "x >>> 0" : "x"})` };
     }
-    const from = this.pick(Object.keys(SHAPES));
-    const a = this.vec(from, scope, d);
-    return { i: `f64x2_bits(${a.i})`, j: `fbits(${SHAPES[from].w}, ${a.j})` };
+    const from = this.pick([...Object.keys(SHAPES), "i64x2"]);
+    const a = from === "i64x2" ? this.lvec(scope, d) : this.vec(from, scope, d);
+    return { i: `f64x2_bits(${a.i})`, j: `fbits(${from === "i64x2" ? 64 : SHAPES[from].w}, ${a.j})` };
   }
 
   fvecStatement(scope, depth) {
@@ -729,11 +790,229 @@ class Program {
     scope.vecs.push({ name, shape: "f64x2", mut });
   }
 
+  // An i64x2: its twin is an array of two BigInts.
+  lvec(scope, depth) {
+    const d = depth - 1;
+    const v = () => this.lvec(scope, d);
+    if (depth <= 0 || this.chance(0.2)) {
+      const locals = scope.vecs.filter((x) => x.shape === "i64x2");
+      if (locals.length && this.chance(0.6)) {
+        const x = this.pick(locals);
+        return { i: x.name, j: x.name };
+      }
+      const slices = scope.slices.filter((s) => s.kind === "i64");
+      if (slices.length && this.chance(0.4)) {
+        const s = this.pick(slices);
+        const x = this.int(scope, 1);
+        return { i: `i64x2_load(${s.name}, ${x.i} & 15)`, j: `lanes2(${s.name}, ${x.j} & 15)` };
+      }
+      const x = this.wide(scope, 1);
+      return { i: `i64x2_splat(${x.i})`, j: `pair(${x.j})` };
+    }
+    const choice = this.below(9);
+    if (choice < 3) {
+      const op = this.pick(["add", "sub", "mul", "and", "or", "xor", "and_not"]);
+      const a = v();
+      const b = v();
+      const sym = { add: "+", sub: "-", mul: "*", and: "&", or: "|", xor: "^" }[op];
+      const i = sym && this.chance(0.5) ? `(${a.i} ${sym} ${b.i})` : `i64x2_${op}(${a.i}, ${b.i})`;
+      return { i, j: `fzip(${a.j}, ${b.j}, LBIN.${op})` };
+    }
+    if (choice === 3) {
+      const op = this.pick(["abs", "neg", "not"]);
+      const a = v();
+      return { i: `i64x2_${op}(${a.i})`, j: `${a.j}.map(LUN.${op})` };
+    }
+    if (choice === 4) {
+      const op = this.pick(["shl", "shr", "shr_u"]);
+      const a = v();
+      const n = this.int(scope, 1);
+      return { i: `i64x2_${op}(${a.i}, ${n.i})`, j: `lshift(${a.j}, ${n.j}, "${op}")` };
+    }
+    if (choice === 5) {
+      const a = v();
+      const b = v();
+      const m = this.mask("mask64x2", scope, d);
+      return { i: `i64x2_select(${a.i}, ${b.i}, ${m.i})`, j: `vselect(${a.j}, ${b.j}, ${m.j})` };
+    }
+    if (choice === 6) {
+      const a = v();
+      const k = this.below(2);
+      const x = this.wide(scope, 1);
+      return { i: `i64x2_replace_lane(${a.i}, ${k}, ${x.i})`, j: `((a, x) => a.map((y, i) => (i === ${k} ? x : y)))(${a.j}, ${x.j})` };
+    }
+    if (choice === 7) {
+      const from = this.pick(Object.keys(SHAPES));
+      const a = this.vec(from, scope, d);
+      return { i: `i64x2_bits(${a.i})`, j: `vbits(${SHAPES[from].w}, 64, ${a.j})` };
+    }
+    // From an i32x4, at double the width.
+    const u = this.chance(0.5);
+    const part = this.chance(0.5) ? "high" : "low";
+    const a = this.vec("i32x4", scope, d);
+    if (this.chance(0.5)) return { i: `i64x2_extend_${part}${u ? "_u" : ""}(${a.i})`, j: `lextend(${a.j}, ${part === "high"}, ${u})` };
+    const b = this.vec("i32x4", scope, d);
+    return { i: `i64x2_extmul_${part}${u ? "_u" : ""}(${a.i}, ${b.i})`, j: `lextmul(${a.j}, ${b.j}, ${part === "high"}, ${u})` };
+  }
+
+  lvecStatement(scope, depth) {
+    const slices = scope.slices.filter((s) => s.kind === "i64");
+    const muts = scope.vecs.filter((x) => x.mut && x.shape === "i64x2");
+    const choice = this.below(5);
+    if (choice === 1 && muts.length) {
+      const x = this.pick(muts);
+      const e = this.lvec(scope, 2);
+      if (this.chance(0.5)) this.line(depth, `${x.name} = ${e.i}`, `${x.name} = ${e.j};`);
+      else this.line(depth, `${x.name} = ${x.name} + ${e.i}`, `${x.name} = fzip(${x.name}, ${e.j}, LBIN.add);`);
+      return;
+    }
+    if (choice === 2 && slices.length) {
+      const s = this.pick(slices);
+      const x = this.int(scope, 2);
+      const e = this.lvec(scope, 2);
+      this.line(depth, `i64x2_store(${s.name}, ${x.i} & 15, ${e.i})`, `vstore(${s.name}, ${x.j} & 15, ${e.j});`);
+      return;
+    }
+    if (choice === 3 && slices.length) {
+      const s = this.pick(slices);
+      const acc = this.fresh("vacc");
+      const i = this.fresh("i");
+      const op = this.pick(["+", "^", "*"]);
+      const fn = { "+": "add", "^": "xor", "*": "mul" }[op];
+      this.line(depth, `mut ${acc} = i64x2_splat(i64(1))`, `let ${acc} = [1n, 1n];`);
+      this.line(depth, `for ${i} in 0..${s.name}.len / 2`, `for (let ${i} = 0; ${i} < ${s.length / 2}; ${i}++) {`);
+      this.line(depth + 1, `${acc} = ${acc} ${op} i64x2_load(${s.name}, ${i} * 2)`, `${acc} = fzip(${acc}, lanes2(${s.name}, ${i} * 2), LBIN.${fn});`);
+      this.line(depth, "", "}");
+      this.indy.pop();
+      scope.vecs.push({ name: acc, shape: "i64x2", mut: true });
+      return;
+    }
+    if (choice === 4) {
+      const v = this.lvec(scope, 3);
+      const k = this.below(2);
+      this.line(depth, `print(i64x2_extract_lane(${v.i}, ${k}))`, `print(${v.j}[${k}]);`);
+      return;
+    }
+    const name = this.fresh("lvec");
+    const mut = this.chance(0.5);
+    const e = this.lvec(scope, 3);
+    this.line(depth, `${mut ? "mut" : "let"} ${name} = ${e.i}`, `let ${name} = ${e.j};`);
+    scope.vecs.push({ name, shape: "i64x2", mut });
+  }
+
+  // An f32x4: four numbers, each rounded to f32. Like f64x2, integer
+  // vectors may become one through bits but never the other way.
+  qvec(scope, depth) {
+    const d = depth - 1;
+    const v = () => this.qvec(scope, d);
+    if (depth <= 0 || this.chance(0.2)) {
+      const locals = scope.vecs.filter((x) => x.shape === "f32x4");
+      if (locals.length && this.chance(0.6)) {
+        const x = this.pick(locals);
+        return { i: x.name, j: x.name };
+      }
+      const slices = scope.slices.filter((s) => s.kind === "f32");
+      if (slices.length && this.chance(0.4)) {
+        const s = this.pick(slices);
+        const x = this.int(scope, 1);
+        return { i: `f32x4_load(${s.name}, ${x.i} & 15)`, j: `lanes4(${s.name}, ${x.j} & 15)` };
+      }
+      const x = this.float(scope, 1);
+      return { i: `f32x4_splat(f32(${x.i}))`, j: `quad(R(${x.j}))` };
+    }
+    const choice = this.below(9);
+    if (choice < 3) {
+      const op = this.pick(["add", "sub", "mul", "div", "min", "max", "pmin", "pmax"]);
+      const a = v();
+      const b = v();
+      const sym = { add: "+", sub: "-", mul: "*", div: "/" }[op];
+      const i = sym && this.chance(0.5) ? `(${a.i} ${sym} ${b.i})` : `f32x4_${op}(${a.i}, ${b.i})`;
+      return { i, j: `fzip(${a.j}, ${b.j}, QBIN.${op})` };
+    }
+    if (choice === 3) {
+      const op = this.pick(["sqrt", "floor", "ceil", "trunc", "round", "abs", "neg"]);
+      const a = v();
+      return { i: `f32x4_${op}(${a.i})`, j: `${a.j}.map(QUN.${op})` };
+    }
+    if (choice === 4) {
+      const a = v();
+      const b = v();
+      const m = this.mask("mask32x4", scope, d);
+      return { i: `f32x4_select(${a.i}, ${b.i}, ${m.i})`, j: `vselect(${a.j}, ${b.j}, ${m.j})` };
+    }
+    if (choice === 5) {
+      const a = v();
+      const k = this.below(4);
+      const x = this.float(scope, 1);
+      return { i: `f32x4_replace_lane(${a.i}, ${k}, f32(${x.i}))`, j: `((a, x) => a.map((y, i) => (i === ${k} ? x : y)))(${a.j}, R(${x.j}))` };
+    }
+    if (choice === 6) {
+      const u = this.chance(0.5);
+      const a = this.vec("i32x4", scope, d);
+      return { i: `f32x4_convert_i32x4${u ? "_u" : ""}(${a.i})`, j: `${a.j}.map((x) => R(${u ? "x >>> 0" : "x"}))` };
+    }
+    if (choice === 7) {
+      const a = this.fvec(scope, d);
+      return { i: `f32x4_demote_f64x2(${a.i})`, j: `[...${a.j}.map(R), 0, 0]` };
+    }
+    const from = this.pick([...Object.keys(SHAPES), "i64x2"]);
+    const a = from === "i64x2" ? this.lvec(scope, d) : this.vec(from, scope, d);
+    return { i: `f32x4_bits(${a.i})`, j: `qbits(${from === "i64x2" ? 64 : SHAPES[from].w}, ${a.j})` };
+  }
+
+  qvecStatement(scope, depth) {
+    const slices = scope.slices.filter((s) => s.kind === "f32");
+    const muts = scope.vecs.filter((x) => x.mut && x.shape === "f32x4");
+    const choice = this.below(5);
+    if (choice === 1 && muts.length) {
+      const x = this.pick(muts);
+      const e = this.qvec(scope, 2);
+      if (this.chance(0.5)) this.line(depth, `${x.name} = ${e.i}`, `${x.name} = ${e.j};`);
+      else this.line(depth, `${x.name} = ${x.name} * ${e.i}`, `${x.name} = fzip(${x.name}, ${e.j}, QBIN.mul);`);
+      return;
+    }
+    if (choice === 2 && slices.length) {
+      const s = this.pick(slices);
+      const x = this.int(scope, 2);
+      const e = this.qvec(scope, 2);
+      this.line(depth, `f32x4_store(${s.name}, ${x.i} & 15, ${e.i})`, `vstore(${s.name}, ${x.j} & 15, ${e.j});`);
+      return;
+    }
+    if (choice === 3 && slices.length) {
+      const s = this.pick(slices);
+      const acc = this.fresh("vacc");
+      const i = this.fresh("i");
+      const op = this.pick(["add", "max", "pmin", "mul"]);
+      this.line(depth, `mut ${acc} = f32x4_splat(f32(1.0))`, `let ${acc} = [1, 1, 1, 1];`);
+      this.line(depth, `for ${i} in 0..${s.name}.len / 4`, `for (let ${i} = 0; ${i} < ${s.length / 4}; ${i}++) {`);
+      this.line(depth + 1, `${acc} = f32x4_${op}(${acc}, f32x4_load(${s.name}, ${i} * 4))`, `${acc} = fzip(${acc}, lanes4(${s.name}, ${i} * 4), QBIN.${op});`);
+      this.line(depth, "", "}");
+      this.indy.pop();
+      scope.vecs.push({ name: acc, shape: "f32x4", mut: true });
+      return;
+    }
+    if (choice === 4) {
+      const v = this.qvec(scope, 3);
+      const k = this.below(4);
+      this.line(depth, `print(f64(f32x4_extract_lane(${v.i}, ${k})))`, `print(${v.j}[${k}]);`);
+      return;
+    }
+    const name = this.fresh("qvec");
+    const mut = this.chance(0.5);
+    const e = this.qvec(scope, 3);
+    this.line(depth, `${mut ? "mut" : "let"} ${name} = ${e.i}`, `let ${name} = ${e.j};`);
+    scope.vecs.push({ name, shape: "f32x4", mut });
+  }
+
   // An i32 from a vector or a mask.
   vecInt(scope, d) {
     if (this.chance(0.15)) {
       const m = this.mask("mask64x2", scope, d);
       return { i: `mask64x2_bitmask(${m.i})`, j: `vbitmask(${m.j})` };
+    }
+    if (this.chance(0.1)) {
+      const a = this.lvec(scope, d);
+      return { i: `i64x2_bitmask(${a.i})`, j: `vbitmask(${a.j})` };
     }
     const shape = this.pick(Object.keys(SHAPES));
     const { w, mask } = SHAPES[shape];
@@ -753,6 +1032,10 @@ class Program {
   }
 
   vecBool(scope, d) {
+    if (this.chance(0.15)) {
+      const a = this.lvec(scope, d);
+      return { i: `i64x2_all_true(${a.i})`, j: `${a.j}.every((x) => x !== 0n)` };
+    }
     const shape = this.pick(Object.keys(SHAPES));
     const mask = this.chance(0.2) ? "mask64x2" : SHAPES[shape].mask;
     if (this.chance(0.4)) {
@@ -767,8 +1050,17 @@ class Program {
   // A vector local, an update of one, a store, a vector loop over a slice,
   // or a print of something read from a vector.
   vecStatement(scope, depth) {
-    if (this.chance(0.4)) {
+    const kind = this.below(10);
+    if (kind < 3) {
       this.fvecStatement(scope, depth);
+      return;
+    }
+    if (kind < 5) {
+      this.lvecStatement(scope, depth);
+      return;
+    }
+    if (kind < 7) {
+      this.qvecStatement(scope, depth);
       return;
     }
     const shape = this.pick(Object.keys(SHAPES));
@@ -833,6 +1125,11 @@ class Program {
       const v = this.pick(["0", "1", "-1", "7", "-5", "4294967295", "4294967296", "1234567890123", "-987654321987", "9223372036854775807", "MIN"]);
       if (v === "MIN") return { i: "(i64(-9223372036854775807) - i64(1))", j: "(-9223372036854775808n)" };
       return { i: `i64(${v})`, j: `(${v}n)` };
+    }
+    if (this.simd && depth >= 2 && this.chance(0.05)) {
+      const v = this.lvec(scope, d);
+      const k = this.below(2);
+      return { i: `i64x2_extract_lane(${v.i}, ${k})`, j: `${v.j}[${k}]` };
     }
     const w = () => this.wide(scope, d);
     const choice = this.below(13);
@@ -916,6 +1213,11 @@ class Program {
       return { i: v, j: v };
     }
     if (this.simd && depth >= 2 && this.chance(0.1)) {
+      if (this.chance(0.5)) {
+        const v = this.qvec(scope, d);
+        const k = this.below(4);
+        return { i: `f64(f32x4_extract_lane(${v.i}, ${k}))`, j: `${v.j}[${k}]` };
+      }
       const v = this.fvec(scope, d);
       const k = this.below(2);
       return { i: `f64x2_extract_lane(${v.i}, ${k})`, j: `${v.j}[${k}]` };
@@ -1161,7 +1463,7 @@ class Program {
       this.sliceStatement(scope, depth);
       return;
     }
-    if (this.simd && this.chance(0.1)) {
+    if (this.simd && this.chance(0.15)) {
       this.vecStatement(scope, depth);
       return;
     }
@@ -1638,15 +1940,31 @@ class Program {
     if (this.chance(0.4)) {
       this.line(1, "if not arena_init(1)", null);
       this.line(2, "return", null);
-      for (const [kind, length, array] of [["i32", 64, "Int32Array"], ["u8", 64, "Uint8Array"], ["i16", 64, "Int16Array"], ["i64", 32, "BigInt64Array"], ["f64", 32, "Float64Array"]]) {
+      for (const [kind, length, array] of [["i32", 64, "Int32Array"], ["u8", 64, "Uint8Array"], ["i16", 64, "Int16Array"], ["i64", 32, "BigInt64Array"], ["f64", 32, "Float64Array"], ["f32", 32, "Float32Array"]]) {
         if (!this.chance(0.6)) continue;
         const name = this.fresh("s");
         this.line(1, `let ${name} = arena_${kind}(${length})`, `const ${name} = new ${array}(${length});`);
         start.slices.push({ name, kind, length });
+        // Varied contents, negative values included, so loads are not all zero.
+        if (this.chance(0.8)) {
+          const i = this.fresh("i");
+          const fill = {
+            i32: [`${i} * (-1640531535)`, `Math.imul(${i}, -1640531535)`],
+            u8: [`${i} * 37`, `${i} * 37`],
+            i16: [`${i} * 3001`, `${i} * 3001`],
+            i64: [`i64(${i}) * i64(-7046029254386353131)`, `W(BigInt(${i}) * -7046029254386353131n)`],
+            f64: [`f64(${i}) * 1.5 - 20.0`, `${i} * 1.5 - 20.0`],
+            f32: [`f32(${i}) * f32(0.7) - f32(9.0)`, `Math.fround(Math.fround(${i} * Math.fround(0.7)) - 9)`],
+          }[kind];
+          this.line(1, `for ${i} in 0..${name}.len`, `for (let ${i} = 0; ${i} < ${length}; ${i}++) {`);
+          this.line(2, `${name}[${i}] = ${fill[0]}`, `${name}[${i}] = ${fill[1]};`);
+          this.line(1, "", "}");
+          this.indy.pop();
+        }
       }
     }
     // Some use integer vectors, in main only.
-    this.simd = this.chance(0.35);
+    this.simd = this.chance(0.5);
     this.block(start, 1, 6 + this.below(10));
     this.line(0, "", "}");
     this.indy.pop();
