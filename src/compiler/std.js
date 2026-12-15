@@ -463,6 +463,15 @@ pub fn List[T].index_of(self, value: T) -> i32
 pub fn List[T].contains(self, value: T) -> bool
   self.index_of(value) >= 0
 
+# a == b: the same values in the same order, each compared with ==.
+pub fn List[T].eq(self, other: List[T]) -> bool
+  if self.len != other.len
+    return false
+  for i in 0..self.len
+    if self._items[i] != other._items[i]
+      return false
+  true
+
 pub fn List[T].reverse(self)
   mut a = 0
   mut b = self.len - 1
@@ -679,8 +688,21 @@ pub fn Map[K, V].has(self, key: K) -> bool
 pub fn Map[K, V].get(self, key: K) -> V
   let e = self._entry(key)
   if e < 0
-    panic("key \\{key} is not in the map")
+    panic("key \\{key} is not in the map; m.find(key) and m.get_or(key, fallback) allow for a missing key")
   self._values[e]
+
+# a == b: the same keys, each with an equal value, in any order.
+pub fn Map[K, V].eq(self, other: Map[K, V]) -> bool
+  if self.len != other.len
+    return false
+  for i in 0..self._count
+    if self._alive[i]
+      let e = other._entry(self._keys[i])
+      if e < 0
+        return false
+      if other._values[e] != self._values[i]
+        return false
+  true
 
 pub fn Map[K, V].get_or(self, key: K, fallback: V) -> V
   let e = self._entry(key)
@@ -807,6 +829,16 @@ pub fn Set[T].add(self, value: T) -> bool
 
 pub fn Set[T].has(self, value: T) -> bool
   self._m.has(value)
+
+# a == b: the same values, in any order.
+pub fn Set[T].eq(self, other: Set[T]) -> bool
+  if self.len != other.len
+    return false
+  let m = self._m
+  for i in 0..m._count
+    if m._alive[i] and not other.has(m._keys[i])
+      return false
+  true
 
 # true if value was there.
 pub fn Set[T].remove(self, value: T) -> bool

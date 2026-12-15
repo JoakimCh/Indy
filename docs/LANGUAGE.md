@@ -749,7 +749,7 @@ The two sides of `+ - * / %` must be the same numeric type. `"ab" + "c"` is the 
 
 `==` equal, `!=` not equal, `<` `>` `<=` `>=` ordered.
 
-The result is a `bool`. Compare values of the same type. Two `bool`s compare with `==` and `!=`; tuples do not compare whole, so compare their values. `==` and `!=` can also compare a nullable value with a value of its inner type or with `null`. Strings compare by text, and `<` puts them in dictionary order. Structs and arrays compare by identity. An `Extern` value uses JavaScript strict equality. Reference types support equality comparisons.
+The result is a `bool`. Compare values of the same type. Two `bool`s compare with `==` and `!=`; tuples do not compare whole, so compare their values. `==` and `!=` can also compare a nullable value with a value of its inner type or with `null`. Strings compare by text, and `<` puts them in dictionary order. A `List`, `Map` or `Set` compares by what it holds: the same values in the same order for a `List`, the same keys with equal values for a `Map`, the same values for a `Set`, each compared with `==`. Other structs and arrays compare by identity, unless a struct has an `eq` method. An `Extern` value uses JavaScript strict equality. Reference types support equality comparisons.
 
 ### and, or, not
 
@@ -1015,6 +1015,7 @@ print(ages)              # {Ada: 37, Linus: 21}
 | `xs.remove(i)` | takes out the value at `i` and returns it, moving later values down |
 | `xs.index_of(v)` | where `v` first is, or `-1` |
 | `xs.contains(v)` | whether `v` is in the list |
+| `xs == ys` | whether both hold equal values in the same order |
 | `xs.sort()` | sorts from smallest to largest with `<`. Equal values keep their order. |
 | `xs.reverse()` | reverses the order |
 | `xs.clear()` | removes every value |
@@ -1043,6 +1044,7 @@ A `Map` remembers the order keys were first set in. Printing it, `m.keys()`, and
 | `m.get_or(k, fallback)` | the value for `k`, or `fallback` |
 | `m.find(k)` | `Some(value)` for `k`, or `None` |
 | `m.has(k)` | whether `k` is there |
+| `m == other` | whether both have the same keys, each with an equal value |
 | `m.remove(k)` | takes `k` out; `false` if it was not there |
 | `m.keys()`, `m.values()` | a `List` of the keys or the values |
 | `m.clear()` | removes every key |
@@ -1081,6 +1083,7 @@ for v in seen
 | `s.len` | the number of values |
 | `s.add(v)` | adds `v`; `true` if it was new |
 | `s.has(v)` | whether `v` is there |
+| `s == other` | whether both hold the same values, in any order |
 | `s.remove(v)` | takes `v` out; `true` if it was there |
 | `s.clear()` | removes every value |
 | `s.values()` | a `List` of the values |
