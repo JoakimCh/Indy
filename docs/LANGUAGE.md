@@ -342,7 +342,7 @@ A tuple is not stored anywhere on its own: each value is a local, and a function
 
 ### Functions as values
 
-A lambda is a function written where it is used. `fn(x) => x * 2` takes `x` and gives `x * 2`. A longer one puts its body on the lines below:
+A lambda is a function written where it is used. `fn(x) => x * 2` takes `x` and gives `x * 2`. It always starts with `fn`: JavaScript's `(x) => x * 2` and `x => x * 2` are errors that show the Indy form. A longer one puts its body on the lines below:
 
 ```text
 let people: List[Person] = [Person("Ada", 36), Person("Tim", 12)]

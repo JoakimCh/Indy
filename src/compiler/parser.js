@@ -383,6 +383,37 @@ class Parser {
     this.expect("NEWLINE", msg);
   }
 
+  /**
+   * (x) => x * 2 and x => x * 2 are lambdas in JavaScript; Indy's start with
+   * fn. Says so when the parameters are followed by =>.
+   */
+  rejectArrowLambda() {
+    if (this.inGuard) return;
+    const t = this.peek();
+    let end = this.pos;
+    const names = [];
+    if (t.kind === "IDENT") {
+      names.push(t.value);
+    } else {
+      // The parentheses' contents, up to the matching ).
+      let depth = 0;
+      for (; end < this.tokens.length; end++) {
+        const k = this.tokens[end].kind;
+        if (k === "LPAREN" || k === "LBRACK") depth++;
+        else if (k === "RPAREN" || k === "RBRACK") depth--;
+        else if (k === "NEWLINE" || k === "EOF") return;
+        else if (k === "IDENT" && depth === 1 && ["COMMA", "COLON", "RPAREN"].includes(this.tokens[end + 1]?.kind)) {
+          const before = this.tokens[end - 1]?.kind;
+          if (before === "LPAREN" || before === "COMMA") names.push(this.tokens[end].value);
+        }
+        if (depth === 0) break;
+      }
+    }
+    if (this.tokens[end + 1]?.kind !== "FATARROW") return;
+    const params = names.join(", ");
+    throw new ParseError(`a lambda starts with fn: write fn(${params}) => ..., not ${t.kind === "IDENT" ? params : `(${params})`} => ...`, t.line, t.col);
+  }
+
   parsePrimary() {
     const t = this.peek();
     if (this.at("FN")) return this.parseLambda();
@@ -430,6 +461,7 @@ class Parser {
       return ast.arrayLit(elements, spanOf(start));
     }
     if (this.at("LPAREN")) {
+      this.rejectArrowLambda();
       const start = this.advance();
       const e = this.parseExpr();
       if (this.at("COMMA")) {
@@ -465,6 +497,7 @@ class Parser {
       return ast.globalRef(name.value, spanOf(g));
     }
     if (this.at("IDENT")) {
+      this.rejectArrowLambda();
       const id = this.advance();
       const typeArgs = this.tryTypeArgs(looksLikeTypeName(id.value));
       if (typeArgs && this.at("DOT")) {
@@ -619,7 +652,13 @@ class Parser {
       let guard = null;
       if (this.at("IF")) {
         this.advance();
-        guard = this.parseExpr();
+        // A guard ends at =>, so (x) => there is not a lambda written as in JavaScript.
+        this.inGuard = true;
+        try {
+          guard = this.parseExpr();
+        } finally {
+          this.inGuard = false;
+        }
       }
       if (this.at("FATARROW")) {
         const arrow = this.advance();

@@ -1,0 +1,8 @@
+# A guard in parentheses, or a bare name, is followed by => without being a lambda.
+fn main()
+  let x = 3
+  let ok = true
+  match x
+    n if (n > 2) => print(n)
+    n if ok => print(0)
+    _ => print(1)
