@@ -1114,7 +1114,7 @@ class Program {
         this.line(depth, `store_i64((${a.i} & 511) * 8, ${w.i})`, `mem.setBigInt64((${a.j} & 511) * 8, ${w.j}, true);`);
       } else if (kind === "f64") {
         const f = this.float(scope, 2);
-        this.line(depth, `store_f64((${a.i} & 511) * 8, ${f.i})`, `mem.setFloat64((${a.j} & 511) * 8, ${f.j}, true);`);
+        this.line(depth, `store_f64((${a.i} & 511) * 8, canon(${f.i}))`, `mem.setFloat64((${a.j} & 511) * 8, canon(${f.j}), true);`);
       } else {
         const x = this.int(scope, 2);
         if (kind === "i32") this.line(depth, `store_i32((${a.i} & 1023) * 4, ${x.i})`, `mem.setInt32((${a.j} & 1023) * 4, ${x.j}, true);`);
@@ -1166,6 +1166,12 @@ class Program {
     this.line(0, "fn pick[T](c: bool, a: T, b: T) -> T", null);
     this.line(1, "if c then a else b", null);
     this.line(0, "", null);
+    // Wasm leaves the sign and payload of a computed NaN to the engine, so
+    // a NaN is replaced before its bits reach memory, where load_i64 sees them.
+    this.line(0, "fn canon(x: f64) -> f64", null);
+    this.line(1, "if x != x then 0.5 else x", null);
+    this.line(0, "", null);
+    this.js.push("const canon = (x) => (Number.isNaN(x) ? 0.5 : x);");
     this.line(0, "fn odd(n: i32) -> bool", null);
     this.line(1, "(n & 1) != 0", null);
     this.line(0, "", null);
