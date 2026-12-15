@@ -1,7 +1,7 @@
 import { u32, u64, s32, s64, f32, f64, bytes, vec, name, section, concatBytes } from "./encode.js";
 import { typeName, isNullable, isVector, reprType } from "../compiler/types.js";
 import { heapTypeKey, heapTypeGroups, heapTypeIndices } from "./heap-types.js";
-import { SIMD_OPCODES, SIMD_LANE_OPCODES } from "../compiler/simd.js";
+import { IMM, opOf } from "./ops.js";
 
 /** Where a module with `memory … shared` imports its memory from. */
 export const SHARED_MEMORY = { module: "indy:thread", name: "memory" };
@@ -349,140 +349,6 @@ function encodeLocalType(t, heapTypes) {
   return encodeValType(t, heapTypes);
 }
 
-const NUMERIC_OPCODES = {
-  "i32.add": 0x6a,
-  "i32.sub": 0x6b,
-  "i32.mul": 0x6c,
-  "i32.div_s": 0x6d,
-  "i32.rem_s": 0x6f,
-  "i32.and": 0x71,
-  "i32.or": 0x72,
-  "i32.xor": 0x73,
-  "i32.shl": 0x74,
-  "i32.shr_s": 0x75,
-  "i32.eq": 0x46,
-  "i32.ne": 0x47,
-  "i32.lt_s": 0x48,
-  "i32.gt_s": 0x4a,
-  "i32.le_s": 0x4c,
-  "i32.ge_s": 0x4e,
-  "i32.ge_u": 0x4f,
-  "i32.gt_u": 0x4b,
-  "i32.lt_u": 0x49,
-  "i32.le_u": 0x4d,
-  "i32.eqz": 0x45,
-  "i32.clz": 0x67,
-  "i32.ctz": 0x68,
-  "i32.popcnt": 0x69,
-  "i32.div_u": 0x6e,
-  "i32.rem_u": 0x70,
-  "i32.shr_u": 0x76,
-  "i32.rotl": 0x77,
-  "i32.rotr": 0x78,
-  "i64.eqz": 0x50,
-  "i64.clz": 0x79,
-  "i64.ctz": 0x7a,
-  "i64.popcnt": 0x7b,
-  "i64.div_u": 0x80,
-  "i64.rem_u": 0x82,
-  "i64.shr_u": 0x88,
-  "i64.rotl": 0x89,
-  "i64.rotr": 0x8a,
-  "i64.lt_u": 0x54,
-  "i64.le_u": 0x58,
-  "i64.ge_u": 0x5a,
-  "i64.add": 0x7c,
-  "i64.sub": 0x7d,
-  "i64.mul": 0x7e,
-  "i64.div_s": 0x7f,
-  "i64.rem_s": 0x81,
-  "i64.and": 0x83,
-  "i64.or": 0x84,
-  "i64.xor": 0x85,
-  "i64.shl": 0x86,
-  "i64.shr_s": 0x87,
-  "i64.eq": 0x51,
-  "i64.ne": 0x52,
-  "i64.lt_s": 0x53,
-  "i64.gt_s": 0x55,
-  "i64.gt_u": 0x56,
-  "i64.le_s": 0x57,
-  "i64.ge_s": 0x59,
-  "f32.add": 0x92,
-  "f32.sub": 0x93,
-  "f32.mul": 0x94,
-  "f32.div": 0x95,
-  "f32.eq": 0x5b,
-  "f32.ne": 0x5c,
-  "f32.lt": 0x5d,
-  "f32.gt": 0x5e,
-  "f32.le": 0x5f,
-  "f32.ge": 0x60,
-  "f32.abs": 0x8b,
-  "f32.neg": 0x8c,
-  "f32.ceil": 0x8d,
-  "f32.floor": 0x8e,
-  "f32.trunc": 0x8f,
-  "f32.nearest": 0x90,
-  "f32.sqrt": 0x91,
-  "f32.min": 0x96,
-  "f32.max": 0x97,
-  "f32.copysign": 0x98,
-  "f32.convert_i32_s": 0xb2,
-  "f32.convert_i32_u": 0xb3,
-  "f32.convert_i64_s": 0xb4,
-  "f32.convert_i64_u": 0xb5,
-  "i32.reinterpret_f32": 0xbc,
-  "f32.reinterpret_i32": 0xbe,
-  "f64.reinterpret_i64": 0xbf,
-  "f64.add": 0xa0,
-  "f64.sub": 0xa1,
-  "f64.mul": 0xa2,
-  "f64.div": 0xa3,
-  "f64.eq": 0x61,
-  "f64.ne": 0x62,
-  "f64.lt": 0x63,
-  "f64.gt": 0x64,
-  "f64.le": 0x65,
-  "f64.ge": 0x66,
-  "f64.abs": 0x99,
-  "f64.neg": 0x9a,
-  "f64.ceil": 0x9b,
-  "f64.floor": 0x9c,
-  "f64.trunc": 0x9d,
-  "f64.nearest": 0x9e,
-  "f64.sqrt": 0x9f,
-  "f64.min": 0xa4,
-  "f64.max": 0xa5,
-  "f64.copysign": 0xa6,
-};
-
-
-/** Opcodes after the 0xfe prefix; each is followed by a memarg. */
-const ATOMIC_OPCODES = {
-  "memory.atomic.notify": 0x00,
-  "memory.atomic.wait32": 0x01,
-  "memory.atomic.wait64": 0x02,
-  "i32.atomic.load": 0x10,
-  "i64.atomic.load": 0x11,
-  "i32.atomic.store": 0x17,
-  "i64.atomic.store": 0x18,
-  "i32.atomic.rmw.add": 0x1e,
-  "i64.atomic.rmw.add": 0x1f,
-  "i32.atomic.rmw.sub": 0x25,
-  "i64.atomic.rmw.sub": 0x26,
-  "i32.atomic.rmw.and": 0x2c,
-  "i64.atomic.rmw.and": 0x2d,
-  "i32.atomic.rmw.or": 0x33,
-  "i64.atomic.rmw.or": 0x34,
-  "i32.atomic.rmw.xor": 0x3a,
-  "i64.atomic.rmw.xor": 0x3b,
-  "i32.atomic.rmw.xchg": 0x41,
-  "i64.atomic.rmw.xchg": 0x42,
-  "i32.atomic.rmw.cmpxchg": 0x48,
-  "i64.atomic.rmw.cmpxchg": 0x49,
-};
-
 /**
  * align and offset, with the memory's index between them when it is not
  * the first memory: bit 6 of the alignment says an index follows.
@@ -494,195 +360,78 @@ function memarg(ins, align) {
   return [...u32(a | 0x40), ...u32(ins.mem), ...u32(offset)];
 }
 
-function encodeInstr(ins, ctx) {
-  if (Object.hasOwn(NUMERIC_OPCODES, ins.op)) return [NUMERIC_OPCODES[ins.op]];
-  if (Object.hasOwn(SIMD_OPCODES, ins.op)) return bytes(0xfd, u32(SIMD_OPCODES[ins.op]));
-  if (Object.hasOwn(SIMD_LANE_OPCODES, ins.op)) return bytes(0xfd, u32(SIMD_LANE_OPCODES[ins.op]), ins.lane);
-  if (Object.hasOwn(ATOMIC_OPCODES, ins.op)) return bytes(0xfe, u32(ATOMIC_OPCODES[ins.op]), ...memarg(ins, ins.align));
-  if (ins.op === "atomic.fence") return bytes(0xfe, 0x03, 0x00);
+/** Types select takes in its plain form; references need the typed one. */
+const SELECT_PLAIN = new Set(["i32", "u32", "i64", "u64", "f32", "f64", "bool", "enum", "memview", "memslice"]);
 
-  switch (ins.op) {
-    case "v128.load":
-    case "v128.store":
-      return bytes(0xfd, ins.op === "v128.load" ? 0x00 : 0x0b, ...memarg(ins, ins.align));
-    case "i8x16.shuffle":
-      return bytes(0xfd, u32(13), ...ins.lanes);
-    case "i32.const":
-      return bytes(0x41, ...s32(ins.value));
-    case "i64.const":
-      return bytes(0x42, ...s64(ins.value));
-    case "f64.const":
-      return bytes(0x44, ...f64(ins.value));
-    case "f32.const":
-      return bytes(0x43, ...f32(ins.value));
-    case "i32.trunc_sat_f32_s":
-      return bytes(0xfc, 0x00);
-    case "i32.trunc_sat_f32_u":
-      return bytes(0xfc, 0x01);
-    case "i64.trunc_sat_f32_s":
-      return bytes(0xfc, 0x04);
-    case "i64.trunc_sat_f32_u":
-      return bytes(0xfc, 0x05);
-    case "global.get":
-      return bytes(0x23, ...u32(ctx.globalIndex.get(ins.gid)));
-    case "global.set":
-      return bytes(0x24, ...u32(ctx.globalIndex.get(ins.gid)));
-    case "local.get":
-      return bytes(0x20, ...u32(ins.index));
-    case "local.set":
-      return bytes(0x21, ...u32(ins.index));
-    case "local.tee":
-      return bytes(0x22, ...u32(ins.index));
-    case "drop":
-      return [0x1a];
-    case "select": {
-      // Numbers use the plain form; references need the typed one.
+function encodeInstr(ins, ctx) {
+  const op = opOf(ins.op);
+  const head = op.head;
+  switch (op.imm) {
+    case IMM.NONE:
+      return head;
+    case IMM.I32:
+      return bytes(head, s32(ins.value));
+    case IMM.I64:
+      return bytes(head, s64(ins.value));
+    case IMM.F32:
+      return bytes(head, f32(ins.value));
+    case IMM.F64:
+      return bytes(head, f64(ins.value));
+    case IMM.LOCAL:
+      return bytes(head, u32(ins.index));
+    case IMM.GLOBAL:
+      return bytes(head, u32(ctx.globalIndex.get(ins.gid)));
+    case IMM.STRING:
+      return bytes(head, u32(ctx.stringGlobalIndex.get(ins.value)));
+    case IMM.FUNC:
+      return bytes(head, u32(ctx.funcIndex[ins.func]));
+    case IMM.IMPORT:
+      return bytes(head, u32(ctx.importIndex[ins.importKey]));
+    case IMM.DEPTH:
+      return bytes(head, u32(ins.depth));
+    case IMM.TYPE:
+      return bytes(head, u32(ins.typeIdx));
+    case IMM.TYPE_FIELD:
+      return bytes(head, u32(ins.typeIdx), u32(ins.fieldIdx));
+    case IMM.TYPE_ARITY:
+      return bytes(head, u32(ins.typeIdx), u32(ins.arity));
+    case IMM.ARRAY_COPY:
+      return bytes(head, u32(ins.typeIdx), u32(ins.srcTypeIdx ?? ins.typeIdx));
+    case IMM.CAST:
+      return bytes(op.prefix, u32(op.code + (ins.nullable ? 1 : 0)), s32(ins.typeIdx));
+    case IMM.REF_NULL:
+      if (ins.heap === "extern") return bytes(head, HEAP_EXTERN);
+      return bytes(head, s32(ins.typeIdx));
+    case IMM.MEMARG:
+      return bytes(head, memarg(ins, op.align));
+    case IMM.MEMARG_EXACT:
+      return bytes(head, memarg(ins, ins.align));
+    case IMM.MEMORY:
+      return bytes(head, u32(ins.mem ?? 0));
+    case IMM.MEMORY_COPY:
+      // The memory copied into, then the one copied from.
+      return bytes(head, u32(ins.mem ?? 0), u32(ins.srcMem ?? ins.mem ?? 0));
+    case IMM.LANE:
+      return bytes(head, ins.lane);
+    case IMM.SHUFFLE:
+      return bytes(head, ins.lanes);
+    case IMM.SELECT: {
       const t = ins.type;
-      const numeric = !t || typeof t === "string" || ["i32", "u32", "i64", "u64", "f32", "f64", "bool", "enum", "memview", "memslice"].includes(t.kind);
-      if (numeric) return [0x1b];
-      return bytes(0x1c, 0x01, ...encodeValType(t, ctx.heapTypes));
+      if (!t || typeof t === "string" || SELECT_PLAIN.has(t.kind)) return head;
+      return bytes(0x1c, 0x01, encodeValType(t, ctx.heapTypes));
     }
-    case "return":
-      return [0x0f];
-    case "call":
-      return bytes(0x10, ...u32(ctx.funcIndex[ins.func]));
-    case "return_call":
-      return bytes(0x12, ...u32(ctx.funcIndex[ins.func]));
-    case "return_call_ref":
-      return bytes(0x15, ...u32(ins.typeIdx));
-    case "call_import":
-      return bytes(0x10, ...u32(ctx.importIndex[ins.importKey]));
-    case "ref.func":
-      return bytes(0xd2, ...u32(ctx.funcIndex[ins.func]));
-    case "call_ref":
-      return bytes(0x14, ...u32(ins.typeIdx));
-    case "ref.cast":
-      return bytes(0xfb, ins.nullable ? 0x17 : 0x16, ...s32(ins.typeIdx));
-    case "ref.test":
-      return bytes(0xfb, ins.nullable ? 0x15 : 0x14, ...s32(ins.typeIdx));
-    case "any.convert_extern":
-      return [0xfb, 0x1a];
-    case "extern.convert_any":
-      return [0xfb, 0x1b];
-    case "string.const":
-      return bytes(0x23, ...u32(ctx.stringGlobalIndex.get(ins.value)));
-    case "block":
-      return bytes(0x02, ins.result ? encodeValType(ins.result, ctx.heapTypes) : 0x40);
-    case "try_table":
+    case IMM.BLOCK:
+      return bytes(head, ins.result ? encodeValType(ins.result, ctx.heapTypes) : 0x40);
+    case IMM.LOOP:
+      return bytes(head, 0x40);
+    case IMM.IF:
+      if (ins.blockTypeIdx !== undefined) return bytes(head, s32(ins.blockTypeIdx));
+      return bytes(head, ins.result ? encodeValType(ins.result, ctx.heapTypes) : 0x40);
+    case IMM.TRY_TABLE:
       // Each catch here is "catch tag label": the thrown value goes to the label.
-      return bytes(0x1f, 0x40, ...u32(ins.catches.length), ...ins.catches.flatMap((c) => [0x00, ...u32(ctx.tagIndex[c.tag]), ...u32(c.depth)]));
-    case "loop":
-      return bytes(0x03, 0x40);
-    case "if":
-      if (ins.blockTypeIdx !== undefined) return bytes(0x04, ...s32(ins.blockTypeIdx));
-      return bytes(0x04, ins.result ? encodeValType(ins.result, ctx.heapTypes) : 0x40);
-    case "else":
-      return [0x05];
-    case "end":
-      return [0x0b];
-    case "br":
-      return bytes(0x0c, ...u32(ins.depth));
-    case "br_if":
-      return bytes(0x0d, ...u32(ins.depth));
-    case "ref.null": {
-      if (ins.heap === "extern") return bytes(0xd0, HEAP_EXTERN);
-      return bytes(0xd0, ...s32(ins.typeIdx));
-    }
-    case "ref.is_null":
-      return [0xd1];
-    case "ref.eq":
-      return [0xd3];
-    case "ref.as_non_null":
-      return [0xd4];
-    case "unreachable":
-      return [0x00];
-    case "i32.load":
-      return bytes(0x28, ...memarg(ins, 2));
-    case "i32.load8_s":
-      return bytes(0x2c, ...memarg(ins, 0));
-    case "i32.load16_s":
-      return bytes(0x2e, ...memarg(ins, 1));
-    case "i32.load8_u":
-      return bytes(0x2d, ...memarg(ins, 0));
-    case "i32.load16_u":
-      return bytes(0x2f, ...memarg(ins, 1));
-    case "i64.load":
-      return bytes(0x29, ...memarg(ins, 3));
-    case "i32.store16":
-      return bytes(0x3b, ...memarg(ins, 1));
-    case "i64.store":
-      return bytes(0x37, ...memarg(ins, 3));
-    case "f32.load":
-      return bytes(0x2a, ...memarg(ins, 2));
-    case "f64.load":
-      return bytes(0x2b, ...memarg(ins, 3));
-    case "i32.store":
-      return bytes(0x36, ...memarg(ins, 2));
-    case "i32.store8":
-      return bytes(0x3a, ...memarg(ins, 0));
-    case "f32.store":
-      return bytes(0x38, ...memarg(ins, 2));
-    case "f64.store":
-      return bytes(0x39, ...memarg(ins, 3));
-    case "f32.demote_f64":
-      return [0xb6];
-    case "f64.promote_f32":
-      return [0xbb];
-    case "f64.convert_i32_s":
-      return [0xb7];
-    case "f64.convert_i64_s":
-      return [0xb9];
-    case "f64.convert_i32_u":
-      return [0xb8];
-    case "f64.convert_i64_u":
-      return [0xba];
-    case "i32.trunc_sat_f64_u":
-      return bytes(0xfc, 0x03);
-    case "i64.extend_i32_s":
-      return [0xac];
-    case "i64.extend_i32_u":
-      return [0xad];
-    case "i32.wrap_i64":
-      return [0xa7];
-    case "i64.reinterpret_f64":
-      return [0xbd];
-    case "i32.trunc_sat_f64_s":
-      return bytes(0xfc, 0x02);
-    case "i64.trunc_sat_f64_s":
-      return bytes(0xfc, 0x06);
-    case "i64.trunc_sat_f64_u":
-      return bytes(0xfc, 0x07);
-    case "memory.size":
-      return bytes(0x3f, u32(ins.mem ?? 0));
-    case "memory.grow":
-      return bytes(0x40, u32(ins.mem ?? 0));
-    case "memory.copy":
-      // 0xfc 0x0a, then the memory copied into and the one copied from.
-      return bytes(0xfc, 0x0a, u32(ins.mem ?? 0), u32(ins.srcMem ?? ins.mem ?? 0));
-    case "memory.fill":
-      return bytes(0xfc, 0x0b, u32(ins.mem ?? 0));
-    case "struct.new":
-      return bytes(0xfb, 0x00, ...u32(ins.typeIdx));
-    case "struct.get":
-      return bytes(0xfb, 0x02, ...u32(ins.typeIdx), ...u32(ins.fieldIdx));
-    case "struct.set":
-      return bytes(0xfb, 0x05, ...u32(ins.typeIdx), ...u32(ins.fieldIdx));
-    case "array.new":
-      return bytes(0xfb, 0x06, ...u32(ins.typeIdx));
-    case "array.new_default":
-      return bytes(0xfb, 0x07, ...u32(ins.typeIdx));
-    case "array.fill":
-      return bytes(0xfb, 0x10, ...u32(ins.typeIdx));
-    case "array.copy":
-      return bytes(0xfb, 0x11, ...u32(ins.typeIdx), ...u32(ins.srcTypeIdx ?? ins.typeIdx));
-    case "array.new_fixed":
-      return bytes(0xfb, 0x08, ...u32(ins.typeIdx), ...u32(ins.arity));
-    case "array.get":
-      return bytes(0xfb, 0x0b, ...u32(ins.typeIdx));
-    case "array.set":
-      return bytes(0xfb, 0x0e, ...u32(ins.typeIdx));
-    case "array.len":
-      return bytes(0xfb, 0x0f);
+      return bytes(head, 0x40, u32(ins.catches.length), ins.catches.flatMap((c) => [0x00, ...u32(ctx.tagIndex[c.tag]), ...u32(c.depth)]));
+    case IMM.FENCE:
+      return bytes(head, 0x00);
     default:
       throw new Error(`unencoded instruction ${ins.op}`);
   }

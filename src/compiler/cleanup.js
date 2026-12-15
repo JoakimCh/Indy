@@ -9,6 +9,8 @@
  * (division, loads, casts) and every float stays as written.
  */
 
+import { PURE_OPS } from "../wasm/ops.js";
+
 const MIN_I32 = -2147483648;
 
 const i32 = (v) => v | 0;
@@ -106,33 +108,13 @@ const identities = (table, convert) => new Map(Object.entries(table).flatMap(([v
 const IDENTITY_OF_I32 = identities(IDENTITY_I32, Number);
 const IDENTITY_OF_I64 = identities(IDENTITY_I64, BigInt);
 
-// What an instruction with no side effect and no trap takes and gives.
-const PURE_BINARY = new Set([
-  ...Object.keys(BINARY_I32).filter((op) => !/div|rem/.test(op)),
-  ...Object.keys(BINARY_I64).filter((op) => !/div|rem/.test(op)),
-  ...Object.keys(COMPARE_I64),
-  "f64.add", "f64.sub", "f64.mul", "f64.div", "f64.min", "f64.max", "f64.copysign",
-  "f64.eq", "f64.ne", "f64.lt", "f64.gt", "f64.le", "f64.ge",
-  "f32.add", "f32.sub", "f32.mul", "f32.div", "f32.min", "f32.max", "f32.copysign",
-  "f32.eq", "f32.ne", "f32.lt", "f32.gt", "f32.le", "f32.ge",
-]);
-const PURE_UNARY = new Set([
-  "i32.eqz", "i32.clz", "i32.ctz", "i32.popcnt", "i64.eqz", "i64.clz", "i64.ctz", "i64.popcnt",
-  "i32.wrap_i64", "i64.extend_i32_s", "i64.extend_i32_u", "i64.reinterpret_f64", "f64.reinterpret_i64",
-  "f64.convert_i32_s", "f64.convert_i32_u", "f64.convert_i64_s", "f64.convert_i64_u",
-  "f64.promote_f32", "f32.demote_f64",
-  "f64.abs", "f64.neg", "f64.ceil", "f64.floor", "f64.trunc", "f64.nearest", "f64.sqrt",
-  "f32.convert_i32_s", "f32.convert_i32_u", "f32.convert_i64_s", "f32.convert_i64_u",
-  "i32.reinterpret_f32", "f32.reinterpret_i32",
-  "f32.abs", "f32.neg", "f32.ceil", "f32.floor", "f32.trunc", "f32.nearest", "f32.sqrt",
-]);
-const PUSHES = new Set(["i32.const", "i64.const", "f32.const", "f64.const", "local.get", "global.get"]);
+const SELECT_EFFECT = { pops: 3, pushes: 1 };
 
+/** What an instruction with no side effect and no trap takes and gives, or null. */
 function pureEffect(ins) {
-  if (PUSHES.has(ins.op)) return { pops: 0, pushes: 1 };
-  if (PURE_UNARY.has(ins.op)) return { pops: 1, pushes: 1 };
-  if (PURE_BINARY.has(ins.op)) return { pops: 2, pushes: 1 };
-  if (ins.op === "select" && (!ins.type || typeof ins.type === "string")) return { pops: 3, pushes: 1 };
+  const effect = PURE_OPS.get(ins.op);
+  if (effect) return effect;
+  if (ins.op === "select" && (!ins.type || typeof ins.type === "string")) return SELECT_EFFECT;
   return null;
 }
 

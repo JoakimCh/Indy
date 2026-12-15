@@ -1,5 +1,6 @@
 import { typeName, reprType } from "./types.js";
 import { closureName, heapTypeGroups } from "../wasm/heap-types.js";
+import { IMM, opOf } from "../wasm/ops.js";
 
 function refTypeName(t, nullable = false) {
   const nullTok = nullable ? "null " : "";
@@ -198,140 +199,65 @@ function localNames(fn) {
 }
 
 function formatInstr(ins, ir, funcImports) {
-  switch (ins.op) {
-    case "i32.const":
-      return `i32.const ${ins.value}`;
-    case "i64.const":
-      return `i64.const ${ins.value}`;
-    case "f64.const":
-      return `f64.const ${ins.value}`;
-    case "f32.const":
-      return `f32.const ${ins.value}`;
-    case "global.get":
-      return `global.get $${ins.gid}`;
-    case "global.set":
-      return `global.set $${ins.gid}`;
-    case "local.get":
-      return `local.get ${ins.index}`;
-    case "local.set":
-      return `local.set ${ins.index}`;
-    case "local.tee":
-      return `local.tee ${ins.index}`;
-    case "drop":
-      return "drop";
-    case "return":
-      return "return";
-    case "i32.eqz":
-      return "i32.eqz";
-    case "call":
-      return `call $${ins.func}`;
-    case "return_call":
-      return `return_call $${ins.func}`;
-    case "call_import":
-      return `call (; ${ins.importKey} ;)`;
-    case "string.const":
+  const op = opOf(ins.op);
+  const name = op.name;
+  switch (op.imm) {
+    case IMM.NONE:
+    case IMM.FENCE:
+    case IMM.MEMORY:
+    case IMM.MEMORY_COPY:
+      return name;
+    case IMM.I32:
+    case IMM.I64:
+    case IMM.F32:
+    case IMM.F64:
+      return `${name} ${ins.value}`;
+    case IMM.LOCAL:
+      return `${name} ${ins.index}`;
+    case IMM.GLOBAL:
+      return `${name} $${ins.gid}`;
+    case IMM.STRING:
       return `global.get (; string ${JSON.stringify(ins.value)} ;)`;
-    case "ref.null":
+    case IMM.FUNC:
+      return `${name} $${ins.func}`;
+    case IMM.IMPORT:
+      return `call (; ${ins.importKey} ;)`;
+    case IMM.DEPTH:
+      return `${name} ${ins.depth}`;
+    case IMM.TYPE:
+      return `${name} ${typeRef(ir, ins.typeIdx)}`;
+    case IMM.TYPE_FIELD:
+      return `${name} ${typeRef(ir, ins.typeIdx)} ${ins.fieldIdx}`;
+    case IMM.TYPE_ARITY:
+      return `${name} ${typeRef(ir, ins.typeIdx)} ${ins.arity}`;
+    case IMM.ARRAY_COPY:
+      return `${name} ${typeRef(ir, ins.typeIdx)} ${typeRef(ir, ins.srcTypeIdx ?? ins.typeIdx)}`;
+    case IMM.CAST:
+      return `${name} (ref ${ins.nullable ? "null " : ""}${typeRef(ir, ins.typeIdx)})`;
+    case IMM.REF_NULL:
       return ins.heap === "extern" ? "ref.null extern" : `ref.null ${typeRef(ir, ins.typeIdx)}`;
-    case "ref.is_null":
-      return "ref.is_null";
-    case "ref.as_non_null":
-      return "ref.as_non_null";
-    case "unreachable":
-      return "unreachable";
-    case "i32.load":
-      return `i32.load offset=${ins.offset ?? 0}`;
-    case "v128.load":
-    case "v128.store":
-      return `${ins.op} offset=${ins.offset} align=${1 << ins.align}`;
-    case "i8x16.shuffle":
-      return `i8x16.shuffle ${ins.lanes.join(" ")}`;
-    case "i32.load8_s":
-    case "i32.load16_s":
-    case "i32.load8_u":
-    case "i32.load16_u":
-    case "i64.load":
-    case "i32.store16":
-    case "i64.store":
-      return `${ins.op} offset=${ins.offset ?? 0}`;
-    case "f32.load":
-      return `f32.load offset=${ins.offset ?? 0}`;
-    case "f64.load":
-      return `f64.load offset=${ins.offset ?? 0}`;
-    case "i32.store":
-      return `i32.store offset=${ins.offset ?? 0}`;
-    case "i32.store8":
-      return `i32.store8 offset=${ins.offset ?? 0}`;
-    case "f32.store":
-      return `f32.store offset=${ins.offset ?? 0}`;
-    case "f64.store":
-      return `f64.store offset=${ins.offset ?? 0}`;
-    case "f32.demote_f64":
-      return "f32.demote_f64";
-    case "f64.promote_f32":
-      return "f64.promote_f32";
-    case "memory.size":
-      return "memory.size";
-    case "memory.grow":
-      return "memory.grow";
-    case "memory.copy":
-      return "memory.copy";
-    case "memory.fill":
-      return "memory.fill";
-    case "struct.new":
-      return `struct.new ${typeRef(ir, ins.typeIdx)}`;
-    case "ref.func":
-      return `ref.func $${ins.func}`;
-    case "call_ref":
-      return `call_ref ${typeRef(ir, ins.typeIdx)}`;
-    case "return_call_ref":
-      return `return_call_ref ${typeRef(ir, ins.typeIdx)}`;
-    case "ref.cast":
-      return `ref.cast (ref ${ins.nullable ? "null " : ""}${typeRef(ir, ins.typeIdx)})`;
-    case "ref.test":
-      return `ref.test (ref ${ins.nullable ? "null " : ""}${typeRef(ir, ins.typeIdx)})`;
-    case "struct.get":
-      return `struct.get ${typeRef(ir, ins.typeIdx)} ${ins.fieldIdx}`;
-    case "struct.set":
-      return `struct.set ${typeRef(ir, ins.typeIdx)} ${ins.fieldIdx}`;
-    case "array.new":
-      return `array.new ${typeRef(ir, ins.typeIdx)}`;
-    case "array.new_default":
-      return `array.new_default ${typeRef(ir, ins.typeIdx)}`;
-    case "array.fill":
-      return `array.fill ${typeRef(ir, ins.typeIdx)}`;
-    case "array.copy":
-      return `array.copy ${typeRef(ir, ins.typeIdx)} ${typeRef(ir, ins.srcTypeIdx ?? ins.typeIdx)}`;
-    case "array.new_fixed":
-      return `array.new_fixed ${typeRef(ir, ins.typeIdx)} ${ins.arity}`;
-    case "array.get":
-      return `array.get ${typeRef(ir, ins.typeIdx)}`;
-    case "array.set":
-      return `array.set ${typeRef(ir, ins.typeIdx)}`;
-    case "array.len":
-      return "array.len";
-    case "block":
+    case IMM.MEMARG:
+      return `${name} offset=${ins.offset ?? 0}`;
+    case IMM.MEMARG_EXACT:
+      if (op.prefix === 0xfd) return `${name} offset=${ins.offset} align=${1 << ins.align}`;
+      return ins.align !== undefined && ins.offset ? `${name} offset=${ins.offset}` : name;
+    case IMM.LANE:
+      return `${name} ${ins.lane}`;
+    case IMM.SHUFFLE:
+      return `${name} ${ins.lanes.join(" ")}`;
+    case IMM.SELECT:
+      return `;; ${name}`;
+    case IMM.BLOCK:
       return ins.result ? `block (result ${valTypeWat(ins.result)})` : "block";
-    case "try_table":
-      return `try_table ${ins.catches.map((c) => `(catch ${(ir.tags ?? []).findIndex((tag) => tag.key === c.tag)} ${c.depth})`).join(" ")}`;
-    case "loop":
+    case IMM.LOOP:
       return "loop";
-    case "if":
+    case IMM.IF:
       if (ins.result?.kind === "tuple") return `if (result ${ins.result.elements.map(valTypeWat).join(" ")})`;
       return ins.result ? `if (result ${typeof ins.result === "string" ? ins.result : valTypeWat(ins.result)})` : "if";
-    case "else":
-      return "else";
-    case "end":
-      return "end";
-    case "br":
-      return `br ${ins.depth}`;
-    case "br_if":
-      return `br_if ${ins.depth}`;
+    case IMM.TRY_TABLE:
+      return `try_table ${ins.catches.map((c) => `(catch ${(ir.tags ?? []).findIndex((tag) => tag.key === c.tag)} ${c.depth})`).join(" ")}`;
     default:
-      if (ins.lane !== undefined) return `${ins.op} ${ins.lane}`;
-      if (ins.op.includes("atomic") && ins.align !== undefined) return `${ins.op}${ins.offset ? ` offset=${ins.offset}` : ""}`;
-      if (ins.op.includes(".")) return ins.op;
-      return `;; ${ins.op}`;
+      throw new Error(`unprinted instruction ${ins.op}`);
   }
 }
 

@@ -7,6 +7,7 @@
 import { u32, s32, s64, f64, bytes, section } from "../src/wasm/encode.js";
 import { assemble } from "../src/wasm/assemble.js";
 import { COMPILE_OPTIONS } from "../src/host.js";
+import { OPS, IMM, PURE_OPS } from "../src/wasm/ops.js";
 
 let failed = 0;
 
@@ -302,6 +303,27 @@ mustValidate(
     assert("opcode memory.fill 0xfc 0x0b", findSeq(wasm, [0xfc, 0x0b, 0x00]) >= 0);
     assert("opcode memory.copy 0xfc 0x0a", findSeq(wasm, [0xfc, 0x0a, 0x00, 0x00]) >= 0);
   }
+}
+
+// The op table: each opcode belongs to one op, except the two that are
+// another op with an immediate of their own; and the facts the passes read
+// are there.
+{
+  const ALIASES = new Map([["call_import", "call"], ["string.const", "global.get"]]);
+  const byCode = new Map();
+  const problems = [];
+  for (const op of OPS.values()) {
+    const key = `${op.prefix}:${op.code}`;
+    const other = byCode.get(key);
+    if (other && ALIASES.get(op.name) !== other.name) problems.push(`${op.name} and ${other.name} share an opcode`);
+    if (!other) byCode.set(key, op);
+    if (![null, 0xfb, 0xfc, 0xfd, 0xfe].includes(op.prefix)) problems.push(`${op.name} has prefix ${op.prefix}`);
+    if (!Object.values(IMM).includes(op.imm)) problems.push(`${op.name} has immediate kind ${op.imm}`);
+    if (op.imm === IMM.MEMARG && op.align === null) problems.push(`${op.name} has no natural alignment`);
+    if (op.pure && !(Number.isInteger(op.pops) && Number.isInteger(op.pushes))) problems.push(`${op.name} is pure without a stack effect`);
+  }
+  assert("op table: one op per opcode, complete entries", problems.length === 0, problems.join("; "));
+  assert("op table: pure ops each push one value", [...PURE_OPS.values()].every((e) => e.pushes === 1));
 }
 
 console.log(failed ? `\n${failed} failed` : "\nall assembler tests passed");
