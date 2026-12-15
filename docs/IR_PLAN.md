@@ -47,7 +47,7 @@ class Ins {
     this.a = a;     // first integer immediate
     this.b = b;     // second integer immediate
     this.x = x;     // anything else: a BigInt, a float, a string, an array of lanes
-    this.pos = -1;  // where in the source, or -1
+    this.pos = null; // where in the source: { line, col, file }, or null
   }
 }
 ```
@@ -69,8 +69,8 @@ class Ins {
   - `i32.const`: `a` is the value. `i64.const`, `f32.const` and `f64.const` keep theirs in `x`.
 
   The table says which fields each op uses, so the assembler, the printer and a debug check read them in one place.
-- **Positions in a table.** Each compile keeps a list of `{ file, line, col }`, and an instruction holds the index of its entry. Copying a position becomes `ins.pos = from.pos`, with no spread and no new object.
-- **Each body owns its instructions.** Inlining copies the callee's instructions: one allocation of the same class each, which is about what it costs today, since every local access is rewritten anyway. After that, a pass may change an instruction in place. That removes most of the allocation in the cleanup.
+- **Shared positions.** The instructions of one statement share one `{ line, col, file }` object. Copying a position is `pos = from.pos`, with no spread. (A table of positions with an index in each instruction was the first idea; a shared object is as cheap and needs no table.)
+- **Instructions stay shared.** Inlining puts the callee's instructions into the caller as they are, and the cleanup's shortcuts compare bodies instruction by instruction (`settled`, and the steps that skip a body they already left unchanged), so a pass still makes a new instruction instead of changing one. Copying is cheap with one class (about 12 ns against 19 ns for the spread objects), so this keeps most of the gain without a new rule to get wrong.
 - **A structure index when needed.** One pass over a body fills an `Int32Array` that gives, for each `block`, `loop`, `if` and `else`, the index of its `end`, and for each `end`, the index of the construct it closes. Restructuring, forwarding, coalescing and the tail-call check read it instead of building trees and stacks. It is rebuilt after a pass that changes structure.
 - **A readable form for debugging.** `show(body)` prints a body as WAT-like lines with source positions. Tests that look at bodies compare op names through the table.
 
@@ -82,10 +82,10 @@ Each stage is one commit or a few. Before each commit, the output for every test
 
 0. **WAT only when asked.** `compile()` returns `wat` as a getter that prints on first read. That is about 4.5% of compile time, with no change to callers.
 1. **The op table.** Write `ops.js` from the tables in `assemble.js`, `emit_wat.js` and `cleanup.js`, and make all three use it, still keyed by today's op names. Nothing else changes. It is the foundation, and it checks that the table is complete.
-2. **The back end on the new IR.**
-   - Convert each function to `Ins` right after it is lowered: one pass, in `lowerFunctionOnce`.
-   - Rewrite the post-lowering steps in `lower.js`, then `optimize.js`, `cleanup.js`, `tail-calls.js`, `emit_wat.js` and `assemble.js`.
-   - Drop the shared-instruction rule and `like()`.
+2. **The back end on the new IR.** Done.
+   - `lower()` converts every body to `Ins` once, after the last function is lowered and before the optimizer (`toInsBody` in `src/compiler/ins.js`).
+   - The steps after that in `lower.js`, and `optimize.js`, `cleanup.js`, `tail-calls.js`, `emit_wat.js` and `assemble.js`, read `op`, `a`, `b`, `x` and `pos`.
+   - `like()` is gone: a new instruction takes `pos` from the one it replaces.
    - The emitters stay as they are. This stage holds most of the speed-up.
 3. **Emitters make `Ins` directly.** Small helpers (`I.get(local)`, `I.i32(value)`, `I.br(depth)` and so on) replace the object literals, one emitter file per commit, until the conversion in stage 2 has nothing left to convert and is deleted. This is mechanical, but it touches about 650 places.
 4. **The structure index.** Replace `toTree`/`flatten` in the cleanup, the arm stacks in `forwardLocals` and `coalesceLocals`, and `jumps` in `tail-calls.js` with the index.
@@ -94,6 +94,7 @@ Each stage is one commit or a few. Before each commit, the output for every test
 
 - The passes that read instructions should become 3 to 5 times faster. They are about 30% of compile time, so compiles should be 20 to 25% faster in all, with less garbage collection.
 - Stage 0 alone gives about 4.5%. Stage 2 gives most of the rest.
+- Measured: stage 0 made compiling the tests and examples about 6% faster, stage 1 changed nothing, and stage 2 about 15% more (best of 8 runs, 1270 ms to about 1050 ms on a noisy machine).
 - The other half of compile time, checking types and emitting (`check-expressions.js`, `analyze.js`, `lower.js`, `link.js`), is not touched by this plan. It needs a plan of its own, starting with a profile of `checkExpression` and `typeOfExpr`.
 
 ## Risks

@@ -4,12 +4,38 @@
  * drops values nobody reads, removes code that cannot run, unwraps blocks
  * nothing branches to, and drops locals nothing uses.
  *
- * Instruction objects can be shared between a function and the copies
- * inlined from it, so every change makes a new object. Anything trapping
- * (division, loads, casts) and every float stays as written.
+ * Instructions can be shared between a function and the copies inlined
+ * from it, so every change makes a new one. Anything trapping (division,
+ * loads, casts) and every float stays as written.
  */
 
-import { PURE_OPS } from "../wasm/ops.js";
+import { Ins, OP } from "./ins.js";
+import { OP_LIST } from "../wasm/ops.js";
+
+const I32_CONST = OP["i32.const"];
+const I64_CONST = OP["i64.const"];
+const F32_CONST = OP["f32.const"];
+const F64_CONST = OP["f64.const"];
+const LOCAL_GET = OP["local.get"];
+const LOCAL_SET = OP["local.set"];
+const LOCAL_TEE = OP["local.tee"];
+const BLOCK = OP["block"];
+const LOOP = OP["loop"];
+const IF = OP["if"];
+const ELSE = OP["else"];
+const END = OP["end"];
+const BR = OP["br"];
+const BR_IF = OP["br_if"];
+const RETURN = OP["return"];
+const UNREACHABLE = OP["unreachable"];
+const DROP = OP["drop"];
+const SELECT = OP["select"];
+const I32_EQZ = OP["i32.eqz"];
+const I64_EQZ = OP["i64.eqz"];
+const I64_EXTEND_I32_S = OP["i64.extend_i32_s"];
+
+const isLocal = (op) => op === LOCAL_GET || op === LOCAL_SET || op === LOCAL_TEE;
+const isConst = (op) => op === I32_CONST || op === I64_CONST || op === F32_CONST || op === F64_CONST;
 
 const MIN_I32 = -2147483648;
 
@@ -103,40 +129,43 @@ const IDENTITY_I64 = {
   1: ["i64.mul", "i64.div_s", "i64.div_u"],
   [-1]: ["i64.and"],
 };
-// Each op's identity value, for a quick look-up.
-const identities = (table, convert) => new Map(Object.entries(table).flatMap(([value, ops]) => ops.map((op) => [op, convert(value)])));
+// The tables above by op number, for a quick look-up.
+const byOp = (table) => {
+  const out = [];
+  for (const [name, value] of Object.entries(table)) out[OP[name]] = value;
+  return out;
+};
+const identities = (table, convert) => byOp(Object.fromEntries(Object.entries(table).flatMap(([value, ops]) => ops.map((op) => [op, convert(value)]))));
 const IDENTITY_OF_I32 = identities(IDENTITY_I32, Number);
 const IDENTITY_OF_I64 = identities(IDENTITY_I64, BigInt);
+const BINARY_I32_OF = byOp(BINARY_I32);
+const BINARY_I64_OF = byOp(BINARY_I64);
+const COMPARE_I64_OF = byOp(COMPARE_I64);
+const UNARY_I32_OF = byOp(UNARY_I32);
 
 const SELECT_EFFECT = { pops: 3, pushes: 1 };
 
 /** What an instruction with no side effect and no trap takes and gives, or null. */
 function pureEffect(ins) {
-  const effect = PURE_OPS.get(ins.op);
-  if (effect) return effect;
-  if (ins.op === "select" && (!ins.type || typeof ins.type === "string")) return SELECT_EFFECT;
+  const op = OP_LIST[ins.op];
+  if (op.pure) return op;
+  if (ins.op === SELECT && (!ins.x || typeof ins.x === "string")) return SELECT_EFFECT;
   return null;
 }
 
-/** A new instruction that keeps the source line of the one it replaces. */
-function like(from, ins) {
-  if (from.line === undefined) return ins;
-  return { ...ins, line: from.line, col: from.col, ...(from.file ? { file: from.file } : {}) };
-}
-
-const constI32 = (ins) => i32(ins.value);
-const constI64 = (ins) => BigInt(ins.value);
+const constI32 = (ins) => i32(ins.x);
+const constI64 = (ins) => BigInt(ins.x);
 
 // Which rule of peephole an op is for; the ops of no rule pass straight through.
 const P_BIN32 = 1, P_BIN64 = 2, P_UN32 = 3, P_FROM_I64 = 4, P_EXTEND = 5, P_BR_IF = 6, P_SELECT = 7, P_GET = 8, P_SET = 9, P_DROP = 10;
-const PEEPHOLE_RULE = new Map([
+const PEEPHOLE_RULE = byOp(Object.fromEntries([
   ...Object.keys(BINARY_I32).map((op) => [op, P_BIN32]),
   ...[...Object.keys(BINARY_I64), ...Object.keys(COMPARE_I64)].map((op) => [op, P_BIN64]),
   ...Object.keys(UNARY_I32).map((op) => [op, P_UN32]),
   ["i64.eqz", P_FROM_I64], ["i32.wrap_i64", P_FROM_I64],
   ["i64.extend_i32_s", P_EXTEND], ["i64.extend_i32_u", P_EXTEND],
   ["br_if", P_BR_IF], ["select", P_SELECT], ["local.get", P_GET], ["local.set", P_SET], ["local.tee", P_SET], ["drop", P_DROP],
-]);
+]));
 
 /**
  * One pass over straight-line code: folds constants and identities, turns
@@ -152,7 +181,7 @@ function peephole(body, deadLocals) {
   };
   for (const ins of body) {
     const op = ins.op;
-    const rule = PEEPHOLE_RULE.get(op);
+    const rule = PEEPHOLE_RULE[op];
     if (rule === undefined) {
       out.push(ins);
       continue;
@@ -162,89 +191,89 @@ function peephole(body, deadLocals) {
     const bOp = b?.op;
     switch (rule) {
       case P_BIN32: {
-        if (bOp !== "i32.const") break;
+        if (bOp !== I32_CONST) break;
         const a = n > 1 ? out[n - 2] : undefined;
-        if (a?.op === "i32.const") {
-          const value = BINARY_I32[op](constI32(a), constI32(b));
+        if (a?.op === I32_CONST) {
+          const value = BINARY_I32_OF[op](constI32(a), constI32(b));
           if (value !== null) {
-            replaceTail(2, like(ins, { op: "i32.const", value }));
+            replaceTail(2, new Ins(I32_CONST, 0, 0, value, ins.pos));
             continue;
           }
         }
-        if (IDENTITY_OF_I32.get(op) === constI32(b)) {
+        if (IDENTITY_OF_I32[op] === constI32(b)) {
           replaceTail(1);
           continue;
         }
         break;
       }
       case P_BIN64: {
-        if (bOp !== "i64.const") break;
+        if (bOp !== I64_CONST) break;
         const a = n > 1 ? out[n - 2] : undefined;
-        if (a?.op === "i64.const") {
-          const binary = BINARY_I64[op];
-          const value = binary ? binary(constI64(a), constI64(b)) : bool(COMPARE_I64[op](constI64(a), constI64(b)));
+        if (a?.op === I64_CONST) {
+          const binary = BINARY_I64_OF[op];
+          const value = binary ? binary(constI64(a), constI64(b)) : bool(COMPARE_I64_OF[op](constI64(a), constI64(b)));
           if (value !== null) {
-            replaceTail(2, like(ins, binary ? { op: "i64.const", value } : { op: "i32.const", value }));
+            replaceTail(2, new Ins(binary ? I64_CONST : I32_CONST, 0, 0, value, ins.pos));
             continue;
           }
         }
-        if (IDENTITY_OF_I64.has(op) && IDENTITY_OF_I64.get(op) === constI64(b)) {
+        if (IDENTITY_OF_I64[op] !== undefined && IDENTITY_OF_I64[op] === constI64(b)) {
           replaceTail(1);
           continue;
         }
         break;
       }
       case P_UN32:
-        if (bOp === "i32.const") {
-          replaceTail(1, like(ins, { op: "i32.const", value: UNARY_I32[op](constI32(b)) }));
+        if (bOp === I32_CONST) {
+          replaceTail(1, new Ins(I32_CONST, 0, 0, UNARY_I32_OF[op](constI32(b)), ins.pos));
           continue;
         }
         break;
       case P_FROM_I64:
-        if (bOp === "i64.const") {
+        if (bOp === I64_CONST) {
           const v = constI64(b);
-          replaceTail(1, like(ins, op === "i64.eqz" ? { op: "i32.const", value: bool(v === 0n) } : { op: "i32.const", value: Number(BigInt.asIntN(32, v)) }));
+          replaceTail(1, new Ins(I32_CONST, 0, 0, op === I64_EQZ ? bool(v === 0n) : Number(BigInt.asIntN(32, v)), ins.pos));
           continue;
         }
         break;
       case P_EXTEND:
-        if (bOp === "i32.const") {
+        if (bOp === I32_CONST) {
           const v = constI32(b);
-          replaceTail(1, like(ins, { op: "i64.const", value: op === "i64.extend_i32_s" ? BigInt(v) : BigInt(v >>> 0) }));
+          replaceTail(1, new Ins(I64_CONST, 0, 0, op === I64_EXTEND_I32_S ? BigInt(v) : BigInt(v >>> 0), ins.pos));
           continue;
         }
         break;
       case P_BR_IF:
-        if (bOp === "i32.const") {
-          replaceTail(1, constI32(b) !== 0 ? like(ins, { op: "br", depth: ins.depth }) : undefined);
+        if (bOp === I32_CONST) {
+          replaceTail(1, constI32(b) !== 0 ? new Ins(BR, ins.a, 0, null, ins.pos) : undefined);
           continue;
         }
         break;
       case P_SELECT:
-        if (bOp === "i32.const" && constI32(b) !== 0) {
+        if (bOp === I32_CONST && constI32(b) !== 0) {
           // The first value stays; the second is dropped.
           out.pop();
           changed = true;
-          dropInto(out, { op: "drop" });
+          dropInto(out, new Ins(DROP));
           continue;
         }
         break;
       case P_GET:
-        if (bOp === "local.set" && b.index === ins.index) {
-          replaceTail(1, like(b, { op: "local.tee", index: ins.index }));
+        if (bOp === LOCAL_SET && b.a === ins.a) {
+          replaceTail(1, new Ins(LOCAL_TEE, ins.a, 0, null, b.pos));
           continue;
         }
         break;
       case P_SET:
-        if (deadLocals.has(ins.index)) {
+        if (deadLocals.has(ins.a)) {
           changed = true;
-          if (op === "local.set") dropInto(out, like(ins, { op: "drop" }));
+          if (op === LOCAL_SET) dropInto(out, new Ins(DROP, 0, 0, null, ins.pos));
           continue;
         }
         break;
       case P_DROP:
-        if (bOp === "local.tee") {
-          replaceTail(1, like(b, { op: "local.set", index: b.index }));
+        if (bOp === LOCAL_TEE) {
+          replaceTail(1, new Ins(LOCAL_SET, b.a, 0, null, b.pos));
           continue;
         }
         if (dropInto(out, ins)) changed = true;
@@ -277,8 +306,8 @@ function dropInto(out, drop) {
 
 // Structure: a tree of block, loop and if nodes over the flat instructions.
 
-const OPENS = new Set(["block", "loop", "if"]);
-const ENDS_FLOW = new Set(["br", "return", "unreachable"]);
+const OPENS = new Set([BLOCK, LOOP, IF]);
+const ENDS_FLOW = new Set([BR, RETURN, UNREACHABLE]);
 
 /**
  * The tree of an instruction list. A branch becomes a leaf that points at the
@@ -294,18 +323,16 @@ function toTree(body) {
       const node = { head: ins, then: [], else: null, targets: 0 };
       top.items.push(node);
       stack.push({ node, items: node.then });
-    } else if (ins.op === "else") {
+    } else if (ins.op === ELSE) {
       if (stack.length === 1 || top.node.else) return null;
       top.node.else = [];
       top.node.elseIns = ins;
       top.items = top.node.else;
-    } else if (ins.op === "end") {
+    } else if (ins.op === END) {
       if (stack.length === 1) return null;
       stack.pop().node.endIns = ins;
-    } else if (ins.op === "br_table" || ins.op === "try" || ins.op === "delegate") {
-      return null;
     } else if (isBranch(ins)) {
-      const frame = stack[stack.length - 1 - ins.depth];
+      const frame = stack[stack.length - 1 - ins.a];
       if (!frame) return null;
       frame.node.targets++;
       top.items.push({ op: ins.op, branch: ins, target: frame.node });
@@ -325,7 +352,7 @@ function flatten(root) {
         const at = open.lastIndexOf(it.target);
         if (at < 0) throw new Error("a branch lost its target");
         const depth = open.length - 1 - at;
-        out.push(depth === it.branch.depth ? it.branch : { ...it.branch, depth });
+        out.push(depth === it.branch.a ? it.branch : it.branch.withA(depth));
       } else if (!it.head) {
         out.push(it);
       } else {
@@ -333,11 +360,11 @@ function flatten(root) {
         open.push(it);
         walk(it.then);
         if (it.else) {
-          out.push(it.elseIns ?? { op: "else" });
+          out.push(it.elseIns ?? new Ins(ELSE));
           walk(it.else);
         }
         open.pop();
-        out.push(it.endIns ?? { op: "end" });
+        out.push(it.endIns ?? new Ins(END));
       }
     }
   };
@@ -345,7 +372,7 @@ function flatten(root) {
   return out;
 }
 
-const isBranch = (ins) => ins.op === "br" || ins.op === "br_if";
+const isBranch = (ins) => ins.op === BR || ins.op === BR_IF;
 
 /** Code that is going away: its branches no longer count for their targets. */
 function forget(items) {
@@ -388,8 +415,8 @@ function cleanArm(items, owner, edits) {
     node.then = cleanArm(node.then, node, edits);
     if (node.else) node.else = cleanArm(node.else, node, edits);
     const op = node.head.op;
-    const valued = op === "if" && (node.head.result || node.head.blockTypeIdx !== undefined);
-    if (op === "block" || op === "loop") {
+    const valued = op === IF && (node.head.x || node.head.a !== -1);
+    if (op === BLOCK || op === LOOP) {
       if (node.targets === 0) {
         out.push(...node.then);
         edits.count++;
@@ -400,7 +427,7 @@ function cleanArm(items, owner, edits) {
     }
     // if
     const cond = out.at(-1);
-    if (cond && !cond.head && cond.op === "i32.const") {
+    if (cond && !cond.head && cond.op === I32_CONST) {
       const taken = constI32(cond) !== 0;
       const arm = taken ? node.then : (node.else ?? []);
       const other = taken ? (node.else ?? []) : node.then;
@@ -414,7 +441,7 @@ function cleanArm(items, owner, edits) {
       if (!valued) {
         forget(other);
         out.pop();
-        node.head = like(node.head, { op: "block" });
+        node.head = new Ins(BLOCK, 0, 0, null, node.head.pos);
         node.then = arm;
         node.else = null;
         node.elseIns = undefined;
@@ -429,13 +456,13 @@ function cleanArm(items, owner, edits) {
       }
       if (node.then.length === 0 && node.else) {
         edits.count++;
-        out.push(like(node.head, { op: "i32.eqz" }));
+        out.push(new Ins(I32_EQZ, 0, 0, null, node.head.pos));
         node.then = node.else;
         node.else = null;
       }
       if (node.then.length === 0 && !node.else) {
         edits.count++;
-        out.push(like(node.head, { op: "drop" }));
+        out.push(new Ins(DROP, 0, 0, null, node.head.pos));
         continue;
       }
     }
@@ -443,11 +470,11 @@ function cleanArm(items, owner, edits) {
   }
   // A branch to the end of the construct it is already at the end of.
   const last = out.at(-1);
-  if (last?.target === owner && last.op === "br" && owner.head?.op !== "loop") {
+  if (last?.target === owner && last.op === BR && owner.head?.op !== LOOP) {
     out.pop();
     owner.targets--;
     edits.count++;
-  } else if (!owner.head && last && !last.head && last.op === "return") {
+  } else if (!owner.head && last && !last.head && last.op === RETURN) {
     out.pop();
     edits.count++;
   }
@@ -466,42 +493,38 @@ function mayRestructure(body) {
   const kinds = [];
   for (let i = 0; i < body.length; i++) {
     const ins = body[i];
-    const next = i + 1 < body.length ? body[i + 1].op : "end";
+    const next = i + 1 < body.length ? body[i + 1].op : END;
     switch (ins.op) {
-      case "block":
-      case "loop":
+      case BLOCK:
+      case LOOP:
         targets.push(0);
         kinds.push(ins.op);
         break;
-      case "if":
-        if ((i > 0 && body[i - 1].op === "i32.const") || next === "else" || next === "end") return true;
+      case IF:
+        if ((i > 0 && body[i - 1].op === I32_CONST) || next === ELSE || next === END) return true;
         targets.push(0);
-        kinds.push("if");
+        kinds.push(IF);
         break;
-      case "else":
-        if (!kinds.length || next === "end") return true;
+      case ELSE:
+        if (!kinds.length || next === END) return true;
         break;
-      case "end":
+      case END:
         if (!kinds.length) return true;
-        if (targets.pop() === 0 && kinds.pop() !== "if") return true;
+        if (targets.pop() === 0 && kinds.pop() !== IF) return true;
         kinds.length = targets.length;
         break;
-      case "br":
-      case "br_if": {
-        const at = targets.length - 1 - ins.depth;
+      case BR:
+      case BR_IF: {
+        const at = targets.length - 1 - ins.a;
         if (at < -1) return true;
         if (at >= 0) targets[at]++;
-        if (ins.op === "br" && (next === "end" || next === "else" ? ins.depth === 0 && kinds.at(-1) !== "loop" : true)) return true;
+        if (ins.op === BR && (next === END || next === ELSE ? ins.a === 0 && kinds.at(-1) !== LOOP : true)) return true;
         break;
       }
-      case "return":
-      case "unreachable":
-        if ((next !== "end" && next !== "else") || i === body.length - 1) return true;
+      case RETURN:
+      case UNREACHABLE:
+        if ((next !== END && next !== ELSE) || i === body.length - 1) return true;
         break;
-      case "br_table":
-      case "try":
-      case "delegate":
-        return false;
     }
   }
   return kinds.length !== 0;
@@ -535,10 +558,10 @@ function forwardLocals(fn) {
   let candidates = 0;
   for (let s = 1; s < body.length; s++) {
     const set = body[s];
-    if (set.op !== "local.set" || set.index < fn.params.length || candidate[set.index]) continue;
+    if (set.op !== LOCAL_SET || set.a < fn.params.length || candidate[set.a]) continue;
     const before = body[s - 1].op;
-    if (before === "i32.const" || before === "i64.const" || before === "local.get") {
-      candidate[set.index] = 1;
+    if (before === I32_CONST || before === I64_CONST || before === LOCAL_GET) {
+      candidate[set.a] = 1;
       candidates++;
     }
   }
@@ -552,51 +575,51 @@ function forwardLocals(fn) {
   for (let i = 0; i < body.length; i++) {
     const ins = body[i];
     const op = ins.op;
-    if (op === "else") {
+    if (op === ELSE) {
       const then = stack.pop();
       arms[then].end = i;
       stack.push(arms.push({ end: body.length, parent: arms[then].parent, loopWrites: null }) - 1);
       armOf[i] = stack.at(-1);
       continue;
     }
-    if (op === "end") {
+    if (op === END) {
       arms[stack.pop()].end = i;
       armOf[i] = stack.at(-1);
       continue;
     }
     armOf[i] = stack.at(-1);
     if (OPENS.has(op)) {
-      stack.push(arms.push({ end: body.length, parent: stack.at(-1), loopWrites: op === "loop" ? new Set() : null }) - 1);
-    } else if (op === "local.get" || op === "local.set" || op === "local.tee") {
-      const local = ins.index;
-      if (op !== "local.get") written[local] = 1;
+      stack.push(arms.push({ end: body.length, parent: stack.at(-1), loopWrites: op === LOOP ? new Set() : null }) - 1);
+    } else if (isLocal(op)) {
+      const local = ins.a;
+      if (op !== LOCAL_GET) written[local] = 1;
       if (!candidate[local]) continue;
       const at = occurrences.get(local);
       if (at) at.push(i);
       else occurrences.set(local, [i]);
-      if (op !== "local.get") for (const a of stack) arms[a].loopWrites?.add(local);
+      if (op !== LOCAL_GET) for (const a of stack) arms[a].loopWrites?.add(local);
     }
   }
   const seen = new Int32Array(n); // occurrences of each local passed so far
   const replace = new Map(); // index of a local.get -> what it reads instead
   for (let s = 0; s < body.length; s++) {
     const set = body[s];
-    if (set.op !== "local.get" && set.op !== "local.set" && set.op !== "local.tee") continue;
-    const local = set.index;
+    if (!isLocal(set.op)) continue;
+    const local = set.a;
     if (!candidate[local]) continue;
     const k = seen[local]++;
-    if (set.op !== "local.set" || local < fn.params.length || s === 0) continue;
+    if (set.op !== LOCAL_SET || local < fn.params.length || s === 0) continue;
     const source = replace.get(s - 1) ?? body[s - 1];
-    const constant = source.op === "i32.const" || source.op === "i64.const";
+    const constant = source.op === I32_CONST || source.op === I64_CONST;
     // (A copy of a local that is written elsewhere would keep both alive.)
-    const copy = source.op === "local.get" && !written[source.index];
+    const copy = source.op === LOCAL_GET && !written[source.a];
     if (!constant && !copy) continue;
     const home = armOf[s];
     const end = arms[home].end;
     const at = occurrences.get(local);
     for (let j = k + 1; j < at.length; j++) {
       const g = at[j];
-      if (g >= end || body[g].op !== "local.get") break;
+      if (g >= end || body[g].op !== LOCAL_GET) break;
       // A loop entered since the set that writes L: its next pass reads the new value.
       let carried = false;
       for (let a = armOf[g]; a !== home && a > 0; a = arms[a].parent) {
@@ -610,23 +633,19 @@ function forwardLocals(fn) {
     }
   }
   if (!replace.size) return false;
+  // The read becomes the source, at the read's place in the code.
   fn.body = body.map((ins, i) => {
     const source = replace.get(i);
-    return source ? like(ins, stripLine(source)) : ins;
+    return source ? source.at(ins.pos) : ins;
   });
   return true;
-}
-
-function stripLine(ins) {
-  const { line, col, file, ...rest } = ins;
-  return rest;
 }
 
 /** Drops locals nothing reads or writes, and renumbers the rest. */
 function dropUnusedLocals(fn) {
   const used = new Set();
   for (const ins of fn.body) {
-    if (ins.op === "local.get" || ins.op === "local.set" || ins.op === "local.tee") used.add(ins.index);
+    if (isLocal(ins.op)) used.add(ins.a);
   }
   const map = [];
   const kept = [];
@@ -637,8 +656,7 @@ function dropUnusedLocals(fn) {
     }
   });
   if (kept.length === fn.allLocals.length) return;
-  fn.body = fn.body.map((ins) =>
-    ins.op === "local.get" || ins.op === "local.set" || ins.op === "local.tee" ? { ...ins, index: map[ins.index] } : ins);
+  fn.body = fn.body.map((ins) => (isLocal(ins.op) ? ins.withA(map[ins.a]) : ins));
   fn.allLocals = kept;
   fn.locals = kept.slice(fn.params.length);
 }
@@ -646,7 +664,7 @@ function dropUnusedLocals(fn) {
 /** Locals nothing reads: their writes can go. */
 function deadLocalsOf(fn) {
   const read = new Set();
-  for (const ins of fn.body) if (ins.op === "local.get") read.add(ins.index);
+  for (const ins of fn.body) if (ins.op === LOCAL_GET) read.add(ins.a);
   const dead = new Set();
   for (let i = fn.params.length; i < fn.allLocals.length; i++) if (!read.has(i)) dead.add(i);
   return dead;
@@ -660,11 +678,11 @@ function deadLocalsOf(fn) {
 function pinLines(fn) {
   let mark = null;
   fn.body = fn.body.map((ins) => {
-    if (ins.line !== undefined) {
+    if (ins.pos !== null) {
       mark = ins;
       return ins;
     }
-    return mark ? like(mark, ins) : ins;
+    return mark ? ins.at(mark.pos) : ins;
   });
 }
 
@@ -679,16 +697,15 @@ function dropZeroInits(fn) {
   let depth = 0;
   for (const ins of fn.body) {
     const prev = out.at(-1);
-    if (depth === 0 && ins.op === "local.set" && ins.index >= fn.params.length && !touched.has(ins.index) &&
-        prev && (prev.op === "i32.const" || prev.op === "i64.const" || prev.op === "f32.const" || prev.op === "f64.const") &&
-        (prev.op === "i64.const" ? BigInt(prev.value) === 0n : Object.is(Number(prev.value), 0))) {
+    if (depth === 0 && ins.op === LOCAL_SET && ins.a >= fn.params.length && !touched.has(ins.a) &&
+        prev && isConst(prev.op) && (prev.op === I64_CONST ? BigInt(prev.x) === 0n : Object.is(Number(prev.x), 0))) {
       out.pop();
-      touched.add(ins.index);
+      touched.add(ins.a);
       continue;
     }
     if (OPENS.has(ins.op)) depth++;
-    else if (ins.op === "end") depth--;
-    if (ins.op === "local.get" || ins.op === "local.set" || ins.op === "local.tee") touched.add(ins.index);
+    else if (ins.op === END) depth--;
+    if (isLocal(ins.op)) touched.add(ins.a);
     out.push(ins);
   }
   fn.body = out;
@@ -720,26 +737,26 @@ function coalesceLocals(fn, slotType) {
   // Accesses between two changes of the stack share one copy of it.
   let shared = null;
   body.forEach((ins, i) => {
-    if (ins.op === "else") {
+    if (ins.op === ELSE) {
       stack[stack.length - 1] = -stack[stack.length - 1] - 1;
       shared = null;
     }
-    if (ins.op === "end") {
+    if (ins.op === END) {
       const open = stack.pop();
       shared = null;
-      if (body[open]?.op === "loop") loops.push({ start: open, end: i });
+      if (body[open]?.op === LOOP) loops.push({ start: open, end: i });
     }
     if (OPENS.has(ins.op)) {
       stack.push(i);
       shared = null;
-    } else if ((ins.op === "local.get" || ins.op === "local.set" || ins.op === "local.tee") && keys[ins.index]) {
+    } else if (isLocal(ins.op) && keys[ins.a]) {
       shared ??= stack.slice();
       arms.set(i, shared);
-      occurrences[ins.index].push(i);
+      occurrences[ins.a].push(i);
     }
   });
   const innermost = (i) => arms.get(i).at(-1) ?? null;
-  const isWrite = (i) => body[i].op !== "local.get";
+  const isWrite = (i) => body[i].op !== LOCAL_GET;
   const ranges = [];
   for (let local = 0; local < n; local++) {
     const at = occurrences[local];
@@ -790,10 +807,7 @@ function coalesceLocals(fn, slotType) {
     busy.push({ end: r.end, slot: slot ?? r.local, key: r.key });
   }
   if ([...slotOf].every(([local, slot]) => local === slot)) return;
-  fn.body = body.map((ins) =>
-    (ins.op === "local.get" || ins.op === "local.set" || ins.op === "local.tee") && slotOf.has(ins.index)
-      ? { ...ins, index: slotOf.get(ins.index) }
-      : ins);
+  fn.body = body.map((ins) => (isLocal(ins.op) && slotOf.has(ins.a) ? ins.withA(slotOf.get(ins.a)) : ins));
   dropUnusedLocals(fn);
 }
 

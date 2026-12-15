@@ -6,6 +6,8 @@ import { useTailCalls } from "./tail-calls.js";
 import { ARENA_MODULE } from "./arena.js";
 import { STD_MODULE } from "./std.js";
 import { closureName } from "../wasm/heap-types.js";
+import { IMM, OP_LIST } from "../wasm/ops.js";
+import { OP, toInsBody } from "./ins.js";
 import { boundaryWasmType, hostWasmParam, hostWasmResult, JS_MATH_ONE, JS_MATH_TWO } from "./analyze.js";
 import { checkGenericBodies, checkPendingBounds, combinedError, compile } from "./compile.js";
 import { boxName, capturedMutNames, emitExpression, popLabel, pushLabel } from "./emit-expr.js";
@@ -423,6 +425,9 @@ export function lower(program, ctx, optimize, checkOnly = false) {
   }
   const usesArena = funcIris.some((fn) => fn.name.startsWith(`${ARENA_MODULE}.`));
 
+  // From here on each body is instructions of one class (see ins.js).
+  for (const fn of funcIris) fn.body = toInsBody(fn.body);
+
   if (optimize) {
     // What the module exports; anything they cannot reach is dropped.
     const roots = new Set([...extraExports, ...extraRoots]);
@@ -435,11 +440,6 @@ export function lower(program, ctx, optimize, checkOnly = false) {
   {
     funcIris = retainUsedLibraryFunctions(funcIris);
     funcIris.forEach(({ name }, index) => funcIndex.set(name, index));
-    for (const fn of funcIris) {
-      for (const ins of fn.body) {
-        if (ins.op === "call") ins.index = funcIndex.get(ins.func);
-      }
-    }
   }
   useTailCalls(funcIris, heapTypes, (types) => {
     try {
@@ -458,8 +458,8 @@ export function lower(program, ctx, optimize, checkOnly = false) {
   const usedGlobals = new Set();
   for (const fn of funcIris) {
     for (const ins of fn.body) {
-      if (ins.op === "call_import") usedKeys.add(ins.importKey);
-      if (ins.op === "global.get") usedGlobals.add(ins.gid);
+      if (ins.op === OP["call_import"]) usedKeys.add(ins.x);
+      if (ins.op === OP["global.get"]) usedGlobals.add(ins.x);
     }
   }
   const usedImports = imports.filter((im) => usedKeys.has(`${im.module}.${im.name}`));
@@ -484,39 +484,24 @@ export function lower(program, ctx, optimize, checkOnly = false) {
   // A view or slice of a named memory tagged its accesses with the memory's
   // name; here they get its index. Instructions can be shared between
   // functions, so each tagged one is replaced, not changed.
+  const namedMemory = (ins) => typeof ins.x === "string" && MEMORY_KINDS.has(OP_LIST[ins.op].imm);
   for (const fn of funcIris) {
-    if (!fn.body.some((ins) => ins.memName)) continue;
+    if (!fn.body.some(namedMemory)) continue;
     fn.body = fn.body.map((ins) => {
-      if (!ins.memName) return ins;
-      const memory = ctx.memories?.get(ins.memName);
-      if (!memory) err(`there is no memory '${ins.memName}'; declare it with memory ${ins.memName} 1..N`, { line: 1, col: 1 });
-      const { memName, ...rest } = ins;
-      return { ...rest, mem: memory.index };
+      if (!namedMemory(ins)) return ins;
+      const memory = ctx.memories?.get(ins.x);
+      if (!memory) err(`there is no memory '${ins.x}'; declare it with memory ${ins.x} 1..N`, { line: 1, col: 1 });
+      const out = ins.copy();
+      out.x = memory.index;
+      return out;
     });
   }
 
-  // Memory builtins used?
+  // Memory builtins used? (Atomics name their memory, so they do not count.)
   let usesMemory = false;
   for (const fn of funcIris) {
     for (const ins of fn.body) {
-      if (
-        typeof ins.op === "string" &&
-        ins.mem === undefined &&
-        (ins.op.startsWith("i32.load") ||
-          ins.op.startsWith("i32.store") ||
-          ins.op.startsWith("i64.load") ||
-          ins.op.startsWith("i64.store") ||
-          ins.op === "f32.load" ||
-          ins.op === "f32.store" ||
-          ins.op === "v128.load" ||
-          ins.op === "v128.store" ||
-          ins.op.startsWith("f64.load") ||
-          ins.op.startsWith("f64.store") ||
-          ins.op === "memory.size" ||
-          ins.op === "memory.grow" ||
-          ins.op === "memory.copy" ||
-          ins.op === "memory.fill")
-      ) {
+      if (ins.x === null && FIRST_MEMORY_OPS.has(ins.op)) {
         usesMemory = true;
         break;
       }
@@ -537,7 +522,7 @@ export function lower(program, ctx, optimize, checkOnly = false) {
     stringConsts: [...stringConsts.keys()],
     functions: funcIris,
     // A try_table catches what JavaScript throws, through WebAssembly.JSTag.
-    tags: funcIris.some((fn) => fn.body.some((ins) => ins.op === "try_table")) ? [{ module: "indy:panic", name: "tag", key: "indy:panic.tag", params: ["externref"] }] : [],
+    tags: funcIris.some((fn) => fn.body.some((ins) => ins.op === OP["try_table"])) ? [{ module: "indy:panic", name: "tag", key: "indy:panic.tag", params: ["externref"] }] : [],
     exports,
     start: funcIris.some((fn) => fn.name === "$start") ? "$start" : null,
     memory: ctx.memory,
@@ -549,15 +534,21 @@ export function lower(program, ctx, optimize, checkOnly = false) {
   };
 }
 
+const MEMORY_KINDS = new Set([IMM.MEMARG, IMM.MEMARG_EXACT, IMM.MEMORY, IMM.MEMORY_COPY]);
+// The plain loads and stores, v128 ones included, and memory.*: the ones
+// that use the first memory when they name none.
+const FIRST_MEMORY_OPS = new Set(OP_LIST.filter((op) => op.imm === IMM.MEMARG || op.name === "v128.load" || op.name === "v128.store" ||
+  op.imm === IMM.MEMORY || op.imm === IMM.MEMORY_COPY).map((op) => op.id));
+
 export function retainUsedLibraryFunctions(functions) {
   const isHelper = (name) => name.startsWith(`${ARENA_MODULE}.`) || name.startsWith(`${STD_MODULE}.`) || name.startsWith("$mem_");
   const helpers = new Map(functions.filter((fn) => isHelper(fn.name)).map((fn) => [fn.name, fn]));
   const used = new Set();
   function followCalls(fn) {
     for (const ins of fn.body) {
-      if (ins.op !== "call" || !isHelper(ins.func) || used.has(ins.func)) continue;
-      used.add(ins.func);
-      followCalls(helpers.get(ins.func));
+      if (ins.op !== OP["call"] || !isHelper(ins.x) || used.has(ins.x)) continue;
+      used.add(ins.x);
+      followCalls(helpers.get(ins.x));
     }
   }
   for (const fn of functions) if (!isHelper(fn.name)) followCalls(fn);
@@ -611,7 +602,7 @@ function suspendingExports(funcIris, imports, exports, inits, heapIndex) {
   // A call through a function value can wait when some function of that
   // signature, taken as a value somewhere, can.
   const byName = new Map(funcIris.map((fn) => [fn.name, fn]));
-  const taken = new Set(funcIris.flatMap((fn) => fn.body.filter((ins) => ins.op === "ref.func").map((ins) => ins.func)));
+  const taken = new Set(funcIris.flatMap((fn) => fn.body.filter((ins) => ins.op === OP["ref.func"]).map((ins) => ins.x)));
   const signatureOf = (name) => {
     const key = byName.get(name)?.sigKey;
     return key ? heapIndex.get(key) : undefined;
@@ -623,9 +614,9 @@ function suspendingExports(funcIris, imports, exports, inits, heapIndex) {
     for (const fn of funcIris) {
       if (suspends.has(fn.name)) continue;
       const can = fn.body.some((ins) =>
-        (ins.op === "call_import" && waits.has(ins.importKey)) ||
-        ((ins.op === "call" || ins.op === "return_call") && suspends.has(ins.func)) ||
-        ((ins.op === "call_ref" || ins.op === "return_call_ref") && (waitingSignatures.has(ins.typeIdx) || waitingSignatures.has(undefined))));
+        (ins.op === OP["call_import"] && waits.has(ins.x)) ||
+        ((ins.op === OP["call"] || ins.op === OP["return_call"]) && suspends.has(ins.x)) ||
+        ((ins.op === OP["call_ref"] || ins.op === OP["return_call_ref"]) && (waitingSignatures.has(ins.a) || waitingSignatures.has(undefined))));
       if (can) {
         suspends.add(fn.name);
         changed = true;

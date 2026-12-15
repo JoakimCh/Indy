@@ -1,7 +1,10 @@
 import { u32, u64, s32, s64, f32, f64, bytes, vec, name, section, concatBytes } from "./encode.js";
 import { typeName, isNullable, isVector, reprType } from "../compiler/types.js";
 import { heapTypeKey, heapTypeGroups, heapTypeIndices } from "./heap-types.js";
-import { IMM, opOf } from "./ops.js";
+import { IMM, OP, OP_LIST } from "./ops.js";
+
+const IF = OP["if"];
+const REF_FUNC = OP["ref.func"];
 
 /** Where a module with `memory … shared` imports its memory from. */
 export const SHARED_MEMORY = { module: "indy:thread", name: "memory" };
@@ -112,7 +115,7 @@ export function assemble(ir, options = {}) {
     fn.typeIdx = fn.sigKey ? heapTypes.get(fn.sigKey) : addFuncTypeAtEnd(fn.params, results);
     // An if that gives a tuple names a function type for its results.
     for (const ins of fn.body) {
-      if (ins.op === "if" && ins.result?.kind === "tuple") ins.blockTypeIdx = addFuncTypeAtEnd([], ins.result.elements);
+      if (ins.op === IF && ins.x?.kind === "tuple") ins.a = addFuncTypeAtEnd([], ins.x.elements);
     }
   }
 
@@ -230,7 +233,7 @@ export function assemble(ir, options = {}) {
   parts.push(new Uint8Array(section(7, exportSection)));
   if (ir.start) parts.push(new Uint8Array(section(8, u32(context.funcIndex[ir.start]))));
   // Functions used as values (ref.func) must be declared in an element segment.
-  const referenced = [...new Set(ir.functions.flatMap((fn) => fn.body.filter((ins) => ins.op === "ref.func").map((ins) => ins.func)))];
+  const referenced = [...new Set(ir.functions.flatMap((fn) => fn.body.filter((ins) => ins.op === REF_FUNC).map((ins) => ins.x)))];
   if (referenced.length) {
     const declared = bytes(0x03, 0x00, ...vec(referenced, (f) => u32(context.funcIndex[f])));
     parts.push(new Uint8Array(section(9, vec([declared], (b) => b))));
@@ -322,10 +325,11 @@ function encodeBody(fn, ctx, lineMarks = []) {
   let col = 0;
   let file = null;
   for (const ins of fn.body) {
-    if (ins.line !== undefined) {
-      line = ins.line;
-      col = ins.col ?? 1;
-      file = ins.file ?? null;
+    const pos = ins.pos;
+    if (pos !== null) {
+      line = pos.line;
+      col = pos.col ?? 1;
+      file = pos.file ?? null;
     }
     if (line !== lastLine || file !== lastFile) {
       marks.push({ fn: fnIndex, offset: code.length, line, col, file });
@@ -353,86 +357,79 @@ function encodeLocalType(t, heapTypes) {
  * align and offset, with the memory's index between them when it is not
  * the first memory: bit 6 of the alignment says an index follows.
  */
-function memarg(ins, align) {
-  const a = ins.align ?? align;
-  const offset = ins.offset ?? 0;
-  if (!ins.mem) return [...u32(a), ...u32(offset)];
-  return [...u32(a | 0x40), ...u32(ins.mem), ...u32(offset)];
+function memarg(ins) {
+  if (!ins.x) return [...u32(ins.b), ...u32(ins.a)];
+  return [...u32(ins.b | 0x40), ...u32(ins.x), ...u32(ins.a)];
 }
 
 /** Types select takes in its plain form; references need the typed one. */
 const SELECT_PLAIN = new Set(["i32", "u32", "i64", "u64", "f32", "f64", "bool", "enum", "memview", "memslice"]);
 
 function encodeInstr(ins, ctx) {
-  const op = opOf(ins.op);
+  const op = OP_LIST[ins.op];
   const head = op.head;
   switch (op.imm) {
     case IMM.NONE:
       return head;
     case IMM.I32:
-      return bytes(head, s32(ins.value));
+      return bytes(head, s32(ins.x));
     case IMM.I64:
-      return bytes(head, s64(ins.value));
+      return bytes(head, s64(ins.x));
     case IMM.F32:
-      return bytes(head, f32(ins.value));
+      return bytes(head, f32(ins.x));
     case IMM.F64:
-      return bytes(head, f64(ins.value));
+      return bytes(head, f64(ins.x));
     case IMM.LOCAL:
-      return bytes(head, u32(ins.index));
-    case IMM.GLOBAL:
-      return bytes(head, u32(ctx.globalIndex.get(ins.gid)));
-    case IMM.STRING:
-      return bytes(head, u32(ctx.stringGlobalIndex.get(ins.value)));
-    case IMM.FUNC:
-      return bytes(head, u32(ctx.funcIndex[ins.func]));
-    case IMM.IMPORT:
-      return bytes(head, u32(ctx.importIndex[ins.importKey]));
     case IMM.DEPTH:
-      return bytes(head, u32(ins.depth));
     case IMM.TYPE:
-      return bytes(head, u32(ins.typeIdx));
+      return bytes(head, u32(ins.a));
+    case IMM.GLOBAL:
+      return bytes(head, u32(ctx.globalIndex.get(ins.x)));
+    case IMM.STRING:
+      return bytes(head, u32(ctx.stringGlobalIndex.get(ins.x)));
+    case IMM.FUNC:
+      return bytes(head, u32(ctx.funcIndex[ins.x]));
+    case IMM.IMPORT:
+      return bytes(head, u32(ctx.importIndex[ins.x]));
     case IMM.TYPE_FIELD:
-      return bytes(head, u32(ins.typeIdx), u32(ins.fieldIdx));
     case IMM.TYPE_ARITY:
-      return bytes(head, u32(ins.typeIdx), u32(ins.arity));
     case IMM.ARRAY_COPY:
-      return bytes(head, u32(ins.typeIdx), u32(ins.srcTypeIdx ?? ins.typeIdx));
+      return bytes(head, u32(ins.a), u32(ins.b));
     case IMM.CAST:
-      return bytes(op.prefix, u32(op.code + (ins.nullable ? 1 : 0)), s32(ins.typeIdx));
+      return bytes(op.prefix, u32(op.code + ins.b), s32(ins.a));
     case IMM.REF_NULL:
-      if (ins.heap === "extern") return bytes(head, HEAP_EXTERN);
-      return bytes(head, s32(ins.typeIdx));
+      if (ins.x === "extern") return bytes(head, HEAP_EXTERN);
+      return bytes(head, s32(ins.a));
     case IMM.MEMARG:
-      return bytes(head, memarg(ins, op.align));
     case IMM.MEMARG_EXACT:
-      return bytes(head, memarg(ins, ins.align));
+      return bytes(head, memarg(ins));
     case IMM.MEMORY:
-      return bytes(head, u32(ins.mem ?? 0));
+      return bytes(head, u32(ins.x ?? 0));
     case IMM.MEMORY_COPY:
       // The memory copied into, then the one copied from.
-      return bytes(head, u32(ins.mem ?? 0), u32(ins.srcMem ?? ins.mem ?? 0));
+      return bytes(head, u32(ins.x ?? 0), u32(ins.b !== -1 ? ins.b : (ins.x ?? 0)));
     case IMM.LANE:
-      return bytes(head, ins.lane);
+      return bytes(head, ins.a);
     case IMM.SHUFFLE:
-      return bytes(head, ins.lanes);
+      return bytes(head, ins.x);
     case IMM.SELECT: {
-      const t = ins.type;
+      const t = ins.x;
       if (!t || typeof t === "string" || SELECT_PLAIN.has(t.kind)) return head;
       return bytes(0x1c, 0x01, encodeValType(t, ctx.heapTypes));
     }
     case IMM.BLOCK:
-      return bytes(head, ins.result ? encodeValType(ins.result, ctx.heapTypes) : 0x40);
+      return bytes(head, ins.x ? encodeValType(ins.x, ctx.heapTypes) : 0x40);
     case IMM.LOOP:
       return bytes(head, 0x40);
     case IMM.IF:
-      if (ins.blockTypeIdx !== undefined) return bytes(head, s32(ins.blockTypeIdx));
-      return bytes(head, ins.result ? encodeValType(ins.result, ctx.heapTypes) : 0x40);
+      if (ins.a !== -1) return bytes(head, s32(ins.a));
+      return bytes(head, ins.x ? encodeValType(ins.x, ctx.heapTypes) : 0x40);
     case IMM.TRY_TABLE:
       // Each catch here is "catch tag label": the thrown value goes to the label.
-      return bytes(head, 0x40, u32(ins.catches.length), ins.catches.flatMap((c) => [0x00, ...u32(ctx.tagIndex[c.tag]), ...u32(c.depth)]));
+      return bytes(head, 0x40, u32(ins.x.length), ins.x.flatMap((c) => [0x00, ...u32(ctx.tagIndex[c.tag]), ...u32(c.depth)]));
     case IMM.FENCE:
       return bytes(head, 0x00);
     default:
-      throw new Error(`unencoded instruction ${ins.op}`);
+      throw new Error(`unencoded instruction ${op.name}`);
   }
 }

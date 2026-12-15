@@ -7,7 +7,8 @@
 import { u32, s32, s64, f64, bytes, section } from "../src/wasm/encode.js";
 import { assemble } from "../src/wasm/assemble.js";
 import { COMPILE_OPTIONS } from "../src/host.js";
-import { OPS, IMM, PURE_OPS } from "../src/wasm/ops.js";
+import { OPS, OP_LIST, IMM } from "../src/wasm/ops.js";
+import { toInsBody } from "../src/compiler/ins.js";
 
 let failed = 0;
 
@@ -64,6 +65,8 @@ function voidMain(body, extras = {}) {
 function mustValidate(name, ir) {
   let bytesOut;
   try {
+    // The bodies here are written in the emitters' object form.
+    for (const fn of ir.functions) fn.body = toInsBody(fn.body);
     bytesOut = assemble(ir);
   } catch (e) {
     fail(name, `assemble threw: ${e.message || e}`);
@@ -323,7 +326,8 @@ mustValidate(
     if (op.pure && !(Number.isInteger(op.pops) && Number.isInteger(op.pushes))) problems.push(`${op.name} is pure without a stack effect`);
   }
   assert("op table: one op per opcode, complete entries", problems.length === 0, problems.join("; "));
-  assert("op table: pure ops each push one value", [...PURE_OPS.values()].every((e) => e.pushes === 1));
+  assert("op table: pure ops each push one value", OP_LIST.filter((op) => op.pure).every((op) => op.pushes === 1));
+  assert("op table: numbered in order", OP_LIST.every((op, i) => op.id === i && OPS.get(op.name) === op));
 }
 
 console.log(failed ? `\n${failed} failed` : "\nall assembler tests passed");

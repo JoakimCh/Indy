@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import Indy, { compile, instantiateIndy } from "../src/indy.js";
 import { createJsStep } from "../examples/lab/web_swarm.js";
+import { plain } from "../src/compiler/ins.js";
 
 const operations = ["add", "sub", "mul", "div", "eq", "ne", "lt", "le", "gt", "ge"];
 const source = `
@@ -70,7 +71,7 @@ export fn tail(length: i32, at: i32) -> f32
 for (const optimize of [false, true]) {
   const compiled = compile(source, { optimize });
   assert.match(compiled.wat, /f32x4\.replace_lane 1/);
-  const instructions = compiled.ir.functions.find(({ name }) => name === "complete_groups").body;
+  const instructions = compiled.ir.functions.find(({ name }) => name === "complete_groups").body.map(plain);
   assert.equal(instructions.some(({ op }) => op === "i64.gt_u"), !optimize);
   const { exports: wasm } = await instantiateIndy(compiled.bytes);
   assert.equal(wasm.reserve(), 1);

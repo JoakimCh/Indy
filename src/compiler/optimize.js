@@ -1,5 +1,31 @@
 import { asNullable, refNeedsInit, wasmKind } from "./types.js";
 import { cleanupFunction } from "./cleanup.js";
+import { Ins, OP } from "./ins.js";
+
+const CALL = OP["call"];
+const REF_FUNC = OP["ref.func"];
+const LOCAL_GET = OP["local.get"];
+const LOCAL_SET = OP["local.set"];
+const LOCAL_TEE = OP["local.tee"];
+const BLOCK = OP["block"];
+const LOOP = OP["loop"];
+const IF = OP["if"];
+const END = OP["end"];
+const BR = OP["br"];
+const RETURN = OP["return"];
+const DROP = OP["drop"];
+const STRUCT_NEW = OP["struct.new"];
+const STRUCT_GET = OP["struct.get"];
+const REF_AS_NON_NULL = OP["ref.as_non_null"];
+const UNREACHABLE = OP["unreachable"];
+const I32_CONST = OP["i32.const"];
+const I64_CONST = OP["i64.const"];
+const I32_MUL = OP["i32.mul"];
+const I64_MUL = OP["i64.mul"];
+
+const opens = (op) => op === BLOCK || op === LOOP || op === IF;
+const isLocal = (op) => op === LOCAL_GET || op === LOCAL_SET || op === LOCAL_TEE;
+const nonNull = () => new Ins(REF_AS_NON_NULL);
 
 const MAX_CALLEE_INSTRUCTIONS = 100;
 const MAX_INLINE_GROWTH = 512;
@@ -12,8 +38,8 @@ function callSites(funcIris) {
   const taken = new Set();
   for (const fn of funcIris) {
     for (const ins of fn.body) {
-      if (ins.op === "call") calls.set(ins.func, (calls.get(ins.func) ?? 0) + 1);
-      else if (ins.op === "ref.func") taken.add(ins.func);
+      if (ins.op === CALL) calls.set(ins.x, (calls.get(ins.x) ?? 0) + 1);
+      else if (ins.op === REF_FUNC) taken.add(ins.x);
     }
   }
   return { calls, taken };
@@ -30,11 +56,11 @@ function readBeforeWrite(fn) {
   const early = new Set();
   let depth = 0;
   for (const ins of fn.body) {
-    if (ins.op === "block" || ins.op === "loop" || ins.op === "if") depth++;
-    else if (ins.op === "end") depth--;
-    else if (ins.index >= fn.params.length && !written.has(ins.index)) {
-      if (ins.op === "local.get") early.add(ins.index);
-      else if ((ins.op === "local.set" || ins.op === "local.tee") && depth === 0) written.add(ins.index);
+    if (opens(ins.op)) depth++;
+    else if (ins.op === END) depth--;
+    else if (isLocal(ins.op) && ins.a >= fn.params.length && !written.has(ins.a)) {
+      if (ins.op === LOCAL_GET) early.add(ins.a);
+      else if (depth === 0) written.add(ins.a);
     }
   }
   return early;
@@ -53,7 +79,7 @@ function zeroInits(fn, map) {
   for (const local of readBeforeWrite(fn)) {
     const kind = wasmKind(fn.allLocals[local].type);
     if (!Object.hasOwn(ZERO, kind)) return null;
-    out.push({ op: `${kind}.const`, value: ZERO[kind] }, { op: "local.set", index: map[local] });
+    out.push(new Ins(OP[`${kind}.const`], 0, 0, ZERO[kind]), new Ins(LOCAL_SET, map[local]));
   }
   return out;
 }
@@ -66,7 +92,7 @@ function inlineSmallFunctions(funcIris, roots) {
     const { calls, taken } = callSites(funcIris);
     const candidates = new Map();
     const inlinable = (fn) => fn.body.length > 0 && !fn.opaque && !fn.extraResults?.length && fn.returnType.kind !== "tuple" &&
-      !fn.body.some((ins) => ins.op === "call" && ins.func === fn.name) && zeroInits(fn, fn.allLocals.map((_, i) => i)) !== null;
+      !fn.body.some((ins) => ins.op === CALL && ins.x === fn.name) && zeroInits(fn, fn.allLocals.map((_, i) => i)) !== null;
     for (const fn of funcIris) {
       if (inlinable(fn) && fn.body.length <= MAX_CALLEE_INSTRUCTIONS) candidates.set(fn.name, { ...fn, allLocals: fn.allLocals.slice() });
     }
@@ -76,7 +102,7 @@ function inlineSmallFunctions(funcIris, roots) {
     for (const fn of funcIris) {
       const single = roots && !roots.has(fn.name) && !taken.has(fn.name) && calls.get(fn.name) === 1 &&
         fn.body.length <= MAX_SINGLE_CALLEE_INSTRUCTIONS && inlinable(fn);
-      if (!single || fn.body.some((ins) => ins.op === "call" && candidates.has(ins.func) && !candidates.get(ins.func).single)) continue;
+      if (!single || fn.body.some((ins) => ins.op === CALL && candidates.has(ins.x) && !candidates.get(ins.x).single)) continue;
       candidates.set(fn.name, { ...fn, allLocals: fn.allLocals.slice(), single: true });
     }
     let changed = false;
@@ -86,16 +112,16 @@ function inlineSmallFunctions(funcIris, roots) {
       // Constructs open at each point, to tell whether a call is in a loop.
       const open = [];
       for (const ins of caller.body) {
-        if (ins.op === "block" || ins.op === "loop" || ins.op === "if") open.push(ins.op);
-        else if (ins.op === "end") open.pop();
-        if (ins.op === "call" && ins.func !== caller.name) {
-          const callee = candidates.get(ins.func);
+        if (opens(ins.op)) open.push(ins.op);
+        else if (ins.op === END) open.pop();
+        if (ins.op === CALL && ins.x !== caller.name) {
+          const callee = candidates.get(ins.x);
           if (callee) {
             // Each return adds at most one instruction when rewritten.
             const cost = 2 * callee.body.length + callee.params.length + 3;
             // A large body inside a hot loop crowds the loop, and V8 runs it
             // slower than the call (measured on the AES kernel).
-            const single = callee.single && (callee.body.length <= MAX_CALLEE_INSTRUCTIONS || !open.includes("loop"));
+            const single = callee.single && (callee.body.length <= MAX_CALLEE_INSTRUCTIONS || !open.includes(LOOP));
             if (single || cost <= growthLeft[index]) {
               const expanded = expandInline(caller, callee);
               if (!single) growthLeft[index] -= expanded.length - 1;
@@ -119,10 +145,10 @@ function expandInline(caller, callee) {
   // before Wasm lets it be read, which the checker cannot see through the
   // copy. The copy's locals are nullable instead, and each read is cast back.
   const map = [];
-  const nonNull = new Set();
+  const notNull = new Set();
   const alloc = (type) => {
     const index = caller.allLocals.length;
-    if (refNeedsInit(type)) nonNull.add(index);
+    if (refNeedsInit(type)) notNull.add(index);
     caller.allLocals.push({ name: `$inl${index}`, type: refNeedsInit(type) ? asNullable(type) : type, mutable: true });
     return index;
   };
@@ -130,52 +156,52 @@ function expandInline(caller, callee) {
   const retLocal = callee.returnType.kind === "void" ? null : alloc(callee.returnType);
   const seq = [];
   for (let i = callee.params.length - 1; i >= 0; i--) {
-    seq.push({ op: "local.set", index: map[i] });
+    seq.push(new Ins(LOCAL_SET, map[i]));
   }
   seq.push(...zeroInits(callee, map));
-  seq.push({ op: "block" });
+  seq.push(new Ins(BLOCK));
   let depth = 1;
   for (const ins of callee.body) {
-    if (ins.op === "block" || ins.op === "loop" || ins.op === "if") {
+    if (opens(ins.op)) {
       depth++;
       seq.push(ins);
       continue;
     }
-    if (ins.op === "end") {
+    if (ins.op === END) {
       depth--;
       seq.push(ins);
       continue;
     }
-    if (ins.op === "return") {
-      if (retLocal != null) seq.push({ op: "local.set", index: retLocal });
-      seq.push({ op: "br", depth: depth - 1 });
+    if (ins.op === RETURN) {
+      if (retLocal != null) seq.push(new Ins(LOCAL_SET, retLocal));
+      seq.push(new Ins(BR, depth - 1));
       continue;
     }
-    if (ins.op === "local.get" || ins.op === "local.set" || ins.op === "local.tee") {
-      seq.push({ ...ins, index: map[ins.index] });
-      if (ins.op !== "local.set" && nonNull.has(map[ins.index])) seq.push({ op: "ref.as_non_null" });
+    if (isLocal(ins.op)) {
+      seq.push(ins.withA(map[ins.a]));
+      if (ins.op !== LOCAL_SET && notNull.has(map[ins.a])) seq.push(nonNull());
       continue;
     }
     seq.push(ins);
   }
   // A body may also end with its value on the stack, not in a return.
   // (After a return the code is unreachable, where this set is still valid.)
-  if (retLocal != null) seq.push({ op: "local.set", index: retLocal });
-  seq.push({ op: "end" });
+  if (retLocal != null) seq.push(new Ins(LOCAL_SET, retLocal));
+  seq.push(new Ins(END));
   if (retLocal != null) {
-    seq.push({ op: "local.get", index: retLocal });
-    if (nonNull.has(retLocal)) seq.push({ op: "ref.as_non_null" });
+    seq.push(new Ins(LOCAL_GET, retLocal));
+    if (notNull.has(retLocal)) seq.push(nonNull());
   }
   return seq;
 }
 
 function mulByConst(kind, k, scratch) {
   const bits = kind === "i64" ? 64 : 32;
-  const add = `${kind}.add`;
-  const sub = `${kind}.sub`;
-  const shl = `${kind}.shl`;
-  const con = (n) => ({ op: `${kind}.const`, value: kind === "i64" ? BigInt(n) : n | 0 });
-  if (k === 0n) return [{ op: "drop" }, con(0)];
+  const add = () => new Ins(OP[`${kind}.add`]);
+  const sub = () => new Ins(OP[`${kind}.sub`]);
+  const shl = () => new Ins(OP[`${kind}.shl`]);
+  const con = (n) => new Ins(OP[`${kind}.const`], 0, 0, kind === "i64" ? BigInt(n) : n | 0);
+  if (k === 0n) return [new Ins(DROP), con(0)];
   if (k === 1n) return [];
   if (k > 1n && (k & (k - 1n)) === 0n) {
     let sh = 0;
@@ -185,27 +211,15 @@ function mulByConst(kind, k, scratch) {
       sh++;
     }
     if (sh >= bits) return null;
-    return [con(sh), { op: shl }];
+    return [con(sh), shl()];
   }
   for (let sh = 1; sh < bits; sh++) {
     const p = 1n << BigInt(sh);
     if (p + 1n === k) {
-      return [
-        { op: "local.tee", index: scratch() },
-        con(sh),
-        { op: shl },
-        { op: "local.get", index: scratch() },
-        { op: add },
-      ];
+      return [new Ins(LOCAL_TEE, scratch()), con(sh), shl(), new Ins(LOCAL_GET, scratch()), add()];
     }
     if (p - 1n === k && sh > 1) {
-      return [
-        { op: "local.tee", index: scratch() },
-        con(sh),
-        { op: shl },
-        { op: "local.get", index: scratch() },
-        { op: sub },
-      ];
+      return [new Ins(LOCAL_TEE, scratch()), con(sh), shl(), new Ins(LOCAL_GET, scratch()), sub()];
     }
   }
   return null;
@@ -226,16 +240,16 @@ function strengthReduce(fn) {
   for (let i = 0; i < body.length; i++) {
     const a = body[i];
     const b = body[i + 1];
-    if (a?.op === "i32.const" && b?.op === "i32.mul") {
-      const repl = mulByConst("i32", BigInt(a.value | 0), () => scratchIdx("i32"));
+    if (a?.op === I32_CONST && b?.op === I32_MUL) {
+      const repl = mulByConst("i32", BigInt(a.x | 0), () => scratchIdx("i32"));
       if (repl) {
         out.push(...repl);
         i++;
         continue;
       }
     }
-    if (a?.op === "i64.const" && b?.op === "i64.mul") {
-      const repl = mulByConst("i64", BigInt(a.value), () => scratchIdx("i64"));
+    if (a?.op === I64_CONST && b?.op === I64_MUL) {
+      const repl = mulByConst("i64", BigInt(a.x), () => scratchIdx("i64"));
       if (repl) {
         out.push(...repl);
         i++;
@@ -254,7 +268,7 @@ function strengthReduce(fn) {
  * by a struct.get (or is such a copy). Option and Result values that a small
  * function returns and its caller matches on then cost no allocation.
  */
-const SIMPLE_PUSH = new Set(["i32.const", "i64.const", "f32.const", "f64.const", "local.get", "ref.null"]);
+const SIMPLE_PUSH = new Set(["i32.const", "i64.const", "f32.const", "f64.const", "local.get", "ref.null"].map((name) => OP[name]));
 
 /**
  * An inlined call binds its parameters last first: local.get a, [ref.as_non_null],
@@ -267,19 +281,19 @@ function untangleArguments(body, candidates) {
   const out = [];
   for (let i = 0; i < body.length; i++) {
     const ins = body[i];
-    if (ins.op === "local.get" && candidates.has(ins.index)) {
+    if (ins.op === LOCAL_GET && candidates.has(ins.a)) {
       let j = i + 1;
-      const nonNull = body[j]?.op === "ref.as_non_null";
-      if (nonNull) j++;
+      const castBack = body[j]?.op === REF_AS_NON_NULL;
+      if (castBack) j++;
       let n = 0;
       while (SIMPLE_PUSH.has(body[j + n]?.op)) n++;
       const sets = body.slice(j + n, j + 2 * n + 1);
-      const targets = sets.map((x) => x.index);
-      if (n > 0 && sets.length === n + 1 && sets.every((x) => x.op === "local.set") &&
-          new Set(targets).size === targets.length && !targets.slice(0, n).includes(ins.index) &&
-          body.slice(j, j + n).every((x) => x.op !== "local.get" || !targets.includes(x.index))) {
+      const targets = sets.map((x) => (x.op === LOCAL_SET ? x.a : undefined));
+      if (n > 0 && sets.length === n + 1 && sets.every((x) => x.op === LOCAL_SET) &&
+          new Set(targets).size === targets.length && !targets.slice(0, n).includes(ins.a) &&
+          body.slice(j, j + n).every((x) => x.op !== LOCAL_GET || !targets.includes(x.a))) {
         out.push(...body.slice(j, j + 2 * n), ins);
-        if (nonNull) out.push({ op: "ref.as_non_null" });
+        if (castBack) out.push(nonNull());
         out.push(sets[n]);
         i = j + 2 * n;
         continue;
@@ -312,28 +326,28 @@ function scalarReplace(fn, heapTypes) {
     if (info.has(local)) info.get(local).bad = true;
   };
   // What reads the value of local.get at i: the index after any ref.as_non_null.
-  const reader = (i) => (body[i + 1]?.op === "ref.as_non_null" ? i + 2 : i + 1);
+  const reader = (i) => (body[i + 1]?.op === REF_AS_NON_NULL ? i + 2 : i + 1);
   for (let i = 0; i < body.length; i++) {
     const ins = body[i];
-    if (ins.op === "local.tee") bad(ins.index);
-    if (ins.op === "local.set" && info.has(ins.index)) {
+    if (ins.op === LOCAL_TEE) bad(ins.a);
+    if (ins.op === LOCAL_SET && info.has(ins.a)) {
       const prev = body[i - 1];
-      if (prev?.op === "struct.new") note(ins.index, prev.typeIdx);
-      else if (prev?.op === "unreachable") continue;
+      if (prev?.op === STRUCT_NEW) note(ins.a, prev.a);
+      else if (prev?.op === UNREACHABLE) continue;
       else {
         // A copy: local.get m [ref.as_non_null] local.set here.
-        const at = prev?.op === "ref.as_non_null" ? i - 2 : i - 1;
+        const at = prev?.op === REF_AS_NON_NULL ? i - 2 : i - 1;
         const from = body[at];
-        if (from?.op !== "local.get" || !info.has(from.index) || reader(at) !== i) bad(ins.index);
+        if (from?.op !== LOCAL_GET || !info.has(from.a) || reader(at) !== i) bad(ins.a);
       }
     }
-    if (ins.op === "local.get" && info.has(ins.index)) {
+    if (ins.op === LOCAL_GET && info.has(ins.a)) {
       const next = body[reader(i)];
-      if (next?.op === "struct.get") note(ins.index, next.typeIdx);
-      else if (next?.op === "local.set" && info.has(next.index)) {
-        info.get(ins.index).copies.add(next.index);
-        info.get(next.index).copies.add(ins.index);
-      } else bad(ins.index);
+      if (next?.op === STRUCT_GET) note(ins.a, next.a);
+      else if (next?.op === LOCAL_SET && info.has(next.a)) {
+        info.get(ins.a).copies.add(next.a);
+        info.get(next.a).copies.add(ins.a);
+      } else bad(ins.a);
     }
   }
   // A copy joins two locals: both qualify, with one struct type, or neither.
@@ -363,22 +377,22 @@ function scalarReplace(fn, heapTypes) {
   for (let i = 0; i < body.length; i++) {
     const ins = body[i];
     const next = body[i + 1];
-    if (ins.op === "struct.new" && next?.op === "local.set" && fields.has(next.index)) {
-      for (const f of [...fields.get(next.index)].reverse()) out.push({ op: "local.set", index: f.index });
+    if (ins.op === STRUCT_NEW && next?.op === LOCAL_SET && fields.has(next.a)) {
+      for (const f of [...fields.get(next.a)].reverse()) out.push(new Ins(LOCAL_SET, f.index));
       i++;
       continue;
     }
-    if (ins.op === "local.set" && fields.has(ins.index)) continue; // after unreachable
-    if (ins.op === "local.get" && fields.has(ins.index)) {
+    if (ins.op === LOCAL_SET && fields.has(ins.a)) continue; // after unreachable
+    if (ins.op === LOCAL_GET && fields.has(ins.a)) {
       const at = reader(i);
       const user = body[at];
-      if (user.op === "struct.get") {
-        const f = fields.get(ins.index)[user.fieldIdx];
-        out.push({ op: "local.get", index: f.index });
-        if (f.nonNull) out.push({ op: "ref.as_non_null" });
+      if (user.op === STRUCT_GET) {
+        const f = fields.get(ins.a)[user.b];
+        out.push(new Ins(LOCAL_GET, f.index));
+        if (f.nonNull) out.push(nonNull());
       } else {
-        const to = fields.get(user.index);
-        fields.get(ins.index).forEach((f, k) => out.push({ op: "local.get", index: f.index }, { op: "local.set", index: to[k].index }));
+        const to = fields.get(user.a);
+        fields.get(ins.a).forEach((f, k) => out.push(new Ins(LOCAL_GET, f.index), new Ins(LOCAL_SET, to[k].index)));
       }
       i = at;
       continue;
@@ -397,7 +411,7 @@ function reachable(functions, roots) {
     if (seen.has(name) || !byName.has(name)) return;
     seen.add(name);
     for (const ins of byName.get(name).body) {
-      if (ins.op === "call" || ins.op === "ref.func") visit(ins.func);
+      if (ins.op === CALL || ins.op === REF_FUNC) visit(ins.x);
     }
   };
   for (const name of roots) visit(name);

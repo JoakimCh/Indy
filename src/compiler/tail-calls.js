@@ -6,7 +6,22 @@
  * run in constant stack. Runs last, on the finished instructions.
  */
 
-const OPENS = new Set(["block", "loop", "if"]);
+import { Ins, OP } from "./ins.js";
+
+const BLOCK = OP["block"];
+const LOOP = OP["loop"];
+const IF = OP["if"];
+const ELSE = OP["else"];
+const END = OP["end"];
+const BR = OP["br"];
+const RETURN = OP["return"];
+const LOCAL_GET = OP["local.get"];
+const LOCAL_SET = OP["local.set"];
+const CALL = OP["call"];
+const CALL_REF = OP["call_ref"];
+const RETURN_CALL = OP["return_call"];
+const RETURN_CALL_REF = OP["return_call_ref"];
+const OPENS = new Set([BLOCK, LOOP, IF]);
 
 /**
  * Where control goes from each instruction that leaves a construct: for an
@@ -18,13 +33,13 @@ function jumps(body) {
   const open = [];
   body.forEach((ins, i) => {
     if (OPENS.has(ins.op)) open.push({ op: ins.op, waiting: [] });
-    else if (ins.op === "else") open.at(-1).waiting.push(i);
-    else if (ins.op === "br") {
-      const frame = open[open.length - 1 - ins.depth];
+    else if (ins.op === ELSE) open.at(-1).waiting.push(i);
+    else if (ins.op === BR) {
+      const frame = open[open.length - 1 - ins.a];
       if (!frame) return;
-      if (frame.op === "loop") target.set(i, null);
+      if (frame.op === LOOP) target.set(i, null);
       else frame.waiting.push(i);
-    } else if (ins.op === "end") {
+    } else if (ins.op === END) {
       const frame = open.pop();
       if (frame) for (const from of frame.waiting) target.set(from, i);
     }
@@ -44,9 +59,9 @@ function exitsFrom(body, target) {
   // Going backwards, where an `else` or a `br` goes is always already done.
   for (let p = body.length - 1; p >= 0; p--) {
     const op = body[p].op;
-    if (op === "return") exits[p] = true;
-    else if (op === "end" || op === "nop") exits[p] = exits[p + 1];
-    else if (op === "else" || op === "br") {
+    if (op === RETURN) exits[p] = true;
+    else if (op === END) exits[p] = exits[p + 1];
+    else if (op === ELSE || op === BR) {
       const end = target.get(p);
       exits[p] = end != null && exits[end + 1];
     }
@@ -62,9 +77,9 @@ function exitsFrom(body, target) {
 function returnsLocal(body, p, index, target, exits) {
   while (p < body.length) {
     const ins = body[p];
-    if (ins.op === "local.get") return ins.index === index && exits[p + 1];
-    if (ins.op === "end" || ins.op === "nop") p++;
-    else if (ins.op === "else" || ins.op === "br") {
+    if (ins.op === LOCAL_GET) return ins.a === index && exits[p + 1];
+    if (ins.op === END) p++;
+    else if (ins.op === ELSE || ins.op === BR) {
       const end = target.get(p);
       if (end == null) return false;
       p = end + 1;
@@ -93,16 +108,16 @@ export function useTailCalls(functions, heapTypes, resultKey) {
       if (exits[i + 1]) return true;
       // call f; local.set r; ... local.get r; return
       const next = body[i + 1];
-      return own !== "[]" && next?.op === "local.set" && returnsLocal(body, i + 2, next.index, target, exits);
+      return own !== "[]" && next?.op === LOCAL_SET && returnsLocal(body, i + 2, next.a, target, exits);
     };
     // A new instruction, not a changed one: inlining shares them between functions.
     body.forEach((ins, i) => {
-      if (ins.op === "call") {
-        const callee = byName.get(ins.func);
-        if (callee && keyOfReturn(callee.returnType) === own && inTail(i)) body[i] = { ...ins, op: "return_call" };
-      } else if (ins.op === "call_ref") {
-        const sig = heapTypes[ins.typeIdx];
-        if (sig?.kind === "func" && resultKey(sig.results) === own && inTail(i)) body[i] = { ...ins, op: "return_call_ref" };
+      if (ins.op === CALL) {
+        const callee = byName.get(ins.x);
+        if (callee && keyOfReturn(callee.returnType) === own && inTail(i)) body[i] = new Ins(RETURN_CALL, ins.a, ins.b, ins.x, ins.pos);
+      } else if (ins.op === CALL_REF) {
+        const sig = heapTypes[ins.a];
+        if (sig?.kind === "func" && resultKey(sig.results) === own && inTail(i)) body[i] = new Ins(RETURN_CALL_REF, ins.a, ins.b, ins.x, ins.pos);
       }
     });
   }

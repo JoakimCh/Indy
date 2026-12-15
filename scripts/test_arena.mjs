@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import Indy, { compile, instantiateIndy, COMPILE_OPTIONS } from "../src/indy.js";
 import { load } from "../src/indy-runtime.js";
+import { plain } from "../src/compiler/ins.js";
 
 // A slice index or range outside the slice panics, saying what was asked for.
 const OUTSIDE = /is outside 0\.\.|are outside 0\.\./;
@@ -226,7 +227,7 @@ for (const optimize of [true, false]) {
     }
   }
   assert.equal(wasm.folded(), 9);
-  const fold = ir.functions.find(({ name }) => name === "folded").body;
+  const fold = ir.functions.find(({ name }) => name === "folded").body.map(plain);
   assert.equal(fold.some(({ op }) => op === "i32.ge_u"), !optimize);
   assert.equal(fold.some(({ op, offset }) => op === "f32.store" && offset === 12), optimize);
   for (const [name, expected] of [

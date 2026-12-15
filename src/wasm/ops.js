@@ -4,7 +4,8 @@
  * it is pure. The assembler, the WAT printer and the optimizer's cleanup all
  * read this table, so they cannot disagree about an instruction.
  *
- * An entry is { name, prefix, code, head, imm, align, pops, pushes, pure }:
+ * An entry is { id, name, prefix, code, head, imm, align, pops, pushes, pure }:
+ *   id      the op's number: an instruction's op (see src/compiler/ins.js)
  *   prefix  null, or the byte before the opcode (0xfb GC, 0xfc misc, 0xfd
  *           SIMD, 0xfe threads); after a prefix the opcode is a LEB128 u32
  *   head    the bytes of prefix and opcode
@@ -55,11 +56,15 @@ export const IMM = {
 
 /** Every op, by name. */
 export const OPS = new Map();
+/** Every op, by number. */
+export const OP_LIST = [];
 
 function add(name, prefix, code, imm, pops, pushes, extra = {}) {
   if (OPS.has(name)) throw new Error(`op ${name} is listed twice`);
   const head = prefix === null ? [code] : [prefix, ...u32(code)];
-  OPS.set(name, { name, prefix, code, head, imm, align: extra.align ?? null, pops, pushes, pure: extra.pure ?? false });
+  const op = { id: OP_LIST.length, name, prefix, code, head, imm, align: extra.align ?? null, pops, pushes, pure: extra.pure ?? false };
+  OPS.set(name, op);
+  OP_LIST.push(op);
 }
 
 const plain = (name, code, pops, pushes, extra) => add(name, null, code, IMM.NONE, pops, pushes, extra);
@@ -281,5 +286,5 @@ export function opOf(name) {
   return op;
 }
 
-/** Ops with a fixed stack effect and no effect besides: { pops, pushes } by name. */
-export const PURE_OPS = new Map([...OPS.values()].filter((op) => op.pure).map((op) => [op.name, { pops: op.pops, pushes: op.pushes }]));
+/** Each op's number, by name. */
+export const OP = Object.freeze(Object.fromEntries(OP_LIST.map((op) => [op.name, op.id])));
