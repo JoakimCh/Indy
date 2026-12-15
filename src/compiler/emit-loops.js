@@ -1,4 +1,5 @@
 /** Wasm for loops: while, for over ranges, arrays, Lists, and Maps, with hoisting and unrolling. */
+import { SMALL } from "./optimize.js";
 import { typeError as err, typeName, conversionHint, tyI32, isLinearView, memViewStride, memViewElementType } from "./types.js";
 import { enumOf, indexMethod, typeOfExpr } from "./check-expressions.js";
 import { becomeMethodCall } from "./rewrite.js";
@@ -353,7 +354,7 @@ export function tryUnrollRange(stmt, ctxx, state) {
   const assigned = new Set();
   collectAssigned(stmt.body.stmts, assigned);
   if (assigned.has(stmt.name)) return false;
-  if (astSize(stmt.body, ctxx, state) * trips > UNROLL_BUDGET) return false;
+  if (astSize(stmt.body, ctxx, state) * trips > (ctxx.tools.small ? SMALL.unrollBudget : UNROLL_BUDGET)) return false;
   if (!indexesWith(stmt.body.stmts, counterNames(stmt.body.stmts, stmt.name), ctxx)) return false;
 
   const saved = saveBinding(env, localIndex, mutableLocals, stmt.name);

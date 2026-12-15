@@ -2,8 +2,8 @@
 /**
  * Differential fuzzing: random Indy programs, each written twice, once in Indy
  * and once as the JavaScript that means the same. A program passes when the
- * optimized build, the unoptimized build, and the JavaScript print the same
- * lines. The programs mix what the optimizer rewrites: small functions it
+ * optimized build, the unoptimized build, the build for small code and the
+ * JavaScript print the same lines. The programs mix what the optimizer rewrites: small functions it
  * inlines, Options it keeps in locals, List pipelines it fuses, mut variables
  * that lambdas capture, structs, generics, loops of every form, bools compared
  * with == and !=, formatted text, i64 and u64 arithmetic (as BigInt in the
@@ -74,11 +74,12 @@ async function check(seed) {
   const { indy, js } = new Program(seed).build();
   const expected = new Function(js)();
   const results = {};
-  for (const optimize of [true, false]) {
+  const modes = { optimized: true, unoptimized: false, small: "size" };
+  for (const [mode, optimize] of Object.entries(modes)) {
     try {
-      results[optimize ? "optimized" : "unoptimized"] = await runIndy(indy, optimize);
+      results[mode] = await runIndy(indy, optimize);
     } catch (error) {
-      return { seed, indy, js, why: `${optimize ? "optimized" : "unoptimized"} build failed: ${error.message.split("\n")[0]}` };
+      return { seed, indy, js, why: `${mode} build failed: ${error.message.split("\n")[0]}` };
     }
   }
   for (const [mode, lines] of Object.entries(results)) {
@@ -118,5 +119,5 @@ if (inWorker) {
     console.error(`\n${failures} fuzz programs disagree`);
     process.exit(1);
   }
-  console.log(`all ${count} fuzz programs agree in both builds and with JavaScript (${panics} end in a panic, ${jobs} ${jobs === 1 ? "thread" : "threads"})`);
+  console.log(`all ${count} fuzz programs agree in all three builds and with JavaScript (${panics} end in a panic, ${jobs} ${jobs === 1 ? "thread" : "threads"})`);
 }

@@ -58,6 +58,8 @@ for (const c of cases) {
     impls.push(await loadIndy(c));
     impls.push(await loadIndy(c, { optimize: false }));
     impls[1].kind = "Indy (unoptimized)";
+    impls.push(await loadIndy(c, { optimize: "size" }));
+    impls[2].kind = "Indy (small)";
   } catch (e) {
     failed++;
     console.error(`FAIL ${c.name}: Indy did not compile\n  ${e.message}`);

@@ -134,6 +134,8 @@ add(2, 3);
 node scripts/indy.mjs build examples/lab/web_bounce.indy --out-dir dist
 ```
 
+The build is optimized for speed. Add `--small` for one that favors small code: it unrolls no loops and copies fewer functions into their callers, which makes the hash and cipher kernels up to ten times smaller and about as fast as Clang's `-Os` ([docs/PERFORMANCE.md](docs/PERFORMANCE.md#small-builds-against-c)).
+
 While editing, you can compile from source:
 
 ```js
@@ -157,7 +159,7 @@ While you work, `node scripts/test_quick.mjs` (or `npm run test:quick`) runs eve
 
 The suite covers language behavior, compiler diagnostics, the Wasm encoder, host wiring, the CLI, the language server, the programs in the docs, random programs checked against a JavaScript twin, the playground page, the hash and cipher comparison, and every lab example. The playground check drives the page with jsdom, the one development dependency: run `npm install` once, or the check is skipped. CI installs it and runs every suite on each push and pull request.
 
-[tests/compare](tests/compare) holds thirteen hashes and ciphers, each written twice, once in Indy and once in C: FNV-1a, CRC-32, MurmurHash3, xxHash32, SipHash, MD5, SHA-1, SHA-256, SHA-512, SHA3-256, BLAKE2s, ChaCha20, and AES-128-CTR. `node scripts/test_compare.mjs` checks both versions against `node:crypto`, `zlib`, or a JavaScript reference at 35 input lengths. The C side runs when Clang and `wasm-ld` are installed. `node scripts/bench_compare.mjs` measures their throughput; see [Performance](docs/PERFORMANCE.md#hashes-and-ciphers-against-c). `node scripts/compare_wat.mjs` writes the Wasm of both sides as text to `dist/wat` and counts what each does.
+[tests/compare](tests/compare) holds thirteen hashes and ciphers, each written twice, once in Indy and once in C: FNV-1a, CRC-32, MurmurHash3, xxHash32, SipHash, MD5, SHA-1, SHA-256, SHA-512, SHA3-256, BLAKE2s, ChaCha20, and AES-128-CTR. `node scripts/test_compare.mjs` checks both versions against `node:crypto`, `zlib`, or a JavaScript reference at 35 input lengths. The C side runs when Clang and `wasm-ld` are installed. `node scripts/bench_compare.mjs` measures their throughput, and `--small` measures Indy's build for small code against Clang `-Os`; see [Performance](docs/PERFORMANCE.md#hashes-and-ciphers-against-c). `node scripts/compare_wat.mjs` writes the Wasm of both sides as text to `dist/wat` and counts what each does.
 
 `node scripts/bench.mjs` times four small kernels, recursive Fibonacci, an integer loop, a sieve, and Mandelbrot, in Indy, JavaScript, and, when the Wasm linker is installed, C. [Performance](docs/PERFORMANCE.md) has the results of all three benchmarks, and [design notes](docs/DESIGN.md) the language decisions, how the compiler is laid out, and what to stabilize next.
 

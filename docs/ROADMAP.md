@@ -25,6 +25,11 @@ What is planned next, as a checklist. A box is ticked in the commit that finishe
 - [x] **JS Promise Integration.** An `extern async fn` whose JavaScript returns a promise; Indy calls it like any function and the instance suspends until it settles. Only where the browser supports JSPI.
 - [x] **Multiple memories and memory64.** `memory scratch 1..N` adds a named memory beside the main one, reached as `scratch.load_i32(p)`, `scratch.copy_in(dst, src, n)` and so on, and exported to JavaScript under its name. `memory64 big 1..N` is one with `i64` addresses, for buffers past 4 GiB, and `memory64 1..N` makes the main memory 64-bit (its builtins take `i64` addresses; it has no views, slices or arena). A 32-bit named memory has views and slices too (`scratch.slice_f32(offset, n)`, of type `scratch.slice_f32`). A named memory has its own atomics (`counts.atomic_add_i32(p, 1)`) and can be `shared`, imported as `"indy:thread"` `"memory.counts"` and passed to `startThreads` as `memories`. The arena stays on the main memory.
 
+## Code size
+
+- [x] **A build for small code.** `indy compile --small`, `build --small`, or `optimize: "size"` keeps the optimizer's rewrites but copies no loop bodies, and copies a function into its callers only where that makes the module smaller, or where it is small and the call sits in a loop. The tests and examples are a quarter smaller than the default optimized build and 13% smaller than the unoptimized one. Every hash and cipher kernel is smaller than Clang `-Os`, and all but SHA-256 and SHA-512 run as fast. `test_lang`, `test_compare` and the differential fuzzer run every program in this build as well.
+- [ ] **SHA-2 in the small build.** Its round loop reads `K[i]` from a GC array with a bounds check, where C loads from linear memory, and moves eight words between locals each round. Const tables in linear memory when the program has a memory, and unrolling by the rotation's period (8 rounds) instead of fully, would close the rest.
+
 ## Compiler speed
 
 The stages of [IR_PLAN.md](IR_PLAN.md). Each leaves the output the same, as `scripts/check_same_output.mjs` checks.

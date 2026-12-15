@@ -215,7 +215,9 @@ export function lower(program, ctx, optimize, checkOnly = false) {
     funcIndex,
     heapTypes,
     funcs: ctx.funcs,
-    optimize,
+    optimize: !!optimize,
+    // An optimized build that favors small code: see SMALL in optimize.js.
+    small: optimize === "size",
     helper,
     boundary,
   });
@@ -429,7 +431,7 @@ export function lower(program, ctx, optimize, checkOnly = false) {
       const info = ctx.funcs.get(name);
       if (info.exported) roots.add(exportAs.get(name) ?? name);
     }
-    funcIris = optimizeFunctions(funcIris, heapTypes, roots, wasmValType);
+    funcIris = optimizeFunctions(funcIris, heapTypes, roots, wasmValType, { small: optimize === "size" });
   }
   {
     funcIris = retainUsedLibraryFunctions(funcIris);
@@ -810,7 +812,11 @@ export function lowerFunctionOnce(fn, ctx, tools, boxedNames, report) {
       loops: loops.splice(0),
       inlineReturn: fnState.inlineReturn,
       returnType: env.returnType,
+      inLoop: fnState.inLoop,
     };
+    // The caller's loops are out of reach of break and continue here, but the
+    // body still runs once per iteration.
+    fnState.inLoop = saved.inLoop || saved.loops.length > 0;
     env.types.clear();
     localIndex.clear();
     mutableLocals.clear();
@@ -851,6 +857,7 @@ export function lowerFunctionOnce(fn, ctx, tools, boxedNames, report) {
     ctx.aliases = saved.aliases;
     env.returnType = saved.returnType;
     fnState.inlineReturn = saved.inlineReturn;
+    fnState.inLoop = saved.inLoop;
     if (result !== null) {
       result.forEach((index, i) => {
         body.push(I.get(index));

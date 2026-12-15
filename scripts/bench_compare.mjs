@@ -8,6 +8,8 @@
  *   node scripts/bench_compare.mjs --size 65536    bytes per call (default 1 MiB)
  *   node scripts/bench_compare.mjs --write docs/PERFORMANCE.md   refresh its section
  *   node scripts/bench_compare.mjs --tiered       keep V8's baseline tier
+ *   node scripts/bench_compare.mjs --small        Indy's build for small code
+ *                                                 against Clang -Os
  *
  * By default every module compiles straight to V8's optimizing tier, so the
  * timings do not depend on when a function happens to tier up.
@@ -23,6 +25,8 @@ const option = (name) => {
 };
 const writePath = option("--write");
 const tiered = args.includes("--tiered");
+const small = args.includes("--small");
+const cFlags = small ? ["-Os", ...C_FLAGS.filter((f) => !/^-O/.test(f))] : C_FLAGS;
 if (!tiered) v8.setFlagsFromString("--no-liftoff");
 const size = Number(option("--size") ?? INPUT_MAX);
 const only = args.filter((a) => !a.startsWith("-"));
@@ -66,8 +70,8 @@ const rows = [];
 for (const c of cases) {
   const key = testKey(c);
   const want = hex(c.ref(data, key));
-  const indy = await loadIndy(c);
-  const cm = loadC(c);
+  const indy = await loadIndy(c, small ? { optimize: "size" } : {});
+  const cm = loadC(c, cFlags);
   for (const mod of [indy, cm]) {
     if (mod && hex(mod.digest(data, key)) !== want) {
       console.error(`${c.name}: ${mod.kind} result does not match the reference`);
@@ -81,11 +85,28 @@ for (const c of cases) {
   rows.push(row);
   console.log(
     `${c.name.padEnd(10)} Indy ${mbps(indyMs).toFixed(0).padStart(5)} MB/s` +
-      (cm ? `   C ${mbps(cMs).toFixed(0).padStart(5)} MB/s   Indy/C time ${(indyMs / cMs).toFixed(2)}×` : "   C skipped"),
+      (cm ? `   C ${mbps(cMs).toFixed(0).padStart(5)} MB/s   Indy/C time ${(indyMs / cMs).toFixed(2)}×` : "   C skipped") +
+      `   bytes Indy ${String(indy.size).padStart(5)}${cm ? `  C ${String(cm.size).padStart(5)}` : ""}`,
   );
 }
 
-if (writePath) {
+if (writePath && small) {
+  const mb = (ms) => (size / 1e6 / (ms / 1e3)).toFixed(0);
+  let md = `## Small builds against C
+
+The same kernels and method as above, with Indy's build for small code (\`indy compile --small\`, or \`optimize: "size"\`) against Clang \`${cFlags.join(" ")}\`. Node ${process.version}, ${new Date().toISOString().slice(0, 10)}.
+
+| Kernel | Indy MB/s | C MB/s | Indy / C | Indy bytes | C bytes |
+|---|---:|---:|---:|---:|---:|
+`;
+  for (const r of rows) {
+    md += `| ${r.c.title} | ${mb(r.indyMs)} | ${r.cMs ? mb(r.cMs) : "—"} | ${r.cMs ? (r.indyMs / r.cMs).toFixed(2) + "×" : "—"} | ${r.indySize.toLocaleString("en-US")} | ${r.cSize ? r.cSize.toLocaleString("en-US") : "—"} |\n`;
+  }
+  md += `
+A small build unrolls no loops, and copies a function into its callers only where that makes the module smaller, or where the function is small and the call sits in a loop: there a call costs more time than the copy costs bytes. Where Indy is slower, on SHA-256 and SHA-512, each round reads its constant from a GC array with a bounds check, while C loads it from linear memory. Re-run with \`node scripts/bench_compare.mjs --small --write docs/PERFORMANCE.md\`.\n`;
+  writeDocSection(writePath, "bench_compare_small", md);
+  console.log(`wrote ${writePath}`);
+} else if (writePath) {
   const mb = (ms) => (size / 1e6 / (ms / 1e3)).toFixed(0);
   let md = `## Hashes and ciphers against C
 

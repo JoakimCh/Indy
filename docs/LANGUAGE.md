@@ -320,7 +320,7 @@ inline fn square(x: f64) -> f64
   x * x
 ```
 
-An inline function cannot call itself, directly or through another inline function, and cannot be `export`. Without `inline`, an optimized build still copies small functions into their callers when that pays off, and moves a function that is called from only one place into that place, so most code does not need it.
+An inline function cannot call itself, directly or through another inline function, and cannot be `export`. Without `inline`, an optimized build still copies small functions into their callers when that pays off, and moves a function that is called from only one place into that place, so most code does not need it. A build for small code (`indy compile --small`) copies fewer: one no bigger than its call, one in a loop that is a dozen instructions or less, and one whose copies take less room than the function did. `inline fn` is copied in that build too.
 
 ### Several results
 

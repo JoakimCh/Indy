@@ -44,7 +44,8 @@ export function compileProgram(source, options) {
   let ir = null;
   let failure = null;
   try {
-    ir = lower(program, ctx, options.optimize !== false);
+    // optimize: "size" is an optimized build that favors small code.
+    ir = lower(program, ctx, options.optimize === "size" ? "size" : options.optimize !== false);
   } catch (e) {
     if (!(e instanceof TypeError)) throw e;
     failure = e;

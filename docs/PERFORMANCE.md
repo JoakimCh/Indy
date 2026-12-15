@@ -3,11 +3,12 @@
 Four benchmarks, each run in Node. C is compiled by Clang to `wasm32` and run in the same Node, so both languages reach the same V8 backend, and the differences come from the Wasm each compiler hands it.
 
 - [Hashes and ciphers against C](#hashes-and-ciphers-against-c): thirteen real kernels, written the same way in Indy and in C.
+- [Small builds against C](#small-builds-against-c): the same kernels from Indy's build for small code and Clang `-Os`.
 - [Small kernels against JavaScript and C](#small-kernels-against-javascript-and-c): four loops, one of them almost nothing but calls.
 - [Particles: layout and SIMD](#particles-layout-and-simd): one simulation step, in several data layouts and with SIMD.
 - [Swarm: Indy, JavaScript, and a shader](#swarm-indy-javascript-and-a-shader): particle life with a neighbor grid, against the same code in JavaScript and an all-pairs WebGL2 shader.
 
-The first two sections are written by their scripts, between the comments that mark them. Compile time is measured on its own, with `node scripts/bench_compile.mjs`.
+The first three sections are written by their scripts, between the comments that mark them. Compile time is measured on its own, with `node scripts/bench_compile.mjs`.
 
 <!-- begin: bench_compare -->
 ## Hashes and ciphers against C
@@ -50,6 +51,30 @@ Before these changes, SHA-3 took 3.7× as long as C, BLAKE2s 2.5×, and ChaCha20
 
 The sources are in [tests/compare](../tests/compare). Re-run with `node scripts/bench_compare.mjs`, or add `--write docs/PERFORMANCE.md` to refresh this section. To see why one side is faster, `node scripts/compare_wat.mjs` writes both modules as WAT to `dist/wat` and counts their instructions, locals, loads, stores, branches, and calls.
 <!-- end: bench_compare -->
+
+<!-- begin: bench_compare_small -->
+## Small builds against C
+
+The same kernels and method as above, with Indy's build for small code (`indy compile --small`, or `optimize: "size"`) against Clang `-Os -mbulk-memory`. Node v22.23.5, 2026-12-15.
+
+| Kernel | Indy MB/s | C MB/s | Indy / C | Indy bytes | C bytes |
+|---|---:|---:|---:|---:|---:|
+| FNV-1a 32 | 813 | 822 | 1.01× | 169 | 405 |
+| CRC-32 | 1057 | 1057 | 1.00× | 500 | 792 |
+| MurmurHash3 x86_32 | 3053 | 2743 | 0.90× | 366 | 624 |
+| xxHash32 | 6346 | 5949 | 0.94× | 535 | 835 |
+| SipHash-2-4 | 2305 | 2259 | 0.98× | 779 | 1,045 |
+| MD5 | 278 | 227 | 0.82× | 1,154 | 1,598 |
+| SHA-1 | 295 | 240 | 0.81× | 907 | 1,307 |
+| SHA-256 | 183 | 213 | 1.16× | 1,440 | 1,677 |
+| SHA-512 | 280 | 333 | 1.19× | 2,027 | 2,246 |
+| SHA3-256 | 376 | 377 | 1.00× | 1,646 | 2,128 |
+| BLAKE2s-256 | 352 | 352 | 1.00× | 1,943 | 2,131 |
+| ChaCha20 | 593 | 549 | 0.92× | 1,383 | 1,463 |
+| AES-128-CTR | 200 | 208 | 1.04× | 2,194 | 2,517 |
+
+A small build unrolls no loops, and copies a function into its callers only where that makes the module smaller, or where the function is small and the call sits in a loop: there a call costs more time than the copy costs bytes. Where Indy is slower, on SHA-256 and SHA-512, each round reads its constant from a GC array with a bounds check, while C loads it from linear memory. Re-run with `node scripts/bench_compare.mjs --small --write docs/PERFORMANCE.md`.
+<!-- end: bench_compare_small -->
 
 <!-- begin: bench -->
 ## Small kernels against JavaScript and C

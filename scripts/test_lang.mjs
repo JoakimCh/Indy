@@ -40,8 +40,8 @@ for (const file of cases) {
     continue;
   }
 
-  for (const optimize of [true, false]) {
-    const label = optimize ? file : `${file} (unoptimized)`;
+  for (const optimize of [true, false, "size"]) {
+    const label = optimize === true ? file : `${file} (${optimize ? "small" : "unoptimized"})`;
     try {
       const { bytes, neededEnv, exports } = compile(source, {
         file: join(dir, file),
@@ -81,7 +81,7 @@ for (const file of cases) {
         console.error(expected.replace(/^/gm, "    "));
         console.error("  actual:");
         console.error(actual.replace(/^/gm, "    "));
-      } else if (optimize) {
+      } else if (optimize === true) {
         console.log(`OK  ${file}`);
       }
     } catch (e) {

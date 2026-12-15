@@ -24,9 +24,10 @@ const commandOptions = {
     "no-meta": { type: "boolean" },
     "no-map": { type: "boolean" },
     debug: { type: "boolean" },
+    small: { type: "boolean" },
     stdout: { type: "boolean" },
   },
-  build: { "out-dir": { type: "string" }, "no-map": { type: "boolean" }, debug: { type: "boolean" } },
+  build: { "out-dir": { type: "string" }, "no-map": { type: "boolean" }, debug: { type: "boolean" }, small: { type: "boolean" } },
   fmt: {
     write: { type: "boolean", short: "w" },
     check: { type: "boolean" },
@@ -56,9 +57,11 @@ Commands:
       --no-map                Do not write <out>.wasm.map, the source map
       --debug                 Put function and local names in the .wasm, and
                               point it at its source map for browser DevTools
+      --small                 Optimize for small code: fewer copies of loop
+                              bodies and functions, usually a little slower
       --stdout                Write raw wasm bytes to stdout
 
-  build <file.indy> [--out-dir <dir>] [--no-map] [--debug]
+  build <file.indy> [--out-dir <dir>] [--no-map] [--debug] [--small]
       Compile into a directory as <name>.wasm + <name>.json + <name>.wasm.map
 
   lsp
@@ -74,7 +77,7 @@ Meta JSON (optional; host loadWasm can use it without inspecting the module):
 `);
 }
 
-function compileFile(file, { tests = false, debug = false, sourceMapUrl } = {}) {
+function compileFile(file, { tests = false, debug = false, small = false, sourceMapUrl } = {}) {
   const source = readFileSync(file, "utf8");
   const result = compile(source, {
     file: resolve(file),
@@ -82,6 +85,7 @@ function compileFile(file, { tests = false, debug = false, sourceMapUrl } = {}) 
     tests,
     debug,
     sourceMapUrl,
+    ...(small && { optimize: "size" }),
   });
   const meta = {
     source: basename(file),
@@ -222,7 +226,7 @@ function compileCommand(file, options) {
   const out = options.out ?? resolve(file.replace(/\.indy$/i, "") + ".wasm");
   const debug = !!options.debug;
   const withMap = !options.stdout && !options["no-map"];
-  const { bytes, wat, meta, sourceMap } = compileFile(file, { debug, sourceMapUrl: debug && withMap ? `${basename(out)}.map` : undefined });
+  const { bytes, wat, meta, sourceMap } = compileFile(file, { debug, small: !!options.small, sourceMapUrl: debug && withMap ? `${basename(out)}.map` : undefined });
 
   if (options.wat) {
     if (options.stdout) console.error(wat);
@@ -254,7 +258,7 @@ function compileCommand(file, options) {
 function build(file, outDir = "dist", options = {}) {
   const name = basename(file).replace(/\.indy$/i, "");
   const debug = !!options.debug;
-  const { bytes, meta, sourceMap } = compileFile(file, { debug, sourceMapUrl: debug && !options["no-map"] ? `${name}.wasm.map` : undefined });
+  const { bytes, meta, sourceMap } = compileFile(file, { debug, small: !!options.small, sourceMapUrl: debug && !options["no-map"] ? `${name}.wasm.map` : undefined });
   mkdirSync(outDir, { recursive: true });
   const wasmPath = join(outDir, `${name}.wasm`);
   writeFileSync(wasmPath, bytes);

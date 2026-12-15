@@ -28,6 +28,23 @@ const isLocal = (op) => op === LOCAL_GET || op === LOCAL_SET || op === LOCAL_TEE
 const nonNull = () => new Ins(REF_AS_NON_NULL);
 
 const MAX_CALLEE_INSTRUCTIONS = 100;
+/** The limits of an optimized build that favors small code (optimize: "size"). */
+export const SMALL = {
+  // A callee this small (instructions and parameters) costs no more than its call.
+  calleeInstructions: 4,
+  // What a function costs beyond its body: its type, its entry in the
+  // function and code sections, and its local declarations.
+  functionOverhead: 6,
+  // A callee up to this many instructions is still expanded in a loop, where
+  // the call would cost more time than the copy costs bytes.
+  loopCalleeInstructions: 12,
+  unrollBudget: 0,
+  // Syntax nodes of a function with mut parameters copied into its caller,
+  // outside and inside a loop.
+  mutExpandNodes: 40,
+  loopMutExpandNodes: 100,
+  lambdaExpandNodes: 300,
+};
 const MAX_INLINE_GROWTH = 512;
 // A function called from one place moves there whole, up to this size.
 const MAX_SINGLE_CALLEE_INSTRUCTIONS = 5000;
@@ -84,7 +101,7 @@ function zeroInits(fn, map) {
   return out;
 }
 
-function inlineSmallFunctions(funcIris, roots) {
+function inlineSmallFunctions(funcIris, roots, small = false) {
   const growthLeft = funcIris.map((fn) => Math.min(MAX_INLINE_GROWTH, Math.max(100, fn.body.length)));
   for (let pass = 0; pass < 6; pass++) {
     // Read one version of the callees per pass so declaration order doesn't
@@ -93,8 +110,24 @@ function inlineSmallFunctions(funcIris, roots) {
     const candidates = new Map();
     const inlinable = (fn) => fn.body.length > 0 && !fn.opaque && !fn.extraResults?.length && fn.returnType.kind !== "tuple" &&
       !fn.body.some((ins) => ins.op === CALL && ins.x === fn.name) && zeroInits(fn, fn.allLocals.map((_, i) => i)) !== null;
+    // A build that favors small code expands a callee no bigger than a call,
+    // or one that every call can take, so that it is dropped, when the copies
+    // cost less than the function did.
+    const smallEnough = (fn) => {
+      const size = fn.body.length + fn.params.length;
+      if (size <= SMALL.calleeInstructions) return true;
+      const count = calls.get(fn.name) ?? 0;
+      return roots && !roots.has(fn.name) && !taken.has(fn.name) && count * size <= fn.body.length + SMALL.functionOverhead + count;
+    };
     for (const fn of funcIris) {
-      if (inlinable(fn) && fn.body.length <= MAX_CALLEE_INSTRUCTIONS) candidates.set(fn.name, { ...fn, allLocals: fn.allLocals.slice() });
+      if (!inlinable(fn)) continue;
+      if (!small) {
+        if (fn.body.length <= MAX_CALLEE_INSTRUCTIONS) candidates.set(fn.name, { ...fn, allLocals: fn.allLocals.slice() });
+      } else if (smallEnough(fn)) {
+        candidates.set(fn.name, { ...fn, allLocals: fn.allLocals.slice() });
+      } else if (fn.body.length <= SMALL.loopCalleeInstructions) {
+        candidates.set(fn.name, { ...fn, allLocals: fn.allLocals.slice(), loopOnly: true });
+      }
     }
     // The one call of a function nothing else can reach: the function moves
     // there whole, and is dropped. It waits until its own small callees are
@@ -122,7 +155,10 @@ function inlineSmallFunctions(funcIris, roots) {
             // A large body inside a hot loop crowds the loop, and V8 runs it
             // slower than the call (measured on the AES kernel).
             const single = callee.single && (callee.body.length <= MAX_CALLEE_INSTRUCTIONS || !open.includes(LOOP));
-            if (single || cost <= growthLeft[index]) {
+            // A build that favors small code expands a callee that makes the
+            // module smaller, and a small one in a loop.
+            const fits = small ? !callee.loopOnly || open.includes(LOOP) : cost <= growthLeft[index];
+            if (single || fits) {
               const expanded = expandInline(caller, callee);
               if (!single) growthLeft[index] -= expanded.length - 1;
               next.push(...expanded);
@@ -422,7 +458,7 @@ function reachable(functions, roots) {
  * Optimizes the functions and returns those still needed. `roots` names the
  * functions the module exports; without it, every function stays.
  */
-export function optimizeFunctions(functions, heapTypes = null, roots = null, valTypeOf = null) {
+export function optimizeFunctions(functions, heapTypes = null, roots = null, valTypeOf = null, { small = false } = {}) {
   // Locals that may share a slot: those of one Wasm number type.
   const slotType = valTypeOf && ((t) => {
     try {
@@ -435,7 +471,7 @@ export function optimizeFunctions(functions, heapTypes = null, roots = null, val
   // Cleaned first, so a callee is measured at its real size.
   // An opaque helper (one with a try_table) is left exactly as written.
   for (const fn of functions) if (!fn.opaque) cleanupFunction(fn);
-  inlineSmallFunctions(functions, roots);
+  inlineSmallFunctions(functions, roots, small);
   // A function inlined into every caller is gone: the rest of the work is
   // only for those still called. (Cleanup can drop calls, never add one.)
   const live = roots ? reachable(functions, roots) : functions;

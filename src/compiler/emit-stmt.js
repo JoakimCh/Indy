@@ -1,4 +1,5 @@
 /** Wasm for statements: let, assignment, if, match, return, and calls expanded in place. */
+import { SMALL } from "./optimize.js";
 import { typeError as err, typeEquals, isAssignable, typeName, tyI32, isLinearView, memViewElementType, isNumeric, isInt, isWide, conversionHint, wasmKind, isNullable, asNullable, refNeedsInit, nullReps, storeValueType } from "./types.js";
 import { libraryStruct, optionArg, NO_VALUE_HINT, checkIndex, checkMatch, enumOf, isCatchAll, matchIsExhaustive, indexMethod, freeNames, subscriptAsIndex, typeOfExpr, noteType } from "./check-expressions.js";
 import { becomeMethodCall } from "./rewrite.js";
@@ -694,7 +695,10 @@ export function expandsAtCall(fn, state, tools) {
   const { fnState } = state;
   if (fnState.self === fn.name || fnState.inlining.includes(fn.name)) return false;
   fn.nodeCount ??= countNodes(fn.node.body);
-  return fn.nodeCount <= MUT_EXPAND_MAX_NODES;
+  if (!tools.small) return fn.nodeCount <= MUT_EXPAND_MAX_NODES;
+  // A build that favors small code still expands a small one in a loop.
+  const inLoop = state.loops.length > 0 || fnState.inLoop;
+  return fn.nodeCount <= (inLoop ? SMALL.loopMutExpandNodes : SMALL.mutExpandNodes);
 }
 
 // A call that passes a lambda straight to a small function is expanded in
@@ -708,7 +712,7 @@ export function inlinableLambdas(fn, call, receiver, state, tools) {
   if (!call.args.some((arg) => arg.kind === "Lambda" || (arg.kind === "Ident" && fnState.inlineLambdas?.has(state.localIndex.get(arg.name))))) return null;
   if (fnState.self === fn.name || fnState.inlining.includes(fn.name)) return null;
   fn.nodeCount ??= countNodes(fn.node.body);
-  if (fn.nodeCount > LAMBDA_EXPAND_MAX_NODES) return null;
+  if (fn.nodeCount > (tools.small ? SMALL.lambdaExpandNodes : LAMBDA_EXPAND_MAX_NODES)) return null;
   const offset = receiver ? 1 : 0;
   const names = new Set();
   const isLambda = (arg) => arg.kind === "Lambda" || (arg.kind === "Ident" && fnState.inlineLambdas?.has(state.localIndex.get(arg.name)));
