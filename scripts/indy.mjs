@@ -89,7 +89,9 @@ function compileFile(file, { tests = false, debug = false, sourceMapUrl } = {}) 
     exports: result.exports,
     bytes: result.bytes.length,
   };
-  return { ...result, meta };
+  // Keeps result's lazy wat: a spread would print it at once.
+  result.meta = meta;
+  return result;
 }
 
 function writeMeta(metaPath, meta) {

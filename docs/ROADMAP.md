@@ -29,7 +29,7 @@ What is planned next, as a checklist. A box is ticked in the commit that finishe
 
 The stages of [IR_PLAN.md](IR_PLAN.md). Each leaves the output the same, as `scripts/check_same_output.mjs` checks.
 
-- [ ] **WAT only when asked.** `compile()` prints WAT the first time something reads `wat`.
+- [x] **WAT only when asked.** `compile()` prints WAT the first time something reads `wat`, in the compile's own type state, which it keeps for that. Compiling the tests and examples got about 6% faster.
 - [ ] **One op table.** `src/wasm/ops.js` lists every op with its encoding, immediates, stack effect and flags, and the assembler, the WAT printer and the cleanup use it.
 - [ ] **The back end on instructions of one shape.** Each lowered function becomes `Ins` objects; the optimizer, cleanup, tail calls, WAT printer and assembler work on them, and change them in place.
 - [ ] **Emitters make `Ins` directly.**

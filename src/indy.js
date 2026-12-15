@@ -56,7 +56,7 @@ function wrapCompiled(source, compiled, instance) {
     sourceMap: compiled.sourceMap,
   });
   mod.source = source;
-  mod.wat = compiled.wat;
+  Object.defineProperty(mod, "wat", { get: () => compiled.wat, enumerable: true, configurable: true });
   return mod;
 }
 
@@ -67,7 +67,9 @@ export function compileCached(source) {
   const result = compileSource(source);
   entry = {
     bytes: result.bytes,
-    wat: result.wat,
+    get wat() {
+      return result.wat;
+    },
     neededEnv: result.neededEnv,
     exports: result.exports,
     sourceMap: result.sourceMap,

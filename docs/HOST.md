@@ -17,6 +17,8 @@ Exported as `compileOptions` from `src/indy-runtime.js` and `COMPILE_OPTIONS` fr
 
 Use `compile(source, { optimize: false })` to disable the optimizer when comparing compiler output or investigating a code generation issue.
 
+The result's `wat` is the module as WAT text. It is printed the first time you read it, so a compile that never looks at it does not pay for it.
+
 ## Two loaders
 
 | Module | Use when |

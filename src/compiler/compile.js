@@ -1,7 +1,7 @@
 /** The compiler's entry: source text in, a Wasm module (and its text, its source map, its tests) out. */
 import { parseSource } from "./parser.js";
 import { linkProgram } from "./link.js";
-import { TypeError, tyI32, tyF64, tyString, boundChecks, withCompileState, instantiateStruct, tyStruct } from "./types.js";
+import { TypeError, tyI32, tyF64, tyString, boundChecks, withCompileState, currentCompileState, instantiateStruct, tyStruct } from "./types.js";
 import { instantiateFunction } from "./generics.js";
 import { checkBounds } from "./check-expressions.js";
 import { ARENA_MODULE } from "./arena.js";
@@ -50,12 +50,9 @@ export function compileProgram(source, options) {
     failure = e;
   }
   // Assembled before the generic bodies are checked: that check makes types of its own.
-  let wat, bytes;
+  let bytes;
   const lines = [];
-  if (ir) {
-    wat = emitWat(ir);
-    bytes = assemble(ir, { lines, names: !!options.debug, sourceMappingURL: options.sourceMapUrl });
-  }
+  if (ir) bytes = assemble(ir, { lines, names: !!options.debug, sourceMappingURL: options.sourceMapUrl });
   const known = failure ? (failure.errors ?? [failure]) : [];
   const at = (e) => `${e.span?.file}:${e.span?.line}:${e.span?.col}`;
   const taken = new Set(known.map(at));
@@ -66,7 +63,16 @@ export function compileProgram(source, options) {
   const neededEnv = ir.imports.filter((im) => im.module === "env").map((im) => im.name);
   const exportNames = ir.exports.map((e) => e.name);
   const tests = options.tests ? (program.tests ?? []).map((fn) => ({ export: fn.name, name: fn.testName })) : [];
-  return { program, ir, wat, bytes, sourceMap, neededEnv, exports: exportNames, tests };
+  // The WAT text is printed the first time something reads it: most compiles
+  // never do. It reads how this compile stores types, so it runs in its state.
+  const state = currentCompileState();
+  let wat;
+  return {
+    program, ir, bytes, sourceMap, neededEnv, exports: exportNames, tests,
+    get wat() {
+      return (wat ??= withCompileState(() => emitWat(ir), state));
+    },
+  };
 }
 
 /**

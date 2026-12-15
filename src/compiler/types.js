@@ -349,15 +349,19 @@ export let nullReps = new Map();
  * Runs f with fresh per-compile tables (the two above), and puts the outer
  * ones back after, so one compile can run inside another.
  */
-export function withCompileState(f) {
+export function withCompileState(f, state = null) {
   const saved = [boundChecks, nullReps];
-  boundChecks = [];
-  nullReps = new Map();
+  [boundChecks, nullReps] = state ?? [[], new Map()];
   try {
     return f();
   } finally {
     [boundChecks, nullReps] = saved;
   }
+}
+
+/** The state of the compile running now, for withCompileState to run more of it later. */
+export function currentCompileState() {
+  return [boundChecks, nullReps];
 }
 
 /** T, if t is an Option[T] stored as a nullable T. */
