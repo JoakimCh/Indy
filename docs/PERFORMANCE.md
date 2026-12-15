@@ -95,7 +95,7 @@ Re-run with `node scripts/bench.mjs`, or add `--write docs/PERFORMANCE.md` to re
 
 Packed `f64` slices keep up with GC arrays. With `f32` arithmetic, the packed `f32` loop is as fast as the `f64` one and a little ahead of Clang's scalar build. Before Indy had a scalar `f32`, each access converted to and from `f64`, and that loop took 0.102 ms. Explicit four-lane SIMD is about two and a half times as fast as the scalar loop and level with Clang's own vectorized build.
 
-`--c-simd` adds Clang's SIMD build. `--wasm-opt` also measures Indy builds after Binaryen's optimizer, when `wasm-opt` is installed. In an earlier run Binaryen made the SIMD module a quarter smaller but each step slower, so measure before using it on code where speed matters.
+`--c-simd` adds Clang's SIMD build. Every Indy number comes from Indy's own compiler and optimizer; no other tool rewrites its output.
 
 These are times for the simulation kernel alone. A frame in the browser also includes drawing, scheduling, and moving data into the host.
 

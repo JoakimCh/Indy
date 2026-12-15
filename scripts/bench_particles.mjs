@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -33,28 +33,6 @@ async function loadIndy(bytes) {
   return { exports, bytes: bytes.length };
 }
 
-function optimizeWasm(bytes, level) {
-  const dir = mkdtempSync(join(tmpdir(), "indy-wasm-opt-"));
-  try {
-    const input = join(dir, "input.wasm");
-    const output = join(dir, "output.wasm");
-    writeFileSync(input, bytes);
-    const result = spawnSync("wasm-opt", [
-      "--enable-gc", "--enable-reference-types", "--enable-bulk-memory",
-      "--enable-nontrapping-float-to-int", "--enable-multivalue", "--enable-simd",
-      level, input, "-o", output,
-    ], { stdio: "inherit" });
-    if (result.error?.code === "ENOENT") {
-      throw new Error("--wasm-opt requires Binaryen's wasm-opt on PATH");
-    }
-    if (result.error) throw result.error;
-    if (result.status !== 0) throw new Error(`wasm-opt ${level} failed`);
-    return readFileSync(output);
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-}
-
 function loadC(flags) {
   const dir = mkdtempSync(join(tmpdir(), "indy-particles-"));
   try {
@@ -78,24 +56,18 @@ function loadC(flags) {
 
 const layouts = [
   { name: "Indy checked f32 slices", source: arenaSource },
-  { name: "Indy packed f32 slices", source: packedSource, levels: ["-O2", "-O3", "-Os"] },
+  { name: "Indy packed f32 slices", source: packedSource },
   { name: "Indy packed, optimizer off", source: packedSource, optimize: false },
-  { name: "Indy packed f64 slices", source: packedF64Source, levels: ["-O3"] },
-  { name: "Indy explicit SIMD f32", source: simdSource, levels: ["-O3"] },
+  { name: "Indy packed f64 slices", source: packedF64Source },
+  { name: "Indy explicit SIMD f32", source: simdSource },
   { name: "Indy raw f32 views", source: viewSource },
   { name: "Indy raw f64 views", source: viewF64Source },
-  { name: "Indy GC f64", source: gcSource, levels: ["-O3"] },
+  { name: "Indy GC f64", source: gcSource },
 ];
 const runs = [];
-for (const { name, source, optimize, levels = [] } of layouts) {
+for (const { name, source, optimize } of layouts) {
   const { bytes } = compile(source, { optimize });
   runs.push([name, await loadIndy(bytes)]);
-  if (process.argv.includes("--wasm-opt")) {
-    for (const level of levels) {
-      const optimized = optimizeWasm(bytes, level);
-      runs.push([`${name} + wasm-opt ${level}`, await loadIndy(optimized)]);
-    }
-  }
 }
 const c = loadC(["-O2"]);
 if (c) runs.push(["Clang -O2 f32", c]);
