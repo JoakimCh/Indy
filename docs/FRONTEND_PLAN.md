@@ -35,7 +35,9 @@ A program with one function took 2.1 ms to compile, and almost all of that was t
    - A prototype per library function, holding its header, so that a compile would make only an empty object for each, was slower: every function then had a hidden class of its own, and reading its fields went megamorphic.
 3. **Check library headers once.** `analyze` still resolves the types of all 143 library function headers on every compile. Resolving can make instances of generic structs, which belong to the compile's type state, so a cache has to record those and replay them, or resolve a header only when the program first names the function.
 4. **Less garbage in checking.** `checkBlock` makes three `Map`s for each block it checks, and the scope snapshots copy `Map`s. Undo logs, or maps made only when a block changes something, would cut that. A profile puts the snapshots at about 0.5% of compile time, plus the garbage they leave.
-5. **The parser.** Parsing is about 9%, of which the lexer is a third.
+5. **The parser.** Parsing is about 9%, of which the lexer was a third.
+   - Done for the lexer: it made the tables of two- and three-character operators afresh for every token, and joined four, three and two characters to look each up. The tables are made once, and a length is tried only when the character can start an operator that long. A name is one slice instead of a regular expression and a string join per character, a keyword's token kind comes from a table, and a token is made with its file instead of getting it in a second pass. Lexing the tests and examples went from about 18 ms to 11.5, and parsing from about 30 to 23: 1 to 2% of a compile.
+   - The parser itself is left. It throws and catches `ParseError` to try a reading (`tryTypeArgs`, `tryTypeList`); those are cheap now that they carry no stack trace.
 6. **The check of generic bodies** parses and links the program a second time. It could take a copy of the first parse instead.
 
 ## Checking a step

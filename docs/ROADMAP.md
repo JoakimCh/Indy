@@ -41,5 +41,6 @@ The front end has a plan of its own, [FRONTEND_PLAN.md](FRONTEND_PLAN.md), with 
 - [x] **Let V8 optimize the hot loops.** `analyze`'s loop over functions is a function of its own, `typeName` makes no closures, and the qualifying walk in `link.js` skips modules with nothing to rename. `analyze` takes about 40% less time, and compiling the tests and examples about 5% less.
 - [ ] **Check library headers once** instead of on every compile.
 - [ ] **Less garbage in checking:** no new `Map`s for a block that changes nothing.
+- [x] **A cheaper lexer:** operator tables made once, names read as one slice. Lexing takes about a third less time.
 - [ ] **A cheaper parse.**
 - [ ] **The check of generic bodies without a second parse.**

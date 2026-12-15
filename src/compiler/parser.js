@@ -151,8 +151,7 @@ const CALLED_BUILTINS = new Set(["assert", "assert_eq", "print", "panic"]);
 
 class Parser {
   constructor(source, file, origin) {
-    this.tokens = lex(source, origin);
-    if (file) for (const token of this.tokens) token.file = file;
+    this.tokens = lex(source, file ? { ...origin, file } : origin);
     this.pos = 0;
     this.depth = 0;
   }

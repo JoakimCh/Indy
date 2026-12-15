@@ -65,7 +65,69 @@ function endsWithLambdaHeader(tokens, from) {
   return !tokens.slice(k + 2).some((t) => t.kind === "FATARROW");
 }
 
-export function lex(source, { line = 1, col = 1, fragment = false, indentTabWidth = 0 } = {}) {
+// The operators by length; made once, not for every token.
+const THREE_OPS = {
+  ">>>": "USHR",
+  "..=": "DOTDOTEQ",
+  "<<=": "SHL_EQ",
+  ">>=": "SHR_EQ",
+};
+
+const TWO_OPS = {
+  "==": "EQEQ",
+  "!=": "NE",
+  "<=": "LE",
+  ">=": "GE",
+  "->": "ARROW",
+  "=>": "FATARROW",
+  "..": "DOTDOT",
+  "??": "QQ",
+  "<<": "SHL",
+  ">>": "SHR",
+  "++": "PLUSPLUS",
+  "--": "MINUSMINUS",
+  "+=": "PLUS_EQ",
+  "-=": "MINUS_EQ",
+  "*=": "STAR_EQ",
+  "/=": "SLASH_EQ",
+  "%=": "PERCENT_EQ",
+  "&=": "AMP_EQ",
+  "|=": "PIPE_EQ",
+  "^=": "CARET_EQ",
+};
+
+const ONE_OPS = {
+  "(": "LPAREN",
+  ")": "RPAREN",
+  "[": "LBRACK",
+  "]": "RBRACK",
+  ",": "COMMA",
+  ":": "COLON",
+  ".": "DOT",
+  "?": "QUESTION",
+  "+": "PLUS",
+  "-": "MINUS",
+  "*": "STAR",
+  "/": "SLASH",
+  "%": "PERCENT",
+  "<": "LT",
+  ">": "GT",
+  "=": "EQ",
+  "&": "AMP",
+  "|": "PIPE",
+  "^": "CARET",
+  "~": "TILDE",
+};
+
+const STARTS_THREE = new Set(Object.keys(THREE_OPS).map((op) => op[0]));
+const STARTS_TWO = new Set(Object.keys(TWO_OPS).map((op) => op[0]));
+const KEYWORD_KINDS = new Map([...KEYWORDS].map((word) => [word, word.toUpperCase()]));
+
+/** [A-Za-z0-9_] */
+const isNameChar = (c) => (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || (c >= 48 && c <= 57) || c === 95;
+
+/** file, if given, goes on every token. */
+export function lex(source, { line = 1, col = 1, fragment = false, indentTabWidth = 0, file = undefined } = {}) {
   source = source.replace(/\r\n?/g, "\n");
   const tokens = [];
   const indents = [0];
@@ -111,7 +173,11 @@ export function lex(source, { line = 1, col = 1, fragment = false, indentTabWidt
   };
 
   const push = (kind, value = null, startLine = line, startCol = col, raw = undefined) => {
-    tokens.push({ kind, value, line: startLine, col: startCol, ...(raw === undefined ? {} : { raw }) });
+    if (file) {
+      if (raw === undefined) tokens.push({ kind, value, line: startLine, col: startCol, file });
+      else tokens.push({ kind, value, line: startLine, col: startCol, raw, file });
+    } else if (raw === undefined) tokens.push({ kind, value, line: startLine, col: startCol });
+    else tokens.push({ kind, value, line: startLine, col: startCol, raw });
   };
 
   const skipSpaces = () => {
@@ -307,92 +373,47 @@ export function lex(source, { line = 1, col = 1, fragment = false, indentTabWidt
     }
 
     if (/[A-Za-z_]/.test(ch)) {
-      let raw = "";
-      while (/[A-Za-z0-9_]/.test(peek())) raw += advance();
-      if (KEYWORDS.has(raw)) push(raw.toUpperCase(), raw, startLine, startCol);
+      // A name never holds a line break, so it is one slice and one step of the column.
+      let end = i + 1;
+      while (end < source.length && isNameChar(source.charCodeAt(end))) end++;
+      const raw = source.slice(i, end);
+      col += end - i;
+      i = end;
+      const keyword = KEYWORD_KINDS.get(raw);
+      if (keyword) push(keyword, raw, startLine, startCol);
       else push("IDENT", raw, startLine, startCol);
       continue;
     }
 
-    const four = ch + peek(1) + peek(2) + peek(3);
-    if (four === ">>>=") {
+    // Only a character that starts a longer operator makes the strings to look up.
+    if (ch === ">" && source.startsWith(">>>=", i)) {
       for (let k = 0; k < 4; k++) advance();
-      push("USHR_EQ", four, startLine, startCol);
+      push("USHR_EQ", ">>>=", startLine, startCol);
       continue;
     }
 
-    const three = ch + peek(1) + peek(2);
-    const threeOps = {
-      ">>>": "USHR",
-      "..=": "DOTDOTEQ",
-      "<<=": "SHL_EQ",
-      ">>=": "SHR_EQ",
-    };
-    if (threeOps[three]) {
+    const three = STARTS_THREE.has(ch) ? source.slice(i, i + 3) : "";
+    if (THREE_OPS[three]) {
       advance();
       advance();
       advance();
-      push(threeOps[three], three, startLine, startCol);
+      push(THREE_OPS[three], three, startLine, startCol);
       continue;
     }
 
-    const two = ch + peek(1);
-    const twoOps = {
-      "==": "EQEQ",
-      "!=": "NE",
-      "<=": "LE",
-      ">=": "GE",
-      "->": "ARROW",
-      "=>": "FATARROW",
-      "..": "DOTDOT",
-      "??": "QQ",
-      "<<": "SHL",
-      ">>": "SHR",
-      "++": "PLUSPLUS",
-      "--": "MINUSMINUS",
-      "+=": "PLUS_EQ",
-      "-=": "MINUS_EQ",
-      "*=": "STAR_EQ",
-      "/=": "SLASH_EQ",
-      "%=": "PERCENT_EQ",
-      "&=": "AMP_EQ",
-      "|=": "PIPE_EQ",
-      "^=": "CARET_EQ",
-    };
-    if (twoOps[two]) {
+    const two = STARTS_TWO.has(ch) ? source.slice(i, i + 2) : "";
+    if (TWO_OPS[two]) {
       advance();
       advance();
-      push(twoOps[two], two, startLine, startCol);
+      push(TWO_OPS[two], two, startLine, startCol);
       continue;
     }
 
-    const oneOps = {
-      "(": "LPAREN",
-      ")": "RPAREN",
-      "[": "LBRACK",
-      "]": "RBRACK",
-      ",": "COMMA",
-      ":": "COLON",
-      ".": "DOT",
-      "?": "QUESTION",
-      "+": "PLUS",
-      "-": "MINUS",
-      "*": "STAR",
-      "/": "SLASH",
-      "%": "PERCENT",
-      "<": "LT",
-      ">": "GT",
-      "=": "EQ",
-      "&": "AMP",
-      "|": "PIPE",
-      "^": "CARET",
-      "~": "TILDE",
-    };
-    if (oneOps[ch]) {
+    if (ONE_OPS[ch]) {
       advance();
       if (ch === "(" || ch === "[") delimiters.push(ch === "(" ? ")" : "]");
       else if (ch === delimiters[delimiters.length - 1]) delimiters.pop();
-      push(oneOps[ch], ch, startLine, startCol);
+      push(ONE_OPS[ch], ch, startLine, startCol);
       continue;
     }
 
