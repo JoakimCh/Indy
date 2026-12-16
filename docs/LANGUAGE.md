@@ -1627,6 +1627,23 @@ fn eval(e: Expr) -> i64
 
 `print` and `str` show a variant by name, with its values: `Circle(2)`, `Add(Num(1), Num(2))`.
 
+A value that every variant has, with the same name and type, can be read without a `match`, like a struct's field. A tree whose nodes all know where they are in the source can ask any node:
+
+```text
+enum Node
+  Num(value: i64, line: i32)
+  Add(left: Node, right: Node, line: i32)
+  Neg(inner: Node, line: i32)
+
+fn main()
+  let n = Node.Add(Node.Num(1, 3), Node.Neg(Node.Num(2, 4), 4), 3)
+  print(n.line)                   # 3
+  if let Add(_, right, _) = n
+    print(right.line)             # 4
+```
+
+Like every value of an enum, it cannot be set: make a new value instead.
+
 An enum without values is stored as a number, so it costs nothing, and `==` compares it. The variants are numbered from 0 in the order they are written: `i32(c)` gives the number, `Color(n)` the variant (a number with no variant stops the program), and `<`, `<=`, `>`, `>=` compare by it, so `level >= Level.Warn` asks for the later ones. An enum with values is a reference, like a struct, and `==` compares it whole, as above. Enums can be `pub` in a module, and used as `module.Enum.Variant`.
 
 An enum can take type parameters, as a struct can (see [Generics](#generics)):

@@ -1,0 +1,51 @@
+# Values every variant has, read without a match; set in the order written.
+enum Small
+  One(a: i32)
+  Two(b: string, a: i32)
+
+enum Expr
+  Num(value: i32, span: i64)
+  Name(text: string, span: i64)
+  Add(left: Expr, right: Expr, span: i64)
+  Neg(inner: Expr, span: i64)
+  Call(callee: string, args: List[Expr], span: i64)
+
+fn trace(label: string, x: i64) -> i64
+  print(label)
+  x
+
+fn main()
+  let s = Small.Two("x", 7)
+  print(s.a + Small.One(5).a)
+  let e = Expr.Add(Expr.Num(1, 10), Expr.Neg(Expr.Name("n", 30), 20), 40)
+  print(e.span)
+  match e
+    Add(l, r, sp) => print("\{l.span} \{r.span} \{sp}")
+    _ => print("other")
+  # The values are worked out in the order they are written.
+  let c = Expr.Call("f", [], trace("span", 50))
+  print(c)
+  print(c.span)
+  let t = Small.Two(say("b", "y"), count("a", 3))
+  print(t)
+  print(t.a)
+  let u = Expr.Neg(Expr.Num(count("first", 1), trace("second", 2)), trace("third", 3))
+  print(u.span)
+  generic()
+
+fn say(label: string, s: string) -> string
+  print(label)
+  s
+
+fn count(label: string, n: i32) -> i32
+  print(label)
+  n
+
+enum Tagged[T]
+  Plain(value: T, id: i32)
+  Named(name: string, value: T, id: i32)
+
+fn generic()
+  let xs = [Tagged.Plain(1.5, 1), Tagged.Named("x", 2.5, 2)]
+  for x in xs
+    print("\{x.id} \{x.value}")

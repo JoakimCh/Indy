@@ -6,7 +6,7 @@
 # checks that both parsers make the same tree, or the same error, for every
 # test and example (through parse_main.indy).
 from lexer import Kind, Tokens, lex, lex_from
-from ast import Span, span_of, span_line, span_col, Type, Format, Part, Param, Arm, Pattern, Expr, Block, ForHeader, Stmt, Bound, FnDef, FieldDef, Variant, InterfaceMethod, StructDef, TypeAlias, ConstDef, VarDef, MemoryDef, Import, Items, Module, expr_span, stmt_span
+from ast import Span, span_of, span_line, span_col, Type, Format, Part, Param, Arm, Pattern, Expr, Block, ForHeader, Stmt, Bound, FnDef, FieldDef, Variant, InterfaceMethod, StructDef, TypeAlias, ConstDef, VarDef, MemoryDef, Import, Items, Module, stmt_span
 
 # How deeply code may nest: brackets, operators in a row, a chain of calls
 # or members, blocks, elif branches, patterns and types each count one
@@ -1033,7 +1033,7 @@ fn Parser.parse_in(self, value: Expr, negate: bool, op: i32) -> Expr?
     self.advance()
     step = self.parse_or(IN_LEVEL + 1)?
   let items = List[Expr]()
-  items.push(Expr.RangeValue(first, end, step, inclusive, expr_span(first)))
+  items.push(Expr.RangeValue(first, end, step, inclusive, first.span))
   Expr.In(value, items, null, negate, s)
 
 # An expression, or a range as a value where one is written alone:
@@ -1370,7 +1370,7 @@ fn Parser.parse_stmt(self, out: List[Stmt]) -> i32?
       return 0
     for arm in arms
       if let value = arm.value
-        arm.body = Stmt.Body(Block(block_of(Stmt.ExprStmt(value, expr_span(value))).stmts, arm.span))
+        arm.body = Stmt.Body(Block(block_of(Stmt.ExprStmt(value, value.span)).stmts, arm.span))
         arm.value = null
     out.push(Stmt.Match(subject, arms, s))
     return 0

@@ -144,19 +144,46 @@ export function unwrapNullable(t) {
 }
 
 /**
- * An enum with values is one struct, a tag and then every variant's values,
- * while that holds at most one field more than its widest variant needs.
- * Past that each variant with values gets a struct of its own: a subtype of
- * the enum's struct, which holds the tag, with that variant's values after
- * it. A field then knows its variant and its place in that variant's struct.
+ * The struct of an enum with values, once its variants' field types are
+ * known: a tag, then the values every variant has (the same name and type,
+ * such as a span), which `e.span` reads without a match, then every
+ * variant's other values. A slot of another variant's value holds zero or
+ * null.
+ *
+ * While that holds at most one field more than the widest variant needs,
+ * it is the enum's one struct. Past that the enum's struct holds the tag
+ * and the shared values, and each variant with values gets a final subtype
+ * of it with its own values after them. A field then knows its variant and
+ * its place in that variant's struct.
  */
-export function splitEnum(def) {
+export function layoutEnum(def) {
   if (def.unitEnum) return;
-  const widest = Math.max(...def.enum.variants.map((v) => v.fields.length));
+  const { variants } = def.enum;
+  const storage = (t) => (isRefType(t) || t.kind === "tuple" ? asNullable(t) : t);
+  def.fields = [{ name: "$tag", type: tyI32() }];
+  // Every variant sets a shared value, so its slot holds the type itself.
+  const shared = new Map();
+  for (const f of variants[0].fields) {
+    if (!variants.every((v) => v.fields.some((g) => g.name === f.name && typeEquals(g.type, f.type)))) continue;
+    shared.set(f.name, def.fields.length);
+    def.fields.push({ name: f.name, type: f.type });
+  }
+  def.enum.shared = shared;
+  const base = def.fields.length;
+  for (const v of variants) {
+    for (const f of v.fields) {
+      f.slot = shared.get(f.name) ?? def.fields.length;
+      if (!shared.has(f.name)) def.fields.push({ name: `${v.name}.${f.name}`, type: storage(f.type) });
+    }
+  }
+  const widest = Math.max(...variants.map((v) => v.fields.length));
   if (def.fields.length - 1 <= widest + 1) return;
-  def.fields = [def.fields[0]];
+  def.fields.length = base;
   def.enum.split = true;
-  for (const v of def.enum.variants) v.fields.forEach((f, i) => Object.assign(f, { slot: i + 1, variant: v.name }));
+  for (const v of variants) {
+    let next = base;
+    for (const f of v.fields) Object.assign(f, { slot: shared.get(f.name) ?? next++, variant: v.name });
+  }
 }
 
 /** The name of the struct of a split enum's variant. */
@@ -490,15 +517,10 @@ function fillInstance(def, args, structs, name, label) {
         variants: def.ast.variants.map((v, tag) => ({
           name: v.name,
           tag,
-          fields: v.fields.map((f) => {
-            const type = resolveAstType(f.type, structs, scope);
-            const slot = inst.fields.length;
-            inst.fields.push({ name: `${v.name}.${f.name}`, type: isRefType(type) || type.kind === "tuple" ? asNullable(type) : type });
-            return { name: f.name, type, ast: f, slot };
-          }),
+          fields: v.fields.map((f) => ({ name: f.name, type: resolveAstType(f.type, structs, scope), ast: f, slot: -1 })),
         })),
       };
-      splitEnum(inst);
+      layoutEnum(inst);
       return tyStruct(name);
     }
     inst.fields = def.ast.fields.map((f) => {

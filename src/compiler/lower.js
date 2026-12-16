@@ -60,7 +60,8 @@ export function lower(program, ctx, optimize, checkOnly = false) {
         name: variantHeapName(name, v.name),
         supertype: idx,
         final: true,
-        fields: [{ name: "$tag", type: tyI32(), mutable: false }, ...v.fields.map((f) => ({ name: f.name, type: f.type, mutable: false }))],
+        // The tag and the shared values, as in the enum's struct, then the variant's own.
+        fields: [...s.fields, ...v.fields.filter((f) => f.slot >= s.fields.length)].map((f) => ({ name: f.name, type: f.type, mutable: false })),
       });
     }
     // A field's type must have its heap type too, even if nothing else

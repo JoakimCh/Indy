@@ -235,7 +235,8 @@ export function loadVariantField(tmp, def, field, tools, body) {
  */
 export function readVariantField(def, field, tools, body) {
   if (nullReps.has(def.name)) return body.push(I.op("ref.as_non_null"));
-  if (def.enum.split) {
+  // A split enum's shared values are in the enum's own struct.
+  if (def.enum.split && field.slot >= def.fields.length) {
     const heap = tools.ensureVariantHeap(def.name, field.variant);
     return body.push(I.cast("ref.cast", heap, false), I.field("struct.get", heap, field.slot));
   }
@@ -475,17 +476,27 @@ export function emitVariant(ref, env, ctx, tools, state) {
     else emitNull(nullReps.get(def.name), tools, body);
     return;
   }
+  // The values go in by slot; where that is not the order they are written
+  // in (a shared value comes first), each is worked out first, in order.
+  const inOrder = variant.fields.every((f, i) => i === 0 || f.slot > variant.fields[i - 1].slot);
+  const held = inOrder ? null : variant.fields.map((f, i) => {
+    emitBoxed(ref.args[i], f.type, env, ctx, tools, state);
+    const local = state.addLocal(`$value${state.locals.length}`, isRefType(f.type) || f.type.kind === "tuple" ? asNullable(f.type) : f.type, true);
+    body.push(I.set(local));
+    return local;
+  });
+  const value = (i) => {
+    if (inOrder) return emitBoxed(ref.args[i], variant.fields[i].type, env, ctx, tools, state);
+    body.push(I.get(held[i]));
+    if (refNeedsInit(variant.fields[i].type) || variant.fields[i].type.kind === "tuple") body.push(I.op("ref.as_non_null"));
+  };
   body.push(I.i32(variant.tag));
-  if (def.enum.split) {
-    variant.fields.forEach((f, i) => emitBoxed(ref.args[i], f.type, env, ctx, tools, state));
-    const heap = variant.fields.length ? tools.ensureVariantHeap(def.name, variant.name) : tools.ensureStructHeap(def.name);
-    body.push(I.typed("struct.new", heap));
-    return;
-  }
-  for (let slot = 1; slot < def.fields.length; slot++) {
+  const split = def.enum.split && variant.fields.length > 0;
+  const slots = split ? def.fields.length + variant.fields.filter((f) => f.slot >= def.fields.length).length : def.fields.length;
+  for (let slot = 1; slot < slots; slot++) {
     const i = variant.fields.findIndex((f) => f.slot === slot);
-    if (i >= 0) emitBoxed(ref.args[i], variant.fields[i].type, env, ctx, tools, state);
+    if (i >= 0) value(i);
     else emitZero(def.fields[slot].type, tools, body);
   }
-  body.push(I.typed("struct.new", tools.ensureStructHeap(def.name)));
+  body.push(I.typed("struct.new", split ? tools.ensureVariantHeap(def.name, variant.name) : tools.ensureStructHeap(def.name)));
 }

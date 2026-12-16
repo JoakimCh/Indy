@@ -1,0 +1,7 @@
+enum Small
+  One(a: i32)
+  Two(b: string, a: i32)
+
+fn main()
+  mut s = Small.Two("x", 7)
+  s.a += 4

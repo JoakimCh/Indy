@@ -85,7 +85,7 @@ Found while porting, and done after; the warm parse after each:
 | **An `i32?` result without a struct.** A function whose every result is a struct of numbers it has just made, such as `expect`'s `Option[i32]`, returns the numbers as results of their own, and each call builds the struct again, which scalar replacement keeps in locals: now also when the call's result is kept with `local.tee`, or copied that way. A function that only passes on such a call's result, or keeps it in a local it returns, does the same. The parser allocated an `Option[i32]` in 236 places; now in none. | 19 ms |
 | **A test compared with 1.** `ref.is_null`, a comparison or `eqz` compared with 1 is the test itself, and compared with 0 its `eqz`; `x == 0` is `eqz` for any `x`. | 18 ms |
 
-Still open, in the language: fields every variant of an enum has, such as `span`, read without a `match` (`expr_span` and `stmt_span` are two big ones); and `if let` as an expression. Most of what is left is the lexer: a `List.push` for each column of each token.
+In the language, a value every variant of an enum has, such as `Expr`'s `span`, is now read without a `match`: `first.span` instead of a 27-arm `expr_span(first)`. It is kept next to the tag, in the enum's own struct, so reading it needs no cast either. `Stmt` keeps `stmt_span`, because `Body` keeps its span in its block. Still open: `if let` as an expression. Most of what is left is the lexer: a `List.push` for each column of each token.
 
 ## The formatter
 

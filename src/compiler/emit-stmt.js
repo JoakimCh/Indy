@@ -183,6 +183,7 @@ export function bindPlace(target, env, ctx, tools, state) {
     const s = ctx.structs.get(objT.name);
     const fieldIdx = s.fields.findIndex((f) => f.name === target.name);
     if (fieldIdx < 0) err(`no field '${target.name}'`, target.span);
+    if (s.enum) err(enumValueSet(s, target.name), target.span);
     const heap = tools.heapTypes[tools.ensureStructHeap(objT.name)];
     heap.fields[fieldIdx].mutable = true;
     const type = s.fields[fieldIdx].type;
@@ -538,6 +539,7 @@ export function emitStmtCode(stmt, ctxx) {
         const s = ctx.structs.get(objT.name);
         const fieldIdx = s.fields.findIndex((f) => f.name === stmt.target.name);
         if (fieldIdx < 0) err(`no field '${stmt.target.name}'`, stmt.span);
+        if (s.enum) err(enumValueSet(s, stmt.target.name), stmt.target.span);
         if (libraryStruct(s, ctx)) {
           const short = s.template?.shortName ?? s.shortName;
           err(`${short}'s ${stmt.target.name} cannot be set; change a ${short} through its methods`, stmt.span);
@@ -1066,6 +1068,12 @@ export function emitElse(block, ctxx) {
   if (!block) return false;
   if (block.kind === "Block") return ctxx.checkBlock(block, ctxx.expectedReturn, [], ctxx.implicitResult);
   return emitStmt(block, ctxx);
+}
+
+/** The error for setting a value an enum's variants share. */
+function enumValueSet(s, name) {
+  const short = s.template?.shortName ?? s.shortName;
+  return `an enum's values cannot change: make a new ${short} with another ${name}`;
 }
 
 export function saveBinding(env, localIndex, mutableLocals, name) {

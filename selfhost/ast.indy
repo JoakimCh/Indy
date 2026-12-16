@@ -237,37 +237,8 @@ pub struct Module
   items: Items
   span: Span
 
-# Where an expression starts.
-pub fn expr_span(e: Expr) -> Span
-  match e
-    Int(_, s) => s
-    Float(_, s) => s
-    Bool(_, s) => s
-    Null(s) => s
-    Str(_, s) => s
-    ArrayLit(_, s) => s
-    ArrayNew(_, _, s) => s
-    TupleLit(_, s) => s
-    Ident(_, _, s) => s
-    GlobalRef(_, s) => s
-    Call(_, _, _, s) => s
-    StructNew(_, _, _, _, _, s) => s
-    Index(_, _, s) => s
-    SliceRange(_, _, _, s) => s
-    Member(_, _, s) => s
-    Binary(_, _, _, s) => s
-    Unary(_, _, s) => s
-    Try(_, s) => s
-    IfExpr(_, _, _, s) => s
-    MatchExpr(_, _, s) => s
-    Lambda(_, _, _, _, s) => s
-    RangeValue(_, _, _, _, s) => s
-    In(_, _, _, _, s) => s
-    LabeledArg(_, _, s) => s
-    SpreadArg(_, s) => s
-    MutArg(_, s) => s
-    FieldAt(_, _, _, _, s) => s
-
+# Where a statement starts. A Body keeps its span in its block, so Stmt has
+# no span every variant shares, as Expr has.
 pub fn stmt_span(st: Stmt) -> Span
   match st
     Let(_, _, _, _, _, _, _, s) => s
