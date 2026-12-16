@@ -430,6 +430,9 @@ function encodeInstr(ins, ctx) {
     case IMM.IF:
       if (ins.a !== -1) return bytes(head, s32(ins.a));
       return bytes(head, ins.x ? encodeValType(ins.x, ctx.heapTypes) : 0x40);
+    case IMM.BR_TABLE:
+      // The labels for each index, then the default, which x has last.
+      return bytes(head, u32(ins.x.length - 1), ins.x.flatMap((d) => [...u32(d)]));
     case IMM.TRY_TABLE:
       // Each catch here is "catch tag label": the thrown value goes to the label.
       return bytes(head, 0x40, u32(ins.x.length), ins.x.flatMap((c) => [0x00, ...u32(ctx.tagIndex[c.tag]), ...u32(c.depth)]));

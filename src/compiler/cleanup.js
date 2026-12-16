@@ -26,6 +26,7 @@ const ELSE = OP["else"];
 const END = OP["end"];
 const BR = OP["br"];
 const BR_IF = OP["br_if"];
+const BR_TABLE = OP["br_table"];
 const RETURN = OP["return"];
 const UNREACHABLE = OP["unreachable"];
 const DROP = OP["drop"];
@@ -307,7 +308,7 @@ function dropInto(out, drop) {
 // Structure: a tree of block, loop and if nodes over the flat instructions.
 
 const OPENS = new Set([BLOCK, LOOP, IF]);
-const ENDS_FLOW = new Set([BR, RETURN, UNREACHABLE]);
+const ENDS_FLOW = new Set([BR, BR_TABLE, RETURN, UNREACHABLE]);
 
 /**
  * The tree of an instruction list. A branch becomes a leaf that points at the
@@ -336,6 +337,12 @@ function toTree(body) {
       if (!frame) return null;
       frame.node.targets++;
       top.items.push({ op: ins.op, branch: ins, target: frame.node });
+    } else if (ins.op === BR_TABLE) {
+      // One leaf with a target per depth; each counts for its construct.
+      const frames = ins.x.map((d) => stack[stack.length - 1 - d]);
+      if (frames.some((f) => !f)) return null;
+      for (const f of frames) f.node.targets++;
+      top.items.push({ op: BR_TABLE, branch: ins, table: frames.map((f) => f.node) });
     } else {
       top.items.push(ins);
     }
@@ -353,6 +360,14 @@ function flatten(root) {
         if (at < 0) throw new Error("a branch lost its target");
         const depth = open.length - 1 - at;
         out.push(depth === it.branch.a ? it.branch : it.branch.withA(depth));
+      } else if (it.table) {
+        const depths = it.table.map((node) => {
+          const at = open.lastIndexOf(node);
+          if (at < 0) throw new Error("a branch lost its target");
+          return open.length - 1 - at;
+        });
+        const same = depths.every((d, i) => d === it.branch.x[i]);
+        out.push(same ? it.branch : new Ins(BR_TABLE, 0, 0, depths, it.branch.pos));
       } else if (!it.head) {
         out.push(it);
       } else {
@@ -378,6 +393,7 @@ const isBranch = (ins) => ins.op === BR || ins.op === BR_IF;
 function forget(items) {
   for (const it of items) {
     if (it.target) it.target.targets--;
+    else if (it.table) for (const node of it.table) node.targets--;
     else if (it.head) {
       forget(it.then);
       if (it.else) forget(it.else);
@@ -390,6 +406,7 @@ function branchesTo(items, node) {
   let n = 0;
   for (const it of items) {
     if (it.target === node) n++;
+    else if (it.table) n += it.table.filter((t) => t === node).length;
     else if (it.head) n += branchesTo(it.then, node) + (it.else ? branchesTo(it.else, node) : 0);
   }
   return n;
@@ -512,6 +529,14 @@ function mayRestructure(body) {
         if (!kinds.length) return true;
         if (targets.pop() === 0 && kinds.pop() !== IF) return true;
         kinds.length = targets.length;
+        break;
+      case BR_TABLE:
+        for (const d of ins.x) {
+          const at = targets.length - 1 - d;
+          if (at < -1) return true;
+          if (at >= 0) targets[at]++;
+        }
+        if (next !== END && next !== ELSE) return true;
         break;
       case BR:
       case BR_IF: {

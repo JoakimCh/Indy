@@ -35,7 +35,7 @@ A compiler written in Indy, built by the JavaScript one and then by itself. The 
 
 - [ ] **Research and plan.** How to write the compiler in Indy: the shape of the tree (GC enums or flat records in linear memory), interned names, how errors travel, what stays in JavaScript (the CLI, the language server, the playground), and the order to port the passes in. Written up in `docs/SELF_HOSTING.md`, with what each step needs from the language.
 - [ ] **A lexer experiment.** Port the lexer first: the source copied into linear memory as UTF-8, names interned to `i32`, tokens in a flat array. Time it against `lexer.js` on a large file, cold and warm, to test the speed argument before porting more.
-- [ ] **`match` as a jump table.** A `match` on an enum's tag, or on integer literals that lie close together, becomes one `br_table` instead of a chain of comparisons, so a `match` over sixty node kinds costs the same as over two.
+- [x] **`match` as a jump table.** A `match` on an enum's tag, or on integer literals that lie close together, becomes one `br_table` instead of a chain of comparisons, so a `match` over sixty node kinds costs the same as over two. Done for three or more arms without guards or nested patterns; others keep the chain.
 - [ ] **A byte buffer.** A growable `Bytes` in the library, in linear memory, with pushes of a byte, a LEB128 number, a string's UTF-8, and other `Bytes`: for writing Wasm, and any binary format.
 - [ ] **A string builder.** Text built piece by piece without a new string each time, and taken out once at the end.
 - [ ] **Interned names.** A library table that gives each distinct string an `i32` and back, so scopes and type tables key on integers.

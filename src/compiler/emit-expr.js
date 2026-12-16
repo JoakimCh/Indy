@@ -5,7 +5,7 @@ import { binaryTypes, variantRef, intOpTypes, isCatchAll, inStructScope, freeNam
 import { lookupName, moduleRecord, visibleMember } from "./resolve-names.js";
 import { vectorOperator } from "./simd.js";
 import { conversionOp, integerLiteral } from "./analyze.js";
-import { emitArmTest, emitTry, emitValueEq, emitVariant, withArm } from "./emit-enums.js";
+import { emitArmTest, emitJumpMatch, emitTry, emitValueEq, emitVariant, jumpTable, withArm } from "./emit-enums.js";
 import { constOf, constTableOf, constValue, emitArraySlice, emitTableRead, emitIdiom, emitMemViewLoad, emitMemoryBuiltin, emitSimdCall, emitSliceLength, emitSliceRange } from "./emit-memory.js";
 import { assertEqType, expandsAtCall, inlinableLambdas, mutArgLocal, stdCall } from "./emit-stmt.js";
 import { emitPrint, emitStr, emitStrOfTop, emitString } from "./emit-text.js";
@@ -640,6 +640,15 @@ export function emitExpression(expr, env, ctx, tools, state, expected = null) {
       const tmp = addValueLocal(state, `$match${state.locals.length}`, subject, true);
       emitExpression(expr.subject, env, ctx, tools, state);
       setValueLocal(tmp, subject, body);
+      const plan = jumpTable(expr.arms, subject, ctx);
+      if (plan) {
+        emitJumpMatch(plan, tmp, subject, result, ctx, tools, state, (arm) =>
+          withArm(arm, tmp, subject, env, ctx, tools, state, (e) => {
+            emitExpression(arm.value, e, ctx, tools, state, result);
+          }),
+        );
+        break;
+      }
       let opened = 0;
       let closed = false;
       for (const arm of expr.arms) {

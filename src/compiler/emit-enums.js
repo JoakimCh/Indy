@@ -1,6 +1,6 @@
 /** Wasm for enums: variants, tags, patterns in match and if let, equality, and the ? operator. */
 import { typeError as err, typeEquals, tyI32, tyBool, isWide, wasmKind, asNullable, unwrapNullable, refNeedsInit, isRefType, nullReps } from "./types.js";
-import { findMethod, typeOfExpr } from "./check-expressions.js";
+import { findMethod, isCatchAll, typeOfExpr } from "./check-expressions.js";
 import { addValueLocal, boxedTupleLocal, emitBoxed, emitExpression, emitNull, popLabel, pushLabel, setValueLocal, unboxTuple } from "./emit-expr.js";
 import { emitReturn, restoreBinding, saveBinding } from "./emit-stmt.js";
 import { emitStrOfTop } from "./emit-text.js";
@@ -20,6 +20,104 @@ export function emitArmTest(arm, tmp, subject, env, ctx, tools, state) {
     body.push(I.else(), I.i32(0), I.end());
     popLabel(state);
   }
+}
+
+/**
+ * A match that can jump straight to its arm with br_table: on an enum's tag,
+ * or on i32 numbers close together. Each arm without a guard tests only
+ * variants (that bind fields, at most) or numbers; a catch-all may end it.
+ * Gives the arms that win an entry, the entry of each value from min, and
+ * the catch-all arm; null when the chain of tests is as good.
+ */
+export function jumpTable(arms, subject, ctx) {
+  const def = subject.kind === "struct" || subject.kind === "enum" ? ctx.structs.get(subject.name) : null;
+  const isEnum = !!def?.enum;
+  if (!isEnum && subject.kind !== "i32") return null;
+  const first = new Map(); // value -> arm
+  const winners = [];
+  let catchAll = null;
+  for (const arm of arms) {
+    if (arm.guard) return null;
+    if (arm.patterns.some(isCatchAll)) {
+      catchAll = arm;
+      break;
+    }
+    const values = [];
+    for (const p of arm.patterns) {
+      if (isEnum && p.kind === "variant" && !p.sub) values.push(BigInt(p.variant.tag));
+      else if (!isEnum && p.kind === "int") values.push(BigInt.asIntN(32, p.raw ?? BigInt(p.value)));
+      else if (!isEnum && p.kind === "range") {
+        const hi = p.hi - (p.inclusive ? 0n : 1n);
+        if (hi - p.lo > 256n) return null;
+        for (let v = p.lo; v <= hi; v++) values.push(v);
+      } else return null;
+    }
+    let wins = false;
+    for (const v of values) {
+      if (first.has(v)) continue;
+      first.set(v, arm);
+      wins = true;
+    }
+    if (wins) winners.push(arm);
+  }
+  if (winners.length < 3) return null;
+  const keys = [...first.keys()];
+  const min = isEnum ? 0n : keys.reduce((a, b) => (b < a ? b : a));
+  const max = keys.reduce((a, b) => (b > a ? b : a));
+  const size = Number(max - min) + 1;
+  // A table mostly of holes costs more than the tests it saves.
+  if (size > 1024 || size > 3 * keys.length + 8) return null;
+  const entries = [];
+  for (let i = 0; i < size; i++) {
+    const arm = first.get(min + BigInt(i));
+    entries.push(arm ? winners.indexOf(arm) : -1);
+  }
+  return { min: Number(min), entries, arms: winners, catchAll };
+}
+
+/**
+ * The match of a jumpTable plan, the subject in local tmp: a block per arm
+ * inside the match's block, and br_table to the arm's. armBody(arm) emits an
+ * arm (with its value when the match has a result).
+ */
+export function emitJumpMatch(plan, tmp, subject, result, ctx, tools, state, armBody) {
+  const { body } = state;
+  const count = plan.arms.length;
+  // Values with no arm go to the catch-all, or out of the match; with a
+  // result and no catch-all, the checker has made sure there are none.
+  const fallback = !!plan.catchAll || !!result;
+  body.push(I.block(result));
+  pushLabel(state, "match");
+  if (fallback) {
+    body.push(I.block());
+    pushLabel(state, "block");
+  }
+  for (let i = 0; i < count; i++) {
+    body.push(I.block());
+    pushLabel(state, "block");
+  }
+  if (subject.kind === "i32") {
+    body.push(I.get(tmp));
+    if (plan.min) body.push(I.i32(plan.min), I.op("i32.sub"));
+  } else {
+    const def = ctx.structs.get(subject.name);
+    emitEnumTag(tmp, def, enumHeap(def, tools), body);
+  }
+  body.push(I.brTable([...plan.entries.map((e) => (e < 0 ? count : e)), count]));
+  for (let i = 0; i < count; i++) {
+    body.push(I.end());
+    popLabel(state);
+    armBody(plan.arms[i]);
+    body.push(I.br(count - 1 - i + (fallback ? 1 : 0)));
+  }
+  if (fallback) {
+    body.push(I.end());
+    popLabel(state);
+    if (plan.catchAll) armBody(plan.catchAll);
+    else body.push(I.op("unreachable"));
+  }
+  body.push(I.end());
+  popLabel(state);
 }
 
 export function emitPatternTest(p, tmp, subject, ctx, tools, state) {

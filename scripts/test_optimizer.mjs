@@ -712,6 +712,20 @@ export fn both(n: i32) -> i64
   }
 }
 
+// A match of three or more arms on an enum or on close numbers jumps
+// with br_table; a guard, or numbers far apart, keep the chain of tests.
+{
+  const table = (arms) => `export fn f(n: i32) -> i32\n  match n\n${arms}    _ => 0\n`;
+  for (const optimize of [false, true]) {
+    assert.match(compile(table("    1 => 5\n    2 => 6\n    4 => 7\n"), { optimize }).wat, /br_table/);
+    assert.doesNotMatch(compile(table("    1 => 5\n    2 => 6\n"), { optimize }).wat, /br_table/);
+    assert.doesNotMatch(compile(table("    1 => 5\n    2 if n > 0 => 6\n    4 => 7\n"), { optimize }).wat, /br_table/);
+    assert.doesNotMatch(compile(table("    1 => 5\n    200 => 6\n    4000 => 7\n"), { optimize }).wat, /br_table/);
+    const e = await instantiate(table("    -2 => 5\n    0, 3 => 6\n    4..6 => 7\n"), optimize);
+    assert.deepEqual([-3, -2, -1, 0, 1, 3, 4, 5, 6, 2147483647, -2147483648].map((n) => e.f(n)), [0, 5, 0, 6, 0, 6, 7, 7, 0, 0, 0]);
+  }
+}
+
 const large = await instantiate(manyFunctions + `export fn text() -> string\n  "${longString}"\n`, true);
 assert.equal(large.f0(), 0);
 assert.equal(large.f2999(), 2999);

@@ -476,6 +476,21 @@ export const featureMethods = {
   },
 
   // A pattern over an Op at path (its twin's text), its test, and the names it binds.
+  // A top-level Op pattern that only names values: a match of these can
+  // jump straight to its arm by the tag.
+  opFlatPattern(path, binds) {
+    const name = (j, op) => {
+      if (this.chance(0.3)) return "_";
+      const n = this.fresh(op ? "o" : "n");
+      binds.push({ name: n, j, op });
+      return n;
+    };
+    const kind = this.pick(["Lit", "Neg", "Add", "Mul"]);
+    if (kind === "Lit") return { i: `Lit(${name(`${path}.v`, false)})`, test: `${path}.t === "Lit"` };
+    if (kind === "Neg") return { i: `Neg(${name(`${path}.a`, true)})`, test: `${path}.t === "Neg"` };
+    return { i: `${kind}(${name(`${path}.a`, true)}, ${name(`${path}.b`, true)})`, test: `${path}.t === "${kind}"` };
+  },
+
   opPattern(path, depth, binds) {
     const r = this.below(10);
     if (depth <= 0 || r < 2) return { i: "_", test: "true" };
@@ -544,29 +559,34 @@ export const featureMethods = {
     } else if (kind === "op") {
       const o = this.opExpr(scope, 3);
       this.line(depth, `let ${name} = match ${o.i}`, `let ${name}; ${label}: { const ${t} = ${o.j};`);
-      for (let n = 1 + this.below(4); n > 0; n--) {
+      // Flat: no nested patterns or guards, so it can be a jump table.
+      const flat = this.chance(0.4);
+      for (let n = flat ? 3 + this.below(3) : 1 + this.below(4); n > 0; n--) {
         const binds = [];
-        const p = this.opPattern(t, 3, binds);
-        arm(p.i, p.test, binds, this.chance(0.3));
+        const p = flat ? this.opFlatPattern(t, binds) : this.opPattern(t, 3, binds);
+        arm(p.i, p.test, binds, !flat && this.chance(0.3));
       }
       const e = this.int(scope, 2);
       this.line(depth + 1, `_ => ${e.i}`, `${name} = ${e.j}; }`);
     } else {
       const x = this.int(scope, 2);
       this.line(depth, `let ${name} = match ${x.i}`, `let ${name}; ${label}: { const ${t} = ${x.j};`);
-      for (let n = 1 + this.below(5); n > 0; n--) {
-        const form = this.below(5);
+      // A table: more arms of numbers close together, none guarded, so it
+      // can be a jump table (taken values, holes, and values past the ends).
+      const table = this.chance(0.4);
+      for (let n = table ? 3 + this.below(6) : 1 + this.below(5); n > 0; n--) {
+        const form = table ? this.below(3) : this.below(5);
         if (form === 0) {
           const k = this.pick(SMALL);
-          arm(String(k), `${t} === ${k}`, [], this.chance(0.2));
+          arm(String(k), `${t} === ${k}`, [], !table && this.chance(0.2));
         } else if (form === 1) {
           const ks = [this.pick(SMALL), this.pick(SMALL), this.pick(SMALL)].slice(0, 2 + this.below(2));
-          arm(ks.join(", "), ks.map((k) => `${t} === ${k}`).join(" || "), [], this.chance(0.2));
+          arm(ks.join(", "), ks.map((k) => `${t} === ${k}`).join(" || "), [], !table && this.chance(0.2));
         } else if (form === 2) {
           const lo = this.below(14) - 5;
           const hi = lo + 1 + this.below(8);
           const inclusive = this.chance(0.4);
-          arm(`${lo}${inclusive ? "..=" : ".."}${hi}`, `${t} >= ${lo} && ${t} ${inclusive ? "<=" : "<"} ${hi}`, [], this.chance(0.3));
+          arm(`${lo}${inclusive ? "..=" : ".."}${hi}`, `${t} >= ${lo} && ${t} ${inclusive ? "<=" : "<"} ${hi}`, [], !table && this.chance(0.3));
         } else {
           const v = this.fresh("n");
           arm(v, "true", [{ name: v, j: t, op: false }], true);

@@ -34,6 +34,7 @@ export const IMM = {
   FUNC: "func", // func: a function's name
   IMPORT: "import", // importKey: an import's key
   DEPTH: "depth", // depth of a branch
+  BR_TABLE: "br table", // depths: one per index, the default last
   TYPE: "type", // typeIdx
   TYPE_FIELD: "type field", // typeIdx, fieldIdx
   TYPE_ARITY: "type arity", // typeIdx, arity
@@ -80,6 +81,7 @@ add("try_table", null, 0x1f, IMM.TRY_TABLE, null, null);
 add("end", null, 0x0b, IMM.NONE, null, null);
 add("br", null, 0x0c, IMM.DEPTH, null, null);
 add("br_if", null, 0x0d, IMM.DEPTH, null, null);
+add("br_table", null, 0x0e, IMM.BR_TABLE, null, null);
 add("return", null, 0x0f, IMM.NONE, null, null);
 add("call", null, 0x10, IMM.FUNC, null, null);
 add("call_import", null, 0x10, IMM.IMPORT, null, null);

@@ -8,7 +8,7 @@ import { addValueLocal, boxTuple, pushGlobalGet, setValueLocal, unboxTuple } fro
 import { ARENA_MODULE } from "./arena.js";
 import { STD_MODULE } from "./std.js";
 import { assignableVar } from "./analyze.js";
-import { emitArmTest, withArm } from "./emit-enums.js";
+import { emitArmTest, emitJumpMatch, jumpTable, withArm } from "./emit-enums.js";
 import { boxType, branchDepth, emitExpression, floatRemainder, numberOp, popLabel, pushLabel } from "./emit-expr.js";
 import { UNROLL_WHILE, emitForEach, emitForRange, emitPlainWhile, emitRotatedWhile, emitUnrolledWhile, hoistWhileInvariants } from "./emit-loops.js";
 import { constValue, indexRange, emitMemViewAddr, emitMemViewStore, emitViewLoadAt, emitViewStoreAt, nonNegative } from "./emit-memory.js";
@@ -683,6 +683,16 @@ export function emitStmtCode(stmt, ctxx) {
       const tmp = addValueLocal(state, `$match${ctxx.locals.length}`, subject, true);
       emitExpr(stmt.expr);
       setValueLocal(tmp, subject, body);
+      const plan = jumpTable(stmt.arms, subject, ctx);
+      if (plan) {
+        let armsReturn = true;
+        emitJumpMatch(plan, tmp, subject, null, ctx, tools, state, (arm) => {
+          // (Not &&=: every arm is emitted, whatever the ones before did.)
+          const returns = withArm(arm, tmp, subject, env, ctx, tools, state, () => checkBlock(arm.body, expectedReturn, [], implicitResult));
+          armsReturn &&= returns;
+        });
+        return armsReturn && matchIsExhaustive(stmt.arms, subject, ctx);
+      }
       body.push(I.block());
       pushLabel(state, "match");
       let armsReturn = true;

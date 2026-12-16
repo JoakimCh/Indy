@@ -63,6 +63,7 @@ class Ins {
 - **Immediates by family.**
   - `local.*`: `a` is the local.
   - `br` and `br_if`: `a` is the depth.
+  - `br_table`: `x` is the list of depths, the default last. The cleanup's tree keeps it as one leaf with a target per depth.
   - `call`: `a` is the function's number, given when functions are numbered. Until then its name sits in `x`.
   - `struct.get`: `a` is the type and `b` the field.
   - Loads and stores: `a` is the offset and `b` the alignment.

@@ -804,6 +804,8 @@ let label = match key
 
 A match that gives a value must cover every case, so it needs a `_` arm, or both `true` and `false` for a `bool`, or every variant of an enum; for a tuple, every combination of its values' cases. A match used as a statement may skip cases; then nothing happens when no arm fits. Arms do not fall through.
 
+A match with three or more arms on an enum, or on `i32` numbers that lie close together, jumps straight to its arm (one Wasm `br_table`) instead of testing the arms in turn, so sixty arms cost about what three do. It does so when no arm has an `if` condition and each arm's patterns are variants that only name their values (`Rect(w, h)`, not `Some(Circle(r))`) or numbers and short ranges; a last `_` or name arm is fine. Any other match tests its arms from the top.
+
 ## Operators
 
 ### Arithmetic

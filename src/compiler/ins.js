@@ -10,6 +10,7 @@
  *   call, return_call, ref.func       x: the function's name
  *   call_import                       x: the import's key
  *   br, br_if                         a: the depth
+ *   br_table                          x: the depths, the default last
  *   one type (struct.new, call_ref…)  a: the type
  *   struct.get/set                    a: the type, b: the field
  *   array.new_fixed                   a: the type, b: how many
@@ -145,6 +146,8 @@ export function toIns(o, pos = null) {
       return new Ins(id, o.blockTypeIdx ?? -1, 0, o.result ?? null, pos);
     case IMM.TRY_TABLE:
       return new Ins(id, 0, 0, o.catches, pos);
+    case IMM.BR_TABLE:
+      return new Ins(id, 0, 0, o.depths, pos);
     default:
       throw new Error(`no instruction form for ${o.op}`);
   }
@@ -230,6 +233,9 @@ export function plain(ins) {
       break;
     case IMM.SHUFFLE:
       o.lanes = ins.x;
+      break;
+    case IMM.BR_TABLE:
+      o.depths = ins.x;
       break;
     case IMM.SELECT:
       if (ins.x !== null) o.type = ins.x;
@@ -341,6 +347,8 @@ export const I = {
   refFunc: (func) => new Ins(REF_FUNC, 0, 0, func),
   br: (depth) => new Ins(BR, depth),
   brIf: (depth) => new Ins(BR_IF, depth),
+  /** A branch by the i32 on the stack: depths[i], or the last depth when i is past the others. */
+  brTable: (depths) => new Ins(OP["br_table"], 0, 0, depths),
   block: (result = null) => new Ins(BLOCK, 0, 0, result ?? null),
   loop: () => new Ins(LOOP),
   if: (result = null) => new Ins(IF, -1, 0, result ?? null),

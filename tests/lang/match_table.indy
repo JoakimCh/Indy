@@ -1,0 +1,138 @@
+# A match with three or more arms on an enum or on close i32 values jumps
+# straight to its arm (br_table). These check that every arm still runs.
+
+enum Op
+  Add
+  Sub
+  Mul
+  Div
+  Neg
+
+enum Shape
+  Circle(r: f64)
+  Square(s: f64)
+  Rect(w: f64, h: f64)
+  Dot
+  Line(len: f64)
+
+fn apply(op: Op, a: i32, b: i32) -> i32
+  match op
+    Add => return a + b
+    Sub => return a - b
+    Mul => return a * b
+    Div => return a / b
+    Neg => return -a
+
+# Arms that fall through, several variants in one arm, and a catch-all.
+fn describe(s: Shape) -> string
+  mut text = "?"
+  match s
+    Circle(r)
+      text = "circle \{r}"
+    Square(_), Rect(_, _)
+      text = "four corners"
+    Dot
+      text = "dot"
+    _
+      match s
+        Line(len) => text = "line of \{len}"
+        _ => text = "-"
+  text
+
+# Without a catch-all, as a value: the checker has seen every variant.
+fn area(s: Shape) -> f64
+  match s
+    Circle(r) => 3.0 * r * r
+    Square(x) => x * x
+    Rect(w, h) => w * h
+    Dot => 0.0
+    Line(_) => 0.0
+
+# Numbers: lists, ranges, negatives, an arm that wins nothing (2 is
+# taken), and the rest.
+fn name(n: i32) -> string
+  match n
+    1 => "one"
+    2, 3 => "few"
+    2 => "never"
+    5..8 => "some"
+    -1 => "minus"
+    _ => "many"
+
+# No catch-all in a statement: other values do nothing. A catch-all that
+# binds the number.
+fn slot(n: i32) -> i32
+  mut at = -1
+  match n
+    0
+      at = 0
+    1
+      at = 1
+    2
+      at = 2
+    10
+      at = 3
+  at
+
+fn spell(n: i32) -> string
+  match n
+    0 => "zero"
+    1 => "one"
+    2 => "two"
+    k => "n=\{k}"
+
+# break and continue from inside arms, and a nested table.
+fn walk() -> i32
+  mut total = 0
+  outer: for i in 0..20
+    for j in 0..3
+      match i % 5
+        0
+          continue outer
+        1
+          total += 1
+        2
+          match j
+            0 => total += 10
+            1 => total += 100
+            2 => break
+        3
+          break outer
+        _
+          total += 1000
+  total
+
+# A guard keeps the chain of tests; so does a nested pattern.
+fn guarded(n: i32) -> i32
+  match n
+    0 => 10
+    1 if n > 5 => 11
+    1 => 12
+    2 => 13
+    _ => 14
+
+fn nested(o: Shape?) -> i32
+  match o
+    Some(Circle(_)) => 1
+    Some(Dot) => 2
+    Some(_) => 3
+    None => 4
+
+fn main()
+  for op in [Op.Add, Op.Sub, Op.Mul, Op.Div, Op.Neg]
+    print(apply(op, 12, 4))
+  let shapes = [Shape.Circle(1.5), Shape.Square(2.0), Shape.Rect(2.0, 3.0), Shape.Dot, Shape.Line(4.0)]
+  for s in shapes
+    print(describe(s))
+    print(area(s))
+  for i in -2..12
+    print(name(i))
+  for i in -3..14
+    print(slot(i))
+  for i in -1..4
+    print(spell(i))
+  print(walk())
+  print(guarded(1))
+  print(guarded(2))
+  print(nested(Some(Shape.Dot)))
+  print(nested(None))

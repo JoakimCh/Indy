@@ -270,6 +270,8 @@ function formatInstr(ins, op, ir) {
     case IMM.IF:
       if (ins.x?.kind === "tuple") return `if (result ${ins.x.elements.map(valTypeWat).join(" ")})`;
       return ins.x ? `if (result ${typeof ins.x === "string" ? ins.x : valTypeWat(ins.x)})` : "if";
+    case IMM.BR_TABLE:
+      return `${name} ${ins.x.join(" ")}`;
     case IMM.TRY_TABLE:
       return `try_table ${ins.x.map((c) => `(catch ${(ir.tags ?? []).findIndex((tag) => tag.key === c.tag)} ${c.depth})`).join(" ")}`;
     default:
