@@ -1,0 +1,7 @@
+# A module that uses the library's Names, which the entry file below also
+# has a struct of its own called.
+pub fn count(words: List[string]) -> i32
+  let names = Names()
+  for w in words
+    names.intern(w)
+  names.len

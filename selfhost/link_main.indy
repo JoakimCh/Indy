@@ -1,0 +1,50 @@
+# The linker (link.indy) for JavaScript: scripts/test_selfhost_link.mjs
+# links a program here and with link.js, and compares what each prints.
+from ast import span_line, span_col
+from parser import parse
+from link import LinkOptions, link, Program
+
+# The text of a file, or null when there is none.
+extern fn read_file(path: string) -> string?
+
+# The source of a library module: $std, $arena or $mem_<memory>.
+extern fn library_source(name: string) -> string
+
+fn flag(b: bool) -> string
+  if b then "1" else "0"
+
+# The linked program, one item a line, or "error L:C: message".
+export fn link_text(source: string, file: string, tests: bool, lib_dir: string) -> string
+  let parsed = parse(source)
+  if let items = parsed.items
+    let options = LinkOptions(file: file, tests: tests, lib_dir: lib_dir, read: fn(path) => read_file(path), library: fn(name) => library_source(name))
+    let result = link(items, options)
+    if let p = result.program
+      return program_text(p)
+    return "error \{span_line(result.span)}:\{span_col(result.span)}: \{result.error}"
+  "parse error"
+
+fn program_text(p: Program) -> string
+  let out = List[string]()
+  out.push("entry \{p.entry}")
+  for f in p.funcs
+    out.push("fn \{f.name} \{f.module_name} \{f.short_name} \{flag(f.is_pub)} \{f.method_of ?? "-"}")
+  for s in p.structs
+    out.push("struct \{s.name} \{s.module_name} \{s.short_name} \{flag(s.is_pub)}")
+  for a in p.aliases
+    out.push("alias \{a.name} \{a.module_name} \{a.short_name} \{flag(a.is_pub)}")
+  for c in p.consts
+    out.push("const \{c.name} \{c.module_name} \{c.short_name} \{flag(c.is_pub)}")
+  for v in p.vars
+    out.push("var \{v.name} \{v.gid} \{v.module_name} \{v.short_name}")
+  for m in p.modules
+    out.push("module \{m.name}")
+  let table = List[string]()
+  let kinds = ["structs", "aliases", "consts", "vars", "funcs"]
+  for mod_name, names in p.table
+    for kind in 0..5
+      for short, full in names.of_kind(kind)
+        table.push("table \{mod_name} \{kinds[kind]} \{short} \{full}")
+  table.sort()
+  out.extend(table)
+  out.join("\n")

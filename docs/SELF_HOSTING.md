@@ -128,6 +128,18 @@ Two things in the JavaScript passes are left out because they only save time: th
 
 - **A number literal takes the type of an `i64?`, `u64?` or `f32?` it goes into.** `return 0` in a function that returns `i64?` was an `i32` and an error; now it is `Some` of an `i64`, as `return 0` into an `i64` is an `i64`. The same holds for `-1`, `1 << 40` and the branches of an `if` that gives the value.
 
+## The linker
+
+The checker and the emitters are the largest step, so they go in parts, each checked on its own where it can be. The first is [`link.indy`](../selfhost/link.indy), `link.js` in Indy: it reads the files a program imports, names every module's items for their module (`geo.Point`, `$std.List`), adds the libraries a program needs (the standard library, the arena for a main memory, a small library per named memory), and makes the table of each module's names that `from M import` and `M.name` read. Files and the libraries' sources come from the host through two `extern fn`s, so the same linker can later read them from disk or from text the compiler holds.
+
+It does not rename type names inside a module's tree, as `link.js` does, since the tree cannot be changed: it keeps each module's map of short names (its own structs and aliases, and what it imports), and the checker will look names up through it.
+
+`scripts/test_selfhost_link.mjs` links every test, example and selfhost file with both linkers, with and without its test blocks, and compares the items, their modules, the table and any error: 896 programs, all the same, in under three seconds.
+
+### What the linker asked for
+
+- **A fix: the entry file's struct no longer takes a library type's place in another module.** The entry file's structs keep their short names, so with a `struct Names` in `link_main.indy`'s import chain, `Names()` in the lexer, meaning the library's, found the entry's struct instead. In a module or an imported file, a name that both the entry file and the library define now means the library's.
+
 ## What stays in JavaScript
 
 The compiler becomes a Wasm module with one job: source text in, a module's bytes and a list of errors out. These stay in JavaScript:
@@ -169,7 +181,7 @@ Each step is checked against the JavaScript compiler, which stays the reference 
 2. **Parser and formatter.** Done: [the parser](#the-parser) gives the same tree as `parser.js`, or the same error, and [the formatter](#the-formatter) the same text as `format.js`, on every file and on changed copies. The tree has no node ids yet: they come with the checker, which is what needs them.
 3. **Assembler.** Done: [the assembler](#the-assembler) makes byte-identical modules, fed the JavaScript compiler's IR.
 4. **IR passes** (cleanup, optimize, tail calls). Done: [the passes](#the-ir-passes) leave byte-identical modules, fed the IR the JavaScript passes are fed.
-5. **Checker and emitters**, the largest step. Check: byte-identical modules for every test, example and fuzz program (the fuzzers already make programs by the thousand).
+5. **Checker and emitters**, the largest step. Check: byte-identical modules for every test, example and fuzz program (the fuzzers already make programs by the thousand). Started: [the linker](#the-linker) links every program as `link.js` does.
 6. **Self-build.** The JavaScript compiler builds `indy.wasm`; `indy.wasm` builds itself; the two outputs must be identical. From then on the Wasm compiler is the default, and the JavaScript one is kept as long as the tests still compare against it.
 
 Byte-identical output is a strict test, but the cheapest one to read: any difference is a bug in one of the two, and the first differing byte points at it.

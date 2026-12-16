@@ -99,6 +99,7 @@ const moduleCases = [
   ["pick_private.indy", "error: 'shapes.hidden' is private"],
   ["pick_missing.indy", "error: module 'shapes' has no 'nothing'"],
   ["pick_clash.indy", "error: 'make' is already a name in this module"],
+  ["shadow.indy", "entry\n3"],
 ];
 for (const [name, expected] of moduleCases) {
   const file = join(root, "tests/modules", name);

@@ -1,0 +1,493 @@
+# import and module resolved into one program: src/compiler/link.js in
+# Indy. The program's items from every module are gathered in one list per
+# kind, each named for its module (geo.Point), with a table of the names
+# each module has.
+#
+# The tree is not changed: where link.js renames a type written Point to
+# geo.Point inside a module, the linker keeps each module's map of short
+# names (known), and names are looked up through it when they are resolved.
+from ast import Span, span_of, Type, FnDef, StructDef, TypeAlias, ConstDef, VarDef, MemoryDef, Import, Items, Module
+from parser import parse
+
+pub struct LinkOptions
+  # The entry file's path, or "" for a source with no file.
+  file: string = ""
+  # The entry module's name; "" takes it from the file.
+  module_name: string = ""
+  # Add the test blocks as functions.
+  tests: bool = false
+  # Where `import M` looks after the importer's folder.
+  lib_dir: string = ""
+  # A file's text, or None when it cannot be read.
+  read: fn(string) -> string?
+  # The source of a library module: "$std", "$arena" or "$mem_<memory>".
+  library: fn(string) -> string
+
+# The names of one module, by kind: short name to full name.
+pub struct ModuleNames
+  structs: Map[string, string] = Map[string, string]()
+  aliases: Map[string, string] = Map[string, string]()
+  consts: Map[string, string] = Map[string, string]()
+  vars: Map[string, string] = Map[string, string]()
+  funcs: Map[string, string] = Map[string, string]()
+
+pub fn ModuleNames.of_kind(self, kind: i32) -> Map[string, string]
+  match kind
+    0 => self.structs
+    1 => self.aliases
+    2 => self.consts
+    3 => self.vars
+    _ => self.funcs
+
+pub struct Program
+  entry: string
+  funcs: List[FnDef] = List[FnDef]()
+  structs: List[StructDef] = List[StructDef]()
+  aliases: List[TypeAlias] = List[TypeAlias]()
+  consts: List[ConstDef] = List[ConstDef]()
+  vars: List[VarDef] = List[VarDef]()
+  # The modules after the entry file: its module blocks, the files it
+  # imports, and the libraries.
+  modules: List[Module] = List[Module]()
+  # The names of each module.
+  table: Map[string, ModuleNames] = Map[string, ModuleNames]()
+  # For each module, what a type name written in it means: its own
+  # structs and aliases, and the names it imports with from M import.
+  known: Map[string, Map[string, string]] = Map[string, Map[string, string]]()
+  main_memory: MemoryDef? = null
+  memories: List[MemoryDef] = List[MemoryDef]()
+
+pub struct LinkResult
+  program: Program?
+  error: string = ""
+  span: Span = 0
+
+# The linker's state: the first error stops it.
+struct Linker
+  options: LinkOptions
+  error: string = ""
+  span: Span = 0
+  known: Map[string, Map[string, string]] = Map[string, Map[string, string]]()
+
+fn Linker.fail(self, message: string, span: Span) -> bool
+  if self.error.len == 0
+    self.error = message
+    self.span = span
+  false
+
+fn Linker.failed(self) -> bool
+  self.error.len > 0
+
+fn reserved(name: string) -> bool
+  name == "global" or name == "env"
+
+fn parent_dir(file: string) -> string
+  let i = file.find_last("/")
+  if i <= 0 then "" else file[0..i]
+
+fn base_name(file: string) -> string
+  let i = file.find_last("/")
+  if i < 0 then file else file[i + 1..]
+
+fn join_path(dir: string, file: string) -> string
+  if dir.len > 0 then dir + "/" + file else file
+
+fn first_line() -> Span
+  span_of(1, 1, 1)
+
+# A type as written, for an extern's signature (link.js typeText).
+fn type_text(t: Type?) -> string
+  if let ty = t
+    return match ty
+      Named(name, args, _) => if args.len > 0 then name + "[" + texts(args) + "]" else name
+      Array(element, _) => type_text(element) + "[]"
+      Nullable(inner, _) => type_text(inner) + "?"
+      Tuple(elements, _) => "(" + texts(elements) + ")"
+      Func(params, result, _) => "fn(" + texts(params) + ")->" + type_text(result)
+  ""
+
+fn texts(ts: List[Type]) -> string
+  mut out = ""
+  for i, t in ts
+    if i > 0
+      out += ","
+    out += type_text(t)
+  out
+
+fn extern_key(f: FnDef) -> string
+  mut params = ""
+  for i, p in f.params
+    if i > 0
+      params += ","
+    params += type_text(p.ty)
+  let from_module = if f.import_module.len > 0 then f.import_module else "env"
+  "\{from_module}:\{f.name}(\{params})->\{type_text(f.result)}"
+
+# What a type name written in the module means: its structs, the names it
+# imports, and its aliases. Methods get their owner's full name.
+fn Linker.qualify(self, mod_name: string, items: Items, shadowed: Map[string, string])
+  let known = Map[string, string]()
+  for s in items.structs
+    known[if s.short_name.len > 0 then s.short_name else s.name] = s.name
+  # from lexer import Tokens: Tokens is lexer.Tokens here. A name that is
+  # not a type is mapped too, and is never found where a type is.
+  for im in items.imports
+    if let names = im.names
+      for name in names
+        if not known.has(name)
+          known[name] = "\{im.alias}.\{name}"
+  for a in items.aliases
+    known[if a.short_name.len > 0 then a.short_name else a.name] = a.name
+  # The entry file's structs keep their short names, so in another module
+  # a library type of the same name (Names, List) is named in full.
+  for short, full in shadowed
+    if not known.has(short)
+      known[short] = full
+  for f in items.funcs
+    if let owner = f.method_of
+      let full = known.get_or(owner, owner)
+      f.method_of = full
+      f.name = "\{full}.\{f.short_name}"
+  self.known[mod_name] = known
+
+fn tag_entry(items: Items, entry: string)
+  for s in items.structs
+    s.module_name = entry
+    s.short_name = s.name
+  for a in items.aliases
+    a.module_name = entry
+    a.short_name = a.name
+  for c in items.consts
+    c.module_name = entry
+    c.short_name = c.name
+  for v in items.vars
+    v.module_name = entry
+    v.short_name = v.name
+    v.gid = if v.global_ns then v.name else "\{entry}.\{v.name}"
+  for f in items.funcs
+    f.module_name = entry
+    if f.short_name.len == 0
+      f.short_name = f.name
+    if f.exported
+      f.is_pub = true
+
+fn Linker.mangle(self, items: Items, mod_name: string, span: Span, shadowed: Map[string, string]) -> bool
+  if reserved(mod_name)
+    return self.fail("'\{mod_name}' is a reserved module name", span)
+  for s in items.structs
+    s.module_name = mod_name
+    s.short_name = s.name
+    s.name = "\{mod_name}.\{s.name}"
+  for a in items.aliases
+    a.module_name = mod_name
+    a.short_name = a.name
+    a.name = "\{mod_name}.\{a.name}"
+  for c in items.consts
+    c.module_name = mod_name
+    c.short_name = c.name
+    if not c.global_ns
+      c.name = "\{mod_name}.\{c.name}"
+  for v in items.vars
+    v.module_name = mod_name
+    v.short_name = v.name
+    v.gid = if v.global_ns then v.name else "\{mod_name}.\{v.name}"
+    if not v.global_ns
+      v.name = v.gid
+  for f in items.funcs
+    f.module_name = mod_name
+    if f.short_name.len == 0
+      f.short_name = f.name
+    if f.exported
+      return self.fail("export is only valid in the entry file", f.span)
+    if f.short_name == "main"
+      return self.fail("fn main belongs in the entry file", f.span)
+    if not f.is_extern and not f.global_ns and f.method_of == null
+      f.name = "\{mod_name}.\{f.short_name}"
+  self.qualify(mod_name, items, shadowed)
+  true
+
+# The files a program imports, in the order it names them, each read and
+# parsed once: by alias.
+struct Loaded
+  alias: string
+  items: Items
+
+fn Linker.parse_text(self, source: string) -> Items?
+  let result = parse(source)
+  if let items = result.items
+    return items
+  self.fail(result.error, span_of(result.line, result.col, result.col + 1))
+  None
+
+fn has_alias(seen: List[Loaded], alias: string) -> bool
+  for l in seen
+    if l.alias == alias
+      return true
+  false
+
+fn Linker.load_imports(self, items: Items, file: string, stack: List[string], seen: List[Loaded])
+  # `from geo import area` may name a module block of the same file.
+  let imports = List[Import]()
+  for im in items.imports
+    if im.names != null and module_block(items, im.name)
+      continue
+    imports.push(im)
+  if imports.len == 0
+    return
+  if file.len == 0
+    let im = imports[0]
+    self.fail("import \{im.name} needs a file on disk; write a module block, or compile the entry .indy file", im.span)
+    return
+  let dir = parent_dir(file)
+  for im in imports
+    if reserved(im.alias) or reserved(im.name)
+      self.fail("'\{im.alias}' is a reserved module name", im.span)
+      return
+    if has_alias(seen, im.alias)
+      continue
+    let candidates = [join_path(dir, "\{im.name}.indy"), join_path(self.options.lib_dir, "\{im.name}.indy")]
+    mut source: string? = null
+    mut path = ""
+    for candidate in candidates
+      if stack.contains(candidate)
+        continue
+      if let text = self.options.read(candidate)
+        source = text
+        path = candidate
+        break
+    if source == null
+      self.fail("cannot read module '\{im.name}' (\{im.name}.indy next to the importer, or in lib/)", im.span)
+      return
+    stack.push(path)
+    let parsed = self.parse_text(source ?? "")
+    if parsed == null
+      return
+    let loaded = parsed ?? Items()
+    if loaded.modules.len > 0
+      self.fail("an imported file is one module; move nested module blocks to the entry file", loaded.modules[0].span)
+      return
+    if let mem = loaded.main_memory
+      self.fail("memory belongs to the entry file", mem.span)
+      return
+    if loaded.memories.len > 0
+      self.fail("memory belongs to the entry file", loaded.memories[0].span)
+      return
+    seen.push(Loaded(im.alias, loaded))
+    self.load_imports(loaded, path, stack, seen)
+    if self.failed()
+      return
+    stack.pop()
+
+fn module_block(items: Items, name: string) -> bool
+  for m in items.modules
+    if m.name == name
+      return true
+  false
+
+fn Linker.take_items(self, items: Items, into: Program, externs: Map[string, string]) -> bool
+  for f in items.funcs
+    if f.is_extern
+      let key = extern_key(f)
+      if let prev = externs.find(f.name)
+        if prev != key
+          return self.fail("extern fn '\{f.name}' is declared with two different signatures", f.span)
+        continue
+      externs[f.name] = key
+    into.funcs.push(f)
+  into.structs.extend(items.structs)
+  into.aliases.extend(items.aliases)
+  into.consts.extend(items.consts)
+  into.vars.extend(items.vars)
+  true
+
+# The library modules, parsed and named once: the tree is never changed,
+# so every compile shares them.
+mut libraries: Map[string, Module] = Map[string, Module]()
+mut library_known: Map[string, Map[string, string]] = Map[string, Map[string, string]]()
+
+fn Linker.library(self, name: string) -> Module?
+  if let m = libraries.find(name)
+    self.known[name] = library_known[name]
+    return m
+  let items = self.parse_text(self.options.library(name))
+  if let lib = items
+    if not self.mangle(lib, name, first_line(), Map[string, string]())
+      return None
+    let m = Module(name, lib, first_line())
+    libraries[name] = m
+    library_known[name] = self.known[name]
+    return m
+  None
+
+fn Linker.add_library(self, modules: List[Module], name: string) -> bool
+  if let m = self.library(name)
+    modules.push(m)
+    return true
+  false
+
+fn table_of(table: Map[string, ModuleNames], mod_name: string) -> ModuleNames
+  if let names = table.find(mod_name)
+    return names
+  let names = ModuleNames()
+  table[mod_name] = names
+  names
+
+# Whether the item of this kind, module and short name is pub.
+fn is_pub(p: Program, kind: i32, mod_name: string, name: string) -> bool
+  if kind == 0
+    for s in p.structs
+      if s.module_name == mod_name and s.short_name == name
+        return s.is_pub
+  elif kind == 1
+    for a in p.aliases
+      if a.module_name == mod_name and a.short_name == name
+        return a.is_pub
+  elif kind == 2
+    for c in p.consts
+      if c.module_name == mod_name and c.short_name == name
+        return c.is_pub
+  elif kind == 3
+    for v in p.vars
+      if v.module_name == mod_name and v.short_name == name
+        return v.is_pub
+  else
+    for f in p.funcs
+      if f.module_name == mod_name and f.short_name == name
+        return f.is_pub
+  true
+
+pub fn link(items: Items, options: LinkOptions) -> LinkResult
+  let l = Linker(options)
+  let program = l.link_program(items)
+  if l.failed()
+    return LinkResult(null, l.error, l.span)
+  LinkResult(program)
+
+fn Linker.link_program(self, items: Items) -> Program?
+  let options = self.options
+  let entry = if options.module_name.len > 0 then options.module_name elif options.file.len > 0 then strip_indy(base_name(options.file)) else "main"
+  if reserved(entry)
+    self.fail("entry module cannot be named '\{entry}'", first_line())
+    return None
+  if options.tests
+    items.funcs.extend(items.tests)
+  tag_entry(items, entry)
+  self.qualify(entry, items, Map[string, string]())
+  # The library's structs that the entry file has one of the same name as.
+  let shadowed = Map[string, string]()
+  if let std = self.library("$std")
+    for s in std.items.structs
+      if s.is_pub and has_struct(items, s.short_name)
+        shadowed[s.short_name] = s.name
+  else
+    return None
+  for m in items.modules
+    if m.name == entry
+      self.fail("module '\{m.name}' clashes with the entry file", m.span)
+      return None
+    if not self.mangle(m.items, m.name, m.span, shadowed)
+      return None
+  let seen = List[Loaded]()
+  let stack = List[string]()
+  if options.file.len > 0
+    stack.push(options.file)
+  self.load_imports(items, options.file, stack, seen)
+  if self.failed()
+    return None
+  let externs = Map[string, string]()
+  for f in items.funcs
+    if f.is_extern
+      externs[f.name] = extern_key(f)
+  let modules = List[Module]()
+  modules.extend(items.modules)
+  for loaded in seen
+    if module_block(items, loaded.alias) or has_module(modules, loaded.alias) or loaded.alias == entry
+      self.fail("module '\{loaded.alias}' is declared more than once", first_line())
+      return None
+    if not self.mangle(loaded.items, loaded.alias, first_line(), shadowed)
+      return None
+    modules.push(Module(loaded.alias, loaded.items, first_line()))
+  # The arena works in 32-bit offsets, so a memory64 main memory has none.
+  if let mem = items.main_memory
+    if not mem.wide
+      if not self.add_library(modules, "$arena")
+        return None
+  # Each named 32-bit memory makes its slices in a small library of its own.
+  for def in items.memories
+    if not def.wide
+      if not self.add_library(modules, "$mem_\{def.name ?? ""}")
+        return None
+  if not self.add_library(modules, "$std")
+    return None
+  let p = Program(entry, main_memory: items.main_memory, memories: items.memories)
+  p.funcs.extend(items.funcs)
+  p.structs.extend(items.structs)
+  p.aliases.extend(items.aliases)
+  p.consts.extend(items.consts)
+  p.vars.extend(items.vars)
+  for m in modules
+    if not self.take_items(m.items, p, externs)
+      return None
+  p.modules = modules
+  p.known = self.known
+  # The names of each module.
+  table_of(p.table, entry).funcs[""] = ""
+  for s in p.structs
+    table_of(p.table, s.module_name).structs[s.short_name] = s.name
+  for a in p.aliases
+    table_of(p.table, a.module_name).aliases[a.short_name] = a.name
+  for c in p.consts
+    if not c.global_ns
+      table_of(p.table, c.module_name).consts[c.short_name] = c.name
+  for v in p.vars
+    if not v.global_ns
+      table_of(p.table, v.module_name).vars[v.short_name] = v.gid
+  for f in p.funcs
+    if not f.is_extern and not f.global_ns and f.method_of == null
+      table_of(p.table, f.module_name).funcs[f.short_name] = f.name
+  # from lexer import Kind, lex: lexer's Kind and lex are names of the importer too.
+  if not self.import_names(p, entry, items.imports)
+    return None
+  for loaded in seen
+    if not self.import_names(p, loaded.alias, loaded.items.imports)
+      return None
+  p
+
+fn has_struct(items: Items, name: string) -> bool
+  for s in items.structs
+    if s.name == name
+      return true
+  false
+
+fn has_module(modules: List[Module], name: string) -> bool
+  for m in modules
+    if m.name == name
+      return true
+  false
+
+fn strip_indy(name: string) -> string
+  if name.lower().ends_with(".indy") then name[0..name.len - 5] else name
+
+fn Linker.import_names(self, p: Program, importer: string, imports: List[Import]) -> bool
+  for im in imports
+    if let names = im.names
+      for i, name in names
+        let span = if i < im.name_spans.len then im.name_spans[i] else im.span
+        let from_names = p.table.get_or(im.alias, ModuleNames())
+        let own = table_of(p.table, importer)
+        mut found = false
+        for kind in 0..5
+          let theirs = from_names.of_kind(kind)
+          if not theirs.has(name)
+            continue
+          found = true
+          let mine = own.of_kind(kind)
+          if let already = mine.find(name)
+            if already != theirs[name]
+              return self.fail("'\{name}' is already a name in this module", span)
+          if not is_pub(p, kind, im.alias, name)
+            return self.fail("'\{im.name}.\{name}' is private", span)
+          mine[name] = theirs[name]
+        if not found
+          return self.fail("module '\{im.name}' has no '\{name}'", span)
+  true

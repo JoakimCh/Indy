@@ -150,6 +150,8 @@ pub struct FnDef
   owner_params: List[string]? = null
   bounds: List[Bound]? = null
   test_name: string? = null
+  # The module it is in, once linked (link.indy).
+  module_name: string = ""
 
 pub struct FieldDef
   name: string
@@ -179,12 +181,17 @@ pub struct StructDef
   bounds: List[Bound]? = null
   is_pub: bool = false
   global_ns: bool = false
+  # Once linked: the module, and the name within it.
+  module_name: string = ""
+  short_name: string = ""
 
 pub struct TypeAlias
   name: string
   ty: Type
   span: Span
   is_pub: bool = false
+  module_name: string = ""
+  short_name: string = ""
 
 pub struct ConstDef
   name: string
@@ -193,6 +200,8 @@ pub struct ConstDef
   span: Span
   is_pub: bool = false
   global_ns: bool = false
+  module_name: string = ""
+  short_name: string = ""
 
 pub struct VarDef
   name: string
@@ -201,6 +210,10 @@ pub struct VarDef
   span: Span
   is_pub: bool = false
   global_ns: bool = false
+  module_name: string = ""
+  short_name: string = ""
+  # The global's id: module.name, or the name in the global namespace.
+  gid: string = ""
 
 # max is -1 when not given.
 pub struct MemoryDef

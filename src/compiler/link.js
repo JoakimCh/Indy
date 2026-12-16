@@ -185,7 +185,7 @@ function qualifyNode(node, known) {
   if (node.kind === "LabeledArg") qualifyNode(node.value, known);
 }
 
-function qualifyBucket(bucket) {
+function qualifyBucket(bucket, shadowed = null) {
   const known = new Map();
   for (const s of bucket.structs) known.set(s.shortName || s.name, s.name);
   // from lexer import Tokens: Tokens is lexer.Tokens here. A name that is not
@@ -197,6 +197,9 @@ function qualifyBucket(bucket) {
     qualifyType(a.type, known);
     known.set(a.shortName || a.name, a.name);
   }
+  // The entry file's structs keep their short names, so in another module
+  // a library type of the same name (Names, List) is named in full.
+  for (const [short, full] of shadowed ?? []) if (!known.has(short)) known.set(short, full);
   // Qualifying only renames the names in known, so with none there is nothing to walk.
   const walk = known.size > 0;
   if (walk) for (const s of bucket.structs) qualifyNode(s, known);
@@ -290,7 +293,7 @@ const LAZY_BODY = {
 };
 
 
-function mangleModule(bucket, moduleName) {
+function mangleModule(bucket, moduleName, shadowed = null) {
   if (RESERVED_MODULES.has(moduleName)) {
     fail(`'${moduleName}' is a reserved module name`, bucket.span);
   }
@@ -326,7 +329,7 @@ function mangleModule(bucket, moduleName) {
     if (!fn.extern && !fn.globalNs && !fn.methodOf) fn.name = `${moduleName}.${fn.shortName}`;
     fn.pub = !!fn.pub;
   }
-  qualifyBucket(bucket);
+  qualifyBucket(bucket, shadowed);
 }
 
 function loadImports(program, options, stack, seen) {
@@ -416,9 +419,15 @@ export function linkProgram(program, options = {}) {
   tagEntry(program, entryName);
   qualifyBucket(program);
 
+  // The library's structs that the entry file has one of the same name as.
+  const shadowed = new Map();
+  const entryStructs = new Set(program.structs.map((s) => s.name));
+  for (const s of libraryModule(STD_SOURCE, STD_MODULE).structs) {
+    if (s.pub && entryStructs.has(s.shortName)) shadowed.set(s.shortName, s.name);
+  }
   for (const mod of program.modules ?? []) {
     if (mod.name === entryName) fail(`module '${mod.name}' clashes with the entry file`, mod.span);
-    mangleModule(mod, mod.name);
+    mangleModule(mod, mod.name, shadowed);
   }
 
   const seen = new Map();
@@ -433,7 +442,7 @@ export function linkProgram(program, options = {}) {
     if (modules.some((m) => m.name === alias) || alias === entryName) {
       fail(`module '${alias}' is declared more than once`, parsed.span ?? { line: 1, col: 1 });
     }
-    mangleModule(parsed, alias);
+    mangleModule(parsed, alias, shadowed);
     modules.push({ name: alias, ...parsed, span: parsed.span });
   }
 

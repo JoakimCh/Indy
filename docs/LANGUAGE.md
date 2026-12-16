@@ -590,6 +590,8 @@ fn main()
 
 In the playground there is one buffer, so use a `module` block there. `import` is for files on disk.
 
+A module sees its own items, the ones it imports with `from`, and the library's types. A struct in the entry file named like a library type, such as `Names` or `Range`, is that file's own: in an imported module or a `module` block, `Names` is still the library's.
+
 `from math import add, TEN` names some of a module's items, so the file uses them without the prefix: `add(TEN, 2)`. It works for types, enums, constants, and functions, and for a `module` block in the same file. `math.add` still works too. Each name must be a `pub` item of the module and must not already be a name in the importing file:
 
 ```text

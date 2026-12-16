@@ -1,0 +1,11 @@
+# The entry file's struct Names does not take the place of the library's
+# Names in the module it imports: there the name is the library's.
+import counter
+
+struct Names
+  first: string
+
+fn main()
+  let n = Names("entry")
+  print(n.first)
+  print(counter.count(["a", "b", "a", "c"]))
