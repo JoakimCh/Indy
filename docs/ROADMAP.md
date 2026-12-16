@@ -33,14 +33,14 @@ What is planned next, as a checklist. A box is ticked in the commit that finishe
 
 A compiler written in Indy, built by the JavaScript one and then by itself. The aim is a compiler that is faster than the JavaScript one: compiled ahead of time instead of warming up in a JIT, dispatching on node kinds with jump tables, keeping its trees in linear memory, and checking functions on several threads. Each language change below is worth having for every program, self-hosting or not.
 
-- [ ] **Research and plan.** How to write the compiler in Indy: the shape of the tree (GC enums or flat records in linear memory), interned names, how errors travel, what stays in JavaScript (the CLI, the language server, the playground), and the order to port the passes in. Written up in `docs/SELF_HOSTING.md`, with what each step needs from the language.
+- [x] **Research and plan.** How to write the compiler in Indy: the shape of the tree, interned names, how errors travel, what stays in JavaScript, and the order to port the passes in. Written up in [SELF_HOSTING.md](SELF_HOSTING.md): a cold compile is 6 to 33 times slower than a warm one today, which a compiler in Wasm mostly avoids; the tree starts as immutable GC enums with ids and side tables, and each step is checked for byte-identical output against the JavaScript compiler.
 - [ ] **A lexer experiment.** Port the lexer first: the source copied into linear memory as UTF-8, names interned to `i32`, tokens in a flat array. Time it against `lexer.js` on a large file, cold and warm, to test the speed argument before porting more.
 - [x] **`match` as a jump table.** A `match` on an enum's tag, or on integer literals that lie close together, becomes one `br_table` instead of a chain of comparisons, so a `match` over sixty node kinds costs the same as over two. Done for three or more arms without guards or nested patterns; others keep the chain.
-- [ ] **A byte buffer.** A growable `Bytes` in the library, in linear memory, with pushes of a byte, a LEB128 number, a string's UTF-8, and other `Bytes`: for writing Wasm, and any binary format.
-- [ ] **A string builder.** Text built piece by piece without a new string each time, and taken out once at the end.
+- [ ] **A byte buffer.** A growable `Bytes` in the library, with pushes of a byte, a LEB128 number, a string's UTF-8, and other `Bytes`, and a copy into linear memory for JavaScript to read: for writing Wasm, and any binary format. Kept in packed `i32[]` words, so it needs no arena and no new array type.
+- [ ] **A string builder.** Text built piece by piece without a new string each time, and taken out once at the end. Measure first: V8 already joins strings with `+` as ropes.
 - [ ] **Interned names.** A library table that gives each distinct string an `i32` and back, so scopes and type tables key on integers.
 - [ ] **Records in linear memory.** A struct whose fields live at fixed offsets in memory, read and written as plain loads and stores through a typed address, instead of offsets worked out by hand: for flat, cache-friendly trees and tables with nothing for the garbage collector to do.
-- [ ] **Identity for tree nodes.** Wasm cannot hash an object by its address, as JavaScript's `Map` does. Decide between an id on each node and a library map keyed by identity.
+- [x] **Identity for tree nodes.** Wasm cannot hash an object by its address, as JavaScript's `Map` does. Decided: an id on each node, handed out by the parser, and tables indexed by it ([SELF_HOSTING.md](SELF_HOSTING.md#the-tree)).
 - [ ] **Parallel passes.** With trees in shared linear memory, check and lower function bodies on several threads, which a JavaScript compiler cannot do without copying its trees between workers.
 
 ## WebAssembly features
