@@ -2,81 +2,109 @@
 # the first step of compiling Indy in Indy (docs/SELF_HOSTING.md).
 #
 # Tokens are kept in columns. Names are numbered with Names, the keywords
-# first, so a name whose number is below KEYWORD_COUNT is that keyword.
-# scripts/test_selfhost.mjs checks that it gives the same tokens as lexer.js
-# for every test and example; scripts/bench_lexer.mjs times the two.
+# first, so a name whose number is below KEYWORD_COUNT is a keyword, and
+# Kind(number) is its kind. scripts/test_selfhost.mjs checks that it gives
+# the same tokens as lexer.js for every test and example;
+# scripts/bench_lexer.mjs times the two.
 
 const KEYWORD_COUNT = 30
 
-# Token kinds. 0 to 29 are the keywords, in keyword_list's order.
-const FN = 1
-const IDENT = 30
-const INT = 31
-const FLOAT = 32
-const STRING = 33
-const NEWLINE = 34
-const INDENT = 35
-const DEDENT = 36
-const EOF = 37
-const USHR_EQ = 38
-const USHR = 39
-const DOTDOTEQ = 40
-const SHL_EQ = 41
-const SHR_EQ = 42
-const EQEQ = 43
-const NE = 44
-const LE = 45
-const GE = 46
-const ARROW = 47
-const FATARROW = 48
-const DOTDOT = 49
-const QQ = 50
-const SHL = 51
-const SHR = 52
-const PLUSPLUS = 53
-const MINUSMINUS = 54
-const PLUS_EQ = 55
-const MINUS_EQ = 56
-const STAR_EQ = 57
-const STARSTAR = 58
-const SLASH_EQ = 59
-const PERCENT_EQ = 60
-const AMP_EQ = 61
-const PIPE_EQ = 62
-const CARET_EQ = 63
-const LPAREN = 64
-const RPAREN = 65
-const LBRACK = 66
-const RBRACK = 67
-const COMMA = 68
-const COLON = 69
-const DOT = 70
-const QUESTION = 71
-const PLUS = 72
-const MINUS = 73
-const STAR = 74
-const SLASH = 75
-const PERCENT = 76
-const LT = 77
-const GT = 78
-const EQ = 79
-const AMP = 80
-const PIPE = 81
-const CARET = 82
-const TILDE = 83
-
+# Token kinds, named as lexer.js names them. The first KEYWORD_COUNT are the
+# keywords, in keyword_list's order.
+enum Kind
+  STRUCT
+  FN
+  EXTERN
+  EXPORT
+  LET
+  MUT
+  CONST
+  TYPE
+  MEMORY
+  RETURN
+  IF
+  ELSE
+  ELIF
+  WHILE
+  FOR
+  IN
+  BREAK
+  CONTINUE
+  MATCH
+  TRUE
+  FALSE
+  NULL
+  AND
+  OR
+  NOT
+  IMPORT
+  MODULE
+  PUB
+  GLOBAL
+  AS
+  IDENT
+  INT
+  FLOAT
+  STRING
+  NEWLINE
+  INDENT
+  DEDENT
+  EOF
+  USHR_EQ
+  USHR
+  DOTDOTEQ
+  SHL_EQ
+  SHR_EQ
+  EQEQ
+  NE
+  LE
+  GE
+  ARROW
+  FATARROW
+  DOTDOT
+  QQ
+  SHL
+  SHR
+  PLUSPLUS
+  MINUSMINUS
+  PLUS_EQ
+  MINUS_EQ
+  STAR_EQ
+  STARSTAR
+  SLASH_EQ
+  PERCENT_EQ
+  AMP_EQ
+  PIPE_EQ
+  CARET_EQ
+  LPAREN
+  RPAREN
+  LBRACK
+  RBRACK
+  COMMA
+  COLON
+  DOT
+  QUESTION
+  PLUS
+  MINUS
+  STAR
+  SLASH
+  PERCENT
+  LT
+  GT
+  EQ
+  AMP
+  PIPE
+  CARET
+  TILDE
 fn keyword_list() -> string[]
   ["struct", "fn", "extern", "export", "let", "mut", "const", "type", "memory", "return", "if", "else", "elif", "while", "for", "in", "break", "continue", "match", "true", "false", "null", "and", "or", "not", "import", "module", "pub", "global", "as"]
-
-fn kind_names() -> string[]
-  ["STRUCT", "FN", "EXTERN", "EXPORT", "LET", "MUT", "CONST", "TYPE", "MEMORY", "RETURN", "IF", "ELSE", "ELIF", "WHILE", "FOR", "IN", "BREAK", "CONTINUE", "MATCH", "TRUE", "FALSE", "NULL", "AND", "OR", "NOT", "IMPORT", "MODULE", "PUB", "GLOBAL", "AS", "IDENT", "INT", "FLOAT", "STRING", "NEWLINE", "INDENT", "DEDENT", "EOF", "USHR_EQ", "USHR", "DOTDOTEQ", "SHL_EQ", "SHR_EQ", "EQEQ", "NE", "LE", "GE", "ARROW", "FATARROW", "DOTDOT", "QQ", "SHL", "SHR", "PLUSPLUS", "MINUSMINUS", "PLUS_EQ", "MINUS_EQ", "STAR_EQ", "STARSTAR", "SLASH_EQ", "PERCENT_EQ", "AMP_EQ", "PIPE_EQ", "CARET_EQ", "LPAREN", "RPAREN", "LBRACK", "RBRACK", "COMMA", "COLON", "DOT", "QUESTION", "PLUS", "MINUS", "STAR", "SLASH", "PERCENT", "LT", "GT", "EQ", "AMP", "PIPE", "CARET", "TILDE"]
 
 # The tokens of one source. value is a name's number, an INT's number, an
 # INDENT's or DEDENT's indent, or for a STRING or FLOAT the index of its
 # text: a string's parts (an interpolation between \u{1} marks), or a
 # float's digits.
 struct Tokens
-  kind: List[i32] = List[i32]()
+  kind: List[Kind] = List[Kind]()
   line: List[i32] = List[i32]()
   col: List[i32] = List[i32]()
   value: List[i64] = List[i64]()
@@ -88,13 +116,13 @@ struct Tokens
   error_line: i32 = 0
   error_col: i32 = 0
 
-fn Tokens.push(self, kind: i32, line: i32, col: i32, value: i64)
+fn Tokens.push(self, kind: Kind, line: i32, col: i32, value: i64)
   self.kind.push(kind)
   self.line.push(line)
   self.col.push(col)
   self.value.push(value)
 
-fn Tokens.push_text(self, kind: i32, line: i32, col: i32, text: string, end_line: i32, end_col: i32)
+fn Tokens.push_text(self, kind: Kind, line: i32, col: i32, text: string, end_line: i32, end_col: i32)
   self.push(kind, line, col, i64(self.text.len))
   self.text.push(text)
   self.end_line.push(end_line)
@@ -106,14 +134,18 @@ fn Tokens.fail(self, message: string, line: i32, col: i32) -> Tokens
   self.error_col = col
   self
 
+# Each takes -1, what s.at(i) gives past the end, as no character.
 fn is_digit(c: i32) -> bool
-  c >= '0' and c <= '9'
+  c in ['0'..='9']
 
 fn is_name_char(c: i32) -> bool
-  (c >= 'a' and c <= 'z') or (c >= 'A' and c <= 'Z') or (c >= '0' and c <= '9') or c == '_'
+  c in ['a'..='z', 'A'..='Z', '0'..='9', '_']
 
 fn is_hex(c: i32) -> bool
-  (c >= '0' and c <= '9') or (c >= 'a' and c <= 'f') or (c >= 'A' and c <= 'F')
+  c in ['0'..='9', 'a'..='f', 'A'..='F']
+
+fn hex_value(c: i32) -> i32
+  if c <= '9' then c - '0' elif c >= 'a' then c - 'a' + 10 else c - 'A' + 10
 
 # Outside ( and [, or in a lambda's body inside them, lines and indentation count.
 fn layout(delims: List[i32]) -> bool
@@ -121,22 +153,22 @@ fn layout(delims: List[i32]) -> bool
 
 # Whether the tokens of this line end with a lambda's header, `fn(a, b)` or
 # `fn(a: i32) -> i32`, so that its body follows on the next lines.
-fn ends_with_lambda_header(kinds: List[i32], from: i32) -> bool
+fn ends_with_lambda_header(kinds: List[Kind], from: i32) -> bool
   mut f = -1
   mut k = kinds.len - 1
   while k >= from
-    if kinds[k] == FN
+    if kinds[k] == Kind.FN
       f = k
       break
     k -= 1
-  if f < 0 or f + 1 >= kinds.len or kinds[f + 1] != LPAREN
+  if f < 0 or f + 1 >= kinds.len or kinds[f + 1] != Kind.LPAREN
     return false
   mut depth = 0
   k = f + 1
   while k < kinds.len
-    if kinds[k] == LPAREN
+    if kinds[k] == Kind.LPAREN
       depth += 1
-    elif kinds[k] == RPAREN
+    elif kinds[k] == Kind.RPAREN
       depth -= 1
       if depth == 0
         break
@@ -145,20 +177,19 @@ fn ends_with_lambda_header(kinds: List[i32], from: i32) -> bool
     return false
   if k == kinds.len - 1
     return true
-  if kinds[k + 1] != ARROW
+  if kinds[k + 1] != Kind.ARROW
     return false
   for j in k + 2..kinds.len
-    if kinds[j] == FATARROW
+    if kinds[j] == Kind.FATARROW
       return false
   true
 
 # After a backslash at src[i - 1]: the code point of \n \t \r \0 \\ \" \'
-# or \u{hex}, or -1 with the error in t. Moves i and col past it.
-fn read_escape(src: string, mut i: i32, mut col: i32, quote: i32, line: i32, t: Tokens) -> i32
-  let esc_col = col - 1
-  let esc = if i < src.len then src[i] else -1
+# or \u{hex}, or -1 with the error in t. Moves i past it. The backslash is
+# in column esc_col.
+fn read_escape(src: string, mut i: i32, quote: i32, line: i32, esc_col: i32, t: Tokens) -> i32
+  let esc = src.at(i)
   i += 1
-  col += 1
   let simple = match esc
     'n' => 10
     't' => 9
@@ -170,27 +201,23 @@ fn read_escape(src: string, mut i: i32, mut col: i32, quote: i32, line: i32, t: 
     _ => -1
   if simple >= 0
     return simple
-  if esc == 'u' and i < src.len and src[i] == '{'
+  if esc == 'u' and src.at(i) == '{'
     i += 1
-    col += 1
     mut code: i64 = 0
     mut digits = 0
-    while i < src.len and (is_hex(src[i]) or src[i] == '_')
+    while is_hex(src.at(i)) or src.at(i) == '_'
       let c = src[i]
       if c != '_'
-        let d = if c <= '9' then c - '0' elif c >= 'a' then c - 'a' + 10 else c - 'A' + 10
         if code <= 0x10FFFF
-          code = code * 16 + i64(d)
+          code = code * 16 + i64(hex_value(c))
         digits += 1
       i += 1
-      col += 1
-    if i >= src.len or src[i] != '}' or digits == 0 or code > 0x10FFFF
+    if src.at(i) != '}' or digits == 0 or code > 0x10FFFF
       t.fail("\\u{...} holds a code point in hex, from 0 to 10FFFF: \\u{1F600}", line, esc_col)
       return -1
     i += 1
-    col += 1
     return i32(code)
-  let shown = if esc < 0 or esc == '\n' then "" else src[i - 1..i]
+  let shown = if esc in [-1, '\n'] then "" else src[i - 1..i]
   let where = if quote == '"' then "a string" else "a character"
   let more = if quote == '"' then " and \\{expr}" else ""
   t.fail("unknown escape '\\\{shown}' in \{where}; the escapes are \\n \\t \\r \\0 \\\\ \\\{chr(quote)} \\u{hex}\{more}", line, esc_col)
@@ -210,38 +237,36 @@ fn lex(source: string) -> Tokens
   # lambda's body inside them, read by indentation again.
   let delims = List[i32]()
   mut line = 1
-  mut col = 1
+  # Where the line starts in src: the column of src[i] is i - line_at + 1.
+  mut line_at = 0
   mut i = 0
   mut at_line_start = true
   mut line_start = 0
   while i < n
     if at_line_start and layout(delims)
-      mut spaces = 0
-      while i < n and (src[i] == ' ' or src[i] == '\t')
+      while src.at(i) in [' ', '\t']
         if src[i] == '\t'
-          return t.fail("tabs are not allowed; use spaces", line, col)
-        spaces += 1
+          return t.fail("tabs are not allowed; use spaces", line, i - line_at + 1)
         i += 1
-        col += 1
       if i >= n
         break
-      if src[i] == '#' or src[i] == '\n'
+      let spaces = i - line_at
+      if src[i] in ['#', '\n']
         while i < n and src[i] != '\n'
           i += 1
-          col += 1
         if i < n
           i += 1
           line += 1
-          col = 1
+          line_at = i
           continue
         break
       if spaces > indents.last()
         indents.push(spaces)
-        t.push(INDENT, line, 1, i64(spaces))
+        t.push(Kind.INDENT, line, 1, i64(spaces))
       else
         while spaces < indents.last()
           indents.pop()
-          t.push(DEDENT, line, 1, i64(indents.last()))
+          t.push(Kind.DEDENT, line, 1, i64(indents.last()))
           if delims.len > 0 and delims.last() < 0 and indents.last() <= -delims.last() - 1
             # Back at the line that opened the lambda: the ( or [ around it resumes.
             delims.pop()
@@ -255,72 +280,62 @@ fn lex(source: string) -> Tokens
       if not layout(delims) and ends_with_lambda_header(t.kind, line_start)
         delims.push(-indents.last() - 1)
       if layout(delims)
-        t.push(NEWLINE, line, col, 0)
+        t.push(Kind.NEWLINE, line, i - line_at + 1, 0)
       i += 1
       line += 1
-      col = 1
+      line_at = i
       at_line_start = true
       line_start = t.kind.len
       continue
-    if ch == ' ' or ch == '\t'
-      while i < n and (src[i] == ' ' or src[i] == '\t')
+    if ch in [' ', '\t']
+      while src.at(i) in [' ', '\t']
         i += 1
-        col += 1
       continue
     if ch == '#'
       while i < n and src[i] != '\n'
         i += 1
-        col += 1
       continue
 
     at_line_start = false
     let start_line = line
-    let start_col = col
-    let next = if i + 1 < n then src[i + 1] else -1
+    let start_col = i - line_at + 1
+    let next = src.at(i + 1)
 
     if ch == '\''
       # 'a' is the number of one character (its Unicode code point).
       i += 1
-      col += 1
       mut code = -1
-      if i < n and src[i] == '\\'
+      if src.at(i) == '\\'
         i += 1
-        col += 1
-        code = read_escape(src, mut i, mut col, '\'', line, t)
+        code = read_escape(src, mut i, '\'', line, i - line_at, t)
         if code < 0
           return t
       else
         let start = i
-        while i < n and src[i] != '\'' and src[i] != '\n'
+        while src.at(i) not in [-1, '\'', '\n']
           i += 1
-          col += 1
         let units = i - start
         if units == 1
           code = src[start]
-        elif units == 2 and src[start] >= 0xD800 and src[start] <= 0xDBFF and src[start + 1] >= 0xDC00 and src[start + 1] <= 0xDFFF
+        elif units == 2 and src[start] in [0xD800..=0xDBFF] and src[start + 1] in [0xDC00..=0xDFFF]
           code = ((src[start] - 0xD800) << 10) + (src[start + 1] - 0xDC00) + 0x10000
-      if i >= n or src[i] != '\''
+      if src.at(i) != '\'' or code < 0
         return t.fail("a character is written like 'a', with one character between single quotes", start_line, start_col)
       i += 1
-      col += 1
-      if code < 0
-        return t.fail("a character is written like 'a', with one character between single quotes", start_line, start_col)
-      t.push(INT, start_line, start_col, i64(code))
+      t.push(Kind.INT, start_line, start_col, i64(code))
       continue
 
     if ch == '"'
       i += 1
-      col += 1
       mut parts = 0
       mut text = ""
       mut buf = ""
       mut run = i
       while i < n and src[i] != '"'
         let c = src[i]
-        if c == '\\' and i + 1 < n and src[i + 1] == '{'
+        if c == '\\' and src.at(i + 1) == '{'
           buf = buf + src[run..i]
           i += 2
-          col += 2
           if buf.len > 0
             text = text + buf
             parts += 1
@@ -333,10 +348,8 @@ fn lex(source: string) -> Tokens
             i += 1
             if d == '\n'
               line += 1
-              col = 1
-            else
-              col += 1
-            if d == '{'
+              line_at = i
+            elif d == '{'
               depth += 1
             elif d == '}'
               depth -= 1
@@ -348,8 +361,7 @@ fn lex(source: string) -> Tokens
         elif c == '\\'
           buf = buf + src[run..i]
           i += 1
-          col += 1
-          let code = read_escape(src, mut i, mut col, '"', line, t)
+          let code = read_escape(src, mut i, '"', line, i - line_at, t)
           if code < 0
             return t
           buf = buf + chr(code)
@@ -358,63 +370,55 @@ fn lex(source: string) -> Tokens
           i += 1
           if c == '\n'
             line += 1
-            col = 1
-          else
-            col += 1
+            line_at = i
       buf = buf + src[run..i]
       if i >= n
         return t.fail("unterminated string", start_line, start_col)
       i += 1
-      col += 1
       if buf.len > 0 or parts == 0
         text = text + buf
-      t.push_text(STRING, start_line, start_col, text, line, if line == start_line then col else start_col + 1)
+      t.push_text(Kind.STRING, start_line, start_col, text, line, if line == start_line then i - line_at + 1 else start_col + 1)
       continue
 
-    if ch == '0' and (next == 'x' or next == 'X' or next == 'b' or next == 'B' or next == 'o' or next == 'O')
+    if ch == '0' and next in ['x', 'X', 'b', 'B', 'o', 'O']
       let base = next | 0x20
       let radix: i64 = if base == 'x' then 16 elif base == 'b' then 2 else 8
       i += 2
-      col += 2
       let start = i
       mut value: i64 = 0
       mut count = 0
       while i < n
         let c = src[i]
-        let ok = if base == 'x' then is_hex(c) elif base == 'b' then c == '0' or c == '1' else c >= '0' and c <= '7'
+        let ok = if base == 'x' then is_hex(c) elif base == 'b' then c in ['0', '1'] else c in ['0'..='7']
         if not ok and c != '_'
           break
         if c != '_'
-          let d = if c <= '9' then c - '0' elif c >= 'a' then c - 'a' + 10 else c - 'A' + 10
-          value = value * radix + i64(d)
+          value = value * radix + i64(hex_value(c))
           count += 1
         i += 1
-        col += 1
-      if i < n and is_name_char(src[i]) and src[i] != '_'
+      if src.at(i) in ['a'..='z', 'A'..='Z', '0'..='9']
         let kind = if base == 'x' then "hex" elif base == 'b' then "binary" else "octal"
-        return t.fail("invalid digit '\{src[i..i + 1]}' in \{kind} literal", line, col)
+        return t.fail("invalid digit '\{src[i..i + 1]}' in \{kind} literal", line, i - line_at + 1)
       if count == 0 or src[start] == '_' or src[i - 1] == '_'
         return t.fail("expected digits after the number prefix", start_line, start_col)
-      t.push(INT, start_line, start_col, value)
+      t.push(Kind.INT, start_line, start_col, value)
       continue
 
     # `t.0` is a tuple field: after a name, `)`, `]`, or a field number, `.`
     # is a dot and the digits after it are a whole number.
     let count = t.kind.len
-    let prev = if count > 0 then t.kind[count - 1] else -1
-    let after_value = prev == IDENT or prev == RPAREN or prev == RBRACK or (prev == INT and count > 1 and t.kind[count - 2] == DOT)
+    let prev = if count > 0 then t.kind[count - 1] else Kind.EOF
+    let after_value = prev in [Kind.IDENT, Kind.RPAREN, Kind.RBRACK] or (prev == Kind.INT and count > 1 and t.kind[count - 2] == Kind.DOT)
     if ch == '.' and after_value and is_digit(next)
       i += 1
-      col += 1
-      t.push(DOT, start_line, start_col, 0)
+      t.push(Kind.DOT, start_line, start_col, 0)
       continue
-    if prev == DOT and is_digit(ch)
+    if prev == Kind.DOT and is_digit(ch)
       mut value: i64 = 0
-      while i < n and is_digit(src[i])
+      while is_digit(src.at(i))
         value = value * 10 + i64(src[i] - '0')
         i += 1
-        col += 1
-      t.push(INT, start_line, start_col, value)
+      t.push(Kind.INT, start_line, start_col, value)
       continue
 
     if is_digit(ch) or (ch == '.' and is_digit(next))
@@ -423,201 +427,193 @@ fn lex(source: string) -> Tokens
       mut is_float = false
       mut underscores = false
       # Digits, with _ allowed between two of them.
-      while i < n and (is_digit(src[i]) or (src[i] == '_' and i + 1 < n and is_digit(src[i + 1]) and i > 0 and is_digit(src[i - 1])))
+      while is_digit(src.at(i)) or (src.at(i) == '_' and is_digit(src.at(i + 1)) and is_digit(src.at(i - 1)))
         if src[i] == '_'
           underscores = true
         else
           value = value * 10 + i64(src[i] - '0')
         i += 1
-        col += 1
-      if i + 1 < n and src[i] == '.' and is_digit(src[i + 1])
+      if src.at(i) == '.' and is_digit(src.at(i + 1))
         is_float = true
         i += 1
-        col += 1
-        while i < n and (is_digit(src[i]) or (src[i] == '_' and i + 1 < n and is_digit(src[i + 1]) and is_digit(src[i - 1])))
+        while is_digit(src.at(i)) or (src.at(i) == '_' and is_digit(src.at(i + 1)) and is_digit(src.at(i - 1)))
           if src[i] == '_'
             underscores = true
           i += 1
-          col += 1
-      if i < n and (src[i] == 'e' or src[i] == 'E')
+      if src.at(i) in ['e', 'E']
         is_float = true
         i += 1
-        col += 1
-        if i < n and (src[i] == '+' or src[i] == '-')
+        if src.at(i) in ['+', '-']
           i += 1
-          col += 1
-        if i >= n or not is_digit(src[i])
-          return t.fail("expected digits in exponent", line, col)
-        while i < n and is_digit(src[i])
+        if not is_digit(src.at(i))
+          return t.fail("expected digits in exponent", line, i - line_at + 1)
+        while is_digit(src.at(i))
           i += 1
-          col += 1
       if is_float
         let raw = if underscores then src[start..i].replace("_", "") else src[start..i]
-        t.push_text(FLOAT, start_line, start_col, raw, 0, 0)
+        t.push_text(Kind.FLOAT, start_line, start_col, raw, 0, 0)
       else
-        t.push(INT, start_line, start_col, value)
+        t.push(Kind.INT, start_line, start_col, value)
       continue
 
-    if (ch >= 'a' and ch <= 'z') or (ch >= 'A' and ch <= 'Z') or ch == '_'
-      # A name never holds a line break, so the column moves by its length.
+    if ch in ['a'..='z', 'A'..='Z', '_']
       mut end = i + 1
-      while end < n and is_name_char(src[end])
+      while is_name_char(src.at(end))
         end += 1
       let id = t.names.intern_part(src, i, end)
-      col += end - i
       i = end
-      t.push(if id < KEYWORD_COUNT then id else IDENT, start_line, start_col, i64(id))
+      t.push(if id < KEYWORD_COUNT then Kind(id) else Kind.IDENT, start_line, start_col, i64(id))
       continue
 
-    # Operators: the longest that fits.
-    let next2 = if i + 2 < n then src[i + 2] else -1
-    mut kind = -1
+    # Operators: the longest that fits. Kind.EOF stands for none.
+    let next2 = src.at(i + 2)
+    mut kind = Kind.EOF
     mut width = 1
     match ch
       '('
-        kind = LPAREN
+        kind = Kind.LPAREN
         delims.push(')')
       '['
-        kind = LBRACK
+        kind = Kind.LBRACK
         delims.push(']')
-      ')' => kind = RPAREN
-      ']' => kind = RBRACK
-      ',' => kind = COMMA
-      ':' => kind = COLON
-      '~' => kind = TILDE
+      ')' => kind = Kind.RPAREN
+      ']' => kind = Kind.RBRACK
+      ',' => kind = Kind.COMMA
+      ':' => kind = Kind.COLON
+      '~' => kind = Kind.TILDE
       '>'
         if next == '>' and next2 == '>'
-          if i + 3 < n and src[i + 3] == '='
-            kind = USHR_EQ
+          if src.at(i + 3) == '='
+            kind = Kind.USHR_EQ
             width = 4
           else
-            kind = USHR
+            kind = Kind.USHR
             width = 3
         elif next == '>' and next2 == '='
-          kind = SHR_EQ
+          kind = Kind.SHR_EQ
           width = 3
         elif next == '>'
-          kind = SHR
+          kind = Kind.SHR
           width = 2
         elif next == '='
-          kind = GE
+          kind = Kind.GE
           width = 2
         else
-          kind = GT
+          kind = Kind.GT
       '<'
         if next == '<' and next2 == '='
-          kind = SHL_EQ
+          kind = Kind.SHL_EQ
           width = 3
         elif next == '<'
-          kind = SHL
+          kind = Kind.SHL
           width = 2
         elif next == '='
-          kind = LE
+          kind = Kind.LE
           width = 2
         else
-          kind = LT
+          kind = Kind.LT
       '.'
         if next == '.' and next2 == '='
-          kind = DOTDOTEQ
+          kind = Kind.DOTDOTEQ
           width = 3
         elif next == '.'
-          kind = DOTDOT
+          kind = Kind.DOTDOT
           width = 2
         else
-          kind = DOT
+          kind = Kind.DOT
       '='
         if next == '='
-          kind = EQEQ
+          kind = Kind.EQEQ
           width = 2
         elif next == '>'
-          kind = FATARROW
+          kind = Kind.FATARROW
           width = 2
         else
-          kind = EQ
+          kind = Kind.EQ
       '!'
         if next == '='
-          kind = NE
+          kind = Kind.NE
           width = 2
       '-'
         if next == '>'
-          kind = ARROW
+          kind = Kind.ARROW
           width = 2
         elif next == '-'
-          kind = MINUSMINUS
+          kind = Kind.MINUSMINUS
           width = 2
         elif next == '='
-          kind = MINUS_EQ
+          kind = Kind.MINUS_EQ
           width = 2
         else
-          kind = MINUS
+          kind = Kind.MINUS
       '?'
         if next == '?'
-          kind = QQ
+          kind = Kind.QQ
           width = 2
         else
-          kind = QUESTION
+          kind = Kind.QUESTION
       '+'
         if next == '+'
-          kind = PLUSPLUS
+          kind = Kind.PLUSPLUS
           width = 2
         elif next == '='
-          kind = PLUS_EQ
+          kind = Kind.PLUS_EQ
           width = 2
         else
-          kind = PLUS
+          kind = Kind.PLUS
       '*'
         if next == '='
-          kind = STAR_EQ
+          kind = Kind.STAR_EQ
           width = 2
         elif next == '*'
-          kind = STARSTAR
+          kind = Kind.STARSTAR
           width = 2
         else
-          kind = STAR
+          kind = Kind.STAR
       '/'
         if next == '='
-          kind = SLASH_EQ
+          kind = Kind.SLASH_EQ
           width = 2
         else
-          kind = SLASH
+          kind = Kind.SLASH
       '%'
         if next == '='
-          kind = PERCENT_EQ
+          kind = Kind.PERCENT_EQ
           width = 2
         else
-          kind = PERCENT
+          kind = Kind.PERCENT
       '&'
         if next == '='
-          kind = AMP_EQ
+          kind = Kind.AMP_EQ
           width = 2
         else
-          kind = AMP
+          kind = Kind.AMP
       '|'
         if next == '='
-          kind = PIPE_EQ
+          kind = Kind.PIPE_EQ
           width = 2
         else
-          kind = PIPE
+          kind = Kind.PIPE
       '^'
         if next == '='
-          kind = CARET_EQ
+          kind = Kind.CARET_EQ
           width = 2
         else
-          kind = CARET
-    if kind < 0
+          kind = Kind.CARET
+    if kind == Kind.EOF
       return t.fail("unexpected character '\{src[i..i + 1]}'", start_line, start_col)
-    if (kind == RPAREN or kind == RBRACK) and delims.len > 0 and delims.last() == ch
+    if kind in [Kind.RPAREN, Kind.RBRACK] and delims.len > 0 and delims.last() == ch
       delims.pop()
     i += width
-    col += width
     t.push(kind, start_line, start_col, 0)
 
+  let col = i - line_at + 1
   if not at_line_start
-    t.push(NEWLINE, line, col, 0)
+    t.push(Kind.NEWLINE, line, col, 0)
   while indents.len > 1
     indents.pop()
-    t.push(DEDENT, line, col, i64(indents.last()))
-  t.push(EOF, line, col, 0)
+    t.push(Kind.DEDENT, line, col, i64(indents.last()))
+  t.push(Kind.EOF, line, col, 0)
   t
 
 # For JavaScript: lex, then read the tokens one by one.
@@ -632,7 +628,7 @@ export fn error_text() -> string
   "\{last.error_line}:\{last.error_col}: \{last.error}"
 
 export fn token_kind(k: i32) -> string
-  kind_names()[last.kind[k]]
+  "\{last.kind[k]}"
 
 export fn token_line(k: i32) -> i32
   last.line[k]
@@ -645,13 +641,13 @@ export fn token_col(k: i32) -> i32
 export fn token_value(k: i32) -> string
   let kind = last.kind[k]
   let v = last.value[k]
-  if kind < KEYWORD_COUNT or kind == IDENT
+  if kind <= Kind.IDENT
     return last.names[i32(v)]
-  if kind == INT or kind == INDENT or kind == DEDENT
+  if kind in [Kind.INT, Kind.INDENT, Kind.DEDENT]
     return "\{v}"
-  if kind == STRING
+  if kind == Kind.STRING
     let at = i32(v)
     return "\{last.text[at]}@\{last.end_line[at]}:\{last.end_col[at]}"
-  if kind == FLOAT
+  if kind == Kind.FLOAT
     return last.text[i32(v)]
   ""

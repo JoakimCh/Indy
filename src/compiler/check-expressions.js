@@ -1005,6 +1005,25 @@ function checkExpression(expr, env, ctx, tools, expected) {
       const s = expr.base ? fromBase : found.generic ? ctx.structs.get(structInstance(found, expr, env, ctx, tools, expected).name) : found;
       if (expr.typeArgs && !found.generic) err(`${found.shortName} takes no type arguments`, expr.span);
       if (expr.base && expr.args.some((a) => a.kind !== "LabeledArg")) err(`after ..${expr.base.kind === "Ident" ? expr.base.name : "value"}, name each field you change: ${s.shortName ?? s.name}(..p, ${s.fields[0]?.name ?? "field"}: value)`, expr.span);
+      if (s.unitEnum && expr.args.length === 1 && expr.args[0].kind !== "LabeledArg" && expr.args[0].kind !== "MutArg") {
+        // Color(n): the variant numbered n, in declaration order from 0.
+        const arg = expr.args[0];
+        const count = s.enum.variants.length;
+        const span = expr.span;
+        const at = typeOfExpr(arg, env, ctx, tools, tyI32());
+        if (at.kind !== "i32") err(`an enum's variant number is an i32, got ${typeName(at)}${conversionHint(at, tyI32())}`, arg.span ?? span);
+        const literal = arg.kind === "IntLit" ? arg.value : null;
+        if (literal !== null && (literal < 0 || literal >= count)) err(`${s.shortName} has variants 0..${count}, so ${s.shortName}(${literal}) is none of them`, span);
+        const value = literal !== null ? arg : {
+          kind: "Call",
+          callee: { kind: "Ident", name: `${STD_MODULE}.__enum_check`, span },
+          args: [arg, { kind: "IntLit", value: count, raw: String(count), span }, { kind: "StringLit", parts: [{ kind: "text", value: s.shortName }], span }],
+          span,
+        };
+        replaceNode(expr, { kind: "EnumOf", value, type: { kind: "enum", name: s.name }, span });
+        tools.expressionTypes.delete(expr);
+        return typeOfExpr(expr, env, ctx, tools, expected);
+      }
       if (s.enum) err(`${s.shortName} is an enum; make a value with ${s.shortName}.${s.enum.variants[0].name}`, expr.span);
       if (libraryStruct(s, ctx) && expr.args.length && !expr.internal) {
         const short = found.shortName ?? found.name;
@@ -1055,6 +1074,23 @@ function checkExpression(expr, env, ctx, tools, expected) {
         });
       }
       return tyStruct(s.name);
+    }
+    case "EnumOf": {
+      const t = typeOfExpr(expr.value, env, ctx, tools, tyI32());
+      if (t.kind !== "i32") err(`an enum's variant number is an i32, got ${typeName(t)}${conversionHint(t, tyI32())}`, expr.value.span ?? expr.span);
+      return expr.type;
+    }
+    case "In": {
+      // A Map or Set has has; other collections, and strings, have contains.
+      let method = "contains";
+      if (expr.collection) {
+        const ct = unwrapNullable(typeOfExpr(expr.collection, env, ctx, tools));
+        const template = ct.kind === "struct" ? ctx.structs.get(ct.name)?.template?.name : null;
+        if (template === "$std.Set" || template === "$std.Map") method = "has";
+      }
+      rewriteIn(expr, method);
+      tools.expressionTypes.delete(expr);
+      return typeOfExpr(expr, env, ctx, tools, expected);
     }
     case "RangeValue": {
       // (0..5) as a value: a Range from the library.
@@ -1229,6 +1265,8 @@ function checkExpression(expr, env, ctx, tools, expected) {
           (expr.args[0].kind === "Unary" && expr.args[0].op === "-" && expr.args[0].expr.kind === "IntLit");
         const hint = literal ? (isInt(fn.convert) ? fn.convert : tyI64()) : null;
         const from = typeOfExpr(expr.args[0], env, ctx, tools, hint);
+        // i32(color): a plain enum's variant number.
+        if (from.kind === "enum" && isInt(fn.convert)) return fn.convert;
         if (!isNumeric(from)) err(`${name}(...) converts a number, not ${typeName(from)}`, expr.args[0].span);
         return fn.convert;
       }
@@ -1494,7 +1532,6 @@ function checkExpression(expr, env, ctx, tools, expected) {
           if (charSide) err(`s[i] is a character's number, not a string; compare it with '${charSide.parts[0].value}'`, expr.span);
           err(`comparison type mismatch: ${typeName(lt)} and ${typeName(rt)}${conversionHint(rt, lt)}`, expr.span);
         }
-        if (lt.kind === "enum" && expr.op !== "==" && expr.op !== "!=") err(`${typeName(lt)} values support only == and !=`, expr.span);
         if (lt.kind === "tuple") {
           // Value by value, in the library: (a, b) < (c, d) is __tuple_cmp2(...) < 0.
           const n = lt.elements.length;
@@ -1571,6 +1608,61 @@ function checkExpression(expr, env, ctx, tools, expected) {
     default:
       err(`cannot type ${expr.kind}`, expr.span);
   }
+}
+
+/** A name, a literal, or a field of one: reading it twice reads the same value and costs nothing. */
+function isPlainRead(e) {
+  switch (e.kind) {
+    case "Ident":
+    case "IntLit":
+    case "FloatLit":
+    case "BoolLit":
+      return true;
+    case "Unary":
+      return e.op === "-" && (e.expr.kind === "IntLit" || e.expr.kind === "FloatLit");
+    case "Member":
+      return isPlainRead(e.object);
+    default:
+      return false;
+  }
+}
+
+/**
+ * x in [a, lo..=hi] becomes x == a or (x >= lo and x <= hi), testing each
+ * in turn; x in xs becomes xs.contains(x), or xs.has(x) for a Map or Set. An x that is not a plain read is
+ * matched once to a hidden name first, and not in puts not around it all.
+ */
+function rewriteIn(expr, method) {
+  const { span, negate } = expr;
+  const binary = (op, left, right) => ({ kind: "Binary", op, left, right, span });
+  let test;
+  if (expr.collection) {
+    test = { kind: "Call", callee: { kind: "Member", object: expr.collection, name: method, span }, args: [expr.value], span };
+  } else {
+    const plain = isPlainRead(expr.value);
+    const name = plain ? null : `in.${span?.line ?? 0}.${span?.col ?? 0}`;
+    const x = () => (plain ? structuredClone(expr.value) : { kind: "Ident", name, span });
+    const one = (item) => {
+      if (item.kind !== "RangeValue") return binary("==", x(), item);
+      if (item.step) return { kind: "Call", callee: { kind: "Member", object: item, name: "contains", span }, args: [x()], span };
+      return binary("and", binary(">=", x(), item.start), binary(item.inclusive ? "<=" : "<", x(), item.end));
+    };
+    test = expr.items.map(one).reduce((a, b) => binary("or", a, b));
+    if (!plain) {
+      const bind = { kind: "bind", name, span };
+      test = {
+        kind: "MatchExpr",
+        membership: true,
+        subject: expr.value,
+        arms: [
+          { patterns: [bind], guard: test, value: { kind: "BoolLit", value: true, span }, span },
+          { patterns: [{ kind: "wildcard" }], guard: null, value: { kind: "BoolLit", value: false, span }, span },
+        ],
+        span,
+      };
+    }
+  }
+  replaceNode(expr, negate ? { kind: "Unary", op: "not", expr: test, span } : test);
 }
 
 /**

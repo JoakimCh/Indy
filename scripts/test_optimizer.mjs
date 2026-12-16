@@ -726,6 +726,58 @@ export fn both(n: i32) -> i64
   }
 }
 
+// Tests of a name against constants: lo <= x and x <= hi is one unsigned
+// compare, comparisons of names join with i32.and and i32.or rather than
+// branches, a compare is inverted in place of i32.eqz after it, and a tiny
+// function is inlined even when the caller's budget went to a large one.
+{
+  const fnWat = (wat, name) => wat.split(`(func $${name} `)[1].split("\n  (func")[0];
+  const src = [
+    "fn big(s: string) -> i32",
+    ...Array.from({ length: 40 }, (_, i) => `  if s.len == ${i}\n    return ${i * 3}`),
+    "  0",
+    "fn digit(c: i32) -> bool",
+    "  c >= '0' and c <= '9'",
+    "export fn word(c: i32) -> bool",
+    "  c in ['a'..='z', 'A'..='Z', '_']",
+    "export fn outside(c: i32) -> bool",
+    "  c < 10 or c > 20",
+    "export fn never(c: i32) -> bool",
+    "  c > 5 and c < 3",
+    "export fn u(c: u32) -> bool",
+    "  c >= 2 and c <= 4000000000",
+    "export fn both(a: i32, b: i32) -> bool",
+    "  a == 1 and b != 2",
+    "export fn not_less(a: i32, b: i32) -> bool",
+    "  not (a < b)",
+    "export fn after(s: string, c: i32) -> i32",
+    "  if s.len > 100",
+    "    return big(s)",
+    "  if digit(c) then c - '0' else -1",
+    "",
+  ].join("\n");
+  const { wat } = compile(src, { optimize: true });
+  assert.doesNotMatch(fnWat(wat, "word"), /\bif\b|i32\.ge_s|i32\.le_s/, "ranges are single unsigned compares, joined without branches");
+  assert.equal(fnWat(wat, "word").match(/i32\.le_u/g)?.length, 2);
+  assert.match(fnWat(wat, "outside"), /i32\.gt_u/);
+  assert.doesNotMatch(fnWat(wat, "never"), /local\.get/, "an empty range is false");
+  assert.match(fnWat(wat, "both"), /i32\.and/);
+  assert.doesNotMatch(fnWat(wat, "not_less"), /eqz/, "not (a < b) is a >= b");
+  assert.match(fnWat(wat, "not_less"), /i32\.ge_s/);
+  assert.doesNotMatch(fnWat(wat, "after"), /call \$digit/, "a tiny callee is inlined past the budget");
+  for (const optimize of [false, true]) {
+    const e = await instantiate(src, optimize);
+    const chars = [-1, 47, 48, 57, 64, 65, 90, 91, 94, 95, 96, 97, 122, 123];
+    assert.deepEqual(chars.map((c) => e.word(c)), chars.map((c) => +((c >= 97 && c <= 122) || (c >= 65 && c <= 90) || c === 95)));
+    assert.deepEqual([9, 10, 15, 20, 21, -5].map((c) => e.outside(c)), [1, 0, 0, 0, 1, 1]);
+    assert.deepEqual([0, 4, 5].map((c) => e.never(c)), [0, 0, 0]);
+    assert.deepEqual([1, 2, 4000000000, -294967295, -1].map((c) => e.u(c)), [0, 1, 1, 0, 0]);
+    assert.deepEqual([[1, 3], [1, 2], [0, 3]].map(([a, b]) => e.both(a, b)), [1, 0, 0]);
+    assert.deepEqual([[1, 2], [2, 2], [3, 2]].map(([a, b]) => e.not_less(a, b)), [0, 1, 1]);
+    assert.deepEqual([48, 57, 58].map((c) => e.after("x", c)), [0, 9, -1]);
+  }
+}
+
 const large = await instantiate(manyFunctions + `export fn text() -> string\n  "${longString}"\n`, true);
 assert.equal(large.f0(), 0);
 assert.equal(large.f2999(), 2999);

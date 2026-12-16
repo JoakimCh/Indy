@@ -3,4 +3,4 @@ enum Color
   Green
 
 fn main()
-  print(Color.Red < Color.Green)
+  print(Color(1.5))

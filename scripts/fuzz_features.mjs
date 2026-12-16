@@ -178,6 +178,8 @@ const helpers = {
   },
   listEq: (a, b) => a.length === b.length && a.every((x, i) => x === b[i]),
   setEq: (a, b) => a.size === b.size && [...a].every((x) => b.has(x)),
+  // s.at(i)
+  atOr: (s, i) => (i >= 0 && i < s.length ? s.charCodeAt(i) : -1),
   union: (a, b) => new Set([...a, ...b]),
   intersect: (a, b) => new Set([...a].filter((x) => b.has(x))),
   difference: (a, b) => new Set([...a].filter((x) => !b.has(x))),
@@ -187,7 +189,7 @@ export const FEATURE_JS = Object.entries(helpers)
   .join("\n");
 
 // --focus names for these, and what each covers.
-export const FEATURE_AREAS = ["match", "enums", "tuples", "lists", "sets", "catch", "options"];
+export const FEATURE_AREAS = ["match", "enums", "tuples", "lists", "sets", "catch", "options", "membership"];
 
 // A scope a lambda's body sees: a lambda cannot capture a tuple.
 export const lambdaScope = (scope, names) => ({ ...scope, tuples: [], ints: [...scope.ints, ...names.map((name) => ({ name, mut: false }))] });
@@ -495,7 +497,87 @@ export const featureMethods = {
         const e = this.panickyInt(lambdaScope(scope, []), d);
         return { i: `catch_panic(fn() => ${e.i}).is_ok()`, j: `catchP(() => ${e.j}).ok` };
       }],
+      [W.enums, () => {
+        // A plain enum's variants are numbered from 0, and compare by number.
+        const x = a();
+        const y = a();
+        const form = this.below(4);
+        if (form === 0) {
+          const op = this.pick(["<", "<=", ">", ">="]);
+          return { i: `(color(${x.i}) ${op} color(${y.i}))`, j: `(color(${x.j}) ${op} color(${y.j}))` };
+        }
+        if (form === 1) return { i: `(i32(color(${x.i})) == (${y.i} & 3))`, j: `(color(${x.j}) === (${y.j} & 3))` };
+        if (form === 2) return { i: `(Color(i32(u32(${x.i}) % 3)) == color(${y.i}))`, j: `(((${x.j} >>> 0) % 3) === color(${y.j}))` };
+        const cs = [0, 1, 2].filter(() => this.chance(0.5));
+        if (!cs.length) cs.push(this.below(3));
+        const names = cs.map((c) => `Color.${["Red", "Green", "Blue"][c]}`);
+        return { i: `(color(${x.i}) in [${names.join(", ")}])`, j: `[${cs}].includes(color(${x.j}))` };
+      }],
+      [W.membership, () => this.membershipBool(scope, d)],
     ]);
+  },
+
+  // lo <= x and x <= hi and its relatives, on a name with constant bounds
+  // (one unsigned compare when optimized), and x in [...], on a name or on
+  // a value read once.
+  membershipBool(scope, d) {
+    const EDGES = [-2147483648, -2147483647, -1, 0, 1, 2, 9, 10, 47, 48, 57, 100, 2147483646, 2147483647];
+    const constant = () => (this.chance(0.7) ? this.pick(EDGES) : this.below(200) - 100);
+    const subject = () => {
+      if (scope.ints.length && this.chance(0.8)) {
+        const v = this.pick(scope.ints).name;
+        return { i: v, j: v };
+      }
+      return this.int(scope, d);
+    };
+    const x = subject();
+    const form = this.below(5);
+    if (form <= 1) {
+      // Two comparisons of x with constants, either way around.
+      const side = () => {
+        const op = this.pick(["<", "<=", ">", ">="]);
+        const c = constant();
+        if (this.chance(0.3)) {
+          const flipped = { "<": ">", "<=": ">=", ">": "<", ">=": "<=" }[op];
+          return { i: `${c} ${flipped} ${x.i}`, j: `${c} ${flipped} ${x.j}` };
+        }
+        return { i: `${x.i} ${op} ${c}`, j: `${x.j} ${op} ${c}` };
+      };
+      const l = side();
+      const r = side();
+      const op = this.pick(["and", "or"]);
+      return { i: `(${l.i} ${op} ${r.i})`, j: `(${l.j} ${op === "and" ? "&&" : "||"} ${r.j})` };
+    }
+    if (form === 2) {
+      // s.at(i): a character, or -1 past either end.
+      const text = this.pick(["abc_9", "Q", "", "x y+"]);
+      const range = this.pick([["'a'..='z'", 97, 122], ["'0'..'9'", 48, 56], ["-1..=0", -1, 0]]);
+      return {
+        i: `("${text}".at(${x.i} % 7) in [${range[0]}, '_'])`,
+        j: `((c) => (c >= ${range[1]} && c <= ${range[2]}) || c === 95)(atOr(${JSON.stringify(text)}, ${x.j} % 7))`,
+      };
+    }
+    const items = [];
+    const tests = [];
+    for (let k = 1 + this.below(4); k > 0; k--) {
+      if (this.chance(0.5)) {
+        const c = constant();
+        items.push(String(c));
+        tests.push(`v === ${c}`);
+      } else {
+        let lo = constant();
+        let hi = constant();
+        if (lo > hi) [lo, hi] = [hi, lo];
+        const inclusive = this.chance(0.5);
+        items.push(`${lo}..${inclusive ? "=" : ""}${hi}`);
+        tests.push(`(v >= ${lo} && v ${inclusive ? "<=" : "<"} ${hi})`);
+      }
+    }
+    const not = form === 4;
+    return {
+      i: `(${x.i} ${not ? "not in" : "in"} [${items.join(", ")}])`,
+      j: `(${not ? "!" : ""}((v) => ${tests.join(" || ")})(${x.j}))`,
+    };
   },
 
   // A line that only main may have: helpers print nothing, so a helper a

@@ -1,0 +1,40 @@
+# A plain enum's variants are numbered from 0 in declaration order:
+# i32(v) gives the number, Kind(n) the variant (n is checked), and < <= > >=
+# compare by it. s.at(i) reads a character or -1 past either end.
+
+enum Level
+  Debug
+  Info
+  Warn
+  Error
+
+fn level(n: i32) -> Level
+  Level(n)
+
+fn loud(l: Level) -> bool
+  l >= Level.Warn
+
+pub fn main()
+  for n in 0..4
+    let l = Level(n)
+    print("\{n} \{l} \{i32(l)} \{loud(l)}")
+  print(Level.Debug < Level.Info)
+  print(Level.Error <= Level.Warn)
+  print(u32(Level.Error) + 1)
+  print(i64(Level.Info) * 100)
+  let all = [Level.Warn, Level.Debug, Level.Error, Level.Info].to_list()
+  all.sort_by(fn(a: Level, b: Level) => a < b)
+  print(all)
+  print(catch_panic(fn() => i32(level(4))))
+  print(catch_panic(fn() => i32(level(-1))))
+  let s = "abc"
+  print(s.at(0))
+  print(s.at(2))
+  print(s.at(3))
+  print(s.at(-1))
+  mut i = 0
+  mut letters = 0
+  while s.at(i) in ['a'..='z']
+    letters += 1
+    i += 1
+  print(letters)

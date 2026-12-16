@@ -46,6 +46,10 @@ export const SMALL = {
   lambdaExpandNodes: 300,
 };
 const MAX_INLINE_GROWTH = 512;
+// A callee this small, with no loop, is always copied in: the copy costs
+// about what the call does, and the caller's budget, spent in order, may be
+// gone on cold code (error paths) before it reaches a hot loop.
+const TINY_CALLEE_INSTRUCTIONS = 12;
 // A function called from one place moves there whole, up to this size.
 const MAX_SINGLE_CALLEE_INSTRUCTIONS = 5000;
 
@@ -157,7 +161,8 @@ function inlineSmallFunctions(funcIris, roots, small = false) {
             const single = callee.single && (callee.body.length <= MAX_CALLEE_INSTRUCTIONS || !open.includes(LOOP));
             // A build that favors small code expands a callee that makes the
             // module smaller, and a small one in a loop.
-            const fits = small ? !callee.loopOnly || open.includes(LOOP) : cost <= growthLeft[index];
+            const tiny = callee.body.length <= TINY_CALLEE_INSTRUCTIONS && !callee.body.some((x) => x.op === LOOP);
+            const fits = small ? !callee.loopOnly || open.includes(LOOP) : tiny || cost <= growthLeft[index];
             if (single || fits) {
               const expanded = expandInline(caller, callee);
               if (!single) growthLeft[index] -= expanded.length - 1;

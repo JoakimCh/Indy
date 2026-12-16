@@ -1,0 +1,1 @@
+an enum's variant number is an i32, got f64

@@ -850,6 +850,21 @@ if not ready
 
 `and` skips its right operand when the left is false. `or` skips its right operand when the left is true. Use `if let` to narrow a nullable binding before accessing its fields.
 
+### in
+
+`x in [a, b, lo..=hi]` is `true` when `x` equals one of the values or falls in one of the ranges, tried left to right. `x not in [...]` is the opposite. Nothing is built: it is the comparisons written out, and `x` is worked out once.
+
+```text
+if c in ['a'..='z', 'A'..='Z', '_']
+  print("starts a name")
+if kind not in [Kind.Space, Kind.Comment]
+  tokens.push(kind)
+```
+
+Any other right side is asked: `x in xs` is `xs.contains(x)` for a `List`, an array or a string (`"ell" in "hello"`), and `xs.has(x)` for a `Map` (its keys) or a `Set`. A range written alone, `i in 0..n`, tests its bounds; with `by` it asks the range.
+
+In an optimized build, a test of one name against two constants, such as `c >= 'a' and c <= 'z'`, is a single unsigned comparison, and comparisons of names join without branches, so a character class like the one above has no jumps.
+
 ### Grouping
 
 Parentheses force the order: `(a + b) * c` adds first. They also wrap a call or a constructor when you need the whole value before a field access: `(leaf ?? a).value`.
@@ -871,7 +886,7 @@ From tightest (happens first) to loosest:
 | 7 | `&` |
 | 8 | `^` |
 | 9 | `\|` |
-| 10 | `== != < > <= >=` |
+| 10 | `== != < > <= >= in`, `not in` |
 | 11 | `not` |
 | 12 | `and` |
 | 13 | `or` |
@@ -1023,6 +1038,7 @@ A character's number has methods that sort it: `c.is_digit()`, `c.is_alpha()` (a
 |---|---|
 | `s.len` | number of UTF-16 units (letters, for most text) |
 | `s[i]` | the unit at `i`, an `i32`. Past the end stops the program. |
+| `s.at(i)` | the unit at `i`, or `-1` past either end: for looking ahead, `s.at(i + 1) == '='` |
 | `s[a..b]` | the text from `a` up to but not including `b`. `s[a..]` goes to the end and `s[..b]` starts at `0`. |
 | `for c in s` | each unit in turn, as an `i32` |
 | `s.find(part)` | first index of `part`, or `-1` |
@@ -1573,7 +1589,7 @@ fn eval(e: Expr) -> i64
 
 `print` and `str` show a variant by name, with its values: `Circle(2)`, `Add(Num(1), Num(2))`.
 
-An enum without values is stored as a number, so it costs nothing, and `==` compares it. An enum with values is a reference, like a struct, and `==` compares it whole, as above. Enums can be `pub` in a module, and used as `module.Enum.Variant`.
+An enum without values is stored as a number, so it costs nothing, and `==` compares it. The variants are numbered from 0 in the order they are written: `i32(c)` gives the number, `Color(n)` the variant (a number with no variant stops the program), and `<`, `<=`, `>`, `>=` compare by it, so `level >= Level.Warn` asks for the later ones. An enum with values is a reference, like a struct, and `==` compares it whole, as above. Enums can be `pub` in a module, and used as `module.Enum.Variant`.
 
 An enum can take type parameters, as a struct can (see [Generics](#generics)):
 

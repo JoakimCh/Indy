@@ -1,0 +1,6 @@
+enum Color
+  Red
+  Green
+
+fn main()
+  print(f64(Color.Red))

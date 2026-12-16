@@ -157,6 +157,16 @@ function pureEffect(ins) {
 const constI32 = (ins) => i32(ins.x);
 const constI64 = (ins) => BigInt(ins.x);
 
+// eqz after an integer comparison is the opposite comparison. (Not for
+// floats: NaN fails both a < b and a >= b.)
+const INVERSE_COMPARE = new Map();
+for (const w of ["i32", "i64"]) {
+  for (const [a, b] of [["eq", "ne"], ["lt_s", "ge_s"], ["gt_s", "le_s"], ["lt_u", "ge_u"], ["gt_u", "le_u"]]) {
+    INVERSE_COMPARE.set(OP[`${w}.${a}`], OP[`${w}.${b}`]);
+    INVERSE_COMPARE.set(OP[`${w}.${b}`], OP[`${w}.${a}`]);
+  }
+}
+
 // Which rule of peephole an op is for; the ops of no rule pass straight through.
 const P_BIN32 = 1, P_BIN64 = 2, P_UN32 = 3, P_FROM_I64 = 4, P_EXTEND = 5, P_BR_IF = 6, P_SELECT = 7, P_GET = 8, P_SET = 9, P_DROP = 10;
 const PEEPHOLE_RULE = byOp(Object.fromEntries([
@@ -227,6 +237,10 @@ function peephole(body, deadLocals) {
       case P_UN32:
         if (bOp === I32_CONST) {
           replaceTail(1, new Ins(I32_CONST, 0, 0, UNARY_I32_OF[op](constI32(b)), ins.pos));
+          continue;
+        }
+        if (op === I32_EQZ && INVERSE_COMPARE.has(bOp)) {
+          replaceTail(1, new Ins(INVERSE_COMPARE.get(bOp), 0, 0, null, b.pos));
           continue;
         }
         break;

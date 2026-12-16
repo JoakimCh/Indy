@@ -167,6 +167,8 @@ const BINARY = {
 };
 // A leading not takes in comparisons and everything tighter.
 const NOT_LEVEL = 3;
+// x in xs and x not in xs compare like ==.
+const IN_LEVEL = 3;
 
 // Builtins people sometimes write like statements, as in other languages.
 const CALLED_BUILTINS = new Set(["assert", "assert_eq", "print", "panic"]);
@@ -882,10 +884,20 @@ class Parser {
     }
     // a + b + c is (a + b) + c: each operator in a row nests the ones before it.
     const start = this.depth;
+    const levelHere = () => {
+      const kind = this.peek()?.kind;
+      if (kind === "IN" || (kind === "NOT" && this.tokens[this.pos + 1]?.kind === "IN")) return IN_LEVEL;
+      return BINARY[kind]?.[1];
+    };
     try {
-      for (let level = BINARY[this.peek()?.kind]?.[1]; level >= min; level = BINARY[this.peek()?.kind]?.[1]) {
+      for (let level = levelHere(); level >= min; level = levelHere()) {
         const opTok = this.advance();
         this.deeper(opTok);
+        if (opTok.kind === "IN" || opTok.kind === "NOT") {
+          if (opTok.kind === "NOT") this.advance();
+          left = this.parseIn(left, opTok.kind === "NOT", opTok);
+          continue;
+        }
         const right = this.parseOr(level + 1);
         left = ast.binary(BINARY[opTok.kind][0], left, right, spanOf(opTok));
       }
@@ -893,6 +905,36 @@ class Parser {
       this.depth = start;
     }
     return left;
+  }
+
+  /**
+   * The right side of x in ...: [a, b, lo..=hi] tests x against each, a range
+   * tests its bounds, and anything else is a collection with contains.
+   */
+  parseIn(value, negate, opTok) {
+    const span = spanOf(opTok);
+    if (this.at("LBRACK")) {
+      this.advance();
+      const items = [];
+      while (!this.at("RBRACK")) {
+        items.push(this.parseValue());
+        if (!this.at("COMMA")) break;
+        this.advance();
+      }
+      this.expect("RBRACK", "expected ] after the values to test against");
+      if (!items.length) throw new ParseError("x in [] is always false: list one value or more", opTok.line, opTok.col);
+      return { kind: "In", value, items, negate, span };
+    }
+    const first = this.parseOr(IN_LEVEL + 1);
+    if (!this.at("DOTDOT") && !this.at("DOTDOTEQ")) return { kind: "In", value, collection: first, negate, span };
+    const inclusive = this.advance().kind === "DOTDOTEQ";
+    const end = this.parseOr(IN_LEVEL + 1);
+    let step = null;
+    if (this.atWord("by")) {
+      this.advance();
+      step = this.parseOr(IN_LEVEL + 1);
+    }
+    return { kind: "In", value, items: [{ kind: "RangeValue", start: first, end, step, inclusive, span: first.span ?? span }], negate, span };
   }
 
   /**

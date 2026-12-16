@@ -479,7 +479,7 @@ export function emitExpression(expr, env, ctx, tools, state, expected = null) {
           break;
         }
         emitExpression(expr.args[0], env, ctx, tools, state, from);
-        const op = conversionOp(from.kind, fn.convert.kind);
+        const op = conversionOp(from.kind === "enum" ? "i32" : from.kind, fn.convert.kind);
         if (op && op !== "nop") body.push(I.op(op));
         break;
       }
@@ -561,6 +561,14 @@ export function emitExpression(expr, env, ctx, tools, state, expected = null) {
         break;
       }
       if (expr.op === "and" || expr.op === "or") {
+        if (tools.optimize && emitRangeCheck(expr, env, ctx, tools, state)) break;
+        if (tools.optimize && cheapTest(expr.right, env, ctx, tools)) {
+          // Both sides cost less than a branch, and neither can trap.
+          emitExpression(expr.left, env, ctx, tools, state);
+          emitExpression(expr.right, env, ctx, tools, state);
+          body.push(I.op(expr.op === "and" ? "i32.and" : "i32.or"));
+          break;
+        }
         emitExpression(expr.left, env, ctx, tools, state);
         if (expr.op === "or") body.push(I.op("i32.eqz"));
         body.push(I.if("i32"));
@@ -634,12 +642,22 @@ export function emitExpression(expr, env, ctx, tools, state, expected = null) {
       popLabel(state);
       break;
     }
+    case "EnumOf":
+      // Color(n): the number is the variant's tag.
+      emitExpression(expr.value, env, ctx, tools, state, tyI32());
+      break;
     case "MatchExpr": {
       const subject = expr.subjectType;
       const result = t.kind === "void" ? null : t;
       const tmp = addValueLocal(state, `$match${state.locals.length}`, subject, true);
       emitExpression(expr.subject, env, ctx, tools, state);
       setValueLocal(tmp, subject, body);
+      if (expr.membership) {
+        // x in [...] on a value read once: the first arm's guard is the answer.
+        const [arm] = expr.arms;
+        withArm(arm, tmp, subject, env, ctx, tools, state, (e) => emitExpression(arm.guard, e, ctx, tools, state));
+        break;
+      }
       const plan = jumpTable(expr.arms, subject, ctx);
       if (plan) {
         emitJumpMatch(plan, tmp, subject, result, ctx, tools, state, (arm) =>
@@ -678,6 +696,84 @@ export function emitExpression(expr, env, ctx, tools, state, expected = null) {
       err(`cannot emit ${expr.kind}`, expr.span);
   }
   return t;
+}
+
+const FLIP_COMPARE = { "<": ">", "<=": ">=", ">": "<", ">=": "<=" };
+
+/**
+ * `x >= lo and x <= hi`, or `x < lo or x > hi`, on an i32 or u32 name with
+ * constant bounds: one unsigned compare, (x - lo) <=u (hi - lo), or >u for
+ * the outside. False when expr is not of that shape.
+ */
+function emitRangeCheck(expr, env, ctx, tools, state) {
+  const inside = expr.op === "and";
+  let name = null;
+  let lo = null;
+  let hi = null;
+  let unsigned = false;
+  for (const side of [expr.left, expr.right]) {
+    if (side.kind !== "Binary" || !FLIP_COMPARE[side.op]) return false;
+    let { op, left: x, right: c } = side;
+    if (x.kind !== "Ident") {
+      [x, c] = [c, x];
+      op = FLIP_COMPARE[op];
+    }
+    if (x.kind !== "Ident" || (name !== null && x.name !== name)) return false;
+    if (name === null) {
+      const t = typeOfExpr(x, env, ctx, tools);
+      if (t.kind !== "i32" && t.kind !== "u32") return false;
+      unsigned = t.kind === "u32";
+      name = x.name;
+    }
+    const bits = constValue(c, env, ctx, state);
+    if (bits === null) return false;
+    const v = unsigned ? bits >>> 0 : bits | 0;
+    // Each side as a bound of the range inside: lo <= x <= hi.
+    const bound = inside
+      ? { ">=": ["lo", v], ">": ["lo", v + 1], "<=": ["hi", v], "<": ["hi", v - 1] }[op]
+      : { "<": ["lo", v], "<=": ["lo", v + 1], ">": ["hi", v], ">=": ["hi", v - 1] }[op];
+    if (bound[0] === "lo") {
+      if (lo !== null) return false;
+      lo = bound[1];
+    } else {
+      if (hi !== null) return false;
+      hi = bound[1];
+    }
+  }
+  const { body } = state;
+  if (lo > hi) {
+    // Nothing is inside: the test is a constant (x is a name, so reading it does nothing).
+    body.push(I.i32(inside ? 0 : 1));
+    return true;
+  }
+  emitExpression(expr.left.left.kind === "Ident" ? expr.left.left : expr.left.right, env, ctx, tools, state);
+  if (lo !== 0) body.push(I.i32(lo | 0), I.op("i32.sub"));
+  body.push(I.i32((hi - lo) | 0), I.op(inside ? "i32.le_u" : "i32.gt_u"));
+  return true;
+}
+
+/**
+ * A comparison of number or plain enum names and literals, a bool name or literal, or up
+ * to four of those joined by and/or: cheaper to compute than to branch around.
+ */
+function cheapTest(expr, env, ctx, tools, budget = { left: 4 }) {
+  if (expr.kind === "Binary" && (expr.op === "and" || expr.op === "or")) {
+    return cheapTest(expr.left, env, ctx, tools, budget) && cheapTest(expr.right, env, ctx, tools, budget);
+  }
+  if (--budget.left < 0) return false;
+  const leaf = (e) => {
+    if (e.kind === "IntLit" || e.kind === "FloatLit") return true;
+    if (e.kind === "Unary" && e.op === "-") return e.expr.kind === "IntLit" || e.expr.kind === "FloatLit";
+    // Color.Red, a plain enum's variant, is its number.
+    if (e.kind === "Member") return typeOfExpr(e, env, ctx, tools).kind === "enum" && !!variantRef(e, env, ctx);
+    if (e.kind !== "Ident") return false;
+    const t = typeOfExpr(e, env, ctx, tools);
+    return (isNumeric(t) && !isNullable(t) && !isVector(t)) || t.kind === "bool" || t.kind === "enum";
+  };
+  if (expr.kind === "BoolLit") return true;
+  if (expr.kind === "Ident") return typeOfExpr(expr, env, ctx, tools).kind === "bool";
+  return expr.kind === "Binary" && ["==", "!=", "<", "<=", ">", ">="].includes(expr.op) && leaf(expr.left) && leaf(expr.right) &&
+    typeOfExpr(expr.left, env, ctx, tools).kind !== "bool";
 }
 
 /** Literals, names, and arithmetic that cannot trap: safe to compute even when not chosen. */

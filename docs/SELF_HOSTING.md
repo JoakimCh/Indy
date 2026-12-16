@@ -25,17 +25,30 @@ The aim is a cold compile under 20 ms and a warm compile at least as fast as the
 
 ## The lexer experiment
 
-[`selfhost/lexer.indy`](../selfhost/lexer.indy) is `lexer.js` ported to Indy: about 600 lines, built into a 13 KB Wasm module. Tokens go into columns (kind, line, column, value), names are numbered with `Names` (the keywords first, so a name's number tells whether it is one), and the operators are one `match` on the character, which compiles to a 95-entry `br_table`. `node scripts/test_selfhost.mjs` checks it against `lexer.js` on every `.indy` file in the repository and on six changed copies of each (cut short, or with a quote, a tab, a backslash or a bad escape swapped in), 5,516 sources in all: the same tokens, values and positions, or the same error at the same place.
+[`selfhost/lexer.indy`](../selfhost/lexer.indy) is `lexer.js` ported to Indy: about 650 lines, built into a 15 KB Wasm module. Tokens go into columns (kind, line, column, value), names are numbered with `Names` (the keywords first, so a name's number tells whether it is one, and `Kind(number)` is its kind), and the operators are one `match` on the character, which compiles to a 95-entry `br_table`. `node scripts/test_selfhost.mjs` checks it against `lexer.js` on every `.indy` file in the repository and on six changed copies of each (cut short, or with a quote, a tab, a backslash or a bad escape swapped in), 5,516 sources in all: the same tokens, values and positions, or the same error at the same place.
 
-`node scripts/bench_lexer.mjs` lexes every file that lexes, joined into one 197 KB source of 69,357 tokens:
+`node scripts/bench_lexer.mjs` lexes every file that lexes, joined into one 198 KB source of 69,858 tokens:
 
 | | `lexer.js` | `lexer.indy` |
 |---|---|---|
-| Cold: a new process loads the lexer and lexes once | 59.0 ms | 33.8 ms |
-| of which loading | 0.9 ms | 5.3 ms (the runtime, and compiling the Wasm) |
-| Warm: best of 40 runs in one process | 19.3 ms | 8.4 ms |
+| Cold: a new process loads the lexer and lexes once | 73.5 ms | 32.6 ms |
+| of which loading | 1.1 ms | 5.2 ms (the runtime, and compiling the Wasm) |
+| Warm: best of 40 runs in one process | 22.6 ms | 8.0 ms |
 
-The Indy lexer is 1.7 times faster cold and 2.3 times faster warm, with nothing tuned. The JavaScript lexer makes an object per token, which the Indy one does not, so part of the difference is the design the port allows rather than Wasm itself; that is the point of porting. Reading the JavaScript string in place, through the string builtins, is fast enough that copying the source into linear memory as UTF-8 was not worth trying.
+The machine's speed drifts from run to run by a fifth or more, so compare the two columns of one run: the Indy lexer is about 2.2 times faster cold and 2.6 to 2.8 times faster warm. The first port, before the changes below, was 1.7 and 2.3 times faster. The JavaScript lexer makes an object per token, which the Indy one does not, so part of the difference is the design the port allows rather than Wasm itself; that is the point of porting. Reading the JavaScript string in place, through the string builtins, is fast enough that copying the source into linear memory as UTF-8 was not worth trying.
+
+### What the lexer asked for
+
+Reading the first port's Wasm showed where it lost time, and the source showed where it was clumsy. The changes are for every program, not only the compiler:
+
+- **Tiny functions are always inlined.** `is_digit` was called 22 times from `lex`, because the inliner had spent `lex`'s budget on an error path that came first. A function of a dozen instructions or fewer, with no loop, now goes in regardless of the budget. That alone took a sixth off the cold time.
+- **Range tests are one comparison.** `c >= 'a' and c <= 'z'` on a name with constant bounds becomes `(c - 'a') <=u 25`, and `c < lo or c > hi` the same with `>u`. Comparisons of names and constants join with `i32.and` and `i32.or` instead of branches, so `is_name_char` is straight-line code.
+- **No `eqz` after a comparison.** `not (a < b)` and the `eqz` that `or` puts after its left side become the opposite comparison: `lex` went from 321 `eqz` to 130.
+- **`x in [...]`.** `ch in ['a'..='z', 'A'..='Z', '_']`, `next in ['x', 'X', 'b', 'B', 'o', 'O']`, `prev in [Kind.IDENT, Kind.RPAREN, Kind.RBRACK]`: the comparisons written out, with the value read once and nothing built.
+- **Plain enums as numbers.** `i32(kind)`, `Kind(n)` (checked) and `<` by declaration order. The kind constants and the table of kind names became one `enum Kind`, which prints its own names, and a name's number becomes its keyword kind with `Kind(id)`.
+- **`s.at(i)`**: the character, or `-1` past either end, so a look-ahead needs no `i + 1 < n and` in front.
+
+The port also stopped counting columns: a token's column is its offset minus the offset of its line's start, which removed about forty `col += 1` lines. The Wasm grew from 13 to 15 KB, from the inlining.
 
 ## What stays in JavaScript
 
@@ -91,6 +104,8 @@ Byte-identical output is a strict test, but the cheapest one to read: any differ
 | `Bytes` | the assembler's output, LEB128 numbers, UTF-8 names | done: a library type over packed `i32[]` words |
 | Interned names | scopes and tables keyed by `i32` | done: `Names`, with `intern_part` for the lexer |
 | A string builder | WAT text, error messages | not needed: `+` on strings is a rope in V8, as fast as in JavaScript (measured) |
+| `x in [...]`, `s.at(i)` | character classes and look-ahead in the lexer, sets of node kinds in the parser | done |
+| Plain enums as numbers | token and node kinds in tables, ranges of kinds (`kind <= Kind.IDENT`) | done: `i32(k)`, `Kind(n)`, `<` by declaration order |
 | Generic methods on any struct | helpers like `Names.map[U]` | follow-up in the roadmap |
 | Node identity | types and bindings per node | decided: an id on each node, tables indexed by it |
 | Records in linear memory | trees shared between threads | after the port works on one thread |

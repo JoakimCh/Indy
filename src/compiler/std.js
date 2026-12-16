@@ -24,6 +24,10 @@ pub fn slice(s: string, start: i32, end: i32) -> string
 pub fn string_slice_from(s: string, start: i32) -> string
   slice(s, start, s.len)
 
+# s.at(i): the character's number at i, or -1 past either end, for looking ahead.
+pub fn string_at(s: string, i: i32) -> i32
+  if u32(i) < u32(s.len) then s[i] else -1
+
 pub fn string_find(s: string, part: string) -> i32
   __indy_str_index_of(s, part, 0)
 
@@ -1499,6 +1503,12 @@ pub struct Range
   start: i32
   step: i32
   len: i32
+
+# Color(n): the variant numbered n, checked.
+fn __enum_check(n: i32, count: i32, name: string) -> i32
+  if u32(n) >= u32(count)
+    panic("\\{name}(\\{n}): \\{name} has variants 0..\\{count}")
+  n
 
 fn __range(start: i32, end: i32, step: i32, inclusive: bool) -> Range
   if step == 0
