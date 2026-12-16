@@ -1,0 +1,117 @@
+# List, Map, string and character helpers, with their edge cases.
+
+struct Item
+  name: string
+  weight: i32
+
+fn panics(f: fn() -> string) -> string
+  match catch_panic(f)
+    Ok(text) => "no panic: " + text
+    Err(message) => message
+
+fn swap_far(xs: List[i32]) -> string
+  xs.swap(0, 5)
+  "swapped"
+
+fn main()
+  let xs: List[i32] = [4, 1, 3, 1, 5]
+  print(xs.sum())
+  print(xs.min())
+  print(xs.max())
+  let empty: List[i32] = []
+  print(empty.sum())
+  let fs: List[f64] = [0.5, 1.25]
+  print(fs.sum())
+  let none: List[f64] = []
+  print(none.sum())
+  print(panics(fn() => str(empty.min())))
+  print(panics(fn() => str(empty.max())))
+  let words: List[string] = ["pear", "fig", "banana"]
+  print(words.min())
+  print(words.max())
+  print(words.min_by_key(fn(w) => w.len))
+  print(words.max_by_key(fn(w) => w.len))
+
+  # Equal keys keep their order.
+  let items: List[Item] = [Item("b", 2), Item("a", 1), Item("c", 2), Item("d", 1)]
+  items.sort_by_key(fn(it) => it.weight)
+  print(items.map(fn(it) => it.name).join(""))
+  words.sort_by_key(fn(w) => -w.len)
+  print(words)
+
+  let ys: List[i32] = [7, 8]
+  let both = xs + ys
+  print(both)
+  print(xs.len)
+  ys.extend(ys)
+  print(ys)
+  print((xs + ys + ys).len)
+
+  print(xs.take(2))
+  print(xs.take(-1))
+  print(xs.take(99))
+  print(xs.skip(3))
+  print(xs.skip(99))
+  print(ys.repeat(2))
+  print(ys.repeat(0).len)
+  print(panics(fn() => str(ys.repeat(-1))))
+
+  xs.swap(0, 4)
+  print(xs)
+  print(panics(fn() => swap_far(xs)))
+
+  let sorted: List[i32] = [1, 3, 5, 7, 9]
+  print(sorted.binary_search(7))
+  print(sorted.binary_search(1))
+  print(sorted.binary_search(9))
+  print(sorted.binary_search(4))
+  print(empty.binary_search(4))
+
+  let runs: List[i32] = [1, 1, 2, 2, 2, 3, 1, 1]
+  runs.dedup()
+  print(runs)
+  print(xs.flat_map(fn(x) => [x, x * 10].to_list()).len)
+  print(words.flat_map(fn(w) => w.split("").to_list()).len)
+
+  print(xs.join(", "))
+  print(empty.join(", "))
+  print(words.join("+"))
+
+  let counts: Map[string, i32] = Map()
+  for w in "a b a c a".split(" ")
+    counts.update(w, 0, fn(n) => n + 1)
+  print(counts)
+  print(counts.update("z", 10, fn(n) => n * 2))
+
+  print("banana".count("a"))
+  print("aaaa".count("aa"))
+  print("".count("a"))
+  print(panics(fn() => str("x".count(""))))
+  print("v1.2".strip_prefix("v"))
+  print("v1.2".strip_prefix("x"))
+  print("file.txt".strip_suffix(".txt"))
+  print("7".pad_start(3, "0"))
+  print("7".pad_start(3))
+  print("ab".pad_end(7, "xyz"))
+  print("long".pad_start(2))
+  print("héllo".reverse())
+  print("a😀b".reverse())
+  print("".reverse())
+
+  for c in "aZ5 _\n"
+    print("\{c.is_alpha()} \{c.is_digit()} \{c.is_alnum()} \{c.is_space()} \{c.is_upper()} \{c.is_lower()}")
+
+  let two = 2
+  print(two.pow(10))
+  print(two.pow(31))
+  print(two.pow(32))
+  print(two.pow(0))
+  let zero = 0
+  print(zero.pow(0))
+  let big: i64 = 3
+  print(big.pow(40))
+  let u: u32 = 3
+  print(u.pow(20))
+  let w: u64 = 2
+  print(w.pow(63))
+  print(panics(fn() => str(two.pow(-1))))

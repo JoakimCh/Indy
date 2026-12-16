@@ -847,6 +847,8 @@ Two more rewrites save an instruction each, so the plain form costs nothing. `(a
 
 A function or `extern fn` of the same name in your program takes the place of one of these.
 
+`n.pow(e)` raises an integer to a whole power: `two.pow(10)` is `1024`. It works on `i32`, `i64`, `u32` and `u64`, takes an `i32` exponent, and wraps on overflow as `*` does. A negative exponent panics. For floats, use `pow(x, y)`.
+
 To read an `i32` or `i64` as unsigned for one operation, convert it: `u32(x) / u32(y)`, `u32(a) < u32(b)`. When a value is always unsigned, declare it `u32` or `u64` and use the ordinary operators.
 
 ### Updating a value
@@ -928,6 +930,8 @@ if c >= 'a' and c <= 'z'
 
 `chr(n)` is the one-character string for a number.
 
+A character's number has methods that sort it: `c.is_digit()`, `c.is_alpha()` (a letter), `c.is_alnum()` (either), `c.is_upper()`, `c.is_lower()`, and `c.is_space()` (a space, tab, or line break). They cover ASCII, so `'é'.is_alpha()` is `false`.
+
 ### Working with text
 
 | Expression | Result |
@@ -948,6 +952,10 @@ if c >= 'a' and c <= 'z'
 | `s.split(sep)` | a `string[]` of the pieces between each `sep`. `""` splits into characters. |
 | `s.lines()` | the lines, without `\n` or `\r\n` |
 | `parts.join(sep)` | a `string[]` joined with `sep` between |
+| `s.count(part)` | how many times `part` appears, without overlaps: `"aaaa".count("aa")` is `2` |
+| `s.strip_prefix(part)`, `s.strip_suffix(part)` | `s` without `part` at the start or end, or `s` as it is when `part` is not there |
+| `s.pad_start(width, fill)`, `s.pad_end(width, fill)` | `s` made `width` long with copies of `fill` before or after it. `fill` is `" "` when left out. |
+| `s.reverse()` | the characters in reverse order; an emoji stays whole |
 | `a < b`, `a <= b`, ... | dictionary order by unit |
 
 ```text
@@ -1047,6 +1055,19 @@ print(ages)              # {Ada: 37, Linus: 21}
 | `xs.find_index(test)` | the index of the first value where `test(x)` is true, or `-1` |
 | `xs.any(test)`, `xs.all(test)` | whether `test(x)` is true for some value, or for every value |
 | `xs.count(test)` | how many values pass `test` |
+| `xs.flat_map(f)` | a new `List` of the values of each list `f(x)` gives, one after another |
+| `xs.sum()` | the values added up; `0` for an empty list |
+| `xs.min()`, `xs.max()` | the smallest or largest value, by `<`. Stops the program on an empty list. |
+| `xs.min_by_key(key)`, `xs.max_by_key(key)` | the first value whose `key(x)` is smallest or largest |
+| `xs.sort_by_key(key)` | sorts by `key(x)`, smallest first, working out each key once. Equal keys keep their order. |
+| `xs + ys` | a new `List` of the values of `xs`, then those of `ys` |
+| `xs.extend(ys)` | adds the values of `ys` at the end of `xs` |
+| `xs.take(n)`, `xs.skip(n)` | a new `List` of the first `n` values, or of all but the first `n` |
+| `xs.repeat(n)` | a new `List` of the values `n` times over: `[0].to_list().repeat(8)` |
+| `xs.swap(i, j)` | swaps the values at `i` and `j` |
+| `xs.dedup()` | removes each value equal to the one before it, so a sorted list keeps one of each |
+| `xs.binary_search(v)` | in a list sorted with `<`, an index where `v` is, or `-1` |
+| `xs.join(sep)` | each value as text, with `sep` between: `[1, 2].to_list().join(", ")` is `"1, 2"` |
 
 `for x in xs` visits each value; `for i, x in xs` also gives the index. The loop checks `xs.len` each time round, so values pushed inside the loop are visited too.
 
@@ -1064,6 +1085,7 @@ A `Map` remembers the order keys were first set in. Printing it, `m.keys()`, and
 | `m.remove(k)` | takes `k` out; `false` if it was not there |
 | `m.keys()`, `m.values()` | a `List` of the keys or the values |
 | `m.clear()` | removes every key |
+| `m.update(k, start, f)` | sets the value for `k` to `f` of the value there, or of `start` when `k` is not there, and gives the new value: `counts.update(word, 0, fn(n) => n + 1)` |
 
 `for k in m` visits each key, and `for k, v in m` each key with its value, in the same order. Changing values inside the loop is fine; adding or removing keys there can make the loop skip or repeat a key.
 

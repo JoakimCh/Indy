@@ -87,6 +87,35 @@ const helpers = {
     if (i < 0 || i > xs.length) throw new Panic("insert at " + i + " is outside 0..=" + xs.length);
     xs.splice(i, 0, v);
   },
+  lmin: (xs) => {
+    if (!xs.length) throw new Panic("min of an empty list");
+    return xs.reduce((a, b) => (b < a ? b : a));
+  },
+  lmax: (xs) => {
+    if (!xs.length) throw new Panic("max of an empty list");
+    return xs.reduce((a, b) => (a < b ? b : a));
+  },
+  lswap: (xs, i, j) => {
+    const a = xs[lidx(xs, i)];
+    xs[i] = xs[lidx(xs, j)];
+    xs[j] = a;
+  },
+  ldedup: (xs) => {
+    const kept = xs.filter((x, i) => i === 0 || x !== xs[i - 1]);
+    xs.length = 0;
+    xs.push(...kept);
+  },
+  lbsearch: (xs, v) => {
+    let lo = 0;
+    let hi = xs.length;
+    while (lo < hi) {
+      const mid = lo + ((hi - lo) >> 1);
+      if (xs[mid] < v) lo = mid + 1;
+      else if (v < xs[mid]) hi = mid;
+      else return mid;
+    }
+    return -1;
+  },
   lslice: (xs, a, b) => {
     if (a < 0 || b > xs.length || a > b) throw new Panic("list slice " + a + ".." + b + " is outside 0.." + xs.length);
     return xs.slice(a, b);
@@ -218,7 +247,21 @@ export const featureMethods = {
       }],
       [scope.lists.length ? W.lists * 3 : 0, () => {
         const xs = this.pick(scope.lists);
-        const form = this.below(6);
+        const form = this.below(8);
+        if (form === 6) {
+          const f = this.pick(["sum", "min", "max", "take", "skip"]);
+          if (f === "sum") return { i: `${xs}.sum()`, j: `${xs}.reduce((s, v) => (s + v) | 0, 0)` };
+          if (f === "min" || f === "max") return { i: `${xs}.${f}()`, j: `l${f}(${xs})` };
+          const n = a();
+          const take = `Math.max(0, Math.min(${n.j} % 6, ${xs}.length))`;
+          return f === "take"
+            ? { i: `${xs}.take(${n.i} % 6).sum()`, j: `${xs}.slice(0, ${take}).reduce((s, v) => (s + v) | 0, 0)` }
+            : { i: `${xs}.skip(${n.i} % 6).len`, j: `(${xs}.length - ${take})` };
+        }
+        if (form === 7) {
+          const e = a();
+          return { i: `${xs}.binary_search(${e.i})`, j: `lbsearch(${xs}, ${e.j})` };
+        }
         if (form === 0) {
           const e = a();
           return { i: `${xs}.index_of(${e.i})`, j: `${xs}.indexOf(${e.j})` };
@@ -705,8 +748,26 @@ export const featureMethods = {
   // range, a slice of it, or a print.
   listStatement(scope, depth, flags) {
     const xs = this.pick(scope.pushable);
-    const form = this.below(10);
-    if (form === 0) {
+    const form = this.below(14);
+    if (form >= 10) {
+      const f = this.pick(["swap", "extend", "dedup", "sort_by_key"]);
+      if (f === "swap") {
+        const i = this.int(scope, 2);
+        const j = this.int(scope, 2);
+        this.line(depth, `${xs}.swap(${i.i} % 5, ${j.i} & 3)`, `lswap(${xs}, ${i.j} % 5, ${j.j} & 3);`);
+      } else if (f === "extend") {
+        const ys = this.pick(scope.lists);
+        this.line(depth, `${xs}.extend(${ys})`, `${xs}.push(...${ys});`);
+      } else if (f === "dedup") {
+        this.line(depth, `${xs}.dedup()`, `ldedup(${xs});`);
+      } else {
+        const v = this.fresh("k");
+        const m = this.pick([1, 3, 7]);
+        this.line(depth, `${xs}.sort_by_key(fn(${v}) => ${v} & ${m})`, `${xs}.sort((p, q) => (p & ${m}) - (q & ${m}));`);
+      }
+      // Show what the change did.
+      if (!flags.inHelper && this.chance(0.5)) this.line(depth, `print(${xs})`, `print(showList(${xs}));`);
+    } else if (form === 0) {
       const v = this.fresh("pv");
       if (this.chance(0.7)) {
         this.line(depth, `let ${v} = if ${xs}.len > 0 then ${xs}.pop() else 0`, `const ${v} = ${xs}.length > 0 ? ${xs}.pop() : 0;`);

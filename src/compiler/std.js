@@ -921,6 +921,258 @@ pub fn List[T].to_set(self) -> Set[T]
     out.add(self._items[i])
   out
 
+# More list helpers. sum, min and max need numbers (min and max anything
+# with <); min_by_key and max_by_key give the first value with the
+# smallest or largest key.
+
+pub fn List[T].sum(self) -> T
+  if self.len == 0
+    return T[1][0]
+  mut total = self._items[0]
+  for i in 1..self.len
+    total += self._items[i]
+  total
+
+pub fn List[T].min(self) -> T
+  if self.len == 0
+    panic("min of an empty list")
+  mut best = self._items[0]
+  for i in 1..self.len
+    if self._items[i] < best
+      best = self._items[i]
+  best
+
+pub fn List[T].max(self) -> T
+  if self.len == 0
+    panic("max of an empty list")
+  mut best = self._items[0]
+  for i in 1..self.len
+    if best < self._items[i]
+      best = self._items[i]
+  best
+
+pub fn List[T].min_by_key[K](self, key: fn(T) -> K) -> T
+  if self.len == 0
+    panic("min_by_key of an empty list")
+  mut best = self._items[0]
+  mut best_key = key(best)
+  for i in 1..self.len
+    let k = key(self._items[i])
+    if k < best_key
+      best = self._items[i]
+      best_key = k
+  best
+
+pub fn List[T].max_by_key[K](self, key: fn(T) -> K) -> T
+  if self.len == 0
+    panic("max_by_key of an empty list")
+  mut best = self._items[0]
+  mut best_key = key(best)
+  for i in 1..self.len
+    let k = key(self._items[i])
+    if best_key < k
+      best = self._items[i]
+      best_key = k
+  best
+
+# Sorts by key(x), smallest first. Each key is worked out once. Equal keys
+# keep their order.
+pub fn List[T].sort_by_key[K](self, key: fn(T) -> K)
+  let n = self.len
+  if n < 2
+    return
+  let keys = List[K]()
+  let order = List[i32]()
+  for i in 0..n
+    keys.push(key(self._items[i]))
+    order.push(i)
+  order.sort_by(fn(a, b) => keys._items[a] < keys._items[b])
+  let sorted = __resize(self._items, n, self._items[0])
+  for i in 0..n
+    sorted[i] = self._items[order._items[i]]
+  self._items = sorted
+
+pub fn List[T].extend(self, other: List[T])
+  let n = other.len
+  for i in 0..n
+    self.push(other._items[i])
+
+# xs + ys: a new List of the values of xs, then those of ys.
+pub fn List[T].concat(self, other: List[T]) -> List[T]
+  let out = List[T]()
+  out.extend(self)
+  out.extend(other)
+  out
+
+# A new List of the values of f(x) for each value, one after another.
+pub fn List[T].flat_map[U](self, f: fn(T) -> List[U]) -> List[U]
+  let out = List[U]()
+  for i in 0..self.len
+    out.extend(f(self._items[i]))
+  out
+
+# Removes each value equal to the one before it, so a sorted list keeps
+# one of each.
+pub fn List[T].dedup(self)
+  if self.len < 2
+    return
+  mut kept = 1
+  for i in 1..self.len
+    if self._items[i] != self._items[kept - 1]
+      self._items[kept] = self._items[i]
+      kept += 1
+  self.len = kept
+
+pub fn List[T].swap(self, i: i32, j: i32)
+  let a = self.get(i)
+  self._items[i] = self.get(j)
+  self._items[j] = a
+
+# The first n values, or all of them if there are fewer.
+pub fn List[T].take(self, n: i32) -> List[T]
+  self.slice(0, max(0, min(n, self.len)))
+
+# All but the first n values.
+pub fn List[T].skip(self, n: i32) -> List[T]
+  self.slice(max(0, min(n, self.len)), self.len)
+
+# A new List of the values n times over.
+pub fn List[T].repeat(self, n: i32) -> List[T]
+  if n < 0
+    panic("repeat count \\{n} is negative")
+  let out = List[T]()
+  for k in 0..n
+    out.extend(self)
+  out
+
+# In a list sorted with <: the index of value, or -1. With several equal
+# values, any one of them.
+pub fn List[T].binary_search(self, value: T) -> i32
+  mut lo = 0
+  mut hi = self.len
+  while lo < hi
+    let mid = lo + (hi - lo) / 2
+    let v = self._items[mid]
+    if v < value
+      lo = mid + 1
+    elif value < v
+      hi = mid
+    else
+      return mid
+  -1
+
+# Each value as text, with sep between.
+pub fn List[T].join(self, sep: string) -> string
+  mut out = ""
+  for i in 0..self.len
+    if i > 0
+      out += sep
+    out += str(self._items[i])
+  out
+
+# m.update(k, fallback, f): sets the value for k to f of the value there,
+# or of fallback when k is not there, and gives the new value.
+pub fn Map[K, V].update(self, key: K, fallback: V, f: fn(V) -> V) -> V
+  let value = f(self.get_or(key, fallback))
+  self.set(key, value)
+  value
+
+pub fn string_count(s: string, part: string) -> i32
+  if part.len == 0
+    panic("count needs a non-empty string to look for")
+  mut n = 0
+  mut at = __indy_str_index_of(s, part, 0)
+  while at >= 0
+    n += 1
+    at = __indy_str_index_of(s, part, at + part.len)
+  n
+
+pub fn string_strip_prefix(s: string, part: string) -> string
+  if string_starts_with(s, part) then __substring(s, part.len, s.len) else s
+
+pub fn string_strip_suffix(s: string, part: string) -> string
+  if string_ends_with(s, part) then __substring(s, 0, s.len - part.len) else s
+
+fn __pad(s: string, width: i32, fill: string) -> string
+  if fill.len == 0
+    panic("padding needs a non-empty fill")
+  let n = width - s.len
+  __substring(string_repeat(fill, n / fill.len + 1), 0, n)
+
+pub fn string_pad_start(s: string, width: i32, fill: string = " ") -> string
+  if s.len >= width then s else __pad(s, width, fill) + s
+
+pub fn string_pad_end(s: string, width: i32, fill: string = " ") -> string
+  if s.len >= width then s else s + __pad(s, width, fill)
+
+# Reversed by character: a pair of UTF-16 units that make one character
+# stays in order.
+pub fn string_reverse(s: string) -> string
+  mut out = ""
+  mut i = s.len
+  while i > 0
+    mut start = i - 1
+    let c = s[start]
+    if c >= 0xDC00 and c <= 0xDFFF and start > 0 and s[start - 1] >= 0xD800 and s[start - 1] <= 0xDBFF
+      start -= 1
+    out += __substring(s, start, i)
+    i = start
+  out
+
+# Character classes, for the number of a character such as s[i] or 'a'.
+# They cover ASCII: other letters and digits are not counted.
+
+pub fn i32_is_digit(c: i32) -> bool
+  c >= '0' and c <= '9'
+
+pub fn i32_is_alpha(c: i32) -> bool
+  (c >= 'a' and c <= 'z') or (c >= 'A' and c <= 'Z')
+
+pub fn i32_is_alnum(c: i32) -> bool
+  i32_is_digit(c) or i32_is_alpha(c)
+
+pub fn i32_is_upper(c: i32) -> bool
+  c >= 'A' and c <= 'Z'
+
+pub fn i32_is_lower(c: i32) -> bool
+  c >= 'a' and c <= 'z'
+
+pub fn i32_is_space(c: i32) -> bool
+  c == ' ' or (c >= 9 and c <= 13)
+
+# n.pow(e): n multiplied by itself e times, wrapping as * does.
+pub fn i32_pow(base: i32, exp: i32) -> i32
+  if exp < 0
+    panic("pow exponent \\{exp} is negative")
+  mut result = 1
+  mut b = base
+  mut e = exp
+  while e > 0
+    if (e & 1) == 1
+      result *= b
+    e >>= 1
+    b *= b
+  result
+
+pub fn i64_pow(base: i64, exp: i32) -> i64
+  if exp < 0
+    panic("pow exponent \\{exp} is negative")
+  mut result: i64 = 1
+  mut b = base
+  mut e = exp
+  while e > 0
+    if (e & 1) == 1
+      result *= b
+    e >>= 1
+    b *= b
+  result
+
+pub fn u32_pow(base: u32, exp: i32) -> u32
+  u32(i32_pow(i32(base), exp))
+
+pub fn u64_pow(base: u64, exp: i32) -> u64
+  u64(i64_pow(i64(base), exp))
+
 # Formatting for "\\{x:...}": fixed decimals, a base, and padding.
 
 pub fn fmt_fixed(x: f64, digits: i32) -> string

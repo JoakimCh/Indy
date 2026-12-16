@@ -1396,6 +1396,12 @@ function checkExpression(expr, env, ctx, tools, expected) {
       if (expr.op === "+" && (lt.kind === "string" || rt.kind === "string")) {
         return tyString();
       }
+      if (expr.op === "+" && lt.kind === "struct" && typeEquals(lt, rt) &&
+          ctx.structs.get(lt.name)?.template?.name === `${STD_MODULE}.List`) {
+        // xs + ys on two Lists of one type: xs.concat(ys), a new List.
+        becomeMethodCall(expr, expr.left, "concat", [expr.right]);
+        return typeOfExpr(expr, env, ctx, tools, expected);
+      }
       if (["+", "-", "*", "/", "%"].includes(expr.op)) {
         if (!typeEquals(lt, rt) || !isNumeric(lt)) {
           err(`operator ${expr.op} type mismatch: ${typeName(lt)} and ${typeName(rt)}${conversionHint(rt, lt)}`, expr.span);

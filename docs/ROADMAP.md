@@ -13,6 +13,14 @@ What is planned next, as a checklist. A box is ticked in the commit that finishe
 - [x] **A step after `by` that is known only at run time.** Any `i32` expression works. It is read once before the loop: a step of 0 panics, and its sign picks the direction. A constant 0 is still a compile error.
 - [x] **Second quirks review.** `for` variables are read-only; `List`, `Map` and `Set` hide their internals and compare by content with `==`; string escapes are checked; `sin`, `pow`, `random` and the rest of `Math` are built in; `%` works on `f64` and `f32`; `arr.to_list()` copies an array into a `List`; integer stores take signed or unsigned values of their width; and the errors for common slips from other languages name the Indy spelling.
 
+## Language and library gaps
+
+- [x] **Library helpers.** `List` gets `sum`, `min`, `max`, `min_by_key`, `max_by_key`, `sort_by_key`, `extend`, `concat` (and `xs + ys`), `flat_map`, `dedup`, `swap`, `take`, `skip`, `repeat`, `binary_search` and `join`; `Map` gets `update`; strings get `count`, `strip_prefix`, `strip_suffix`, `pad_start`, `pad_end` and `reverse`; integers get `pow` and the ASCII character classes `is_digit`, `is_alpha` and the rest.
+- [ ] **Tuples as ordinary values:** in lists, maps, arrays, fields and parameters, nested, and as `match` patterns.
+- [ ] **Library on tuples:** `zip`, `enumerate`, `entries`, `split_once`, `chars`, and UTF-8 encoding.
+- [ ] **Labeled `break` and `continue`.**
+- [ ] **Smaller syntax:** struct destructuring, copy with changes, ranges as values, and `**`.
+
 ## WebAssembly features
 
 - [x] **Scalar `f32`.** A real `f32` type with arithmetic at 32-bit precision. Reading a `slice_f32`, a `view_f32` or an `f32x4` lane gives an `f32`, so float buffers no longer widen to `f64` and back. Float literals take `f32` from context.
