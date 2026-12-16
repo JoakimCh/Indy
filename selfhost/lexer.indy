@@ -248,13 +248,13 @@ fn read_escape(src: string, mut i: i32, quote: i32, line: i32, esc_col: i32, t: 
   t.fail("unknown escape '\\\{shown}' in \{where}; the escapes are \\n \\t \\r \\0 \\\\ \\\{chr(quote)} \\u{hex}\{more}", line, esc_col)
   -1
 
-pub fn lex(source: string) -> Tokens
-  lex_from(source, 1, 1, false, keyword_names())
+pub fn lex(source: string, tab_width: i32 = 0) -> Tokens
+  lex_from(source, 1, 1, false, keyword_names(), tab_width)
 
 # A source that starts at line:col. A fragment, the source of an
 # interpolation, has no indentation and no line ends, and its names go into
 # names, shared with the source around it.
-pub fn lex_from(source: string, first_line: i32, first_col: i32, fragment: bool, names: Names) -> Tokens
+pub fn lex_from(source: string, first_line: i32, first_col: i32, fragment: bool, names: Names, tab_width: i32 = 0) -> Tokens
   let t = Tokens(names: names)
   mut src = source
   if src.contains("\r")
@@ -274,13 +274,18 @@ pub fn lex_from(source: string, first_line: i32, first_col: i32, fragment: bool,
   mut line_start = 0
   while i < n
     if at_line_start and not fragment and layout(delims)
+      # A tab in an indent is an error, or tab_width spaces when that is given (indy fmt).
+      mut spaces = 0
       while src.at(i) in [' ', '\t']
         if src[i] == '\t'
-          return t.fail("tabs are not allowed; use spaces", line, i - line_at + 1)
+          if tab_width == 0
+            return t.fail("tabs are not allowed; use spaces", line, i - line_at + 1)
+          spaces += tab_width
+        else
+          spaces += 1
         i += 1
       if i >= n
         break
-      let spaces = i - line_at
       if src[i] in ['#', '\n']
         while i < n and src[i] != '\n'
           i += 1

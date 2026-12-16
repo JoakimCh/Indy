@@ -1,0 +1,166 @@
+# indy fmt (src/compiler/format.js) in Indy: two spaces per block, one
+# space around binary operators and after commas and colons, none inside
+# brackets or around a dot or a range, at most one blank line in a row, and
+# no spaces at the end of a line.
+#
+# Text is never reordered or rewrapped. A line keeps its own spacing when it
+# has a comment, or when its statement goes on over more lines (an open
+# bracket, a string over several lines): only its indent changes.
+from lexer import Kind, Tokens, lex
+
+# The formatted text, or the lexer's error and where it is.
+pub struct Formatted
+  text: string = ""
+  error: string = ""
+  line: i32 = 0
+  col: i32 = 0
+
+# What JavaScript's \s takes as a space.
+fn is_space(c: i32) -> bool
+  c in [' ', '\t', '\n', '\r', 0x0B, 0x0C, 0xA0, 0x1680, 0x2028, 0x2029, 0x202F, 0x205F, 0x3000, 0xFEFF] or c in 0x2000..=0x200A
+
+# A file that starts with "# fmt: off" is left as it is written.
+fn fmt_off(source: string) -> bool
+  mut i = 0
+  while is_space(source.at(i))
+    i += 1
+  let mark = "# fmt: off"
+  if i + mark.len > source.len or source[i..i + mark.len] != mark
+    return false
+  i += mark.len
+  while source.at(i) != '\n' and is_space(source.at(i))
+    i += 1
+  source.at(i) in ['\n', -1]
+
+# line without spaces and tabs at its end, or at its start.
+fn trim_spaces_end(line: string) -> string
+  mut end = line.len
+  while end > 0 and line[end - 1] in [' ', '\t']
+    end -= 1
+  line[..end]
+
+fn trim_spaces_start(line: string) -> string
+  mut start = 0
+  while line.at(start) in [' ', '\t']
+    start += 1
+  line[start..]
+
+pub fn format_source(source: string) -> Formatted
+  if fmt_off(source)
+    return Formatted(text: source)
+  let text = source.replace("\r\n", "\n").replace("\r", "\n")
+  let t = lex(text, 2)
+  if t.error.len > 0
+    return Formatted(error: t.error, line: t.error_line, col: t.error_col)
+  let lines = text.split("\n")
+  let count = lines.len + 2
+  # Per line: the depth of the block a statement starts there in (-1: none
+  # does), whether a string over several lines starts there or goes on
+  # there, and the first and last tokens of a statement all on that line.
+  let block_start = [-1].to_list().repeat(count)
+  let string_start = [false].to_list().repeat(count)
+  let string_more = [false].to_list().repeat(count)
+  let first_token = [-1].to_list().repeat(count)
+  let last_token = [-1].to_list().repeat(count)
+  let line_end = [0].to_list().repeat(count)
+  mut depth = 0
+  # The current statement's first and last tokens, and whether they are on one line.
+  mut first = -1
+  mut last = -1
+  mut one_line = true
+  for k in 0..t.kind.len
+    let kind = t.kind[k]
+    let line = t.line[k]
+    if kind == Kind.INDENT
+      depth += 1
+    elif kind == Kind.DEDENT
+      depth -= 1
+    elif kind in [Kind.NEWLINE, Kind.EOF]
+      if first >= 0 and one_line and line == t.line[first]
+        first_token[line] = first
+        last_token[line] = last
+        line_end[line] = t.col[k]
+      first = -1
+    else
+      if first < 0
+        block_start[line] = depth
+        first = k
+        one_line = true
+      elif line != t.line[first]
+        one_line = false
+      last = k
+      if kind == Kind.STRING
+        let end_line = t.string_end_line[i32(t.value[k])]
+        if end_line > line
+          string_start[line] = true
+          for more in line + 1..=end_line
+            string_more[more] = true
+  let out = List[string]()
+  for index in 0..lines.len
+    let line = lines[index]
+    let number = index + 1
+    if string_more[number]
+      out.push(line)
+      continue
+    let trimmed = if string_start[number] then line else trim_spaces_end(line)
+    if trimmed.len == 0
+      # One blank line at most, and none at the start of the file.
+      if out.len > 0 and out.last() != ""
+        out.push("")
+      continue
+    let indent = block_start[number]
+    if indent < 0
+      out.push(trimmed)
+      continue
+    let body = if first_token[number] >= 0 and not line.contains("#") then respace(t, line, first_token[number], last_token[number], line_end[number]) else trim_spaces_start(trimmed)
+    out.push("  ".repeat(indent) + body)
+  while out.len > 0 and out.last() == ""
+    out.pop()
+  Formatted(text: out.join("\n") + "\n")
+
+fn is_binary(k: Kind) -> bool
+  k in [Kind.PLUS, Kind.STAR, Kind.STARSTAR, Kind.SLASH, Kind.PERCENT, Kind.EQEQ, Kind.NE, Kind.LT, Kind.GT, Kind.LE, Kind.GE, Kind.EQ, Kind.PLUS_EQ, Kind.MINUS_EQ, Kind.STAR_EQ, Kind.SLASH_EQ, Kind.PERCENT_EQ, Kind.AMP_EQ, Kind.PIPE_EQ, Kind.CARET_EQ, Kind.SHL_EQ, Kind.SHR_EQ, Kind.USHR_EQ, Kind.AMP, Kind.PIPE, Kind.CARET, Kind.SHL, Kind.SHR, Kind.USHR, Kind.QQ, Kind.ARROW, Kind.FATARROW]
+
+# After these, a minus is a sign: -x.
+fn before_sign(k: Kind) -> bool
+  is_binary(k) or k in [Kind.MINUS, Kind.LPAREN, Kind.LBRACK, Kind.COMMA, Kind.COLON, Kind.RETURN, Kind.IF, Kind.ELIF, Kind.ELSE, Kind.WHILE, Kind.IN, Kind.AND, Kind.OR, Kind.NOT, Kind.MATCH, Kind.TILDE, Kind.DOTDOT, Kind.DOTDOTEQ]
+
+fn no_space_before(k: Kind) -> bool
+  k in [Kind.COMMA, Kind.RPAREN, Kind.RBRACK, Kind.DOT, Kind.COLON, Kind.QUESTION, Kind.DOTDOT, Kind.DOTDOTEQ, Kind.PLUSPLUS, Kind.MINUSMINUS]
+
+fn no_space_after(k: Kind) -> bool
+  k in [Kind.LPAREN, Kind.LBRACK, Kind.DOT, Kind.DOTDOT, Kind.DOTDOTEQ, Kind.TILDE]
+
+# ( and [ right after these is a call, an index, or type arguments.
+fn calls(k: Kind) -> bool
+  k in [Kind.IDENT, Kind.RPAREN, Kind.RBRACK, Kind.FN, Kind.QUESTION, Kind.STRING]
+
+fn is_prefix(k: Kind) -> bool
+  k in [Kind.MINUS, Kind.PLUSPLUS, Kind.MINUSMINUS]
+
+# Token k's text: up to the next token, without the spaces after it.
+fn piece(t: Tokens, line: string, k: i32, last: i32, end: i32) -> string
+  let stop = if t.kind[k] == Kind.STRING then t.end_col(k) elif k < last then t.col[k + 1] else end
+  let from = min(t.col[k] - 1, line.len)
+  line[from..max(from, min(stop - 1, line.len))].trim_end()
+
+# The statement on this line, tokens first to last, joined by the spacing rules.
+fn respace(t: Tokens, line: string, first: i32, last: i32, end: i32) -> string
+  mut text = piece(t, line, first, last, end)
+  mut sign = is_prefix(t.kind[first])
+  for k in first + 1..=last
+    let prev = t.kind[k - 1]
+    let kind = t.kind[k]
+    let word = prev == Kind.IDENT and t.name(k - 1) in ["then", "by"]
+    let is_sign = is_prefix(kind) and (before_sign(prev) or word)
+    mut gap = " "
+    if (no_space_before(kind) and not is_sign) or no_space_after(prev) or sign
+      gap = ""
+    if kind in [Kind.LPAREN, Kind.LBRACK] and calls(prev) and not word
+      gap = ""
+    # A ? that follows a space-free value is the try operator or a nullable type.
+    if kind == Kind.QUESTION and prev == Kind.QUESTION
+      gap = ""
+    text = text + gap + piece(t, line, k, last, end)
+    sign = is_sign
+  text

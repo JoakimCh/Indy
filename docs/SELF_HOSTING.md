@@ -87,6 +87,21 @@ Found while porting, and done after; the warm parse after each:
 
 Still open, in the language: fields every variant of an enum has, such as `span`, read without a `match` (`expr_span` and `stmt_span` are two big ones); and `if let` as an expression. Most of what is left is the lexer: a `List.push` for each column of each token.
 
+## The formatter
+
+[`selfhost/format.indy`](../selfhost/format.indy) is `format.js` ported to Indy, about 180 lines, built with the lexer into an 18 KB module; [`selfhost/fmt_main.indy`](../selfhost/fmt_main.indy) exports it. `indy fmt` works on tokens and lines, not on the tree: it puts each statement that fits on one line back together with one space where the rules want one, and only re-indents the rest. To read a file indented with tabs, the lexer now takes a tab width (`lex(text, 2)`); without one a tab in an indent is still an error.
+
+`scripts/test_selfhost.mjs` formats every file both ways, and changed copies: the file indented with tabs, with doubled spaces after brackets and commas, with the spaces around operators taken out and `\r\n` line ends, with runs of blank lines, behind `# fmt: off`, behind `# fmt: off for now` (which is not that), and with spaces, tabs, comments, signs, `?` and strings over two lines put in at random places. The texts must be the same, or the errors the same. It needed nothing new from the language or the optimizer.
+
+`node scripts/bench_format.mjs` formats every file that lexes, joined into one 297 KB source of 12,368 lines with the spaces after commas and around `=`, `==`, `+` and `*` taken out:
+
+| | `format.js` | `format.indy` |
+|---|---|---|
+| Cold: a new process loads the formatter and formats once | 143 ms | 60 ms |
+| Warm: best of 20 runs in one process | 52 ms | 20 ms |
+
+Most of the Indy formatter's time is the lexer. A fifth of that is `List.push`, six of them for each token, which the inliner leaves as calls; putting all of them inline made the lexer only 6% faster, so that stays as it is.
+
 ## What stays in JavaScript
 
 The compiler becomes a Wasm module with one job: source text in, a module's bytes and a list of errors out. These stay in JavaScript:
@@ -125,7 +140,7 @@ The JavaScript compiler throws a `TypeError` and catches it per statement to rep
 Each step is checked against the JavaScript compiler, which stays the reference until the end.
 
 1. **Lexer.** Done as [the experiment](#the-lexer-experiment): tokens in columns, names numbered. Check: the same tokens as `lexer.js` for every test and example, and for changed copies of them.
-2. **Parser and formatter.** The parser is [done](#the-parser): the same tree as `parser.js`, or the same error, on every file and on changed copies. The formatter is next. Check: `indy fmt` output identical to the JavaScript formatter's on every file. The tree has no node ids yet: they come with the checker, which is what needs them.
+2. **Parser and formatter.** Done: [the parser](#the-parser) gives the same tree as `parser.js`, or the same error, and [the formatter](#the-formatter) the same text as `format.js`, on every file and on changed copies. The tree has no node ids yet: they come with the checker, which is what needs them.
 3. **Assembler.** From the IR columns to bytes. Check: byte-identical modules, fed the JavaScript compiler's IR.
 4. **IR passes** (cleanup, optimize, tail calls). Check: identical IR out for the same IR in.
 5. **Checker and emitters**, the largest step. Check: byte-identical modules for every test, example and fuzz program (the fuzzers already make programs by the thousand).

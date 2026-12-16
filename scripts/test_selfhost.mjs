@@ -1,11 +1,12 @@
 #!/usr/bin/env node
 /**
  * The parts of the compiler ported to Indy (selfhost/) must agree with the
- * JavaScript compiler: selfhost/lexer.indy must
- * give the same tokens as src/compiler/lexer.js for every .indy file in the
- * repository, and the same error where lexing fails. Also lexes changed
- * copies of the files, cut short and with characters swapped in, so the
- * error paths are compared too.
+ * JavaScript compiler: selfhost/lexer.indy must give the same tokens as
+ * src/compiler/lexer.js for every .indy file in the repository, and the
+ * same error where lexing fails; selfhost/parser.indy the same tree as
+ * parser.js, or the same error; and selfhost/format.indy the same text as
+ * format.js. Changed copies of the files, cut short and with characters or
+ * tokens put in, compare the error paths too.
  *
  *   node scripts/test_selfhost.mjs
  */
@@ -14,6 +15,7 @@ import { join } from "node:path";
 import { compile, instantiateIndy } from "../src/indy.js";
 import { lex } from "../src/compiler/lexer.js";
 import { parseSource } from "../src/compiler/parser.js";
+import { formatIndy } from "../src/compiler/format.js";
 
 const root = new URL("..", import.meta.url).pathname;
 
@@ -33,6 +35,29 @@ export async function loadIndyParser({ optimize = true } = {}) {
   const result = compileSelfhost("parse_main.indy", { optimize });
   const { exports } = await instantiateIndy(result.bytes, () => {}, result.neededEnv);
   return exports;
+}
+
+export async function loadIndyFormatter({ optimize = true } = {}) {
+  const result = compileSelfhost("fmt_main.indy", { optimize });
+  const { exports } = await instantiateIndy(result.bytes, () => {}, result.neededEnv);
+  return exports;
+}
+
+/** The first difference between the two formatters on source, or null. */
+export function compareFormatters(formatter, source) {
+  let js;
+  try {
+    js = formatIndy(source);
+  } catch (e) {
+    if (e.detail === undefined) throw e;
+    js = `error ${e.line}:${e.col}: ${e.detail}`;
+  }
+  const indy = formatter.format_text(source);
+  if (js === indy) return null;
+  const a = js.split("\n");
+  const b = indy.split("\n");
+  const at = a.findIndex((line, i) => line !== b[i]);
+  return `line ${at + 1}: JavaScript ${JSON.stringify(a[at])}, Indy ${JSON.stringify(b[at])}`;
 }
 
 /**
@@ -177,6 +202,17 @@ function seeded(seed) {
 // Characters that start a token or break one, for the lexer; tokens and
 // lines that start or end a construct, for the parser.
 const LEXER_SWAPS = ["\"", "'", "\\", "\t", "\r", "\n", "(", ")", "0x", "0b2", "1e", ".", "_", "#", "\\{", "\\u{110000}", "\\q", "é", "😀", "!", "@", "    "];
+// What the formatter changes or keeps: spaces, tabs, line ends, comments.
+const FORMAT_SWAPS = ["  ", " ", "\t", "\r\n", "\r", "\n\n\n", " ,", "( ", " )", "[ ", " ]", " . ", "-", "- ", "--", "# c", "  # c", "\"a\nb\"", "\" \"", "x?", " ?", " ? ", "then -", "by -", "\u00a0", "\n  ", "\n\t", "a ( b )", "x[ 1 ]"];
+// Whole files written another way, for the formatter to put back.
+const RESPACED = [
+  (s) => s.replace(/^( +)/gm, (m) => "\t".repeat(m.length >> 1) + " ".repeat(m.length & 1)),
+  (s) => s.replace(/([,(\[]) ?/g, "$1  ").replace(/ ([+*<=])/g, "  $1"),
+  (s) => s.replace(/, /g, ",").replace(/ ([-+*\/]|==|=) /g, "$1").replace(/\n/g, "  \r\n"),
+  (s) => `\n\n${s.replace(/\n\n/g, "\n\n\n\n")}\n\n`,
+  (s) => `  # fmt: off  \r\n${s}`,
+  (s) => `# fmt: off for now\n${s.replace(/ = /g, "=")}`,
+];
 const PARSER_SWAPS = ["(", ")", "[", "]", ",", " => ", " then ", "\n", "\n  ", "\n    ", " = ", "..", "?", ":", "fn ", "fn(x) ", "match x\n", "if ", " in ", "not ", "\\{x:", "mut ", "let ", "(a, b)", "_", "-", ".0", "else", "elif ", "for ", "return ", "\"\\{", "x: ", "|", "x =>"];
 
 if (import.meta.url === `file://${process.argv[1]}`) {
@@ -190,6 +226,8 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   for (const optimize of [true, false]) {
     const lexer = await loadIndyLexer({ optimize });
     const parser = await loadIndyParser({ optimize });
+    const formatter = await loadIndyFormatter({ optimize });
+    const formatRandom = seeded(31337);
     const lexRandom = seeded(12345);
     const parseRandom = seeded(54321);
     for (const file of files) {
@@ -206,11 +244,18 @@ if (import.meta.url === `file://${process.argv[1]}`) {
         const diff = compareParsers(parser, text);
         if (diff) report("parser", optimize, name, diff);
       }
+      const respaced = (optimize ? RESPACED : RESPACED.slice(0, 1)).map((f, k) => [`${file} written way ${k}`, f(source)]);
+      const formatVariants = variantsOf(file, source, FORMAT_SWAPS, optimize ? 4 : 1, formatRandom, true);
+      for (const [name, text] of [[file, source], ...respaced, ...formatVariants]) {
+        checked++;
+        const diff = compareFormatters(formatter, text);
+        if (diff) report("formatter", optimize, name, diff);
+      }
     }
   }
   if (failed) {
-    console.error(`${failed} of ${checked} sources lex or parse differently`);
+    console.error(`${failed} of ${checked} sources lex, parse or format differently`);
     process.exit(1);
   }
-  console.log(`the Indy lexer and parser agree with lexer.js and parser.js on ${checked} sources`);
+  console.log(`the Indy lexer, parser and formatter agree with lexer.js, parser.js and format.js on ${checked} sources`);
 }
