@@ -26,8 +26,14 @@ function wrap(value, t) {
  * operator, as in `W * 2` with an i64 W. `lookup(expr)` gives the folded
  * { type, value } of a const that expr names, or null.
  */
-function evaluate(expr, want, lookup) {
+function evaluate(expr, want, lookup, tuples = false) {
   switch (expr.kind) {
+    case "TupleLit": {
+      // const ORIGIN = (0, 0): a tuple of consts, for a const only.
+      if (!tuples) break;
+      const parts = expr.elements.map((e, i) => evaluate(e, want?.kind === "tuple" ? want.elements[i] : null, lookup, true));
+      return { type: { kind: "tuple", elements: parts.map((p) => p.type) }, value: parts };
+    }
     case "IntLit": {
       const t = isInt(want) ? want : tyI32();
       return { type: t, value: wrap(BigInt(expr.raw ?? expr.value), t), literal: true };
@@ -46,6 +52,7 @@ function evaluate(expr, want, lookup) {
     case "GlobalRef": {
       const hit = lookup(expr);
       if (!hit) err("a const can only use literals and other consts", expr.span);
+      if (hit.type.kind === "tuple" && !tuples) err("a const can only use literals and other consts", expr.span);
       return { type: hit.type, value: hit.value };
     }
     case "Unary":
@@ -57,9 +64,8 @@ function evaluate(expr, want, lookup) {
     case "NullLit":
       err("const null needs an explicit type", expr.span);
       break;
-    default:
-      err("a const can only use literals, other consts, operators, and number conversions", expr.span);
   }
+  err(`a const can only use literals, other consts, operators, and number conversions${tuples ? ", or be a tuple of these" : ""}`, expr.span);
 }
 
 function unary(expr, want, lookup) {
@@ -193,6 +199,7 @@ function conversion(expr, lookup) {
 
 /** The literal node that writes `value` of type t. */
 function literalNode(type, value, span) {
+  if (Array.isArray(value)) return { kind: "TupleLit", elements: value.map((p) => literalNode(p.type, p.value, span)), span };
   if (typeof value === "bigint") {
     const lit = (v) => ({ kind: "IntLit", value: Number(v), raw: v.toString(), span });
     return value < 0n ? { kind: "Unary", op: "-", expr: lit(-value), span } : lit(value);
@@ -209,7 +216,7 @@ function literalNode(type, value, span) {
  * Folds `expr` for a const or global of type `annotated` (or null), giving
  * { type, value, node }. A plain literal comes back as itself.
  */
-export function foldConstant(expr, annotated, lookup) {
-  const r = evaluate(expr, annotated, lookup);
+export function foldConstant(expr, annotated, lookup, tuples = false) {
+  const r = evaluate(expr, annotated, lookup, tuples);
   return { type: r.type, value: r.value, node: literalNode(r.type, r.value, expr.span) };
 }

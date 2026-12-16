@@ -354,10 +354,11 @@ export function emitStmtCode(stmt, ctxx) {
     case "Let": {
       if (stmt.names) {
         // let (q, r) = divmod(a, b)
-        const initT = typeExpr(stmt.init);
+        const initT = typeExpr(stmt.init, stmt.hint);
         const n = stmt.names.length;
         if (initT.kind !== "tuple" || initT.elements.length !== n) {
-          err(`${stmt.loopTuple ? "for" : "let"} (${stmt.names.join(", ")}) needs a tuple of ${n} values, got ${typeName(initT)}`, stmt.init.span);
+          const mapHint = stmt.overMap && n === 2 ? `; a loop over a Map gives its keys, and for ${stmt.names.join(", ")} in ... gives each key with its value` : "";
+          err(`${stmt.loopTuple ? "for" : "let"} (${stmt.names.join(", ")}) needs a tuple of ${n} values, got ${typeName(initT)}${mapHint}`, stmt.init.span);
         }
         emitExpr(stmt.init, initT);
         const indices = stmt.names.map((name, i) => {
@@ -389,7 +390,7 @@ export function emitStmtCode(stmt, ctxx) {
       if (stmt.init.kind === "Lambda" && !env.types.has(stmt.name) && freeNames(stmt.init).has(stmt.name) && !lookupName(stmt.name, env, ctx)) {
         err(`a lambda cannot call itself by the name it is being given; write a named fn ${stmt.name}(...) instead`, stmt.init.span);
       }
-      const annotation = stmt.type ? resolve(stmt.type) : null;
+      const annotation = stmt.type ? resolve(stmt.type) : (stmt.resolvedType ?? null);
       const initT = typeExpr(stmt.init, annotation);
       const t = annotation ?? initT;
       noteType(ctx, stmt.nameSpan, { name: stmt.name, type: typeName(t), decl: stmt.type ? "typed" : "let" });
@@ -574,17 +575,18 @@ export function emitStmtCode(stmt, ctxx) {
       return true;
     }
     case "Break": {
-      const loop = targetLoop(stmt, loops, "break");
+      const loop = targetLoop(stmt, loops, "break", state);
       loop.hasBreak = true;
       body.push(I.br(branchDepth(state, loop.breakIdx)));
       break;
     }
     case "Continue": {
-      const loop = targetLoop(stmt, loops, "continue");
+      const loop = targetLoop(stmt, loops, "continue", state);
       body.push(I.br(branchDepth(state, loop.continueIdx)));
       break;
     }
     case "ExprStmt": {
+      if (emitWideAssertEq(stmt, ctxx, state)) break;
       const t = typeExpr(stmt.expr, implicitResult ? expectedReturn : null);
       if (implicitResult && isAssignable(t, expectedReturn)) {
         if (emitTailReturn(stmt.expr, ctxx, state)) return true;
@@ -825,6 +827,24 @@ export function notMutable(name, mutableLocals) {
 export function emitTupleAssign(stmt, ctxx, state) {
   const { env, body, typeExpr, emitExpr, mutableLocals, localIndex } = ctxx;
   const targets = stmt.target.elements;
+  if (targets.some((tg) => tg.kind !== "Ident")) {
+    // (xs[i], xs[j]) = (xs[j], xs[i]): the values into hidden locals first,
+    // then each place in turn, as one assignment each.
+    for (const tg of targets) {
+      if (!["Ident", "Member", "Index"].includes(tg.kind)) err("each place in (a, b) = ... must be a mut local, a field, an element or _", tg.span);
+    }
+    const skip = (tg) => tg.kind === "Ident" && tg.name === "_";
+    // Each place's type, for the values' hint, from a copy: reading xs[i]
+    // turns it into a call to get, and the place itself is set later.
+    const types = targets.map((tg) => (skip(tg) ? null : typeExpr(structuredClone(tg))));
+    const names = targets.map((tg, i) => (skip(tg) ? "_" : `tuple.${state.locals.length}.${i}`));
+    const hint = types.every(Boolean) ? { kind: "tuple", elements: types } : undefined;
+    emitStmt({ kind: "Let", name: null, names, init: stmt.value, hint, mutable: false, span: stmt.span }, ctxx);
+    targets.forEach((tg, i) => {
+      if (!skip(tg)) emitStmt({ kind: "Assign", target: tg, value: { kind: "Ident", name: names[i], span: tg.span }, span: tg.span }, ctxx);
+    });
+    return;
+  }
   const types = targets.map((tg) => {
     if (tg.kind !== "Ident") err("each place in (a, b) = ... must be a mut local or _", tg.span);
     if (tg.name === "_") return null;
@@ -862,17 +882,46 @@ export function emitTupleAssign(stmt, ctxx, state) {
   }
 }
 
-/** The type both sides of assert_eq share: a number, bool, string, or plain enum. */
+/** The type both sides of assert_eq share. */
 export function assertEqType(expr, env, ctx, tools) {
   if (expr.args.length !== 2) err("assert_eq takes the actual value and the expected one", expr.span);
   let t = typeOfExpr(expr.args[0], env, ctx, tools);
   const other = typeOfExpr(expr.args[1], env, ctx, tools, t);
   if (t.kind === "i32" && isInt(other) && expr.args[0].kind === "IntLit") t = other;
   if (!typeEquals(t, other)) err(`assert_eq compares two values of one type, got ${typeName(t)} and ${typeName(other)}${conversionHint(other, t)}`, expr.span);
-  if (!(isNumeric(t) || t.kind === "bool" || t.kind === "string" || t.kind === "enum")) {
-    err(`assert_eq works on numbers, bool, string, and plain enums, not ${typeName(t)}`, expr.span);
-  }
   return t;
+}
+
+/** A number, bool, string or plain enum: assert_eq compares these in place. */
+export function plainAssertType(t) {
+  return isNumeric(t) || t.kind === "bool" || t.kind === "string" || t.kind === "enum";
+}
+
+/**
+ * assert_eq on a tuple, a List, an Option and the rest that == compares:
+ * the two values into hidden locals, then `if actual != expected` panics
+ * with both, so the comparison and the text are those of == and print.
+ */
+function emitWideAssertEq(stmt, ctxx, state) {
+  const call = stmt.expr;
+  if (call.kind !== "Call" || call.callee.kind !== "Ident" || call.callee.name !== "assert_eq") return false;
+  if (ctxx.env.types.has("assert_eq")) return false;
+  const t = assertEqType(call, ctxx.env, ctxx.ctx, ctxx.tools);
+  if (plainAssertType(t)) return false;
+  if (t.kind === "func") err(`assert_eq cannot compare functions: ${typeName(t)} has no ==`, call.span);
+  const span = call.span;
+  const n = state.locals.length;
+  const [actual, expected] = ["actual", "expected"].map((which, i) => {
+    const name = `assert.${n}.${which}`;
+    emitStmt({ kind: "Let", name, init: call.args[i], resolvedType: t, mutable: false, span }, ctxx);
+    return () => ({ kind: "Ident", name, span });
+  });
+  const text = (value) => ({ kind: "text", value });
+  const message = { kind: "StringLit", parts: [text("expected "), { kind: "expr", value: expected() }, text(", got "), { kind: "expr", value: actual() }], span };
+  const panic = { kind: "ExprStmt", expr: { kind: "Call", callee: { kind: "Ident", name: "panic", span }, args: [message], span }, span };
+  const cond = { kind: "Binary", op: "!=", left: actual(), right: expected(), span };
+  emitStmt({ kind: "If", cond, thenBlock: { kind: "Block", stmts: [panic], span }, elseBlock: null, span }, ctxx);
+  return true;
 }
 
 /** A call to a std library function; lowering adds the function when used. */
@@ -1098,7 +1147,10 @@ export function restoreBinding(env, localIndex, mutableLocals, name, saved) {
 }
 
 /** The loop a break or continue leaves: the innermost, or the one it names. */
-function targetLoop(stmt, loops, word) {
+function targetLoop(stmt, loops, word, state) {
+  if (!loops.length && state?.fnState?.inLambda) {
+    err(`${word} cannot leave a lambda: its body is a function of its own, so the loops around it are out of reach; return from the lambda instead`, stmt.span);
+  }
   if (!loops.length) err(`${word} outside loop`, stmt.span);
   if (!stmt.label) return loops[loops.length - 1];
   const loop = loops.findLast((l) => l.label === stmt.label);

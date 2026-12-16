@@ -189,6 +189,8 @@ const STEP: f64 = 1.0 / f64(W)
 
 A const can use one declared below it, or one from a module (`math.SIDE`). A const that depends on itself, divides by zero, or calls a function is an error. A global variable can start from the same kind of expression, `global mut left: i32 = N`, or from [any value](#a-module-in-the-same-file).
 
+A const can also be a tuple of such values, `const ORIGIN = (0, 0)` or `const UNIT = ("m", 1.0)`, and a tuple can hold another. A global that starts from one needs no type either: `global mut spot = (N, "start")`.
+
 A `const` can also be an array of numbers, each a literal or a const expression. It is part of the module, and nothing can write into it. Use it for lookup tables such as round constants or S-boxes.
 
 ```text
@@ -267,7 +269,7 @@ greet("cy", times: 2)                # greeting "Hello"
 greet(times: 2, name: "dee")
 ```
 
-A default must be a literal: a number, a string without `\{...}`, `true` or `false`, `null`, `None`, or `[]` (a new empty list each call). The default is put in at each call that leaves the value out, so it costs no more than writing it there. Methods and generic functions take defaults and names too. A `mut` parameter cannot have a default and is always passed in order.
+A default must be a literal: a number, a string without `\{...}`, `true` or `false`, `null`, `None`, `[]` (a new empty list each call), or a tuple of these, such as `at: (i32, i32) = (0, 0)`. The default is put in at each call that leaves the value out, so it costs no more than writing it there. Methods and generic functions take defaults and names too. A `mut` parameter cannot have a default and is always passed in order.
 
 `fn main` is the entry point. It is exported to the host. Other functions stay inside the program unless you mark them `export fn`. The host (JavaScript, or `indy.mjs run`) can call an exported function by name.
 
@@ -338,7 +340,7 @@ print(t.0 + t.1)              # 3
 print(t)                      # (2, 1)
 ```
 
-`let (a, b) = ...` names each value; `_` skips one. The names can nest, and a struct can be taken apart the same way: `let ((x, y), n) = ((1, 2), 3)` and `let Point(x, y) = p` (see [Structs](#structs)). `for` takes the same forms: `for (name, age) in pairs`. A tuple can also be kept whole and read with `.0`, `.1`, and so on. With `mut`, `t.0 = 5` and `t.0 += 1` change one value. `(a, b) = (b, a)` swaps two `mut` locals, because the right side is computed before anything is stored.
+`let (a, b) = ...` names each value; `_` skips one. The names can nest, and a struct can be taken apart the same way: `let ((x, y), n) = ((1, 2), 3)` and `let Point(x, y) = p` (see [Structs](#structs)). `for` takes the same forms: `for (name, age) in pairs`. A tuple can also be kept whole and read with `.0`, `.1`, and so on. With `mut`, `t.0 = 5` and `t.0 += 1` change one value. `(a, b) = (b, a)` swaps two `mut` locals, because the right side is computed before anything is stored. The places can also be fields and elements, as in `(xs[i], xs[j]) = (xs[j], xs[i])` or `(p.lo, p.hi) = (p.hi, p.lo)`; they are stored left to right.
 
 A tuple is a value like any other. It can be a parameter, a struct field, a variant's value, a global, an array or `List` element, a `Map` key or value, a type argument, or a value of another tuple, and lambdas take, give, and capture tuples:
 
@@ -469,7 +471,7 @@ panic: division by zero at shop.indy:31
 
 The place is the line in your code, even when the stop came from inside a library method such as `xs[i]` on a `List` or `o.unwrap()`. Mistakes Wasm itself catches (an index past the end of an array, a division by zero, a conversion that does not fit, too much recursion) are told the same way. The lines come from a source map, kept out of the `.wasm` so it stays as small as it can be. `indy run`, `indy test`, and the playground keep the map in memory. `indy compile` and `indy build` write it next to the module, as `game.wasm.map`. See [HOST.md](HOST.md#where-an-error-happened) for using it from a page, and for browser DevTools.
 
-`assert_eq(actual, expected)` compares two numbers, bools, strings, or plain enum values, and says both when they differ: `expected 5, got 4 at tests.indy:8`.
+`assert_eq(actual, expected)` compares two values of one type with `==` and says both when they differ: `expected 5, got 4 at tests.indy:8`. That works for numbers, bools, strings and enums, and for tuples, `List`, `Map`, `Set` and Options of them: `assert_eq(xs.find(k), Some((1, 2)))`. A struct compares as `==` compares it, and needs a `to_str` method for the message.
 
 #### Catching a panic
 
@@ -736,6 +738,8 @@ for i in 10..0 by -2    # 10, 8, 6, 4, 2
 for i in 3..=0 by -1    # 3, 2, 1, 0
 ```
 
+`by` goes right after a range written out. A range kept in a name, `for i in r`, has its step already: give it where the range is made, `let r = 0..n by 2`.
+
 The step is any `i32` other than `0`. It is read once, after the start and the end, and its sign picks the direction: with a negative step the range counts down, and it is empty unless the start is above the end (or equal, with `..=`). A step of `0` is a compile error when it is a constant and a panic when it is not. A range never runs past its end, even near the largest `i32`.
 
 `for x in xs` walks an array or a float slice from the first element to the last. `for i, x in xs` also gives you the index, starting at `0`. The collection expression is evaluated once before the loop starts.
@@ -786,6 +790,8 @@ rows: for r in 0..grid.len
 ```
 
 `continue rows` would go on with the next `r`. A name is any word that the loops around it do not already use; a name that no loop around the `break` has is a compile error.
+
+A lambda's body is a function of its own, so `break` and `continue` inside it cannot reach a loop outside it, even when the compiler copies the lambda into the call. Return from the lambda instead, or write the loop with `for`.
 
 ### match
 

@@ -95,6 +95,8 @@ function isLiteralDefault(e) {
       return e.elements.length === 0;
     case "Ident":
       return e.name === "None";
+    case "TupleLit":
+      return e.elements.every(isLiteralDefault);
     default:
       return false;
   }
@@ -1424,6 +1426,7 @@ class Parser {
         if (firstTuple) throw new ParseError("a range gives numbers, not tuples", firstTuple.open.line, firstTuple.open.col);
         return ast.forStmt(name.value, header, this.parseBlock(), spanOf(start));
       }
+      if (this.atWord("by")) throw new ParseError("by goes right after a range written out, as in for i in 0..n by 2; a range kept in a name has its step already, so give it there: let r = 0..n by 2", this.peek().line, this.peek().col);
       this.expect("NEWLINE", "expected newline after for");
       return loop(name.value, firstTuple, { kind: "foreach", iter: first, indexName: null });
     }
@@ -1716,7 +1719,7 @@ class Parser {
           param.default = this.parseExpr();
           if (mutable) throw new ParseError("a mut parameter cannot have a default value", eq.line, eq.col);
           if (!isLiteralDefault(param.default)) {
-            throw new ParseError("a default value must be a literal: a number, string, bool, null, None, or []", eq.line, eq.col);
+            throw new ParseError("a default value must be a literal: a number, string, bool, null, None, [], or a tuple of these", eq.line, eq.col);
           }
         } else if (params.some((p) => p.default)) {
           throw new ParseError(`'${pname.value}' comes after a parameter with a default, so it needs one too`, pname.line, pname.col);

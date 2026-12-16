@@ -1,0 +1,1 @@
+assert_eq cannot compare functions: fn() -> i32 has no ==

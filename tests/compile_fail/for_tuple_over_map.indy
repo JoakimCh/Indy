@@ -1,0 +1,5 @@
+fn main()
+  let m = Map[string, i32]()
+  m["a"] = 1
+  for (k, v) in m
+    print(k)

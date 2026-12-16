@@ -1,0 +1,1 @@
+by goes right after a range written out, as in for i in 0..n by 2; a range kept in a name has its step already, so give it there: let r = 0..n by 2

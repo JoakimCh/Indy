@@ -1,0 +1,7 @@
+fn main()
+  let xs = [1, 2, 3].to_list()
+  for x in xs
+    xs.each(fn(y)
+      if y == x
+        break
+    )

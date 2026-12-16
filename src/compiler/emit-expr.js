@@ -7,7 +7,7 @@ import { vectorOperator } from "./simd.js";
 import { conversionOp, integerLiteral } from "./analyze.js";
 import { emitArmTest, emitJumpMatch, emitTry, emitValueEq, emitVariant, jumpTable, withArm } from "./emit-enums.js";
 import { constOf, constTableOf, constValue, emitArraySlice, emitTableRead, emitIdiom, emitMemViewLoad, emitMemoryBuiltin, emitSimdCall, emitSliceLength, emitSliceRange } from "./emit-memory.js";
-import { assertEqType, expandsAtCall, inlinableLambdas, mutArgLocal, stdCall } from "./emit-stmt.js";
+import { assertEqType, plainAssertType, expandsAtCall, inlinableLambdas, mutArgLocal, stdCall } from "./emit-stmt.js";
 import { emitPrint, emitStr, emitStrOfTop, emitString } from "./emit-text.js";
 import { I } from "./ins.js";
 
@@ -400,6 +400,7 @@ export function emitExpression(expr, env, ctx, tools, state, expected = null) {
       if (fn.assertEq) {
         // assert_eq(actual, expected): on a mismatch, say both.
         const vt = assertEqType(expr, env, ctx, tools);
+        if (!plainAssertType(vt)) err(`assert_eq on ${typeName(vt)} is a statement of its own`, expr.span);
         const [actual, wanted] = expr.args.map((arg) => {
           const index = state.addLocal(`$assert${state.locals.length}`, vt, true);
           emitExpression(arg, env, ctx, tools, state, vt);
@@ -934,6 +935,14 @@ export function emitConstValue(c, tools, body) {
     body.push(I.num(`${wasmKind(c.type)}.const`, integerLiteral(init.expr, c.type, -1n)));
   } else if (init.kind === "Unary" && init.op === "-" && init.expr.kind === "FloatLit") {
     body.push(floatConst(c.type, -init.expr.value));
+  } else if (init.kind === "TupleLit" && c.type.kind === "tuple") {
+    // A tuple const: its values, one after the other, as any tuple; a
+    // tuple inside it is boxed, as a tuple in a tuple always is.
+    init.elements.forEach((e, i) => {
+      const t = c.type.elements[i];
+      emitConstValue({ init: e, type: t, span: c.span }, tools, body);
+      boxTuple(t, tools, body);
+    });
   } else err("bad const", c.span);
 }
 

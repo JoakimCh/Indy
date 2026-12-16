@@ -1,0 +1,1 @@
+break cannot leave a lambda: its body is a function of its own, so the loops around it are out of reach; return from the lambda instead

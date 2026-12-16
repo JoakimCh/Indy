@@ -1,0 +1,4 @@
+fn main()
+  let r = 0..10
+  for i in r by 2
+    print(i)

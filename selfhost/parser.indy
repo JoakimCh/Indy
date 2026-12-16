@@ -225,6 +225,7 @@ fn is_literal_default(e: Expr) -> bool
     Unary(op, inner, _) => op == "-" and is_number_literal(inner)
     ArrayLit(elements, _) => elements.len == 0
     Ident(name, _, _) => name == "None"
+    TupleLit(elements, _) => elements.all(fn(x) => is_literal_default(x))
     _ => false
 
 fn is_text(p: Part) -> bool
@@ -1608,6 +1609,8 @@ fn Parser.parse_for(self, out: List[Stmt]) -> i32?
       return self.fail_at("a range gives numbers, not tuples", first_open)
     out.push(Stmt.For(name, ForHeader.Range(first, end, inclusive, step), self.parse_block()?, "", 0, self.span(start)))
     return 0
+  if self.at_word("by")
+    return self.fail_at("by goes right after a range written out, as in for i in 0..n by 2; a range kept in a name has its step already, so give it there: let r = 0..n by 2", self.pos)
   self.expect(Kind.NEWLINE, "expected newline after for")?
   self.finish_for(name, first_tuple, first_open, ForHeader.Each(first, null), start, out)
 
@@ -1841,7 +1844,7 @@ fn Parser.parse_signature(self) -> Signature?
         if mutable
           return self.fail_at("a mut parameter cannot have a default value", eq)
         if not is_literal_default(value)
-          return self.fail_at("a default value must be a literal: a number, string, bool, null, None, or []", eq)
+          return self.fail_at("a default value must be a literal: a number, string, bool, null, None, [], or a tuple of these", eq)
       elif params.any(fn(p) => p.value != null)
         return self.fail_at("'\{pn}' comes after a parameter with a default, so it needs one too", pname)
       params.push(param)

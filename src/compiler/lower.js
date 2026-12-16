@@ -167,12 +167,11 @@ export function lower(program, ctx, optimize, checkOnly = false) {
 
 
   // Intern string consts from top-level const defs.
-  for (const c of ctx.consts.values()) {
-    if (c.init.kind === "StringLit") {
-      const text = c.init.parts.map((p) => p.value).join("");
-      intern(text);
-    }
-  }
+  const internConst = (init) => {
+    if (init.kind === "StringLit") intern(init.parts.map((p) => p.value).join(""));
+    else if (init.kind === "TupleLit") init.elements.forEach(internConst);
+  };
+  for (const c of ctx.consts.values()) internConst(c.init);
 
   let funcIris = [];
   const funcIndex = new Map();
@@ -827,6 +826,8 @@ export function lowerFunctionOnce(fn, ctx, tools, boxedNames, report) {
     // Locals whose value stays in a known range: { min, max }.
     rangeLocals: new Map(),
     self: fn.name,
+    // A lambda's body: a break in it cannot reach a loop around the lambda.
+    inLambda: !!fn.lambda,
     mutResults: fn.params.flatMap((p) => (p.mutable ? [localIndex.get(p.name)] : [])),
     // mut variables a lambda uses: by name, then by local once declared.
     boxedNames: boxedNames ?? capturedMutNames(fn.body),
@@ -1063,7 +1064,11 @@ export function lowerFunctionOnce(fn, ctx, tools, boxedNames, report) {
       return { name: p.name, index, type: type.params[i], mutable: false };
     });
     const block = lambda.body ?? { kind: "Block", stmts: [{ kind: "ExprStmt", expr: lambda.value, span: lambda.value.span }], span: lambda.span };
+    // Still the lambda's own body: break and continue cannot leave it.
+    const wasLambda = fnState.inLambda;
+    fnState.inLambda = true;
     expandBody({ name: "lambda", block, bindings, resultType: type.ret, scope, module: scope.module, aliases: scope.aliases });
+    fnState.inLambda = wasLambda;
   };
 
   // An expanded lambda used as a value after all: make the closure, among

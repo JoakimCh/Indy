@@ -1,0 +1,5 @@
+fn one() -> i32
+  1
+
+fn main()
+  assert_eq(one, one)

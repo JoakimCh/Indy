@@ -1,0 +1,59 @@
+# Third quirks review: tuples assigned to any place, assert_eq on any
+# value == compares, tuple consts, globals and defaults.
+
+const ORIGIN = (0, 0)
+const NAMED = (1, "one")
+const N = 3
+const NESTED = (NAMED, N * 2, -1.5, true)
+global mut spot = (N, "g")
+
+struct Pair
+  a: (i32, i32)
+  b: (i32, i32)
+
+fn label(p: (i32, string) = (7, "seven")) -> string
+  "\{p.0}:\{p.1}"
+
+fn swaps()
+  mut xs = [1, 2, 3].to_list()
+  (xs[0], xs[2]) = (xs[2], xs[0])
+  print(xs)
+  mut i = 0
+  (i, xs[1]) = (2, 9)
+  print((xs, i))
+  mut pr = Pair(a: (1, 2), b: (3, 4))
+  (pr.a, pr.b) = (pr.b, pr.a)
+  print((pr.a, pr.b))
+  (_, xs[2]) = (100, 8)
+  print(xs)
+
+fn differ() -> i32
+  assert_eq((1, [1, 2].to_list()), (1, [1, 3].to_list()))
+  0
+
+fn asserts()
+  assert_eq((1, "a"), (1, "a"))
+  assert_eq([1, 2].to_list(), [1, 2].to_list())
+  let m: i32? = 3
+  assert_eq(m, Some(3))
+  let seen = Map[string, (i32, i32)]()
+  seen["a"] = (1, 2)
+  assert_eq(seen.find("a"), Some((1, 2)))
+  assert_eq(NESTED.0, NAMED)
+  match catch_panic(differ)
+    Ok(_) => print("no panic")
+    Err(why) => print(why)
+
+fn consts()
+  print((ORIGIN, NAMED, NESTED))
+  print(NAMED == (1, "one"))
+  let (n, s) = NAMED
+  print(n + s.len)
+  spot = (spot.0 + 1, spot.1 + "!")
+  print(spot)
+  print(label() + " " + label((8, "eight")))
+
+fn main()
+  swaps()
+  asserts()
+  consts()

@@ -1,0 +1,8 @@
+struct P
+  x: i32
+  y: i32
+
+fn main()
+  let p: P? = P(1, 2)
+  let P(x, y) = p
+  print(x)

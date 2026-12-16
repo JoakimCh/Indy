@@ -593,6 +593,11 @@ export function emitForEachMap(stmt, iterT, ctxx, state) {
   const def = ctx.structs.get(iterT.name);
   const [keyT, valueT] = def.typeArgs;
   const span = stmt.header.iter.span;
+  // for (k, v) in m: the loop gives keys, so say how to get both.
+  const first = stmt.body.stmts[0];
+  if (first?.loopTuple && first.init?.name === stmt.name) {
+    first.overMap = true;
+  }
   const named = (prefix, type, mutable) => {
     const name = `${prefix}${ctxx.locals.length}`;
     const index = addLocal(name, type, mutable);

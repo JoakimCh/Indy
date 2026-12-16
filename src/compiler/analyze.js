@@ -220,7 +220,9 @@ export function analyze(program) {
   let initCount = 0;
   for (const v of program.vars ?? []) {
     if (!needsRuntimeInit(v, folding, structs, aliases)) continue;
-    if (!v.type) err(`write the type of '${v.shortName ?? v.name}', which starts from a computed value: mut ${v.shortName ?? v.name}: Type = ...`, v.span);
+    // global mut spot = (1, 2): a tuple of consts says its own type.
+    if (!v.type) v.inferredType = tupleOfConsts(v, folding);
+    if (!v.type && !v.inferredType) err(`write the type of '${v.shortName ?? v.name}', which starts from a computed value: mut ${v.shortName ?? v.name}: Type = ...`, v.span);
     const target = v.globalNs ? globalRef(v.shortName, v.span) : ident(v.shortName ?? v.name, v.span);
     const name = `$init.${initCount++}`;
     const init = fnDef(name, [], null, { kind: "Block", stmts: [assignStmt(target, v.init, v.span)], span: v.span }, v.span, {
@@ -414,7 +416,7 @@ export function analyze(program) {
 
   const varList = [];
   for (const v of program.vars ?? []) {
-    const annotated = v.type ? resolveAstType(v.type, structs, aliases) : null;
+    const annotated = v.type ? resolveAstType(v.type, structs, aliases) : (v.inferredType ?? null);
     const folded = v.runtimeInit ? null : foldConstant(v.init, annotated, folding.lookupFrom(v.moduleName));
     const initT = folded?.type ?? annotated;
     const t = annotated ?? initT;
@@ -766,7 +768,7 @@ function constFolder(list, structs, aliases) {
     if (c.init.kind === "ArrayLit") return null;
     active.add(c);
     const annotated = c.type ? resolveAstType(c.type, structs, aliases) : null;
-    const folded = foldConstant(c.init, annotated, lookupFrom(c.moduleName));
+    const folded = foldConstant(c.init, annotated, lookupFrom(c.moduleName), true);
     if (annotated && !isAssignable(folded.type, annotated)) err(`const type ${typeName(annotated)} != init ${typeName(folded.type)}`, c.span);
     const result = { ...folded, type: annotated ?? folded.type };
     active.delete(c);
@@ -815,6 +817,17 @@ export function constTable(c, annotated) {
  * function, builds a struct or array, or is null. Mistakes in a const
  * expression, such as dividing by zero, are still reported.
  */
+/** The type of a global's init that is a tuple of consts, or null. */
+function tupleOfConsts(v, folding) {
+  if (v.init.kind !== "TupleLit") return null;
+  try {
+    return foldConstant(v.init, null, folding.lookupFrom(v.moduleName), true).type;
+  } catch (e) {
+    if (e instanceof TypeError) return null;
+    throw e;
+  }
+}
+
 function needsRuntimeInit(v, folding, structs, aliases) {
   try {
     const annotated = v.type ? resolveAstType(v.type, structs, aliases) : null;

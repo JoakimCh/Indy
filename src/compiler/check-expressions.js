@@ -1136,6 +1136,10 @@ function checkExpression(expr, env, ctx, tools, expected) {
       const t = typeOfExpr(expr.object, env, ctx, tools);
       const def = t.kind === "struct" ? ctx.structs.get(t.name) : null;
       const named = def && [def.name, def.shortName, def.template?.shortName, def.template?.name].includes(expr.type);
+      if (def?.enum && optionArg(t, ctx) && expr.type !== "Some" && expr.type !== "None") {
+        const inner = typeName(optionArg(t, ctx));
+        err(`let cannot take apart ${typeName(t)}, which may be missing: if let it = ... gives the ${inner} when there is one, and let ${expr.type}(...) = it takes that apart`, expr.span);
+      }
       if (def?.enum) err(`let cannot take apart ${typeName(t)}, which may hold another variant: use if let or match`, expr.span);
       if (!named) err(`let ${expr.type}(...) takes apart a ${expr.type}, not ${typeName(t)}`, expr.span);
       if (def.fields.length !== expr.count) err(`${expr.type} has ${def.fields.length} field${def.fields.length === 1 ? "" : "s"} (${def.fields.map((f) => f.name).join(", ")}), but the pattern has ${expr.count}`, expr.span);
