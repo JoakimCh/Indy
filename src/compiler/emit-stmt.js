@@ -356,7 +356,7 @@ export function emitStmtCode(stmt, ctxx) {
         const initT = typeExpr(stmt.init);
         const n = stmt.names.length;
         if (initT.kind !== "tuple" || initT.elements.length !== n) {
-          err(`let (${stmt.names.join(", ")}) needs a tuple of ${n} values, got ${typeName(initT)}`, stmt.init.span);
+          err(`${stmt.loopTuple ? "for" : "let"} (${stmt.names.join(", ")}) needs a tuple of ${n} values, got ${typeName(initT)}`, stmt.init.span);
         }
         emitExpr(stmt.init, initT);
         const indices = stmt.names.map((name, i) => {

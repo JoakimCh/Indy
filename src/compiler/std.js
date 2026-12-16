@@ -769,6 +769,14 @@ pub fn Map[K, V].values(self) -> List[V]
       out.push(self._values[i])
   out
 
+# Pairs of each key and its value, in the order the keys were added.
+pub fn Map[K, V].entries(self) -> List[(K, V)]
+  let out = List[(K, V)]()
+  for i in 0..self._count
+    if self._alive[i]
+      out.push((self._keys[i], self._values[i]))
+  out
+
 pub fn Map[K, V].to_str(self) -> string
   mut text = "{"
   mut first = true
@@ -1070,6 +1078,21 @@ pub fn List[T].join(self, sep: string) -> string
     out += str(self._items[i])
   out
 
+# Pairs of the values at the same index, as long as the shorter list.
+pub fn List[T].zip[U](self, other: List[U]) -> List[(T, U)]
+  let out = List[(T, U)]()
+  let n = min(self.len, other.len)
+  for i in 0..n
+    out.push((self._items[i], other._items[i]))
+  out
+
+# Pairs of each index and its value.
+pub fn List[T].enumerate(self) -> List[(i32, T)]
+  let out = List[(i32, T)]()
+  for i in 0..self.len
+    out.push((i, self._items[i]))
+  out
+
 # m.update(k, fallback, f): sets the value for k to f of the value there,
 # or of fallback when k is not there, and gives the new value.
 pub fn Map[K, V].update(self, key: K, fallback: V, f: fn(V) -> V) -> V
@@ -1117,6 +1140,68 @@ pub fn string_reverse(s: string) -> string
       start -= 1
     out += __substring(s, start, i)
     i = start
+  out
+
+# The text before and after the first sep, or none when sep is not there.
+pub fn string_split_once(s: string, sep: string) -> (string, string)?
+  let at = s.find(sep)
+  if at < 0
+    return None
+  (__substring(s, 0, at), __substring(s, at + sep.len, s.len))
+
+# The character (code point) at i, and how many UTF-16 units it takes.
+# A lone half of a pair is its own number.
+fn __code_point(s: string, i: i32) -> (i32, i32)
+  let c = s[i]
+  if c >= 0xD800 and c <= 0xDBFF and i + 1 < s.len
+    let d = s[i + 1]
+    if d >= 0xDC00 and d <= 0xDFFF
+      return (0x10000 + ((c - 0xD800) << 10) + (d - 0xDC00), 2)
+  (c, 1)
+
+# The number of each character (code point).
+pub fn string_chars(s: string) -> List[i32]
+  let out = List[i32]()
+  mut i = 0
+  while i < s.len
+    let (c, n) = __code_point(s, i)
+    out.push(c)
+    i += n
+  out
+
+# How many bytes the text takes as UTF-8.
+pub fn string_utf8_len(s: string) -> i32
+  mut total = 0
+  mut i = 0
+  while i < s.len
+    let (c, n) = __code_point(s, i)
+    total += if c < 0x80 then 1 elif c < 0x800 then 2 elif c < 0x10000 then 3 else 4
+    i += n
+  total
+
+# The text as UTF-8 bytes. A lone half of a pair becomes U+FFFD.
+pub fn string_utf8(s: string) -> List[i32]
+  let out = List[i32]()
+  mut i = 0
+  while i < s.len
+    mut (c, n) = __code_point(s, i)
+    if c >= 0xD800 and c <= 0xDFFF
+      c = 0xFFFD
+    if c < 0x80
+      out.push(c)
+    elif c < 0x800
+      out.push(0xC0 | (c >> 6))
+      out.push(0x80 | (c & 0x3F))
+    elif c < 0x10000
+      out.push(0xE0 | (c >> 12))
+      out.push(0x80 | ((c >> 6) & 0x3F))
+      out.push(0x80 | (c & 0x3F))
+    else
+      out.push(0xF0 | (c >> 18))
+      out.push(0x80 | ((c >> 12) & 0x3F))
+      out.push(0x80 | ((c >> 6) & 0x3F))
+      out.push(0x80 | (c & 0x3F))
+    i += n
   out
 
 # Character classes, for the number of a character such as s[i] or 'a'.

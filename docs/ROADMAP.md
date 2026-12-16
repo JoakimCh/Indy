@@ -17,7 +17,7 @@ What is planned next, as a checklist. A box is ticked in the commit that finishe
 
 - [x] **Library helpers.** `List` gets `sum`, `min`, `max`, `min_by_key`, `max_by_key`, `sort_by_key`, `extend`, `concat` (and `xs + ys`), `flat_map`, `dedup`, `swap`, `take`, `skip`, `repeat`, `binary_search` and `join`; `Map` gets `update`; strings get `count`, `strip_prefix`, `strip_suffix`, `pad_start`, `pad_end` and `reverse`; integers get `pow` and the ASCII character classes `is_digit`, `is_alpha` and the rest.
 - [x] **Tuples as ordinary values.** A tuple can be a parameter, a field, a variant's value, a global, an element of an array or `List`, a `Map` key or value, a type argument, or a value of another tuple; lambdas take, give and capture them. `==`, `<` and `hash` work on whole tuples, so lists of tuples sort and tuples are keys. `match` takes tuple patterns, nested and inside variants, and checks that they cover every case. A tuple passed or returned is still its values, with nothing allocated.
-- [ ] **Library on tuples:** `zip`, `enumerate`, `entries`, `split_once`, `chars`, and UTF-8 encoding.
+- [x] **Library on tuples:** `xs.zip(ys)`, `xs.enumerate()`, `m.entries()`, `s.split_once(sep)`, `s.chars()`, `s.utf8()` and `s.utf8_len()`, and `for (a, b) in pairs` to take each pair apart.
 - [ ] **Labeled `break` and `continue`.**
 - [ ] **Smaller syntax:** struct destructuring, copy with changes, ranges as values, and `**`.
 

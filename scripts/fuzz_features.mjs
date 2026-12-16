@@ -590,7 +590,30 @@ export const featureMethods = {
       const m = (e) => (mask < 0 ? e : `(${e}) & ${mask}`);
       return { i: `(${m(x.i)}, ${m(y.i)})`, j: `[${m(x.j)}, ${m(y.j)}]` };
     };
-    const form = this.below(4);
+    const form = this.below(5);
+    if (form === 4) {
+      // zip and enumerate, taken apart by for (a, b) in ...
+      const list = () => Array.from({ length: this.below(5) }, () => this.int(scope, 2));
+      const [za, zb, acc, a, b, i] = ["za", "zb", "acc", "a", "b", "i"].map((n) => this.fresh(n));
+      const [xs, ys] = [list(), list()];
+      const kind = this.below(3);
+      const typed = (items) => (items.length ? `[${items.map((e) => e.i).join(", ")}].to_list()` : "List[i32]()");
+      this.line(depth, `let ${za} = ${typed(xs)}`, `{ const ${za} = [${xs.map((e) => e.j).join(", ")}];`);
+      this.line(depth, `let ${zb} = ${typed(ys)}`, `const ${zb} = [${ys.map((e) => e.j).join(", ")}];`);
+      this.line(depth, `mut ${acc} = 0`, `let ${acc} = 0;`);
+      if (kind === 0) {
+        this.line(depth, `for (${a}, ${b}) in ${za}.zip(${zb})`, `for (let ${i} = 0; ${i} < Math.min(${za}.length, ${zb}.length); ${i}++) { const ${a} = ${za}[${i}], ${b} = ${zb}[${i}];`);
+        this.line(depth + 1, `${acc} = ${acc} * 3 + (${a} ^ ${b})`, `${acc} = (Math.imul(${acc}, 3) + (${a} ^ ${b})) | 0; }`);
+      } else if (kind === 1) {
+        this.line(depth, `for (${i}, ${a}) in ${za}.enumerate()`, `for (let ${i} = 0; ${i} < ${za}.length; ${i}++) { const ${a} = ${za}[${i}];`);
+        this.line(depth + 1, `${acc} = ${acc} * 5 + ${a} - ${i}`, `${acc} = (Math.imul(${acc}, 5) + ${a} - ${i}) | 0; }`);
+      } else {
+        this.line(depth, `for ${i}, (${a}, ${b}) in ${za}.zip(${zb})`, `for (let ${i} = 0; ${i} < Math.min(${za}.length, ${zb}.length); ${i}++) { const ${a} = ${za}[${i}], ${b} = ${zb}[${i}];`);
+        this.line(depth + 1, `${acc} = ${acc} * 7 + ${i} * (${a} - ${b})`, `${acc} = (Math.imul(${acc}, 7) + Math.imul(${i}, (${a} - ${b}) | 0)) | 0; }`);
+      }
+      this.line(depth, `print(${acc})`, `print(${acc}); }`);
+      return true;
+    }
     if (form === 0) {
       const xs = this.fresh("pl");
       const items = Array.from({ length: 1 + this.below(4) }, () => pair(this.chance(0.5) ? 3 : -1));

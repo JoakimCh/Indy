@@ -697,6 +697,16 @@ The step is any `i32` other than `0`. It is read once, after the start and the e
 
 `for x in xs` walks an array or a float slice from the first element to the last. `for i, x in xs` also gives you the index, starting at `0`. The collection expression is evaluated once before the loop starts.
 
+When the values are tuples, name their parts in parentheses, as `let (a, b) = ...` does:
+
+```text
+for (name, age) in names.zip(ages)
+  print("\{name} is \{age}")
+
+for i, (x, y) in points
+  print("\{i}: \{x + y}")
+```
+
 The loop sets its variables each time round, so the body can read them but not assign them. To skip ahead, count with `while`, or copy the counter: `mut j = i`.
 
 `break` and `continue` work in `for` the same way as in `while`.
@@ -990,12 +1000,20 @@ A character's number has methods that sort it: `c.is_digit()`, `c.is_alpha()` (a
 | `s.strip_prefix(part)`, `s.strip_suffix(part)` | `s` without `part` at the start or end, or `s` as it is when `part` is not there |
 | `s.pad_start(width, fill)`, `s.pad_end(width, fill)` | `s` made `width` long with copies of `fill` before or after it. `fill` is `" "` when left out. |
 | `s.reverse()` | the characters in reverse order; an emoji stays whole |
+| `s.split_once(sep)` | `Some((before, after))` around the first `sep`, or `None` when `sep` is not there |
+| `s.chars()` | a `List[i32]` of the number of each character: an emoji is one number, not two units |
+| `s.utf8()` | a `List[i32]` of the text's UTF-8 bytes. A lone half of a UTF-16 pair becomes U+FFFD. |
+| `s.utf8_len()` | how many bytes `s.utf8()` gives, without making the list |
 | `a < b`, `a <= b`, ... | dictionary order by unit |
 
 ```text
 for row in "x 1\ny 2".lines()
   let cells = row.split(" ")
   print(cells[0] + " = " + str(i32(cells[1]) * 10))
+
+match "name: Ada".split_once(": ")
+  Some((key, value)) => print("\{key} is \{value}")
+  None => print("no colon")
 ```
 
 A string cannot be changed in place. Every method gives a new string.
@@ -1102,6 +1120,8 @@ print(ages)              # {Ada: 37, Linus: 21}
 | `xs.dedup()` | removes each value equal to the one before it, so a sorted list keeps one of each |
 | `xs.binary_search(v)` | in a list sorted with `<`, an index where `v` is, or `-1` |
 | `xs.join(sep)` | each value as text, with `sep` between: `[1, 2].to_list().join(", ")` is `"1, 2"` |
+| `xs.zip(ys)` | a new `List` of pairs `(xs[i], ys[i])`, as long as the shorter list |
+| `xs.enumerate()` | a new `List` of pairs `(i, xs[i])` |
 
 `for x in xs` visits each value; `for i, x in xs` also gives the index. The loop checks `xs.len` each time round, so values pushed inside the loop are visited too.
 
@@ -1118,10 +1138,11 @@ A `Map` remembers the order keys were first set in. Printing it, `m.keys()`, and
 | `m == other` | whether both have the same keys, each with an equal value |
 | `m.remove(k)` | takes `k` out; `false` if it was not there |
 | `m.keys()`, `m.values()` | a `List` of the keys or the values |
+| `m.entries()` | a `List` of pairs `(key, value)` |
 | `m.clear()` | removes every key |
 | `m.update(k, start, f)` | sets the value for `k` to `f` of the value there, or of `start` when `k` is not there, and gives the new value: `counts.update(word, 0, fn(n) => n + 1)` |
 
-`for k in m` visits each key, and `for k, v in m` each key with its value, in the same order. Changing values inside the loop is fine; adding or removing keys there can make the loop skip or repeat a key.
+`for k in m` visits each key, and `for k, v in m` each key with its value, in the same order (`for k, (a, b) in m` when the values are pairs). Changing values inside the loop is fine; adding or removing keys there can make the loop skip or repeat a key.
 
 ```text
 for name, age in ages

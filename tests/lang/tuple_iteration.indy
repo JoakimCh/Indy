@@ -1,0 +1,51 @@
+fn main()
+  let xs = [10, 20, 30].to_list()
+  let ys = ["a", "b", "c"].to_list()
+  for (n, s) in xs.zip(ys)
+    print("\{s}\{n}")
+  for i, (n, s) in xs.zip(ys)
+    print("\{i}: \{s}\{n}")
+  let m = Map[string, (i32, bool)]()
+  m.set("p", (1, true))
+  m.set("q", (2, false))
+  for k, (a, b) in m
+    print("\{k} \{a} \{b}")
+  for (k, v) in m.entries()
+    print("\{k}=\{v}")
+  let arr = [(1, 2), (3, 4)]
+  mut total = 0
+  for (a, b) in arr
+    total += a * b
+  print(total)
+  more()
+  for (i, c) in "héllo".chars().enumerate()
+    if c > 127
+      print("\{i} \{c}")
+
+fn more()
+  let xs = [1, 2, 3].to_list()
+  let ys = ["a", "b"].to_list()
+  print(xs.zip(ys))
+  print(ys.enumerate())
+  let m = Map[string, i32]()
+  m.set("x", 1)
+  m.set("y", 2)
+  m.set("z", 3)
+  m.remove("y")
+  print(m.entries())
+  print("k=v=w".split_once("="))
+  print("kv".split_once("="))
+  let s = "aé😀\u{D800}z"
+  print(s.chars())
+  print(s.utf8_len())
+  print(s.utf8())
+  print(s.utf8().len)
+  for line in ["name: Ada", "bad", "age: 36"]
+    match line.split_once(": ")
+      Some((key, value)) => print("\{key} -> \{value}")
+      None => print("no colon in \{line}")
+  let empty = List[i32]()
+  print(empty.zip(xs).len)
+  print(empty.enumerate().len)
+  print("".chars().len)
+  print("".utf8_len())

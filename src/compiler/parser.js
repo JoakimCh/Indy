@@ -1125,24 +1125,49 @@ class Parser {
 
     if (this.at("FOR")) {
       const start = this.advance();
-      const name = this.expect("IDENT", "expected loop variable");
+      // for (a, b) in pairs: a hidden loop variable, taken apart by a
+      // let at the top of the body.
+      const tupleNames = () => {
+        if (!this.at("LPAREN")) return null;
+        const open = this.advance();
+        const names = [];
+        for (;;) {
+          names.push(this.expect("IDENT", "expected a name in the tuple").value);
+          if (!this.at("COMMA")) break;
+          this.advance();
+        }
+        this.expect("RPAREN", "expected ) after the names");
+        if (names.length < 2) throw new ParseError("a tuple of loop variables has two or more names", open.line, open.col);
+        return { names, open };
+      };
+      const loop = (valueName, tuple, header) => {
+        const body = this.parseBlock();
+        if (tuple) {
+          const span = spanOf(tuple.open);
+          const take = ast.letStmt(null, null, ast.ident(valueName, span), span, false);
+          take.names = tuple.names;
+          take.loopTuple = true;
+          body.stmts.unshift(take);
+        }
+        return ast.forStmt(valueName, header, body, spanOf(start));
+      };
+      const hidden = (tuple) => `for.${tuple.open.line}.${tuple.open.col}`;
+      const firstTuple = tupleNames();
+      const name = firstTuple ? { value: hidden(firstTuple) } : this.expect("IDENT", "expected loop variable");
       let indexName = null;
-      if (this.at("COMMA")) {
+      if (!firstTuple && this.at("COMMA")) {
         this.advance();
         indexName = name.value;
-        const valueName = this.expect("IDENT", "expected value variable");
-        if (valueName.value === indexName) {
-          throw new ParseError("loop index and value need distinct names", valueName.line, valueName.col);
+        const valueTuple = tupleNames();
+        const valueName = valueTuple ? { value: hidden(valueTuple) } : this.expect("IDENT", "expected value variable");
+        if (valueName.value === indexName || valueTuple?.names.includes(indexName)) {
+          const at = valueTuple ? valueTuple.open : valueName;
+          throw new ParseError("loop index and value need distinct names", at.line, at.col);
         }
         this.expect("IN", "expected in");
         const iter = this.parseExpr();
         this.expect("NEWLINE", "expected newline after for");
-        return ast.forStmt(
-          valueName.value,
-          { kind: "foreach", iter, indexName },
-          this.parseBlock(),
-          spanOf(start)
-        );
+        return loop(valueName.value, valueTuple, { kind: "foreach", iter, indexName });
       }
       this.expect("IN", "expected in");
       const first = this.parseExpr();
@@ -1158,15 +1183,11 @@ class Parser {
         const header = { kind: "range", start: first, end };
         if (inclusive) header.inclusive = true;
         if (step) header.step = step;
+        if (firstTuple) throw new ParseError("a range gives numbers, not tuples", firstTuple.open.line, firstTuple.open.col);
         return ast.forStmt(name.value, header, this.parseBlock(), spanOf(start));
       }
       this.expect("NEWLINE", "expected newline after for");
-      return ast.forStmt(
-        name.value,
-        { kind: "foreach", iter: first, indexName: null },
-        this.parseBlock(),
-        spanOf(start)
-      );
+      return loop(name.value, firstTuple, { kind: "foreach", iter: first, indexName: null });
     }
 
     if (this.at("MATCH")) {
