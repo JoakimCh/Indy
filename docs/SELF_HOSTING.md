@@ -21,7 +21,21 @@ Warm compiles have room too. In the warm profile ([IR_PLAN.md](IR_PLAN.md), [FRO
 - **Instructions are columns.** The IR is four growable `i32[]` columns (op, a, b, x) instead of one object per instruction: nothing for the collector to trace, and a pass over a body is a loop over arrays.
 - **Several threads.** Function bodies are checked and lowered independently once the headers are known. JavaScript cannot share its trees between workers; Indy can, once they live in shared linear memory.
 
-The aim is a cold compile under 20 ms and a warm compile at least as fast as the JavaScript one's. The lexer experiment below tests the first number before anything else is ported.
+The aim is a cold compile under 20 ms and a warm compile at least as fast as the JavaScript one's. The [lexer experiment](#the-lexer-experiment) tested the argument on the first pass before anything else was ported.
+
+## The lexer experiment
+
+[`selfhost/lexer.indy`](../selfhost/lexer.indy) is `lexer.js` ported to Indy: about 600 lines, built into a 13 KB Wasm module. Tokens go into columns (kind, line, column, value), names are numbered with `Names` (the keywords first, so a name's number tells whether it is one), and the operators are one `match` on the character, which compiles to a 95-entry `br_table`. `node scripts/test_selfhost.mjs` checks it against `lexer.js` on every `.indy` file in the repository and on six changed copies of each (cut short, or with a quote, a tab, a backslash or a bad escape swapped in), 5,516 sources in all: the same tokens, values and positions, or the same error at the same place.
+
+`node scripts/bench_lexer.mjs` lexes every file that lexes, joined into one 197 KB source of 69,357 tokens:
+
+| | `lexer.js` | `lexer.indy` |
+|---|---|---|
+| Cold: a new process loads the lexer and lexes once | 59.0 ms | 33.8 ms |
+| of which loading | 0.9 ms | 5.3 ms (the runtime, and compiling the Wasm) |
+| Warm: best of 40 runs in one process | 19.3 ms | 8.4 ms |
+
+The Indy lexer is 1.7 times faster cold and 2.3 times faster warm, with nothing tuned. The JavaScript lexer makes an object per token, which the Indy one does not, so part of the difference is the design the port allows rather than Wasm itself; that is the point of porting. Reading the JavaScript string in place, through the string builtins, is fast enough that copying the source into linear memory as UTF-8 was not worth trying.
 
 ## What stays in JavaScript
 
@@ -32,7 +46,7 @@ The compiler becomes a Wasm module with one job: source text in, a module's byte
 - the host runtime (`src/indy-runtime.js`, `src/host.js`), which a compiled program needs anyway;
 - the formatter's command, though the formatter itself can move with the parser.
 
-**In.** The source arrives as a JavaScript string. With the JS string builtins, `s[i]` is a `charCodeAt` that V8 compiles inline, so the lexer reads the string where it is; copying it into linear memory as UTF-8 first is the other option, and the lexer experiment times both.
+**In.** The source arrives as a JavaScript string. With the JS string builtins, `s[i]` is a `charCodeAt` that V8 compiles inline, so the lexer reads the string where it is.
 
 **Out.** The module's bytes are written into a `Bytes` buffer and copied once into linear memory at the end, where JavaScript takes them as a `Uint8Array` view. Errors come back as a list of records (message, file, line, column, end column) read through exported getters, or as one JSON string: there are few of them.
 
@@ -60,7 +74,7 @@ The JavaScript compiler throws a `TypeError` and catches it per statement to rep
 
 Each step is checked against the JavaScript compiler, which stays the reference until the end.
 
-1. **Lexer.** The [experiment](ROADMAP.md#compiling-indy-in-indy): tokens in columns (kind, start, end, interned name). Check: the same tokens as `lexer.js` for every test and example. Time: cold and warm, against `lexer.js`.
+1. **Lexer.** Done as [the experiment](#the-lexer-experiment): tokens in columns, names numbered. Check: the same tokens as `lexer.js` for every test and example, and for changed copies of them.
 2. **Parser and formatter.** Check: `indy fmt` output identical to the JavaScript formatter's on every file.
 3. **Assembler.** From the IR columns to bytes. Check: byte-identical modules, fed the JavaScript compiler's IR.
 4. **IR passes** (cleanup, optimize, tail calls). Check: identical IR out for the same IR in.

@@ -24,6 +24,7 @@ run("scripts/test_simd_shapes.mjs");
 run("scripts/test_threads.mjs");
 run("scripts/test_jspi.mjs");
 run("scripts/test_memories.mjs");
+run("scripts/test_selfhost.mjs");
 run("scripts/test_generated.mjs");
 run("scripts/test_fuzz.mjs");
 run("scripts/test_crash_fuzz.mjs");

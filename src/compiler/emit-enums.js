@@ -65,8 +65,9 @@ export function jumpTable(arms, subject, ctx) {
   const min = isEnum ? 0n : keys.reduce((a, b) => (b < a ? b : a));
   const max = keys.reduce((a, b) => (b > a ? b : a));
   const size = Number(max - min) + 1;
-  // A table mostly of holes costs more than the tests it saves.
-  if (size > 1024 || size > 3 * keys.length + 8) return null;
+  // A table entry is a byte, a test about seven: holes are cheap, but a
+  // table mostly of them still costs more than the tests it saves.
+  if (size > 1024 || size > 8 * keys.length + 16) return null;
   const entries = [];
   for (let i = 0; i < size; i++) {
     const arm = first.get(min + BigInt(i));
