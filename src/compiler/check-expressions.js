@@ -1564,9 +1564,9 @@ function checkExpression(expr, env, ctx, tools, expected) {
           } else {
             const bad = unordered(lt, ctx);
             if (bad) err(`${typeName(lt)} has no order for ${expr.op}: ${typeName(bad)} has none`, span);
-            const cmp = call("cmp");
-            expr.left = cmp;
-            expr.right = { kind: "IntLit", value: 0, raw: "0", span };
+            // a <= b is not (a > b), and a >= b is not (a < b): each as cmp gives it.
+            const test = call(expr.op === "<" || expr.op === ">=" ? "lt" : "gt");
+            replaceNode(expr, expr.op === "<" || expr.op === ">" ? test : { kind: "Unary", op: "not", expr: test, span });
           }
           return typeOfExpr(expr, env, ctx, tools, expected);
         }

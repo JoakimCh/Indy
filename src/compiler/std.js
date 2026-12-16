@@ -1638,6 +1638,15 @@ function tupleHelpers(most) {
     text += `\nfn __tuple_cmp${n}${params}(a: ${type}, b: ${type}) -> i32\n`;
     for (const i of at((i) => i)) text += `  if a.${i} < b.${i}\n    return -1\n  if b.${i} < a.${i}\n    return 1\n`;
     text += "  0\n";
+    // a < b and a > b as cmp(a, b) < 0 and > 0 give them, with the same
+    // comparisons in the same order, but as a bool: no -1, 0 or 1 to test.
+    const order = (x, y) => {
+      let e = `${x}.${n - 1} < ${y}.${n - 1}`;
+      for (let i = n - 2; i >= 0; i--) e = `${x}.${i} < ${y}.${i} or (not (${y}.${i} < ${x}.${i}) and (${e}))`;
+      return e;
+    };
+    text += `\nfn __tuple_lt${n}${params}(a: ${type}, b: ${type}) -> bool\n  ${order("a", "b")}\n`;
+    text += `\nfn __tuple_gt${n}${params}(a: ${type}, b: ${type}) -> bool\n  ${order("b", "a")}\n`;
     text += `\nfn __tuple_hash${n}${params}(a: ${type}) -> i32\n  mut h = hash(a.0)\n`;
     for (const i of at((i) => i).slice(1)) text += `  h = hash_u32(u32(h) * 31 + u32(hash(a.${i})))\n`;
     text += "  h\n";

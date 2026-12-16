@@ -1105,15 +1105,35 @@ function tableCopy(element, tools) {
  * This makes the box from the values on the stack.
  */
 export function boxTuple(t, tools, body) {
-  if (t?.kind === "tuple") body.push(I.typed("struct.new", tools.ensureTupleHeap(t)));
+  if (t?.kind !== "tuple") return;
+  const typeIdx = tools.ensureTupleHeap(t);
+  // A box just taken apart, as in dst[k] = src[i]: a tuple cannot change,
+  // so the box itself is the same tuple and nothing new is made. Its
+  // values were read from it, so a null box traps as before.
+  const start = body.length - 1 - 2 * t.elements.length;
+  const same = (ins, want) => ins.op === want.op && ins.a === want.a && ins.b === want.b;
+  const unboxed = start >= 0 && UNBOXED.get(body[start]) === typeIdx &&
+    t.elements.every((_, i) => same(body[start + 1 + 2 * i], I.get(body[start].a)) && same(body[start + 2 + 2 * i], I.field("struct.get", typeIdx, i)));
+  if (unboxed) {
+    body.length = start;
+    body.push(I.op("ref.as_non_null"));
+    return;
+  }
+  body.push(I.typed("struct.new", typeIdx));
 }
+
+// The local.set that unboxTuple begins with, and the tuple type it unboxed:
+// it is followed by the reads of each value and nothing else.
+const UNBOXED = new WeakMap();
 
 /** The values of the box on the stack, for a tuple; nothing for another type. */
 export function unboxTuple(t, tools, state) {
   if (t?.kind !== "tuple") return;
   const typeIdx = tools.ensureTupleHeap(t);
   const held = state.addLocal(`$box${state.locals.length}`, asNullable(t), true);
-  state.body.push(I.set(held));
+  const set = I.set(held);
+  UNBOXED.set(set, typeIdx);
+  state.body.push(set);
   t.elements.forEach((_, i) => state.body.push(I.get(held), I.field("struct.get", typeIdx, i)));
 }
 
