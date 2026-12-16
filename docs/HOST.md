@@ -34,7 +34,7 @@ Always available to the compiler host:
 
 - `print_str` — receives a JS string (Indy `print`)
 - `str_i32` / `str_i64` / `str_f64` / `str_f32` / `str_bool` — number/bool → string (`str_f32` gives the shortest decimal that reads back as the same `f32`)
-- `__indy_ref_eq` — string and `Extern` equality for modules that use it
+- `__indy_ref_eq` — `Extern` equality for modules that use it (strings compare with `wasm:js-string.equals`)
 - `__indy_frem` / `__indy_frem32` — `%` on `f64` and `f32`, which Wasm lacks
 - `__indy_panic` — throws an `IndyPanic` error (exported from `indy-runtime.js`) for `panic` and failed `assert`
 - `__indy_str_*` — string methods that JavaScript already does well (`find`, `upper`, `trim`, `replace`, reading an `f64`)

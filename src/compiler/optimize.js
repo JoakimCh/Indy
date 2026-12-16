@@ -1,4 +1,4 @@
-import { asNullable, refNeedsInit, wasmKind } from "./types.js";
+import { asNullable, isRefType, refNeedsInit, wasmKind } from "./types.js";
 import { cleanupFunction } from "./cleanup.js";
 import { Ins, OP } from "./ins.js";
 
@@ -370,7 +370,19 @@ function scalarReplace(fn, heapTypes) {
   const reader = (i) => (body[i + 1]?.op === REF_AS_NON_NULL ? i + 2 : i + 1);
   for (let i = 0; i < body.length; i++) {
     const ins = body[i];
-    if (ins.op === LOCAL_TEE) bad(ins.a);
+    if (ins.op === LOCAL_TEE && info.has(ins.a)) {
+      // A new struct or a copy, kept and read at once: struct.new (or
+      // local.get m [ref.as_non_null]), local.tee, struct.get.
+      const next = body[reader(i)];
+      const prev = body[i - 1];
+      const at = prev?.op === REF_AS_NON_NULL ? i - 2 : i - 1;
+      if (next?.op !== STRUCT_GET) bad(ins.a);
+      else if (prev?.op === STRUCT_NEW) {
+        note(ins.a, prev.a);
+        note(ins.a, next.a);
+      } else if (body[at]?.op === LOCAL_GET && info.has(body[at].a) && reader(at) === i) note(ins.a, next.a);
+      else bad(ins.a);
+    }
     if (ins.op === LOCAL_SET && info.has(ins.a)) {
       const prev = body[i - 1];
       if (prev?.op === STRUCT_NEW) note(ins.a, prev.a);
@@ -385,7 +397,7 @@ function scalarReplace(fn, heapTypes) {
     if (ins.op === LOCAL_GET && info.has(ins.a)) {
       const next = body[reader(i)];
       if (next?.op === STRUCT_GET) note(ins.a, next.a);
-      else if (next?.op === LOCAL_SET && info.has(next.a)) {
+      else if ((next?.op === LOCAL_SET || next?.op === LOCAL_TEE) && info.has(next.a)) {
         info.get(ins.a).copies.add(next.a);
         info.get(next.a).copies.add(ins.a);
       } else bad(ins.a);
@@ -423,6 +435,16 @@ function scalarReplace(fn, heapTypes) {
       i++;
       continue;
     }
+    if (ins.op === STRUCT_NEW && next?.op === LOCAL_TEE && fields.has(next.a)) {
+      const all = fields.get(next.a);
+      for (const f of [...all].reverse()) out.push(new Ins(LOCAL_SET, f.index));
+      const at = reader(i + 1);
+      const f = all[body[at].b];
+      out.push(new Ins(LOCAL_GET, f.index));
+      if (f.nonNull) out.push(nonNull());
+      i = at;
+      continue;
+    }
     if (ins.op === LOCAL_SET && fields.has(ins.a)) continue; // after unreachable
     if (ins.op === LOCAL_GET && fields.has(ins.a)) {
       const at = reader(i);
@@ -434,6 +456,15 @@ function scalarReplace(fn, heapTypes) {
       } else {
         const to = fields.get(user.a);
         fields.get(ins.a).forEach((f, k) => out.push(new Ins(LOCAL_GET, f.index), new Ins(LOCAL_SET, to[k].index)));
+        if (user.op === LOCAL_TEE) {
+          // ... and the struct.get after the tee reads the copy.
+          const read = reader(at);
+          const f = to[body[read].b];
+          out.push(new Ins(LOCAL_GET, f.index));
+          if (f.nonNull) out.push(nonNull());
+          i = read;
+          continue;
+        }
       }
       i = at;
       continue;
@@ -442,6 +473,123 @@ function scalarReplace(fn, heapTypes) {
   }
   fn.body = out;
   fn.locals = fn.allLocals.slice(fn.params.length);
+}
+
+const BR_IF = OP["br_if"];
+const BR_TABLE = OP["br_table"];
+
+/**
+ * A function that returns a small struct of numbers it has just made, as an
+ * i32? (an Option[i32]: a tag and a value) mostly is, returns the numbers
+ * instead, as results of their own, and each call makes the struct. Where
+ * the caller only reads the fields, scalar replacement then keeps them in
+ * locals and nothing is allocated; a call that returns straight out of
+ * another such function passes the numbers on as they are. Only functions
+ * called by name: not exported, not used as values.
+ */
+function returnFields(functions, heapTypes, roots) {
+  const taken = new Set();
+  for (const fn of functions) for (const ins of fn.body) if (ins.op === REF_FUNC) taken.add(ins.x);
+  const numbers = (t) => !isRefType(t) && t.kind !== "tuple";
+  // name -> the struct type index it returns, while it may still qualify.
+  const struct = new Map();
+  for (const fn of functions) {
+    const t = fn.returnType;
+    if (t.kind !== "struct" || fn.opaque || fn.extraResults?.length || roots?.has(fn.name) || taken.has(fn.name)) continue;
+    const idx = heapTypes.findIndex((h) => h?.kind === "struct" && h.name === t.name);
+    const heap = heapTypes[idx];
+    if (idx < 0 || heap.fields.length > 4 || !heap.fields.every((f) => numbers(f.type) && !f.mutable)) continue;
+    struct.set(fn.name, idx);
+  }
+  // Where the value leaves: what comes just before each return, and the end,
+  // past any ref.as_non_null.
+  const source = (body, i) => {
+    while (body[i]?.op === REF_AS_NON_NULL) i--;
+    return i;
+  };
+  // Each exit: the instruction before a return, or the last one, and its source.
+  const exitsOf = (body) => [...body.flatMap((ins, i) => (ins.op === RETURN ? [i - 1] : [])), body.length - 1].map((e) => ({ e, s: source(body, e) }));
+  const made = (body, i, idx) => {
+    const ins = body[source(body, i)];
+    return ins?.op === STRUCT_NEW ? ins.a === idx : ins?.op === CALL && struct.get(ins.x) === idx;
+  };
+  // A local that holds only structs made for it, and is read only where the
+  // value leaves: it can give the numbers there, and then go.
+  const madeLocal = (fn, local, idx, sources) => {
+    if (local < fn.params.length) return false;
+    return fn.body.every((ins, i) => {
+      if (ins.a !== local || !isLocal(ins.op)) return true;
+      if (ins.op === LOCAL_SET) return made(fn.body, i - 1, idx);
+      return ins.op === LOCAL_GET && sources.has(i);
+    });
+  };
+  const qualifies = (fn) => {
+    const idx = struct.get(fn.name);
+    const { body } = fn;
+    let depth = 0;
+    for (let i = 0; i < body.length; i++) {
+      const { op } = body[i];
+      if (opens(op)) depth++;
+      else if (op === END) depth--;
+      // A branch out of the whole function carries the value too.
+      else if ((op === BR || op === BR_IF) && body[i].a >= depth) return false;
+      else if (op === BR_TABLE && body[i].x.some((d) => d >= depth)) return false;
+    }
+    const exits = exitsOf(body);
+    const sources = new Set(exits.map((x) => x.s));
+    return exits.every(({ s }) => {
+      const ins = body[s];
+      if (!ins || ins.op === UNREACHABLE || ins.op === RETURN || made(body, s, idx)) return !!ins;
+      return ins.op === LOCAL_GET && madeLocal(fn, ins.a, idx, sources);
+    });
+  };
+  for (let changed = true; changed; ) {
+    changed = false;
+    for (const fn of functions) {
+      if (struct.has(fn.name) && !qualifies(fn)) {
+        struct.delete(fn.name);
+        changed = true;
+      }
+    }
+  }
+  const changed = [];
+  if (!struct.size) return changed;
+  for (const fn of functions) {
+    const own = struct.get(fn.name);
+    const { body } = fn;
+    // Where the value leaves, its struct.new goes and a call's numbers stay as they are.
+    // A local read there gives its fields, which scalar replacement then keeps in locals.
+    const leaving = new Set();
+    const drop = new Set();
+    const unpack = new Set();
+    if (own !== undefined) {
+      for (const { e, s } of exitsOf(body)) {
+        leaving.add(s);
+        for (let k = s + 1; k <= e; k++) drop.add(k);
+        if (body[s]?.op === STRUCT_NEW) drop.add(s);
+        if (body[s]?.op === LOCAL_GET) unpack.add(s);
+      }
+    }
+    if (own === undefined && !body.some((ins) => ins.op === CALL && struct.has(ins.x))) continue;
+    // New arrays: inlining shares instructions between functions.
+    const out = [];
+    body.forEach((ins, i) => {
+      if (drop.has(i)) return;
+      if (unpack.has(i)) {
+        heapTypes[own].fields.forEach((_, k) => out.push(new Ins(LOCAL_GET, ins.a, 0, null, ins.pos), new Ins(STRUCT_GET, own, k, null, ins.pos)));
+        return;
+      }
+      out.push(ins);
+      if (ins.op === CALL && struct.has(ins.x) && !leaving.has(i)) out.push(new Ins(STRUCT_NEW, struct.get(ins.x), 0, null, ins.pos));
+    });
+    fn.body = out;
+    changed.push(fn);
+  }
+  for (const fn of functions) {
+    if (!struct.has(fn.name)) continue;
+    fn.returnType = { kind: "tuple", elements: heapTypes[struct.get(fn.name)].fields.map((f) => f.type) };
+  }
+  return changed;
 }
 
 /** The functions the roots (exports) can reach through calls and references. */
@@ -484,5 +632,13 @@ export function optimizeFunctions(functions, heapTypes = null, roots = null, val
   if (heapTypes) for (const fn of open) scalarReplace(fn, heapTypes);
   for (const fn of open) strengthReduce(fn);
   for (const fn of open) cleanupFunction(fn, { final: true, slotType });
+  // Once cleanup has put each returned struct.new right before its return.
+  if (heapTypes) {
+    for (const fn of returnFields(live, heapTypes, roots)) {
+      if (fn.opaque) continue;
+      scalarReplace(fn, heapTypes);
+      cleanupFunction(fn, { final: true, slotType });
+    }
+  }
   return roots ? reachable(live, roots) : live;
 }

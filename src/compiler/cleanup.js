@@ -167,6 +167,11 @@ for (const w of ["i32", "i64"]) {
   }
 }
 
+// Ops whose result is always 0 or 1.
+const I32_EQ = OP["i32.eq"], I32_NE = OP["i32.ne"];
+const GIVES_BOOL = new Set([...INVERSE_COMPARE.keys(), I32_EQZ, I64_EQZ, OP["ref.is_null"], OP["ref.eq"], OP["ref.test"],
+  ...["f32", "f64"].flatMap((w) => ["eq", "ne", "lt", "gt", "le", "ge"].map((c) => OP[`${w}.${c}`]))]);
+
 // Which rule of peephole an op is for; the ops of no rule pass straight through.
 const P_BIN32 = 1, P_BIN64 = 2, P_UN32 = 3, P_FROM_I64 = 4, P_EXTEND = 5, P_BR_IF = 6, P_SELECT = 7, P_GET = 8, P_SET = 9, P_DROP = 10;
 const PEEPHOLE_RULE = byOp(Object.fromEntries([
@@ -214,6 +219,18 @@ function peephole(body, deadLocals) {
         if (IDENTITY_OF_I32[op] === constI32(b)) {
           replaceTail(1);
           continue;
+        }
+        if (op === I32_EQ || op === I32_NE) {
+          // x == 1 for an x that is 0 or 1 is x itself; x == 0 is eqz x.
+          const same = constI32(b) === (op === I32_EQ ? 1 : 0);
+          if (GIVES_BOOL.has(a?.op) && (same || constI32(b) === (op === I32_EQ ? 0 : 1))) {
+            replaceTail(1, same ? undefined : new Ins(I32_EQZ, 0, 0, null, ins.pos));
+            continue;
+          }
+          if (op === I32_EQ && constI32(b) === 0) {
+            replaceTail(1, new Ins(I32_EQZ, 0, 0, null, ins.pos));
+            continue;
+          }
         }
         break;
       }

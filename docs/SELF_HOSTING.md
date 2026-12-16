@@ -56,14 +56,14 @@ The port also stopped counting columns: a token's column is its offset minus the
 
 [`selfhost/parse_main.indy`](../selfhost/parse_main.indy) prints a tree as text, and `scripts/test_selfhost.mjs` prints the tree `parser.js` makes the same way: every key, sorted, without the ones that are null or false, so a missing field or a wrong span shows. Both parsers agree on every `.indy` file in the repository and on eight changed copies of each (cut short, or with a token such as `)`, `=>`, ` then ` or an indented new line put in): the same tree, or the same error at the same place. With the lexer's own copies that is 14,760 sources.
 
-`node scripts/bench_parser.mjs` lexes and parses every file that parses, joined into one 298 KB source:
+`node scripts/bench_parser.mjs` lexes and parses every file that parses, joined into one 301 KB source:
 
 | | `parser.js` | `parser.indy` |
 |---|---|---|
-| Cold: a new process loads the parser and parses once | 260 ms | 133 ms |
-| Warm: best of 20 runs in one process | 72 ms | 53 ms |
+| Cold: a new process loads the parser and parses once | 177 ms | 62 ms |
+| Warm: best of 20 runs in one process | 61 ms | 18 ms |
 
-A third of the Indy parser's time is the garbage collector, which the optimizer items below are mostly about.
+When the port was first done the Indy parser took 133 ms cold and 53 ms warm, a third of it in the garbage collector. What the optimizer learned from it is [below](#what-the-optimizer-learned).
 
 ### What the parser asked for
 
@@ -73,15 +73,19 @@ A third of the Indy parser's time is the garbage collector, which the optimizer 
 - **A fix**: `x?` on an `i32?` inside a function whose result is a reference took the value out as if it were a reference too, and the module did not validate.
 - `lexer.js` gives each token its exact end column, so a span's end no longer depends on the token's value (a character literal's end was the length of its code's digits).
 
-### What the optimizer should catch
+### What the optimizer learned
 
-Found while porting, to do next:
+Found while porting, and done after; the warm parse after each:
 
-- **Enums with values as one struct per variant.** An enum with values is one Wasm struct holding every variant's fields, so each `Expr` node is as big as all twenty-seven kinds of expression together. A struct per variant, each a subtype of one holding the tag, makes a node as big as its own fields.
-- **An `i32?` result without a struct.** `expect` gives the index of the token it read, or `null`; each call allocates the `Option[i32]` it returns. It can return two values, a flag and the number.
-- **String `==` through the string builtins.** `name == "then"` calls a JavaScript function; `wasm:js-string.equals` is the builtin V8 inlines.
-- **`ref.is_null` compared with 1**, and `b == true` on a `bool`, can be the test itself.
-- In the language: fields every variant of an enum has, such as `span`, read without a `match` (`expr_span` and `stmt_span` are two big ones); and `if let` as an expression.
+| | warm |
+|---|---|
+| As ported | 53 ms |
+| **String `==` through the string builtins.** `name == "then"` called a JavaScript function; now it is `wasm:js-string.equals`, which V8 inlines. | 46 ms |
+| **A struct per variant of a big enum.** An enum with values was one Wasm struct holding every variant's fields, so each `Expr` node was as big as all twenty-seven kinds of expression together. Now, when that holds more than one field more than the widest variant needs, the enum's struct holds only the tag, and each variant with values has a final subtype of it with the tag and its own values. A `match` reads the tag as before, and a variant's values after a cast to its struct, which the tag has already decided. `Option` and `Result` keep the one struct, which the optimizer can keep in locals. parser.wasm went from 124 KB to 109 KB. | 20 ms |
+| **An `i32?` result without a struct.** A function whose every result is a struct of numbers it has just made, such as `expect`'s `Option[i32]`, returns the numbers as results of their own, and each call builds the struct again, which scalar replacement keeps in locals: now also when the call's result is kept with `local.tee`, or copied that way. A function that only passes on such a call's result, or keeps it in a local it returns, does the same. The parser allocated an `Option[i32]` in 236 places; now in none. | 19 ms |
+| **A test compared with 1.** `ref.is_null`, a comparison or `eqz` compared with 1 is the test itself, and compared with 0 its `eqz`; `x == 0` is `eqz` for any `x`. | 18 ms |
+
+Still open, in the language: fields every variant of an enum has, such as `span`, read without a `match` (`expr_span` and `stmt_span` are two big ones); and `if let` as an expression. Most of what is left is the lexer: a `List.push` for each column of each token.
 
 ## What stays in JavaScript
 

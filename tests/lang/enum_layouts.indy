@@ -1,0 +1,66 @@
+# A big enum gets a struct per variant; a small one stays one struct.
+enum Node
+  Num(value: i32)
+  Name(text: string, span: i64)
+  Pair(left: Node, right: Node)
+  Call(callee: string, args: List[Node], at: (i32, i32))
+  Empty
+
+enum Small
+  One(a: i32)
+  Two(a: i32, b: string)
+
+fn sum(n: Node) -> i32
+  match n
+    Num(v) => v
+    Name(t, s) => t.len + i32(s)
+    Pair(l, r) => sum(l) + sum(r)
+    Call(_, args, at)
+      let (a, b) = at
+      mut total = a + b
+      for x in args
+        total += sum(x)
+      total
+    Empty => 0
+
+# i32? results: made where they leave, passed on, or kept in a local first.
+fn find(xs: List[i32], x: i32) -> i32?
+  for i in 0..xs.len
+    if xs[i] == x
+      return i
+  null
+
+fn find_twice(xs: List[i32], a: i32, b: i32) -> i32?
+  let i = find(xs, a)?
+  let j = find(xs, b)?
+  i + j
+
+fn either(xs: List[i32], a: i32, b: i32) -> i32?
+  let found = find(xs, a)
+  if found != null
+    return found
+  find(xs, b)
+
+fn main()
+  let tree = Node.Pair(Node.Num(3), Node.Call("f", [Node.Name("abc", 2), Node.Empty, Node.Pair(Node.Num(1), Node.Num(2))], (10, 20)))
+  print(sum(tree))
+  print(tree)
+  print(Node.Num(4) == Node.Num(4))
+  print(Node.Name("a", 1) == Node.Name("a", 2))
+  print(Node.Call("g", [], (1, 2)) == Node.Call("g", [], (1, 2)))
+  print(Node.Call("g", [], (1, 2)) == Node.Call("g", [], (1, 3)))
+  print(Node.Empty == Node.Empty)
+  if let Call(c, args, _) = Node.Call("g", [Node.Empty], (1, 2))
+    print(c + " \{args.len}")
+  match tree
+    Pair(Num(k), _) => print("num \{k}")
+    _ => print("other")
+  print(Small.Two(1, "x") == Small.Two(1, "x"))
+  print(Small.One(5))
+  let xs = [4, 8, 15, 16].to_list()
+  print(find(xs, 15))
+  print(find(xs, 99))
+  print(find_twice(xs, 8, 16))
+  print(find_twice(xs, 8, 99))
+  print(either(xs, 99, 4))
+  print(either(xs, 99, 98))

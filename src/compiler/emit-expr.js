@@ -613,6 +613,8 @@ export function emitExpression(expr, env, ctx, tools, state, expected = null) {
       if (isRefType(lt)) {
         const kind = unwrapNullable(lt).kind;
         if (kind === "struct" || kind === "array" || kind === "func") body.push(I.op("ref.eq"));
+        // Strings go through the builtin the engine inlines; any other host value through JavaScript's ===.
+        else if (kind === "string") body.push(I.callImport("wasm:js-string.equals"));
         else body.push(I.callImport("env.__indy_ref_eq"));
         if (expr.op === "!=") body.push(I.op("i32.eqz"));
         break;

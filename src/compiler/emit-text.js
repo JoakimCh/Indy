@@ -1,7 +1,7 @@
 /** Wasm that turns values into text: print, str, interpolation, and its formats. */
-import { typeError as err, typeName, tyI32, tyI64, tyU64, tyString, isNumeric, asNullable, refNeedsInit } from "./types.js";
+import { typeError as err, typeName, tyI32, tyI64, tyU64, tyString, isNumeric, asNullable } from "./types.js";
 import { canStringify, noTextError, toStrMethod, typeOfExpr } from "./check-expressions.js";
-import { emitEnumTag, emitVariant, enumHeap } from "./emit-enums.js";
+import { emitEnumTag, emitVariant, enumHeap, loadVariantField } from "./emit-enums.js";
 import { emitExpression, unboxTuple } from "./emit-expr.js";
 import { stdCall } from "./emit-stmt.js";
 import { I } from "./ins.js";
@@ -128,10 +128,7 @@ export function emitEnumStrBody(t, ctx, tools, state) {
         text(", ");
         concat();
       }
-      body.push(I.get(tmp));
-      if (typeIdx === null) body.push(I.op("ref.as_non_null"));
-      else body.push(I.field("struct.get", typeIdx, f.slot));
-      if (typeIdx !== null && refNeedsInit(f.type)) body.push(I.op("ref.as_non_null"));
+      loadVariantField(tmp, def, f, tools, body);
       unboxTuple(f.type, tools, state);
       emitStrOfTop(f.type, ctx, tools, state);
       concat();

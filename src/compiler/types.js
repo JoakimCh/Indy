@@ -143,6 +143,27 @@ export function unwrapNullable(t) {
   return isNullable(t) ? t.inner : t;
 }
 
+/**
+ * An enum with values is one struct, a tag and then every variant's values,
+ * while that holds at most one field more than its widest variant needs.
+ * Past that each variant with values gets a struct of its own: a subtype of
+ * the enum's struct, which holds the tag, with that variant's values after
+ * it. A field then knows its variant and its place in that variant's struct.
+ */
+export function splitEnum(def) {
+  if (def.unitEnum) return;
+  const widest = Math.max(...def.enum.variants.map((v) => v.fields.length));
+  if (def.fields.length - 1 <= widest + 1) return;
+  def.fields = [def.fields[0]];
+  def.enum.split = true;
+  for (const v of def.enum.variants) v.fields.forEach((f, i) => Object.assign(f, { slot: i + 1, variant: v.name }));
+}
+
+/** The name of the struct of a split enum's variant. */
+export function variantHeapName(name, variant) {
+  return `${name}:${variant}`;
+}
+
 export function asNullable(t) {
   return isNullable(t) ? t : tyNullable(t);
 }
@@ -477,6 +498,7 @@ function fillInstance(def, args, structs, name, label) {
           }),
         })),
       };
+      splitEnum(inst);
       return tyStruct(name);
     }
     inst.fields = def.ast.fields.map((f) => {

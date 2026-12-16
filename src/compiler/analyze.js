@@ -1,6 +1,6 @@
 /** The program's names and types before any code is made: structs, enums, functions, constants, and what crosses to JavaScript. */
 import { didYouMean } from "./suggest.js";
-import { TypeError, typeError as err, resolveAstType, typeEquals, isAssignable, typeName, conversionHint, tyI32, tyI64, tyU32, tyU64, tyF32, tyF64, tyBool, tyString, tyVoid, tyMemView, tyMemSlice, tyArray, isVector, isNumeric, isInt, isWide, wasmKind, unwrapNullable, asNullable, isRefType, reprType, boundChecks, SLICE_STORAGES } from "./types.js";
+import { TypeError, typeError as err, resolveAstType, typeEquals, isAssignable, typeName, conversionHint, tyI32, tyI64, tyU32, tyU64, tyF32, tyF64, tyBool, tyString, tyVoid, tyMemView, tyMemSlice, tyArray, isVector, isNumeric, isInt, isWide, wasmKind, unwrapNullable, asNullable, isRefType, reprType, boundChecks, SLICE_STORAGES, splitEnum } from "./types.js";
 import { lookupName, moduleRecord, visibleMember } from "./resolve-names.js";
 import { ARENA_MODULE } from "./arena.js";
 import { STD_MODULE } from "./std.js";
@@ -169,7 +169,7 @@ export function analyze(program) {
     }
   }
   // An enum with values is one struct: a tag, then every variant's values.
-  // Values of other variants hold zero or null.
+  // Values of other variants hold zero or null. A big one is split up (splitEnum).
   for (const s of [...structs.values()]) {
     if (!s.enum || s.template) continue;
     if (!s.unitEnum) s.fields.push({ name: "$tag", type: tyI32() });
@@ -181,6 +181,7 @@ export function analyze(program) {
         s.fields.push({ name: `${v.name}.${f.name}`, type: storage });
       }
     }
+    splitEnum(s);
   }
 
   const globalNS = { consts: new Map(), vars: new Map(), funcs: new Map() };

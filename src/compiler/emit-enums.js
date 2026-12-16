@@ -224,10 +224,22 @@ function bindCopy(name, from, t, env, tools, state, restores) {
 
 /** Pushes the value of a variant's field, read from the enum value in local tmp. */
 export function loadVariantField(tmp, def, field, tools, body) {
-  const typeIdx = enumHeap(def, tools);
   body.push(I.get(tmp));
-  if (typeIdx === null) return body.push(I.op("ref.as_non_null"));
-  body.push(I.field("struct.get", typeIdx, field.slot));
+  readVariantField(def, field, tools, body);
+}
+
+/**
+ * Replaces the enum value on the stack, which is the variant that has
+ * field, with the field's value. A split enum's variant has a struct of its
+ * own, and the value is cast to it: the tag has already said it is that one.
+ */
+export function readVariantField(def, field, tools, body) {
+  if (nullReps.has(def.name)) return body.push(I.op("ref.as_non_null"));
+  if (def.enum.split) {
+    const heap = tools.ensureVariantHeap(def.name, field.variant);
+    return body.push(I.cast("ref.cast", heap, false), I.field("struct.get", heap, field.slot));
+  }
+  body.push(I.field("struct.get", tools.ensureStructHeap(def.name), field.slot));
   if (refNeedsInit(field.type)) body.push(I.op("ref.as_non_null"));
 }
 
@@ -375,7 +387,20 @@ export function emitValueEq(t, ctx, tools, state) {
       return;
     }
   }
-  if (t.kind === "string" || t.kind === "Extern") return body.push(I.callImport("env.__indy_ref_eq"));
+  if (t.kind === "tuple") {
+    // Two boxed tuples, as a variant holds them: equal when each value is.
+    const typeIdx = tools.ensureTupleHeap(t);
+    const [a, b] = [0, 1].map(() => state.addLocal(`$eqbox${state.locals.length}`, asNullable(t), true));
+    body.push(I.set(b), I.set(a));
+    t.elements.forEach((e, i) => {
+      body.push(I.get(a), I.field("struct.get", typeIdx, i), I.get(b), I.field("struct.get", typeIdx, i));
+      emitValueEq(e, ctx, tools, state);
+      if (i) body.push(I.op("i32.and"));
+    });
+    return;
+  }
+  if (t.kind === "string") return body.push(I.callImport("wasm:js-string.equals"));
+  if (t.kind === "Extern") return body.push(I.callImport("env.__indy_ref_eq"));
   if (isRefType(t)) return body.push(I.op("ref.eq"));
   if (t.kind === "f64") return body.push(I.op("f64.eq"));
   body.push(I.op(`${wasmKind(t.kind === "bool" ? "i32" : t)}.eq`));
@@ -397,22 +422,19 @@ export function emitEnumEqBody(t, def, ctx, tools, state) {
     return;
   }
   const typeIdx = tools.ensureStructHeap(def.name);
-  const field = (local, slot, type) => {
-    body.push(I.get(local), I.field("struct.get", typeIdx, slot));
-    if (refNeedsInit(type)) body.push(I.op("ref.as_non_null"));
-  };
+  const tag = (local) => body.push(I.get(local), I.field("struct.get", typeIdx, 0));
   body.push(I.get(a), I.get(b), I.op("ref.eq"), I.if(null));
   body.push(I.i32(1), I.op("return"), I.end());
-  field(a, 0, tyI32());
-  field(b, 0, tyI32());
+  tag(a);
+  tag(b);
   body.push(I.op("i32.ne"), I.if(null), I.i32(0), I.op("return"), I.end());
   for (const v of def.enum.variants) {
     if (!v.fields.length) continue;
-    field(a, 0, tyI32());
+    tag(a);
     body.push(I.i32(v.tag), I.op("i32.eq"), I.if(null));
     for (const f of v.fields) {
-      field(a, f.slot, f.type);
-      field(b, f.slot, f.type);
+      loadVariantField(a, def, f, tools, body);
+      loadVariantField(b, def, f, tools, body);
       emitValueEq(f.type, ctx, tools, state);
       body.push(I.op("i32.eqz"), I.if(null), I.i32(0), I.op("return"), I.end());
     }
@@ -454,6 +476,12 @@ export function emitVariant(ref, env, ctx, tools, state) {
     return;
   }
   body.push(I.i32(variant.tag));
+  if (def.enum.split) {
+    variant.fields.forEach((f, i) => emitBoxed(ref.args[i], f.type, env, ctx, tools, state));
+    const heap = variant.fields.length ? tools.ensureVariantHeap(def.name, variant.name) : tools.ensureStructHeap(def.name);
+    body.push(I.typed("struct.new", heap));
+    return;
+  }
   for (let slot = 1; slot < def.fields.length; slot++) {
     const i = variant.fields.findIndex((f) => f.slot === slot);
     if (i >= 0) emitBoxed(ref.args[i], variant.fields[i].type, env, ctx, tools, state);

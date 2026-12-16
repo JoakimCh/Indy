@@ -1,6 +1,6 @@
 /** From checked functions to the Wasm module: heap types, imports, helpers the compiler writes, and each function's body. */
 import { TABLES_MEMORY } from "./memories.js";
-import { TypeError, typeError as err, resolveAstType, typeName, tupleBoxName, flatTypes, tyI32, tyVoid, tyExtern, isWide, wasmKind, isNullable, unwrapNullable, asNullable, refNeedsInit, reprType } from "./types.js";
+import { TypeError, typeError as err, resolveAstType, typeName, tupleBoxName, flatTypes, tyI32, tyVoid, tyExtern, isWide, wasmKind, isNullable, unwrapNullable, asNullable, refNeedsInit, reprType, variantHeapName } from "./types.js";
 import { typeOfExpr, noteType } from "./check-expressions.js";
 import { optimizeFunctions } from "./optimize.js";
 import { useTailCalls } from "./tail-calls.js";
@@ -51,10 +51,28 @@ export function lower(program, ctx, optimize, checkOnly = false) {
       name,
       fields: s.fields.map((f) => ({ name: f.name, type: f.type, mutable: false })),
     });
+    // A split enum: each variant with values extends the struct of the tag.
+    const variants = s.enum?.split ? s.enum.variants.filter((v) => v.fields.length) : [];
+    for (const v of variants) {
+      heapIndex.set(`struct:${variantHeapName(name, v.name)}`, heapTypes.length);
+      heapTypes.push({
+        kind: "struct",
+        name: variantHeapName(name, v.name),
+        supertype: idx,
+        final: true,
+        fields: [{ name: "$tag", type: tyI32(), mutable: false }, ...v.fields.map((f) => ({ name: f.name, type: f.type, mutable: false }))],
+      });
+    }
     // A field's type must have its heap type too, even if nothing else
     // makes one: a struct nobody builds can still name Option[i32].
     for (const f of s.fields) ensureTypeHeap(f.type);
+    for (const v of variants) for (const f of v.fields) ensureTypeHeap(f.type);
     return idx;
+  };
+  /** The struct of a split enum's variant. */
+  const ensureVariantHeap = (name, variant) => {
+    ensureStructHeap(name);
+    return heapIndex.get(`struct:${variantHeapName(name, variant)}`);
   };
 
   // A const table's array is read-only, so V8 may keep its reads in registers.
@@ -236,6 +254,7 @@ export function lower(program, ctx, optimize, checkOnly = false) {
   const helperTools = () => ({
     intern,
     ensureStructHeap,
+    ensureVariantHeap,
     ensureArrayHeap,
     ensureClosureHeap,
     ensureLambdaHeap,
