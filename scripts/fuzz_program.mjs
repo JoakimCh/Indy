@@ -1798,7 +1798,14 @@ export class Program {
       const x = this.int(scope, 2);
       const v = this.fresh("o");
       const tmp = this.fresh("t");
-      if (this.chance(0.5)) {
+      const target = muts.length ? this.pick(muts) : null;
+      if (target && this.chance(0.25)) {
+        // if let as an expression: the name alone stands for Some(name).
+        const some = this.int({ ...scope, ints: [...scope.ints, { name: v, mut: false }] }, 2);
+        const none = this.int(scope, 2);
+        const pattern = this.chance(0.5) ? v : `Some(${v})`;
+        this.line(depth, `${target.name} += if let ${pattern} = ${m}(${x.i}) then ${some.i} else ${none.i}`, `{ const ${tmp} = ${m}(${x.j}); if (${tmp} !== null) { const ${v} = ${tmp}; ${target.name} = (${target.name} + ${some.j}) | 0; } else { ${target.name} = (${target.name} + ${none.j}) | 0; } }`);
+      } else if (this.chance(0.5)) {
         this.line(depth, `if let Some(${v}) = ${m}(${x.i})`, `{ const ${tmp} = ${m}(${x.j}); if (${tmp} !== null) { const ${v} = ${tmp};`);
         this.block({ ...scope, ints: [...scope.ints, { name: v, mut: false }] }, depth + 1, 1 + this.below(2), flags);
         this.line(depth, "else", "} else {");
@@ -1806,7 +1813,6 @@ export class Program {
         this.line(depth, "", "} }");
         this.indy.pop();
       } else {
-        const target = muts.length ? this.pick(muts) : null;
         this.line(depth, `match ${m}(${x.i})`, `{ const ${tmp} = ${m}(${x.j}); if (${tmp} !== null) { const ${v} = ${tmp};`);
         const some = this.int({ ...scope, ints: [...scope.ints, { name: v, mut: false }] }, 2);
         const none = this.int(scope, 2);

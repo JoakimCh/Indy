@@ -624,6 +624,7 @@ class Parser {
 
   /** `if` already read: `cond then a else b`, with `elif` as a shorthand. */
   parseIfExprRest(start) {
+    if (this.at("LET")) return this.parseIfLetExpr(start);
     const cond = this.parseExpr();
     if (!this.atWord("then")) {
       const t = this.peek();
@@ -640,6 +641,58 @@ class Parser {
       otherwise = this.parseExpr();
     }
     return { kind: "IfExpr", cond, then, else: otherwise, span: spanOf(start) };
+  }
+
+  /**
+   * `if let` already read: `P = value then a else b`, a match with two arms.
+   * A bare name, as in `if let x = value`, is the pattern Some(x).
+   */
+  parseIfLetExpr(start) {
+    const { pattern, subject } = this.parseIfLetHead("an if let inside an expression is written `if let P = value then a else b`");
+    const then = this.parseExpr();
+    let otherwise;
+    if (this.at("ELIF")) otherwise = this.parseIfExprRest(this.advance());
+    else if (this.at("ELSE")) {
+      this.advance();
+      otherwise = this.parseExpr();
+    } else {
+      const t = this.peek();
+      throw new ParseError("an if let that gives a value needs an else", t.line, t.col);
+    }
+    return { kind: "MatchExpr", subject, arms: this.ifLetArms(pattern, then, otherwise, "value", start), span: spanOf(start) };
+  }
+
+  /**
+   * After `if let`: the pattern, `=`, and the value; with a message, also the
+   * `then` that follows on the same line.
+   */
+  parseIfLetHead(needThen) {
+    this.advance(); // LET
+    let pattern;
+    if (this.at("IDENT") && this.tokens[this.pos + 1]?.kind === "EQ") {
+      const name = this.advance();
+      pattern = { kind: "variant", name: "Some", bindings: [name.value], span: spanOf(name) };
+      // For the error when the value is no Option; left out of tree dumps.
+      Object.defineProperty(pattern, "ifLetName", { value: true });
+    } else pattern = this.parsePattern();
+    this.expect("EQ", "expected = in if let");
+    const subject = this.parseExpr();
+    if (needThen) {
+      if (!this.atWord("then")) {
+        const t = this.peek();
+        throw new ParseError(needThen, t.line, t.col);
+      }
+      this.advance();
+    }
+    return { pattern, subject };
+  }
+
+  /** The two arms of an if let: the pattern, then anything else. */
+  ifLetArms(pattern, then, otherwise, key, start) {
+    return [
+      { patterns: [pattern], guard: null, [key]: then, span: spanOf(start) },
+      { patterns: [{ kind: "wildcard" }], guard: null, [key]: otherwise, span: spanOf(start) },
+    ];
   }
 
   /** One pattern of a match arm. */
@@ -992,6 +1045,30 @@ class Parser {
     return ast.block(stmts, spanOf(start));
   }
 
+  /** `if let` with an indented block, after the `if`. */
+  parseIfLetStmt(start) {
+    if (!(this.tokens[this.pos + 1]?.kind === "IDENT" && this.tokens[this.pos + 2]?.kind === "EQ")) {
+      // if let Some(x) = value: a match with one arm and else.
+      const { pattern, subject } = this.parseIfLetHead(null);
+      this.expect("NEWLINE", "expected newline after if let");
+      const thenBlock = this.parseBlock();
+      const elseBlock = this.nested(() => this.parseElseChain(), start) ?? ast.block([], spanOf(start));
+      const arms = [
+        { ...ast.matchArm([pattern], thenBlock, spanOf(start)), guard: null },
+        { ...ast.matchArm([{ kind: "wildcard" }], elseBlock, spanOf(start)), guard: null },
+      ];
+      return ast.matchStmt(subject, arms, spanOf(start));
+    }
+    this.advance(); // LET
+    const name = this.expect("IDENT", "expected name after if let");
+    this.expect("EQ", "expected = in if let");
+    const init = this.parseExpr();
+    this.expect("NEWLINE", "expected newline after if let");
+    const thenBlock = this.parseBlock();
+    const elseBlock = this.nested(() => this.parseElseChain(), start);
+    return ast.ifLetStmt(name.value, init, thenBlock, elseBlock, spanOf(start));
+  }
+
   parseElseChain() {
     this.skipNewlines();
     if (this.at("ELIF") || (this.at("ELSE") && this.tokens[this.pos + 1]?.kind === "IF")) {
@@ -1001,6 +1078,7 @@ class Parser {
         this.advance(); // ELSE
         this.advance(); // IF
       }
+      if (this.at("LET") && !this.thenOutsideBrackets()) return ast.block([this.parseIfLetStmt(start)], spanOf(start));
       const cond = this.parseExpr();
       this.endCondition("elif");
       const thenBlock = this.parseBlock();
@@ -1112,6 +1190,7 @@ class Parser {
    * otherwise each side is one simple statement such as `x += 1` or `break`.
    */
   parseInlineIf(start) {
+    if (this.at("LET")) return this.parseInlineIfLet(start);
     const cond = this.parseExpr();
     if (!this.atWord("then")) {
       const t = this.peek();
@@ -1119,22 +1198,43 @@ class Parser {
     }
     this.advance();
     const then = this.parseInlineStmt();
-    let otherwise = null;
-    if (this.at("ELIF")) {
-      otherwise = { stmt: this.parseInlineIf(this.advance()) };
-      if (otherwise.stmt.kind === "ExprStmt") otherwise.expr = otherwise.stmt.expr;
-    } else if (this.at("ELSE")) {
-      this.advance();
-      if (this.at("IF")) otherwise = { stmt: this.parseInlineIf(this.advance()) };
-      else otherwise = this.parseInlineStmt();
-      if (otherwise.stmt.kind === "ExprStmt") otherwise.expr = otherwise.stmt.expr;
-    }
+    const otherwise = this.parseInlineElse();
     if (then.expr && (!otherwise || otherwise.expr)) {
       const expr = { kind: "IfExpr", cond, then: then.expr, else: otherwise?.expr ?? null, span: spanOf(start) };
       return ast.exprStmt(expr, spanOf(start));
     }
     const block = (part) => ast.block([part.stmt], part.stmt.span);
     return ast.ifStmt(cond, block(then), otherwise ? block(otherwise) : null, spanOf(start));
+  }
+
+  /**
+   * `if let P = value then a else b` on one line, as a statement: a match
+   * with two arms. With a value on both sides it is a match expression.
+   */
+  parseInlineIfLet(start) {
+    const { pattern, subject } = this.parseIfLetHead("expected then");
+    const then = this.parseInlineStmt();
+    const otherwise = this.parseInlineElse();
+    if (then.expr && otherwise?.expr) {
+      const arms = this.ifLetArms(pattern, then.expr, otherwise.expr, "value", start);
+      return ast.exprStmt({ kind: "MatchExpr", subject, arms, span: spanOf(start) }, spanOf(start));
+    }
+    const block = (part) => (part ? ast.block([part.stmt], part.stmt.span) : ast.block([], spanOf(start)));
+    const arms = this.ifLetArms(pattern, block(then), block(otherwise), "body", start).map((arm) => ({ kind: "MatchArm", ...arm }));
+    return ast.matchStmt(subject, arms, spanOf(start));
+  }
+
+  /** The `elif ...` or `else ...` of a one-line if, or null. */
+  parseInlineElse() {
+    let otherwise = null;
+    if (this.at("ELIF")) otherwise = { stmt: this.parseInlineIf(this.advance()) };
+    else if (this.at("ELSE")) {
+      this.advance();
+      if (this.at("IF")) otherwise = { stmt: this.parseInlineIf(this.advance()) };
+      else otherwise = this.parseInlineStmt();
+    }
+    if (otherwise?.stmt.kind === "ExprStmt") otherwise.expr = otherwise.stmt.expr;
+    return otherwise;
   }
 
   /** The loop name after break or continue, if there is one. */
@@ -1229,30 +1329,7 @@ class Parser {
 
     if (this.at("IF")) {
       const start = this.advance();
-      if (this.at("LET")) {
-        this.advance();
-        if (!(this.at("IDENT") && this.tokens[this.pos + 1]?.kind === "EQ")) {
-          // if let Some(x) = value: a match with one arm and else.
-          const pattern = this.parsePattern();
-          this.expect("EQ", "expected = in if let");
-          const init = this.parseExpr();
-          this.expect("NEWLINE", "expected newline after if let");
-          const thenBlock = this.parseBlock();
-          const elseBlock = this.parseElseChain() ?? ast.block([], spanOf(start));
-          const arms = [
-            { ...ast.matchArm([pattern], thenBlock, spanOf(start)), guard: null },
-            { ...ast.matchArm([{ kind: "wildcard" }], elseBlock, spanOf(start)), guard: null },
-          ];
-          return ast.matchStmt(init, arms, spanOf(start));
-        }
-        const name = this.expect("IDENT", "expected name after if let");
-        this.expect("EQ", "expected = in if let");
-        const init = this.parseExpr();
-        this.expect("NEWLINE", "expected newline after if let");
-        const thenBlock = this.parseBlock();
-        const elseBlock = this.parseElseChain();
-        return ast.ifLetStmt(name.value, init, thenBlock, elseBlock, spanOf(start));
-      }
+      if (this.at("LET") && !this.thenOutsideBrackets()) return this.parseIfLetStmt(start);
       if (this.thenOutsideBrackets()) {
         const stmt = this.parseInlineIf(start);
         this.expect("NEWLINE", "expected newline after if");

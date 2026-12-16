@@ -1,0 +1,6 @@
+struct P
+  x: i32
+
+fn main()
+  let p = P(1)
+  print(if let q = p then q.x else 0)

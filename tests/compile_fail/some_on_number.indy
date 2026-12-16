@@ -1,0 +1,5 @@
+fn main()
+  let n = 5
+  match n
+    Some(v) => print(v)
+    _ => print(0)

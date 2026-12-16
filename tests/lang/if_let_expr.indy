@@ -1,0 +1,76 @@
+# if let as an expression: `if let P = value then a else b` is a match with
+# two arms, the pattern and anything else.
+struct Point
+  x: i32
+  y: i32
+
+enum Shape
+  Circle(r: i32)
+  Rect(w: i32, h: i32)
+  Dot
+
+fn area(s: Shape) -> i32
+  if let Shape.Rect(w, h) = s then w * h elif let Circle(r) = s then 3 * r * r else 0
+
+# A bare name is Some(name): it works on any T?.
+fn x_of(p: Point?) -> i32
+  if let q = p then q.x else -1
+
+fn doubled(n: i32?) -> i32
+  let d = if let v = n then v * 2 else 0
+  d
+
+fn lookup(m: Map[string, i32], key: string) -> string
+  if let v = m.find(key) then "\{key}=\{v}" else "\{key} missing"
+
+fn size(s: Shape) -> string
+  # elif with a plain condition after an if let.
+  if let Circle(r) = s then "circle \{r}" elif s == Shape.Dot then "dot" else "rect"
+
+fn main()
+  print(area(Shape.Rect(2, 3)))
+  print(area(Shape.Circle(2)))
+  print(area(Shape.Dot))
+  print(x_of(Point(4, 5)))
+  print(x_of(null))
+  print(doubled(5))
+  print(doubled(null))
+  mut m = Map[string, i32]()
+  print(lookup(m, "a"))
+  m["a"] = 7
+  print(lookup(m, "a"))
+  print(size(Shape.Circle(1)))
+  print(size(Shape.Dot))
+  print(size(Shape.Rect(1, 1)))
+
+  # The name holds only in the then side: else sees the outer v.
+  let v = 100
+  let none: i32? = null
+  let some: i32? = 3
+  print(if let v = none then v else v)
+  print(if let v = some then v else v)
+
+  # Tuples and literal patterns.
+  let pair = (1, "one")
+  print(if let (1, name) = pair then name else "other")
+  print(if let (2, name) = pair then name else "other")
+
+  # On one line as a statement: each side is one simple statement.
+  mut total = 0
+  if let n = some then total += n else total -= 1
+  if let n = none then total += n else total -= 1
+  if let n = some then print("got \{n}")
+  if let Shape.Circle(r) = Shape.Dot then print(r) else print("not a circle")
+  print(total)
+
+  # elif let in a block if.
+  if let n = none
+    print(n)
+  elif let Shape.Rect(w, _) = Shape.Rect(8, 9)
+    print("rect \{w}")
+  else
+    print("nothing")
+
+  # A branch that is null makes the other's T a T?.
+  let maybe = if total > 0 then Shape.Circle(total) else null
+  print(if let s = maybe then area(s) else -1)

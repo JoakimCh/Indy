@@ -1710,8 +1710,13 @@ function unifyBranches(exprs, env, ctx, tools, expected, span, scopes = null) {
       types.push(joined);
     }
     if (!types.length) err("null needs a type; give one branch a value or annotate the binding", span);
-    hint = types.find((t) => isInt(t) && t.kind !== "i32") ?? types.find((t) => isNullable(t)) ?? types[0];
-    if (exprs.some((e) => e.kind === "NullLit") && canBeNullable(hint)) hint = asNullable(hint);
+    hint = types.find((t) => isInt(t) && t.kind !== "i32") ?? types.find((t) => isNullable(t) || optionArg(t, ctx)) ?? types[0];
+    // A null branch makes the others' T a T?, as T? is written: an Option[T].
+    if (exprs.some((e) => e.kind === "NullLit") && !isNullable(hint) && !optionArg(hint, ctx)) {
+      const option = ctx.structs.get("$std.Option");
+      if (option) hint = instantiateStruct(option, [hint], ctx.structs, span);
+      else if (canBeNullable(hint)) hint = asNullable(hint);
+    }
   }
   let result = hint;
   exprs.forEach((e, i) => {
@@ -1771,6 +1776,7 @@ export function checkMatch(node, env, ctx, tools) {
   const subject = typeOfExpr(subjectExpr, env, ctx, tools);
   const isEnum = !!enumOf(subject, ctx);
   if (!MATCHABLE.has(subject.kind) && !isEnum && subject.kind !== "tuple") {
+    if (node.arms[0]?.patterns[0]?.ifLetName) err(`if let expects an Option or a nullable value, got ${typeName(subject)}`, subjectExpr.span);
     err(`match works on integers, bool, string, enums, and tuples, not ${typeName(subject)}`, subjectExpr.span);
   }
   node.subjectType = subject;
@@ -1827,6 +1833,10 @@ function checkPattern(p, subject, ctx, span) {
 
 function checkVariantPattern(p, subject, ctx, span) {
   const info = enumOf(subject, ctx);
+  if (!info && p.ifLetName) err(`if let expects an Option or a nullable value, got ${typeName(subject)}`, p.span ?? span);
+  if (!info && (p.name === "Some" || p.name === "None")) {
+    err(`${p.name} matches an Option or a nullable value; this is ${typeName(subject)}`, p.span ?? span);
+  }
   if (!info) err(`'${p.name}' is not a pattern here; match ${typeName(subject)} against literals or _`, p.span ?? span);
   const def = ctx.structs.get(subject.name);
   const parts = p.name.split(".");

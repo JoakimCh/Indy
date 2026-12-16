@@ -661,6 +661,31 @@ When both sides are cheap and can't fail, such as names, literals, or arithmetic
 
 Use `if let` when a value might be missing. See [Missing values](#missing-values). `if let Some(x) = value` matches one enum pattern; see [Enums](#enums).
 
+Like `if`, `if let` fits on one line with `then`, and then it gives a value:
+
+```text
+let width = if let Rect(w, _) = shape then w else 0
+let name = if let u = user then u.name else "guest"
+let area = if let Rect(w, h) = s then w * h elif let Circle(r) = s then 3 * r * r else 0
+```
+
+It is a `match` with two arms: the pattern, and anything else. A bare name, as in `if let u = user`, stands for `Some(u)`, so it works on any `T?`. The names the pattern binds hold only in the `then` side. A value needs an `else`, and both sides must have the same type. `elif` can follow with a plain condition or another `let`. On one line as a statement, each side can be one simple statement:
+
+```text
+if let n = count then total += n else misses += 1
+```
+
+A block `if` takes `elif let` as well:
+
+```text
+if let n = cached
+  use(n)
+elif let Some(n) = compute()
+  use(n)
+else
+  print("nothing")
+```
+
 ### while
 
 ```text
@@ -1778,6 +1803,8 @@ let leaf: Node? = null
 let a = Node(1, leaf)
 print((leaf ?? a).value)     # 1
 ```
+
+When one side of an `if` or `match` that gives a value is `null`, the others' `T` becomes a `T?`: `if found then n else null` is an `i32?`.
 
 `== null` and `!= null` test presence, as `is_none()` and `is_some()` do. They do not unlock the fields. Follow them with `if let` when you need the value.
 

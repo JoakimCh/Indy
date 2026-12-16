@@ -270,8 +270,8 @@ class Maker {
   nestedExpr(depth, typed) {
     let e = this.pick(["1", "a", "xs[0]", "p.a"]);
     const wrappers = typed
-      ? ["(X)", "-X", "X + 1", "2 * X", "f(X)", "[X][0]", '"\\{X}".len', "(if a > 0 then X else 0)", "Some(X).unwrap_or(0)", "abs(X)", "g(fn(t: i32) => X)", "P(X, 1).a", "(X, 2).0", "X ?? 0", "id[i32](X)", "~X", "(X) << 1"]
-      : ["(X)", "[X]", "{X}", "X(", "f(X, X)", "not X", "-X", "X?", "X.len", "fn(x) => X", '"\\{X}"', "X[0]", "if X then X", "X..X", "(X,)", "X ?? X", "Some(X)", "X as i32", "match X"];
+      ? ["(X)", "-X", "X + 1", "2 * X", "f(X)", "[X][0]", '"\\{X}".len', "(if a > 0 then X else 0)", "(if let v = Some(X) then v else 0)", "Some(X).unwrap_or(0)", "abs(X)", "g(fn(t: i32) => X)", "P(X, 1).a", "(X, 2).0", "X ?? 0", "id[i32](X)", "~X", "(X) << 1"]
+      : ["(X)", "[X]", "{X}", "X(", "f(X, X)", "not X", "-X", "X?", "X.len", "fn(x) => X", '"\\{X}"', "X[0]", "if X then X", "if let X = X then X", "X..X", "(X,)", "X ?? X", "Some(X)", "X as i32", "match X"];
     for (let n = 0; n < depth; n++) {
       const w = this.pick(wrappers);
       // ?? needs an Option on its left.
@@ -381,6 +381,7 @@ class Maker {
       () => `fn(${this.name()}) => ${e()}`,
       () => `fn(x: ${this.type()}) -> ${this.type()} => ${e()}`,
       () => `if ${e()} then ${e()} else ${e()}`,
+      () => `if let ${this.pattern()} = ${e()} then ${e()} ${this.pick(["else", "elif", "elif let _ ="])} ${e()}`,
       () => `${e()}[${e()}]`,
       () => `${this.name()}[${this.type()}](${e()})`,
       () => `not ${e()}`,
@@ -413,7 +414,7 @@ class Maker {
       () => [[0, `while ${e()}`], ...block()],
       () => [[0, `for ${this.name()} in ${e()}${this.chance(0.2) ? " by 2" : ""}`], ...block()],
       () => [[0, `for ${this.name()}, ${this.name()} in ${e()}`], ...block()],
-      () => [[0, `if let ${this.pattern()} = ${e()}`], ...block()],
+      () => [[0, `if let ${this.pattern()} = ${e()}`], ...block(), ...(this.chance(0.4) ? [[0, `elif let ${this.pattern()} = ${e()}`], ...block()] : [])],
       () => [[0, `while let ${this.pattern()} = ${e()}`], ...block()],
       () => [[0, `match ${e()}`], ...Array.from({ length: this.below(4) }, () => [1, `${this.pattern()}${this.chance(0.2) ? ` if ${e()}` : ""} => ${e()}`])],
       () => [[0, `let ${this.name()} = fn(x: ${this.type()}) -> ${this.type()}`], ...block()],
