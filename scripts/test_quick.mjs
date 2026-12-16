@@ -38,6 +38,7 @@ const SUITES = [
   ["jspi", "scripts/test_jspi.mjs"],
   ["memories", "scripts/test_memories.mjs"],
   ["selfhost", "scripts/test_selfhost.mjs"],
+  ["selfhost_asm", "scripts/test_selfhost_asm.mjs", "--quick"],
   ["generated", "scripts/test_generated.mjs"],
   ["host", "scripts/test_host.mjs"],
   ["lsp", "scripts/test_lsp.mjs"],

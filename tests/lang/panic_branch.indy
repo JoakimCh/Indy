@@ -1,0 +1,44 @@
+# A branch that panics fits any type: the other branches decide it.
+enum Shape
+  Circle(r: f64)
+  Square(side: f64)
+  Dot
+
+fn side(s: Shape) -> f64
+  match s
+    Square(side) => side
+    Circle(r) => r * 2.0
+    Dot => panic("a dot has no side")
+
+fn word(n: i32) -> string
+  let w = if n == 1 then "one" elif n == 2 then "two" else panic("no word for \{n}")
+  w + "!"
+
+fn dot_side() -> f64
+  side(Shape.Dot)
+
+# An elif after a block if let is a branch of its own.
+fn describe(x: i32?) -> string
+  mut out = ""
+  if let v = x
+    out = "some \{v}"
+  elif out.len == 0
+    out = "none"
+  out
+
+fn main()
+  print(side(Shape.Square(3.0)))
+  print(word(2))
+  let maybe: i32? = if word(1).len > 0 then 7 else panic("never")
+  print(maybe ?? 0)
+  match catch_panic(dot_side)
+    Ok(v) => print(v)
+    Err(why) => print("panic: \{why}")
+  print(describe(4))
+  print(describe(null))
+  for i in 0..3
+    let y: i32? = if i == 1 then i else null
+    if let Some(v) = y
+      print("got \{v}")
+    elif i == 2
+      print("two")

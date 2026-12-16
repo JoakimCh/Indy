@@ -1485,7 +1485,7 @@ fn Parser.if_let_stmt(self, start: i32) -> Stmt?
     let (else_chain, ok) = self.else_chain_under(start)
     if not ok
       return null
-    let no = else_chain ?? Stmt.Body(Block(List[Stmt](), s))
+    let no = as_body(else_chain) ?? Stmt.Body(Block(List[Stmt](), s))
     return Stmt.Match(subject, if_let_arms(pattern, null, null, Stmt.Body(then_block), no, s), s)
   self.advance()
   let name = self.expect(Kind.IDENT, "expected name after if let")?
@@ -1496,7 +1496,14 @@ fn Parser.if_let_stmt(self, start: i32) -> Stmt?
   let (else_chain, ok) = self.else_chain_under(start)
   if not ok
     return null
-  Stmt.IfLet(self.name(name), init, then_block, else_chain, s)
+  Stmt.IfLet(self.name(name), init, then_block, as_body(else_chain), s)
+
+# An elif after an if let, which is an if, as the block the if let's else is.
+fn as_body(chain: Stmt?) -> Stmt?
+  if let st = chain
+    if let If(_, _, _, _) = st
+      return Stmt.Body(block_of(st))
+  chain
 
 # The else chain of the if at start, one level deeper, and whether it
 # parsed.

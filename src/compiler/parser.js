@@ -80,6 +80,11 @@ function splitFormat(text) {
   };
 }
 
+/** An elif after an if let, which is an if, as the block the if let's else is. */
+function asBlock(stmt) {
+  return stmt?.kind === "If" ? ast.block([stmt], stmt.span) : stmt;
+}
+
 function isLiteralDefault(e) {
   switch (e.kind) {
     case "IntLit":
@@ -1054,7 +1059,7 @@ class Parser {
       const { pattern, subject } = this.parseIfLetHead(null);
       this.expect("NEWLINE", "expected newline after if let");
       const thenBlock = this.parseBlock();
-      const elseBlock = this.nested(() => this.parseElseChain(), start) ?? ast.block([], spanOf(start));
+      const elseBlock = asBlock(this.nested(() => this.parseElseChain(), start)) ?? ast.block([], spanOf(start));
       const arms = [
         { ...ast.matchArm([pattern], thenBlock, spanOf(start)), guard: null },
         { ...ast.matchArm([{ kind: "wildcard" }], elseBlock, spanOf(start)), guard: null },
@@ -1067,7 +1072,7 @@ class Parser {
     const init = this.parseExpr();
     this.expect("NEWLINE", "expected newline after if let");
     const thenBlock = this.parseBlock();
-    const elseBlock = this.nested(() => this.parseElseChain(), start);
+    const elseBlock = asBlock(this.nested(() => this.parseElseChain(), start));
     return ast.ifLetStmt(name.value, init, thenBlock, elseBlock, spanOf(start));
   }
 

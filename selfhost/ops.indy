@@ -1,0 +1,809 @@
+# The op table of src/wasm/ops.js, written by scripts/gen_selfhost_ops.mjs:
+# do not edit. An op's number is the same here and there, so an
+# instruction means the same in both compilers.
+
+# How an op's immediates are encoded and printed.
+pub enum Imm
+  NONE
+  I32
+  I64
+  F32
+  F64
+  LOCAL
+  GLOBAL
+  STRING
+  FUNC
+  IMPORT
+  DEPTH
+  BR_TABLE
+  TYPE
+  TYPE_FIELD
+  TYPE_ARITY
+  ARRAY_COPY
+  CAST
+  REF_NULL
+  MEMARG
+  MEMARG_EXACT
+  MEMORY
+  MEMORY_COPY
+  LANE
+  SHUFFLE
+  SELECT
+  BLOCK
+  LOOP
+  IF
+  TRY_TABLE
+  FENCE
+
+pub const OP_COUNT = 452
+
+# The byte before the opcode, or -1.
+pub const OP_PREFIX = [
+  -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+  -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+  -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+  -1, -1, 252, 252, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+  -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+  -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+  -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+  -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+  -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+  -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+  -1, -1, -1, -1, -1, -1, -1, 252, 252, 252, 252, 252, 252, 252, 252, -1,
+  -1, -1, -1, -1, 251, 251, 251, 251, 251, 251, 251, 251, 251, 251, 251, 251,
+  251, 251, 251, 254, 254, 254, 254, 254, 254, 254, 254, 254, 254, 254, 254, 254,
+  254, 254, 254, 254, 254, 254, 254, 254, 254, 253, 253, 253, 253, 253, 253, 253,
+  253, 253, 253, 253, 253, 253, 253, 253, 253, 253, 253, 253, 253, 253, 253, 253,
+  253, 253, 253, 253, 253, 253, 253, 253, 253, 253, 253, 253, 253, 253, 253, 253,
+  253, 253, 253, 253, 253, 253, 253, 253, 253, 253, 253, 253, 253, 253, 253, 253,
+  253, 253, 253, 253, 253, 253, 253, 253, 253, 253, 253, 253, 253, 253, 253, 253,
+  253, 253, 253, 253, 253, 253, 253, 253, 253, 253, 253, 253, 253, 253, 253, 253,
+  253, 253, 253, 253, 253, 253, 253, 253, 253, 253, 253, 253, 253, 253, 253, 253,
+  253, 253, 253, 253, 253, 253, 253, 253, 253, 253, 253, 253, 253, 253, 253, 253,
+  253, 253, 253, 253, 253, 253, 253, 253, 253, 253, 253, 253, 253, 253, 253, 253,
+  253, 253, 253, 253, 253, 253, 253, 253, 253, 253, 253, 253, 253, 253, 253, 253,
+  253, 253, 253, 253, 253, 253, 253, 253, 253, 253, 253, 253, 253, 253, 253, 253,
+  253, 253, 253, 253, 253, 253, 253, 253, 253, 253, 253, 253, 253, 253, 253, 253,
+  253, 253, 253, 253, 253, 253, 253, 253, 253, 253, 253, 253, 253, 253, 253, 253,
+  253, 253, 253, 253, 253, 253, 253, 253, 253, 253, 253, 253, 253, 253, 253, 253,
+  253, 253, 253, 253, 253, 253, 253, 253, 253, 253, 253, 253, 253, 253, 253, 253,
+  253, 253, 253, 253,
+]
+
+# The opcode: after a prefix, a LEB128 u32.
+pub const OP_CODE = [
+  0, 2, 3, 4, 5, 31, 11, 12, 13, 14, 15, 16, 16, 18, 20, 21,
+  26, 27, 32, 33, 34, 35, 36, 35, 65, 66, 67, 68, 40, 41, 42, 43,
+  44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59,
+  63, 64, 10, 11, 69, 80, 103, 104, 105, 121, 122, 123, 139, 140, 141, 142,
+  143, 144, 145, 153, 154, 155, 156, 157, 158, 159, 167, 172, 173, 178, 179, 180,
+  181, 182, 183, 184, 185, 186, 187, 188, 189, 190, 191, 70, 71, 72, 73, 74,
+  75, 76, 77, 78, 79, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91,
+  92, 93, 94, 95, 96, 97, 98, 99, 100, 101, 102, 106, 107, 108, 109, 110,
+  111, 112, 113, 114, 115, 116, 117, 118, 119, 120, 124, 125, 126, 127, 128, 129,
+  130, 131, 132, 133, 134, 135, 136, 137, 138, 146, 147, 148, 149, 150, 151, 152,
+  160, 161, 162, 163, 164, 165, 166, 0, 1, 2, 3, 4, 5, 6, 7, 208,
+  209, 210, 211, 212, 0, 2, 5, 6, 7, 8, 11, 14, 15, 16, 17, 20,
+  22, 26, 27, 0, 1, 2, 16, 17, 23, 24, 30, 31, 37, 38, 44, 45,
+  51, 52, 58, 59, 65, 66, 72, 73, 3, 0, 11, 13, 21, 22, 23, 24,
+  25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 14, 15, 16, 17, 18, 19,
+  20, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49,
+  50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65,
+  66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81,
+  82, 83, 94, 95, 96, 97, 98, 99, 100, 101, 102, 103, 104, 105, 106, 107,
+  108, 109, 110, 111, 112, 113, 114, 115, 116, 117, 118, 119, 120, 121, 122, 123,
+  124, 125, 126, 127, 128, 129, 130, 131, 132, 133, 134, 135, 136, 137, 138, 139,
+  140, 141, 142, 143, 144, 145, 146, 147, 148, 149, 150, 151, 152, 153, 155, 156,
+  157, 158, 159, 160, 161, 163, 164, 167, 168, 169, 170, 171, 172, 173, 174, 177,
+  181, 182, 183, 184, 185, 186, 188, 189, 190, 191, 192, 193, 195, 196, 199, 200,
+  201, 202, 203, 204, 205, 206, 209, 213, 214, 215, 216, 217, 218, 219, 220, 221,
+  222, 223, 224, 225, 227, 228, 229, 230, 231, 232, 233, 234, 235, 236, 237, 239,
+  240, 241, 242, 243, 244, 245, 246, 247, 248, 249, 250, 251, 252, 253, 254, 255,
+  256, 257, 258, 259, 260, 261, 262, 263, 264, 265, 266, 267, 268, 269, 270, 271,
+  272, 273, 274, 275,
+]
+
+# The kind of immediate, as an Imm.
+pub const OP_IMM = [
+  0, 25, 26, 27, 0, 28, 0, 10, 10, 11, 0, 8, 9, 8, 12, 12,
+  0, 24, 5, 5, 5, 6, 6, 7, 1, 2, 3, 4, 18, 18, 18, 18,
+  18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18,
+  20, 20, 21, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 17,
+  0, 8, 0, 0, 12, 13, 13, 12, 12, 14, 12, 12, 0, 12, 15, 16,
+  16, 0, 0, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19,
+  19, 19, 19, 19, 19, 19, 19, 19, 29, 19, 19, 23, 22, 22, 22, 22,
+  22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0,
+]
+
+# The natural alignment (log2) of a load or store, or -1.
+pub const OP_ALIGN = [
+  -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+  -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, 2, 3, 2, 3,
+  0, 0, 1, 1, 0, 0, 1, 1, 2, 2, 2, 3, 2, 3, 0, 1,
+  -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+  -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+  -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+  -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+  -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+  -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+  -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+  -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+  -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+  -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+  -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+  -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+  -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+  -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+  -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+  -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+  -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+  -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+  -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+  -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+  -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+  -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+  -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+  -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+  -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+  -1, -1, -1, -1,
+]
+
+# How many values it takes and gives, or -1 when that depends on it.
+pub const OP_POPS = [
+  -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+  1, 3, 0, 1, 1, 0, 1, 0, 0, 0, 0, 0, 1, 1, 1, 1,
+  1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2,
+  0, 1, 3, 3, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+  1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+  1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2,
+  2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2,
+  2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2,
+  2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2,
+  2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2,
+  2, 2, 2, 2, 2, 2, 2, 1, 1, 1, 1, 1, 1, 1, 1, 0,
+  1, 0, 2, 1, -1, 1, 2, 2, 1, -1, 2, 3, 1, 4, 5, 1,
+  1, 1, 1, 2, 3, 3, 1, 1, 2, 2, 2, 2, 2, 2, 2, 2,
+  2, 2, 2, 2, 2, 2, 3, 3, 0, 1, 2, 2, 1, 1, 2, 1,
+  1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 2, 1, 1, 1, 1, 1,
+  1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2,
+  2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2,
+  2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 1, 2, 2, 2, 2,
+  3, 1, 1, 1, 1, 1, 1, 1, 1, 2, 2, 1, 1, 1, 1, 2,
+  2, 2, 2, 2, 2, 2, 2, 2, 1, 1, 2, 2, 2, 2, 1, 2,
+  1, 1, 1, 1, 1, 1, 2, 1, 1, 2, 2, 1, 1, 1, 1, 2,
+  2, 2, 2, 2, 2, 2, 2, 2, 1, 2, 2, 2, 2, 2, 2, 2,
+  2, 2, 2, 1, 1, 1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2,
+  2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 1, 1, 1, 1, 1, 1,
+  1, 1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2,
+  2, 2, 1, 1, 1, 2, 2, 2, 2, 2, 2, 2, 2, 1, 1, 1,
+  2, 2, 2, 2, 2, 2, 2, 2, 1, 1, 1, 1, 1, 1, 1, 1,
+  2, 1, 1, 1, 1, 3, 3, 3, 3, 3, 3, 3, 3, 2, 2, 2,
+  2, 2, 2, 3,
+]
+
+pub const OP_PUSHES = [
+  -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+  0, 1, 1, 0, 1, 1, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+  1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0,
+  1, 1, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+  1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+  1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+  1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+  1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+  1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+  1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+  1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+  1, 1, 1, 1, 1, 1, 0, 1, 1, 1, 1, 0, 1, 0, 0, 1,
+  1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 1, 1, 1, 1, 1, 1,
+  1, 1, 1, 1, 1, 1, 1, 1, 0, 1, 0, 1, 1, 1, 1, 1,
+  1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+  1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+  1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+  1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+  1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+  1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+  1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+  1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+  1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+  1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+  1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+  1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+  1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+  1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+  1, 1, 1, 1,
+]
+
+# 1 when it has no effect and cannot trap.
+pub const OP_PURE = [
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 1, 0, 0, 1, 0, 0, 1, 1, 1, 1, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+  1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+  1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+  1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+  1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0,
+  0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0,
+  0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+  1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0,
+]
+
+# Each op's number.
+pub const OP_UNREACHABLE = 0
+pub const OP_BLOCK = 1
+pub const OP_LOOP = 2
+pub const OP_IF = 3
+pub const OP_ELSE = 4
+pub const OP_TRY_TABLE = 5
+pub const OP_END = 6
+pub const OP_BR = 7
+pub const OP_BR_IF = 8
+pub const OP_BR_TABLE = 9
+pub const OP_RETURN = 10
+pub const OP_CALL = 11
+pub const OP_CALL_IMPORT = 12
+pub const OP_RETURN_CALL = 13
+pub const OP_CALL_REF = 14
+pub const OP_RETURN_CALL_REF = 15
+pub const OP_DROP = 16
+pub const OP_SELECT = 17
+pub const OP_LOCAL_GET = 18
+pub const OP_LOCAL_SET = 19
+pub const OP_LOCAL_TEE = 20
+pub const OP_GLOBAL_GET = 21
+pub const OP_GLOBAL_SET = 22
+pub const OP_STRING_CONST = 23
+pub const OP_I32_CONST = 24
+pub const OP_I64_CONST = 25
+pub const OP_F32_CONST = 26
+pub const OP_F64_CONST = 27
+pub const OP_I32_LOAD = 28
+pub const OP_I64_LOAD = 29
+pub const OP_F32_LOAD = 30
+pub const OP_F64_LOAD = 31
+pub const OP_I32_LOAD8_S = 32
+pub const OP_I32_LOAD8_U = 33
+pub const OP_I32_LOAD16_S = 34
+pub const OP_I32_LOAD16_U = 35
+pub const OP_I64_LOAD8_S = 36
+pub const OP_I64_LOAD8_U = 37
+pub const OP_I64_LOAD16_S = 38
+pub const OP_I64_LOAD16_U = 39
+pub const OP_I64_LOAD32_S = 40
+pub const OP_I64_LOAD32_U = 41
+pub const OP_I32_STORE = 42
+pub const OP_I64_STORE = 43
+pub const OP_F32_STORE = 44
+pub const OP_F64_STORE = 45
+pub const OP_I32_STORE8 = 46
+pub const OP_I32_STORE16 = 47
+pub const OP_MEMORY_SIZE = 48
+pub const OP_MEMORY_GROW = 49
+pub const OP_MEMORY_COPY = 50
+pub const OP_MEMORY_FILL = 51
+pub const OP_I32_EQZ = 52
+pub const OP_I64_EQZ = 53
+pub const OP_I32_CLZ = 54
+pub const OP_I32_CTZ = 55
+pub const OP_I32_POPCNT = 56
+pub const OP_I64_CLZ = 57
+pub const OP_I64_CTZ = 58
+pub const OP_I64_POPCNT = 59
+pub const OP_F32_ABS = 60
+pub const OP_F32_NEG = 61
+pub const OP_F32_CEIL = 62
+pub const OP_F32_FLOOR = 63
+pub const OP_F32_TRUNC = 64
+pub const OP_F32_NEAREST = 65
+pub const OP_F32_SQRT = 66
+pub const OP_F64_ABS = 67
+pub const OP_F64_NEG = 68
+pub const OP_F64_CEIL = 69
+pub const OP_F64_FLOOR = 70
+pub const OP_F64_TRUNC = 71
+pub const OP_F64_NEAREST = 72
+pub const OP_F64_SQRT = 73
+pub const OP_I32_WRAP_I64 = 74
+pub const OP_I64_EXTEND_I32_S = 75
+pub const OP_I64_EXTEND_I32_U = 76
+pub const OP_F32_CONVERT_I32_S = 77
+pub const OP_F32_CONVERT_I32_U = 78
+pub const OP_F32_CONVERT_I64_S = 79
+pub const OP_F32_CONVERT_I64_U = 80
+pub const OP_F32_DEMOTE_F64 = 81
+pub const OP_F64_CONVERT_I32_S = 82
+pub const OP_F64_CONVERT_I32_U = 83
+pub const OP_F64_CONVERT_I64_S = 84
+pub const OP_F64_CONVERT_I64_U = 85
+pub const OP_F64_PROMOTE_F32 = 86
+pub const OP_I32_REINTERPRET_F32 = 87
+pub const OP_I64_REINTERPRET_F64 = 88
+pub const OP_F32_REINTERPRET_I32 = 89
+pub const OP_F64_REINTERPRET_I64 = 90
+pub const OP_I32_EQ = 91
+pub const OP_I32_NE = 92
+pub const OP_I32_LT_S = 93
+pub const OP_I32_LT_U = 94
+pub const OP_I32_GT_S = 95
+pub const OP_I32_GT_U = 96
+pub const OP_I32_LE_S = 97
+pub const OP_I32_LE_U = 98
+pub const OP_I32_GE_S = 99
+pub const OP_I32_GE_U = 100
+pub const OP_I64_EQ = 101
+pub const OP_I64_NE = 102
+pub const OP_I64_LT_S = 103
+pub const OP_I64_LT_U = 104
+pub const OP_I64_GT_S = 105
+pub const OP_I64_GT_U = 106
+pub const OP_I64_LE_S = 107
+pub const OP_I64_LE_U = 108
+pub const OP_I64_GE_S = 109
+pub const OP_I64_GE_U = 110
+pub const OP_F32_EQ = 111
+pub const OP_F32_NE = 112
+pub const OP_F32_LT = 113
+pub const OP_F32_GT = 114
+pub const OP_F32_LE = 115
+pub const OP_F32_GE = 116
+pub const OP_F64_EQ = 117
+pub const OP_F64_NE = 118
+pub const OP_F64_LT = 119
+pub const OP_F64_GT = 120
+pub const OP_F64_LE = 121
+pub const OP_F64_GE = 122
+pub const OP_I32_ADD = 123
+pub const OP_I32_SUB = 124
+pub const OP_I32_MUL = 125
+pub const OP_I32_DIV_S = 126
+pub const OP_I32_DIV_U = 127
+pub const OP_I32_REM_S = 128
+pub const OP_I32_REM_U = 129
+pub const OP_I32_AND = 130
+pub const OP_I32_OR = 131
+pub const OP_I32_XOR = 132
+pub const OP_I32_SHL = 133
+pub const OP_I32_SHR_S = 134
+pub const OP_I32_SHR_U = 135
+pub const OP_I32_ROTL = 136
+pub const OP_I32_ROTR = 137
+pub const OP_I64_ADD = 138
+pub const OP_I64_SUB = 139
+pub const OP_I64_MUL = 140
+pub const OP_I64_DIV_S = 141
+pub const OP_I64_DIV_U = 142
+pub const OP_I64_REM_S = 143
+pub const OP_I64_REM_U = 144
+pub const OP_I64_AND = 145
+pub const OP_I64_OR = 146
+pub const OP_I64_XOR = 147
+pub const OP_I64_SHL = 148
+pub const OP_I64_SHR_S = 149
+pub const OP_I64_SHR_U = 150
+pub const OP_I64_ROTL = 151
+pub const OP_I64_ROTR = 152
+pub const OP_F32_ADD = 153
+pub const OP_F32_SUB = 154
+pub const OP_F32_MUL = 155
+pub const OP_F32_DIV = 156
+pub const OP_F32_MIN = 157
+pub const OP_F32_MAX = 158
+pub const OP_F32_COPYSIGN = 159
+pub const OP_F64_ADD = 160
+pub const OP_F64_SUB = 161
+pub const OP_F64_MUL = 162
+pub const OP_F64_DIV = 163
+pub const OP_F64_MIN = 164
+pub const OP_F64_MAX = 165
+pub const OP_F64_COPYSIGN = 166
+pub const OP_I32_TRUNC_SAT_F32_S = 167
+pub const OP_I32_TRUNC_SAT_F32_U = 168
+pub const OP_I32_TRUNC_SAT_F64_S = 169
+pub const OP_I32_TRUNC_SAT_F64_U = 170
+pub const OP_I64_TRUNC_SAT_F32_S = 171
+pub const OP_I64_TRUNC_SAT_F32_U = 172
+pub const OP_I64_TRUNC_SAT_F64_S = 173
+pub const OP_I64_TRUNC_SAT_F64_U = 174
+pub const OP_REF_NULL = 175
+pub const OP_REF_IS_NULL = 176
+pub const OP_REF_FUNC = 177
+pub const OP_REF_EQ = 178
+pub const OP_REF_AS_NON_NULL = 179
+pub const OP_STRUCT_NEW = 180
+pub const OP_STRUCT_GET = 181
+pub const OP_STRUCT_SET = 182
+pub const OP_ARRAY_NEW = 183
+pub const OP_ARRAY_NEW_DEFAULT = 184
+pub const OP_ARRAY_NEW_FIXED = 185
+pub const OP_ARRAY_GET = 186
+pub const OP_ARRAY_SET = 187
+pub const OP_ARRAY_LEN = 188
+pub const OP_ARRAY_FILL = 189
+pub const OP_ARRAY_COPY = 190
+pub const OP_REF_TEST = 191
+pub const OP_REF_CAST = 192
+pub const OP_ANY_CONVERT_EXTERN = 193
+pub const OP_EXTERN_CONVERT_ANY = 194
+pub const OP_MEMORY_ATOMIC_NOTIFY = 195
+pub const OP_MEMORY_ATOMIC_WAIT32 = 196
+pub const OP_MEMORY_ATOMIC_WAIT64 = 197
+pub const OP_I32_ATOMIC_LOAD = 198
+pub const OP_I64_ATOMIC_LOAD = 199
+pub const OP_I32_ATOMIC_STORE = 200
+pub const OP_I64_ATOMIC_STORE = 201
+pub const OP_I32_ATOMIC_RMW_ADD = 202
+pub const OP_I64_ATOMIC_RMW_ADD = 203
+pub const OP_I32_ATOMIC_RMW_SUB = 204
+pub const OP_I64_ATOMIC_RMW_SUB = 205
+pub const OP_I32_ATOMIC_RMW_AND = 206
+pub const OP_I64_ATOMIC_RMW_AND = 207
+pub const OP_I32_ATOMIC_RMW_OR = 208
+pub const OP_I64_ATOMIC_RMW_OR = 209
+pub const OP_I32_ATOMIC_RMW_XOR = 210
+pub const OP_I64_ATOMIC_RMW_XOR = 211
+pub const OP_I32_ATOMIC_RMW_XCHG = 212
+pub const OP_I64_ATOMIC_RMW_XCHG = 213
+pub const OP_I32_ATOMIC_RMW_CMPXCHG = 214
+pub const OP_I64_ATOMIC_RMW_CMPXCHG = 215
+pub const OP_ATOMIC_FENCE = 216
+pub const OP_V128_LOAD = 217
+pub const OP_V128_STORE = 218
+pub const OP_I8X16_SHUFFLE = 219
+pub const OP_I8X16_EXTRACT_LANE_S = 220
+pub const OP_I8X16_EXTRACT_LANE_U = 221
+pub const OP_I8X16_REPLACE_LANE = 222
+pub const OP_I16X8_EXTRACT_LANE_S = 223
+pub const OP_I16X8_EXTRACT_LANE_U = 224
+pub const OP_I16X8_REPLACE_LANE = 225
+pub const OP_I32X4_EXTRACT_LANE = 226
+pub const OP_I32X4_REPLACE_LANE = 227
+pub const OP_I64X2_EXTRACT_LANE = 228
+pub const OP_I64X2_REPLACE_LANE = 229
+pub const OP_F32X4_EXTRACT_LANE = 230
+pub const OP_F32X4_REPLACE_LANE = 231
+pub const OP_F64X2_EXTRACT_LANE = 232
+pub const OP_F64X2_REPLACE_LANE = 233
+pub const OP_I8X16_SWIZZLE = 234
+pub const OP_I8X16_SPLAT = 235
+pub const OP_I16X8_SPLAT = 236
+pub const OP_I32X4_SPLAT = 237
+pub const OP_I64X2_SPLAT = 238
+pub const OP_F32X4_SPLAT = 239
+pub const OP_F64X2_SPLAT = 240
+pub const OP_I8X16_EQ = 241
+pub const OP_I8X16_NE = 242
+pub const OP_I8X16_LT_S = 243
+pub const OP_I8X16_LT_U = 244
+pub const OP_I8X16_GT_S = 245
+pub const OP_I8X16_GT_U = 246
+pub const OP_I8X16_LE_S = 247
+pub const OP_I8X16_LE_U = 248
+pub const OP_I8X16_GE_S = 249
+pub const OP_I8X16_GE_U = 250
+pub const OP_I16X8_EQ = 251
+pub const OP_I16X8_NE = 252
+pub const OP_I16X8_LT_S = 253
+pub const OP_I16X8_LT_U = 254
+pub const OP_I16X8_GT_S = 255
+pub const OP_I16X8_GT_U = 256
+pub const OP_I16X8_LE_S = 257
+pub const OP_I16X8_LE_U = 258
+pub const OP_I16X8_GE_S = 259
+pub const OP_I16X8_GE_U = 260
+pub const OP_I32X4_EQ = 261
+pub const OP_I32X4_NE = 262
+pub const OP_I32X4_LT_S = 263
+pub const OP_I32X4_LT_U = 264
+pub const OP_I32X4_GT_S = 265
+pub const OP_I32X4_GT_U = 266
+pub const OP_I32X4_LE_S = 267
+pub const OP_I32X4_LE_U = 268
+pub const OP_I32X4_GE_S = 269
+pub const OP_I32X4_GE_U = 270
+pub const OP_F32X4_EQ = 271
+pub const OP_F32X4_NE = 272
+pub const OP_F32X4_LT = 273
+pub const OP_F32X4_GT = 274
+pub const OP_F32X4_LE = 275
+pub const OP_F32X4_GE = 276
+pub const OP_F64X2_EQ = 277
+pub const OP_F64X2_NE = 278
+pub const OP_F64X2_LT = 279
+pub const OP_F64X2_GT = 280
+pub const OP_F64X2_LE = 281
+pub const OP_F64X2_GE = 282
+pub const OP_V128_NOT = 283
+pub const OP_V128_AND = 284
+pub const OP_V128_ANDNOT = 285
+pub const OP_V128_OR = 286
+pub const OP_V128_XOR = 287
+pub const OP_V128_BITSELECT = 288
+pub const OP_V128_ANY_TRUE = 289
+pub const OP_F32X4_DEMOTE_F64X2_ZERO = 290
+pub const OP_F64X2_PROMOTE_LOW_F32X4 = 291
+pub const OP_I8X16_ABS = 292
+pub const OP_I8X16_NEG = 293
+pub const OP_I8X16_POPCNT = 294
+pub const OP_I8X16_ALL_TRUE = 295
+pub const OP_I8X16_BITMASK = 296
+pub const OP_I8X16_NARROW_I16X8_S = 297
+pub const OP_I8X16_NARROW_I16X8_U = 298
+pub const OP_F32X4_CEIL = 299
+pub const OP_F32X4_FLOOR = 300
+pub const OP_F32X4_TRUNC = 301
+pub const OP_F32X4_NEAREST = 302
+pub const OP_I8X16_SHL = 303
+pub const OP_I8X16_SHR_S = 304
+pub const OP_I8X16_SHR_U = 305
+pub const OP_I8X16_ADD = 306
+pub const OP_I8X16_ADD_SAT_S = 307
+pub const OP_I8X16_ADD_SAT_U = 308
+pub const OP_I8X16_SUB = 309
+pub const OP_I8X16_SUB_SAT_S = 310
+pub const OP_I8X16_SUB_SAT_U = 311
+pub const OP_F64X2_CEIL = 312
+pub const OP_F64X2_FLOOR = 313
+pub const OP_I8X16_MIN_S = 314
+pub const OP_I8X16_MIN_U = 315
+pub const OP_I8X16_MAX_S = 316
+pub const OP_I8X16_MAX_U = 317
+pub const OP_F64X2_TRUNC = 318
+pub const OP_I8X16_AVGR_U = 319
+pub const OP_I16X8_EXTADD_PAIRWISE_I8X16_S = 320
+pub const OP_I16X8_EXTADD_PAIRWISE_I8X16_U = 321
+pub const OP_I32X4_EXTADD_PAIRWISE_I16X8_S = 322
+pub const OP_I32X4_EXTADD_PAIRWISE_I16X8_U = 323
+pub const OP_I16X8_ABS = 324
+pub const OP_I16X8_NEG = 325
+pub const OP_I16X8_Q15MULR_SAT_S = 326
+pub const OP_I16X8_ALL_TRUE = 327
+pub const OP_I16X8_BITMASK = 328
+pub const OP_I16X8_NARROW_I32X4_S = 329
+pub const OP_I16X8_NARROW_I32X4_U = 330
+pub const OP_I16X8_EXTEND_LOW_I8X16_S = 331
+pub const OP_I16X8_EXTEND_HIGH_I8X16_S = 332
+pub const OP_I16X8_EXTEND_LOW_I8X16_U = 333
+pub const OP_I16X8_EXTEND_HIGH_I8X16_U = 334
+pub const OP_I16X8_SHL = 335
+pub const OP_I16X8_SHR_S = 336
+pub const OP_I16X8_SHR_U = 337
+pub const OP_I16X8_ADD = 338
+pub const OP_I16X8_ADD_SAT_S = 339
+pub const OP_I16X8_ADD_SAT_U = 340
+pub const OP_I16X8_SUB = 341
+pub const OP_I16X8_SUB_SAT_S = 342
+pub const OP_I16X8_SUB_SAT_U = 343
+pub const OP_F64X2_NEAREST = 344
+pub const OP_I16X8_MUL = 345
+pub const OP_I16X8_MIN_S = 346
+pub const OP_I16X8_MIN_U = 347
+pub const OP_I16X8_MAX_S = 348
+pub const OP_I16X8_MAX_U = 349
+pub const OP_I16X8_AVGR_U = 350
+pub const OP_I16X8_EXTMUL_LOW_I8X16_S = 351
+pub const OP_I16X8_EXTMUL_HIGH_I8X16_S = 352
+pub const OP_I16X8_EXTMUL_LOW_I8X16_U = 353
+pub const OP_I16X8_EXTMUL_HIGH_I8X16_U = 354
+pub const OP_I32X4_ABS = 355
+pub const OP_I32X4_NEG = 356
+pub const OP_I32X4_ALL_TRUE = 357
+pub const OP_I32X4_BITMASK = 358
+pub const OP_I32X4_EXTEND_LOW_I16X8_S = 359
+pub const OP_I32X4_EXTEND_HIGH_I16X8_S = 360
+pub const OP_I32X4_EXTEND_LOW_I16X8_U = 361
+pub const OP_I32X4_EXTEND_HIGH_I16X8_U = 362
+pub const OP_I32X4_SHL = 363
+pub const OP_I32X4_SHR_S = 364
+pub const OP_I32X4_SHR_U = 365
+pub const OP_I32X4_ADD = 366
+pub const OP_I32X4_SUB = 367
+pub const OP_I32X4_MUL = 368
+pub const OP_I32X4_MIN_S = 369
+pub const OP_I32X4_MIN_U = 370
+pub const OP_I32X4_MAX_S = 371
+pub const OP_I32X4_MAX_U = 372
+pub const OP_I32X4_DOT_I16X8_S = 373
+pub const OP_I32X4_EXTMUL_LOW_I16X8_S = 374
+pub const OP_I32X4_EXTMUL_HIGH_I16X8_S = 375
+pub const OP_I32X4_EXTMUL_LOW_I16X8_U = 376
+pub const OP_I32X4_EXTMUL_HIGH_I16X8_U = 377
+pub const OP_I64X2_ABS = 378
+pub const OP_I64X2_NEG = 379
+pub const OP_I64X2_ALL_TRUE = 380
+pub const OP_I64X2_BITMASK = 381
+pub const OP_I64X2_EXTEND_LOW_I32X4_S = 382
+pub const OP_I64X2_EXTEND_HIGH_I32X4_S = 383
+pub const OP_I64X2_EXTEND_LOW_I32X4_U = 384
+pub const OP_I64X2_EXTEND_HIGH_I32X4_U = 385
+pub const OP_I64X2_SHL = 386
+pub const OP_I64X2_SHR_S = 387
+pub const OP_I64X2_SHR_U = 388
+pub const OP_I64X2_ADD = 389
+pub const OP_I64X2_SUB = 390
+pub const OP_I64X2_MUL = 391
+pub const OP_I64X2_EQ = 392
+pub const OP_I64X2_NE = 393
+pub const OP_I64X2_LT_S = 394
+pub const OP_I64X2_GT_S = 395
+pub const OP_I64X2_LE_S = 396
+pub const OP_I64X2_GE_S = 397
+pub const OP_I64X2_EXTMUL_LOW_I32X4_S = 398
+pub const OP_I64X2_EXTMUL_HIGH_I32X4_S = 399
+pub const OP_I64X2_EXTMUL_LOW_I32X4_U = 400
+pub const OP_I64X2_EXTMUL_HIGH_I32X4_U = 401
+pub const OP_F32X4_ABS = 402
+pub const OP_F32X4_NEG = 403
+pub const OP_F32X4_SQRT = 404
+pub const OP_F32X4_ADD = 405
+pub const OP_F32X4_SUB = 406
+pub const OP_F32X4_MUL = 407
+pub const OP_F32X4_DIV = 408
+pub const OP_F32X4_MIN = 409
+pub const OP_F32X4_MAX = 410
+pub const OP_F32X4_PMIN = 411
+pub const OP_F32X4_PMAX = 412
+pub const OP_F64X2_ABS = 413
+pub const OP_F64X2_NEG = 414
+pub const OP_F64X2_SQRT = 415
+pub const OP_F64X2_ADD = 416
+pub const OP_F64X2_SUB = 417
+pub const OP_F64X2_MUL = 418
+pub const OP_F64X2_DIV = 419
+pub const OP_F64X2_MIN = 420
+pub const OP_F64X2_MAX = 421
+pub const OP_F64X2_PMIN = 422
+pub const OP_F64X2_PMAX = 423
+pub const OP_I32X4_TRUNC_SAT_F32X4_S = 424
+pub const OP_I32X4_TRUNC_SAT_F32X4_U = 425
+pub const OP_F32X4_CONVERT_I32X4_S = 426
+pub const OP_F32X4_CONVERT_I32X4_U = 427
+pub const OP_I32X4_TRUNC_SAT_F64X2_S_ZERO = 428
+pub const OP_I32X4_TRUNC_SAT_F64X2_U_ZERO = 429
+pub const OP_F64X2_CONVERT_LOW_I32X4_S = 430
+pub const OP_F64X2_CONVERT_LOW_I32X4_U = 431
+pub const OP_I8X16_RELAXED_SWIZZLE = 432
+pub const OP_I32X4_RELAXED_TRUNC_F32X4_S = 433
+pub const OP_I32X4_RELAXED_TRUNC_F32X4_U = 434
+pub const OP_I32X4_RELAXED_TRUNC_F64X2_S_ZERO = 435
+pub const OP_I32X4_RELAXED_TRUNC_F64X2_U_ZERO = 436
+pub const OP_F32X4_RELAXED_MADD = 437
+pub const OP_F32X4_RELAXED_NMADD = 438
+pub const OP_F64X2_RELAXED_MADD = 439
+pub const OP_F64X2_RELAXED_NMADD = 440
+pub const OP_I8X16_RELAXED_LANESELECT = 441
+pub const OP_I16X8_RELAXED_LANESELECT = 442
+pub const OP_I32X4_RELAXED_LANESELECT = 443
+pub const OP_I64X2_RELAXED_LANESELECT = 444
+pub const OP_F32X4_RELAXED_MIN = 445
+pub const OP_F32X4_RELAXED_MAX = 446
+pub const OP_F64X2_RELAXED_MIN = 447
+pub const OP_F64X2_RELAXED_MAX = 448
+pub const OP_I16X8_RELAXED_Q15MULR_S = 449
+pub const OP_I16X8_RELAXED_DOT_I8X16_I7X16_S = 450
+pub const OP_I32X4_RELAXED_DOT_I8X16_I7X16_ADD_S = 451
+
+mut OP_NAMES: string[] = [
+  "unreachable", "block", "loop", "if", "else", "try_table",
+  "end", "br", "br_if", "br_table", "return", "call",
+  "call_import", "return_call", "call_ref", "return_call_ref", "drop", "select",
+  "local.get", "local.set", "local.tee", "global.get", "global.set", "string.const",
+  "i32.const", "i64.const", "f32.const", "f64.const", "i32.load", "i64.load",
+  "f32.load", "f64.load", "i32.load8_s", "i32.load8_u", "i32.load16_s", "i32.load16_u",
+  "i64.load8_s", "i64.load8_u", "i64.load16_s", "i64.load16_u", "i64.load32_s", "i64.load32_u",
+  "i32.store", "i64.store", "f32.store", "f64.store", "i32.store8", "i32.store16",
+  "memory.size", "memory.grow", "memory.copy", "memory.fill", "i32.eqz", "i64.eqz",
+  "i32.clz", "i32.ctz", "i32.popcnt", "i64.clz", "i64.ctz", "i64.popcnt",
+  "f32.abs", "f32.neg", "f32.ceil", "f32.floor", "f32.trunc", "f32.nearest",
+  "f32.sqrt", "f64.abs", "f64.neg", "f64.ceil", "f64.floor", "f64.trunc",
+  "f64.nearest", "f64.sqrt", "i32.wrap_i64", "i64.extend_i32_s", "i64.extend_i32_u", "f32.convert_i32_s",
+  "f32.convert_i32_u", "f32.convert_i64_s", "f32.convert_i64_u", "f32.demote_f64", "f64.convert_i32_s", "f64.convert_i32_u",
+  "f64.convert_i64_s", "f64.convert_i64_u", "f64.promote_f32", "i32.reinterpret_f32", "i64.reinterpret_f64", "f32.reinterpret_i32",
+  "f64.reinterpret_i64", "i32.eq", "i32.ne", "i32.lt_s", "i32.lt_u", "i32.gt_s",
+  "i32.gt_u", "i32.le_s", "i32.le_u", "i32.ge_s", "i32.ge_u", "i64.eq",
+  "i64.ne", "i64.lt_s", "i64.lt_u", "i64.gt_s", "i64.gt_u", "i64.le_s",
+  "i64.le_u", "i64.ge_s", "i64.ge_u", "f32.eq", "f32.ne", "f32.lt",
+  "f32.gt", "f32.le", "f32.ge", "f64.eq", "f64.ne", "f64.lt",
+  "f64.gt", "f64.le", "f64.ge", "i32.add", "i32.sub", "i32.mul",
+  "i32.div_s", "i32.div_u", "i32.rem_s", "i32.rem_u", "i32.and", "i32.or",
+  "i32.xor", "i32.shl", "i32.shr_s", "i32.shr_u", "i32.rotl", "i32.rotr",
+  "i64.add", "i64.sub", "i64.mul", "i64.div_s", "i64.div_u", "i64.rem_s",
+  "i64.rem_u", "i64.and", "i64.or", "i64.xor", "i64.shl", "i64.shr_s",
+  "i64.shr_u", "i64.rotl", "i64.rotr", "f32.add", "f32.sub", "f32.mul",
+  "f32.div", "f32.min", "f32.max", "f32.copysign", "f64.add", "f64.sub",
+  "f64.mul", "f64.div", "f64.min", "f64.max", "f64.copysign", "i32.trunc_sat_f32_s",
+  "i32.trunc_sat_f32_u", "i32.trunc_sat_f64_s", "i32.trunc_sat_f64_u", "i64.trunc_sat_f32_s", "i64.trunc_sat_f32_u", "i64.trunc_sat_f64_s",
+  "i64.trunc_sat_f64_u", "ref.null", "ref.is_null", "ref.func", "ref.eq", "ref.as_non_null",
+  "struct.new", "struct.get", "struct.set", "array.new", "array.new_default", "array.new_fixed",
+  "array.get", "array.set", "array.len", "array.fill", "array.copy", "ref.test",
+  "ref.cast", "any.convert_extern", "extern.convert_any", "memory.atomic.notify", "memory.atomic.wait32", "memory.atomic.wait64",
+  "i32.atomic.load", "i64.atomic.load", "i32.atomic.store", "i64.atomic.store", "i32.atomic.rmw.add", "i64.atomic.rmw.add",
+  "i32.atomic.rmw.sub", "i64.atomic.rmw.sub", "i32.atomic.rmw.and", "i64.atomic.rmw.and", "i32.atomic.rmw.or", "i64.atomic.rmw.or",
+  "i32.atomic.rmw.xor", "i64.atomic.rmw.xor", "i32.atomic.rmw.xchg", "i64.atomic.rmw.xchg", "i32.atomic.rmw.cmpxchg", "i64.atomic.rmw.cmpxchg",
+  "atomic.fence", "v128.load", "v128.store", "i8x16.shuffle", "i8x16.extract_lane_s", "i8x16.extract_lane_u",
+  "i8x16.replace_lane", "i16x8.extract_lane_s", "i16x8.extract_lane_u", "i16x8.replace_lane", "i32x4.extract_lane", "i32x4.replace_lane",
+  "i64x2.extract_lane", "i64x2.replace_lane", "f32x4.extract_lane", "f32x4.replace_lane", "f64x2.extract_lane", "f64x2.replace_lane",
+  "i8x16.swizzle", "i8x16.splat", "i16x8.splat", "i32x4.splat", "i64x2.splat", "f32x4.splat",
+  "f64x2.splat", "i8x16.eq", "i8x16.ne", "i8x16.lt_s", "i8x16.lt_u", "i8x16.gt_s",
+  "i8x16.gt_u", "i8x16.le_s", "i8x16.le_u", "i8x16.ge_s", "i8x16.ge_u", "i16x8.eq",
+  "i16x8.ne", "i16x8.lt_s", "i16x8.lt_u", "i16x8.gt_s", "i16x8.gt_u", "i16x8.le_s",
+  "i16x8.le_u", "i16x8.ge_s", "i16x8.ge_u", "i32x4.eq", "i32x4.ne", "i32x4.lt_s",
+  "i32x4.lt_u", "i32x4.gt_s", "i32x4.gt_u", "i32x4.le_s", "i32x4.le_u", "i32x4.ge_s",
+  "i32x4.ge_u", "f32x4.eq", "f32x4.ne", "f32x4.lt", "f32x4.gt", "f32x4.le",
+  "f32x4.ge", "f64x2.eq", "f64x2.ne", "f64x2.lt", "f64x2.gt", "f64x2.le",
+  "f64x2.ge", "v128.not", "v128.and", "v128.andnot", "v128.or", "v128.xor",
+  "v128.bitselect", "v128.any_true", "f32x4.demote_f64x2_zero", "f64x2.promote_low_f32x4", "i8x16.abs", "i8x16.neg",
+  "i8x16.popcnt", "i8x16.all_true", "i8x16.bitmask", "i8x16.narrow_i16x8_s", "i8x16.narrow_i16x8_u", "f32x4.ceil",
+  "f32x4.floor", "f32x4.trunc", "f32x4.nearest", "i8x16.shl", "i8x16.shr_s", "i8x16.shr_u",
+  "i8x16.add", "i8x16.add_sat_s", "i8x16.add_sat_u", "i8x16.sub", "i8x16.sub_sat_s", "i8x16.sub_sat_u",
+  "f64x2.ceil", "f64x2.floor", "i8x16.min_s", "i8x16.min_u", "i8x16.max_s", "i8x16.max_u",
+  "f64x2.trunc", "i8x16.avgr_u", "i16x8.extadd_pairwise_i8x16_s", "i16x8.extadd_pairwise_i8x16_u", "i32x4.extadd_pairwise_i16x8_s", "i32x4.extadd_pairwise_i16x8_u",
+  "i16x8.abs", "i16x8.neg", "i16x8.q15mulr_sat_s", "i16x8.all_true", "i16x8.bitmask", "i16x8.narrow_i32x4_s",
+  "i16x8.narrow_i32x4_u", "i16x8.extend_low_i8x16_s", "i16x8.extend_high_i8x16_s", "i16x8.extend_low_i8x16_u", "i16x8.extend_high_i8x16_u", "i16x8.shl",
+  "i16x8.shr_s", "i16x8.shr_u", "i16x8.add", "i16x8.add_sat_s", "i16x8.add_sat_u", "i16x8.sub",
+  "i16x8.sub_sat_s", "i16x8.sub_sat_u", "f64x2.nearest", "i16x8.mul", "i16x8.min_s", "i16x8.min_u",
+  "i16x8.max_s", "i16x8.max_u", "i16x8.avgr_u", "i16x8.extmul_low_i8x16_s", "i16x8.extmul_high_i8x16_s", "i16x8.extmul_low_i8x16_u",
+  "i16x8.extmul_high_i8x16_u", "i32x4.abs", "i32x4.neg", "i32x4.all_true", "i32x4.bitmask", "i32x4.extend_low_i16x8_s",
+  "i32x4.extend_high_i16x8_s", "i32x4.extend_low_i16x8_u", "i32x4.extend_high_i16x8_u", "i32x4.shl", "i32x4.shr_s", "i32x4.shr_u",
+  "i32x4.add", "i32x4.sub", "i32x4.mul", "i32x4.min_s", "i32x4.min_u", "i32x4.max_s",
+  "i32x4.max_u", "i32x4.dot_i16x8_s", "i32x4.extmul_low_i16x8_s", "i32x4.extmul_high_i16x8_s", "i32x4.extmul_low_i16x8_u", "i32x4.extmul_high_i16x8_u",
+  "i64x2.abs", "i64x2.neg", "i64x2.all_true", "i64x2.bitmask", "i64x2.extend_low_i32x4_s", "i64x2.extend_high_i32x4_s",
+  "i64x2.extend_low_i32x4_u", "i64x2.extend_high_i32x4_u", "i64x2.shl", "i64x2.shr_s", "i64x2.shr_u", "i64x2.add",
+  "i64x2.sub", "i64x2.mul", "i64x2.eq", "i64x2.ne", "i64x2.lt_s", "i64x2.gt_s",
+  "i64x2.le_s", "i64x2.ge_s", "i64x2.extmul_low_i32x4_s", "i64x2.extmul_high_i32x4_s", "i64x2.extmul_low_i32x4_u", "i64x2.extmul_high_i32x4_u",
+  "f32x4.abs", "f32x4.neg", "f32x4.sqrt", "f32x4.add", "f32x4.sub", "f32x4.mul",
+  "f32x4.div", "f32x4.min", "f32x4.max", "f32x4.pmin", "f32x4.pmax", "f64x2.abs",
+  "f64x2.neg", "f64x2.sqrt", "f64x2.add", "f64x2.sub", "f64x2.mul", "f64x2.div",
+  "f64x2.min", "f64x2.max", "f64x2.pmin", "f64x2.pmax", "i32x4.trunc_sat_f32x4_s", "i32x4.trunc_sat_f32x4_u",
+  "f32x4.convert_i32x4_s", "f32x4.convert_i32x4_u", "i32x4.trunc_sat_f64x2_s_zero", "i32x4.trunc_sat_f64x2_u_zero", "f64x2.convert_low_i32x4_s", "f64x2.convert_low_i32x4_u",
+  "i8x16.relaxed_swizzle", "i32x4.relaxed_trunc_f32x4_s", "i32x4.relaxed_trunc_f32x4_u", "i32x4.relaxed_trunc_f64x2_s_zero", "i32x4.relaxed_trunc_f64x2_u_zero", "f32x4.relaxed_madd",
+  "f32x4.relaxed_nmadd", "f64x2.relaxed_madd", "f64x2.relaxed_nmadd", "i8x16.relaxed_laneselect", "i16x8.relaxed_laneselect", "i32x4.relaxed_laneselect",
+  "i64x2.relaxed_laneselect", "f32x4.relaxed_min", "f32x4.relaxed_max", "f64x2.relaxed_min", "f64x2.relaxed_max", "i16x8.relaxed_q15mulr_s",
+  "i16x8.relaxed_dot_i8x16_i7x16_s", "i32x4.relaxed_dot_i8x16_i7x16_add_s",
+]
+
+# The op's name, as in WAT.
+pub fn op_name(op: i32) -> string
+  OP_NAMES[op]
+
+# The op's kind of immediate.
+pub fn op_imm(op: i32) -> Imm
+  Imm(OP_IMM[op])

@@ -453,6 +453,15 @@ print(str(3) + " points")
 
 `panic(message)` stops the program with a message. Use it when something has gone wrong that the program cannot recover from.
 
+A `panic` never gives a value back, so it can stand where any value is wanted: as a branch of an `if` or a `match` that gives one, the other branches decide the type.
+
+```text
+fn side(s: Shape) -> f64
+  match s
+    Square(side) => side
+    Dot => panic("a dot has no side")
+```
+
 `assert(condition)` stops the program when the condition is false. `assert(condition, message)` says your message instead. Asserts check what you believe is true, and catch the mistake close to where it happened.
 
 ```text

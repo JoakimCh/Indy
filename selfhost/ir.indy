@@ -1,0 +1,171 @@
+# The back end's instructions and the module they make, as the JS
+# compiler has them (src/compiler/ins.js, and the result of lower.js).
+from types import Type
+from ops import Imm, op_imm
+
+# Where in the source an instruction comes from.
+pub struct Pos
+  line: i32
+  col: i32
+  file: string?
+
+# The immediate an instruction keeps outside a and b (see ins.js):
+pub enum X
+  NoX
+  # i32.const and i64.const
+  Int(value: i64)
+  # f32.const and f64.const
+  Num(value: f64)
+  # string.const's text, a function's name, an import's key, a global's
+  # id, a memory's name, or "extern" for ref.null
+  Name(text: string)
+  # a block's, an if's or a select's type
+  Ty(ty: Type)
+  # br_table's depths (the default last), or i8x16.shuffle's lanes
+  Ints(values: List[i32])
+  # try_table's catches: a tag's key and the depth to go to
+  Catches(tags: List[string], depths: List[i32])
+
+# One instruction. op is its number in the op table (ops.indy); a and b
+# hold its immediates as its kind of immediate says, and x the rest. An
+# instruction can be in more than one body, so passes make new ones rather
+# than change one in place.
+pub struct Ins
+  op: i32
+  a: i32 = 0
+  b: i32 = 0
+  x: X = X.NoX
+  pos: Pos? = null
+
+pub fn Ins.copy(self) -> Ins
+  Ins(self.op, self.a, self.b, self.x, self.pos)
+
+pub fn Ins.with_a(self, a: i32) -> Ins
+  Ins(self.op, a, self.b, self.x, self.pos)
+
+pub fn Ins.at(self, pos: Pos?) -> Ins
+  Ins(self.op, self.a, self.b, self.x, pos)
+
+# The memory a load, store or memory.* names: its index, or -1 for the
+# first; or its name, before it has an index.
+pub fn Ins.memory_index(self) -> i32
+  match self.x
+    Int(v) => i32(v)
+    _ => -1
+
+pub struct Field
+  name: string
+  ty: Type
+  mutable: bool
+
+pub enum HeapKind
+  STRUCT
+  FUNC
+  ARRAY
+
+# A Wasm heap type: a struct, a function signature, or an array.
+pub struct HeapType
+  kind: HeapKind
+  name: string
+  fields: List[Field] = List[Field]()
+  # The index of the struct it extends, or -1.
+  supertype: i32 = -1
+  final: bool = false
+  params: List[Type] = List[Type]()
+  results: List[Type] = List[Type]()
+  element: Type = Type.I32
+  mutable: bool = true
+
+pub struct Import
+  mod_name: string
+  name: string
+  params: List[Type]
+  results: List[Type]
+  waits: bool = false
+  type_idx: i32 = -1
+
+pub struct Tag
+  mod_name: string
+  name: string
+  key: string
+  params: List[Type]
+  type_idx: i32 = -1
+
+pub struct Memory
+  name: string
+  initial: i64
+  # -1 for none
+  max: i64
+  wide: bool = false
+  shared: bool = false
+  index: i32 = 0
+
+pub struct Export
+  name: string
+  # "func" or "memory"
+  kind: string
+  index: i32
+
+# A global's starting value.
+pub enum Literal
+  LI32(value: i64)
+  LI64(value: i64)
+  LF32(value: f64)
+  LF64(value: f64)
+  LNull
+  LStr(text: string)
+  # A const table: element is "i32", "i64", "f32" or "f64".
+  LArray(element: string, ints: List[i64], floats: List[f64], type_idx: i32)
+
+pub struct Global
+  gid: string
+  mutable: bool
+  ty: Type
+  store_type: Type?
+  literal: Literal
+
+pub struct Data
+  mem: i32
+  offset: i32
+  bytes: Bytes
+
+pub struct Local
+  name: string?
+  ty: Type
+
+pub struct Func
+  name: string
+  params: List[Type]
+  return_type: Type
+  extra_results: List[Type] = List[Type]()
+  # A lambda's code has the signature type its closures name.
+  sig_key: string? = null
+  body: List[Ins] = List[Ins]()
+  # The locals after the parameters.
+  locals: List[Local] = List[Local]()
+  # The parameters' names, for the name section.
+  param_names: List[string?] = List[string?]()
+  type_idx: i32 = -1
+
+pub struct Module
+  heap_types: List[HeapType] = List[HeapType]()
+  imports: List[Import] = List[Import]()
+  async_imports: List[(string, string)] = List[(string, string)]()
+  async_exports: List[string] = List[string]()
+  string_consts: List[string] = List[string]()
+  functions: List[Func] = List[Func]()
+  tags: List[Tag] = List[Tag]()
+  exports: List[Export] = List[Export]()
+  start: string? = null
+  main_memory: Memory? = null
+  memories: List[Memory] = List[Memory]()
+  data: List[Data] = List[Data]()
+  globals: List[Global] = List[Global]()
+
+# Where a source line's code starts in the module: for the source map and
+# for the line a panic reports.
+pub struct LineMark
+  offset: i32
+  line: i32
+  col: i32
+  file: string?

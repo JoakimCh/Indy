@@ -1,0 +1,798 @@
+# The module's bytes from the back end's instructions: src/wasm/assemble.js
+# in Indy, which it matches byte for byte.
+from types import Type, repr_type, is_nullable, heap_type_key, type_name
+from ops import Imm, op_imm, OP_PREFIX, OP_CODE, OP_IF, OP_REF_FUNC
+from ir import Pos, X, Ins, Field, HeapKind, HeapType, Import, Tag, Memory, Export, Literal, Global, Data, Local, Func, Module, LineMark
+
+const TYPE_I32 = 0x7f
+const TYPE_I64 = 0x7e
+const TYPE_F32 = 0x7d
+const TYPE_F64 = 0x7c
+const TYPE_V128 = 0x7b
+const TYPE_EXTERNREF = 0x6f
+const REF = 0x64
+const REF_NULL = 0x63
+const HEAP_EXTERN = 0x6f
+
+# Where a module with `memory … shared` imports its memory from.
+const SHARED_MODULE = "indy:thread"
+const SHARED_NAME = "memory"
+
+# What assemble gives besides the bytes.
+pub struct Assembled
+  bytes: Bytes
+  # Where each source line's code starts, as offsets in the module.
+  lines: List[LineMark] = List[LineMark]()
+
+pub struct AssembleOptions
+  # Add the name section: function and local names.
+  names: bool = false
+  # Add a sourceMappingURL section naming the source map.
+  source_map_url: string = ""
+
+# The module's index spaces, which every body shares.
+struct Spaces
+  heap: Map[string, i32]
+  string_global: Map[string, i32]
+  global_index: Map[string, i32]
+  import_index: Map[string, i32]
+  func_index: Map[string, i32]
+  tag_index: Map[string, i32]
+
+fn heap_index(heap: Map[string, i32], key: string) -> i32
+  if let index = heap.find(key)
+    return index
+  panic("Missing Wasm heap type '\{key}'")
+
+fn val_type(out: Bytes, t: Type, heap: Map[string, i32])
+  if t == Type.Externref
+    out.push(TYPE_EXTERNREF)
+    return
+  if t == Type.RefExtern
+    out.push(REF)
+    out.push(HEAP_EXTERN)
+    return
+  let r = repr_type(t)
+  match r
+    I32, U32, Bool, View(_, _), Enum(_) => out.push(TYPE_I32)
+    I64, U64, Slice(_, _) => out.push(TYPE_I64)
+    F64 => out.push(TYPE_F64)
+    F32 => out.push(TYPE_F32)
+    Vector(_) => out.push(TYPE_V128)
+    Str, Extern => out.push(TYPE_EXTERNREF)
+    _
+      let key = heap_type_key(r)
+      if key.len > 0
+        out.push(if is_nullable(r) then REF_NULL else REF)
+        out.push_sleb(heap_index(heap, key))
+      elif let Nullable(inner) = r
+        val_type(out, inner, heap)
+      else
+        panic("cannot encode type \{type_name(r)}")
+
+fn func_type(out: Bytes, params: List[Type], results: List[Type], heap: Map[string, i32])
+  out.push(0x60)
+  out.push_uleb(params.len)
+  for p in params
+    val_type(out, p, heap)
+  out.push_uleb(results.len)
+  for r in results
+    val_type(out, r, heap)
+
+fn heap_def(out: Bytes, ht: HeapType, heap: Map[string, i32])
+  match ht.kind
+    STRUCT
+      # A final type (0x4f) is a type of its own even where another has the same fields.
+      out.push(if ht.final then 0x4f else 0x50)
+      if ht.supertype < 0
+        out.push(0)
+      else
+        out.push(1)
+        out.push_uleb(ht.supertype)
+      out.push(0x5f)
+      out.push_uleb(ht.fields.len)
+      for f in ht.fields
+        val_type(out, f.ty, heap)
+        out.push(if f.mutable then 1 else 0)
+    FUNC
+      out.push(0x50)
+      out.push(0)
+      func_type(out, ht.params, ht.results, heap)
+    ARRAY
+      out.push(0x50)
+      out.push(0)
+      out.push(0x5e)
+      val_type(out, ht.element, heap)
+      out.push(if ht.mutable then 1 else 0)
+
+# The heap types a heap type names: its fields, its parameters and results,
+# or its element.
+fn referenced_types(ht: HeapType) -> List[Type]
+  match ht.kind
+    STRUCT => ht.fields.map[Type](fn(f) => f.ty)
+    FUNC
+      let out = List[Type]()
+      out.extend(ht.params)
+      out.extend(ht.results)
+      out
+    ARRAY => [ht.element].to_list()
+
+pub fn heap_type_indices(types: List[HeapType]) -> Map[string, i32]
+  let out = Map[string, i32]()
+  for i, ht in types
+    let key = if ht.kind == HeapKind.STRUCT then heap_type_key(Type.Struct(ht.name)) else ht.name
+    out[key] = i
+  out
+
+# Forward references must stay in one recursion group: existing type
+# indices are kept, and only the ranges those references cross are merged.
+# Each group as its first index and how many follow.
+fn heap_type_groups(types: List[HeapType], heap: Map[string, i32]) -> List[(i32, i32)]
+  let groups = List[(i32, i32)]()
+  mut index = 0
+  while index < types.len
+    let start = index
+    mut end = index
+    while index <= end
+      for t in referenced_types(types[index])
+        let key = heap_type_key(t)
+        if key.len == 0
+          continue
+        end = max(end, heap_index(heap, key))
+      index += 1
+    groups.push((start, index - start))
+  groups
+
+# The assembler's own key for a type in a function signature.
+fn sig_type_key(t: Type) -> string
+  if t == Type.Externref
+    return "externref"
+  if t == Type.RefExtern
+    return "ref_extern"
+  let r = repr_type(t)
+  match r
+    Struct(name) => "struct:" + name
+    Array(element, readonly) => (if readonly then "constarray:" else "array:") + type_name(element)
+    Nullable(inner) => "null:" + sig_type_key(inner)
+    Func(_, _) => "func:" + type_name(r)
+    _ => kind_of(r)
+
+fn kind_of(t: Type) -> string
+  match t
+    I32 => "i32"
+    I64 => "i64"
+    U32 => "u32"
+    U64 => "u64"
+    F32 => "f32"
+    F64 => "f64"
+    Bool => "bool"
+    Str => "string"
+    Void => "void"
+    Extern => "Extern"
+    Enum(_) => "enum"
+    Tuple(_) => "tuple"
+    View(_, _) => "memview"
+    Slice(_, _) => "memslice"
+    Vector(shape) => shape
+    SigRef(_) => "sigref"
+    _ => "?"
+
+# The function types after the heap types, made as they are first needed.
+struct FuncTypes
+  first: i32
+  index: Map[string, i32] = Map[string, i32]()
+  entries: List[Bytes] = List[Bytes]()
+
+fn FuncTypes.add(self, params: List[Type], results: List[Type], heap: Map[string, i32]) -> i32
+  mut key = ""
+  for p in params
+    key += sig_type_key(p) + "\u{1}"
+  key += "\u{2}"
+  for r in results
+    key += sig_type_key(r) + "\u{1}"
+  if let idx = self.index.find(key)
+    return idx
+  let idx = self.first + self.entries.len
+  self.index[key] = idx
+  # A bare functype (0x60): wrapping it in `sub final` breaks the matching
+  # of the js-string builtins.
+  let b = Bytes()
+  func_type(b, params, results, heap)
+  self.entries.push(b)
+  idx
+
+fn push_name(out: Bytes, text: string)
+  out.push_uleb(text.utf8_len())
+  out.push_utf8(text)
+
+# A section: its id, its size, then its content.
+fn push_section(out: Bytes, id: i32, content: Bytes)
+  out.push(id)
+  out.push_uleb(content.len)
+  out.push_bytes(content)
+
+fn push_custom(out: Bytes, title: string, payload: Bytes)
+  let content = Bytes()
+  push_name(content, title)
+  content.push_bytes(payload)
+  push_section(out, 0, content)
+
+fn limits(out: Bytes, m: Memory)
+  # Bit 0 says a maximum follows, bit 2 that addresses are i64.
+  out.push((if m.max < 0 then 0 else 1) | (if m.wide then 4 else 0))
+  out.push_uleb64(m.initial)
+  if m.max >= 0
+    out.push_uleb64(m.max)
+
+pub fn assemble(ir: Module, options: AssembleOptions) -> Assembled
+  let heap = heap_type_indices(ir.heap_types)
+  let groups = heap_type_groups(ir.heap_types, heap)
+  let types = FuncTypes(first: ir.heap_types.len)
+  for im in ir.imports
+    im.type_idx = types.add(im.params, im.results, heap)
+  for tag in ir.tags
+    tag.type_idx = types.add(tag.params, List[Type](), heap)
+  for f in ir.functions
+    let results = List[Type]()
+    if let Tuple(elements) = f.return_type
+      results.extend(elements)
+    elif f.return_type != Type.Void
+      results.push(f.return_type)
+    results.extend(f.extra_results)
+    if let key = f.sig_key
+      f.type_idx = heap_index(heap, key)
+    else
+      f.type_idx = types.add(f.params, results, heap)
+    # An if that gives a tuple names a function type for its results.
+    for i, ins in f.body
+      if ins.op == OP_IF
+        if let Ty(t) = ins.x
+          if let Tuple(elements) = t
+            f.body[i] = ins.with_a(types.add(List[Type](), elements, heap))
+
+  # --- types
+  let type_section = Bytes()
+  type_section.push_uleb(groups.len + types.entries.len)
+  for (start, count) in groups
+    type_section.push(0x4e)
+    type_section.push_uleb(count)
+    for i in start..start + count
+      heap_def(type_section, ir.heap_types[i], heap)
+  for entry in types.entries
+    type_section.push_bytes(entry)
+
+  # --- imports: the string constants' globals, functions, tags, memories
+  let shared = ir.memories.filter(fn(m) => m.shared)
+  let main_shared = if let m = ir.main_memory then m.shared else false
+  let import_section = Bytes()
+  import_section.push_uleb(ir.string_consts.len + ir.imports.len + ir.tags.len + (if main_shared then 1 else 0) + shared.len)
+  for text in ir.string_consts
+    # The importedStringConstants namespace (keep in sync with host.js).
+    push_name(import_section, "")
+    push_name(import_section, text)
+    import_section.push(0x03)
+    import_section.push(TYPE_EXTERNREF)
+    import_section.push(0x00)
+  for im in ir.imports
+    push_name(import_section, im.mod_name)
+    push_name(import_section, im.name)
+    import_section.push(0x00)
+    import_section.push_uleb(im.type_idx)
+  for tag in ir.tags
+    push_name(import_section, tag.mod_name)
+    push_name(import_section, tag.name)
+    import_section.push(0x04)
+    import_section.push(0x00)
+    import_section.push_uleb(tag.type_idx)
+  # A shared memory is the same for every thread, so the module imports it.
+  if let m = ir.main_memory
+    if m.shared
+      push_name(import_section, SHARED_MODULE)
+      push_name(import_section, SHARED_NAME)
+      import_section.push(0x02)
+      import_section.push(0x03)
+      import_section.push_uleb64(m.initial)
+      import_section.push_uleb64(m.max)
+  # A shared named memory is imported as "memory.<name>", after the main one.
+  for m in shared
+    push_name(import_section, SHARED_MODULE)
+    push_name(import_section, "\{SHARED_NAME}.\{m.name}")
+    import_section.push(0x02)
+    import_section.push(0x03)
+    import_section.push_uleb64(m.initial)
+    import_section.push_uleb64(m.max)
+
+  let func_import_count = ir.imports.len
+  let global_import_count = ir.string_consts.len
+
+  # --- functions
+  let func_section = Bytes()
+  func_section.push_uleb(ir.functions.len)
+  for f in ir.functions
+    func_section.push_uleb(f.type_idx)
+
+  # --- memories defined here
+  let defined = List[Memory]()
+  if let m = ir.main_memory
+    if not m.shared
+      defined.push(m)
+  for m in ir.memories
+    if not m.shared
+      defined.push(m)
+
+  # --- exports
+  let export_section = Bytes()
+  export_section.push_uleb(ir.exports.len)
+  for ex in ir.exports
+    push_name(export_section, ex.name)
+    if ex.kind == "memory"
+      export_section.push(0x02)
+      export_section.push_uleb(ex.index)
+    else
+      export_section.push(0x00)
+      export_section.push_uleb(func_import_count + ex.index)
+
+  let spaces = Spaces(
+    heap: heap,
+    string_global: Map[string, i32](),
+    global_index: Map[string, i32](),
+    import_index: Map[string, i32](),
+    func_index: Map[string, i32](),
+    tag_index: Map[string, i32](),
+  )
+  for i, text in ir.string_consts
+    spaces.string_global[text] = i
+  for i, g in ir.globals
+    spaces.global_index[g.gid] = global_import_count + i
+  for i, im in ir.imports
+    spaces.import_index["\{im.mod_name}.\{im.name}"] = i
+  for i, f in ir.functions
+    spaces.func_index[f.name] = func_import_count + i
+  for i, tag in ir.tags
+    spaces.tag_index[tag.key] = i
+
+  let marks = List[LineMark]()
+  let mark_fn = List[i32]()
+  let bodies = List[Bytes]()
+  for i, f in ir.functions
+    bodies.push(encode_body(f, i, spaces, marks, mark_fn))
+
+  let out = Bytes()
+  for byte in [0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]
+    out.push(byte)
+  push_section(out, 1, type_section)
+  push_section(out, 2, import_section)
+  push_section(out, 3, func_section)
+  if defined.len > 0
+    let memory_section = Bytes()
+    memory_section.push_uleb(defined.len)
+    for m in defined
+      limits(memory_section, m)
+    push_section(out, 5, memory_section)
+  if ir.globals.len > 0
+    let global_section = Bytes()
+    global_section.push_uleb(ir.globals.len)
+    for g in ir.globals
+      let stored = g.store_type ?? g.ty
+      val_type(global_section, stored, heap)
+      global_section.push(if g.mutable then 1 else 0)
+      global_init(global_section, g, stored, spaces)
+      global_section.push(0x0b)
+    push_section(out, 6, global_section)
+  push_section(out, 7, export_section)
+  if let start = ir.start
+    let s = Bytes()
+    s.push_uleb(spaces.func_index[start])
+    push_section(out, 8, s)
+  # Functions used as values (ref.func) must be declared in an element segment.
+  let referenced = List[string]()
+  let seen = Set[string]()
+  for f in ir.functions
+    for ins in f.body
+      if ins.op == OP_REF_FUNC
+        if let Name(name) = ins.x
+          if seen.add(name)
+            referenced.push(name)
+  if referenced.len > 0
+    let seg = Bytes()
+    seg.push_uleb(1)
+    seg.push(0x03)
+    seg.push(0x00)
+    seg.push_uleb(referenced.len)
+    for name in referenced
+      seg.push_uleb(spaces.func_index[name])
+    push_section(out, 9, seg)
+  # Where the code section's bodies start, so line marks can be made into
+  # offsets in the whole module, as a Wasm stack trace and a source map give them.
+  mut code_size = uleb_len(bodies.len)
+  for b in bodies
+    code_size += b.len
+  let code_start = out.len + 1 + uleb_len(code_size) + uleb_len(bodies.len)
+  let code = Bytes()
+  code.push_uleb(bodies.len)
+  for b in bodies
+    code.push_bytes(b)
+  push_section(out, 10, code)
+  # Active data segments: the bytes of const tables, in a memory of their own.
+  if ir.data.len > 0
+    let data = Bytes()
+    data.push_uleb(ir.data.len)
+    for seg in ir.data
+      if seg.mem == 0
+        data.push(0x00)
+      else
+        data.push(0x02)
+        data.push_uleb(seg.mem)
+      data.push(0x41)
+      data.push_sleb(seg.offset)
+      data.push(0x0b)
+      data.push_uleb(seg.bytes.len)
+      data.push_bytes(seg.bytes)
+    push_section(out, 11, data)
+  let result = Assembled(out)
+  mut at = code_start
+  let starts = List[i32]()
+  for b in bodies
+    starts.push(at)
+    at += b.len
+  for i, m in marks
+    result.lines.push(LineMark(starts[mark_fn[i]] + m.offset, m.line, m.col, m.file))
+  # Debugging extras, only when asked for: function and local names, and
+  # where the source map is.
+  if options.names
+    name_section(out, ir, func_import_count)
+  # Which imports return promises and which exports can wait for one, for the host to wrap.
+  if ir.async_imports.len > 0
+    let payload = Bytes()
+    payload.push_utf8(async_json(ir))
+    push_custom(out, "indy.async", payload)
+  if options.source_map_url.len > 0
+    let payload = Bytes()
+    push_name(payload, options.source_map_url)
+    push_custom(out, "sourceMappingURL", payload)
+  result
+
+fn uleb_len(n: i32) -> i32
+  let b = Bytes()
+  b.push_uleb(n)
+  b.len
+
+fn global_init(out: Bytes, g: Global, stored: Type, spaces: Spaces)
+  match g.literal
+    LI32(v)
+      out.push(0x41)
+      out.push_sleb(i32(v))
+    LI64(v)
+      out.push(0x42)
+      out.push_sleb64(v)
+    LF64(v)
+      out.push(0x44)
+      out.push_f64(v)
+    LF32(v)
+      out.push(0x43)
+      out.push_f32(f32(v))
+    LNull
+      let key = heap_type_key(stored)
+      out.push(0xd0)
+      if key.len == 0
+        out.push(HEAP_EXTERN)
+      else
+        out.push_sleb(heap_index(spaces.heap, key))
+    LArray(element, ints, floats, type_idx)
+      let count = if element == "i32" or element == "i64" then ints.len else floats.len
+      for i in 0..count
+        match element
+          "i32"
+            out.push(0x41)
+            out.push_sleb(i32(ints[i]))
+          "i64"
+            out.push(0x42)
+            out.push_sleb64(ints[i])
+          "f32"
+            out.push(0x43)
+            out.push_f32(f32(floats[i]))
+          _
+            out.push(0x44)
+            out.push_f64(floats[i])
+      out.push(0xfb)
+      out.push(0x08)
+      out.push_uleb(type_idx)
+      out.push_uleb(count)
+    LStr(text)
+      out.push(0x23)
+      out.push_uleb(spaces.string_global[text])
+
+fn json_string(s: string) -> string
+  mut out = "\""
+  for c in s
+    if c == '"' or c == '\\'
+      out += "\\" + chr(c)
+    elif c == 8
+      out += "\\b"
+    elif c == 9
+      out += "\\t"
+    elif c == 10
+      out += "\\n"
+    elif c == 12
+      out += "\\f"
+    elif c == 13
+      out += "\\r"
+    elif c < 0x20
+      out += "\\u" + hex4(c)
+    else
+      out += chr(c)
+  out + "\""
+
+fn hex4(n: i32) -> string
+  let digits = "0123456789abcdef"
+  mut out = ""
+  for shift in [12, 8, 4, 0]
+    out += digits[(n >> shift) & 15..((n >> shift) & 15) + 1]
+  out
+
+fn async_json(ir: Module) -> string
+  mut out = "{\"imports\":["
+  for i, (mod_name, name) in ir.async_imports
+    if i > 0
+      out += ","
+    out += "[" + json_string(mod_name) + "," + json_string(name) + "]"
+  out += "],\"exports\":["
+  for i, name in ir.async_exports
+    if i > 0
+      out += ","
+    out += json_string(name)
+  out + "]}"
+
+# The standard "name" section: function names, and each function's local names.
+fn name_section(out: Bytes, ir: Module, func_import_count: i32)
+  let content = Bytes()
+  let funcs = Bytes()
+  funcs.push_uleb(ir.imports.len + ir.functions.len)
+  for i, im in ir.imports
+    funcs.push_uleb(i)
+    push_name(funcs, "\{im.mod_name}.\{im.name}")
+  for i, f in ir.functions
+    funcs.push_uleb(func_import_count + i)
+    push_name(funcs, f.name)
+  content.push(0x01)
+  content.push_uleb(funcs.len)
+  content.push_bytes(funcs)
+  let locals = Bytes()
+  locals.push_uleb(ir.functions.len)
+  for i, f in ir.functions
+    locals.push_uleb(func_import_count + i)
+    let names = List[(i32, string)]()
+    for j, name in f.param_names
+      if j < f.params.len
+        if let n = name
+          if n.len > 0
+            names.push((j, n))
+    for j, l in f.locals
+      if let n = l.name
+        if n.len > 0
+          names.push((f.params.len + j, n))
+    locals.push_uleb(names.len)
+    for (j, n) in names
+      locals.push_uleb(j)
+      push_name(locals, n)
+  content.push(0x02)
+  content.push_uleb(locals.len)
+  content.push_bytes(locals)
+  push_custom(out, "name", content)
+
+fn encode_body(f: Func, fn_index: i32, spaces: Spaces, marks: List[LineMark], mark_fn: List[i32]) -> Bytes
+  # The locals, in runs of one type.
+  let locals = Bytes()
+  let runs = List[(Bytes, i32)]()
+  for l in f.locals
+    let enc = Bytes()
+    val_type(enc, l.ty, spaces.heap)
+    if runs.len > 0 and runs[runs.len - 1].0.eq(enc)
+      let (last, count) = runs[runs.len - 1]
+      runs[runs.len - 1] = (last, count + 1)
+    else
+      runs.push((enc, 1))
+  locals.push_uleb(runs.len)
+  for (enc, count) in runs
+    locals.push_uleb(count)
+    locals.push_bytes(enc)
+
+  let code = Bytes()
+  # Where each source line's code starts. Code with no line of its own (the
+  # library's, copied in) counts as the line before it. Every function starts
+  # at line 0, which sends a stack trace on to the caller.
+  let first_mark = marks.len
+  marks.push(LineMark(0, 0, 0, null))
+  mark_fn.push(fn_index)
+  mut last_line = 0
+  mut last_file: string? = null
+  mut line = 0
+  mut col = 0
+  mut file: string? = null
+  for ins in f.body
+    if let p = ins.pos
+      line = p.line
+      col = p.col
+      file = p.file
+    if line != last_line or file != last_file
+      marks.push(LineMark(code.len, line, col, file))
+      mark_fn.push(fn_index)
+      last_line = line
+      last_file = file
+    encode_ins(code, ins, spaces)
+  code.push(0x0b)
+
+  let size = locals.len + code.len
+  # Offsets from the body's start: past its size and its locals.
+  let skip = uleb_len(size) + locals.len
+  for i in first_mark..marks.len
+    let m = marks[i]
+    marks[i] = LineMark(m.offset + skip, m.line, m.col, m.file)
+  # Line 0 covers the whole start, where a stack overflow is reported.
+  let m0 = marks[first_mark]
+  marks[first_mark] = LineMark(0, m0.line, m0.col, m0.file)
+  let body = Bytes()
+  body.push_uleb(size)
+  body.push_bytes(locals)
+  body.push_bytes(code)
+  body
+
+fn head(out: Bytes, op: i32)
+  let prefix = OP_PREFIX[op]
+  if prefix < 0
+    out.push(OP_CODE[op])
+  else
+    out.push(prefix)
+    out.push_uleb(OP_CODE[op])
+
+fn name_of(ins: Ins) -> string
+  match ins.x
+    Name(text) => text
+    _ => panic("instruction \{ins.op} has no name")
+
+fn int_of(ins: Ins) -> i64
+  match ins.x
+    Int(v) => v
+    _ => 0
+
+fn num_of(ins: Ins) -> f64
+  match ins.x
+    Num(v) => v
+    Int(v) => f64(v)
+    _ => 0.0
+
+# align and offset, with the memory's index between them when it is not
+# the first memory: bit 6 of the alignment says an index follows.
+fn memarg(out: Bytes, ins: Ins)
+  match ins.x
+    Int(index)
+      if index == 0
+        out.push_uleb(ins.b)
+      else
+        out.push_uleb(ins.b | 0x40)
+        out.push_uleb(i32(index))
+    _ => out.push_uleb(ins.b)
+  out.push_uleb(ins.a)
+
+fn memory_of(ins: Ins) -> i32
+  match ins.x
+    Int(index) => i32(index)
+    _ => 0
+
+fn encode_ins(out: Bytes, ins: Ins, spaces: Spaces)
+  let op = ins.op
+  match op_imm(op)
+    NONE => head(out, op)
+    I32
+      head(out, op)
+      out.push_sleb(i32(int_of(ins)))
+    I64
+      head(out, op)
+      out.push_sleb64(int_of(ins))
+    F32
+      head(out, op)
+      out.push_f32(f32(num_of(ins)))
+    F64
+      head(out, op)
+      out.push_f64(num_of(ins))
+    LOCAL, DEPTH, TYPE
+      head(out, op)
+      out.push_uleb(ins.a)
+    GLOBAL
+      head(out, op)
+      out.push_uleb(spaces.global_index[name_of(ins)])
+    STRING
+      head(out, op)
+      out.push_uleb(spaces.string_global[name_of(ins)])
+    FUNC
+      head(out, op)
+      out.push_uleb(spaces.func_index[name_of(ins)])
+    IMPORT
+      head(out, op)
+      out.push_uleb(spaces.import_index[name_of(ins)])
+    TYPE_FIELD, TYPE_ARITY, ARRAY_COPY
+      head(out, op)
+      out.push_uleb(ins.a)
+      out.push_uleb(ins.b)
+    CAST
+      out.push(OP_PREFIX[op])
+      out.push_uleb(OP_CODE[op] + ins.b)
+      out.push_sleb(ins.a)
+    REF_NULL
+      head(out, op)
+      if let Name(heap) = ins.x
+        if heap == "extern"
+          out.push(HEAP_EXTERN)
+          return
+      out.push_sleb(ins.a)
+    MEMARG, MEMARG_EXACT
+      head(out, op)
+      memarg(out, ins)
+    MEMORY
+      head(out, op)
+      out.push_uleb(memory_of(ins))
+    MEMORY_COPY
+      # The memory copied into, then the one copied from.
+      head(out, op)
+      out.push_uleb(memory_of(ins))
+      out.push_uleb(if ins.b != -1 then ins.b else memory_of(ins))
+    LANE
+      head(out, op)
+      out.push(ins.a)
+    SHUFFLE
+      head(out, op)
+      if let Ints(lanes) = ins.x
+        for lane in lanes
+          out.push(lane)
+    SELECT
+      if let Ty(t) = ins.x
+        if not select_plain(t)
+          out.push(0x1c)
+          out.push(0x01)
+          val_type(out, t, spaces.heap)
+          return
+      head(out, op)
+    BLOCK
+      head(out, op)
+      if let Ty(t) = ins.x
+        val_type(out, t, spaces.heap)
+      else
+        out.push(0x40)
+    LOOP
+      head(out, op)
+      out.push(0x40)
+    IF
+      head(out, op)
+      if ins.a != -1
+        out.push_sleb(ins.a)
+      elif let Ty(t) = ins.x
+        val_type(out, t, spaces.heap)
+      else
+        out.push(0x40)
+    BR_TABLE
+      # The labels for each index, then the default, which x has last.
+      head(out, op)
+      if let Ints(depths) = ins.x
+        out.push_uleb(depths.len - 1)
+        for d in depths
+          out.push_uleb(d)
+    TRY_TABLE
+      # Each catch here is "catch tag label": the thrown value goes to the label.
+      head(out, op)
+      out.push(0x40)
+      if let Catches(tags, depths) = ins.x
+        out.push_uleb(tags.len)
+        for i, tag in tags
+          out.push(0x00)
+          out.push_uleb(spaces.tag_index[tag])
+          out.push_uleb(depths[i])
+    FENCE
+      head(out, op)
+      out.push(0x00)
+
+# Types select takes in its plain form; references need the typed one.
+fn select_plain(t: Type) -> bool
+  match t
+    # A type the JS IR gives as text ("externref") is plain there too.
+    I32, U32, I64, U64, F32, F64, Bool, Enum(_), View(_, _), Slice(_, _), Externref, RefExtern => true
+    _ => false

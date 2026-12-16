@@ -1,0 +1,244 @@
+# The assembler (assemble.indy) for JavaScript: scripts/test_selfhost_asm.mjs
+# builds a module's IR here from the JS compiler's, one call at a time,
+# assembles it, and compares the bytes with assemble.js's.
+#
+# Types are built on a stack: t_* push one, and the calls that take types
+# pop them, the last pushed last.
+from types import Type, set_null_rep, reset_types
+from ir import Pos, X, Ins, Field, HeapKind, HeapType, Import, Tag, Memory, Export, Literal, Global, Data, Local, Func, Module, LineMark
+from assemble import assemble, AssembleOptions, Assembled
+
+mut built: Module = Module()
+mut stack: List[Type] = List[Type]()
+mut fields: List[Field] = List[Field]()
+mut ints: List[i32] = List[i32]()
+mut catch_tags: List[string] = List[string]()
+mut lit_ints: List[i64] = List[i64]()
+mut lit_floats: List[f64] = List[f64]()
+mut data_bytes: Bytes = Bytes()
+mut pos: Pos? = null
+mut current: Func = Func("", List[Type](), Type.Void)
+mut result: Assembled = Assembled(Bytes())
+
+export fn begin()
+  built = Module()
+  stack = List[Type]()
+  reset_types()
+
+fn pop() -> Type
+  stack.pop()
+
+fn pop_n(n: i32) -> List[Type]
+  let out = List[Type]()
+  for i in stack.len - n..stack.len
+    out.push(stack[i])
+  for _ in 0..n
+    stack.pop()
+  out
+
+# ---- Types
+
+# 0 i32, 1 i64, 2 u32, 3 u64, 4 f32, 5 f64, 6 bool, 7 string, 8 void,
+# 9 Extern, 10 externref, 11 ref_extern
+export fn t_prim(code: i32)
+  let t = match code
+    0 => Type.I32
+    1 => Type.I64
+    2 => Type.U32
+    3 => Type.U64
+    4 => Type.F32
+    5 => Type.F64
+    6 => Type.Bool
+    7 => Type.Str
+    8 => Type.Void
+    9 => Type.Extern
+    10 => Type.Externref
+    _ => Type.RefExtern
+  stack.push(t)
+
+# 0 struct, 1 enum, 2 vector, 3 sigref
+export fn t_named(kind: i32, name: string)
+  let t = match kind
+    0 => Type.Struct(name)
+    1 => Type.Enum(name)
+    2 => Type.Vector(name)
+    _ => Type.SigRef(name)
+  stack.push(t)
+
+export fn t_array(readonly: bool)
+  stack.push(Type.Array(pop(), readonly))
+
+export fn t_nullable()
+  stack.push(Type.Nullable(pop()))
+
+export fn t_tuple(n: i32)
+  stack.push(Type.Tuple(pop_n(n)))
+
+# The parameters, then the result.
+export fn t_func(n: i32)
+  let ret = pop()
+  stack.push(Type.Func(pop_n(n), ret))
+
+export fn t_view(slice: bool, storage: string, mem: string)
+  stack.push(if slice then Type.Slice(storage, mem) else Type.View(storage, mem))
+
+export fn null_rep(name: string)
+  set_null_rep(name, pop())
+
+# ---- Heap types
+
+export fn field(name: string, mutable: bool)
+  fields.push(Field(name, pop(), mutable))
+
+export fn heap_struct(name: string, supertype: i32, final: bool)
+  built.heap_types.push(HeapType(HeapKind.STRUCT, name, fields: fields, supertype: supertype, final: final))
+  fields = List[Field]()
+
+export fn heap_func(name: string, params: i32, results: i32)
+  let r = pop_n(results)
+  built.heap_types.push(HeapType(HeapKind.FUNC, name, params: pop_n(params), results: r))
+
+export fn heap_array(name: string, mutable: bool)
+  built.heap_types.push(HeapType(HeapKind.ARRAY, name, element: pop(), mutable: mutable))
+
+# ---- The module
+
+export fn import_fn(mod_name: string, name: string, params: i32, results: i32, waits: bool)
+  let r = pop_n(results)
+  built.imports.push(Import(mod_name, name, pop_n(params), r, waits: waits))
+
+export fn async_import(mod_name: string, name: string)
+  built.async_imports.push((mod_name, name))
+
+export fn async_export(name: string)
+  built.async_exports.push(name)
+
+export fn tag(mod_name: string, name: string, key: string, params: i32)
+  built.tags.push(Tag(mod_name, name, key, pop_n(params)))
+
+export fn string_const(text: string)
+  built.string_consts.push(text)
+
+export fn export_item(name: string, kind: string, index: i32)
+  built.exports.push(Export(name, kind, index))
+
+export fn start(name: string)
+  built.start = name
+
+# main: the program's main memory, else a named one.
+export fn memory_item(main: bool, name: string, initial: i64, max: i64, wide: bool, shared: bool, index: i32)
+  let m = Memory(name, initial, max, wide: wide, shared: shared, index: index)
+  if main
+    built.main_memory = m
+  else
+    built.memories.push(m)
+
+export fn data_byte(byte: i32)
+  data_bytes.push(byte)
+
+export fn data(mem: i32, offset: i32)
+  built.data.push(Data(mem, offset, data_bytes))
+  data_bytes = Bytes()
+
+# ---- Globals: the literal first, then global with the type (and the
+# type it is stored as) on the stack.
+
+mut literal: Literal = Literal.LNull
+
+export fn lit_int(kind: i32, value: i64)
+  literal = if kind == 0 then Literal.LI32(value) else Literal.LI64(value)
+
+export fn lit_float(kind: i32, value: f64)
+  literal = if kind == 0 then Literal.LF32(value) else Literal.LF64(value)
+
+export fn lit_null()
+  literal = Literal.LNull
+
+export fn lit_str(text: string)
+  literal = Literal.LStr(text)
+
+export fn lit_array_int(value: i64)
+  lit_ints.push(value)
+
+export fn lit_array_float(value: f64)
+  lit_floats.push(value)
+
+export fn lit_array(element: string, type_idx: i32)
+  literal = Literal.LArray(element, lit_ints, lit_floats, type_idx)
+  lit_ints = List[i64]()
+  lit_floats = List[f64]()
+
+export fn global_item(gid: string, mutable: bool, stored: bool)
+  let store_type: Type? = if stored then pop() else null
+  built.globals.push(Global(gid, mutable, pop(), store_type, literal))
+
+# ---- Functions: the parameters, the result, then the extra results on the
+# stack.
+
+export fn func_begin(name: string, params: i32, extra: i32, sig_key: string)
+  let extra_results = pop_n(extra)
+  let ret = pop()
+  current = Func(name, pop_n(params), ret, extra_results: extra_results, sig_key: if sig_key.len > 0 then sig_key else null)
+  built.functions.push(current)
+
+export fn param_name(name: string, has: bool)
+  current.param_names.push(if has then name else null)
+
+export fn local(name: string, has: bool)
+  current.locals.push(Local(if has then name else null, pop()))
+
+export fn at(line: i32, col: i32, file: string, has_file: bool)
+  pos = Pos(line, col, if has_file then file else null)
+
+export fn no_pos()
+  pos = null
+
+fn add(op: i32, a: i32, b: i32, x: X)
+  current.body.push(Ins(op, a, b, x, pos))
+
+export fn ins(op: i32, a: i32, b: i32)
+  add(op, a, b, X.NoX)
+
+export fn ins_int(op: i32, a: i32, b: i32, value: i64)
+  add(op, a, b, X.Int(value))
+
+export fn ins_num(op: i32, a: i32, b: i32, value: f64)
+  add(op, a, b, X.Num(value))
+
+export fn ins_name(op: i32, a: i32, b: i32, text: string)
+  add(op, a, b, X.Name(text))
+
+export fn ins_type(op: i32, a: i32, b: i32)
+  add(op, a, b, X.Ty(pop()))
+
+export fn int_item(value: i32)
+  ints.push(value)
+
+export fn ins_ints(op: i32, a: i32, b: i32)
+  add(op, a, b, X.Ints(ints))
+  ints = List[i32]()
+
+export fn catch_item(tag: string, depth: i32)
+  catch_tags.push(tag)
+  ints.push(depth)
+
+export fn ins_catches(op: i32, a: i32, b: i32)
+  add(op, a, b, X.Catches(catch_tags, ints))
+  catch_tags = List[string]()
+  ints = List[i32]()
+
+# ---- Out
+
+export fn run(names: bool, source_map_url: string) -> i32
+  result = assemble(built, AssembleOptions(names: names, source_map_url: source_map_url))
+  result.bytes.len
+
+export fn byte_at(i: i32) -> i32
+  result.bytes.get(i)
+
+export fn line_count() -> i32
+  result.lines.len
+
+export fn line_text(i: i32) -> string
+  let m = result.lines[i]
+  "\{m.offset}:\{m.line}:\{m.col}:\{m.file ?? ""}"

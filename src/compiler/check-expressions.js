@@ -1693,9 +1693,22 @@ function rewriteIn(expr, method) {
  * The common type of the branches of an if or match expression. Literals
  * and `null` take their type from the other branches.
  */
-function unifyBranches(exprs, env, ctx, tools, expected, span, scopes = null) {
+function isPanicCall(e) {
+  return e.kind === "Call" && e.callee.kind === "Ident" && e.callee.name === "panic";
+}
+
+function unifyBranches(allExprs, env, ctx, tools, expected, span, scopes = null) {
   const scoped = (i, f) => (scopes?.[i] ? scopes[i](f) : f(env));
-  const typeAt = (i, hint) => scoped(i, (e) => typeOfExpr(exprs[i], e, ctx, tools, hint));
+  // A branch that panics never gives a value, so it fits any type: it is
+  // checked on its own, and the others decide the type.
+  const panics = allExprs.map((e, i) => isPanicCall(e) && scoped(i, (s) => lookupName(e.callee.name, s, ctx))?.fn?.name === "panic");
+  allExprs.forEach((e, i) => {
+    if (panics[i]) scoped(i, (s) => typeOfExpr(e, s, ctx, tools));
+  });
+  if (panics.every(Boolean)) return tyVoid();
+  const kept = allExprs.map((_, i) => i).filter((i) => !panics[i]);
+  const exprs = kept.map((i) => allExprs[i]);
+  const typeAt = (i, hint) => scoped(kept[i], (e) => typeOfExpr(exprs[i], e, ctx, tools, hint));
   let hint = expected && expected.kind !== "void" ? expected : null;
   if (!hint) {
     // A branch that cannot be typed alone (a bare None or Err) takes its type from the others.

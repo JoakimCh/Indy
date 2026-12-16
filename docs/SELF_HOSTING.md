@@ -1,6 +1,6 @@
 # Compiling Indy in Indy
 
-A plan for writing the compiler in Indy: why it could be faster than the JavaScript one, how its data would be laid out, what stays in JavaScript, the order to port it in, and what the language needs first. Nothing here is built yet beyond the language changes the [roadmap](ROADMAP.md#compiling-indy-in-indy) ticks off.
+A plan for writing the compiler in Indy: why it could be faster than the JavaScript one, how its data would be laid out, what stays in JavaScript, the order to port it in, and what the language needs first. The lexer, the parser, the formatter and the assembler are ported so far; the [roadmap](ROADMAP.md#compiling-indy-in-indy) ticks off each step.
 
 ## Why it could be faster
 
@@ -102,6 +102,20 @@ In the language, a value every variant of an enum has, such as `Expr`'s `span`, 
 
 Most of the Indy formatter's time is the lexer. A fifth of that is `List.push`, six of them for each token, which the inliner leaves as calls; putting all of them inline made the lexer only 6% faster, so that stays as it is.
 
+## The assembler
+
+[`selfhost/assemble.indy`](../selfhost/assemble.indy) is `src/wasm/assemble.js` in Indy, about 600 lines: from the back end's instructions to a module's bytes, with the line marks the source map is made from and, when asked, the name section. Beside it are the compiler's types ([`types.indy`](../selfhost/types.indy), the part of `types.js` the back end reads), the instructions and the module they make ([`ir.indy`](../selfhost/ir.indy)), and the op table ([`ops.indy`](../selfhost/ops.indy)), which `scripts/gen_selfhost_ops.mjs` writes from `src/wasm/ops.js` so an op has the same number in both compilers.
+
+An instruction is a struct of an op number, two `i32` immediates and an enum for the rest (a constant, a name, a type, a list of depths), as in `ins.js`, rather than columns of numbers: the passes still to be ported share instructions between bodies and compare them by identity, and a struct per instruction keeps their logic as it is. Columns can come later, once all of the back end is in Indy.
+
+To check it before anything in Indy makes instructions, [`asm_main.indy`](../selfhost/asm_main.indy) takes a module's IR one call at a time, types on a stack, and `scripts/test_selfhost_asm.mjs` hands it the JavaScript compiler's IR for every test, example and selfhost file, plainly and optimized, with the name section in the plain build. Both assemblers make the same bytes and the same line marks for all 876 builds.
+
+### What the assembler asked for
+
+- **A `panic` as a branch of any type.** `_ => panic("...")` in a `match` that gives a value, and `if c then x else panic("...")`: a branch that panics is checked on its own and the others decide the type.
+- **A fix**: an `elif` after a block `if let` became the `if let`'s else as a bare `if`, which the compiler then crashed on.
+- `type`, `module`, `memory`, `global` and `async` are keywords, so fields and functions with those names were renamed (`ty`, `mod_name`, `main_memory`). A global made by a constructor, `mut types = Map[string, Type]()`, still needs its type written out.
+
 ## What stays in JavaScript
 
 The compiler becomes a Wasm module with one job: source text in, a module's bytes and a list of errors out. These stay in JavaScript:
@@ -141,7 +155,7 @@ Each step is checked against the JavaScript compiler, which stays the reference 
 
 1. **Lexer.** Done as [the experiment](#the-lexer-experiment): tokens in columns, names numbered. Check: the same tokens as `lexer.js` for every test and example, and for changed copies of them.
 2. **Parser and formatter.** Done: [the parser](#the-parser) gives the same tree as `parser.js`, or the same error, and [the formatter](#the-formatter) the same text as `format.js`, on every file and on changed copies. The tree has no node ids yet: they come with the checker, which is what needs them.
-3. **Assembler.** From the IR columns to bytes. Check: byte-identical modules, fed the JavaScript compiler's IR.
+3. **Assembler.** Done: [the assembler](#the-assembler) makes byte-identical modules, fed the JavaScript compiler's IR.
 4. **IR passes** (cleanup, optimize, tail calls). Check: identical IR out for the same IR in.
 5. **Checker and emitters**, the largest step. Check: byte-identical modules for every test, example and fuzz program (the fuzzers already make programs by the thousand).
 6. **Self-build.** The JavaScript compiler builds `indy.wasm`; `indy.wasm` builds itself; the two outputs must be identical. From then on the Wasm compiler is the default, and the JavaScript one is kept as long as the tests still compare against it.

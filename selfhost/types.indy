@@ -1,0 +1,216 @@
+# The compiler's types, as src/compiler/types.js has them: what a value
+# of the language is, and how the back end stores it.
+
+pub enum Type
+  I32
+  I64
+  U32
+  U64
+  F32
+  F64
+  Bool
+  Str
+  Void
+  Extern
+  # The plain Wasm externref an import takes ("externref" in the JS IR),
+  # and a non-null one ("ref_extern").
+  Externref
+  RefExtern
+  Struct(name: string)
+  # A plain enum: a number.
+  Enum(name: string)
+  Array(element: Type, readonly: bool)
+  Nullable(inner: Type)
+  Tuple(elements: List[Type])
+  # fn(A, B) -> R; ret is Void for none.
+  Func(params: List[Type], ret: Type)
+  # A typed window on linear memory, and a slice of it; mem is "" for
+  # the main one.
+  View(storage: string, mem: string)
+  Slice(storage: string, mem: string)
+  # The 128-bit SIMD types: f32x4 and the rest, and the masks.
+  Vector(shape: string)
+  # The signature type a closure's code has.
+  SigRef(key: string)
+
+# Option[T] for a reference type T is stored as a nullable T: its name maps
+# to T here. Filled in as Option types are made.
+mut null_reps: Map[string, Type] = Map[string, Type]()
+
+# Starts a compile's tables afresh.
+pub fn reset_types()
+  null_reps = Map[string, Type]()
+
+pub fn set_null_rep(name: string, inner: Type)
+  null_reps[name] = inner
+
+pub fn is_nullable(t: Type) -> bool
+  match t
+    Nullable(_) => true
+    _ => false
+
+pub fn unwrap_nullable(t: Type) -> Type
+  match t
+    Nullable(inner) => inner
+    _ => t
+
+pub fn as_nullable(t: Type) -> Type
+  match t
+    Nullable(_) => t
+    _ => Type.Nullable(t)
+
+# T, if t is an Option[T] stored as a nullable T.
+pub fn null_rep_inner(t: Type) -> Type?
+  match unwrap_nullable(t)
+    Struct(name) => null_reps.find(name)
+    _ => null
+
+# The type a value of t is stored as: a nullable T for such an Option[T].
+pub fn repr_type(t: Type) -> Type
+  if let inner = null_rep_inner(t)
+    return as_nullable(inner)
+  t
+
+pub fn is_vector(t: Type) -> bool
+  match t
+    Vector(_) => true
+    _ => false
+
+# The kind's name, as the JS compiler's t.kind.
+pub fn kind_name(t: Type) -> string
+  match t
+    I32 => "i32"
+    I64 => "i64"
+    U32 => "u32"
+    U64 => "u64"
+    F32 => "f32"
+    F64 => "f64"
+    Bool => "bool"
+    Str => "string"
+    Void => "void"
+    Extern => "Extern"
+    Externref => "externref"
+    RefExtern => "ref_extern"
+    Struct(_) => "struct"
+    Enum(_) => "enum"
+    Array(_, _) => "array"
+    Nullable(_) => "nullable"
+    Tuple(_) => "tuple"
+    Func(_, _) => "func"
+    View(_, _) => "memview"
+    Slice(_, _) => "memslice"
+    Vector(shape) => shape
+    SigRef(_) => "sigref"
+
+pub fn type_name(t: Type) -> string
+  type_text(t, false)
+
+# type_name for the names of copies of generic structs and functions: it
+# keeps the stand-ins of type parameters ($param:3:T) whole.
+pub fn type_key(t: Type) -> string
+  type_text(t, true)
+
+fn type_text(t: Type, key: bool) -> string
+  match t
+    Struct(name) => struct_text(name, key)
+    Enum(name) => shown_name(if name.starts_with("$std.") then name[5..] else name, key)
+    Array(element, _) => type_text(element, key) + "[]"
+    Nullable(inner) => type_text(inner, key) + "?"
+    Tuple(elements) => "(" + texts(elements, key) + ")"
+    View(storage, mem) => (if mem.len > 0 then mem + "." else "") + "view_" + storage
+    Slice(storage, mem) => (if mem.len > 0 then mem + "." else "") + "slice_" + storage
+    Func(params, ret) => "fn(" + texts(params, key) + ")" + (if ret == Type.Void then "" else " -> " + type_text(ret, key))
+    _ => kind_name(t)
+
+fn texts(types: List[Type], key: bool) -> string
+  mut out = ""
+  for i, t in types
+    if i > 0
+      out += ", "
+    out += type_text(t, key)
+  out
+
+fn struct_text(name: string, key: bool) -> string
+  # $param:3:T is the stand-in for a type parameter T while its function is checked.
+  if name.starts_with("$param:")
+    return if key then name else name[name.find_from(":", 7) + 1..]
+  # Option[T] is written T?, except around a function type, where ? would be
+  # read as part of its result.
+  if name.starts_with("$std.Option[") and not name.starts_with("$std.Option[fn(")
+    return shown_name(name["$std.Option[".len..name.len - 1], key) + "?"
+  shown_name(if name.starts_with("$std.") then name[5..] else name, key)
+
+# A name with the stand-ins of type parameters shown as the parameters.
+fn shown_name(name: string, key: bool) -> string
+  if key or not name.contains("$param:")
+    return name
+  mut out = ""
+  mut i = 0
+  while i < name.len
+    let at = name.find_from("$param:", i)
+    if at < 0
+      out += name[i..]
+      break
+    out += name[i..at]
+    # $param:<digits>: is dropped.
+    mut j = at + 7
+    while j < name.len and name[j] >= '0' and name[j] <= '9'
+      j += 1
+    if j < name.len and name[j] == ':' and j > at + 7
+      i = j + 1
+    else
+      out += "$param:"
+      i = at + 7
+  out
+
+# Where a tuple must be one Wasm value it is a struct of its values: this
+# names it.
+pub fn tuple_box_name(t: Type) -> string
+  "$tuple" + type_key(t)
+
+# The struct type every closure of this function type is a subtype of.
+pub fn closure_name(func_type: Type) -> string
+  "$closure:" + type_name(func_type)
+
+# The key of the Wasm heap type a value of t is a reference to, or "".
+pub fn heap_type_key(t: Type) -> string
+  let inner = unwrap_nullable(repr_type(t))
+  match inner
+    Struct(name) => "struct:" + name
+    Tuple(_) => "struct:" + tuple_box_name(inner)
+    Func(_, _) => "struct:" + closure_name(inner)
+    SigRef(key) => "sig:" + key
+    Array(element, readonly) => (if readonly then "constarray:" else "array:") + type_name(element)
+    _ => ""
+
+pub fn type_equals(a: Type, b: Type) -> bool
+  match a
+    Struct(x) => if let Struct(y) = b then x == y else false
+    Enum(x) => if let Enum(y) = b then x == y else false
+    Array(x, _) => if let Array(y, _) = b then type_equals(x, y) else false
+    Nullable(x) => if let Nullable(y) = b then type_equals(x, y) else false
+    Tuple(xs) => if let Tuple(ys) = b then all_equal(xs, ys) else false
+    Func(xs, x) => if let Func(ys, y) = b then all_equal(xs, ys) and type_equals(x, y) else false
+    View(s, m) => if let View(s2, m2) = b then s == s2 and m == m2 else false
+    Slice(s, m) => if let Slice(s2, m2) = b then s == s2 and m == m2 else false
+    Vector(x) => if let Vector(y) = b then x == y else false
+    SigRef(x) => if let SigRef(y) = b then x == y else false
+    _ => kind_name(a) == kind_name(b)
+
+fn all_equal(xs: List[Type], ys: List[Type]) -> bool
+  if xs.len != ys.len
+    return false
+  for i in 0..xs.len
+    if not type_equals(xs[i], ys[i])
+      return false
+  true
+
+# The Wasm values of these types, in order: a tuple is one per value, void none.
+pub fn flat_types(types: List[Type]) -> List[Type]
+  let out = List[Type]()
+  for t in types
+    if let Tuple(elements) = t
+      out.extend(elements)
+    elif t != Type.Void
+      out.push(t)
+  out
