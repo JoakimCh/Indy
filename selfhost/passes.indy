@@ -1,0 +1,46 @@
+# The passes between lowering and the assembler, in the order
+# src/compiler/lower.js runs them: the optimizer (in an optimized build),
+# then dropping the library functions nothing calls, then tail calls.
+from ops import OP_CALL
+from ir import X, Func, Module
+from optimize import optimize_functions
+from tail_calls import use_tail_calls
+
+# A function of the library (or of the arena), which stays only if called.
+fn is_helper(name: string) -> bool
+  name.starts_with("$arena.") or name.starts_with("$std.") or name.starts_with("$mem_")
+
+# The functions without the library functions nothing else calls.
+pub fn retain_used_library_functions(functions: List[Func]) -> List[Func]
+  let helpers = Map[string, Func]()
+  for f in functions
+    if is_helper(f.name)
+      helpers[f.name] = f
+  let used = Set[string]()
+  let work = List[Func]()
+  for f in functions
+    if not is_helper(f.name)
+      work.push(f)
+  while work.len > 0
+    let f = work.pop()
+    for ins in f.body
+      if ins.op != OP_CALL
+        continue
+      if let Name(name) = ins.x
+        if is_helper(name) and not used.has(name)
+          used.add(name)
+          if let callee = helpers.find(name)
+            work.push(callee)
+  functions.filter(fn(f) => not is_helper(f.name) or used.has(f.name))
+
+# Runs the passes on the module's functions. roots names what an optimized
+# build exports; small is an optimized build that favors small code.
+pub fn run_passes(m: Module, optimize: bool, roots: Set[string], small: bool)
+  mut functions = m.functions
+  if optimize
+    functions = optimize_functions(functions, m.heap_types, roots, small)
+  functions = retain_used_library_functions(functions)
+  use_tail_calls(functions, m.heap_types)
+  for f in functions
+    f.locals = f.all_locals[f.params.len..f.all_locals.len]
+  m.functions = functions

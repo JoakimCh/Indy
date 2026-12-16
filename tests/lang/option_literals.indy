@@ -1,0 +1,31 @@
+# A number literal where a T? of a wider number is expected is that number:
+# 0 into an i64? is an i64, 0.5 into an f32? an f32, with a minus too.
+
+fn fold(op: i32, a: i64, b: i64) -> i64?
+  if b == 0
+    return None
+  if op == 0
+    return if b == -1 then 0 else a % b
+  if op == 1
+    return -1
+  None
+
+fn scale(x: f32?) -> f32
+  x ?? 0.5
+
+fn pick(big: bool) -> u64?
+  if big then 1 << 40 else 7
+
+fn main()
+  print(fold(0, 7, 2) ?? 99)
+  print(fold(0, 7, -1) ?? 99)
+  print(fold(1, 1, 1) ?? 99)
+  print(fold(2, 1, 1) ?? 99)
+  print(fold(0, 1, 0) ?? 99)
+  let a: i64? = -3
+  print(a ?? 0)
+  print(scale(1.25))
+  print(scale(-2.0))
+  print(scale(None))
+  print(pick(true) ?? 0)
+  print(pick(false) ?? 0)

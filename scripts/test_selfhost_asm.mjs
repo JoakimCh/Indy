@@ -135,6 +135,7 @@ export function feedIr(asm, ir, reps) {
     type(fn.returnType);
     (fn.extraResults ?? []).forEach(type);
     asm.func_begin(fn.name, fn.params.length, (fn.extraResults ?? []).length, fn.sigKey ?? "");
+    if (fn.opaque) asm.opaque();
     for (const l of (fn.allLocals ?? []).slice(0, fn.params.length)) asm.param_name(l.name ?? "", !!l.name);
     for (const l of fn.locals) {
       type(l.type);
@@ -183,7 +184,9 @@ export function feedIr(asm, ir, reps) {
         case IMM.SELECT:
         case IMM.BLOCK:
         case IMM.IF:
-          if (x) {
+          // A select's type given as text is its plain form.
+          if (typeof x === "string" && OP_LIST[op].imm === IMM.SELECT) asm.ins_name(op, a, b, x);
+          else if (x) {
             type(x);
             asm.ins_type(op, a, b);
           } else asm.ins(op, a, b);

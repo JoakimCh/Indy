@@ -1,0 +1,1191 @@
+# Tidies a function's instructions after inlining and unrolling have had
+# their way with it: src/compiler/cleanup.js in Indy. It folds constants,
+# forwards locals that are set once, drops values nobody reads, removes
+# code that cannot run, unwraps blocks nothing branches to, and drops
+# locals nothing uses.
+#
+# Instructions can be shared between a function and the copies inlined
+# from it, so every change makes a new one. Anything trapping (division,
+# loads, casts) and every float stays as written.
+from types import Type, repr_type
+from ops import OP_PURE, OP_POPS, OP_PUSHES, OP_I32_CONST, OP_I64_CONST, OP_F32_CONST, OP_F64_CONST, OP_LOCAL_GET, OP_LOCAL_SET, OP_LOCAL_TEE, OP_BLOCK, OP_LOOP, OP_IF, OP_ELSE, OP_END, OP_BR, OP_BR_IF, OP_BR_TABLE, OP_RETURN, OP_UNREACHABLE, OP_DROP, OP_SELECT, OP_I32_EQZ, OP_I64_EQZ, OP_I32_EQ, OP_I32_NE, OP_I32_ADD, OP_I32_SUB, OP_I32_MUL, OP_I32_AND, OP_I32_OR, OP_I32_XOR, OP_I32_SHL, OP_I32_SHR_S, OP_I32_SHR_U, OP_I32_ROTL, OP_I32_ROTR, OP_I32_DIV_S, OP_I32_REM_S, OP_I32_DIV_U, OP_I32_REM_U, OP_I32_LT_S, OP_I32_LE_S, OP_I32_GT_S, OP_I32_GE_S, OP_I32_LT_U, OP_I32_LE_U, OP_I32_GT_U, OP_I32_GE_U, OP_I32_CLZ, OP_I32_CTZ, OP_I32_POPCNT, OP_I64_ADD, OP_I64_SUB, OP_I64_MUL, OP_I64_AND, OP_I64_OR, OP_I64_XOR, OP_I64_SHL, OP_I64_SHR_S, OP_I64_SHR_U, OP_I64_ROTL, OP_I64_ROTR, OP_I64_DIV_U, OP_I64_REM_U, OP_I64_DIV_S, OP_I64_REM_S, OP_I64_EQ, OP_I64_NE, OP_I64_LT_S, OP_I64_LE_S, OP_I64_GT_S, OP_I64_GE_S, OP_I64_LT_U, OP_I64_LE_U, OP_I64_GT_U, OP_I64_GE_U, OP_I32_WRAP_I64, OP_I64_EXTEND_I32_S, OP_I64_EXTEND_I32_U, OP_REF_IS_NULL, OP_REF_EQ, OP_REF_TEST, OP_F32_EQ, OP_F32_NE, OP_F32_LT, OP_F32_GT, OP_F32_LE, OP_F32_GE, OP_F64_EQ, OP_F64_NE, OP_F64_LT, OP_F64_GT, OP_F64_LE, OP_F64_GE
+from ir import Pos, X, Ins, Local, Func
+
+pub fn opens(op: i32) -> bool
+  op == OP_BLOCK or op == OP_LOOP or op == OP_IF
+
+pub fn is_local(op: i32) -> bool
+  op == OP_LOCAL_GET or op == OP_LOCAL_SET or op == OP_LOCAL_TEE
+
+fn is_const(op: i32) -> bool
+  op == OP_I32_CONST or op == OP_I64_CONST or op == OP_F32_CONST or op == OP_F64_CONST
+
+fn is_branch(op: i32) -> bool
+  op == OP_BR or op == OP_BR_IF
+
+fn ends_flow(op: i32) -> bool
+  op == OP_BR or op == OP_BR_TABLE or op == OP_RETURN or op == OP_UNREACHABLE
+
+# An integer constant's value.
+pub fn x_int(ins: Ins) -> i64
+  match ins.x
+    Int(v) => v
+    _ => 0
+
+fn const_i32(ins: Ins) -> i32
+  i32(x_int(ins))
+
+pub fn x_ints(ins: Ins) -> List[i32]
+  match ins.x
+    Ints(values) => values
+    _ => List[i32]()
+
+pub fn int_ins(op: i32, value: i64, pos: Pos?) -> Ins
+  Ins(op, 0, 0, X.Int(value), pos)
+
+fn bit(b: bool) -> i32
+  if b then 1 else 0
+
+const MIN_I32 = -2147483648
+const MIN_I64: i64 = -9223372036854775808
+
+# The value of a binary i32 op on two constants; None when it would trap
+# or the op is not one folded here.
+fn fold_i32(op: i32, a: i32, b: i32) -> i32?
+  if op == OP_I32_ADD
+    return a + b
+  if op == OP_I32_SUB
+    return a - b
+  if op == OP_I32_MUL
+    return a * b
+  if op == OP_I32_AND
+    return a & b
+  if op == OP_I32_OR
+    return a | b
+  if op == OP_I32_XOR
+    return a ^ b
+  if op == OP_I32_SHL
+    return a << b
+  if op == OP_I32_SHR_S
+    return a >> b
+  if op == OP_I32_SHR_U
+    return a >>> b
+  if op == OP_I32_ROTL
+    return rotl(a, b)
+  if op == OP_I32_ROTR
+    return rotr(a, b)
+  if op == OP_I32_DIV_S
+    if b == 0 or (a == MIN_I32 and b == -1)
+      return None
+    return a / b
+  if op == OP_I32_REM_S
+    if b == 0
+      return None
+    return if b == -1 then 0 else a % b
+  if op == OP_I32_DIV_U
+    if b == 0
+      return None
+    return i32(u32(a) / u32(b))
+  if op == OP_I32_REM_U
+    if b == 0
+      return None
+    return i32(u32(a) % u32(b))
+  if op == OP_I32_EQ
+    return bit(a == b)
+  if op == OP_I32_NE
+    return bit(a != b)
+  if op == OP_I32_LT_S
+    return bit(a < b)
+  if op == OP_I32_LE_S
+    return bit(a <= b)
+  if op == OP_I32_GT_S
+    return bit(a > b)
+  if op == OP_I32_GE_S
+    return bit(a >= b)
+  if op == OP_I32_LT_U
+    return bit(u32(a) < u32(b))
+  if op == OP_I32_LE_U
+    return bit(u32(a) <= u32(b))
+  if op == OP_I32_GT_U
+    return bit(u32(a) > u32(b))
+  if op == OP_I32_GE_U
+    return bit(u32(a) >= u32(b))
+  None
+
+fn is_binary_i32(op: i32) -> bool
+  if op == OP_I32_ADD or op == OP_I32_SUB or op == OP_I32_MUL or op == OP_I32_AND or op == OP_I32_OR or op == OP_I32_XOR or op == OP_I32_SHL or op == OP_I32_SHR_S or op == OP_I32_SHR_U or op == OP_I32_ROTL or op == OP_I32_ROTR
+    return true
+  if op == OP_I32_DIV_S or op == OP_I32_REM_S or op == OP_I32_DIV_U or op == OP_I32_REM_U
+    return true
+  op == OP_I32_EQ or op == OP_I32_NE or op == OP_I32_LT_S or op == OP_I32_LE_S or op == OP_I32_GT_S or op == OP_I32_GE_S or op == OP_I32_LT_U or op == OP_I32_LE_U or op == OP_I32_GT_U or op == OP_I32_GE_U
+
+fn is_binary_i64(op: i32) -> bool
+  op == OP_I64_ADD or op == OP_I64_SUB or op == OP_I64_MUL or op == OP_I64_AND or op == OP_I64_OR or op == OP_I64_XOR or op == OP_I64_SHL or op == OP_I64_SHR_S or op == OP_I64_SHR_U or op == OP_I64_ROTL or op == OP_I64_ROTR or op == OP_I64_DIV_U or op == OP_I64_REM_U or op == OP_I64_DIV_S or op == OP_I64_REM_S
+
+fn is_compare_i64(op: i32) -> bool
+  op == OP_I64_EQ or op == OP_I64_NE or op == OP_I64_LT_S or op == OP_I64_LE_S or op == OP_I64_GT_S or op == OP_I64_GE_S or op == OP_I64_LT_U or op == OP_I64_LE_U or op == OP_I64_GT_U or op == OP_I64_GE_U
+
+fn fold_i64(op: i32, a: i64, b: i64) -> i64?
+  if op == OP_I64_ADD
+    return a + b
+  if op == OP_I64_SUB
+    return a - b
+  if op == OP_I64_MUL
+    return a * b
+  if op == OP_I64_AND
+    return a & b
+  if op == OP_I64_OR
+    return a | b
+  if op == OP_I64_XOR
+    return a ^ b
+  if op == OP_I64_SHL
+    return a << b
+  if op == OP_I64_SHR_S
+    return a >> b
+  if op == OP_I64_SHR_U
+    return a >>> b
+  if op == OP_I64_ROTL
+    return rotl(a, b)
+  if op == OP_I64_ROTR
+    return rotr(a, b)
+  if op == OP_I64_DIV_U
+    if b == 0
+      return None
+    return i64(u64(a) / u64(b))
+  if op == OP_I64_REM_U
+    if b == 0
+      return None
+    return i64(u64(a) % u64(b))
+  if op == OP_I64_DIV_S
+    if b == 0 or (a == MIN_I64 and b == -1)
+      return None
+    return a / b
+  if op == OP_I64_REM_S
+    if b == 0
+      return None
+    return if b == -1 then 0 else a % b
+  None
+
+fn compare_i64(op: i32, a: i64, b: i64) -> bool
+  if op == OP_I64_EQ
+    return a == b
+  if op == OP_I64_NE
+    return a != b
+  if op == OP_I64_LT_S
+    return a < b
+  if op == OP_I64_LE_S
+    return a <= b
+  if op == OP_I64_GT_S
+    return a > b
+  if op == OP_I64_GE_S
+    return a >= b
+  if op == OP_I64_LT_U
+    return u64(a) < u64(b)
+  if op == OP_I64_LE_U
+    return u64(a) <= u64(b)
+  if op == OP_I64_GT_U
+    return u64(a) > u64(b)
+  u64(a) >= u64(b)
+
+fn fold_unary_i32(op: i32, a: i32) -> i32
+  if op == OP_I32_EQZ
+    return bit(a == 0)
+  if op == OP_I32_CLZ
+    return clz(a)
+  if op == OP_I32_CTZ
+    return ctz(a)
+  popcnt(a)
+
+# x op c that leaves x as it is: the c, or None.
+fn identity_i32(op: i32) -> i32?
+  if op == OP_I32_ADD or op == OP_I32_SUB or op == OP_I32_OR or op == OP_I32_XOR or op == OP_I32_SHL or op == OP_I32_SHR_S or op == OP_I32_SHR_U or op == OP_I32_ROTL or op == OP_I32_ROTR
+    return 0
+  if op == OP_I32_MUL or op == OP_I32_DIV_S or op == OP_I32_DIV_U
+    return 1
+  if op == OP_I32_AND
+    return -1
+  None
+
+fn identity_i64(op: i32) -> i64?
+  if op == OP_I64_ADD or op == OP_I64_SUB or op == OP_I64_OR or op == OP_I64_XOR or op == OP_I64_SHL or op == OP_I64_SHR_S or op == OP_I64_SHR_U or op == OP_I64_ROTL or op == OP_I64_ROTR
+    return 0
+  if op == OP_I64_MUL or op == OP_I64_DIV_S or op == OP_I64_DIV_U
+    return 1
+  if op == OP_I64_AND
+    return -1
+  None
+
+# eqz after an integer comparison is the opposite comparison (not for
+# floats: NaN fails both a < b and a >= b), or -1.
+fn inverse_compare(op: i32) -> i32
+  if op == OP_I32_EQ
+    return OP_I32_NE
+  if op == OP_I32_NE
+    return OP_I32_EQ
+  if op == OP_I32_LT_S
+    return OP_I32_GE_S
+  if op == OP_I32_GE_S
+    return OP_I32_LT_S
+  if op == OP_I32_GT_S
+    return OP_I32_LE_S
+  if op == OP_I32_LE_S
+    return OP_I32_GT_S
+  if op == OP_I32_LT_U
+    return OP_I32_GE_U
+  if op == OP_I32_GE_U
+    return OP_I32_LT_U
+  if op == OP_I32_GT_U
+    return OP_I32_LE_U
+  if op == OP_I32_LE_U
+    return OP_I32_GT_U
+  if op == OP_I64_EQ
+    return OP_I64_NE
+  if op == OP_I64_NE
+    return OP_I64_EQ
+  if op == OP_I64_LT_S
+    return OP_I64_GE_S
+  if op == OP_I64_GE_S
+    return OP_I64_LT_S
+  if op == OP_I64_GT_S
+    return OP_I64_LE_S
+  if op == OP_I64_LE_S
+    return OP_I64_GT_S
+  if op == OP_I64_LT_U
+    return OP_I64_GE_U
+  if op == OP_I64_GE_U
+    return OP_I64_LT_U
+  if op == OP_I64_GT_U
+    return OP_I64_LE_U
+  if op == OP_I64_LE_U
+    return OP_I64_GT_U
+  -1
+
+# Ops whose result is always 0 or 1.
+fn gives_bool(op: i32) -> bool
+  if inverse_compare(op) >= 0 or op == OP_I32_EQZ or op == OP_I64_EQZ or op == OP_REF_IS_NULL or op == OP_REF_EQ or op == OP_REF_TEST
+    return true
+  op == OP_F32_EQ or op == OP_F32_NE or op == OP_F32_LT or op == OP_F32_GT or op == OP_F32_LE or op == OP_F32_GE or op == OP_F64_EQ or op == OP_F64_NE or op == OP_F64_LT or op == OP_F64_GT or op == OP_F64_LE or op == OP_F64_GE
+
+# Which rule of peephole an op is for; the ops of no rule pass straight through.
+const P_NONE = 0
+const P_BIN32 = 1
+const P_BIN64 = 2
+const P_UN32 = 3
+const P_FROM_I64 = 4
+const P_EXTEND = 5
+const P_BR_IF = 6
+const P_SELECT = 7
+const P_GET = 8
+const P_SET = 9
+const P_DROP = 10
+
+fn rule_of(op: i32) -> i32
+  if is_binary_i32(op)
+    return P_BIN32
+  if is_binary_i64(op) or is_compare_i64(op)
+    return P_BIN64
+  if op == OP_I32_EQZ or op == OP_I32_CLZ or op == OP_I32_CTZ or op == OP_I32_POPCNT
+    return P_UN32
+  if op == OP_I64_EQZ or op == OP_I32_WRAP_I64
+    return P_FROM_I64
+  if op == OP_I64_EXTEND_I32_S or op == OP_I64_EXTEND_I32_U
+    return P_EXTEND
+  if op == OP_BR_IF
+    return P_BR_IF
+  if op == OP_SELECT
+    return P_SELECT
+  if op == OP_LOCAL_GET
+    return P_GET
+  if op == OP_LOCAL_SET or op == OP_LOCAL_TEE
+    return P_SET
+  if op == OP_DROP
+    return P_DROP
+  P_NONE
+
+fn rule_table() -> i32[]
+  let out = i32[1024]
+  for op in 0..out.len
+    out[op] = rule_of(op)
+  out
+
+mut RULES: i32[] = rule_table()
+
+fn cut(out: List[Ins], n: i32)
+  while out.len > n
+    out.pop()
+
+# What a pure instruction takes and gives: (pops, pushes), or pops -1 when
+# it has an effect or may trap.
+fn pure_effect(ins: Ins) -> (i32, i32)
+  if OP_PURE[ins.op] != 0
+    return (OP_POPS[ins.op], OP_PUSHES[ins.op])
+  if ins.op == OP_SELECT
+    match ins.x
+      NoX, Name(_) => return (3, 1)
+  (-1, 0)
+
+# Drops the value on top of the stack: removes the code that made it when
+# that code has no effect, or else adds the drop. True if code was removed.
+fn drop_into(out: List[Ins], drop: Ins) -> bool
+  mut need = 1
+  mut j = out.len - 1
+  while j >= 0
+    let (pops, pushes) = pure_effect(out[j])
+    if pops < 0
+      break
+    need += pops - pushes
+    if need == 0
+      cut(out, j)
+      return true
+    if need < 0
+      break
+    j -= 1
+  out.push(drop)
+  false
+
+# One pass over straight-line code: folds constants and identities, turns
+# set-then-get into tee, and drops values that are only dropped. The new
+# body, or None when nothing changed.
+fn peephole(body: List[Ins], dead: i32[]) -> List[Ins]?
+  let out = List[Ins]()
+  mut changed = false
+  for ins in body
+    let op = ins.op
+    let rule = if op < RULES.len then RULES[op] else P_NONE
+    if rule == P_NONE
+      out.push(ins)
+      continue
+    let n = out.len
+    let has_b = n > 0
+    let b = if has_b then out[n - 1] else ins
+    let b_op = if has_b then b.op else -1
+    let has_a = n > 1
+    let a = if has_a then out[n - 2] else ins
+    let a_op = if has_a then a.op else -1
+    if rule == P_BIN32
+      if b_op == OP_I32_CONST
+        if a_op == OP_I32_CONST
+          if let Some(value) = fold_i32(op, const_i32(a), const_i32(b))
+            cut(out, n - 2)
+            out.push(int_ins(OP_I32_CONST, i64(value), ins.pos))
+            changed = true
+            continue
+        if let Some(id) = identity_i32(op)
+          if id == const_i32(b)
+            cut(out, n - 1)
+            changed = true
+            continue
+        if op == OP_I32_EQ or op == OP_I32_NE
+          # x == 1 for an x that is 0 or 1 is x itself; x == 0 is eqz x.
+          let c = const_i32(b)
+          let same = c == (if op == OP_I32_EQ then 1 else 0)
+          if gives_bool(a_op) and (same or c == (if op == OP_I32_EQ then 0 else 1))
+            cut(out, n - 1)
+            if not same
+              out.push(Ins(OP_I32_EQZ, pos: ins.pos))
+            changed = true
+            continue
+          if op == OP_I32_EQ and c == 0
+            cut(out, n - 1)
+            out.push(Ins(OP_I32_EQZ, pos: ins.pos))
+            changed = true
+            continue
+    elif rule == P_BIN64
+      if b_op == OP_I64_CONST
+        if a_op == OP_I64_CONST
+          if is_binary_i64(op)
+            if let Some(value) = fold_i64(op, x_int(a), x_int(b))
+              cut(out, n - 2)
+              out.push(int_ins(OP_I64_CONST, value, ins.pos))
+              changed = true
+              continue
+          else
+            cut(out, n - 2)
+            out.push(int_ins(OP_I32_CONST, i64(bit(compare_i64(op, x_int(a), x_int(b)))), ins.pos))
+            changed = true
+            continue
+        if let Some(id) = identity_i64(op)
+          if id == x_int(b)
+            cut(out, n - 1)
+            changed = true
+            continue
+    elif rule == P_UN32
+      if b_op == OP_I32_CONST
+        cut(out, n - 1)
+        out.push(int_ins(OP_I32_CONST, i64(fold_unary_i32(op, const_i32(b))), ins.pos))
+        changed = true
+        continue
+      if op == OP_I32_EQZ and inverse_compare(b_op) >= 0
+        cut(out, n - 1)
+        out.push(Ins(inverse_compare(b_op), pos: b.pos))
+        changed = true
+        continue
+    elif rule == P_FROM_I64
+      if b_op == OP_I64_CONST
+        let v = x_int(b)
+        cut(out, n - 1)
+        out.push(int_ins(OP_I32_CONST, if op == OP_I64_EQZ then i64(bit(v == 0)) else i64(i32(v)), ins.pos))
+        changed = true
+        continue
+    elif rule == P_EXTEND
+      if b_op == OP_I32_CONST
+        let v = const_i32(b)
+        cut(out, n - 1)
+        out.push(int_ins(OP_I64_CONST, if op == OP_I64_EXTEND_I32_S then i64(v) else i64(u32(v)), ins.pos))
+        changed = true
+        continue
+    elif rule == P_BR_IF
+      if b_op == OP_I32_CONST
+        cut(out, n - 1)
+        if const_i32(b) != 0
+          out.push(Ins(OP_BR, ins.a, pos: ins.pos))
+        changed = true
+        continue
+    elif rule == P_SELECT
+      if b_op == OP_I32_CONST and const_i32(b) != 0
+        # The first value stays; the second is dropped.
+        out.pop()
+        changed = true
+        drop_into(out, Ins(OP_DROP))
+        continue
+    elif rule == P_GET
+      if b_op == OP_LOCAL_SET and b.a == ins.a
+        cut(out, n - 1)
+        out.push(Ins(OP_LOCAL_TEE, ins.a, pos: b.pos))
+        changed = true
+        continue
+    elif rule == P_SET
+      if ins.a >= 0 and ins.a < dead.len and dead[ins.a] != 0
+        changed = true
+        if op == OP_LOCAL_SET
+          drop_into(out, Ins(OP_DROP, pos: ins.pos))
+        continue
+    elif rule == P_DROP
+      if b_op == OP_LOCAL_TEE
+        cut(out, n - 1)
+        out.push(Ins(OP_LOCAL_SET, b.a, pos: b.pos))
+        changed = true
+        continue
+      if drop_into(out, ins)
+        changed = true
+      continue
+    out.push(ins)
+  if changed then out else None
+
+# ---- Structure: a tree of block, loop and if nodes over the flat instructions.
+
+# A block, loop or if, or the function's root (no head). Each counts the
+# branches to it, so unwrapping a construct moves code without
+# renumbering anything.
+struct Node
+  head: Ins?
+  arm: List[Item] = List[Item]()
+  alt: List[Item]? = null
+  else_ins: Ins? = null
+  end_ins: Ins? = null
+  targets: i32 = 0
+
+# A branch becomes a leaf that points at the construct it leaves.
+enum Item
+  Plain(ins: Ins)
+  Branch(ins: Ins, target: Node)
+  Table(ins: Ins, table: List[Node])
+  Construct(node: Node)
+
+# The op of a leaf, or -1 for a construct.
+fn item_op(it: Item) -> i32
+  match it
+    Plain(ins) => ins.op
+    Branch(ins, _) => ins.op
+    Table(_, _) => OP_BR_TABLE
+    Construct(_) => -1
+
+fn to_tree(body: List[Ins]) -> Node?
+  let root = Node(null)
+  let nodes = List[Node]()
+  let arms = List[List[Item]]()
+  nodes.push(root)
+  arms.push(root.arm)
+  for ins in body
+    let items = arms[arms.len - 1]
+    let op = ins.op
+    if opens(op)
+      let node = Node(ins)
+      items.push(Item.Construct(node))
+      nodes.push(node)
+      arms.push(node.arm)
+    elif op == OP_ELSE
+      let top = nodes[nodes.len - 1]
+      if nodes.len == 1 or top.alt != null
+        return None
+      let alt = List[Item]()
+      top.alt = alt
+      top.else_ins = ins
+      arms[arms.len - 1] = alt
+    elif op == OP_END
+      if nodes.len == 1
+        return None
+      let node = nodes.pop()
+      arms.pop()
+      node.end_ins = ins
+    elif is_branch(op)
+      let at = nodes.len - 1 - ins.a
+      if at < 0 or at >= nodes.len
+        return None
+      let frame = nodes[at]
+      frame.targets += 1
+      items.push(Item.Branch(ins, frame))
+    elif op == OP_BR_TABLE
+      # One leaf with a target per depth; each counts for its construct.
+      let frames = List[Node]()
+      for d in x_ints(ins)
+        let at = nodes.len - 1 - d
+        if at < 0 or at >= nodes.len
+          return None
+        frames.push(nodes[at])
+      for f in frames
+        f.targets += 1
+      items.push(Item.Table(ins, frames))
+    else
+      items.push(Item.Plain(ins))
+  if nodes.len != 1
+    return None
+  root
+
+fn last_index_of(open: List[Node], node: Node) -> i32
+  mut i = open.len - 1
+  while i >= 0
+    if open[i] == node
+      return i
+    i -= 1
+  -1
+
+# Flattens the tree back; false when a branch lost its target.
+fn walk(items: List[Item], out: List[Ins], open: List[Node]) -> bool
+  for it in items
+    match it
+      Plain(ins)
+        out.push(ins)
+      Branch(branch, target)
+        let at = last_index_of(open, target)
+        if at < 0
+          return false
+        let depth = open.len - 1 - at
+        out.push(if depth == branch.a then branch else branch.with_a(depth))
+      Table(branch, table)
+        let depths = List[i32]()
+        for node in table
+          let at = last_index_of(open, node)
+          if at < 0
+            return false
+          depths.push(open.len - 1 - at)
+        out.push(if depths == x_ints(branch) then branch else Ins(OP_BR_TABLE, 0, 0, X.Ints(depths), branch.pos))
+      Construct(node)
+        out.push(node.head ?? Ins(OP_BLOCK))
+        open.push(node)
+        if not walk(node.arm, out, open)
+          return false
+        if let alt = node.alt
+          out.push(node.else_ins ?? Ins(OP_ELSE))
+          if not walk(alt, out, open)
+            return false
+        open.pop()
+        out.push(node.end_ins ?? Ins(OP_END))
+  true
+
+fn flatten(root: Node) -> List[Ins]?
+  let out = List[Ins]()
+  let open = List[Node]()
+  open.push(root)
+  if not walk(root.arm, out, open)
+    return None
+  out
+
+# Code that is going away: its branches no longer count for their targets.
+fn forget(items: List[Item], start: i32)
+  for k in start..items.len
+    match items[k]
+      Branch(_, target)
+        target.targets -= 1
+      Table(_, table)
+        for node in table
+          node.targets -= 1
+      Construct(node)
+        forget(node.arm, 0)
+        if let alt = node.alt
+          forget(alt, 0)
+
+# How many branches in items go to node.
+fn branches_to(items: List[Item], node: Node) -> i32
+  mut n = 0
+  for it in items
+    match it
+      Branch(_, target)
+        if target == node
+          n += 1
+      Table(_, table)
+        for t in table
+          if t == node
+            n += 1
+      Construct(inner)
+        n += branches_to(inner.arm, node)
+        if let alt = inner.alt
+          n += branches_to(alt, node)
+  n
+
+struct Count
+  n: i32 = 0
+
+# Cleans one arm of owner, a construct or the function's root. Counts each
+# change in edits, so an arm with none need not be rebuilt.
+fn clean_arm(items: List[Item], owner: Node, edits: Count) -> List[Item]
+  let out = List[Item]()
+  mut k = 0
+  while k < items.len
+    let item = items[k]
+    k += 1
+    if let Construct(node) = item
+      clean_construct(item, node, out, edits)
+    else
+      out.push(item)
+      if ends_flow(item_op(item))
+        if k < items.len
+          edits.n += 1
+        # The rest cannot run.
+        forget(items, k)
+        break
+  # A branch to the end of the construct it is already at the end of.
+  if out.len > 0
+    let last = out[out.len - 1]
+    let loop_owner = if let h = owner.head then h.op == OP_LOOP else false
+    if let Branch(br, target) = last
+      if target == owner and br.op == OP_BR and not loop_owner
+        out.pop()
+        owner.targets -= 1
+        edits.n += 1
+    elif let Plain(ins) = last
+      if owner.head == null and ins.op == OP_RETURN
+        out.pop()
+        edits.n += 1
+  out
+
+fn has_x(ins: Ins) -> bool
+  match ins.x
+    NoX => false
+    _ => true
+
+# One construct of an arm clean_arm cleans, into out.
+fn clean_construct(item: Item, node: Node, out: List[Item], edits: Count)
+  node.arm = clean_arm(node.arm, node, edits)
+  if let alt = node.alt
+    node.alt = clean_arm(alt, node, edits)
+  let head = node.head ?? Ins(OP_BLOCK)
+  let op = head.op
+  let valued = op == OP_IF and (has_x(head) or head.a != -1)
+  if op == OP_BLOCK or op == OP_LOOP
+    if node.targets == 0
+      out.extend(node.arm)
+      edits.n += 1
+    else
+      out.push(item)
+    return
+  # if
+  if out.len > 0
+    if let Plain(cond) = out[out.len - 1]
+      if cond.op == OP_I32_CONST
+        let taken = const_i32(cond) != 0
+        let none = List[Item]()
+        let arm = if taken then node.arm else node.alt ?? none
+        let other = if taken then node.alt ?? none else node.arm
+        edits.n += 1
+        if node.targets == branches_to(other, node)
+          forget(other, 0)
+          out.pop()
+          out.extend(arm)
+          return
+        if not valued
+          forget(other, 0)
+          out.pop()
+          node.head = Ins(OP_BLOCK, pos: head.pos)
+          node.arm = arm
+          node.alt = null
+          node.else_ins = null
+          out.push(item)
+          return
+  if not valued
+    if let alt = node.alt
+      if alt.len == 0
+        node.alt = null
+        edits.n += 1
+    if node.arm.len == 0
+      if let alt = node.alt
+        edits.n += 1
+        out.push(Item.Plain(Ins(OP_I32_EQZ, pos: head.pos)))
+        node.arm = alt
+        node.alt = null
+    if node.arm.len == 0 and node.alt == null
+      edits.n += 1
+      out.push(Item.Plain(Ins(OP_DROP, pos: head.pos)))
+      return
+  out.push(item)
+
+# False when clean_arm would find nothing to change: one pass with no tree,
+# looking for what its rules need. A branch that ends the flow with code
+# after it, a block or loop no branch goes to, an if after a constant or
+# with an empty arm, a br to the construct it ends, or a return that ends
+# the function. True as well for anything to_tree would have to judge.
+fn may_restructure(body: List[Ins]) -> bool
+  # Branches to each open construct, innermost last.
+  let targets = List[i32]()
+  let kinds = List[i32]()
+  for i in 0..body.len
+    let ins = body[i]
+    let next = if i + 1 < body.len then body[i + 1].op else OP_END
+    let op = ins.op
+    if op == OP_BLOCK or op == OP_LOOP
+      targets.push(0)
+      kinds.push(op)
+    elif op == OP_IF
+      if (i > 0 and body[i - 1].op == OP_I32_CONST) or next == OP_ELSE or next == OP_END
+        return true
+      targets.push(0)
+      kinds.push(OP_IF)
+    elif op == OP_ELSE
+      if kinds.len == 0 or next == OP_END
+        return true
+    elif op == OP_END
+      if kinds.len == 0
+        return true
+      let count = targets.pop()
+      let kind = kinds.pop()
+      if count == 0 and kind != OP_IF
+        return true
+    elif op == OP_BR_TABLE
+      for d in x_ints(ins)
+        let at = targets.len - 1 - d
+        if at < -1
+          return true
+        if at >= 0
+          targets[at] += 1
+      if next != OP_END and next != OP_ELSE
+        return true
+    elif op == OP_BR or op == OP_BR_IF
+      let at = targets.len - 1 - ins.a
+      if at < -1
+        return true
+      if at >= 0
+        targets[at] += 1
+      if op == OP_BR
+        let innermost_loop = kinds.len > 0 and kinds[kinds.len - 1] == OP_LOOP
+        if next == OP_END or next == OP_ELSE
+          if ins.a == 0 and not innermost_loop
+            return true
+        else
+          return true
+    elif op == OP_RETURN or op == OP_UNREACHABLE
+      if (next != OP_END and next != OP_ELSE) or i == body.len - 1
+        return true
+  kinds.len != 0
+
+# The body with its structure cleaned, or None when nothing changed.
+fn restructure(body: List[Ins]) -> List[Ins]?
+  if not may_restructure(body)
+    return None
+  if let root = to_tree(body)
+    let edits = Count()
+    root.arm = clean_arm(root.arm, root, edits)
+    if edits.n > 0
+      return flatten(root)
+  None
+
+# One arm of forward_locals: the function's root (0), a construct's arm, or
+# an else arm.
+struct Arm
+  end: i32
+  parent: i32
+  # The locals a loop writes, for a loop's arm.
+  loop_writes: Set[i32]? = null
+
+# After `const c; local.set L`, or `local.get P; local.set L` where nothing
+# writes P (a parameter, say), a read of L further on in the same arm is
+# that constant or that read of P, up to the next write of L. A loop that
+# writes L ends the search before it: its next pass would read the new value.
+fn forward_locals(f: Func) -> bool
+  let body = f.body
+  let n = f.all_locals.len
+  let params = f.params.len
+  # Only a local set right after a constant or a read can be forwarded.
+  let candidate = i32[n]
+  mut candidates = 0
+  for s in 1..body.len
+    let set = body[s]
+    if set.op != OP_LOCAL_SET or set.a < params or candidate[set.a] != 0
+      continue
+    let before = body[s - 1].op
+    if before == OP_I32_CONST or before == OP_I64_CONST or before == OP_LOCAL_GET
+      candidate[set.a] = 1
+      candidates += 1
+  if candidates == 0
+    return false
+  let arm_of = i32[body.len]
+  let arms = List[Arm]()
+  arms.push(Arm(body.len, -1))
+  let stack = List[i32]()
+  stack.push(0)
+  # The occurrences of each candidate.
+  let occurrences = Map[i32, List[i32]]()
+  let written = i32[n]
+  for i in 0..body.len
+    let ins = body[i]
+    let op = ins.op
+    if op == OP_ELSE
+      let then_arm = stack.pop()
+      arms[then_arm].end = i
+      arms.push(Arm(body.len, arms[then_arm].parent))
+      stack.push(arms.len - 1)
+      arm_of[i] = stack[stack.len - 1]
+      continue
+    if op == OP_END
+      arms[stack.pop()].end = i
+      arm_of[i] = if stack.len > 0 then stack[stack.len - 1] else 0
+      continue
+    arm_of[i] = stack[stack.len - 1]
+    if opens(op)
+      arms.push(Arm(body.len, stack[stack.len - 1], if op == OP_LOOP then Set[i32]() else null))
+      stack.push(arms.len - 1)
+    elif is_local(op)
+      let local = ins.a
+      if op != OP_LOCAL_GET
+        written[local] = 1
+      if candidate[local] == 0
+        continue
+      if let at = occurrences.find(local)
+        at.push(i)
+      else
+        let at = List[i32]()
+        at.push(i)
+        occurrences[local] = at
+      if op != OP_LOCAL_GET
+        for a in stack
+          if let writes = arms[a].loop_writes
+            writes.add(local)
+  # The occurrences of each local passed so far.
+  let seen = i32[n]
+  # The index of a local.get, and what it reads instead.
+  let replace = Map[i32, Ins]()
+  for s in 0..body.len
+    let set = body[s]
+    if not is_local(set.op)
+      continue
+    let local = set.a
+    if candidate[local] == 0
+      continue
+    let k = seen[local]
+    seen[local] += 1
+    if set.op != OP_LOCAL_SET or local < params or s == 0
+      continue
+    let source = replace.get_or(s - 1, body[s - 1])
+    let constant = source.op == OP_I32_CONST or source.op == OP_I64_CONST
+    # (A copy of a local that is written elsewhere would keep both alive.)
+    let copy = source.op == OP_LOCAL_GET and written[source.a] == 0
+    if not constant and not copy
+      continue
+    let home = arm_of[s]
+    let end = arms[home].end
+    let at = occurrences[local]
+    for j in k + 1..at.len
+      let g = at[j]
+      if g >= end or body[g].op != OP_LOCAL_GET
+        break
+      # A loop entered since the set that writes L: its next pass reads the new value.
+      mut carried = false
+      mut a = arm_of[g]
+      while a != home and a > 0
+        if let writes = arms[a].loop_writes
+          if writes.has(local)
+            carried = true
+            break
+        a = arms[a].parent
+      if carried
+        break
+      replace[g] = source
+  if replace.len == 0
+    return false
+  # The read becomes the source, at the read's place in the code.
+  let out = List[Ins]()
+  for i, ins in body
+    if let source = replace.find(i)
+      out.push(source.at(ins.pos))
+    else
+      out.push(ins)
+  f.body = out
+  true
+
+# Drops locals nothing reads or writes, and renumbers the rest.
+pub fn drop_unused_locals(f: Func)
+  let n = f.all_locals.len
+  let used = i32[n]
+  for ins in f.body
+    if is_local(ins.op) and ins.a >= 0 and ins.a < n
+      used[ins.a] = 1
+  let map = i32[n]
+  let kept = List[Local]()
+  for i, loc in f.all_locals
+    if i < f.params.len or used[i] != 0
+      map[i] = kept.len
+      kept.push(loc)
+  if kept.len == n
+    return
+  let out = List[Ins]()
+  for ins in f.body
+    out.push(if is_local(ins.op) then ins.with_a(map[ins.a]) else ins)
+  f.body = out
+  f.all_locals = kept
+
+# Locals nothing reads: their writes can go.
+fn dead_locals_of(f: Func) -> i32[]
+  let n = f.all_locals.len
+  let read = i32[n]
+  for ins in f.body
+    if ins.op == OP_LOCAL_GET and ins.a >= 0 and ins.a < n
+      read[ins.a] = 1
+  let dead = i32[n]
+  for i in f.params.len..n
+    if read[i] == 0
+      dead[i] = 1
+  dead
+
+# Code with no line of its own counts as the line before it (inlined
+# library code, say). Spell that out first, so removing or merging the
+# instruction that carried a line cannot hand its followers to an earlier line.
+fn pin_lines(f: Func)
+  mut mark: Pos? = null
+  let out = List[Ins]()
+  for ins in f.body
+    if ins.pos != null
+      mark = ins.pos
+      out.push(ins)
+    elif mark != null
+      out.push(ins.at(mark))
+    else
+      out.push(ins)
+  f.body = out
+
+fn is_zero(ins: Ins) -> bool
+  match ins.x
+    Int(v) => v == 0
+    Num(v) => v.to_bits() == 0
+    _ => false
+
+# Locals start at zero, so setting one to zero in the function's own
+# straight-line code, before anything has read or written it, does nothing.
+# Only once inlining is over: a copy of the function inside a loop needs it.
+fn drop_zero_inits(f: Func)
+  let touched = Set[i32]()
+  let out = List[Ins]()
+  mut depth = 0
+  for ins in f.body
+    if depth == 0 and ins.op == OP_LOCAL_SET and ins.a >= f.params.len and not touched.has(ins.a) and out.len > 0
+      let prev = out[out.len - 1]
+      if is_const(prev.op) and is_zero(prev)
+        out.pop()
+        touched.add(ins.a)
+        continue
+    if opens(ins.op)
+      depth += 1
+    elif ins.op == OP_END
+      depth -= 1
+    if is_local(ins.op)
+      touched.add(ins.a)
+    out.push(ins)
+  f.body = out
+
+# The Wasm number type locals of a type are kept in, which locals of the
+# same one may share; "" for any other (src/compiler/lower.js wasmValType).
+pub fn slot_type(t: Type) -> string
+  match repr_type(t)
+    I32, U32, Bool, View(_, _), Enum(_) => "i32"
+    I64, U64 => "i64"
+    F32 => "f32"
+    F64 => "f64"
+    _ => ""
+
+struct Range
+  local: i32
+  key: string
+  start: i32
+  end: i32
+
+struct Busy
+  end: i32
+  slot: i32
+  key: string
+
+struct LoopSpan
+  start: i32
+  end: i32
+
+const NO_ARM = -2147483648
+
+fn innermost(arms: List[List[i32]], i: i32) -> i32
+  let stack = arms[i]
+  if stack.len > 0 then stack[stack.len - 1] else NO_ARM
+
+# Locals of one Wasm number type whose values are never needed at the same
+# time share one slot. Unrolled and inlined code makes a local per copy;
+# most live for a few instructions.
+#
+# A local's range runs from its first write to its last use, in code order.
+# It starts at function entry instead when that first write might not run
+# before a read (the read would see the zero every local starts with): only
+# a write directly in the arm that holds every use of the local is sure to.
+# A range that touches a loop covers the whole loop, so a value carried from
+# one pass to the next survives, unless the local is written first thing on
+# every pass: directly in the loop's own arm, before any use in it.
+fn coalesce_locals(f: Func)
+  let body = f.body
+  let n = f.all_locals.len
+  let keys = List[string]()
+  mut keyed = 0
+  for i, loc in f.all_locals
+    let key = if i < f.params.len then "" else slot_type(loc.ty)
+    keys.push(key)
+    if key.len > 0
+      keyed += 1
+  if keyed < 2
+    return
+  # Each instruction's enclosing arms, innermost last; an arm is a header
+  # index (else arms are -index-1).
+  let arms = List[List[i32]]()
+  let none = List[i32]()
+  let loops = List[LoopSpan]()
+  let stack = List[i32]()
+  let occurrences = List[List[i32]]()
+  for _ in 0..n
+    occurrences.push(List[i32]())
+  # Accesses between two changes of the stack share one copy of it.
+  mut shared = none
+  mut is_shared = false
+  for i, ins in body
+    arms.push(none)
+    if ins.op == OP_ELSE
+      stack[stack.len - 1] = -stack[stack.len - 1] - 1
+      is_shared = false
+    if ins.op == OP_END
+      is_shared = false
+      if stack.len > 0
+        let open = stack.pop()
+        if open >= 0 and open < body.len and body[open].op == OP_LOOP
+          loops.push(LoopSpan(open, i))
+    if opens(ins.op)
+      stack.push(i)
+      is_shared = false
+    elif is_local(ins.op) and keys[ins.a].len > 0
+      if not is_shared
+        shared = stack[0..stack.len]
+        is_shared = true
+      arms[i] = shared
+      occurrences[ins.a].push(i)
+  let ranges = List[Range]()
+  for local in 0..n
+    let at = occurrences[local]
+    if keys[local].len == 0 or at.len == 0
+      continue
+    # The deepest arm holding every use.
+    mut common = arms[at[0]]
+    for i in at
+      mut k = 0
+      let mine = arms[i]
+      while k < common.len and k < mine.len and common[k] == mine[k]
+        k += 1
+      common = common[0..k]
+    let first = at[0]
+    let common_last = if common.len > 0 then common[common.len - 1] else NO_ARM
+    mut start = if body[first].op != OP_LOCAL_GET and innermost(arms, first) == common_last and arms[first].len == common.len then first else -1
+    mut end = at[at.len - 1]
+    mut changed = true
+    while changed
+      changed = false
+      for lp in loops
+        if end < lp.start or start > lp.end
+          continue
+        let inside = at.filter(fn(i) => i > lp.start and i < lp.end)
+        let fresh_each_pass = inside.len > 0 and body[inside[0]].op != OP_LOCAL_GET and innermost(arms, inside[0]) == lp.start and start > lp.start and end < lp.end
+        if fresh_each_pass
+          continue
+        if start > lp.start or end < lp.end
+          start = min(start, lp.start)
+          end = max(end, lp.end)
+          changed = true
+    ranges.push(Range(local, keys[local], start, end))
+  # Linear scan: the earliest-starting range takes the slot freed longest ago.
+  ranges.sort_by(fn(a, b) => a.start < b.start or (a.start == b.start and a.local < b.local))
+  let slot_of = Map[i32, i32]()
+  let busy = List[Busy]()
+  let free = Map[string, List[i32]]()
+  for r in ranges
+    mut k = busy.len - 1
+    while k >= 0
+      if busy[k].end < r.start
+        let done = busy.remove(k)
+        if not free.has(done.key)
+          free[done.key] = List[i32]()
+        free[done.key].push(done.slot)
+      k -= 1
+    mut slot = r.local
+    if r.start >= 0
+      if let slots = free.find(r.key)
+        if slots.len > 0
+          slot = slots.remove(0)
+    slot_of[r.local] = slot
+    busy.push(Busy(r.end, slot, r.key))
+  mut moved = false
+  for local, slot in slot_of
+    if local != slot
+      moved = true
+  if not moved
+    return
+  let out = List[Ins]()
+  for ins in body
+    if is_local(ins.op) and slot_of.has(ins.a)
+      out.push(ins.with_a(slot_of[ins.a]))
+    else
+      out.push(ins)
+  f.body = out
+  drop_unused_locals(f)
+
+# final: no more inlining will copy this function elsewhere; slots: let
+# locals of one number type share slots.
+pub fn cleanup_function(f: Func, final: bool, slots: bool)
+  pin_lines(f)
+  # Each step makes a new body when it changes something, so a step can
+  # skip the very body it last left as it was: it would leave it so again.
+  mut peephole_done = false
+  mut shape_done = false
+  for round in 0..12
+    mut changed = forward_locals(f)
+    if changed
+      peephole_done = false
+      shape_done = false
+    if not peephole_done
+      if let body = peephole(f.body, dead_locals_of(f))
+        f.body = body
+        changed = true
+        shape_done = false
+      else
+        peephole_done = true
+    if not shape_done
+      if let shaped = restructure(f.body)
+        if shaped.len != f.body.len
+          changed = true
+        f.body = shaped
+        peephole_done = false
+      else
+        shape_done = true
+    if not changed
+      break
+  if final
+    drop_zero_inits(f)
+  drop_unused_locals(f)
+  if final and slots
+    coalesce_locals(f)

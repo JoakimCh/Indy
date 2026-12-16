@@ -1821,6 +1821,8 @@ print((leaf ?? a).value)     # 1
 
 When one side of an `if` or `match` that gives a value is `null`, the others' `T` becomes a `T?`: `if found then n else null` is an `i32?`.
 
+A number literal where a `T?` of a number is wanted is that number, as it would be where the `T` is wanted: `return 0` in a function that returns `i64?` gives `Some` of the `i64` 0, and `let scale: f32? = 0.5` holds an `f32`.
+
 `== null` and `!= null` test presence, as `is_none()` and `is_some()` do. They do not unlock the fields. Follow them with `if let` when you need the value.
 
 A `T?` of a string, struct, array, function value, or `Extern` is stored as a reference that may be null, so it costs nothing over the `T`. A `T?` of a number is a small struct, unless the optimizer can keep it in locals. Only the reference kinds can cross to JavaScript, where a missing value is `null`.

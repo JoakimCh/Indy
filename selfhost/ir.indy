@@ -141,11 +141,15 @@ pub struct Func
   # A lambda's code has the signature type its closures name.
   sig_key: string? = null
   body: List[Ins] = List[Ins]()
-  # The locals after the parameters.
+  # The locals after the parameters, which the assembler reads.
   locals: List[Local] = List[Local]()
   # The parameters' names, for the name section.
   param_names: List[string?] = List[string?]()
   type_idx: i32 = -1
+  # Every local, the parameters first: what the passes read and change.
+  all_locals: List[Local] = List[Local]()
+  # A helper with a try_table, which no pass rewrites or inlines.
+  opaque: bool = false
 
 pub struct Module
   heap_types: List[HeapType] = List[HeapType]()

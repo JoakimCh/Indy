@@ -473,15 +473,20 @@ export function lower(program, ctx, optimize, checkOnly = false) {
   }
   const usesArena = funcIris.some((fn) => fn.name.startsWith(`${ARENA_MODULE}.`));
 
-  if (optimize) {
-    // What the module exports; anything they cannot reach is dropped.
-    const roots = new Set([...extraExports, ...extraRoots]);
-    for (const name of definedOrder) {
-      const info = ctx.funcs.get(name);
-      if (info.exported) roots.add(exportAs.get(name) ?? name);
-    }
-    funcIris = optimizeFunctions(funcIris, heapTypes, roots, wasmValType, { small: optimize === "size" });
+  // What the module exports; anything they cannot reach is dropped.
+  const roots = new Set([...extraExports, ...extraRoots]);
+  for (const name of definedOrder) {
+    const info = ctx.funcs.get(name);
+    if (info.exported) roots.add(exportAs.get(name) ?? name);
   }
+  // The functions as the passes find them, for scripts/test_selfhost_passes.mjs.
+  const passInput = ctx.capturePasses ? {
+    functions: funcIris.map((fn) => ({ ...fn, body: fn.body.slice(), allLocals: fn.allLocals.slice(), locals: fn.allLocals.slice(fn.params.length) })),
+    roots: [...roots],
+    optimize: !!optimize,
+    small: optimize === "size",
+  } : undefined;
+  if (optimize) funcIris = optimizeFunctions(funcIris, heapTypes, roots, wasmValType, { small: optimize === "size" });
   {
     funcIris = retainUsedLibraryFunctions(funcIris);
     funcIris.forEach(({ name }, index) => funcIndex.set(name, index));
@@ -587,6 +592,7 @@ export function lower(program, ctx, optimize, checkOnly = false) {
     asyncExports,
     stringConsts: [...stringConsts.keys()],
     functions: funcIris,
+    passInput,
     // A try_table catches what JavaScript throws, through WebAssembly.JSTag.
     tags: funcIris.some((fn) => fn.body.some((ins) => ins.op === OP["try_table"])) ? [{ module: "indy:panic", name: "tag", key: "indy:panic.tag", params: ["externref"] }] : [],
     exports,

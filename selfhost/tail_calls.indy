@@ -1,0 +1,151 @@
+# Tail calls: src/compiler/tail-calls.js in Indy. A call whose result is
+# the function's own result, with nothing left to do after it, becomes
+# return_call (or return_call_ref through a function value): the caller's
+# frame is dropped before the callee runs, so mutual recursion and
+# recursion through function values run in constant stack. Runs last, on
+# the finished instructions.
+from types import Type, repr_type, type_key
+from ops import OP_BLOCK, OP_LOOP, OP_IF, OP_ELSE, OP_END, OP_BR, OP_RETURN, OP_LOCAL_GET, OP_LOCAL_SET, OP_CALL, OP_CALL_REF, OP_RETURN_CALL, OP_RETURN_CALL_REF
+from ir import Ins, HeapKind, HeapType, Func
+from cleanup import opens
+
+# The Wasm value type of a type, as a key to compare: "?" when it has none
+# the back end can name (src/compiler/lower.js wasmValType throws).
+fn val_key(t0: Type) -> string
+  let t = repr_type(t0)
+  if let Nullable(inner) = t
+    return match inner
+      Struct(_), Array(_, _), Tuple(_) => "ref null " + type_key(inner)
+      Str, Extern => "externref"
+      _ => "?"
+  match t
+    I32, U32, Bool, View(_, _), Enum(_) => "i32"
+    I64, U64 => "i64"
+    F32 => "f32"
+    F64 => "f64"
+    Str, Extern => "externref"
+    Struct(_), Array(_, _), Tuple(_) => "ref " + type_key(t)
+    Void => "null"
+    _ => "?"
+
+# A key for a list of result types, or "?" when one has none.
+fn result_key(types: List[Type]) -> string
+  mut out = "["
+  for t in types
+    let key = val_key(t)
+    if key == "?"
+      return "?"
+    out += key + ","
+  out + "]"
+
+fn return_key(t: Type) -> string
+  match t
+    Void => result_key(List[Type]())
+    Tuple(elements) => result_key(elements)
+    _ => result_key([t])
+
+struct Frame
+  op: i32
+  waiting: List[i32] = List[i32]()
+
+# Where control goes from each instruction that leaves a construct: for an
+# else, the end of its if; for a br, the end of the block it leaves (-1 for
+# a loop, which a br jumps back to, and for anything else).
+fn jumps(body: List[Ins]) -> i32[]
+  let target = i32[body.len]
+  for i in 0..body.len
+    target[i] = -1
+  let open = List[Frame]()
+  for i, ins in body
+    if opens(ins.op)
+      open.push(Frame(ins.op))
+    elif ins.op == OP_ELSE
+      if open.len > 0
+        open[open.len - 1].waiting.push(i)
+    elif ins.op == OP_BR
+      let at = open.len - 1 - ins.a
+      if at >= 0 and at < open.len and open[at].op != OP_LOOP
+        open[at].waiting.push(i)
+    elif ins.op == OP_END
+      if open.len > 0
+        let frame = open.pop()
+        for from_at in frame.waiting
+          target[from_at] = i
+  target
+
+# For each position p, whether running from just before instruction p
+# returns from the function with whatever is on the stack, doing nothing
+# else: p is past the end, or there is a return, an end, an else, or a br
+# out of a block, from which the same holds.
+fn exits_from(body: List[Ins], target: i32[]) -> i32[]
+  let exits = i32[body.len + 1]
+  exits[body.len] = 1
+  # Going backwards, where an else or a br goes is always already done.
+  mut p = body.len - 1
+  while p >= 0
+    let op = body[p].op
+    if op == OP_RETURN
+      exits[p] = 1
+    elif op == OP_END
+      exits[p] = exits[p + 1]
+    elif op == OP_ELSE or op == OP_BR
+      let end = target[p]
+      exits[p] = if end >= 0 then exits[end + 1] else 0
+    p -= 1
+  exits
+
+# Whether running from p returns the value in local index, doing nothing
+# else on the way: the inliner leaves a call's result in a local and
+# branches to where the local is read and returned.
+fn returns_local(body: List[Ins], start: i32, index: i32, target: i32[], exits: i32[]) -> bool
+  mut p = start
+  while p < body.len
+    let ins = body[p]
+    if ins.op == OP_LOCAL_GET
+      return ins.a == index and exits[p + 1] != 0
+    if ins.op == OP_END
+      p += 1
+    elif ins.op == OP_ELSE or ins.op == OP_BR
+      let end = target[p]
+      if end < 0
+        return false
+      p = end + 1
+    else
+      return false
+  false
+
+fn in_tail(body: List[Ins], i: i32, own: string, target: i32[], exits: i32[]) -> bool
+  if exits[i + 1] != 0
+    return true
+  # call f; local.set r; ... local.get r; return
+  if own == "[]" or i + 1 >= body.len
+    return false
+  let next = body[i + 1]
+  next.op == OP_LOCAL_SET and returns_local(body, i + 2, next.a, target, exits)
+
+# Rewrites the tail calls of every function. A call becomes a tail call
+# only when the callee gives exactly what the caller does.
+pub fn use_tail_calls(functions: List[Func], heap_types: List[HeapType])
+  let returns = Map[string, string]()
+  for f in functions
+    returns[f.name] = return_key(f.return_type)
+  for f in functions
+    let own = returns[f.name]
+    # A call in an opaque helper may be inside a try_table, which a tail call would leave.
+    if own == "?" or f.opaque
+      continue
+    let body = f.body
+    let target = jumps(body)
+    let exits = exits_from(body, target)
+    # A new instruction, not a changed one: inlining shares them between functions.
+    for i in 0..body.len
+      let ins = body[i]
+      if ins.op == OP_CALL
+        if let Name(callee) = ins.x
+          if returns.get_or(callee, "?") == own and in_tail(body, i, own, target, exits)
+            body[i] = Ins(OP_RETURN_CALL, ins.a, ins.b, ins.x, ins.pos)
+      elif ins.op == OP_CALL_REF
+        if ins.a >= 0 and ins.a < heap_types.len
+          let sig = heap_types[ins.a]
+          if sig.kind == HeapKind.FUNC and result_key(sig.results) == own and in_tail(body, i, own, target, exits)
+            body[i] = Ins(OP_RETURN_CALL_REF, ins.a, ins.b, ins.x, ins.pos)

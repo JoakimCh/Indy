@@ -7,6 +7,7 @@
 from types import Type, set_null_rep, reset_types
 from ir import Pos, X, Ins, Field, HeapKind, HeapType, Import, Tag, Memory, Export, Literal, Global, Data, Local, Func, Module, LineMark
 from assemble import assemble, AssembleOptions, Assembled
+from passes import run_passes
 
 mut built: Module = Module()
 mut stack: List[Type] = List[Type]()
@@ -20,9 +21,12 @@ mut pos: Pos? = null
 mut current: Func = Func("", List[Type](), Type.Void)
 mut result: Assembled = Assembled(Bytes())
 
+mut roots: Set[string] = Set[string]()
+
 export fn begin()
   built = Module()
   stack = List[Type]()
+  roots = Set[string]()
   reset_types()
 
 fn pop() -> Type
@@ -182,10 +186,28 @@ export fn func_begin(name: string, params: i32, extra: i32, sig_key: string)
   built.functions.push(current)
 
 export fn param_name(name: string, has: bool)
-  current.param_names.push(if has then name else null)
+  let local = Local(if has then name else null, current.params[current.param_names.len])
+  current.param_names.push(local.name)
+  current.all_locals.push(local)
 
 export fn local(name: string, has: bool)
-  current.locals.push(Local(if has then name else null, pop()))
+  let local = Local(if has then name else null, pop())
+  current.locals.push(local)
+  current.all_locals.push(local)
+
+# The function being built is an opaque helper, which no pass changes.
+export fn opaque()
+  current.opaque = true
+
+# ---- Passes
+
+# A function an optimized build exports.
+export fn root(name: string)
+  roots.add(name)
+
+# Runs the passes (passes.indy) on the functions built.
+export fn passes(optimize: bool, small: bool)
+  run_passes(built, optimize, roots, small)
 
 export fn at(line: i32, col: i32, file: string, has_file: bool)
   pos = Pos(line, col, if has_file then file else null)

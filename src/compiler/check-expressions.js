@@ -864,7 +864,9 @@ const COMPARISONS = new Set(["==", "!=", "<", ">", "<=", ">="]);
 export function binaryTypes(expr, env, ctx, tools, expected) {
   // An integer literal takes its type from the other operand, or from the
   // surrounding expression when both sides are literals.
-  const context = INTEGER_BINARY.has(expr.op) && (isInt(expected) || expected?.kind === "f32") ? expected : null;
+  // An i64? expected is an i64 here: the value becomes Some of it.
+  const wanted = optionArg(expected, ctx) ?? expected;
+  const context = INTEGER_BINARY.has(expr.op) && (isInt(wanted) || wanted?.kind === "f32") ? wanted : null;
   const matching = INTEGER_BINARY.has(expr.op) || COMPARISONS.has(expr.op);
   // opt == None: a bare None or Err takes its type from the other side.
   const hint = (t) => (matching && (isInt(t) || t.kind === "f32" || (COMPARISONS.has(expr.op) && t.kind === "struct")) ? t : context);
@@ -886,12 +888,16 @@ export function binaryTypes(expr, env, ctx, tools, expected) {
 
 function checkExpression(expr, env, ctx, tools, expected) {
   switch (expr.kind) {
-    case "IntLit":
+    case "IntLit": {
       if (isInt(expected)) return unwrapNullable(expected);
+      // Where an i64? is expected, 0 is an i64 (and becomes Some(0)).
+      const arg = optionArg(expected, ctx);
+      if (arg && isInt(arg)) return arg;
       return tyI32();
+    }
     case "FloatLit":
-      // A float literal is an f64 unless an f32 is expected.
-      if (unwrapNullable(expected)?.kind === "f32") return tyF32();
+      // A float literal is an f64 unless an f32 (or an f32?) is expected.
+      if (unwrapNullable(expected)?.kind === "f32" || optionArg(expected, ctx)?.kind === "f32") return tyF32();
       return tyF64();
     case "BoolLit":
       return tyBool();
@@ -1430,7 +1436,8 @@ function checkExpression(expr, env, ctx, tools, expected) {
       return fn.returnType;
     }
     case "Unary": {
-      const innerExpected = (expr.op === "-" || expr.op === "~") && (isInt(expected) || expected?.kind === "f32") ? expected : null;
+      const wanted = optionArg(expected, ctx) ?? expected;
+      const innerExpected = (expr.op === "-" || expr.op === "~") && (isInt(wanted) || wanted?.kind === "f32") ? wanted : null;
       const t = typeOfExpr(expr.expr, env, ctx, tools, innerExpected);
       if (expr.op === "not") {
         if (!typeEquals(t, tyBool())) err(`not expects a bool, got ${typeName(t)}`, expr.span);

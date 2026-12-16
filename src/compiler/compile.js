@@ -41,6 +41,7 @@ export function compileProgram(source, options) {
   }
   const ctx = analyze(program);
   ctx.typeInfo = options.typeInfo ?? null;
+  ctx.capturePasses = !!options.capturePasses;
   let ir = null;
   let failure = null;
   try {
