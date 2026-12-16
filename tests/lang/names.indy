@@ -1,0 +1,27 @@
+# Names: a number for each distinct string, and the string back.
+
+fn main()
+  let names = Names()
+  print(names.intern("let"))
+  print(names.intern("x"))
+  print(names.intern("let"))
+  let src = "let total = total + x"
+  print(names.intern_part(src, 4, 9))
+  print(names.intern_part(src, 12, 17))
+  print(names.intern_part(src, 20, 21))
+  print(names.len)
+  print(names[2])
+  print(names.find("total"))
+  print(names.find("tot"))
+  for i in 0..1000
+    names.intern("n\{i % 300}")
+  print(names.len)
+  print(names.intern("n299"))
+  print(names[302])
+  mut all = ""
+  for n in names
+    if n.len < 3
+      all = all + n + " "
+  print(all)
+  print(catch_panic(fn() => names[999]))
+  print(catch_panic(fn() => names.intern_part(src, 5, 99)))

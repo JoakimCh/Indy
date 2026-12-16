@@ -74,9 +74,9 @@ Byte-identical output is a strict test, but the cheapest one to read: any differ
 | Need | For | State |
 |---|---|---|
 | `match` as a jump table | dispatch on node kinds and opcodes | done |
-| `Bytes` | the assembler's output, LEB128 numbers, UTF-8 names | next: a library type over packed `i32[]` words |
-| Interned names | scopes and tables keyed by `i32` | library: a `Map[string, i32]` and a `List[string]`, wrapped |
-| A string builder | WAT text, error messages | measure first: `+` on strings is already a rope in V8 |
+| `Bytes` | the assembler's output, LEB128 numbers, UTF-8 names | done: a library type over packed `i32[]` words |
+| Interned names | scopes and tables keyed by `i32` | done: `Names`, with `intern_part` for the lexer |
+| A string builder | WAT text, error messages | not needed: `+` on strings is a rope in V8, as fast as in JavaScript (measured) |
 | Generic methods on any struct | helpers like `Names.map[U]` | follow-up in the roadmap |
 | Node identity | types and bindings per node | decided: an id on each node, tables indexed by it |
 | Records in linear memory | trees shared between threads | after the port works on one thread |

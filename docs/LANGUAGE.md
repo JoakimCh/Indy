@@ -1254,6 +1254,28 @@ print(b)                  # Bytes(00 61 73 6d 01 00 00 00)
 
 `for byte in b` goes through the bytes in order. The bits of a float, as `Bytes` writes them, are `x.to_bits()`: an `i64` for an `f64`, an `i32` for an `f32`. `f64_from_bits(n)` and `f32_from_bits(n)` turn bits back into a float. Nothing is converted: `1.5.to_bits()` is `0x3FF8_0000_0000_0000`.
 
+### Names
+
+`Names()` gives each distinct string a number, counting from 0 in the order it first sees them, and gives the string back for a number. Tables can then key on an `i32`, or be a `List` indexed by it, as a compiler's tables of variables and types are.
+
+```text
+let names = Names()
+print(names.intern("width"))    # 0
+print(names.intern("height"))   # 1
+print(names.intern("width"))    # 0 again
+print(names[1])                 # height
+```
+
+| Call | Does |
+|---|---|
+| `names.intern(s)` | the number of `s`, giving it the next one if it is new |
+| `names.intern_part(s, start, end)` | the same for `s[start..end]`, without making that string unless the name is new; a range outside `s` panics |
+| `names.find(s)` | `Some(number)` if `s` has one, else `None`; gives none out |
+| `names[n]` | the string with number `n`; a number outside `0..names.len` panics |
+| `names.len` | how many distinct strings it holds |
+
+`for name in names` goes through them in the order they were numbered. `intern_part` suits a lexer, which finds a name as a range of the source: reading the same name again costs a hash and a compare, not a new string.
+
 ### Your own types in [ ] and for
 
 `xs[i]` is short for `xs.get(i)`, and `xs[i] = v` for `xs.set(i, v)`. That works for any struct with those methods:

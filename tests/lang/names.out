@@ -1,0 +1,16 @@
+0
+1
+0
+2
+2
+1
+3
+total
+Some(2)
+None
+303
+302
+n299
+x n0 n1 n2 n3 n4 n5 n6 n7 n8 n9 
+Err(name number 999 is outside 0..303)
+Err(name 5..99 is outside 0..21)

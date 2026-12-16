@@ -1364,6 +1364,81 @@ pub fn Bytes.to_str(self) -> string
     text = text + "\\{self.get(i):02x}"
   text + ")"
 
+# Names: each distinct string gets a number, from 0 in the order first seen,
+# so tables can key on an i32. intern_part takes a name out of a longer
+# text, and makes a new string only the first time it sees that name.
+
+pub struct Names
+  _names: List[string] = List[string]()
+  _hashes: List[i32] = List[i32]()
+  _slots: i32[] = []
+  len: i32 = 0
+
+fn __hash_part(s: string, start: i32, end: i32) -> i32
+  mut h: u32 = 0x811c_9dc5
+  for i in start..end
+    h = (h ^ u32(s[i])) * 0x0100_0193
+  hash_u32(h)
+
+fn __same_part(name: string, s: string, start: i32, end: i32) -> bool
+  if name.len != end - start
+    return false
+  for i in 0..name.len
+    if name[i] != s[start + i]
+      return false
+  true
+
+# The slot for s[start..end]: the one holding its number + 1, or an empty one.
+fn Names._slot(self, s: string, start: i32, end: i32, h: i32) -> i32
+  let mask = self._slots.len - 1
+  mut i = h & mask
+  mut e = self._slots[i]
+  while e != 0 and not (self._hashes[e - 1] == h and __same_part(self._names[e - 1], s, start, end))
+    i = (i + 1) & mask
+    e = self._slots[i]
+  i
+
+pub fn Names.intern(self, s: string) -> i32
+  self.intern_part(s, 0, s.len)
+
+pub fn Names.intern_part(self, s: string, start: i32, end: i32) -> i32
+  if start < 0 or end < start or end > s.len
+    panic("name \\{start}..\\{end} is outside 0..\\{s.len}")
+  # Room for one more at most 3/4 full, so a search ends soon.
+  if (self.len + 1) * 4 > self._slots.len * 3
+    self._slots = i32[max(16, self._slots.len * 2)]
+    let mask = self._slots.len - 1
+    for id in 0..self.len
+      mut i = self._hashes[id] & mask
+      while self._slots[i] != 0
+        i = (i + 1) & mask
+      self._slots[i] = id + 1
+  let h = __hash_part(s, start, end)
+  let i = self._slot(s, start, end, h)
+  let e = self._slots[i]
+  if e != 0
+    return e - 1
+  let id = self.len
+  self._names.push(if start == 0 and end == s.len then s else __substring(s, start, end))
+  self._hashes.push(h)
+  self._slots[i] = id + 1
+  self.len = id + 1
+  id
+
+# The number of s, if it has one.
+pub fn Names.find(self, s: string) -> i32?
+  if self.len == 0
+    return None
+  let i = self._slot(s, 0, s.len, __hash_part(s, 0, s.len))
+  let e = self._slots[i]
+  if e == 0 then None else Some(e - 1)
+
+# The name with number id: names[id].
+pub fn Names.get(self, id: i32) -> string
+  if u32(id) >= u32(self.len)
+    panic("name number \\{id} is outside 0..\\{self.len}")
+  self._names[id]
+
 # Character classes, for the number of a character such as s[i] or 'a'.
 # They cover ASCII: other letters and digits are not counted.
 

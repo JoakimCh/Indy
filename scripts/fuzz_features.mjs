@@ -107,6 +107,13 @@ const helpers = {
     if (i < 0 || i >= b.length) throw new Panic("bytes index " + i + " is outside 0.." + b.length);
     return b[i];
   },
+  nIntern: (nm, s) => {
+    if (!nm.m.has(s)) {
+      nm.m.set(s, nm.a.length);
+      nm.a.push(s);
+    }
+    return nm.m.get(s);
+  },
   showBytes: (b) => "Bytes(" + b.map((x) => x.toString(16).padStart(2, "0")).join(" ") + ")",
   lset: (xs, i, v) => {
     xs[lidx(xs, i)] = v;
@@ -721,6 +728,42 @@ export const featureMethods = {
     return true;
   },
 
+  // Names: interning whole strings and parts of a fixed text, then a
+  // number, a lookup, or a name's length read back.
+  namesStatement(scope, depth) {
+    const TEXT = "ab ba abc b a";
+    const nm = this.fresh("nm");
+    this.line(depth, `let ${nm} = Names()`, `const ${nm} = { m: new Map(), a: [] };`);
+    const ids = [];
+    for (let n = 2 + this.below(5); n > 0; n--) {
+      const id = this.fresh("id");
+      if (this.chance(0.5)) {
+        const x = this.int(scope, 2);
+        this.line(depth, `let ${id} = ${nm}.intern(str(${x.i} & 7))`, `const ${id} = nIntern(${nm}, String(${x.j} & 7));`);
+      } else {
+        const start = this.below(TEXT.length + 1);
+        const end = Math.min(TEXT.length, start + this.below(4));
+        this.line(depth, `let ${id} = ${nm}.intern_part("${TEXT}", ${start}, ${end})`, `const ${id} = nIntern(${nm}, "${TEXT}".slice(${start}, ${end}));`);
+      }
+      ids.push(id);
+    }
+    const v = this.fresh("nv");
+    const form = this.below(4);
+    if (form === 0) {
+      this.line(depth, `let ${v} = ${ids.join(" * 7 + ")}`, `const ${v} = ${ids.join(" * 7 + ")};`);
+    } else if (form === 1) {
+      const x = this.int(scope, 2);
+      this.line(depth, `let ${v} = ${nm}.find(str(${x.i} & 7)).unwrap_or(-1)`, `const ${v} = ${nm}.m.has(String(${x.j} & 7)) ? ${nm}.m.get(String(${x.j} & 7)) : -1;`);
+    } else if (form === 2) {
+      this.line(depth, `let ${v} = ${nm}.len`, `const ${v} = ${nm}.a.length;`);
+    } else {
+      const k = this.int(scope, 2);
+      this.line(depth, `let ${v} = ${nm}[(${k.i} & 0x7FFF_FFFF) % ${nm}.len].len`, `const ${v} = ${nm}.a[((${k.j}) & 0x7fffffff) % ${nm}.a.length].length;`);
+    }
+    scope.ints.push({ name: v, mut: false });
+    return true;
+  },
+
   // Tuples as values: in a List, as Map keys, matched, and compared whole.
   tupleValueStatement(scope, depth, flags) {
     if (flags.inHelper) return false;
@@ -946,6 +989,7 @@ export const featureMethods = {
       [scope.pushable.length ? W.lists * 3 : 0, () => this.listStatement(scope, depth, flags)],
       [W.sets * 2, () => this.setStatement(scope, depth, flags)],
       [W.lists * 2, () => this.bytesStatement(scope, depth, flags)],
+      [W.lists, () => this.namesStatement(scope, depth)],
       [nest && scope.pushable.length ? W.lists : 0, () => {
         // while let over a List that loses a value each time round.
         const xs = this.pick(scope.pushable);
