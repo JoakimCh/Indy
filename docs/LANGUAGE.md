@@ -1347,7 +1347,7 @@ fn main()
   print(p.x)
 ```
 
-Fields are listed in order, indented under `struct`. Build one with `Point(3, 4)` (same order as the fields) or `Point(x: 1, y: 2)` (names, in any order, each field once). You cannot mix the two styles in one constructor.
+Fields are listed in order, indented under `struct`. Build one with `Point(3, 4)` (same order as the fields) or `Point(x: 1, y: 2)` (names, in any order, each field once). The two can mix, as in a function call: values in order first, then by name, so `Point(3, y: 4)` is `Point(3, 4)`. A value without a name cannot come after a named one.
 
 A field can have a default, written after its type. A constructor can leave that field out:
 
@@ -1430,7 +1430,27 @@ fn main()
 
 Indy works out `T` from the arguments, and from the type the result goes into. When it cannot, write the types yourself: `largest[u32](...)`. A plain whole number like `200` takes the type the other values settle on, so for `fn bigger[T](a: T, b: T) -> T` with `n: i64`, `bigger(n, 200)` uses `i64`.
 
-A struct can have type parameters too, and so can its methods. A method can also have type parameters of its own, after its name: `fn List[T].map[U](self, f: fn(T) -> U) -> List[U]`. The names in front of the dot are the method's own: `fn Stack[E].peek(self) -> E` is the same as writing it with `T`.
+A struct can have type parameters too, and so can its methods. A method can also have type parameters of its own, after its name: `fn List[T].map[U](self, f: fn(T) -> U) -> List[U]`. The names in front of the dot are the method's own: `fn Stack[E].peek(self) -> E` is the same as writing it with `T`. A method of a struct without type parameters can have its own too. A parser can keep its first error and give back `null` as whatever its caller returns:
+
+```text
+struct Parser
+  error: string = ""
+
+fn Parser.fail[T](self, message: string) -> T?
+  if self.error.len == 0
+    self.error = message
+  null
+
+fn Parser.number(self, n: i32) -> i32?
+  if n < 0
+    return self.fail("negative")   # T is i32, from the result
+  n
+
+fn main()
+  let p = Parser()
+  print(p.number(-1) ?? 0)   # 0
+  print(p.error)             # negative
+```
 
 ```text
 struct Pair[A, B]

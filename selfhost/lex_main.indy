@@ -20,6 +20,9 @@ export fn token_line(k: i32) -> i32
 export fn token_col(k: i32) -> i32
   last.col[k]
 
+export fn token_end_col(k: i32) -> i32
+  last.end_col(k)
+
 # The token's value as text: a name, a number, an indent, a float's digits,
 # or a string's parts (an interpolation between \u{1} marks, after where it
 # starts) and where the string ends.

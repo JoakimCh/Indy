@@ -1,0 +1,63 @@
+# A plain struct's method can have type parameters of its own, and a T?
+# result takes T from where it goes: a parser's fail gives null for any
+# result type, and keeps the first message.
+struct Parser
+  error: string = ""
+  pos: i32 = 0
+
+fn Parser.fail[T](self, message: string) -> T?
+  if self.error.len == 0
+    self.error = message
+  null
+
+fn Parser.pick[T](self, a: T, b: T) -> T
+  if self.pos > 0 then a else b
+
+# expect gives a token index, or null; `?` on it returns null from a
+# function whose result is a reference.
+fn Parser.expect(self, ok: bool) -> i32?
+  if not ok
+    return self.fail("expected something")
+  self.pos += 1
+  self.pos
+
+fn Parser.word(self, ok: bool) -> string?
+  let at = self.expect(ok)?
+  "word \{at}"
+
+fn Parser.number(self, n: i32) -> i32?
+  if n < 0
+    return self.fail("negative")
+  n * 2
+
+struct Point
+  x: i32
+  y: i32
+  z: i32 = 0
+  label: string = ""
+
+enum Shape
+  Box(w: i32, h: i32, depth: i32)
+  Dot
+
+fn volume(s: Shape) -> i32
+  match s
+    Box(w, h, d) => w * h * d
+    Dot => 0
+
+fn main()
+  let p = Parser()
+  print(p.word(true))
+  print(p.word(false))
+  print(p.error)
+  print(p.number(4))
+  print(p.number(-1))
+  print(p.error)
+  print(p.pick(1, 2))
+  print(p.pick("a", "b"))
+  # Values in order, then by name.
+  let a = Point(1, 2, label: "a")
+  let b = Point(3, y: 4, z: 5)
+  print("\{a.x} \{a.y} \{a.z} \{a.label}")
+  print("\{b.x} \{b.y} \{b.z} \{b.label}")
+  print(volume(Shape.Box(2, 3, depth: 4)))

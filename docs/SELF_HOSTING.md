@@ -50,6 +50,39 @@ Reading the first port's Wasm showed where it lost time, and the source showed w
 
 The port also stopped counting columns: a token's column is its offset minus the offset of its line's start, which removed about forty `col += 1` lines. The Wasm grew from 13 to 15 KB, from the inlining.
 
+## The parser
+
+[`selfhost/parser.indy`](../selfhost/parser.indy) is `parser.js` ported to Indy, about 2,000 lines, making the tree of [`selfhost/ast.indy`](../selfhost/ast.indy): enums with data for types, patterns, expressions and statements (`Expr.Binary(op, left, right, span)`), structs for items, and a span packed in an `i64` (line, column and end column, 21 bits each). Each parse function gives `null` when it fails and `?` passes that up, so the first error is the one reported and parsing stops there, as in `parser.js`. Where `parser.js` tries a reading and catches the error to try another (type arguments in `f[i32](x)`), the Indy parser saves its position and puts it back. A `match` used as a value ends with a dedent that the statement around it still wants as a newline; `parser.js` splices a token in, and the Indy parser turns the dedent it has just read into that newline.
+
+[`selfhost/parse_main.indy`](../selfhost/parse_main.indy) prints a tree as text, and `scripts/test_selfhost.mjs` prints the tree `parser.js` makes the same way: every key, sorted, without the ones that are null or false, so a missing field or a wrong span shows. Both parsers agree on every `.indy` file in the repository and on eight changed copies of each (cut short, or with a token such as `)`, `=>`, ` then ` or an indented new line put in): the same tree, or the same error at the same place. With the lexer's own copies that is 14,760 sources.
+
+`node scripts/bench_parser.mjs` lexes and parses every file that parses, joined into one 298 KB source:
+
+| | `parser.js` | `parser.indy` |
+|---|---|---|
+| Cold: a new process loads the parser and parses once | 260 ms | 133 ms |
+| Warm: best of 20 runs in one process | 72 ms | 53 ms |
+
+A third of the Indy parser's time is the garbage collector, which the optimizer items below are mostly about.
+
+### What the parser asked for
+
+- **`from lexer import Kind, Tokens, lex`** names a module's items for use without the module's name. The lexer became a module, with [`lex_main.indy`](../selfhost/lex_main.indy) as the entry its tests use.
+- **A plain struct's method can have type parameters of its own**, such as `fn Parser.fail[T](self, message: string) -> T?`, and a `T?` result takes `T` from where it goes: `return self.fail("expected )")` gives `null` as an `Expr?` in one function and as an `i32?` in the next.
+- **Values in order, then by name**, in a struct or variant: `Param(name, ty, span: s)` leaves out the fields with defaults in between.
+- **A fix**: `x?` on an `i32?` inside a function whose result is a reference took the value out as if it were a reference too, and the module did not validate.
+- `lexer.js` gives each token its exact end column, so a span's end no longer depends on the token's value (a character literal's end was the length of its code's digits).
+
+### What the optimizer should catch
+
+Found while porting, to do next:
+
+- **Enums with values as one struct per variant.** An enum with values is one Wasm struct holding every variant's fields, so each `Expr` node is as big as all twenty-seven kinds of expression together. A struct per variant, each a subtype of one holding the tag, makes a node as big as its own fields.
+- **An `i32?` result without a struct.** `expect` gives the index of the token it read, or `null`; each call allocates the `Option[i32]` it returns. It can return two values, a flag and the number.
+- **String `==` through the string builtins.** `name == "then"` calls a JavaScript function; `wasm:js-string.equals` is the builtin V8 inlines.
+- **`ref.is_null` compared with 1**, and `b == true` on a `bool`, can be the test itself.
+- In the language: fields every variant of an enum has, such as `span`, read without a `match` (`expr_span` and `stmt_span` are two big ones); and `if let` as an expression.
+
 ## What stays in JavaScript
 
 The compiler becomes a Wasm module with one job: source text in, a module's bytes and a list of errors out. These stay in JavaScript:
@@ -88,7 +121,7 @@ The JavaScript compiler throws a `TypeError` and catches it per statement to rep
 Each step is checked against the JavaScript compiler, which stays the reference until the end.
 
 1. **Lexer.** Done as [the experiment](#the-lexer-experiment): tokens in columns, names numbered. Check: the same tokens as `lexer.js` for every test and example, and for changed copies of them.
-2. **Parser and formatter.** Check: `indy fmt` output identical to the JavaScript formatter's on every file.
+2. **Parser and formatter.** The parser is [done](#the-parser): the same tree as `parser.js`, or the same error, on every file and on changed copies. The formatter is next. Check: `indy fmt` output identical to the JavaScript formatter's on every file. The tree has no node ids yet: they come with the checker, which is what needs them.
 3. **Assembler.** From the IR columns to bytes. Check: byte-identical modules, fed the JavaScript compiler's IR.
 4. **IR passes** (cleanup, optimize, tail calls). Check: identical IR out for the same IR in.
 5. **Checker and emitters**, the largest step. Check: byte-identical modules for every test, example and fuzz program (the fuzzers already make programs by the thousand).
@@ -106,7 +139,8 @@ Byte-identical output is a strict test, but the cheapest one to read: any differ
 | A string builder | WAT text, error messages | not needed: `+` on strings is a rope in V8, as fast as in JavaScript (measured) |
 | `x in [...]`, `s.at(i)` | character classes and look-ahead in the lexer, sets of node kinds in the parser | done |
 | Plain enums as numbers | token and node kinds in tables, ranges of kinds (`kind <= Kind.IDENT`) | done: `i32(k)`, `Kind(n)`, `<` by declaration order |
-| Generic methods on any struct | helpers like `Names.map[U]` | follow-up in the roadmap |
+| Generic methods on any struct | helpers like `Names.map[U]`, the parser's `fail[T]` | done |
+| Selective imports | `from lexer import Kind, Tokens` | done |
 | Node identity | types and bindings per node | decided: an id on each node, tables indexed by it |
 | Records in linear memory | trees shared between threads | after the port works on one thread |
 | Parallel passes | checking and lowering bodies at once | last, on top of shared records |

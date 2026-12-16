@@ -46,6 +46,22 @@ import {
 import { cloneTree } from "./ast.js";
 import { STD_MODULE } from "./std.js";
 
+/**
+ * P(1, 2, z: 3): values given in order and then by name. The ones in order
+ * name the first fields, so the rest of the checker sees only names.
+ */
+function nameLeadingArgs(args, fields, span) {
+  const firstNamed = args.findIndex((a) => a.kind === "LabeledArg");
+  if (firstNamed < 0) return;
+  for (let i = firstNamed; i < args.length; i++) {
+    if (args[i].kind !== "LabeledArg") err("a value without a name cannot come after a named one", args[i].span ?? span);
+  }
+  if (firstNamed === 0 || firstNamed > fields.length || args.slice(0, firstNamed).some((a) => a.kind === "MutArg")) return;
+  for (let i = 0; i < firstNamed; i++) {
+    args[i] = { kind: "LabeledArg", name: fields[i].name, value: args[i], span: args[i].span ?? span, implicit: true };
+  }
+}
+
 /** T, when t is an Option[T] (which T? also is). */
 export function optionArg(t, ctx) {
   if (t?.kind !== "struct") return null;
@@ -649,6 +665,7 @@ function checkVariantArgs(ref, expr, env, ctx, tools, expected) {
   if (expr.args.length !== variant.fields.length) {
     err(`${label} takes ${variant.fields.length} value${variant.fields.length === 1 ? "" : "s"}, got ${expr.args.length}`, expr.span);
   }
+  nameLeadingArgs(expr.args, variant.fields, expr.span);
   const labeled = expr.args.every((a) => a.kind === "LabeledArg");
   if (!labeled && expr.args.some((a) => a.kind === "LabeledArg")) err("mix of labeled and positional values", expr.span);
   const ordered = variant.fields.map((f, i) => {
@@ -996,6 +1013,7 @@ function checkExpression(expr, env, ctx, tools, expected) {
         return typeOfExpr(expr, env, ctx, tools, expected);
       }
       if (!found) err(`unknown struct '${expr.name}'${variantHint(expr.name, ctx) || didYouMean(expr.name, [...ctx.structs.values()].filter((d) => !d.enum && !d.interface && !d.typeArgs).map((d) => d.shortName ?? d.name))}`, expr.span);
+      if (!found.enum && !expr.base) nameLeadingArgs(expr.args, found.ast?.fields ?? found.fields ?? [], expr.span);
       // P(..p, x: 5): p gives each field not named, so p decides the type.
       const baseT = expr.base ? typeOfExpr(expr.base, env, ctx, tools, found.generic ? expected : tyStruct(found.name)) : null;
       const fromBase = baseT?.kind === "struct" && ctx.structs.get(baseT.name);
@@ -1045,7 +1063,7 @@ function checkExpression(expr, env, ctx, tools, expected) {
           seen.add(a.name);
           const field = s.fields.find((f) => f.name === a.name);
           if (!field) err(`unknown field '${a.name}'${didYouMean(a.name, s.fields.map((f) => f.name))}`, a.span);
-          noteType(ctx, a.span, { name: a.name, type: typeName(field.type), owner: typeName(tyStruct(s.name)), field: true });
+          if (!a.implicit) noteType(ctx, a.span, { name: a.name, type: typeName(field.type), owner: typeName(tyStruct(s.name)), field: true });
           const vt = typeOfExpr(a.value, env, ctx, tools, field.type);
           if (!isAssignable(vt, field.type)) {
             err(`field '${a.name}' expects ${typeName(field.type)}, got ${typeName(vt)}`, a.span);

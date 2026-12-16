@@ -1,0 +1,1982 @@
+# The parser of Indy, written in Indy: a port of src/compiler/parser.js.
+# Recursive descent over the tokens of lexer.indy, making the tree of
+# ast.indy. Each parse function gives null when it fails, and `?` passes
+# that up: the first error is kept in the Parser, and parsing stops there,
+# as parser.js stops at the first ParseError. scripts/test_selfhost.mjs
+# checks that both parsers make the same tree, or the same error, for every
+# test and example (through parse_main.indy).
+from lexer import Kind, Tokens, lex, lex_from
+from ast import Span, span_of, span_line, span_col, Type, Format, Part, Param, Arm, Pattern, Expr, Block, ForHeader, Stmt, Bound, FnDef, FieldDef, Variant, InterfaceMethod, StructDef, TypeAlias, ConstDef, VarDef, MemoryDef, Import, Items, Module, expr_span, stmt_span
+
+# How deeply code may nest: brackets, operators in a row, a chain of calls
+# or members, blocks, elif branches, patterns and types each count one
+# level, as in parser.js.
+pub const MAX_NESTING = 256
+
+# A leading not takes in comparisons and everything tighter; x in xs
+# compares like ==.
+const NOT_LEVEL = 3
+const IN_LEVEL = 3
+
+pub struct Parser
+  t: Tokens
+  pos: i32 = 0
+  depth: i32 = 0
+  # Inside a match guard, (x) => is the arm's arrow, not a lambda.
+  in_guard: bool = false
+  # The bounds of the type parameters read since the last item took them.
+  bounds: List[Bound]? = null
+  error: string = ""
+  error_line: i32 = 0
+  error_col: i32 = 0
+
+# A parse of a whole file: the items, or the first error.
+pub struct Parse
+  items: Items?
+  error: string
+  line: i32
+  col: i32
+
+pub fn parse(source: string) -> Parse
+  let t = lex(source)
+  if t.error.len > 0
+    return Parse(null, t.error, t.error_line, t.error_col)
+  let p = Parser(t)
+  let items = p.parse_program()
+  Parse(items, p.error, p.error_line, p.error_col)
+
+# ---- Tokens
+
+# The kind of token k, or EOF outside the tokens.
+fn Parser.kind(self, k: i32) -> Kind
+  if u32(k) < u32(self.t.kind.len) then self.t.kind[k] else Kind.EOF
+
+fn Parser.at(self, kind: Kind) -> bool
+  self.kind(self.pos) == kind
+
+fn Parser.next_is(self, kind: Kind) -> bool
+  self.kind(self.pos + 1) == kind
+
+fn Parser.advance(self) -> i32
+  self.pos += 1
+  self.pos - 1
+
+fn Parser.span(self, k: i32) -> Span
+  span_of(self.t.line[k], self.t.col[k], self.t.end_col(k))
+
+# The text of a name or keyword token.
+fn Parser.name(self, k: i32) -> string
+  self.t.name(k)
+
+fn Parser.at_word(self, word: string) -> bool
+  self.at(Kind.IDENT) and self.name(self.pos) == word
+
+# Keeps the first error, and gives null for the caller to return.
+fn Parser.fail[T](self, message: string, line: i32, col: i32) -> T?
+  if self.error.len == 0
+    self.error = message
+    self.error_line = line
+    self.error_col = col
+  null
+
+fn Parser.fail_at[T](self, message: string, k: i32) -> T?
+  self.fail(message, self.t.line[k], self.t.col[k])
+
+fn Parser.fail_span[T](self, message: string, s: Span) -> T?
+  self.fail(message, span_line(s), span_col(s))
+
+fn Parser.failed(self) -> bool
+  self.error.len > 0
+
+fn Parser.expect(self, kind: Kind, message: string) -> i32?
+  if self.at(kind)
+    return self.advance()
+  self.fail_at(message, self.pos)
+
+# expect, with parser.js's message for a token it names no message for.
+fn Parser.expect_kind(self, kind: Kind) -> i32?
+  if self.at(kind)
+    return self.advance()
+  self.fail_at("expected \{kind}, got \{self.kind(self.pos)}", self.pos)
+
+# One level deeper, until the caller takes it back off depth.
+fn Parser.deeper(self, k: i32) -> i32?
+  self.depth += 1
+  if self.depth > MAX_NESTING
+    self.depth -= 1
+    return self.fail_at("this is nested too deeply: Indy allows 256 levels of brackets, operators in a row, calls in a chain and blocks. Split it up with let or a function", k)
+  self.depth
+
+# The newline after an if, elif, or while condition; a lone = there is a
+# comparison meant as ==.
+fn Parser.end_condition(self, word: string) -> i32?
+  if self.at(Kind.EQ)
+    return self.fail_at("= gives a variable a new value; to compare in \{word}, write ==", self.pos)
+  self.expect(Kind.NEWLINE, "expected newline after \{word}")
+
+fn Parser.skip_newlines(self)
+  while self.at(Kind.NEWLINE)
+    self.pos += 1
+
+# The end of a simple statement: a new line, or a lambda's body that just ended.
+fn Parser.end_statement(self, message: string) -> i32?
+  if self.kind(self.pos - 1) == Kind.DEDENT and not self.at(Kind.NEWLINE)
+    return 0
+  self.expect(Kind.NEWLINE, message)
+
+# ---- Names
+
+fn is_builtin_type_name(name: string) -> bool
+  name in ["i32", "i64", "u32", "u64", "f32", "f64", "bool", "string", "Extern"]
+
+fn is_number_type_name(name: string) -> bool
+  name in ["i32", "i64", "u32", "u64", "f32", "f64"]
+
+fn starts_capital(name: string) -> bool
+  name.at(0) in ['A'..='Z']
+
+fn looks_like_type_name(name: string) -> bool
+  is_builtin_type_name(name) or starts_capital(name)
+
+# The part after the last dot: Shape for geo.Shape.
+fn last_part(name: string) -> string
+  mut i = name.len - 1
+  while i >= 0 and name[i] != '.'
+    i -= 1
+  if i < 0 then name else name[i + 1..]
+
+# True if a parsed type is surely a type, not a variable: xs.map[string] but not fs[i].
+fn surely_type(t: Type) -> bool
+  match t
+    Named(name, _, _) => looks_like_type_name(last_part(name))
+    _ => true
+
+# Only capitals (Point, List[Point]) could also be constants (m[SIGMA[s]]):
+# a single one of those stays an index, and the checker decides.
+fn certain_type(t: Type) -> bool
+  match t
+    Named(name, args, _) => is_builtin_type_name(name) or args.any(fn(a) => certain_type(a))
+    _ => true
+
+fn sure_type(t: Type) -> bool
+  match t
+    Named(name, args, _) => looks_like_type_name(last_part(name)) and args.all(fn(a) => sure_type(a))
+    _ => true
+
+fn binary_level(k: Kind) -> i32
+  match k
+    Kind.OR => 1
+    Kind.AND => 2
+    Kind.EQEQ, Kind.NE, Kind.LT, Kind.GT, Kind.LE, Kind.GE => 3
+    Kind.PIPE => 4
+    Kind.CARET => 5
+    Kind.AMP => 6
+    Kind.SHL, Kind.SHR, Kind.USHR => 7
+    Kind.PLUS, Kind.MINUS => 8
+    Kind.STAR, Kind.SLASH, Kind.PERCENT => 9
+    _ => 0
+
+fn binary_op(k: Kind) -> string
+  match k
+    Kind.OR => "or"
+    Kind.AND => "and"
+    Kind.EQEQ => "=="
+    Kind.NE => "!="
+    Kind.LT => "<"
+    Kind.GT => ">"
+    Kind.LE => "<="
+    Kind.GE => ">="
+    Kind.PIPE => "|"
+    Kind.CARET => "^"
+    Kind.AMP => "&"
+    Kind.SHL => "<<"
+    Kind.SHR => ">>"
+    Kind.USHR => ">>>"
+    Kind.PLUS => "+"
+    Kind.MINUS => "-"
+    Kind.STAR => "*"
+    Kind.SLASH => "/"
+    Kind.PERCENT => "%"
+    _ => ""
+
+# The operator of `x += y` and the like, or "".
+fn compound_op(k: Kind) -> string
+  match k
+    Kind.PLUS_EQ => "+="
+    Kind.MINUS_EQ => "-="
+    Kind.STAR_EQ => "*="
+    Kind.SLASH_EQ => "/="
+    Kind.PERCENT_EQ => "%="
+    Kind.AMP_EQ => "&="
+    Kind.PIPE_EQ => "|="
+    Kind.CARET_EQ => "^="
+    Kind.SHL_EQ => "<<="
+    Kind.SHR_EQ => ">>="
+    Kind.USHR_EQ => ">>>="
+    _ => ""
+
+fn is_literal_default(e: Expr) -> bool
+  match e
+    Int(_, _) => true
+    Float(_, _) => true
+    Bool(_, _) => true
+    Null(_) => true
+    Str(parts, _) => parts.all(fn(p) => is_text(p))
+    Unary(op, inner, _) => op == "-" and is_number_literal(inner)
+    ArrayLit(elements, _) => elements.len == 0
+    Ident(name, _, _) => name == "None"
+    _ => false
+
+fn is_text(p: Part) -> bool
+  match p
+    Text(_) => true
+    _ => false
+
+fn is_number_literal(e: Expr) -> bool
+  match e
+    Int(_, _) => true
+    Float(_, _) => true
+    _ => false
+
+# The expression an expression statement holds.
+fn stmt_expr(st: Stmt) -> Expr?
+  match st
+    ExprStmt(e, _) => e
+    _ => null
+
+fn block_of(st: Stmt) -> Block
+  let stmts = List[Stmt]()
+  stmts.push(st)
+  Block(stmts, stmt_span(st))
+
+fn one_pattern(p: Pattern) -> List[Pattern]
+  let patterns = List[Pattern]()
+  patterns.push(p)
+  patterns
+
+# ---- Strings
+
+# "\{price:.2}": an interpolation may end in a format after a colon that is
+# outside any brackets: [<>^][0][width][.digits][x X b o].
+fn split_format(text: string) -> (string, Format?)
+  mut depth = 0
+  mut at = -1
+  mut i = 0
+  let n = text.len
+  while i < n
+    let c = text[i]
+    if c in ['(', '[', '{']
+      depth += 1
+    elif c in [')', ']', '}']
+      depth -= 1
+    elif c == '"'
+      i += 1
+      while i < n and text[i] != '"'
+        if text[i] == '\\'
+          i += 1
+        i += 1
+    elif c == ':' and depth == 0
+      at = i
+    i += 1
+  if at < 0
+    return (text, null)
+  let spec = text[at + 1..].trim()
+  if spec.len == 0
+    return (text, null)
+  let m = spec.len
+  mut j = 0
+  mut align = 0
+  if spec[0] in ['<', '>', '^']
+    align = if spec[0] == '<' then 1 elif spec[0] == '>' then 2 else 3
+    j = 1
+  let zero = spec.at(j) == '0'
+  if zero
+    j += 1
+  mut width = 0
+  while spec.at(j) in ['0'..='9']
+    width = width * 10 + spec[j] - '0'
+    j += 1
+  mut precision = -1
+  if spec.at(j) == '.'
+    j += 1
+    if not (spec.at(j) in ['0'..='9'])
+      return (text, null)
+    precision = 0
+    while spec.at(j) in ['0'..='9']
+      precision = precision * 10 + spec[j] - '0'
+      j += 1
+  mut radix = ""
+  if spec.at(j) in ['x', 'X', 'b', 'o']
+    radix = spec[j..j + 1]
+    j += 1
+  if j != m
+    return (text, null)
+  (text[..at], Format(align, zero, width, precision, radix))
+
+# An interpolation's source, which starts at line:col: one expression.
+fn parse_interpolation(outer: Parser, source: string, line: i32, col: i32) -> Expr?
+  let t = lex_from(source, line, col, true, outer.t.names)
+  if t.error.len > 0
+    return outer.fail(t.error, t.error_line, t.error_col)
+  # An interpolation counts as nested inside the string around it.
+  let p = Parser(t, depth: outer.depth + 1)
+  if let e = p.parse_expr()
+    p.skip_newlines()
+    if p.at(Kind.EOF)
+      return e
+    return outer.fail("unexpected token in interpolation: \{p.kind(p.pos)}", p.t.line[p.pos], p.t.col[p.pos])
+  outer.fail(p.error, p.error_line, p.error_col)
+
+fn Parser.string_lit(self, k: i32) -> Expr?
+  let at = i32(self.t.value[k])
+  let first = self.t.string_first[at]
+  let parts = List[Part]()
+  for i in first..first + self.t.string_count[at]
+    let line = self.t.part_line[i]
+    if line == 0
+      parts.push(Part.Text(self.t.part_text[i]))
+    else
+      let (source, format) = split_format(self.t.part_text[i])
+      parts.push(Part.Interp(parse_interpolation(self, source, line, self.t.part_col[i])?, format))
+  Expr.Str(parts, self.span(k))
+
+# A string token's text, or null if it interpolates.
+fn Parser.plain_string(self, k: i32) -> string?
+  let at = i32(self.t.value[k])
+  let first = self.t.string_first[at]
+  mut text = ""
+  for i in first..first + self.t.string_count[at]
+    if self.t.part_line[i] != 0
+      return null
+    text = text + self.t.part_text[i]
+  text
+
+# ---- Types
+
+fn Parser.parse_type(self) -> Type?
+  self.deeper(self.pos)?
+  let ty = self.parse_type_here()?
+  self.depth -= 1
+  ty
+
+fn Parser.parse_type_here(self) -> Type?
+  if self.at(Kind.FN)
+    # fn(i32, i32) -> bool: a function value's type. No arrow means no result.
+    let start = self.advance()
+    self.expect(Kind.LPAREN, "expected ( after fn in a type")?
+    let params = List[Type]()
+    while not self.at(Kind.RPAREN)
+      params.push(self.parse_type()?)
+      if not self.at(Kind.COMMA)
+        break
+      self.advance()
+    self.expect(Kind.RPAREN, "expected ) after the parameter types")?
+    mut result: Type? = null
+    if self.at(Kind.ARROW)
+      self.advance()
+      result = self.parse_type()?
+    let ty = Type.Func(params, result, self.span(start))
+    if result == null and self.at(Kind.QUESTION)
+      let q = self.advance()
+      return Type.Nullable(ty, self.span(q))
+    return ty
+  if self.at(Kind.LPAREN)
+    # (i32, string): a tuple of values.
+    let start = self.advance()
+    let elements = List[Type]()
+    elements.push(self.parse_type()?)
+    while self.at(Kind.COMMA)
+      self.advance()
+      elements.push(self.parse_type()?)
+    self.expect(Kind.RPAREN, "expected ) after the tuple's types")?
+    if elements.len < 2
+      return self.fail_at("a tuple type has two or more types: (i32, i32)", start)
+    return self.type_suffixes(Type.Tuple(elements, self.span(start)), start)
+  let t = self.expect(Kind.IDENT, "expected type")?
+  mut name = self.name(t)
+  if self.at(Kind.DOT)
+    self.advance()
+    let member = self.expect(Kind.IDENT, "expected type name")?
+    name = "\{name}.\{self.name(member)}"
+  let args = List[Type]()
+  if self.at(Kind.LBRACK) and not self.next_is(Kind.RBRACK)
+    # Pair[i32, string]: a generic type with its type arguments.
+    self.advance()
+    args.push(self.parse_type()?)
+    while self.at(Kind.COMMA)
+      self.advance()
+      args.push(self.parse_type()?)
+    self.expect(Kind.RBRACK, "expected ] after the type arguments")?
+  self.type_suffixes(Type.Named(name, args, self.span(t)), t)
+
+# [] and ? after a type. They apply left to right: i32?[] is an array of
+# i32?, i32[]? a missing or present array.
+fn Parser.type_suffixes(self, first: Type, start: i32) -> Type
+  mut ty = first
+  while true
+    if self.at(Kind.LBRACK) and self.next_is(Kind.RBRACK)
+      self.pos += 2
+      ty = Type.Array(ty, self.span(start))
+    elif self.at(Kind.QUESTION)
+      let q = self.advance()
+      ty = Type.Nullable(ty, self.span(q))
+    else
+      break
+  ty
+
+# [T, U] after a name that declares a generic; empty when there is none.
+fn Parser.parse_type_params(self) -> List[string]?
+  let params = List[string]()
+  if not self.at(Kind.LBRACK)
+    return params
+  self.advance()
+  # T: Shape + Named asks that T has the methods those interfaces list.
+  let found = List[Bound]()
+  while true
+    let name = self.name(self.expect(Kind.IDENT, "expected a type parameter name")?)
+    params.push(name)
+    if self.at(Kind.COLON)
+      self.advance()
+      let types = List[Type]()
+      types.push(self.parse_type()?)
+      while self.at(Kind.PLUS)
+        self.advance()
+        types.push(self.parse_type()?)
+      found.push(Bound(name, types))
+    if not self.at(Kind.COMMA)
+      break
+    self.advance()
+  self.expect(Kind.RBRACK, "expected ] after the type parameters")?
+  for b in found
+    self.add_bound(b)
+  params
+
+# A bound for a name already bound replaces it, as in parser.js.
+fn Parser.add_bound(self, b: Bound)
+  let bounds = self.bounds ?? List[Bound]()
+  for i in 0..bounds.len
+    if bounds[i].name == b.name
+      bounds[i] = b
+      return
+  bounds.push(b)
+  self.bounds = bounds
+
+# The bounds the type parameters just parsed asked for, if any.
+fn Parser.take_bounds(self) -> List[Bound]?
+  let bounds = self.bounds
+  self.bounds = null
+  bounds
+
+# [T, U] at a [, read as types; null when it is not that.
+fn Parser.type_list(self) -> List[Type]?
+  self.advance()
+  let args = List[Type]()
+  args.push(self.parse_type()?)
+  while self.at(Kind.COMMA)
+    self.advance()
+    args.push(self.parse_type()?)
+  self.expect_kind(Kind.RBRACK)?
+  args
+
+# Back to where a try started, its error forgotten.
+fn Parser.backtrack(self, pos: i32, depth: i32)
+  self.pos = pos
+  self.depth = depth
+  self.error = ""
+
+# `[i32, string]` followed by `(`: type arguments of a call. Otherwise
+# nothing is consumed.
+fn Parser.try_type_args(self, allow_dot: bool) -> List[Type]?
+  if not self.at(Kind.LBRACK)
+    return null
+  let save = self.pos
+  let depth = self.depth
+  if let args = self.type_list()
+    if self.at(Kind.LPAREN) or (allow_dot and self.at(Kind.DOT) and self.next_is(Kind.IDENT) and starts_capital(self.name(self.pos + 1)))
+      return args
+  self.backtrack(save, depth)
+  null
+
+# [T, ...] read as types, where it cannot be an index: more than one, or
+# one that is plainly a type (i32, List[i32], fn(...)).
+fn Parser.try_type_list(self) -> List[Type]?
+  let save = self.pos
+  let depth = self.depth
+  if let args = self.type_list()
+    if not self.at(Kind.LPAREN) and not self.at(Kind.LBRACK) and args.all(fn(a) => sure_type(a)) and (args.len > 1 or certain_type(args[0]))
+      return args
+  self.backtrack(save, depth)
+  null
+
+# ---- Expressions
+
+fn Parser.parse_args(self) -> List[Expr]?
+  let args = List[Expr]()
+  if self.at(Kind.RPAREN)
+    return args
+  while true
+    if self.at(Kind.DOTDOT) and args.len == 0
+      # P(..p, x: 5): a copy of p with x changed.
+      let dots = self.advance()
+      args.push(Expr.SpreadArg(self.parse_expr()?, self.span(dots)))
+    elif self.at(Kind.MUT)
+      let m = self.advance()
+      args.push(Expr.MutArg(self.parse_expr()?, self.span(m)))
+    elif self.at(Kind.IDENT) and self.next_is(Kind.COLON)
+      let n = self.advance()
+      self.advance()
+      args.push(Expr.LabeledArg(self.name(n), self.parse_value()?, self.span(n)))
+    elif self.at(Kind.IDENT) and self.next_is(Kind.EQ)
+      return self.fail_at("a named argument is written with a colon: \{self.name(self.pos)}: value", self.pos + 1)
+    else
+      args.push(self.parse_value()?)
+    if not self.at(Kind.COMMA)
+      break
+    self.advance()
+    if self.at(Kind.RPAREN)
+      break
+  args
+
+# Type(..base, field: value): the copied value goes in base.
+fn struct_new(name: string, args: List[Expr], type_args: List[Type]?, s: Span) -> Expr
+  if args.len > 0
+    if let Expr.SpreadArg(value, at) = args[0]
+      return Expr.StructNew(name, args[1..], type_args, value, at, s)
+  Expr.StructNew(name, args, type_args, null, 0, s)
+
+# f(..x) is not a call: only a struct's name takes a value to copy.
+fn Parser.call(self, callee: Expr, args: List[Expr], type_args: List[Type]?, s: Span) -> Expr?
+  for a in args
+    if let Expr.SpreadArg(_, at) = a
+      return self.fail_span("..value copies a struct: write Type(..value, field: new value)", at)
+  Expr.Call(callee, args, type_args, s)
+
+# fn(a, b) => a + b, or fn(x) followed by an indented body. A parameter's
+# type can be left out where the lambda's type is known from its use.
+fn Parser.parse_lambda(self) -> Expr?
+  let start = self.advance()
+  if self.at(Kind.IDENT)
+    let name = self.name(self.pos)
+    return self.fail_at("a function is declared at the top level, not inside another; here, give a lambda a name: let \{name} = fn(x: i32) -> i32 => x * 2", start)
+  self.expect(Kind.LPAREN, "expected ( after fn")?
+  let params = List[Param]()
+  while not self.at(Kind.RPAREN)
+    let pname = self.expect(Kind.IDENT, "expected a parameter name")?
+    mut ptype: Type? = null
+    if self.at(Kind.COLON)
+      self.advance()
+      ptype = self.parse_type()?
+    params.push(Param(self.name(pname), ptype, span: self.span(pname)))
+    if not self.at(Kind.COMMA)
+      break
+    self.advance()
+  self.expect(Kind.RPAREN, "expected ) after the lambda's parameters")?
+  mut result: Type? = null
+  if self.at(Kind.ARROW)
+    self.advance()
+    result = self.parse_type()?
+  if self.at(Kind.FATARROW)
+    self.advance()
+    let value = self.parse_expr()?
+    return Expr.Lambda(params, result, value, null, self.span(start))
+  if self.at(Kind.NEWLINE) and self.next_is(Kind.INDENT)
+    self.advance()
+    let body = self.parse_block()?
+    return Expr.Lambda(params, result, null, body, self.span(start))
+  self.fail_at("expected => and a value, or a new line and an indented body, after the lambda's parameters", self.pos)
+
+# (x) => x * 2 and x => x * 2 are lambdas in JavaScript; Indy's start with
+# fn. Says so when the parameters are followed by =>.
+fn Parser.reject_arrow_lambda(self) -> i32?
+  if self.in_guard
+    return 0
+  let k = self.pos
+  mut end = k
+  let names = List[string]()
+  if self.kind(k) == Kind.IDENT
+    names.push(self.name(k))
+  else
+    # The parentheses' contents, up to the matching ).
+    mut depth = 0
+    let n = self.t.kind.len
+    while end < n
+      let kind = self.t.kind[end]
+      if kind in [Kind.LPAREN, Kind.LBRACK]
+        depth += 1
+      elif kind in [Kind.RPAREN, Kind.RBRACK]
+        depth -= 1
+      elif kind in [Kind.NEWLINE, Kind.EOF]
+        return 0
+      elif kind == Kind.IDENT and depth == 1 and self.kind(end + 1) in [Kind.COMMA, Kind.COLON, Kind.RPAREN]
+        if self.kind(end - 1) in [Kind.LPAREN, Kind.COMMA]
+          names.push(self.name(end))
+      if depth == 0
+        break
+      end += 1
+  if self.kind(end + 1) != Kind.FATARROW
+    return 0
+  let params = names.join(", ")
+  let shown = if self.kind(k) == Kind.IDENT then params else "(\{params})"
+  self.fail_at("a lambda starts with fn: write fn(\{params}) => ..., not \{shown} => ...", k)
+
+fn Parser.parse_primary(self) -> Expr?
+  let k = self.pos
+  let kind = self.kind(k)
+  if kind == Kind.FN
+    return self.parse_lambda()
+  if kind == Kind.INT
+    self.advance()
+    return Expr.Int(self.t.value[k], self.span(k))
+  if kind == Kind.FLOAT
+    self.advance()
+    return Expr.Float(self.t.floats[i32(self.t.value[k])], self.span(k))
+  if kind in [Kind.TRUE, Kind.FALSE]
+    self.advance()
+    return Expr.Bool(kind == Kind.TRUE, self.span(k))
+  if kind == Kind.NULL
+    self.advance()
+    return Expr.Null(self.span(k))
+  if kind == Kind.STRING
+    self.advance()
+    return self.string_lit(k)
+  if kind == Kind.LBRACK
+    let start = self.advance()
+    let elements = List[Expr]()
+    self.skip_newlines()
+    if not self.at(Kind.RBRACK)
+      while true
+        elements.push(self.parse_expr()?)
+        if not self.at(Kind.COMMA)
+          break
+        self.advance()
+        self.skip_newlines()
+        if self.at(Kind.RBRACK)
+          break
+    self.expect(Kind.RBRACK, "expected ]")?
+    return Expr.ArrayLit(elements, self.span(start))
+  if kind == Kind.LPAREN
+    self.reject_arrow_lambda()?
+    let start = self.advance()
+    let e = self.parse_value()?
+    if self.at(Kind.COMMA)
+      let elements = List[Expr]()
+      elements.push(e)
+      while self.at(Kind.COMMA)
+        self.advance()
+        elements.push(self.parse_value()?)
+      self.expect(Kind.RPAREN, "expected ) after the tuple")?
+      return Expr.TupleLit(elements, self.span(start))
+    self.expect(Kind.RPAREN, "expected )")?
+    return e
+  if kind == Kind.IF
+    let start = self.advance()
+    return self.if_expr_rest(start)
+  if kind == Kind.MATCH
+    let start = self.advance()
+    let subject = self.parse_expr()?
+    self.expect(Kind.NEWLINE, "expected newline after match")?
+    let arms = self.parse_match_arms(true)?
+    # The arms end with a dedent; the statement around this expression
+    # still wants its newline, so the dedent becomes one.
+    let d = self.pos - 1
+    self.t.kind[d] = Kind.NEWLINE
+    self.t.line[d] = self.t.line[start]
+    self.t.col[d] = self.t.col[start]
+    self.t.stop[d] = self.t.start[d]
+    self.pos = d
+    return Expr.MatchExpr(subject, arms, self.span(start))
+  if kind == Kind.GLOBAL
+    let g = self.advance()
+    self.expect(Kind.DOT, "expected .name after global")?
+    let name = self.expect(Kind.IDENT, "expected global name")?
+    return Expr.GlobalRef(self.name(name), self.span(g))
+  if kind == Kind.IDENT
+    return self.parse_name()
+  self.fail_at("unexpected token \{kind}", k)
+
+# A primary that starts with a name: a variable, a call, a struct made, or
+# an array of a type.
+fn Parser.parse_name(self) -> Expr?
+  self.reject_arrow_lambda()?
+  let id = self.advance()
+  let name = self.name(id)
+  let s = self.span(id)
+  let type_like = looks_like_type_name(name)
+  if let type_args = self.try_type_args(type_like)
+    if self.at(Kind.DOT)
+      # Tree[i32].Leaf: a variant of a generic enum, with its types given.
+      return Expr.Ident(name, type_args, s)
+    self.advance()
+    let args = self.parse_args()?
+    self.expect(Kind.RPAREN, "expected )")?
+    if type_like and not is_number_type_name(name)
+      return struct_new(name, args, type_args, s)
+    return self.call(Expr.Ident(name, null, s), args, type_args, s)
+  if self.at(Kind.LBRACK) and type_like
+    return self.parse_subscript(Expr.Ident(name, null, s), Type.Named(name, List[Type](), s), s)
+  if self.at(Kind.LBRACK)
+    # largest[i32]: a generic function, its types given, as a value.
+    if let types = self.try_type_list()
+      return Expr.Ident(name, types, s)
+  if self.at(Kind.LPAREN)
+    self.advance()
+    let args = self.parse_args()?
+    self.expect(Kind.RPAREN, "expected )")?
+    if type_like and not is_number_type_name(name)
+      return struct_new(name, args, null, s)
+    return self.call(Expr.Ident(name, null, s), args, null, s)
+  # assert x == 1, print "hi": these are calls, with parentheses.
+  if name in ["assert", "assert_eq", "print", "panic"] and self.kind(self.pos) in [Kind.IDENT, Kind.INT, Kind.FLOAT, Kind.STRING, Kind.NOT] and self.t.line[self.pos] == self.t.line[id]
+    return self.fail_at("\{name} is a function: write \{name}(...)", self.pos)
+  Expr.Ident(name, null, s)
+
+# `if` already read: `cond then a else b`, with `elif` as a shorthand.
+fn Parser.if_expr_rest(self, start: i32) -> Expr?
+  let cond = self.parse_expr()?
+  if not self.at_word("then")
+    return self.fail_at("an if inside an expression is written `if cond then a else b`", self.pos)
+  self.advance()
+  let yes = self.parse_expr()?
+  mut otherwise: Expr? = null
+  if self.at(Kind.ELIF)
+    let next = self.advance()
+    otherwise = self.if_expr_rest(next)?
+  elif self.at(Kind.ELSE)
+    self.advance()
+    otherwise = self.parse_expr()?
+  Expr.IfExpr(cond, yes, otherwise, self.span(start))
+
+# One pattern of a match arm.
+fn Parser.parse_pattern(self) -> Pattern?
+  self.deeper(self.pos)?
+  let p = self.parse_pattern_here()?
+  self.depth -= 1
+  p
+
+fn Parser.pattern_number(self) -> i64?
+  mut sign: i64 = 1
+  if self.at(Kind.MINUS)
+    self.advance()
+    sign = -1
+  let n = self.expect(Kind.INT, "expected a match pattern: a number, a range, true, false, a string, or _")?
+  sign * self.t.value[n]
+
+# A name in a tuple or variant pattern that binds the value there.
+fn Parser.at_binding(self) -> bool
+  self.at(Kind.IDENT) and self.kind(self.pos + 1) in [Kind.COMMA, Kind.RPAREN] and not starts_capital(self.name(self.pos))
+
+fn Parser.parse_pattern_here(self) -> Pattern?
+  let k = self.pos
+  let kind = self.kind(k)
+  if self.at_word("_")
+    self.advance()
+    return Pattern.Wildcard
+  if kind in [Kind.TRUE, Kind.FALSE]
+    self.advance()
+    return Pattern.Bool(kind == Kind.TRUE)
+  if kind == Kind.STRING
+    self.advance()
+    if let text = self.plain_string(k)
+      return Pattern.Str(text)
+    return self.fail_at("a pattern string cannot interpolate", k)
+  if kind in [Kind.INT, Kind.MINUS]
+    let lo = self.pattern_number()?
+    if self.at(Kind.DOTDOT) or self.at(Kind.DOTDOTEQ)
+      let inclusive = self.kind(self.advance()) == Kind.DOTDOTEQ
+      let hi = self.pattern_number()?
+      return Pattern.Range(lo, hi, inclusive)
+    return Pattern.Int(lo)
+  if kind == Kind.LPAREN
+    # (x, 0): a tuple, each value against a pattern of its own; a name binds one.
+    let start = self.advance()
+    let elements = List[Pattern]()
+    while not self.at(Kind.RPAREN)
+      if self.at_binding() and self.name(self.pos) != "_"
+        let name = self.advance()
+        elements.push(Pattern.Bind(self.name(name), self.span(name)))
+      else
+        elements.push(self.parse_pattern()?)
+      if not self.at(Kind.COMMA)
+        break
+      self.advance()
+    self.expect(Kind.RPAREN, "expected ) after the tuple pattern")?
+    if elements.len < 2
+      return self.fail_at("a tuple pattern has two or more patterns: (a, 0)", start)
+    return Pattern.Tuple(elements, self.span(start))
+  if kind == Kind.IDENT
+    # An enum variant, optionally with names for its fields.
+    let name = self.advance()
+    mut path = self.name(name)
+    while self.at(Kind.DOT)
+      self.advance()
+      path = path + "." + self.name(self.expect(Kind.IDENT, "expected variant name")?)
+    if not self.at(Kind.LPAREN)
+      return Pattern.Variant(path, null, null, self.span(name))
+    self.advance()
+    let bindings = List[string]()
+    mut sub: List[Pattern?]? = null
+    while not self.at(Kind.RPAREN)
+      # A name binds the value; anything else is a pattern the value must match too.
+      if self.at_binding()
+        bindings.push(self.name(self.advance()))
+      else
+        let p = self.parse_pattern()?
+        let s = sub ?? List[Pattern?]()
+        while s.len < bindings.len
+          s.push(null)
+        s.push(p)
+        sub = s
+        bindings.push("_")
+      if not self.at(Kind.COMMA)
+        break
+      self.advance()
+    self.expect(Kind.RPAREN, "expected )")?
+    return Pattern.Variant(path, bindings, sub, self.span(name))
+  self.fail_at("expected a match pattern: a number, a range, true, false, a string, or _", k)
+
+# Arms of a match. `pattern => expr` puts the arm on one line; a pattern
+# followed by an indented block is a statement arm.
+fn Parser.parse_match_arms(self, expression_only: bool) -> List[Arm]?
+  self.expect(Kind.INDENT, "expected match arms")?
+  let arms = List[Arm]()
+  self.skip_newlines()
+  while not self.at(Kind.DEDENT) and not self.at(Kind.EOF)
+    let s = self.span(self.pos)
+    let patterns = List[Pattern]()
+    patterns.push(self.parse_pattern()?)
+    while self.at(Kind.COMMA)
+      self.advance()
+      patterns.push(self.parse_pattern()?)
+    mut guard: Expr? = null
+    if self.at(Kind.IF)
+      self.advance()
+      # A guard ends at =>, so (x) => there is not a lambda written as in JavaScript.
+      self.in_guard = true
+      guard = self.parse_expr()?
+      self.in_guard = false
+    if self.at(Kind.FATARROW)
+      let arrow = self.advance()
+      if self.at(Kind.NEWLINE)
+        return self.fail_at("an arm with an indented block has no =>: end the line after the pattern", arrow)
+      if expression_only
+        let value = self.parse_expr()?
+        self.expect(Kind.NEWLINE, "expected newline after match arm")?
+        arms.push(Arm(patterns, guard, value, null, s))
+      else
+        # A statement match also takes `pattern => n += 1` or `=> return x`.
+        let st = self.parse_inline_stmt()?
+        self.expect(Kind.NEWLINE, "expected newline after match arm")?
+        if let e = stmt_expr(st)
+          arms.push(Arm(patterns, guard, e, null, s))
+        else
+          arms.push(Arm(patterns, guard, null, Stmt.Body(block_of(st)), s))
+    else
+      if self.at(Kind.PIPE)
+        return self.fail_at("an arm that matches several values separates them with commas: 2, 3 => ...", self.pos)
+      if expression_only
+        self.expect(Kind.FATARROW, "expected => after the pattern")?
+      self.expect(Kind.NEWLINE, "expected => or a newline after match pattern")?
+      arms.push(Arm(patterns, guard, null, Stmt.Body(self.parse_block()?), s))
+    self.skip_newlines()
+  self.expect(Kind.DEDENT, "expected dedent after match")?
+  arms
+
+# xs[i], a slice xs[a..b], or with a type, T[n]: a new array.
+fn Parser.parse_subscript(self, object: Expr, array_type: Type?, array_span: Span) -> Expr?
+  let bracket = self.expect_kind(Kind.LBRACK)?
+  # xs[a..b], or with an end left open: xs[..b] from the start, xs[a..] to the end.
+  mut first: Expr? = null
+  if not (self.at(Kind.DOTDOT) and array_type == null)
+    first = self.parse_expr()?
+  if self.at(Kind.DOTDOT)
+    self.advance()
+    mut end: Expr? = null
+    if not self.at(Kind.RBRACK)
+      end = self.parse_expr()?
+    self.expect(Kind.RBRACK, "expected ] after slice range")?
+    return Expr.SliceRange(object, first, end, self.span(bracket))
+  self.expect(Kind.RBRACK, "expected ]")?
+  if let element = array_type
+    return Expr.ArrayNew(element, first?, array_span)
+  Expr.Index(object, first?, self.span(bracket))
+
+fn Parser.parse_suffix(self, e: Expr) -> Expr?
+  # Each suffix wraps the expression before it: a chain counts as nesting.
+  let start = self.depth
+  let result = self.parse_suffixes(e)?
+  self.depth = start
+  result
+
+fn Parser.parse_suffixes(self, first: Expr) -> Expr?
+  mut e = first
+  while true
+    let kind = self.kind(self.pos)
+    if kind in [Kind.QUESTION, Kind.LPAREN, Kind.LBRACK, Kind.DOT]
+      self.deeper(self.pos)?
+    if kind == Kind.QUESTION
+      # n.parse_i32()?: the value, or return the error from this function.
+      let q = self.advance()
+      e = Expr.Try(e, self.span(q))
+    elif kind == Kind.LPAREN
+      let start = self.advance()
+      let args = self.parse_args()?
+      self.expect(Kind.RPAREN, "expected )")?
+      e = self.call(e, args, null, self.span(start))?
+    elif kind == Kind.LBRACK
+      e = self.parse_subscript(e, null, 0)?
+    elif kind == Kind.DOT
+      self.advance()
+      let name = self.pos
+      if self.at(Kind.INT)
+        self.advance()
+        e = Expr.Member(e, "\{self.t.value[name]}", self.span(name))
+      else
+        self.expect(Kind.IDENT, "expected member name")?
+        e = Expr.Member(e, self.name(name), self.span(name))
+        # xs.map[string](f): a generic method with its types given.
+        let save = self.pos
+        if let type_args = self.try_type_args(false)
+          if type_args.all(fn(a) => surely_type(a))
+            let start = self.advance()
+            let args = self.parse_args()?
+            self.expect(Kind.RPAREN, "expected )")?
+            e = self.call(e, args, type_args, self.span(start))?
+          else
+            self.pos = save
+    else
+      break
+  e
+
+fn Parser.parse_unary(self) -> Expr?
+  let kind = self.kind(self.pos)
+  if kind in [Kind.MINUS, Kind.NOT, Kind.TILDE]
+    let op = self.advance()
+    let text = if kind == Kind.NOT then "not" elif kind == Kind.TILDE then "~" else "-"
+    self.deeper(op)?
+    let inner = self.parse_unary()?
+    self.depth -= 1
+    return Expr.Unary(text, inner, self.span(op))
+  let base = self.parse_suffix(self.parse_primary()?)?
+  # a ** b binds tighter than a leading minus and groups to the right:
+  # -2 ** 2 is -(2 ** 2), and 2 ** 3 ** 2 is 2 ** 9.
+  if self.at(Kind.STARSTAR)
+    let op = self.advance()
+    self.deeper(op)?
+    let right = self.parse_unary()?
+    self.depth -= 1
+    return Expr.Binary("**", base, right, self.span(op))
+  base
+
+# The level of the binary operator here, or 0.
+fn Parser.level_here(self) -> i32
+  let kind = self.kind(self.pos)
+  if kind == Kind.IN or (kind == Kind.NOT and self.next_is(Kind.IN))
+    return IN_LEVEL
+  binary_level(kind)
+
+# Binary operators by precedence climbing: one function for every level,
+# so deep brackets take few stack frames. `not` reads looser than a
+# comparison, as in Python: not a == b is not (a == b). After an operator
+# it still binds tightly: a == not b.
+fn Parser.parse_or(self, min: i32) -> Expr?
+  mut left = self.parse_operand(min)?
+  # a + b + c is (a + b) + c: each operator in a row nests the ones before it.
+  let start = self.depth
+  mut level = self.level_here()
+  while level >= min and level > 0
+    let op = self.advance()
+    self.deeper(op)?
+    let kind = self.kind(op)
+    if kind == Kind.IN or kind == Kind.NOT
+      if kind == Kind.NOT
+        self.advance()
+      left = self.parse_in(left, kind == Kind.NOT, op)?
+    else
+      let right = self.parse_or(level + 1)?
+      left = Expr.Binary(binary_op(kind), left, right, self.span(op))
+    level = self.level_here()
+  self.depth = start
+  left
+
+fn Parser.parse_operand(self, min: i32) -> Expr?
+  if min <= NOT_LEVEL and self.at(Kind.NOT)
+    let op = self.advance()
+    self.deeper(op)?
+    let inner = self.parse_or(NOT_LEVEL)?
+    self.depth -= 1
+    return Expr.Unary("not", inner, self.span(op))
+  self.parse_unary()
+
+# The right side of x in ...: [a, b, lo..=hi] tests x against each, a range
+# tests its bounds, and anything else is a collection with contains.
+fn Parser.parse_in(self, value: Expr, negate: bool, op: i32) -> Expr?
+  let s = self.span(op)
+  if self.at(Kind.LBRACK)
+    self.advance()
+    let items = List[Expr]()
+    while not self.at(Kind.RBRACK)
+      items.push(self.parse_value()?)
+      if not self.at(Kind.COMMA)
+        break
+      self.advance()
+    self.expect(Kind.RBRACK, "expected ] after the values to test against")?
+    if items.len == 0
+      return self.fail_at("x in [] is always false: list one value or more", op)
+    return Expr.In(value, items, null, negate, s)
+  let first = self.parse_or(IN_LEVEL + 1)?
+  if not self.at(Kind.DOTDOT) and not self.at(Kind.DOTDOTEQ)
+    return Expr.In(value, null, first, negate, s)
+  let inclusive = self.kind(self.advance()) == Kind.DOTDOTEQ
+  let end = self.parse_or(IN_LEVEL + 1)?
+  mut step: Expr? = null
+  if self.at_word("by")
+    self.advance()
+    step = self.parse_or(IN_LEVEL + 1)?
+  let items = List[Expr]()
+  items.push(Expr.RangeValue(first, end, step, inclusive, expr_span(first)))
+  Expr.In(value, items, null, negate, s)
+
+# An expression, or a range as a value where one is written alone:
+# (0..5), let r = 1..=n, f(0..10 by 2), return a..b.
+fn Parser.parse_value(self) -> Expr?
+  let start = self.pos
+  let first = self.parse_expr()?
+  if not self.at(Kind.DOTDOT) and not self.at(Kind.DOTDOTEQ)
+    return first
+  let inclusive = self.kind(self.advance()) == Kind.DOTDOTEQ
+  let end = self.parse_expr()?
+  mut step: Expr? = null
+  if self.at_word("by")
+    self.advance()
+    step = self.parse_expr()?
+  Expr.RangeValue(first, end, step, inclusive, self.span(start))
+
+fn Parser.parse_expr(self) -> Expr?
+  self.deeper(self.pos)?
+  mut left = self.parse_or(1)?
+  let start = self.depth
+  while self.at(Kind.QQ)
+    let op = self.advance()
+    self.deeper(op)?
+    let right = self.parse_or(1)?
+    left = Expr.Binary("??", left, right, self.span(op))
+  self.depth = start - 1
+  left
+
+# ---- Statements
+
+fn Parser.parse_block(self) -> Block?
+  self.deeper(self.pos)?
+  self.expect(Kind.INDENT, "expected indented block")?
+  let stmts = List[Stmt]()
+  self.skip_newlines()
+  let start = self.pos
+  while not self.at(Kind.DEDENT) and not self.at(Kind.EOF)
+    # let (a, (b, c)) = ... is several lets.
+    self.parse_stmt(stmts)?
+    self.skip_newlines()
+  self.expect(Kind.DEDENT, "expected dedent")?
+  self.depth -= 1
+  Block(stmts, self.span(start))
+
+# The else after an if's block: a Body, an If for an elif, or null.
+fn Parser.parse_else_chain(self) -> Stmt?
+  self.skip_newlines()
+  if self.at(Kind.ELIF) or (self.at(Kind.ELSE) and self.next_is(Kind.IF))
+    let start = self.pos
+    self.pos += if self.at(Kind.ELIF) then 1 else 2
+    let cond = self.parse_expr()?
+    self.end_condition("elif")?
+    let then_block = self.parse_block()?
+    # Each elif is an if inside the else before it.
+    self.deeper(start)?
+    let else_block = self.parse_else_chain()
+    if self.failed()
+      return null
+    self.depth -= 1
+    return Stmt.If(cond, then_block, else_block, self.span(start))
+  if self.at(Kind.ELSE)
+    self.advance()
+    self.expect(Kind.NEWLINE, "expected newline after else")?
+    return Stmt.Body(self.parse_block()?)
+  null
+
+# A pattern after let or for: a name, _, (p, q, ...), or Type(p, q, ...).
+# tok is where it starts.
+enum LetPattern
+  Name(name: string, tok: i32)
+  Tuple(parts: List[LetPattern], tok: i32)
+  Struct(type_name: string, parts: List[LetPattern], tok: i32)
+
+fn let_tok(p: LetPattern) -> i32
+  match p
+    Name(_, k) => k
+    Tuple(_, k) => k
+    Struct(_, _, k) => k
+
+# Whether a let pattern binds name.
+fn let_binds(p: LetPattern, name: string) -> bool
+  match p
+    Name(n, _) => n == name and n != "_"
+    Tuple(parts, _) => parts.any(fn(q) => let_binds(q, name))
+    Struct(_, parts, _) => parts.any(fn(q) => let_binds(q, name))
+
+fn is_let_name(p: LetPattern) -> bool
+  match p
+    Name(_, _) => true
+    _ => false
+
+# Whether a let or for pattern starts here: (a, b) or Point(x, y).
+fn Parser.at_let_pattern(self) -> bool
+  self.at(Kind.LPAREN) or (self.at(Kind.IDENT) and self.next_is(Kind.LPAREN) and looks_like_type_name(self.name(self.pos)))
+
+fn Parser.parse_let_pattern(self) -> LetPattern?
+  self.deeper(self.pos)?
+  let start = self.pos
+  mut result: LetPattern? = null
+  if self.at(Kind.LPAREN)
+    let parts = self.let_parts()?
+    if parts.len < 2
+      return self.fail_at("a tuple pattern has two or more parts", start)
+    result = LetPattern.Tuple(parts, start)
+  else
+    let name = self.expect(Kind.IDENT, "expected a name")?
+    if self.at(Kind.LPAREN) and looks_like_type_name(self.name(name))
+      result = LetPattern.Struct(self.name(name), self.let_parts()?, name)
+    else
+      result = LetPattern.Name(self.name(name), name)
+  self.depth -= 1
+  result
+
+fn Parser.let_parts(self) -> List[LetPattern]?
+  self.expect(Kind.LPAREN, "expected (")?
+  let parts = List[LetPattern]()
+  while true
+    parts.push(self.parse_let_pattern()?)
+    if not self.at(Kind.COMMA)
+      break
+    self.advance()
+  self.expect(Kind.RPAREN, "expected ) after the names")?
+  parts
+
+# The lets that take init apart by a pattern. A tuple of names is one let;
+# anything deeper keeps init under a hidden name and takes each part from
+# it: a tuple's by .0, .1, a struct's by its fields in order.
+fn Parser.pattern_lets(self, pattern: LetPattern, init: Expr, mutable: bool, s: Span, out: List[Stmt])
+  let tok = let_tok(pattern)
+  mut parts = List[LetPattern]()
+  mut type_name = ""
+  match pattern
+    Name(name, _)
+      out.push(Stmt.Let(name, null, null, init, mutable, self.span(tok), false, s))
+      return
+    Tuple(ps, _) => parts = ps
+    Struct(t, ps, _)
+      parts = ps
+      type_name = t
+  if type_name.len == 0 and parts.all(fn(p) => is_let_name(p))
+    let names = List[string]()
+    for p in parts
+      if let LetPattern.Name(n, _) = p
+        names.push(n)
+    out.push(Stmt.Let(null, names, null, init, mutable, 0, false, s))
+    return
+  let hidden = "let.\{self.t.line[tok]}.\{self.t.col[tok]}"
+  let at = self.span(tok)
+  # The whole value is checked to be this struct, even when every part is _.
+  let held = if type_name.len > 0 then Expr.FieldAt(init, type_name, parts.len, -1, at) else init
+  out.push(Stmt.Let(hidden, null, null, held, false, 0, false, s))
+  for i in 0..parts.len
+    let p = parts[i]
+    if let LetPattern.Name(n, _) = p
+      if n == "_"
+        continue
+    let holder = Expr.Ident(hidden, null, at)
+    let part_at = self.span(let_tok(p))
+    let access = if type_name.len > 0 then Expr.FieldAt(holder, type_name, parts.len, i, part_at) else Expr.Member(holder, "\{i}", part_at)
+    self.pattern_lets(p, access, mutable, s, out)
+
+fn Parser.parse_binding(self, mutable: bool, out: List[Stmt]) -> i32?
+  let start = self.advance()
+  if self.at_let_pattern()
+    # let (q, r) = divmod(a, b), let ((a, b), c) = ..., let Point(x, y) = p
+    let pattern = self.parse_let_pattern()?
+    self.expect(Kind.EQ, "expected =")?
+    let init = self.parse_value()?
+    self.end_statement("expected newline after binding")?
+    self.pattern_lets(pattern, init, mutable, self.span(start), out)
+    return 0
+  let name = self.expect(Kind.IDENT, "expected name")?
+  mut ty: Type? = null
+  if self.at(Kind.COLON)
+    self.advance()
+    ty = self.parse_type()?
+  self.expect(Kind.EQ, "expected =")?
+  let init = self.parse_value()?
+  self.end_statement("expected newline after binding")?
+  out.push(Stmt.Let(self.name(name), null, ty, init, mutable, self.span(name), false, self.span(start)))
+  0
+
+# `if cond then a else b` on one line, as a statement. When both sides are
+# expressions it is an if expression, so it can be a function's result;
+# otherwise each side is one simple statement such as `x += 1` or `break`.
+fn Parser.parse_inline_if(self, start: i32) -> Stmt?
+  let cond = self.parse_expr()?
+  if not self.at_word("then")
+    return self.fail_at("expected then", self.pos)
+  self.advance()
+  let yes = self.parse_inline_stmt()?
+  mut otherwise: Stmt? = null
+  if self.at(Kind.ELIF)
+    let next = self.advance()
+    otherwise = self.parse_inline_if(next)?
+  elif self.at(Kind.ELSE)
+    self.advance()
+    if self.at(Kind.IF)
+      let next = self.advance()
+      otherwise = self.parse_inline_if(next)?
+    else
+      otherwise = self.parse_inline_stmt()?
+  if let yes_expr = stmt_expr(yes)
+    mut no_expr: Expr? = null
+    mut both = true
+    if let o = otherwise
+      no_expr = stmt_expr(o)
+      both = no_expr != null
+    if both
+      return Stmt.ExprStmt(Expr.IfExpr(cond, yes_expr, no_expr, self.span(start)), self.span(start))
+  mut else_block: Stmt? = null
+  if let o = otherwise
+    else_block = Stmt.Body(block_of(o))
+  Stmt.If(cond, block_of(yes), else_block, self.span(start))
+
+# The loop name after break or continue, if there is one.
+fn Parser.loop_label(self) -> (string, Span)
+  if self.at(Kind.IDENT)
+    let name = self.advance()
+    return (self.name(name), self.span(name))
+  ("", 0)
+
+# One statement inside a line, without its newline.
+fn Parser.parse_inline_stmt(self) -> Stmt?
+  let start = self.pos
+  if self.at(Kind.RETURN)
+    self.advance()
+    mut value: Expr? = null
+    if not (self.at(Kind.NEWLINE) or self.at(Kind.ELSE) or self.at(Kind.ELIF))
+      value = self.parse_expr()?
+    return Stmt.Return(value, self.span(start))
+  if self.at(Kind.BREAK)
+    self.advance()
+    let (label, label_span) = self.loop_label()
+    return Stmt.Break(label, label_span, self.span(start))
+  if self.at(Kind.CONTINUE)
+    self.advance()
+    let (label, label_span) = self.loop_label()
+    return Stmt.Continue(label, label_span, self.span(start))
+  let e = self.parse_expr()?
+  if self.at(Kind.EQ)
+    self.advance()
+    return Stmt.Assign(e, self.parse_expr()?, self.span(start))
+  let compound = compound_op(self.kind(self.pos))
+  if compound.len > 0
+    self.advance()
+    return Stmt.Update(e, compound, self.parse_expr()?, self.span(start))
+  if self.at(Kind.PLUSPLUS) or self.at(Kind.MINUSMINUS)
+    let op = self.advance()
+    return Stmt.Update(e, if self.kind(op) == Kind.PLUSPLUS then "++" else "--", null, self.span(start))
+  Stmt.ExprStmt(e, self.span(start))
+
+# Whether this line has a `then` of its own, as in `if c then a else b`,
+# not one inside ( ) or [ ].
+fn Parser.then_outside_brackets(self) -> bool
+  mut depth = 0
+  mut i = self.pos
+  let n = self.t.kind.len
+  while i < n and self.t.kind[i] != Kind.NEWLINE
+    let kind = self.t.kind[i]
+    if kind in [Kind.LPAREN, Kind.LBRACK]
+      depth += 1
+    elif kind in [Kind.RPAREN, Kind.RBRACK]
+      depth -= 1
+    elif depth == 0 and kind == Kind.IDENT and self.name(i) == "then"
+      return true
+    i += 1
+  false
+
+# A while or for loop with its name: outer: for ...
+fn labeled(st: Stmt, label: string, label_span: Span) -> Stmt
+  match st
+    While(cond, body, _, _, s) => Stmt.While(cond, body, label, label_span, s)
+    For(name, header, body, _, _, s) => Stmt.For(name, header, body, label, label_span, s)
+    _ => st
+
+fn loop_tuple(st: Stmt) -> Stmt
+  match st
+    Let(name, names, ty, init, mutable, name_span, _, s) => Stmt.Let(name, names, ty, init, mutable, name_span, true, s)
+    _ => st
+
+fn Parser.parse_stmt(self, out: List[Stmt]) -> i32?
+  self.skip_newlines()
+  let kind = self.kind(self.pos)
+  if kind == Kind.LET
+    return self.parse_binding(false, out)
+  if kind == Kind.MUT
+    return self.parse_binding(true, out)
+  if kind == Kind.RETURN
+    let start = self.advance()
+    mut value: Expr? = null
+    if not self.at(Kind.NEWLINE)
+      value = self.parse_value()?
+    self.end_statement("expected newline after return")?
+    out.push(Stmt.Return(value, self.span(start)))
+    return 0
+  if kind == Kind.BREAK
+    let start = self.advance()
+    let (label, label_span) = self.loop_label()
+    self.expect(Kind.NEWLINE, "expected newline after break")?
+    out.push(Stmt.Break(label, label_span, self.span(start)))
+    return 0
+  if kind == Kind.CONTINUE
+    let start = self.advance()
+    let (label, label_span) = self.loop_label()
+    self.expect(Kind.NEWLINE, "expected newline after continue")?
+    out.push(Stmt.Continue(label, label_span, self.span(start)))
+    return 0
+  # outer: for ... names a loop, so `break outer` can leave it from a loop
+  # inside.
+  if kind == Kind.IDENT and self.next_is(Kind.COLON) and self.kind(self.pos + 2) in [Kind.FOR, Kind.WHILE]
+    let name = self.advance()
+    self.advance()
+    self.parse_stmt(out)?
+    out.push(labeled(out.pop(), self.name(name), self.span(name)))
+    return 0
+  if kind == Kind.IF
+    return self.parse_if(out)
+  if kind == Kind.WHILE
+    return self.parse_while(out)
+  if kind == Kind.FOR
+    return self.parse_for(out)
+  if kind == Kind.MATCH
+    let start = self.advance()
+    let subject = self.parse_expr()?
+    self.expect(Kind.NEWLINE, "expected newline after match")?
+    let arms = self.parse_match_arms(false)?
+    let s = self.span(start)
+    # A match whose arms are all `pattern => expr` is an expression; as the
+    # last line of a function it gives the result.
+    if arms.all(fn(arm) => arm.value != null)
+      out.push(Stmt.ExprStmt(Expr.MatchExpr(subject, arms, s), s))
+      return 0
+    for arm in arms
+      if let value = arm.value
+        arm.body = Stmt.Body(Block(block_of(Stmt.ExprStmt(value, expr_span(value))).stmts, arm.span))
+        arm.value = null
+    out.push(Stmt.Match(subject, arms, s))
+    return 0
+  let start = self.pos
+  if kind in [Kind.PLUSPLUS, Kind.MINUSMINUS]
+    let op = self.advance()
+    let target = self.parse_expr()?
+    self.end_statement("expected newline")?
+    out.push(Stmt.Update(target, if kind == Kind.PLUSPLUS then "++" else "--", null, self.span(start)))
+    return 0
+  let e = self.parse_expr()?
+  if self.at(Kind.EQ)
+    self.advance()
+    let value = self.parse_expr()?
+    self.end_statement("expected newline")?
+    out.push(Stmt.Assign(e, value, self.span(start)))
+    return 0
+  let compound = compound_op(self.kind(self.pos))
+  if compound.len > 0
+    self.advance()
+    let value = self.parse_expr()?
+    self.end_statement("expected newline")?
+    out.push(Stmt.Update(e, compound, value, self.span(start)))
+    return 0
+  if self.at(Kind.PLUSPLUS) or self.at(Kind.MINUSMINUS)
+    let op = self.advance()
+    self.end_statement("expected newline")?
+    out.push(Stmt.Update(e, if self.kind(op) == Kind.PLUSPLUS then "++" else "--", null, self.span(start)))
+    return 0
+  self.end_statement("expected newline")?
+  out.push(Stmt.ExprStmt(e, self.span(start)))
+  0
+
+fn Parser.parse_if(self, out: List[Stmt]) -> i32?
+  let start = self.advance()
+  let s = self.span(start)
+  if self.at(Kind.LET)
+    self.advance()
+    if not (self.at(Kind.IDENT) and self.next_is(Kind.EQ))
+      # if let Some(x) = value: a match with one arm and else.
+      let pattern = self.parse_pattern()?
+      self.expect(Kind.EQ, "expected = in if let")?
+      let init = self.parse_expr()?
+      self.expect(Kind.NEWLINE, "expected newline after if let")?
+      let then_block = self.parse_block()?
+      let else_chain = self.parse_else_chain()
+      if self.failed()
+        return null
+      let arms = List[Arm]()
+      arms.push(Arm(one_pattern(pattern), null, null, Stmt.Body(then_block), s))
+      arms.push(Arm(one_pattern(Pattern.Wildcard), null, null, else_chain ?? Stmt.Body(Block(List[Stmt](), s)), s))
+      out.push(Stmt.Match(init, arms, s))
+      return 0
+    let name = self.expect(Kind.IDENT, "expected name after if let")?
+    self.expect(Kind.EQ, "expected = in if let")?
+    let init = self.parse_expr()?
+    self.expect(Kind.NEWLINE, "expected newline after if let")?
+    let then_block = self.parse_block()?
+    let else_chain = self.parse_else_chain()
+    if self.failed()
+      return null
+    out.push(Stmt.IfLet(self.name(name), init, then_block, else_chain, s))
+    return 0
+  if self.then_outside_brackets()
+    let st = self.parse_inline_if(start)?
+    self.expect(Kind.NEWLINE, "expected newline after if")?
+    out.push(st)
+    return 0
+  let cond = self.parse_expr()?
+  self.end_condition("if")?
+  let then_block = self.parse_block()?
+  # Each elif is an if inside the else before it.
+  self.deeper(start)?
+  let else_chain = self.parse_else_chain()
+  if self.failed()
+    return null
+  self.depth -= 1
+  out.push(Stmt.If(cond, then_block, else_chain, s))
+  0
+
+fn Parser.parse_while(self, out: List[Stmt]) -> i32?
+  let start = self.advance()
+  let s = self.span(start)
+  if self.at(Kind.LET)
+    # while let P = e: loop while e fits P, as `while true` around an if
+    # let whose else is break.
+    self.advance()
+    mut pattern: Pattern? = null
+    mut name = -1
+    if self.at(Kind.IDENT) and self.next_is(Kind.EQ)
+      name = self.advance()
+    else
+      pattern = self.parse_pattern()?
+    self.expect(Kind.EQ, "expected = in while let")?
+    let init = self.parse_expr()?
+    self.expect(Kind.NEWLINE, "expected newline after while let")?
+    let body = self.parse_block()?
+    let stop = block_of(Stmt.Break("", 0, s))
+    stop.span = s
+    mut step: Stmt? = null
+    if let p = pattern
+      let arms = List[Arm]()
+      arms.push(Arm(one_pattern(p), null, null, Stmt.Body(body), s))
+      arms.push(Arm(one_pattern(Pattern.Wildcard), null, null, Stmt.Body(stop), s))
+      step = Stmt.Match(init, arms, s)
+    else
+      step = Stmt.IfLet(self.name(name), init, body, Stmt.Body(stop), s)
+    let loop_body = block_of(step?)
+    loop_body.span = s
+    out.push(Stmt.While(Expr.Bool(true, s), loop_body, "", 0, s))
+    return 0
+  let cond = self.parse_expr()?
+  self.end_condition("while")?
+  out.push(Stmt.While(cond, self.parse_block()?, "", 0, s))
+  0
+
+# The name a for loop gives the value it takes apart.
+fn Parser.hidden_for(self, open: i32) -> string
+  "for.\{self.t.line[open]}.\{self.t.col[open]}"
+
+fn Parser.parse_for(self, out: List[Stmt]) -> i32?
+  let start = self.advance()
+  # for (a, b) in pairs: a hidden loop variable, taken apart by lets at the
+  # top of the body.
+  mut first_tuple: LetPattern? = null
+  let first_open = self.pos
+  mut name = ""
+  if self.at_let_pattern()
+    first_tuple = self.parse_let_pattern()?
+    name = self.hidden_for(first_open)
+  else
+    name = self.name(self.expect(Kind.IDENT, "expected loop variable")?)
+  if first_tuple == null and self.at(Kind.COMMA)
+    self.advance()
+    let index_name = name
+    mut value_tuple: LetPattern? = null
+    let value_open = self.pos
+    mut value_name = ""
+    if self.at_let_pattern()
+      let tp = self.parse_let_pattern()?
+      value_tuple = tp
+      value_name = self.hidden_for(value_open)
+      if let_binds(tp, index_name)
+        return self.fail_at("loop index and value need distinct names", value_open)
+    else
+      value_name = self.name(self.expect(Kind.IDENT, "expected value variable")?)
+      if value_name == index_name
+        return self.fail_at("loop index and value need distinct names", value_open)
+    self.expect(Kind.IN, "expected in")?
+    let iter = self.parse_expr()?
+    self.expect(Kind.NEWLINE, "expected newline after for")?
+    return self.finish_for(value_name, value_tuple, value_open, ForHeader.Each(iter, index_name), start, out)
+  self.expect(Kind.IN, "expected in")?
+  let first = self.parse_expr()?
+  if self.at(Kind.DOTDOT) or self.at(Kind.DOTDOTEQ)
+    let inclusive = self.kind(self.advance()) == Kind.DOTDOTEQ
+    let end = self.parse_expr()?
+    mut step: Expr? = null
+    if self.at_word("by")
+      self.advance()
+      step = self.parse_expr()?
+    self.expect(Kind.NEWLINE, "expected newline after for")?
+    if first_tuple != null
+      return self.fail_at("a range gives numbers, not tuples", first_open)
+    out.push(Stmt.For(name, ForHeader.Range(first, end, inclusive, step), self.parse_block()?, "", 0, self.span(start)))
+    return 0
+  self.expect(Kind.NEWLINE, "expected newline after for")?
+  self.finish_for(name, first_tuple, first_open, ForHeader.Each(first, null), start, out)
+
+fn Parser.finish_for(self, value_name: string, tuple: LetPattern?, open: i32, header: ForHeader, start: i32, out: List[Stmt]) -> i32?
+  let body = self.parse_block()?
+  if let tp = tuple
+    let s = self.span(open)
+    let takes = List[Stmt]()
+    self.pattern_lets(tp, Expr.Ident(value_name, null, s), false, s, takes)
+    takes[0] = loop_tuple(takes[0])
+    for st in body.stmts
+      takes.push(st)
+    body.stmts = takes
+  out.push(Stmt.For(value_name, header, body, "", 0, self.span(start)))
+  0
+
+# ---- Items
+
+fn Parser.parse_struct(self) -> StructDef?
+  let start = self.advance()
+  let name = self.expect(Kind.IDENT, "expected struct name")?
+  let type_params = self.parse_type_params()?
+  self.expect_kind(Kind.NEWLINE)?
+  self.expect_kind(Kind.INDENT)?
+  let fields = List[FieldDef]()
+  self.skip_newlines()
+  while not self.at(Kind.DEDENT) and not self.at(Kind.EOF)
+    let fname = self.expect(Kind.IDENT, "expected field name")?
+    self.expect_kind(Kind.COLON)?
+    let ftype = self.parse_type()?
+    # width: i32 = 800 gives the field a value when a constructor leaves it out.
+    mut fallback: Expr? = null
+    if self.at(Kind.EQ)
+      self.advance()
+      fallback = self.parse_expr()?
+    self.expect_kind(Kind.NEWLINE)?
+    fields.push(FieldDef(self.name(fname), ftype, fallback, self.span(fname)))
+    self.skip_newlines()
+  self.expect_kind(Kind.DEDENT)?
+  StructDef(self.name(name), fields, self.span(start), type_params: some_names(type_params), bounds: self.take_bounds())
+
+# Type parameters as the tree keeps them: null for none.
+fn some_names(names: List[string]) -> List[string]?
+  if names.len == 0 then null else names
+
+# enum Shape
+#   Circle(radius: f64)
+#   Empty
+# A variant's values may be named or not: `Pair(i32, i32)`.
+fn Parser.parse_enum(self) -> StructDef?
+  let start = self.advance()
+  let name = self.expect(Kind.IDENT, "expected enum name")?
+  let type_params = self.parse_type_params()?
+  self.expect(Kind.NEWLINE, "expected newline after the enum name")?
+  self.expect(Kind.INDENT, "expected the enum's variants, indented, one per line")?
+  let variants = List[Variant]()
+  self.skip_newlines()
+  while not self.at(Kind.DEDENT) and not self.at(Kind.EOF)
+    let vname = self.expect(Kind.IDENT, "expected a variant name")?
+    let fields = List[FieldDef]()
+    if self.at(Kind.LPAREN)
+      self.advance()
+      while not self.at(Kind.RPAREN)
+        mut fname = "\{fields.len}"
+        if self.at(Kind.IDENT) and self.next_is(Kind.COLON)
+          fname = self.name(self.advance())
+          self.advance()
+        let ftype = self.parse_type()?
+        fields.push(FieldDef(fname, ftype, null, self.span(vname)))
+        if not self.at(Kind.RPAREN)
+          self.expect(Kind.COMMA, "expected , or ) in the variant's values")?
+      self.advance()
+    self.expect(Kind.NEWLINE, "expected newline after the variant")?
+    variants.push(Variant(self.name(vname), fields, self.span(vname)))
+    self.skip_newlines()
+  self.expect_kind(Kind.DEDENT)?
+  StructDef(self.name(name), List[FieldDef](), self.span(start), variants: variants, type_params: some_names(type_params), bounds: self.take_bounds())
+
+# interface Shape
+#   fn area(self) -> f64
+# The methods a type needs to stand for T in fn f[T: Shape].
+fn Parser.parse_interface(self) -> StructDef?
+  let start = self.advance()
+  let name = self.expect(Kind.IDENT, "expected interface name")?
+  self.expect(Kind.NEWLINE, "expected newline after the interface name")?
+  self.expect(Kind.INDENT, "expected the interface's methods, indented, one per line")?
+  let methods = List[InterfaceMethod]()
+  self.skip_newlines()
+  while not self.at(Kind.DEDENT) and not self.at(Kind.EOF)
+    let fn_tok = self.expect(Kind.FN, "expected fn and a method, as in fn area(self) -> f64")?
+    let mname = self.expect(Kind.IDENT, "expected method name")?
+    self.expect(Kind.LPAREN, "expected (")?
+    let me = self.expect(Kind.IDENT, "expected self")?
+    if self.name(me) != "self"
+      return self.fail_at("an interface method takes self first", me)
+    let params = List[Param]()
+    while self.at(Kind.COMMA)
+      self.advance()
+      let pname = self.expect(Kind.IDENT, "expected a parameter name")?
+      self.expect(Kind.COLON, "expected : and a type after '\{self.name(pname)}'")?
+      params.push(Param(self.name(pname), self.parse_type()?, span: self.span(pname)))
+    self.expect(Kind.RPAREN, "expected )")?
+    mut result: Type? = null
+    if self.at(Kind.ARROW)
+      self.advance()
+      result = self.parse_type()?
+    self.expect(Kind.NEWLINE, "expected newline after the method")?
+    methods.push(InterfaceMethod(self.name(mname), params, result, self.span(fn_tok)))
+    self.skip_newlines()
+  self.expect_kind(Kind.DEDENT)?
+  StructDef(self.name(name), List[FieldDef](), self.span(start), methods: methods)
+
+fn Parser.parse_type_alias(self) -> TypeAlias?
+  let start = self.advance()
+  let name = self.expect(Kind.IDENT, "expected type alias name")?
+  self.expect(Kind.EQ, "expected = in type alias")?
+  let ty = self.parse_type()?
+  self.expect(Kind.NEWLINE, "expected newline after type alias")?
+  TypeAlias(self.name(name), ty, self.span(start))
+
+fn Parser.parse_const(self, is_pub: bool, global_ns: bool) -> ConstDef?
+  let start = self.advance()
+  let name = self.expect(Kind.IDENT, "expected const name")?
+  mut ty: Type? = null
+  if self.at(Kind.COLON)
+    self.advance()
+    ty = self.parse_type()?
+  self.expect(Kind.EQ, "expected =")?
+  let init = self.parse_expr()?
+  self.expect(Kind.NEWLINE, "expected newline after const")?
+  ConstDef(self.name(name), ty, init, self.span(start), is_pub, global_ns)
+
+fn Parser.parse_var(self, is_pub: bool, global_ns: bool) -> VarDef?
+  let start = self.advance()
+  let name = self.expect(Kind.IDENT, "expected variable name")?
+  mut ty: Type? = null
+  if self.at(Kind.COLON)
+    self.advance()
+    ty = self.parse_type()?
+  self.expect(Kind.EQ, "expected =")?
+  let init = self.parse_expr()?
+  self.expect(Kind.NEWLINE, "expected newline after variable")?
+  VarDef(self.name(name), ty, init, self.span(start), is_pub, global_ns)
+
+fn Parser.parse_memory(self) -> MemoryDef?
+  # `memory64 1..N` and `memory64 big 1..N`: a memory whose addresses are i64.
+  let wide = self.at_word("memory64")
+  let start = self.advance()
+  # `memory scratch 1..N`: a second memory, used as scratch.load_i32(p).
+  mut name: string? = null
+  if self.at(Kind.IDENT)
+    name = self.name(self.advance())
+  # A 64-bit memory can hold 2^64 bytes: 2^48 pages of 64 KiB.
+  let most: i64 = if wide then 1 << 48 else 65536
+  let initial_tok = self.expect(Kind.INT, "expected memory size in pages (64KiB)")?
+  let initial = self.t.value[initial_tok]
+  if initial < 1
+    return self.fail_at("memory initial pages must be >= 1", initial_tok)
+  if initial > most
+    return self.fail_at("memory initial pages must be <= \{most}", initial_tok)
+  mut max: i64 = -1
+  if self.at(Kind.DOTDOT)
+    self.advance()
+    let max_tok = self.expect(Kind.INT, "expected memory max pages after ..")?
+    max = self.t.value[max_tok]
+    if max < initial
+      return self.fail_at("memory max pages must be >= initial", max_tok)
+    if max > most
+      return self.fail_at("memory max pages must be <= \{most}", max_tok)
+  # `shared`: one memory for every thread, so the module imports it.
+  mut shared = false
+  if self.at_word("shared")
+    let word = self.advance()
+    if max < 0
+      return self.fail_at("shared memory needs a maximum: memory 1..N shared", word)
+    if wide
+      return self.fail_at("a memory64 memory cannot be shared yet", word)
+    shared = true
+  self.expect(Kind.NEWLINE, "expected newline after memory")?
+  MemoryDef(initial, max, self.span(start), shared, name, wide)
+
+struct Signature
+  name: string
+  method_of: string?
+  params: List[Param]
+  result: Type?
+  type_params: List[string]
+  owner_params: List[string]
+  bounds: List[Bound]?
+
+fn Parser.parse_signature(self) -> Signature?
+  let name_tok = self.expect(Kind.IDENT, "expected function name")?
+  mut method_of: string? = null
+  mut name = self.name(name_tok)
+  mut type_params = self.parse_type_params()?
+  mut owner_params = List[string]()
+  if self.at(Kind.DOT)
+    self.advance()
+    let method = self.expect(Kind.IDENT, "expected method name")?
+    method_of = name
+    name = self.name(method)
+    # fn Stack[T].push(...): T belongs to the struct.
+    owner_params = type_params
+    # fn List[T].map[U](...): U is the method's own.
+    type_params = self.parse_type_params()?
+  self.expect_kind(Kind.LPAREN)?
+  let params = List[Param]()
+  if not self.at(Kind.RPAREN)
+    while true
+      let mutable = self.at(Kind.MUT)
+      if mutable
+        self.advance()
+      let pname = self.expect_kind(Kind.IDENT)?
+      let pn = self.name(pname)
+      mut ptype: Type? = null
+      if self.at(Kind.COLON)
+        self.advance()
+        ptype = self.parse_type()?
+      elif not (method_of != null and params.len == 0 and pn == "self")
+        return self.fail_at("expected : and a type after '\{pn}'", pname)
+      let param = Param(pn, ptype, span: self.span(pname))
+      if mutable
+        if method_of != null and params.len == 0
+          return self.fail_at("self is already shared with the caller; drop mut", pname)
+        param.mutable = true
+      if self.at(Kind.EQ)
+        # size: i32 = 10: the value a call that leaves it out gets.
+        let eq = self.advance()
+        let value = self.parse_expr()?
+        param.value = value
+        if mutable
+          return self.fail_at("a mut parameter cannot have a default value", eq)
+        if not is_literal_default(value)
+          return self.fail_at("a default value must be a literal: a number, string, bool, null, None, or []", eq)
+      elif params.any(fn(p) => p.value != null)
+        return self.fail_at("'\{pn}' comes after a parameter with a default, so it needs one too", pname)
+      params.push(param)
+      if not self.at(Kind.COMMA)
+        break
+      self.advance()
+      if self.at(Kind.RPAREN)
+        break
+  self.expect_kind(Kind.RPAREN)?
+  if let owner = method_of
+    if params.len == 0 or params[0].name != "self"
+      return self.fail_at("method \{owner}.\{name} needs self as the first parameter", name_tok)
+    if params[0].ty == null
+      let s = self.span(name_tok)
+      let args = List[Type]()
+      for p in owner_params
+        args.push(Type.Named(p, List[Type](), s))
+      params[0].ty = Type.Named(owner, args, s)
+  mut result: Type? = null
+  if self.at(Kind.ARROW)
+    self.advance()
+    result = self.parse_type()?
+  Signature(name, method_of, params, result, type_params, owner_params, self.take_bounds())
+
+fn Parser.parse_fn(self, exported: bool, is_pub: bool, global_ns: bool, inline: bool) -> FnDef?
+  let start = self.advance()
+  let sig = self.parse_signature()?
+  self.expect_kind(Kind.NEWLINE)?
+  let exported_flag = exported or sig.name == "main"
+  mut full = sig.name
+  if let owner = sig.method_of
+    full = "\{owner}.\{sig.name}"
+  let body = self.parse_block()?
+  FnDef(full, sig.name, sig.method_of, sig.params, sig.result, body, self.span(start), exported: exported_flag, is_pub: is_pub or exported_flag, global_ns: global_ns, is_inline: inline, type_params: some_names(sig.type_params), owner_params: some_names(sig.owner_params), bounds: sig.bounds)
+
+fn Parser.parse_extern(self, exported: bool) -> FnDef?
+  let start = self.advance()
+  mut import_module = "env"
+  if self.at(Kind.STRING)
+    let k = self.advance()
+    if let text = self.plain_string(k)
+      import_module = text
+    else
+      return self.fail_at("extern module name must be a plain string", start)
+  # `extern async fn`: the JavaScript function returns a promise, and the call waits for it.
+  mut is_async = false
+  if self.at_word("async")
+    self.advance()
+    is_async = true
+  self.expect(Kind.FN, if is_async then "expected fn after extern async" else "expected fn after extern")?
+  let sig = self.parse_signature()?
+  self.expect(Kind.NEWLINE, "extern fn has no body — expected newline")?
+  FnDef(sig.name, sig.name, null, sig.params, sig.result, null, self.span(start), is_extern: true, import_module: import_module, exported: exported, is_async: is_async)
+
+fn Parser.parse_import(self) -> Import?
+  let start = self.advance()
+  let name = self.name(self.expect(Kind.IDENT, "expected module name")?)
+  mut alias = name
+  if self.at(Kind.AS)
+    self.advance()
+    alias = self.name(self.expect(Kind.IDENT, "expected import alias")?)
+  self.expect(Kind.NEWLINE, "expected newline after import")?
+  Import(name, alias, null, List[Span](), self.span(start))
+
+# from lexer import Kind, lex: the module, and names of its items to use
+# without lexer.
+fn Parser.parse_from_import(self) -> Import?
+  let start = self.advance()
+  let name = self.name(self.expect(Kind.IDENT, "expected module name after from")?)
+  self.expect(Kind.IMPORT, "expected import after the module name")?
+  let names = List[string]()
+  let spans = List[Span]()
+  while true
+    let item = self.expect(Kind.IDENT, "expected a name to import")?
+    names.push(self.name(item))
+    spans.push(self.span(item))
+    if not self.at(Kind.COMMA)
+      break
+    self.advance()
+  self.expect(Kind.NEWLINE, "expected newline after the imported names")?
+  Import(name, name, names, spans, self.span(start))
+
+fn Parser.parse_module(self) -> Module?
+  let start = self.advance()
+  let name = self.expect(Kind.IDENT, "expected module name")?
+  self.expect(Kind.NEWLINE, "expected newline after module name")?
+  self.expect(Kind.INDENT, "expected indented module body")?
+  let inner = self.parse_items(true)?
+  self.expect(Kind.DEDENT, "expected dedent after module")?
+  if inner.imports.len > 0 or inner.modules.len > 0 or inner.main_memory != null or inner.memories.len > 0
+    return self.fail_at("a module body cannot contain import, module, or memory", name)
+  Module(self.name(name), inner, self.span(start))
+
+fn Parser.parse_items(self, nested: bool) -> Items?
+  let items = Items()
+  self.skip_newlines()
+  while not self.at(Kind.EOF) and not (nested and self.at(Kind.DEDENT))
+    self.parse_item(items, nested)?
+    self.skip_newlines()
+  items
+
+fn Parser.parse_item(self, items: Items, nested: bool) -> i32?
+  if self.at_word("profile")
+    return self.fail_at("'profile' is no longer needed: arena allocation, slices and SIMD are always available. Remove this line", self.pos)
+  mut is_pub = false
+  mut global_ns = false
+  if self.at(Kind.PUB)
+    is_pub = true
+    self.advance()
+  if self.at(Kind.GLOBAL)
+    global_ns = true
+    self.advance()
+  if is_pub and global_ns
+    return self.fail_at("global bindings are already shared; drop pub", self.pos)
+  if self.at_word("test") and self.next_is(Kind.STRING)
+    # test "name": a block that `indy test` runs; other builds leave it out.
+    let start = self.advance()
+    if is_pub or global_ns or nested
+      return self.fail_at("test blocks belong at the top level of the entry file", start)
+    let name_tok = self.advance()
+    let test_name = self.plain_string(name_tok) ?? ""
+    if self.plain_string(name_tok) == null
+      return self.fail_at("a test name is plain text, without \\{...}", name_tok)
+    self.expect(Kind.NEWLINE, "expected newline after the test name")?
+    let export_name = "__test_\{items.tests.len}"
+    let body = self.parse_block()?
+    items.tests.push(FnDef(export_name, export_name, null, List[Param](), null, body, self.span(start), exported: true, is_pub: true, test_name: test_name))
+    return 0
+  let from_import = self.at_word("from") and self.next_is(Kind.IDENT) and self.kind(self.pos + 2) == Kind.IMPORT
+  if self.at(Kind.IMPORT) or from_import
+    if is_pub or global_ns or nested
+      return self.fail_at("import belongs at the top of the entry file", self.pos)
+    items.imports.push((if from_import then self.parse_from_import() else self.parse_import())?)
+    return 0
+  if self.at(Kind.MODULE)
+    if is_pub or global_ns or nested
+      return self.fail_at("module belongs at the top of the entry file", self.pos)
+    items.modules.push(self.parse_module()?)
+    return 0
+  if self.at(Kind.MUT)
+    items.vars.push(self.parse_var(is_pub, global_ns)?)
+    return 0
+  let is_enum = self.at_word("enum") and self.next_is(Kind.IDENT)
+  let is_interface = self.at_word("interface") and self.next_is(Kind.IDENT)
+  if self.at(Kind.STRUCT) or is_enum or is_interface
+    let s = (if is_interface then self.parse_interface() elif is_enum then self.parse_enum() else self.parse_struct())?
+    s.is_pub = is_pub
+    s.global_ns = global_ns
+    if global_ns
+      return self.fail_span("structs stay in their module; drop global", s.span)
+    items.structs.push(s)
+    return 0
+  if self.at(Kind.TYPE)
+    let a = self.parse_type_alias()?
+    a.is_pub = is_pub
+    if global_ns
+      return self.fail_span("type aliases stay in their module; drop global", a.span)
+    items.aliases.push(a)
+    return 0
+  if self.at(Kind.CONST)
+    items.consts.push(self.parse_const(is_pub, global_ns)?)
+    return 0
+  if self.at(Kind.MEMORY) or self.at_word("memory64")
+    let t = self.pos
+    if is_pub or global_ns or nested
+      return self.fail_at("memory belongs to the entry file", t)
+    let def = self.parse_memory()?
+    if let name = def.name
+      if items.memories.any(fn(m) => m.name == name)
+        return self.fail_at("memory '\{name}' is declared twice", t)
+      items.memories.push(def)
+    else
+      if items.main_memory != null
+        return self.fail_at("only one main memory is allowed; name the others: memory scratch 1..N", t)
+      items.main_memory = def
+    return 0
+  if self.at(Kind.EXPORT)
+    if global_ns
+      return self.fail_at("export is for the host, not the global namespace", self.pos)
+    self.advance()
+    if self.at(Kind.EXTERN)
+      items.funcs.push(self.parse_extern(true)?)
+    elif self.at_word("inline")
+      return self.fail_at("an exported fn is called from JavaScript, so it cannot be inline", self.pos)
+    elif self.at(Kind.FN)
+      items.funcs.push(self.parse_fn(true, true, false, false)?)
+    else
+      return self.fail_at("expected fn or extern after export, got \{self.kind(self.pos)}", self.pos)
+    return 0
+  if self.at(Kind.EXTERN)
+    if global_ns
+      return self.fail_at("extern is a host import; drop global", self.pos)
+    let f = self.parse_extern(false)?
+    f.is_pub = is_pub
+    items.funcs.push(f)
+    return 0
+  if self.at(Kind.FN)
+    items.funcs.push(self.parse_fn(false, is_pub, global_ns, false)?)
+    return 0
+  # `inline` is a word only before fn, so it stays usable as a name.
+  if self.at_word("inline") and self.next_is(Kind.FN)
+    self.advance()
+    items.funcs.push(self.parse_fn(false, is_pub, global_ns, true)?)
+    return 0
+  self.fail_at("expected import, module, struct, type, const, mut, memory, extern, export, or fn, got \{self.kind(self.pos)}", self.pos)
+
+fn Parser.parse_program(self) -> Items?
+  self.skip_newlines()
+  self.parse_items(false)

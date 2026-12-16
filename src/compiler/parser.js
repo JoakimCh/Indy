@@ -1611,10 +1611,6 @@ class Parser {
       ownerParams = typeParams;
       // fn List[T].map[U](...): U is the method's own.
       typeParams = this.parseTypeParams();
-      if (typeParams && !ownerParams) {
-        const t = this.peek();
-        throw new ParseError("a method's own type parameters need a generic struct, as in fn List[T].map[U]", t.line, t.col);
-      }
     }
     this.expect("LPAREN");
     const params = [];

@@ -308,11 +308,13 @@ export function emitTry(expr, env, ctx, tools, state) {
   const retDef = ctx.structs.get(env.returnType.name);
   const retBad = retDef.enum.variants[1];
   if (nullReps.has(retDef.name)) {
+    // The function gives a T? that is a null reference: return null. What
+    // was tried may be an Option of a number, a struct, so its value is
+    // taken out below as for any other.
     emitNull(nullReps.get(retDef.name), tools, body);
     emitReturn(state);
     body.push(I.end());
-    body.push(I.get(held), I.op("ref.as_non_null"));
-    return;
+    return tryValue(good, held, defIdx, tools, state);
   }
   body.push(I.i32(retBad.tag));
   // The error as the caller's error type: as it is, as text, or in a variant.
@@ -337,6 +339,12 @@ export function emitTry(expr, env, ctx, tools, state) {
   body.push(I.typed("struct.new", tools.ensureStructHeap(retDef.name)));
   emitReturn(state);
   body.push(I.end());
+  tryValue(good, held, defIdx, tools, state);
+}
+
+/** The value inside the Ok or Some that x? found. */
+function tryValue(good, held, defIdx, tools, state) {
+  const { body } = state;
   const value = good.fields[0];
   body.push(I.get(held));
   if (defIdx === null) return body.push(I.op("ref.as_non_null"));

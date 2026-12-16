@@ -1,0 +1,1 @@
+write Stack's type parameters too: fn Stack[T].first[...]

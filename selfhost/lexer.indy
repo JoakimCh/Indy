@@ -145,6 +145,14 @@ fn Tokens.push(self, kind: Kind, line: i32, col: i32, value: i64, start: i32, st
 pub fn Tokens.name(self, k: i32) -> string
   self.names[i32(self.value[k])]
 
+# The column after the token's text, or one past its start when it has
+# none; a string that spans lines ends one past its start too.
+pub fn Tokens.end_col(self, k: i32) -> i32
+  if self.kind[k] == Kind.STRING
+    return self.string_end_col[i32(self.value[k])]
+  let width = self.stop[k] - self.start[k]
+  self.col[k] + (if width > 0 then width else 1)
+
 fn Tokens.fail(self, message: string, line: i32, col: i32) -> Tokens
   self.error = message
   self.error_line = line
@@ -284,11 +292,11 @@ pub fn lex_from(source: string, first_line: i32, first_col: i32, fragment: bool,
         break
       if spaces > indents.last()
         indents.push(spaces)
-        t.push(Kind.INDENT, line, 1, i64(spaces), i, i)
+        t.push(Kind.INDENT, line, 1, i64(spaces), line_at, i)
       else
         while spaces < indents.last()
           indents.pop()
-          t.push(Kind.DEDENT, line, 1, i64(indents.last()), i, i)
+          t.push(Kind.DEDENT, line, 1, i64(indents.last()), line_at, i)
           if delims.len > 0 and delims.last() < 0 and indents.last() <= -delims.last() - 1
             # Back at the line that opened the lambda: the ( or [ around it resumes.
             delims.pop()

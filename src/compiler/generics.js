@@ -1,5 +1,5 @@
 import { resolveAstType, typeEquals, typeName, typeKey, unwrapNullable, typeError as err } from "./types.js";
-import { checkBounds } from "./check-expressions.js";
+import { checkBounds, optionArg } from "./check-expressions.js";
 import { cloneTree } from "./ast.js";
 import { STD_MODULE } from "./std.js";
 
@@ -100,7 +100,8 @@ function unify(node, type, params, bindings, ctx, call, label, soft = false) {
       if (type.kind !== "array") return fail();
       return unify(node.element, type.element, params, bindings, ctx, call, label, soft);
     case "TypeNullable":
-      return unify(node.inner, unwrapNullable(type), params, bindings, ctx, call, label, soft);
+      // T? against an Option[string] (string? is one): T is string.
+      return unify(node.inner, optionArg(type, ctx) ?? unwrapNullable(type), params, bindings, ctx, call, label, soft);
     case "TypeFn":
       if (type.kind !== "func" || type.params.length !== node.params.length) return fail();
       node.params.forEach((e, i) => unify(e, type.params[i], params, bindings, ctx, call, label, soft));
@@ -150,7 +151,7 @@ export function instantiateFunction(template, bindings, ctx, makeInfo, span = nu
     // A method of Stack[i32] belongs to that struct. Its own type
     // parameters, if any, name the copy: List[i32].map[string].
     const ownerParams = template.node.ownerParams;
-    const ownerType = resolveAstType({ kind: "TypeNamed", name: owner.name, args: ownerParams.map((p) => ({ kind: "TypeNamed", name: p })) }, ctx.structs, scope);
+    const ownerType = resolveAstType({ kind: "TypeNamed", name: owner.name, args: ownerParams?.map((p) => ({ kind: "TypeNamed", name: p })) }, ctx.structs, scope);
     const own = template.node.typeParams ?? [];
     const ownLabel = own.length ? `[${own.map((p) => typeName(bindings.get(p))).join(", ")}]` : "";
     const ownKey = own.length ? `[${own.map((p) => typeKey(bindings.get(p))).join(", ")}]` : "";
@@ -176,6 +177,11 @@ export function instantiateFunction(template, bindings, ctx, makeInfo, span = nu
 /** The method `name` of a struct made from a generic template, made on first use. */
 export function genericMethod(structType, name, ctx, makeInfo, span = null) {
   const def = ctx.structs.get(structType.name);
+  if (def && !def.template) {
+    // A plain struct's method with type parameters of its own.
+    const template = ctx.genericMethods.get(structType.name)?.get(name);
+    return template ? { ...template, typeParams: template.node.typeParams, ownerBindings: new Map(), methodTemplate: template } : null;
+  }
   if (!def?.template) return null;
   const template = ctx.genericMethods.get(def.template.name)?.get(name);
   if (!template) return null;

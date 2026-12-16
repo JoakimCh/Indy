@@ -1,0 +1,8 @@
+struct Stack[T]
+  items: List[T]
+
+fn Stack.first[U](self, fallback: U) -> U
+  fallback
+
+fn main()
+  print(1)

@@ -308,10 +308,13 @@ export function analyze(program) {
       params: fn.params.map((p) => ({ name: p.name, mutable: !!p.mutable, ast: p.type })),
       instances: new Map(),
     };
-    if (fn.ownerParams) {
+    if (fn.ownerParams || fn.methodOf) {
+      // fn Stack[T].push, or fn Parser.fail[T]: a method of a plain struct
+      // with type parameters of its own.
       const owner = structs.get(fn.methodOf);
-      if (!owner?.generic) err(`'${fn.methodOf}' is not a generic struct`, fn.span);
-      if (owner.typeParams.length !== fn.ownerParams.length) {
+      if (fn.ownerParams && !owner?.generic) err(`'${fn.methodOf}' is not a generic struct`, fn.span);
+      if (!fn.ownerParams && owner?.generic) err(`write ${owner.shortName}'s type parameters too: fn ${owner.shortName}[${owner.typeParams.join(", ")}].${label}[...]`, fn.span);
+      if (fn.ownerParams && owner.typeParams.length !== fn.ownerParams.length) {
         err(`${owner.shortName} takes ${owner.typeParams.length} type parameter${owner.typeParams.length === 1 ? "" : "s"}`, fn.span);
       }
       if (!genericMethods.has(fn.methodOf)) genericMethods.set(fn.methodOf, new Map());

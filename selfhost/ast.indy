@@ -1,0 +1,285 @@
+# The syntax tree of Indy, written in Indy: what parser.indy makes, as
+# src/compiler/ast.js describes the tree parser.js makes. The names follow
+# the JavaScript ones where they can; parse_main.indy prints a tree in the
+# form scripts/test_selfhost.mjs compares.
+
+# Where a node starts and ends: line << 42 | col << 21 | end_col, the column
+# after its first token.
+pub type Span = i64
+
+pub fn span_of(line: i32, col: i32, end_col: i32) -> Span
+  i64(line) << 42 | i64(col) << 21 | i64(end_col)
+
+pub fn span_line(s: Span) -> i32
+  i32(s >> 42)
+
+pub fn span_col(s: Span) -> i32
+  i32(s >> 21) & 0x1F_FFFF
+
+pub fn span_end(s: Span) -> i32
+  i32(s) & 0x1F_FFFF
+
+# A type as written. A Named type's args are empty when none are written.
+pub enum Type
+  Named(name: string, args: List[Type], span: Span)
+  Array(element: Type, span: Span)
+  Nullable(inner: Type, span: Span)
+  Func(params: List[Type], result: Type?, span: Span)
+  Tuple(elements: List[Type], span: Span)
+
+# "\{price:.2}": how an interpolation is shown. precision is -1 and radix
+# "" when not given.
+pub struct Format
+  align: i32
+  zero: bool
+  width: i32
+  precision: i32
+  radix: string
+
+# A piece of a string literal.
+pub enum Part
+  Text(value: string)
+  Interp(expr: Expr, format: Format?)
+
+pub struct Param
+  name: string
+  ty: Type?
+  mutable: bool = false
+  value: Expr? = null
+  span: Span
+
+# One arm of a match: `pattern => value`, or a pattern and a body: a Body,
+# or for the else of `if let P = x ... elif`, an If.
+pub struct Arm
+  patterns: List[Pattern]
+  guard: Expr?
+  value: Expr?
+  body: Stmt?
+  span: Span
+
+pub enum Pattern
+  Wildcard
+  Bool(value: bool)
+  Str(value: string)
+  Int(value: i64)
+  Range(lo: i64, hi: i64, inclusive: bool)
+  Tuple(elements: List[Pattern], span: Span)
+  Bind(name: string, span: Span)
+  # bindings is null for a variant written without ( ); sub holds the
+  # patterns written in place of names, null where a name is.
+  Variant(name: string, bindings: List[string]?, sub: List[Pattern?]?, span: Span)
+
+# An expression. Spread is only ever inside a StructNew's arguments while
+# they are read; FieldAt takes a let pattern apart.
+pub enum Expr
+  Int(value: i64, span: Span)
+  Float(text: string, span: Span)
+  Bool(value: bool, span: Span)
+  Null(span: Span)
+  Str(parts: List[Part], span: Span)
+  ArrayLit(elements: List[Expr], span: Span)
+  ArrayNew(element_type: Type, length: Expr, span: Span)
+  TupleLit(elements: List[Expr], span: Span)
+  Ident(name: string, type_args: List[Type]?, span: Span)
+  GlobalRef(name: string, span: Span)
+  Call(callee: Expr, args: List[Expr], type_args: List[Type]?, span: Span)
+  StructNew(name: string, args: List[Expr], type_args: List[Type]?, base: Expr?, base_span: Span, span: Span)
+  Index(object: Expr, index: Expr, span: Span)
+  SliceRange(object: Expr, start: Expr?, end: Expr?, span: Span)
+  Member(object: Expr, name: string, span: Span)
+  Binary(op: string, left: Expr, right: Expr, span: Span)
+  Unary(op: string, expr: Expr, span: Span)
+  Try(expr: Expr, span: Span)
+  IfExpr(cond: Expr, then: Expr, otherwise: Expr?, span: Span)
+  MatchExpr(subject: Expr, arms: List[Arm], span: Span)
+  Lambda(params: List[Param], result: Type?, value: Expr?, body: Block?, span: Span)
+  RangeValue(start: Expr, end: Expr, step: Expr?, inclusive: bool, span: Span)
+  In(value: Expr, items: List[Expr]?, collection: Expr?, negate: bool, span: Span)
+  LabeledArg(name: string, value: Expr, span: Span)
+  SpreadArg(value: Expr, span: Span)
+  MutArg(target: Expr, span: Span)
+  FieldAt(object: Expr, type_name: string, count: i32, index: i32, span: Span)
+
+pub struct Block
+  stmts: List[Stmt]
+  span: Span
+
+# What a for loop goes through: a range, or the values of a collection.
+pub enum ForHeader
+  Range(start: Expr, end: Expr, inclusive: bool, step: Expr?)
+  Each(iter: Expr, index_name: string?)
+
+# A statement. The else of an if is a Body, or an If for an elif. A label
+# is "" when the loop or break has none.
+pub enum Stmt
+  Let(name: string?, names: List[string]?, ty: Type?, init: Expr, mutable: bool, name_span: Span, loop_tuple: bool, span: Span)
+  Assign(target: Expr, value: Expr, span: Span)
+  Update(target: Expr, op: string, value: Expr?, span: Span)
+  Return(value: Expr?, span: Span)
+  ExprStmt(expr: Expr, span: Span)
+  If(cond: Expr, then_block: Block, else_block: Stmt?, span: Span)
+  IfLet(name: string, init: Expr, then_block: Block, else_block: Stmt?, span: Span)
+  While(cond: Expr, body: Block, label: string, label_span: Span, span: Span)
+  For(name: string, header: ForHeader, body: Block, label: string, label_span: Span, span: Span)
+  Break(label: string, label_span: Span, span: Span)
+  Continue(label: string, label_span: Span, span: Span)
+  Match(expr: Expr, arms: List[Arm], span: Span)
+  Body(block: Block)
+
+# T: Shape + Named on a type parameter.
+pub struct Bound
+  name: string
+  types: List[Type]
+
+pub struct FnDef
+  name: string
+  short_name: string
+  method_of: string?
+  params: List[Param]
+  result: Type?
+  body: Block?
+  span: Span
+  is_extern: bool = false
+  import_module: string = "env"
+  is_async: bool = false
+  exported: bool = false
+  is_pub: bool = false
+  global_ns: bool = false
+  is_inline: bool = false
+  type_params: List[string]? = null
+  owner_params: List[string]? = null
+  bounds: List[Bound]? = null
+  test_name: string? = null
+
+pub struct FieldDef
+  name: string
+  ty: Type
+  value: Expr?
+  span: Span
+
+pub struct Variant
+  name: string
+  fields: List[FieldDef]
+  span: Span
+
+pub struct InterfaceMethod
+  name: string
+  params: List[Param]
+  result: Type?
+  span: Span
+
+# A struct, an enum (with variants), or an interface (with methods).
+pub struct StructDef
+  name: string
+  fields: List[FieldDef]
+  span: Span
+  variants: List[Variant]? = null
+  methods: List[InterfaceMethod]? = null
+  type_params: List[string]? = null
+  bounds: List[Bound]? = null
+  is_pub: bool = false
+  global_ns: bool = false
+
+pub struct TypeAlias
+  name: string
+  ty: Type
+  span: Span
+  is_pub: bool = false
+
+pub struct ConstDef
+  name: string
+  ty: Type?
+  init: Expr
+  span: Span
+  is_pub: bool = false
+  global_ns: bool = false
+
+pub struct VarDef
+  name: string
+  ty: Type?
+  init: Expr
+  span: Span
+  is_pub: bool = false
+  global_ns: bool = false
+
+# max is -1 when not given.
+pub struct MemoryDef
+  initial: i64
+  max: i64
+  span: Span
+  shared: bool
+  name: string?
+  wide: bool
+
+# import M, import M as A, or from M import names.
+pub struct Import
+  name: string
+  alias: string
+  names: List[string]?
+  name_spans: List[Span]
+  span: Span
+
+# The items of a file or a module block.
+pub struct Items
+  structs: List[StructDef] = List[StructDef]()
+  funcs: List[FnDef] = List[FnDef]()
+  aliases: List[TypeAlias] = List[TypeAlias]()
+  consts: List[ConstDef] = List[ConstDef]()
+  vars: List[VarDef] = List[VarDef]()
+  imports: List[Import] = List[Import]()
+  modules: List[Module] = List[Module]()
+  tests: List[FnDef] = List[FnDef]()
+  main_memory: MemoryDef? = null
+  memories: List[MemoryDef] = List[MemoryDef]()
+
+pub struct Module
+  name: string
+  items: Items
+  span: Span
+
+# Where an expression starts.
+pub fn expr_span(e: Expr) -> Span
+  match e
+    Int(_, s) => s
+    Float(_, s) => s
+    Bool(_, s) => s
+    Null(s) => s
+    Str(_, s) => s
+    ArrayLit(_, s) => s
+    ArrayNew(_, _, s) => s
+    TupleLit(_, s) => s
+    Ident(_, _, s) => s
+    GlobalRef(_, s) => s
+    Call(_, _, _, s) => s
+    StructNew(_, _, _, _, _, s) => s
+    Index(_, _, s) => s
+    SliceRange(_, _, _, s) => s
+    Member(_, _, s) => s
+    Binary(_, _, _, s) => s
+    Unary(_, _, s) => s
+    Try(_, s) => s
+    IfExpr(_, _, _, s) => s
+    MatchExpr(_, _, s) => s
+    Lambda(_, _, _, _, s) => s
+    RangeValue(_, _, _, _, s) => s
+    In(_, _, _, _, s) => s
+    LabeledArg(_, _, s) => s
+    SpreadArg(_, s) => s
+    MutArg(_, s) => s
+    FieldAt(_, _, _, _, s) => s
+
+pub fn stmt_span(st: Stmt) -> Span
+  match st
+    Let(_, _, _, _, _, _, _, s) => s
+    Assign(_, _, s) => s
+    Update(_, _, _, s) => s
+    Return(_, s) => s
+    ExprStmt(_, s) => s
+    If(_, _, _, s) => s
+    IfLet(_, _, _, _, s) => s
+    While(_, _, _, _, s) => s
+    For(_, _, _, _, _, s) => s
+    Break(_, _, s) => s
+    Continue(_, _, s) => s
+    Match(_, _, s) => s
+    Body(b) => b.span
