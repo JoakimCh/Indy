@@ -193,8 +193,17 @@ export function constValue(expr, env, ctx, state) {
  * - `(x << k) | (x >> (32 - k))` and its variants become one rotate.
  * - `/` and `%` by a positive constant, when the left side can never be
  *   negative, become a shift, a mask, or unsigned division.
+ * - `(x & y) ^ (x & z)` becomes `x & (y ^ z)`, and the same with `|`;
+ *   `(x | y) & (x | z)` becomes `x | (y & z)`.
  */
 export function emitIdiom(expr, t, env, ctx, tools, state) {
+  const shared = sharedOperand(expr, env, ctx);
+  if (shared) {
+    const kind = wasmKind(t);
+    for (const e of [shared.x, shared.y, shared.z]) emitExpression(e, env, ctx, tools, state, t);
+    state.body.push(I.op(`${kind}.${BIT_OPS[expr.op]}`), I.op(`${kind}.${BIT_OPS[shared.op]}`));
+    return true;
+  }
   const rotate = rotateIdiom(expr, t, env, ctx, tools, state);
   if (rotate) {
     emitExpression(rotate.value, env, ctx, tools, state, t);
@@ -221,6 +230,56 @@ export function emitIdiom(expr, t, env, ctx, tools, state) {
     return true;
   }
   return false;
+}
+
+const BIT_OPS = { "&": "and", "|": "or", "^": "xor" };
+// The operator each one distributes over: x & (y ^ z) = (x & y) ^ (x & z).
+const DISTRIBUTES = { "^": "&", "|": "&", "&": "|" };
+
+/**
+ * For `(x & y) ^ (x & z)` and the like, the operand both sides share and
+ * the other two, so x is read once: { x, y, z, op }, where op joins x to
+ * the rest. x must be pure, since one read of it goes. y and z keep their
+ * order, so a panic in y still comes before one in z.
+ */
+function sharedOperand(expr, env, ctx) {
+  const inner = DISTRIBUTES[expr.op];
+  const { left, right } = expr;
+  if (!inner || left.kind !== "Binary" || left.op !== inner || right.kind !== "Binary" || right.op !== inner) return null;
+  for (const [x, y] of [[left.left, left.right], [left.right, left.left]]) {
+    for (const [x2, z] of [[right.left, right.right], [right.right, right.left]]) {
+      if (sameExpr(x, x2) && isPure(x, env, ctx)) return { x, y, z, op: inner };
+    }
+  }
+  return null;
+}
+
+/**
+ * An index `(x >> k) & m` scaled by 2^s, where s <= k: emits
+ * `(x >>> (k - s)) & (m << s)`, which saves the shift that scales it, and
+ * returns true. Returns false, emitting nothing, for any other index.
+ */
+export function emitScaledField(index, s, env, ctx, tools, state) {
+  if (!s || !Number.isInteger(s) || index?.kind !== "Binary" || index.op !== "&") return false;
+  let [field, mask] = [index.left, index.right];
+  let m = intConstant(mask, tyI32(), env, ctx, state);
+  if (m === null) {
+    [field, mask] = [mask, field];
+    m = intConstant(mask, tyI32(), env, ctx, state);
+  }
+  if (m === null || m < 0 || field.kind !== "Binary" || (field.op !== ">>" && field.op !== ">>>")) return false;
+  const k = intConstant(field.right, tyI32(), env, ctx, state);
+  if (k === null || k < s || k > 31) return false;
+  const t = typeOfExpr(field.left, env, ctx, tools);
+  if (t.kind !== "i32" && t.kind !== "u32") return false;
+  // Bits the shift leaves. An arithmetic shift copies the sign into the
+  // rest, so the mask must not reach them.
+  const live = 2 ** (32 - k) - 1;
+  if (field.op === ">>" && t.kind === "i32" && m > live) return false;
+  emitExpression(field.left, env, ctx, tools, state, t);
+  if (k > s) state.body.push(I.i32(k - s), I.op("i32.shr_u"));
+  state.body.push(I.i32(((m & live) * 2 ** s) | 0), I.op("i32.and"));
+  return true;
 }
 
 /** A small integer constant (below 2^31), or null. */
@@ -372,9 +431,14 @@ export function emitTableRead(expr, c, env, ctx, tools, state) {
   const { offset, shift, load, memory } = tools.tableAddress(c);
   const length = c.table.values.length;
   const range = indexRange(expr.index, env, ctx, state);
+  const proven = range && range.min >= 0 && range.max < length;
+  if (proven && emitScaledField(expr.index, shift, env, ctx, tools, state)) {
+    body.push(I.mem(load, offset, shift, memory));
+    return;
+  }
   emitExpression(expr.index, env, ctx, tools, state, tyI32());
   const scaled = shift ? [I.i32(shift), I.op("i32.shl")] : [];
-  if (range && range.min >= 0 && range.max < length) {
+  if (proven) {
     body.push(...scaled);
   } else {
     const at = state.addLocal(`$at${state.locals.length}`, tyI32(), true);
@@ -494,8 +558,10 @@ export function emitMemViewAddr(viewT, viewExpr, indexExpr, env, ctx, tools, sta
     if (off <= MAX_OFFSET) {
       if (base.dyn) emitExpression(base.dyn, env, ctx, tools, state);
       if (index.dyn) {
-        emitExpression(index.dyn, env, ctx, tools, state, tyI32());
-        body.push(I.i32(elementSize), I.op("i32.mul"));
+        if (!emitScaledField(index.dyn, Math.log2(elementSize), env, ctx, tools, state)) {
+          emitExpression(index.dyn, env, ctx, tools, state, tyI32());
+          body.push(I.i32(elementSize), I.op("i32.mul"));
+        }
         if (base.dyn) body.push(I.op("i32.add"));
       }
       if (!base.dyn && !index.dyn) body.push(I.i32(0));

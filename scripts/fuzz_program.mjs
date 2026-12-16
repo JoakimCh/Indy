@@ -456,6 +456,20 @@ export class Program {
       return { i: `(${x.i} ${op} ${ki})`, j: op === "/" ? `div(${x.j}, ${k})` : `((${x.j} % ${k}) | 0)` };
     }
     if (choice === 35) {
+      if (this.chance(0.3)) {
+        // An operand both sides share, which the optimizer reads once:
+        // (x & y) ^ (z & x) is x & (y ^ z).
+        const v = scope.ints.length && this.chance(0.7) ? this.pick(scope.ints).name : null;
+        const x = v ? { i: v, j: v } : a();
+        const [y, z] = [a(), a()];
+        const [outer, inner] = this.pick([["^", "&"], ["|", "&"], ["&", "|"]]);
+        const side = (p, q, swap) => (swap ? `(${q} ${inner} ${p})` : `(${p} ${inner} ${q})`);
+        const [s1, s2] = [this.chance(0.5), this.chance(0.5)];
+        return {
+          i: `(${side(x.i, y.i, s1)} ${outer} ${side(x.i, z.i, s2)})`,
+          j: `(${side(x.j, y.j, s1)} ${outer} ${side(x.j, z.j, s2)})`,
+        };
+      }
       const x = a();
       if (this.chance(0.5)) {
         // The rotate idiom, by a constant.
@@ -488,9 +502,15 @@ export class Program {
     }
     // Linear memory.
     const x = a();
-    const kind = this.pick(["i32", "u8", "i8", "u16", "i16", "view", "table"]);
+    const kind = this.pick(["i32", "u8", "i8", "u16", "i16", "view", "view", "table", "table"]);
     if (kind === "table") {
-      const form = this.below(6);
+      const form = this.below(8);
+      if (form >= 6) {
+        // A bit field: the optimizer folds the scale into the shift, unless
+        // the mask reaches the copies of the sign.
+        const k = this.pick([2, 13, 29, 30, 30, 31, 31]);
+        return { i: `TAB[(${x.i} >> ${k}) & 7]`, j: `TAB[(${x.j} >> ${k}) & 7]` };
+      }
       if (form === 0) return { i: `TAB[${x.i} & 7]`, j: `TAB[${x.j} & 7]` };
       if (form === 1) return { i: `TAB[(${x.i} & 3) + 4]`, j: `TAB[(${x.j} & 3) + 4]` };
       if (form === 2) return { i: `TAB[${x.i} >>> 29]`, j: `TAB[${x.j} >>> 29]` };
@@ -499,6 +519,11 @@ export class Program {
       return { i: "TAB.len", j: "8" };
     }
     if (kind === "i32") return { i: `load_i32((${x.i} & 1023) * 4)`, j: `mem.getInt32((${x.j} & 1023) * 4, true)` };
+    if (kind === "view" && this.chance(0.5)) {
+      const k = this.pick([2, 10, 22, 23, 24, 24, 30, 30]);
+      const op = this.pick([">>", ">>>"]);
+      return { i: `view_i32(0)[(${x.i} ${op} ${k}) & 1023]`, j: `mem.getInt32(((${x.j} ${op} ${k}) & 1023) * 4, true)` };
+    }
     if (kind === "view") return { i: `view_i32(0)[${x.i} & 1023]`, j: `mem.getInt32((${x.j} & 1023) * 4, true)` };
     const getter = { u8: "Uint8", i8: "Int8", u16: "Uint16", i16: "Int16" }[kind];
     const call = `load_${kind}(${x.i} & 4095)`;

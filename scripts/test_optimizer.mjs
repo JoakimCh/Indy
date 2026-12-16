@@ -603,9 +603,62 @@ export fn both(n: i32) -> i64
   }
 }
 
-// Const tables read at a run-time index are loads from a memory of their
-// own. A loop between constants needs no check; any other index is checked,
-// and one out of range traps as an array read would.
+// A bit field used as an index, (x >> k) & m, takes its scale into the
+// shift: (x >>> (k - 2)) & (m << 2) for 4-byte entries. An arithmetic shift
+// of an i32 only qualifies when the mask stays clear of the copied sign.
+// (x & y) ^ (x & z) reads x once: x & (y ^ z), and likewise for | and &.
+{
+  const src = [
+    "memory 1",
+    "const T: u32[] = [" + Array.from({ length: 256 }, (_, i) => (i * 2654435761) >>> 0).join(", ") + "]",
+    "export fn fill()", "  let v = view_u32(4096)", "  for i in 0..1024", "    v[i] = u32(i * 7919)",
+    "export fn view_field(x: u32) -> u32", "  let v = view_u32(4096)", "  v[(x >> 16) & 255] ^ v[(x >> 8) & 1023]",
+    "export fn table_field(x: u32) -> u32", "  T[(x >> 16) & 255] ^ T[255 & (x >> 2)]",
+    "export fn signed_field(x: i32) -> u32", "  let v = view_u32(4096)", "  v[(x >> 24) & 255]",
+    "export fn wide_mask(x: i32) -> i32", "  let v = view_i32(4096)", "  v[(x >> 24) & 0x3ff]",
+    "export fn maj(a: i32, b: i32, c: i32) -> i32", "  (a & b) ^ (a & c) ^ (b & c)",
+    "export fn ors(a: i64, b: i64, c: i64) -> i64", "  (b & a) | (a & c)",
+    "export fn ands(a: u32, b: u32, c: u32) -> u32", "  (a | b) & (c | a)",
+  ].join("\n");
+  const T = Array.from({ length: 256 }, (_, i) => (i * 2654435761) >>> 0);
+  const V = Array.from({ length: 1024 }, (_, i) => Math.imul(i, 7919) >>> 0);
+  const xs = [0, 1, 0x12345678, 0x80000000, 0xffffffff, 0xdeadbeef, 0x7fffffff];
+  for (const optimize of [true, false, "size"]) {
+    const e = await instantiate(src, optimize);
+    e.fill();
+    for (const x of xs) {
+      assert.equal(e.view_field(x | 0) >>> 0, (V[(x >>> 16) & 255] ^ V[(x >>> 8) & 1023]) >>> 0, `view_field(${x})`);
+      assert.equal(e.table_field(x | 0) >>> 0, (T[(x >>> 16) & 255] ^ T[(x >>> 2) & 255]) >>> 0, `table_field(${x})`);
+      assert.equal(e.signed_field(x | 0) >>> 0, V[((x | 0) >> 24) & 255], `signed_field(${x})`);
+      assert.equal(e.wide_mask(x | 0), V[((x | 0) >> 24) & 0x3ff] | 0, `wide_mask(${x})`);
+      for (const y of xs) {
+        for (const z of [3, 0x55555555, 0xf0f0f0f0]) {
+          const [a, b, c] = [x | 0, y | 0, z | 0];
+          assert.equal(e.maj(a, b, c), (a & b) ^ (a & c) ^ (b & c));
+          assert.equal(e.ors(BigInt(a), BigInt(b), BigInt(c)), BigInt(b & a | a & c));
+          assert.equal(e.ands(a, b, c) >>> 0, ((a | b) & (c | a)) >>> 0);
+        }
+      }
+    }
+    if (!optimize) continue;
+    const wat = compile(src, { optimize }).wat;
+    const body = (name) => wat.split("(func $").find((f) => f.startsWith(name + " "));
+    for (const name of ["view_field", "table_field"]) {
+      assert.match(body(name), /i32\.const 14\s+i32\.shr_u\s+i32\.const 1020\s+i32\.and/, `${name}: the scale moves into the shift`);
+      assert.doesNotMatch(body(name), /i32\.shl|i32\.mul/, `${name}: no separate scaling`);
+    }
+    assert.match(body("table_field"), /i32\.const 1020\s+i32\.and/, "x >> 2 needs no shift at all");
+    assert.match(body("signed_field"), /i32\.const 22\s+i32\.shr_u\s+i32\.const 1020/, "a mask below the sign's copies allows it");
+    assert.doesNotMatch(body("wide_mask"), /i32\.const 22\s+i32\.shr_u/, "a mask over the sign's copies keeps the arithmetic shift");
+    assert.equal(body("maj").match(/i32\.and/g).length, 2, "maj reads a once: a & (b ^ c) ^ (b & c)");
+    assert.equal(body("ors").match(/i64\.and/g).length, 1, "(b & a) | (a & c) is a & (b | c)");
+    assert.equal(body("ands").match(/i32\.or/g).length, 1, "(a | b) & (c | a) is a | (b & c)");
+  }
+}
+
+// Const tables read at a run-time index are loads from linear memory. A
+// loop between constants needs no check; any other index is checked, and
+// one out of range traps as an array read would.
 {
   const src = [
     "const K: i32[] = [10, 20, 30, 40]",

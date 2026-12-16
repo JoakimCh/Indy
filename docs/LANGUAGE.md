@@ -829,6 +829,8 @@ These calls are single WebAssembly instructions or short sequences of them, for 
 
 You don't have to use the rotate builtins. An optimized build recognizes a rotate written with shifts, such as `(x << 7) | (x >> 25)` on a `u32` or `(x << n) | (x >>> (32 - n))` on an `i32`, and emits one rotate instruction.
 
+Two more rewrites save an instruction each, so the plain form costs nothing. `(a & b) ^ (a & c)` reads `a` once, as `a & (b ^ c)`, and so do the same shape with `|`, and `(a | b) & (a | c)`; SHA-2's majority function `(a & b) ^ (a & c) ^ (b & c)` is one of these. A table or view index cut from a word, such as `te[(x >> 16) & 255]` with 4-byte entries, takes the entry size into the shift and the mask, `(x >> 14) & 1020`, instead of shifting the index again.
+
 `select(c, a, b)` is `a` when `c` is true and `b` otherwise. It is the same choice as an `if` that gives a value, but it evaluates both `a` and `b` and then picks one, without a branch. That is faster in a tight loop when the condition is unpredictable. Use `if` when one side is expensive or has an effect.
 
 `min(a, b)`, `max(a, b)`, and `abs(x)` work on every number type, `f64` and `f32` included. They compare `u32` and `u64` as unsigned. `abs` of the smallest `i32` is itself, because its positive value does not fit.
