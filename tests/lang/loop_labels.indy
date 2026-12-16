@@ -1,0 +1,50 @@
+const ARR: i32[] = [1, 2, 3]
+
+fn find(grid: i32[][], want: i32) -> (i32, i32)
+  mut at = (-1, -1)
+  rows: for r in 0..grid.len
+    for c in 0..grid[r].len
+      if grid[r][c] == want
+        at = (r, c)
+        break rows
+  at
+
+fn main()
+  let grid = [[1, 2, 3], [4, 5, 6], [7, 8, 9]]
+  print(find(grid, 5))
+  print(find(grid, 10))
+  mut n = 0
+  outer: while n < 100
+    n += 1
+    for k in 0..10
+      if k == 3
+        continue outer
+      if n == 5 then break outer
+      n += k
+  print(n)
+  mut hits = 0
+  each: for x in [1, 2, 3, 4].to_list()
+    mut y = 0
+    while true
+      y += 1
+      if y > x then continue each
+      if x == 3 and y == 2 then break each
+      hits += 1
+  print(hits)
+  mut t = 0
+  a: for i in 0..3
+    b: for j in 0..3
+      for k in 0..3
+        if k == 1 then continue b
+        if j == 2 then continue a
+        t += i * 100 + j * 10 + k
+  print(t)
+  # A short loop over constants is copied out; a jump from inside must
+  # still reach it.
+  mut s = 0
+  c: for i in 0..3
+    for j in 0..2
+      if ARR[i] == 2 then continue c
+      if ARR[i] == 9 then break c
+      s += ARR[i] * 10 + j
+  print(s)

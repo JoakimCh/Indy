@@ -711,6 +711,18 @@ The loop sets its variables each time round, so the body can read them but not a
 
 `break` and `continue` work in `for` the same way as in `while`.
 
+They leave or restart the innermost loop. To leave an outer loop from inside another, name it with a word and a colon, and give the name after `break` or `continue`:
+
+```text
+rows: for r in 0..grid.len
+  for c in 0..grid[r].len
+    if grid[r][c] == want
+      found = (r, c)
+      break rows
+```
+
+`continue rows` would go on with the next `r`. A name is any word that the loops around it do not already use; a name that no loop around the `break` has is a compile error.
+
 ### match
 
 `match` compares a value against arms, from top to bottom. The first arm that fits runs. An arm with `=>` holds one expression or one statement (such as `count += 1` or `return x`) on the same line. An arm without it holds an indented block.

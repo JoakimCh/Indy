@@ -572,15 +572,13 @@ export function emitStmtCode(stmt, ctxx) {
       return true;
     }
     case "Break": {
-      if (!loops.length) err("break outside loop", stmt.span);
-      const loop = loops[loops.length - 1];
+      const loop = targetLoop(stmt, loops, "break");
       loop.hasBreak = true;
       body.push(I.br(branchDepth(state, loop.breakIdx)));
       break;
     }
     case "Continue": {
-      if (!loops.length) err("continue outside loop", stmt.span);
-      const loop = loops[loops.length - 1];
+      const loop = targetLoop(stmt, loops, "continue");
       body.push(I.br(branchDepth(state, loop.continueIdx)));
       break;
     }
@@ -659,13 +657,20 @@ export function emitStmtCode(stmt, ctxx) {
       return thenReturns && elseReturns;
     }
     case "While": {
-      if (tools.optimize) hoistWhileInvariants(stmt, state, env, ctx, tools);
+      checkLabel(stmt, loops);
+      const hoisted = tools.optimize ? hoistWhileInvariants(stmt, state, env, ctx, tools) : [];
       if (typeExpr(stmt.cond).kind !== "bool") err("while condition must be bool", stmt.cond.span);
-      if (tools.optimize && UNROLL_WHILE && emitUnrolledWhile(stmt, ctxx, state)) break;
+      const forget = () => hoisted.forEach((e) => state.hoisted.delete(e));
+      if (tools.optimize && UNROLL_WHILE && emitUnrolledWhile(stmt, ctxx, state)) {
+        forget();
+        break;
+      }
       const loop = tools.optimize ? emitRotatedWhile(stmt, ctxx, state) : emitPlainWhile(stmt, ctxx, state);
+      forget();
       return stmt.cond.kind === "BoolLit" && stmt.cond.value && !loop.hasBreak;
     }
     case "For": {
+      checkLabel(stmt, loops);
       if (stmt.header.kind === "range") {
         emitForRange(stmt, ctxx, state);
       } else {
@@ -1072,4 +1077,21 @@ export function restoreBinding(env, localIndex, mutableLocals, name, saved) {
     localIndex.delete(name);
     mutableLocals.delete(name);
   }
+}
+
+/** The loop a break or continue leaves: the innermost, or the one it names. */
+function targetLoop(stmt, loops, word) {
+  if (!loops.length) err(`${word} outside loop`, stmt.span);
+  if (!stmt.label) return loops[loops.length - 1];
+  const loop = loops.findLast((l) => l.label === stmt.label);
+  if (!loop) {
+    const names = loops.filter((l) => l.label).map((l) => `'${l.label}'`);
+    err(`no loop named '${stmt.label}' around this ${word}${names.length ? `; the loops here are named ${names.join(", ")}` : ""}`, stmt.labelSpan ?? stmt.span);
+  }
+  return loop;
+}
+
+/** A loop's name must differ from the loops around it. */
+function checkLabel(stmt, loops) {
+  if (stmt.label && loops.some((l) => l.label === stmt.label)) err(`a loop around this one is already named '${stmt.label}'`, stmt.labelSpan ?? stmt.span);
 }

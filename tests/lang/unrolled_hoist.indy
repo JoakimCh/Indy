@@ -1,0 +1,11 @@
+# A for over constants is copied out once per value; a while inside
+# lifts f64(i) out of its body, and each copy must lift its own.
+memory 1
+
+fn main()
+  for i in 2..0 by -1
+    mut w = 0
+    while w < 2
+      w += 1
+      print(f64(i))
+      print(load_i32((i & 511) * 8))

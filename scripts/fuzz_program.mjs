@@ -1578,10 +1578,26 @@ export class Program {
 
   // --- statements -----------------------------------------------------------
 
-  block(scope, depth, count, { inHelper = false, inLoop = false } = {}) {
+  /** if c then break or continue, of this loop or one named around it. */
+  jump(scope, depth, flags) {
+    const c = this.bool(scope, 2);
+    let word = this.pick(["break", "continue"]);
+    if (flags.labels?.length && this.chance(0.7)) word += ` ${this.pick(flags.labels)}`;
+    this.line(depth, `if ${c.i}`, `if (${c.j}) ${word};`);
+    this.line(depth + 1, word, null);
+  }
+
+  /** Sometimes a name for a loop, so break and continue inside can name it. */
+  loopLabel(flags) {
+    if (!this.chance(0.5)) return { label: "", inner: { ...flags, inLoop: true } };
+    const name = this.fresh("L");
+    return { label: `${name}: `, inner: { ...flags, inLoop: true, labels: [...(flags.labels ?? []), name] } };
+  }
+
+  block(scope, depth, count, { inHelper = false, inLoop = false, labels = [] } = {}) {
     scope = copyScope(scope);
     const before = this.indy.length;
-    for (let n = 0; n < count; n++) this.statement(scope, depth, { inHelper, inLoop });
+    for (let n = 0; n < count; n++) this.statement(scope, depth, { inHelper, inLoop, labels });
     // A block needs a line, and a helper's statements may all have been prints it skips.
     if (this.indy.length === before) {
       const v = this.fresh("v");
@@ -1682,8 +1698,10 @@ export class Program {
       const endName = this.fresh("end");
       const range = `${start}${inclusive ? "..=" : ".."}${end.i}${step !== 1 ? ` by ${step}` : ""}`;
       const test = step > 0 ? (inclusive ? "<=" : "<") : (inclusive ? ">=" : ">");
-      this.line(depth, `for ${i} in ${range}`, `{ const ${endName} = ${end.j}; for (let ${i} = ${start}; ${i} ${test} ${endName}; ${i} += ${step}) {`);
-      this.block({ ...scope, ints: [...scope.ints, { name: i, mut: false }] }, depth + 1, 1 + this.below(3), { ...flags, inLoop: true });
+      const { label, inner } = this.loopLabel(flags);
+      this.line(depth, `${label}for ${i} in ${range}`, `{ const ${endName} = ${end.j}; ${label}for (let ${i} = ${start}; ${i} ${test} ${endName}; ${i} += ${step}) {`);
+      this.block({ ...scope, ints: [...scope.ints, { name: i, mut: false }] }, depth + 1, 1 + this.below(3), inner);
+      if (inner.labels?.length && this.chance(0.5)) this.jump(scope, depth + 1, inner);
       this.line(depth, "", "} }");
       this.indy.pop();
       return;
@@ -1692,18 +1710,17 @@ export class Program {
       const w = this.fresh("w");
       const k = 1 + this.below(4);
       this.line(depth, `mut ${w} = 0`, `let ${w} = 0;`);
-      this.line(depth, `while ${w} < ${k}`, `while (${w} < ${k}) {`);
+      const { label, inner } = this.loopLabel(flags);
+      this.line(depth, `${label}while ${w} < ${k}`, `${label}while (${w} < ${k}) {`);
       this.line(depth + 1, `${w} += 1`, `${w} += 1;`);
-      this.block(scope, depth + 1, 1 + this.below(3), { ...flags, inLoop: true });
+      this.block(scope, depth + 1, 1 + this.below(3), inner);
+      if (inner.labels?.length && this.chance(0.5)) this.jump(scope, depth + 1, inner);
       this.line(depth, "", "}");
       this.indy.pop();
       return;
     }
     if (choice < 20 && flags.inLoop) {
-      const c = this.bool(scope, 2);
-      const word = this.pick(["break", "continue"]);
-      this.line(depth, `if ${c.i}`, `if (${c.j}) ${word};`);
-      this.line(depth + 1, word, null);
+      this.jump(scope, depth, flags);
       return;
     }
     if (choice < 22) {
@@ -1726,9 +1743,11 @@ export class Program {
       const x = this.fresh("x");
       const withIndex = this.chance(0.3);
       const k = this.fresh("k");
-      this.line(depth, withIndex ? `for ${k}, ${x} in ${xs}` : `for ${x} in ${xs}`, withIndex ? `for (const [${k}, ${x}] of ${xs}.entries()) {` : `for (const ${x} of [...${xs}]) {`);
+      const { label, inner } = this.loopLabel(flags);
+      this.line(depth, label + (withIndex ? `for ${k}, ${x} in ${xs}` : `for ${x} in ${xs}`), label + (withIndex ? `for (const [${k}, ${x}] of ${xs}.entries()) {` : `for (const ${x} of [...${xs}]) {`));
       const ints = [...scope.ints, { name: x, mut: false }, ...(withIndex ? [{ name: k, mut: false }] : [])];
-      this.block({ ...scope, ints, pushable: scope.pushable.filter((p) => p !== xs) }, depth + 1, 1 + this.below(2), { ...flags, inLoop: true });
+      this.block({ ...scope, ints, pushable: scope.pushable.filter((p) => p !== xs) }, depth + 1, 1 + this.below(2), inner);
+      if (inner.labels?.length && this.chance(0.5)) this.jump(scope, depth + 1, inner);
       this.line(depth, "", "}");
       this.indy.pop();
       return;

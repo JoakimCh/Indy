@@ -55,6 +55,9 @@ export function hoistExpr(expr, assigned, ctx, state, env, tools) {
       const value = arg.name ?? arg.raw ?? arg.value;
       const key = `${hit.fn.name}:${arg.kind}:${value}`;
       let idx = state.hoistTemps.get(key);
+      // The same expression may be emitted again, in a loop copied out by
+      // unrolling: a temp from an earlier copy holds an old value.
+      state.hoisted.delete(expr);
       if (idx === undefined) {
         idx = state.addLocal(`$hoist${state.locals.length}`, type);
         emitExpression(expr, env, ctx, tools, state, type);
@@ -62,6 +65,7 @@ export function hoistExpr(expr, assigned, ctx, state, env, tools) {
         state.hoistTemps.set(key, idx);
       }
       state.hoisted.set(expr, idx);
+      state.hoistedHere?.push(expr);
       return;
     }
   }
@@ -76,15 +80,20 @@ export function hoistExpr(expr, assigned, ctx, state, env, tools) {
   }
 }
 
+/** Gives the expressions hoisted, to forget once the loop is emitted. */
 export function hoistWhileInvariants(stmt, state, env, ctx, tools) {
   const assigned = new Set();
   collectAssigned(stmt.body.stmts, assigned);
   state.hoistTemps = new Map();
+  const hoisted = [];
+  state.hoistedHere = hoisted;
   hoistExpr(stmt.cond, assigned, ctx, state, env, tools);
   for (const s of stmt.body?.stmts ?? []) {
     if (s.kind === "While" || s.kind === "For") continue;
     for (const key of ["expr", "init", "value", "cond"]) hoistExpr(s[key], assigned, ctx, state, env, tools);
   }
+  state.hoistedHere = null;
+  return hoisted;
 }
 
 export function isUnitIncrement(stmt, name) {
@@ -137,7 +146,7 @@ export function emitUnrolledWhile(stmt, ctxx, state) {
   pushLabel(state, "break");
   body.push(I.loop());
   pushLabel(state, "continue");
-  loops.push({ breakIdx: labelStack.length - 2, continueIdx: labelStack.length - 1 });
+  loops.push({ label: stmt.label, breakIdx: labelStack.length - 2, continueIdx: labelStack.length - 1 });
   for (let step = 0; step < 4; step++) {
     emitExpr(cond);
     body.push(I.op("i32.eqz"));
@@ -161,7 +170,7 @@ export function emitPlainWhile(stmt, ctxx, state) {
   pushLabel(state, "break");
   body.push(I.loop());
   pushLabel(state, "continue");
-  const loop = { breakIdx: labelStack.length - 2, continueIdx: labelStack.length - 1 };
+  const loop = { label: stmt.label, breakIdx: labelStack.length - 2, continueIdx: labelStack.length - 1 };
   loops.push(loop);
   ctxx.emitExpr(stmt.cond);
   body.push(I.op("i32.eqz"), I.brIf(1));
@@ -188,7 +197,7 @@ export function emitRotatedWhile(stmt, ctxx, state) {
   pushLabel(state, "loop");
   body.push(I.block());
   pushLabel(state, "continue");
-  const loop = { breakIdx: labelStack.length - 3, continueIdx: labelStack.length - 1 };
+  const loop = { label: stmt.label, breakIdx: labelStack.length - 3, continueIdx: labelStack.length - 1 };
   loops.push(loop);
   ctxx.checkBlock(stmt.body, ctxx.expectedReturn);
   loops.pop();
@@ -207,7 +216,7 @@ export function emitForBody(stmt, ctxx, state, sliceRange = null, extra = 0) {
   const { body, labelStack, loops } = state;
   body.push(I.block());
   pushLabel(state, "continue");
-  loops.push({ breakIdx: labelStack.length - 3 - extra, continueIdx: labelStack.length - 1, sliceRange });
+  loops.push({ label: stmt.label, breakIdx: labelStack.length - 3 - extra, continueIdx: labelStack.length - 1, sliceRange });
   const bindings = [stmt.name];
   if (stmt.header.indexName) bindings.push(stmt.header.indexName);
   ctxx.checkBlock(stmt.body, ctxx.expectedReturn, bindings);
@@ -273,14 +282,24 @@ export function astSize(node, ctxx, state, seen = new Set()) {
 }
 
 /** True if a break or continue in these statements would target this loop. */
-export function exitsLoop(stmts) {
+export function exitsLoop(stmts, inner = null) {
   for (const st of stmts) {
-    if (st.kind === "Break" || st.kind === "Continue") return true;
-    if (st.kind === "While" || st.kind === "For") continue;
+    if (st.kind === "Break" || st.kind === "Continue") {
+      // Inside a nested loop (inner holds the labels of those loops), only
+      // a break or continue naming another loop leaves this one.
+      if (st.label ? !inner?.has(st.label) : !inner) return true;
+      continue;
+    }
+    if (st.kind === "While" || st.kind === "For") {
+      const labels = new Set(inner ?? []);
+      if (st.label) labels.add(st.label);
+      if (exitsLoop(st.body.stmts, labels)) return true;
+      continue;
+    }
     const blocks = [st.thenBlock, st.elseBlock, st.body, ...(st.arms ?? []).map((a) => a.body)];
     for (const b of blocks) {
       if (!b) continue;
-      if (exitsLoop(b.kind === "Block" ? b.stmts : [b])) return true;
+      if (exitsLoop(b.kind === "Block" ? b.stmts : [b], inner)) return true;
     }
   }
   return false;

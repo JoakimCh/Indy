@@ -1,0 +1,4 @@
+fn main()
+  a: for i in 0..3
+    a: while true
+      break a

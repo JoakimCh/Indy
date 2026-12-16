@@ -989,6 +989,16 @@ class Parser {
     return ast.ifStmt(cond, block(then), otherwise ? block(otherwise) : null, spanOf(start));
   }
 
+  /** The loop name after break or continue, if there is one. */
+  loopLabel(stmt) {
+    if (this.at("IDENT")) {
+      const name = this.advance();
+      stmt.label = name.value;
+      stmt.labelSpan = spanOf(name);
+    }
+    return stmt;
+  }
+
   /** One statement inside a line, without its newline. */
   parseInlineStmt() {
     const start = this.peek();
@@ -997,8 +1007,8 @@ class Parser {
       const value = this.at("NEWLINE") || this.at("ELSE") || this.at("ELIF") ? null : this.parseExpr();
       return { stmt: ast.returnStmt(value, spanOf(start)) };
     }
-    if (this.at("BREAK")) return { stmt: ast.breakStmt(spanOf(this.advance())) };
-    if (this.at("CONTINUE")) return { stmt: ast.continueStmt(spanOf(this.advance())) };
+    if (this.at("BREAK")) return { stmt: this.loopLabel(ast.breakStmt(spanOf(this.advance()))) };
+    if (this.at("CONTINUE")) return { stmt: this.loopLabel(ast.continueStmt(spanOf(this.advance()))) };
     const expr = this.parseExpr();
     if (this.at("EQ")) {
       this.advance();
@@ -1047,15 +1057,26 @@ class Parser {
     }
 
     if (this.at("BREAK")) {
-      const start = this.advance();
+      const stmt = this.loopLabel(ast.breakStmt(spanOf(this.advance())));
       this.expect("NEWLINE", "expected newline after break");
-      return ast.breakStmt(spanOf(start));
+      return stmt;
     }
 
     if (this.at("CONTINUE")) {
-      const start = this.advance();
+      const stmt = this.loopLabel(ast.continueStmt(spanOf(this.advance())));
       this.expect("NEWLINE", "expected newline after continue");
-      return ast.continueStmt(spanOf(start));
+      return stmt;
+    }
+
+    // outer: for ... names a loop, so `break outer` can leave it from a
+    // loop inside.
+    if (this.at("IDENT") && this.tokens[this.pos + 1]?.kind === "COLON" && ["FOR", "WHILE"].includes(this.tokens[this.pos + 2]?.kind)) {
+      const name = this.advance();
+      this.advance(); // COLON
+      const loop = this.parseStmt();
+      loop.label = name.value;
+      loop.labelSpan = spanOf(name);
+      return loop;
     }
 
     if (this.at("IF")) {
