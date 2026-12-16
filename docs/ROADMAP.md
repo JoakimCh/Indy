@@ -21,6 +21,14 @@ What is planned next, as a checklist. A box is ticked in the commit that finishe
 - [x] **Labeled `break` and `continue`:** `outer: for ...` or `outer: while ...` names a loop, and `break outer` or `continue outer` leaves or restarts it from a loop inside.
 - [x] **Smaller syntax:** `a ** n`; `let ((a, b), c) = ...` and `let Point(x, y) = p`, also in `for`; `Point(..p, x: 5)` to copy with changes; and ranges as values, `(0..5).to_list()`, as a `Range` that `for` walks without a list.
 
+## Follow-ups
+
+- [ ] **Editor support for the new syntax.** Hover, rename and references in the language server for names bound by `let ((a, b), c)` and `let Point(x, y)`, loop labels, `**`, `..p` and range values; the VS Code grammar for `**` and labels; playground examples for tuples, `zip` and `enumerate`, labeled loops and copy with changes.
+- [ ] **Generic methods on any struct.** `fn Range.map[U](...)` is refused today because `Range` is not generic, so `(1..=5).map(f)` goes through `.to_list()`. Lifting that lets any struct have methods with type parameters of their own.
+- [ ] **What tuples cost when stored.** A tuple in a `List`, `Map` or field is a box, one allocation each. Measure, for example sorting a `List[(i32, i32)]` against two parallel lists, and decide whether it needs work.
+- [ ] **Third quirks review.** Look for places where the new features and the old ones disagree.
+- [ ] **On hold: loop hints, partial unrolling, and parallel assignment** for rotating state, such as `(a, b) = (b, a + b)`.
+
 ## WebAssembly features
 
 - [x] **Scalar `f32`.** A real `f32` type with arithmetic at 32-bit precision. Reading a `slice_f32`, a `view_f32` or an `f32x4` lane gives an `f32`, so float buffers no longer widen to `f64` and back. Float literals take `f32` from context.
