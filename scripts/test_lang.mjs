@@ -92,9 +92,17 @@ for (const file of cases) {
   }
 }
 
-{
-  const modDir = join(root, "tests/modules");
-  const file = join(modDir, "app.indy");
+// Programs made of files: the output each prints, or the error it gives.
+const moduleCases = [
+  ["app.indy", "12"],
+  ["pick.indy", "small 3 6\nbig 15 30\ntrue"],
+  ["pick_private.indy", "error: 'shapes.hidden' is private"],
+  ["pick_missing.indy", "error: module 'shapes' has no 'nothing'"],
+  ["pick_clash.indy", "error: 'make' is already a name in this module"],
+];
+for (const [name, expected] of moduleCases) {
+  const file = join(root, "tests/modules", name);
+  let actual;
   try {
     const source = readFileSync(file, "utf8");
     const { bytes, neededEnv } = compile(source, {
@@ -104,18 +112,16 @@ for (const file of cases) {
     const lines = [];
     const instance = await instantiateIndy(bytes, (s) => lines.push(s), neededEnv);
     runMain(instance);
-    const actual = normalize(lines.join("\n"));
-    if (actual !== "12") {
-      failed++;
-      console.error("FAIL tests/modules/app.indy");
-      console.error(" ", actual);
-    } else {
-      console.log("OK  tests/modules/app.indy");
-    }
+    actual = normalize(lines.join("\n"));
   } catch (e) {
+    actual = `error: ${e.detail ?? e.message ?? e}`;
+  }
+  if (actual !== expected) {
     failed++;
-    console.error("FAIL tests/modules/app.indy");
-    console.error(" ", e.message || e);
+    console.error(`FAIL tests/modules/${name}`);
+    console.error(" ", actual);
+  } else {
+    console.log(`OK  tests/modules/${name}`);
   }
 }
 

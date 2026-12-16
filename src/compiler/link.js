@@ -188,6 +188,11 @@ function qualifyNode(node, known) {
 function qualifyBucket(bucket) {
   const known = new Map();
   for (const s of bucket.structs) known.set(s.shortName || s.name, s.name);
+  // from lexer import Tokens: Tokens is lexer.Tokens here. A name that is not
+  // a type is mapped too, and is never found where a type is.
+  for (const im of bucket.imports ?? []) {
+    for (const name of im.names ?? []) if (!known.has(name)) known.set(name, `${im.alias}.${name}`);
+  }
   for (const a of bucket.aliases) {
     qualifyType(a.type, known);
     known.set(a.shortName || a.name, a.name);
@@ -325,16 +330,18 @@ function mangleModule(bucket, moduleName) {
 }
 
 function loadImports(program, options, stack, seen) {
-  if (!program.imports?.length) return;
+  // `from geo import area` may name a module block of the same file.
+  const imports = (program.imports ?? []).filter((im) => !(im.names && program.modules?.some((m) => m.name === im.name)));
+  if (!imports.length) return;
   if (!options.file || !options.readFile) {
-    const im = program.imports[0];
+    const im = imports[0];
     fail(
       `import ${im.name} needs a file on disk; write a module block, or compile the entry .indy file`,
       im.span
     );
   }
   const dir = parentDir(options.file);
-  for (const im of program.imports) {
+  for (const im of imports) {
     if (RESERVED_MODULES.has(im.alias) || RESERVED_MODULES.has(im.name)) {
       fail(`'${im.alias}' is a reserved module name`, im.span);
     }
@@ -468,6 +475,27 @@ export function linkProgram(program, options = {}) {
   for (const fn of funcs) {
     if (fn.extern || fn.globalNs || fn.methodOf) continue;
     add(fn.moduleName, fn.shortName, "funcs", fn.name);
+  }
+
+  // from lexer import Kind, lex: lexer's Kind and lex are names of the importer too.
+  const items = { structs, aliases, consts, vars, funcs };
+  const importers = [[entryName, program.imports ?? []], ...[...seen].map(([alias, parsed]) => [alias, parsed.imports ?? []])];
+  for (const [importer, imports] of importers) {
+    for (const im of imports) {
+      im.names?.forEach((name, i) => {
+        const span = im.nameSpans?.[i] ?? im.span;
+        const from = moduleTable[im.alias] ?? Object.create(null);
+        const own = moduleTable[importer] ??= Object.create(null);
+        const kinds = ["structs", "aliases", "consts", "vars", "funcs"].filter((kind) => from[kind] && name in from[kind]);
+        if (!kinds.length) fail(`module '${im.name}' has no '${name}'`, span);
+        for (const kind of kinds) {
+          if (own[kind] && name in own[kind] && own[kind][name] !== from[kind][name]) fail(`'${name}' is already a name in this module`, span);
+          const item = items[kind].find((x) => x.moduleName === im.alias && x.shortName === name);
+          if (item && !item.pub) fail(`'${im.name}.${name}' is private`, span);
+          (own[kind] ??= Object.create(null))[name] = from[kind][name];
+        }
+      });
+    }
   }
 
   program.funcs = funcs;

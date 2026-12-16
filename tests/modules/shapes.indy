@@ -1,0 +1,18 @@
+pub enum Kind
+  Small
+  Big
+
+pub struct Box
+  kind: Kind
+  size: i32
+
+pub fn Box.twice(self) -> i32
+  self.size * 2
+
+pub const LIMIT = 10
+
+pub fn make(n: i32) -> Box
+  Box(if n > LIMIT then Kind.Big else Kind.Small, n)
+
+fn hidden() -> i32
+  1

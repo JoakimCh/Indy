@@ -16,9 +16,14 @@ import { lex } from "../src/compiler/lexer.js";
 
 const root = new URL("..", import.meta.url).pathname;
 
+/** Compiles a selfhost/ program, whose imports are read next to it. */
+export function compileSelfhost(name, { optimize = true } = {}) {
+  const file = join(root, "selfhost", name);
+  return compile(readFileSync(file, "utf8"), { optimize, file, readFile: (path) => readFileSync(path, "utf8") });
+}
+
 export async function loadIndyLexer({ optimize = true } = {}) {
-  const source = readFileSync(join(root, "selfhost/lexer.indy"), "utf8");
-  const result = compile(source, { optimize });
+  const result = compileSelfhost("lex_main.indy", { optimize });
   const { exports } = await instantiateIndy(result.bytes, () => {}, result.neededEnv);
   return exports;
 }
@@ -53,7 +58,7 @@ function jsTokens(source) {
       if (t.kind === "INT") value = String(BigInt.asIntN(64, BigInt(t.raw)));
       if (t.kind === "INDENT" || t.kind === "DEDENT") value = String(t.value ?? "");
       if (t.kind === "FLOAT") value = t.value;
-      if (t.kind === "STRING") value = t.value.map((p) => (p.kind === "text" ? p.value : `\u0001${p.value}\u0001`)).join("") + `@${t.endLine}:${t.endCol}`;
+      if (t.kind === "STRING") value = t.value.map((p) => (p.kind === "text" ? p.value : `\u0001${p.origin.line}:${p.origin.col}:${p.value}\u0001`)).join("") + `@${t.endLine}:${t.endCol}`;
       return { kind: t.kind, line: t.line, col: t.col, value };
     }),
   };

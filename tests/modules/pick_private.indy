@@ -1,0 +1,4 @@
+from shapes import hidden
+
+fn main()
+  print(hidden())

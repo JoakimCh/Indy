@@ -15,8 +15,7 @@ export class ParseError extends Error {
 }
 
 function spanOf(t) {
-  const text = t.raw ?? (t.value != null ? String(t.value) : "");
-  return { line: t.line, col: t.col, endCol: t.endCol ?? t.col + Math.max(1, text.length), file: t.file };
+  return { line: t.line, col: t.col, endCol: t.endCol, file: t.file };
 }
 
 function isBuiltinTypeName(name) {
@@ -566,7 +565,7 @@ class Parser {
       const arms = this.parseMatchArms(true);
       // The arms end with a dedent; the statement around this expression
       // still wants its newline.
-      this.tokens.splice(this.pos, 0, { kind: "NEWLINE", line: start.line, col: start.col });
+      this.tokens.splice(this.pos, 0, { kind: "NEWLINE", line: start.line, col: start.col, endCol: start.col + 1 });
       return { kind: "MatchExpr", subject, arms, span: spanOf(start) };
     }
     if (this.at("GLOBAL")) {
@@ -1747,6 +1746,24 @@ class Parser {
     return { name: name.value, alias, span: spanOf(start) };
   }
 
+  /** from lexer import Kind, lex: the module, and names of its items to use without lexer. */
+  parseFromImport() {
+    const start = this.advance(); // from
+    const name = this.expect("IDENT", "expected module name after from");
+    this.expect("IMPORT", "expected import after the module name");
+    const names = [];
+    const spans = [];
+    for (;;) {
+      const item = this.expect("IDENT", "expected a name to import");
+      names.push(item.value);
+      spans.push(spanOf(item));
+      if (!this.at("COMMA")) break;
+      this.advance();
+    }
+    this.expect("NEWLINE", "expected newline after the imported names");
+    return { name: name.value, alias: name.value, names, nameSpans: spans, span: spanOf(start) };
+  }
+
   parseModule() {
     const start = this.expect("MODULE");
     const name = this.expect("IDENT", "expected module name");
@@ -1813,12 +1830,13 @@ class Parser {
       bucket.tests.push(fn);
       return;
     }
-    if (this.at("IMPORT")) {
+    const fromImport = this.at("IDENT") && this.peek().value === "from" && this.tokens[this.pos + 1]?.kind === "IDENT" && this.tokens[this.pos + 2]?.kind === "IMPORT";
+    if (this.at("IMPORT") || fromImport) {
       if (isPub || globalNs || nested) {
         const t = this.peek();
         throw new ParseError("import belongs at the top of the entry file", t.line, t.col);
       }
-      bucket.imports.push(this.parseImport());
+      bucket.imports.push(fromImport ? this.parseFromImport() : this.parseImport());
       return;
     }
     if (this.at("MODULE")) {

@@ -1,0 +1,15 @@
+# from M import names M's items, so they are used without M.
+from shapes import Kind, Box, make, LIMIT
+
+fn describe(b: Box) -> string
+  match b.kind
+    Kind.Small => "small \{b.size}"
+    Kind.Big => "big \{b.size}"
+
+fn main()
+  let xs = List[Box]()
+  xs.push(make(3))
+  xs.push(Box(Kind.Big, LIMIT + 5))
+  for b in xs
+    print("\{describe(b)} \{b.twice()}")
+  print(shapes.make(20).kind == Kind.Big)

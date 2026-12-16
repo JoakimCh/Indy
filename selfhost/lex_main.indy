@@ -1,0 +1,50 @@
+# The lexer (lexer.indy) for JavaScript: lex, then read the tokens one by
+# one. scripts/test_selfhost.mjs and scripts/bench_lexer.mjs use it.
+from lexer import Kind, Tokens, lex
+
+global mut last: Tokens = Tokens()
+
+export fn lex_text(source: string) -> i32
+  last = lex(source)
+  if last.error.len > 0 then -1 else last.kind.len
+
+export fn error_text() -> string
+  "\{last.error_line}:\{last.error_col}: \{last.error}"
+
+export fn token_kind(k: i32) -> string
+  "\{last.kind[k]}"
+
+export fn token_line(k: i32) -> i32
+  last.line[k]
+
+export fn token_col(k: i32) -> i32
+  last.col[k]
+
+# The token's value as text: a name, a number, an indent, a float's digits,
+# or a string's parts (an interpolation between \u{1} marks, after where it
+# starts) and where the string ends.
+export fn token_value(k: i32) -> string
+  let kind = last.kind[k]
+  let v = last.value[k]
+  if kind <= Kind.IDENT
+    return last.name(k)
+  if kind in [Kind.INT, Kind.INDENT, Kind.DEDENT]
+    return "\{v}"
+  if kind == Kind.FLOAT
+    return last.floats[i32(v)]
+  if kind == Kind.STRING
+    let at = i32(v)
+    let first = last.string_first[at]
+    mut text = ""
+    for p in first..first + last.string_count[at]
+      let line = last.part_line[p]
+      text = if line == 0 then text + last.part_text[p] else text + "\u{1}\{line}:\{last.part_col[p]}:\{last.part_text[p]}\u{1}"
+    return "\{text}@\{last.string_end_line[at]}:\{last.string_end_col[at]}"
+  ""
+
+# Where the token's text is in the source.
+export fn token_start(k: i32) -> i32
+  last.start[k]
+
+export fn token_stop(k: i32) -> i32
+  last.stop[k]

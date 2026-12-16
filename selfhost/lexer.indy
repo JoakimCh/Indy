@@ -4,14 +4,14 @@
 # Tokens are kept in columns. Names are numbered with Names, the keywords
 # first, so a name whose number is below KEYWORD_COUNT is a keyword, and
 # Kind(number) is its kind. scripts/test_selfhost.mjs checks that it gives
-# the same tokens as lexer.js for every test and example;
-# scripts/bench_lexer.mjs times the two.
+# the same tokens as lexer.js for every test and example (through
+# lex_main.indy); scripts/bench_lexer.mjs times the two.
 
-const KEYWORD_COUNT = 30
+pub const KEYWORD_COUNT = 30
 
 # Token kinds, named as lexer.js names them. The first KEYWORD_COUNT are the
 # keywords, in keyword_list's order.
-enum Kind
+pub enum Kind
   STRUCT
   FN
   EXTERN
@@ -99,34 +99,51 @@ enum Kind
 fn keyword_list() -> string[]
   ["struct", "fn", "extern", "export", "let", "mut", "const", "type", "memory", "return", "if", "else", "elif", "while", "for", "in", "break", "continue", "match", "true", "false", "null", "and", "or", "not", "import", "module", "pub", "global", "as"]
 
+# A name table with the keywords first, numbered as their kinds.
+pub fn keyword_names() -> Names
+  let names = Names()
+  for k in keyword_list()
+    names.intern(k)
+  names
+
 # The tokens of one source. value is a name's number, an INT's number, an
-# INDENT's or DEDENT's indent, or for a STRING or FLOAT the index of its
-# text: a string's parts (an interpolation between \u{1} marks), or a
-# float's digits.
-struct Tokens
+# INDENT's or DEDENT's indent, a FLOAT's index in floats, or a STRING's
+# index in the string columns, whose parts are part_text[first..first +
+# count]: plain text where part_line is 0, else an interpolation's source,
+# which starts at part_line:part_col. start and stop are where the token's
+# text is in src.
+pub struct Tokens
+  src: string = ""
   kind: List[Kind] = List[Kind]()
   line: List[i32] = List[i32]()
   col: List[i32] = List[i32]()
   value: List[i64] = List[i64]()
-  text: List[string] = List[string]()
-  end_line: List[i32] = List[i32]()
-  end_col: List[i32] = List[i32]()
+  start: List[i32] = List[i32]()
+  stop: List[i32] = List[i32]()
+  floats: List[string] = List[string]()
+  string_first: List[i32] = List[i32]()
+  string_count: List[i32] = List[i32]()
+  string_end_line: List[i32] = List[i32]()
+  string_end_col: List[i32] = List[i32]()
+  part_text: List[string] = List[string]()
+  part_line: List[i32] = List[i32]()
+  part_col: List[i32] = List[i32]()
   names: Names = Names()
   error: string = ""
   error_line: i32 = 0
   error_col: i32 = 0
 
-fn Tokens.push(self, kind: Kind, line: i32, col: i32, value: i64)
+fn Tokens.push(self, kind: Kind, line: i32, col: i32, value: i64, start: i32, stop: i32)
   self.kind.push(kind)
   self.line.push(line)
   self.col.push(col)
   self.value.push(value)
+  self.start.push(start)
+  self.stop.push(stop)
 
-fn Tokens.push_text(self, kind: Kind, line: i32, col: i32, text: string, end_line: i32, end_col: i32)
-  self.push(kind, line, col, i64(self.text.len))
-  self.text.push(text)
-  self.end_line.push(end_line)
-  self.end_col.push(end_col)
+# The text of a name or keyword token.
+pub fn Tokens.name(self, k: i32) -> string
+  self.names[i32(self.value[k])]
 
 fn Tokens.fail(self, message: string, line: i32, col: i32) -> Tokens
   self.error = message
@@ -223,27 +240,32 @@ fn read_escape(src: string, mut i: i32, quote: i32, line: i32, esc_col: i32, t: 
   t.fail("unknown escape '\\\{shown}' in \{where}; the escapes are \\n \\t \\r \\0 \\\\ \\\{chr(quote)} \\u{hex}\{more}", line, esc_col)
   -1
 
-fn lex(source: string) -> Tokens
-  let t = Tokens()
-  for k in keyword_list()
-    t.names.intern(k)
+pub fn lex(source: string) -> Tokens
+  lex_from(source, 1, 1, false, keyword_names())
+
+# A source that starts at line:col. A fragment, the source of an
+# interpolation, has no indentation and no line ends, and its names go into
+# names, shared with the source around it.
+pub fn lex_from(source: string, first_line: i32, first_col: i32, fragment: bool, names: Names) -> Tokens
+  let t = Tokens(names: names)
   mut src = source
   if src.contains("\r")
     src = src.replace("\r\n", "\n").replace("\r", "\n")
+  t.src = src
   let n = src.len
   let indents = List[i32]()
   indents.push(0)
   # The closing character of each open ( and [, or -(indent + 1) for a
   # lambda's body inside them, read by indentation again.
   let delims = List[i32]()
-  mut line = 1
+  mut line = first_line
   # Where the line starts in src: the column of src[i] is i - line_at + 1.
-  mut line_at = 0
+  mut line_at = 1 - first_col
   mut i = 0
   mut at_line_start = true
   mut line_start = 0
   while i < n
-    if at_line_start and layout(delims)
+    if at_line_start and not fragment and layout(delims)
       while src.at(i) in [' ', '\t']
         if src[i] == '\t'
           return t.fail("tabs are not allowed; use spaces", line, i - line_at + 1)
@@ -262,11 +284,11 @@ fn lex(source: string) -> Tokens
         break
       if spaces > indents.last()
         indents.push(spaces)
-        t.push(Kind.INDENT, line, 1, i64(spaces))
+        t.push(Kind.INDENT, line, 1, i64(spaces), i, i)
       else
         while spaces < indents.last()
           indents.pop()
-          t.push(Kind.DEDENT, line, 1, i64(indents.last()))
+          t.push(Kind.DEDENT, line, 1, i64(indents.last()), i, i)
           if delims.len > 0 and delims.last() < 0 and indents.last() <= -delims.last() - 1
             # Back at the line that opened the lambda: the ( or [ around it resumes.
             delims.pop()
@@ -277,10 +299,10 @@ fn lex(source: string) -> Tokens
 
     let ch = src[i]
     if ch == '\n'
-      if not layout(delims) and ends_with_lambda_header(t.kind, line_start)
+      if not fragment and not layout(delims) and ends_with_lambda_header(t.kind, line_start)
         delims.push(-indents.last() - 1)
-      if layout(delims)
-        t.push(Kind.NEWLINE, line, i - line_at + 1, 0)
+      if not fragment and layout(delims)
+        t.push(Kind.NEWLINE, line, i - line_at + 1, 0, i, i)
       i += 1
       line += 1
       line_at = i
@@ -299,6 +321,7 @@ fn lex(source: string) -> Tokens
     at_line_start = false
     let start_line = line
     let start_col = i - line_at + 1
+    let token_start = i
     let next = src.at(i + 1)
 
     if ch == '\''
@@ -322,13 +345,12 @@ fn lex(source: string) -> Tokens
       if src.at(i) != '\'' or code < 0
         return t.fail("a character is written like 'a', with one character between single quotes", start_line, start_col)
       i += 1
-      t.push(Kind.INT, start_line, start_col, i64(code))
+      t.push(Kind.INT, start_line, start_col, i64(code), token_start, i)
       continue
 
     if ch == '"'
       i += 1
-      mut parts = 0
-      mut text = ""
+      let first_part = t.part_text.len
       mut buf = ""
       mut run = i
       while i < n and src[i] != '"'
@@ -337,9 +359,12 @@ fn lex(source: string) -> Tokens
           buf = buf + src[run..i]
           i += 2
           if buf.len > 0
-            text = text + buf
-            parts += 1
+            t.part_text.push(buf)
+            t.part_line.push(0)
+            t.part_col.push(0)
             buf = ""
+          t.part_line.push(line)
+          t.part_col.push(i - line_at + 1)
           let start = i
           mut depth = 1
           mut stop = n
@@ -355,8 +380,7 @@ fn lex(source: string) -> Tokens
               depth -= 1
               if depth == 0
                 stop = i - 1
-          text = text + "\u{1}" + src[start..stop] + "\u{1}"
-          parts += 1
+          t.part_text.push(src[start..stop])
           run = i
         elif c == '\\'
           buf = buf + src[run..i]
@@ -375,9 +399,15 @@ fn lex(source: string) -> Tokens
       if i >= n
         return t.fail("unterminated string", start_line, start_col)
       i += 1
-      if buf.len > 0 or parts == 0
-        text = text + buf
-      t.push_text(Kind.STRING, start_line, start_col, text, line, if line == start_line then i - line_at + 1 else start_col + 1)
+      if buf.len > 0 or t.part_text.len == first_part
+        t.part_text.push(buf)
+        t.part_line.push(0)
+        t.part_col.push(0)
+      t.push(Kind.STRING, start_line, start_col, i64(t.string_first.len), token_start, i)
+      t.string_first.push(first_part)
+      t.string_count.push(t.part_text.len - first_part)
+      t.string_end_line.push(line)
+      t.string_end_col.push(if line == start_line then i - line_at + 1 else start_col + 1)
       continue
 
     if ch == '0' and next in ['x', 'X', 'b', 'B', 'o', 'O']
@@ -401,7 +431,7 @@ fn lex(source: string) -> Tokens
         return t.fail("invalid digit '\{src[i..i + 1]}' in \{kind} literal", line, i - line_at + 1)
       if count == 0 or src[start] == '_' or src[i - 1] == '_'
         return t.fail("expected digits after the number prefix", start_line, start_col)
-      t.push(Kind.INT, start_line, start_col, value)
+      t.push(Kind.INT, start_line, start_col, value, token_start, i)
       continue
 
     # `t.0` is a tuple field: after a name, `)`, `]`, or a field number, `.`
@@ -411,14 +441,14 @@ fn lex(source: string) -> Tokens
     let after_value = prev in [Kind.IDENT, Kind.RPAREN, Kind.RBRACK] or (prev == Kind.INT and count > 1 and t.kind[count - 2] == Kind.DOT)
     if ch == '.' and after_value and is_digit(next)
       i += 1
-      t.push(Kind.DOT, start_line, start_col, 0)
+      t.push(Kind.DOT, start_line, start_col, 0, token_start, i)
       continue
     if prev == Kind.DOT and is_digit(ch)
       mut value: i64 = 0
       while is_digit(src.at(i))
         value = value * 10 + i64(src[i] - '0')
         i += 1
-      t.push(Kind.INT, start_line, start_col, value)
+      t.push(Kind.INT, start_line, start_col, value, token_start, i)
       continue
 
     if is_digit(ch) or (ch == '.' and is_digit(next))
@@ -451,9 +481,10 @@ fn lex(source: string) -> Tokens
           i += 1
       if is_float
         let raw = if underscores then src[start..i].replace("_", "") else src[start..i]
-        t.push_text(Kind.FLOAT, start_line, start_col, raw, 0, 0)
+        t.push(Kind.FLOAT, start_line, start_col, i64(t.floats.len), token_start, i)
+        t.floats.push(raw)
       else
-        t.push(Kind.INT, start_line, start_col, value)
+        t.push(Kind.INT, start_line, start_col, value, token_start, i)
       continue
 
     if ch in ['a'..='z', 'A'..='Z', '_']
@@ -462,7 +493,7 @@ fn lex(source: string) -> Tokens
         end += 1
       let id = t.names.intern_part(src, i, end)
       i = end
-      t.push(if id < KEYWORD_COUNT then Kind(id) else Kind.IDENT, start_line, start_col, i64(id))
+      t.push(if id < KEYWORD_COUNT then Kind(id) else Kind.IDENT, start_line, start_col, i64(id), token_start, i)
       continue
 
     # Operators: the longest that fits. Kind.EOF stands for none.
@@ -605,49 +636,13 @@ fn lex(source: string) -> Tokens
     if kind in [Kind.RPAREN, Kind.RBRACK] and delims.len > 0 and delims.last() == ch
       delims.pop()
     i += width
-    t.push(kind, start_line, start_col, 0)
+    t.push(kind, start_line, start_col, 0, token_start, i)
 
   let col = i - line_at + 1
   if not at_line_start
-    t.push(Kind.NEWLINE, line, col, 0)
+    t.push(Kind.NEWLINE, line, col, 0, i, i)
   while indents.len > 1
     indents.pop()
-    t.push(Kind.DEDENT, line, col, i64(indents.last()))
-  t.push(Kind.EOF, line, col, 0)
+    t.push(Kind.DEDENT, line, col, i64(indents.last()), i, i)
+  t.push(Kind.EOF, line, col, 0, i, i)
   t
-
-# For JavaScript: lex, then read the tokens one by one.
-
-global mut last: Tokens = Tokens()
-
-export fn lex_text(source: string) -> i32
-  last = lex(source)
-  if last.error.len > 0 then -1 else last.kind.len
-
-export fn error_text() -> string
-  "\{last.error_line}:\{last.error_col}: \{last.error}"
-
-export fn token_kind(k: i32) -> string
-  "\{last.kind[k]}"
-
-export fn token_line(k: i32) -> i32
-  last.line[k]
-
-export fn token_col(k: i32) -> i32
-  last.col[k]
-
-# The token's value as text: a name, a number, an indent, a string's parts
-# and where it ends, or a float's digits.
-export fn token_value(k: i32) -> string
-  let kind = last.kind[k]
-  let v = last.value[k]
-  if kind <= Kind.IDENT
-    return last.names[i32(v)]
-  if kind in [Kind.INT, Kind.INDENT, Kind.DEDENT]
-    return "\{v}"
-  if kind == Kind.STRING
-    let at = i32(v)
-    return "\{last.text[at]}@\{last.end_line[at]}:\{last.end_col[at]}"
-  if kind == Kind.FLOAT
-    return last.text[i32(v)]
-  ""

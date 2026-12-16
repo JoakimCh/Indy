@@ -81,10 +81,11 @@ const INDENT_TYPES = new Set([
   "mask8x16",
 ]);
 
-/** `async` after extern and `shared` on a memory line are keywords only there. */
+/** `async` after extern, `shared` on a memory line and `from` before an import are keywords only there. */
 function contextualKeyword(word, s, i) {
   const line = s.slice(s.lastIndexOf("\n", i - 1) + 1, i);
   if (word === "async") return /^\s*extern\s+$/.test(line);
+  if (word === "from") return line === "" && /^from\s+\w+\s+import\b/.test(s.slice(i));
   if (word === "shared") return /^\s*memory\b/.test(line);
   return false;
 }

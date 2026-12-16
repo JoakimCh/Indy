@@ -1,0 +1,7 @@
+from shapes import make
+
+fn make() -> i32
+  1
+
+fn main()
+  print(make())

@@ -173,12 +173,15 @@ export function lex(source, { line = 1, col = 1, fragment = false, indentTabWidt
     throw new LexError(`unknown escape '\\${shown}' in ${where}; the escapes are \\n \\t \\r \\0 \\\\ \\${quote} \\u{hex}${quote === '"' ? " and \\{expr}" : ""}`, escLine, escCol);
   };
 
+  // endCol is the column after the token's text, or one past its start when
+  // it has none (NEWLINE, EOF, a DEDENT to column 1).
   const push = (kind, value = null, startLine = line, startCol = col, raw = undefined) => {
+    const endCol = startLine === line && col > startCol ? col : startCol + 1;
     if (file) {
-      if (raw === undefined) tokens.push({ kind, value, line: startLine, col: startCol, file });
-      else tokens.push({ kind, value, line: startLine, col: startCol, raw, file });
-    } else if (raw === undefined) tokens.push({ kind, value, line: startLine, col: startCol });
-    else tokens.push({ kind, value, line: startLine, col: startCol, raw });
+      if (raw === undefined) tokens.push({ kind, value, line: startLine, col: startCol, endCol, file });
+      else tokens.push({ kind, value, line: startLine, col: startCol, endCol, raw, file });
+    } else if (raw === undefined) tokens.push({ kind, value, line: startLine, col: startCol, endCol });
+    else tokens.push({ kind, value, line: startLine, col: startCol, endCol, raw });
   };
 
   const skipSpaces = () => {

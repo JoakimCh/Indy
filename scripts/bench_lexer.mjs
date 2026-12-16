@@ -43,7 +43,7 @@ if (mode === "--child") {
 
 const { compile, instantiateIndy } = await import("../src/indy.js");
 const { lex } = await import("../src/compiler/lexer.js");
-const { indyFiles } = await import("./test_selfhost.mjs");
+const { indyFiles, compileSelfhost } = await import("./test_selfhost.mjs");
 
 const dir = mkdtempSync(join(tmpdir(), "indy-lexer-"));
 // The files that lex: some tests are meant not to.
@@ -61,7 +61,7 @@ const source = indyFiles()
   .join("\n");
 const sourceFile = join(dir, "all.indy");
 writeFileSync(sourceFile, source);
-const built = compile(readFileSync(join(root, "selfhost/lexer.indy"), "utf8"), { optimize: true });
+const built = compileSelfhost("lex_main.indy");
 const wasmFile = join(dir, "lexer.wasm");
 writeFileSync(wasmFile, built.bytes);
 writeFileSync(wasmFile + ".env", JSON.stringify(built.neededEnv));

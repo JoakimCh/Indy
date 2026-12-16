@@ -579,6 +579,24 @@ fn main()
 
 In the playground there is one buffer, so use a `module` block there. `import` is for files on disk.
 
+`from math import add, TEN` names some of a module's items, so the file uses them without the prefix: `add(TEN, 2)`. It works for types, enums, constants, and functions, and for a `module` block in the same file. `math.add` still works too. Each name must be a `pub` item of the module and must not already be a name in the importing file:
+
+```text
+module geo
+  pub struct Box
+    w: i32
+    h: i32
+
+  pub fn area(b: Box) -> i32
+    b.w * b.h
+
+from geo import Box, area
+
+fn main()
+  print(area(Box(2, 3)))   # 6
+  print(geo.area(Box(1, 4)))   # 4
+```
+
 ### The global namespace
 
 `global` is one bag of names that every module can see without an import. You do not write a prefix for the common case.
