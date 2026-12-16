@@ -99,6 +99,7 @@ function walkExpr(node, fn) {
       break;
     case "StructNew":
       node.args.forEach((a) => walkExpr(a.kind === "LabeledArg" ? a.value : a, fn));
+      if (node.base) walkExpr(node.base, fn);
       break;
     case "ArrayNew":
       walkExpr(node.length, fn);

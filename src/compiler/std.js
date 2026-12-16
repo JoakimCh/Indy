@@ -1258,6 +1258,91 @@ pub fn u32_pow(base: u32, exp: i32) -> u32
 pub fn u64_pow(base: u64, exp: i32) -> u64
   u64(i64_pow(i64(base), exp))
 
+# A range as a value, (0..5) or 1..=n by 2: len numbers from start, step
+# apart. for x in r walks it without making a list.
+pub struct Range
+  start: i32
+  step: i32
+  len: i32
+
+fn __range(start: i32, end: i32, step: i32, inclusive: bool) -> Range
+  if step == 0
+    panic("range step is 0")
+  let distance = if step > 0 then i64(end) - i64(start) else i64(start) - i64(end)
+  let size = if step > 0 then i64(step) else 0 - i64(step)
+  mut n: i64 = 0
+  if distance > 0 or (distance == 0 and inclusive)
+    n = if inclusive then distance / size + 1 else (distance - 1) / size + 1
+  if n > 2147483647
+    panic("range \\{start}..\\{end} has more than 2147483647 numbers")
+  Range(start, step, i32(n))
+
+pub fn Range.get(self, i: i32) -> i32
+  if u32(i) >= u32(self.len)
+    panic("range index \\{i} is outside 0..\\{self.len}")
+  self.start + i * self.step
+
+pub fn Range.contains(self, x: i32) -> bool
+  let d = i64(x) - i64(self.start)
+  let s = i64(self.step)
+  d % s == 0 and d / s >= 0 and d / s < i64(self.len)
+
+pub fn Range.to_list(self) -> List[i32]
+  let out = List[i32]()
+  for x in self
+    out.push(x)
+  out
+
+pub fn Range.each(self, f: fn(i32))
+  for x in self
+    f(x)
+
+pub fn Range.filter(self, keep: fn(i32) -> bool) -> List[i32]
+  let out = List[i32]()
+  for x in self
+    if keep(x)
+      out.push(x)
+  out
+
+pub fn Range.sum(self) -> i32
+  mut total = 0
+  for x in self
+    total += x
+  total
+
+pub fn Range.any(self, test: fn(i32) -> bool) -> bool
+  for x in self
+    if test(x)
+      return true
+  false
+
+pub fn Range.all(self, test: fn(i32) -> bool) -> bool
+  for x in self
+    if not test(x)
+      return false
+  true
+
+pub fn Range.count(self, test: fn(i32) -> bool) -> i32
+  mut n = 0
+  for x in self
+    if test(x)
+      n += 1
+  n
+
+# The same numbers, last first.
+pub fn Range.rev(self) -> Range
+  if self.len == 0
+    return self
+  Range(self.start + (self.len - 1) * self.step, 0 - self.step, self.len)
+
+pub fn Range.eq(self, other: Range) -> bool
+  self.len == other.len and (self.len == 0 or (self.start == other.start and (self.len == 1 or self.step == other.step)))
+
+pub fn Range.to_str(self) -> string
+  let end = i64(self.start) + i64(self.len) * i64(self.step)
+  let by = if self.step == 1 then "" else " by \\{self.step}"
+  "\\{self.start}..\\{end}\\{by}"
+
 # Formatting for "\\{x:...}": fixed decimals, a base, and padding.
 
 pub fn fmt_fixed(x: f64, digits: i32) -> string

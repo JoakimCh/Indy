@@ -106,6 +106,28 @@ function surelyType(t) {
   return t.kind !== "TypeNamed" || looksLikeTypeName(t.name.split(".").pop());
 }
 
+/** Type(..base, field: value): the copied value goes in base. */
+function structNewWithBase(name, args, span) {
+  if (args[0]?.kind !== "SpreadArg") return ast.structNew(name, args, span);
+  const node = ast.structNew(name, args.slice(1), span);
+  node.base = args[0].value;
+  node.baseSpan = args[0].span;
+  return node;
+}
+
+/** f(..x) is not a call: only a struct's name takes a value to copy. */
+function callWithoutBase(callee, args, span) {
+  const spread = args.find((a) => a.kind === "SpreadArg");
+  if (spread) throw new ParseError("..value copies a struct: write Type(..value, field: new value)", spread.span.line, spread.span.col);
+  return ast.call(callee, args, span);
+}
+
+/** The names a let pattern binds. */
+function patternNames(pattern) {
+  if (pattern.kind === "name") return pattern.name === "_" ? [] : [pattern.name];
+  return pattern.parts.flatMap(patternNames);
+}
+
 function looksLikeTypeName(name) {
   return isBuiltinTypeName(name) || /^[A-Z]/.test(name);
 }
@@ -365,18 +387,22 @@ class Parser {
     const args = [];
     if (this.at("RPAREN")) return args;
     for (;;) {
-      if (this.at("MUT")) {
+      if (this.at("DOTDOT") && !args.length) {
+        // P(..p, x: 5): a copy of p with x changed.
+        const dots = this.advance();
+        args.push({ kind: "SpreadArg", value: this.parseExpr(), span: spanOf(dots) });
+      } else if (this.at("MUT")) {
         const mutTok = this.advance();
         args.push({ kind: "MutArg", target: this.parseExpr(), span: spanOf(mutTok) });
       } else if (this.at("IDENT") && this.tokens[this.pos + 1]?.kind === "COLON") {
         const nameTok = this.advance();
         this.advance();
-        args.push(ast.labeledArg(nameTok.value, this.parseExpr(), spanOf(nameTok)));
+        args.push(ast.labeledArg(nameTok.value, this.parseValue(), spanOf(nameTok)));
       } else if (this.at("IDENT") && this.tokens[this.pos + 1]?.kind === "EQ") {
         const t = this.tokens[this.pos + 1];
         throw new ParseError(`a named argument is written with a colon: ${this.peek().value}: value`, t.line, t.col);
       } else {
-        args.push(this.parseExpr());
+        args.push(this.parseValue());
       }
       if (!this.at("COMMA")) break;
       this.advance();
@@ -514,12 +540,12 @@ class Parser {
     if (this.at("LPAREN")) {
       this.rejectArrowLambda();
       const start = this.advance();
-      const e = this.parseExpr();
+      const e = this.parseValue();
       if (this.at("COMMA")) {
         const elements = [e];
         while (this.at("COMMA")) {
           this.advance();
-          elements.push(this.parseExpr());
+          elements.push(this.parseValue());
         }
         this.expect("RPAREN", "expected ) after the tuple");
         return { kind: "TupleLit", elements, span: spanOf(start) };
@@ -560,8 +586,8 @@ class Parser {
         const args = this.parseArgs();
         this.expect("RPAREN", "expected )");
         const node = looksLikeTypeName(id.value) && !NUMBER_TYPE_NAMES.has(id.value)
-          ? ast.structNew(id.value, args, spanOf(id))
-          : ast.call(ast.ident(id.value, spanOf(id)), args, spanOf(id));
+          ? structNewWithBase(id.value, args, spanOf(id))
+          : callWithoutBase(ast.ident(id.value, spanOf(id)), args, spanOf(id));
         node.typeArgs = typeArgs;
         return node;
       }
@@ -578,18 +604,15 @@ class Parser {
         const args = this.parseArgs();
         this.expect("RPAREN", "expected )");
         if (looksLikeTypeName(id.value) && !NUMBER_TYPE_NAMES.has(id.value)) {
-          return ast.structNew(id.value, args, spanOf(id));
+          return structNewWithBase(id.value, args, spanOf(id));
         }
-        return ast.call(ast.ident(id.value, spanOf(id)), args, spanOf(id));
+        return callWithoutBase(ast.ident(id.value, spanOf(id)), args, spanOf(id));
       }
       // assert x == 1, print "hi": these are calls, with parentheses.
       if (CALLED_BUILTINS.has(id.value) && ["IDENT", "INT", "FLOAT", "STRING", "NOT"].includes(this.peek()?.kind) && this.peek().line === id.line) {
         throw new ParseError(`${id.value} is a function: write ${id.value}(...)`, this.peek().line, this.peek().col);
       }
       return ast.ident(id.value, spanOf(id));
-    }
-    if (t.kind === "STAR" && this.tokens[this.pos - 1]?.kind === "STAR") {
-      throw new ParseError("there is no ** operator: write pow(a, b) for floats, multiply, or use << for powers of two", t.line, t.col);
     }
     throw new ParseError(`unexpected token ${t.kind}`, t.line, t.col);
   }
@@ -799,7 +822,7 @@ class Parser {
         this.advance();
         const args = this.parseArgs();
         this.expect("RPAREN", "expected )");
-        expr = ast.call(expr, args, spanOf(start));
+        expr = callWithoutBase(expr, args, spanOf(start));
         continue;
       }
       if (this.at("LBRACK")) {
@@ -817,7 +840,7 @@ class Parser {
           const start = this.advance();
           const args = this.parseArgs();
           this.expect("RPAREN", "expected )");
-          expr = ast.call(expr, args, spanOf(start));
+          expr = callWithoutBase(expr, args, spanOf(start));
           expr.typeArgs = typeArgs;
         } else if (typeArgs) this.pos = save;
         continue;
@@ -833,7 +856,14 @@ class Parser {
       const text = op.kind === "NOT" ? "not" : op.kind === "TILDE" ? "~" : "-";
       return ast.unary(text, this.nested(() => this.parseUnary(), op), spanOf(op));
     }
-    return this.parseSuffix(this.parsePrimary());
+    const base = this.parseSuffix(this.parsePrimary());
+    // a ** b binds tighter than a leading minus and groups to the right:
+    // -2 ** 2 is -(2 ** 2), and 2 ** 3 ** 2 is 2 ** 9.
+    if (this.at("STARSTAR")) {
+      const op = this.advance();
+      return ast.binary("**", base, this.nested(() => this.parseUnary(), op), spanOf(op));
+    }
+    return base;
   }
 
   /**
@@ -865,6 +895,24 @@ class Parser {
     return left;
   }
 
+  /**
+   * An expression, or a range as a value where one is written alone:
+   * (0..5), let r = 1..=n, f(0..10 by 2), return a..b.
+   */
+  parseValue() {
+    const start = this.peek();
+    const first = this.parseExpr();
+    if (!this.at("DOTDOT") && !this.at("DOTDOTEQ")) return first;
+    const inclusive = this.advance().kind === "DOTDOTEQ";
+    const end = this.parseExpr();
+    let step = null;
+    if (this.atWord("by")) {
+      this.advance();
+      step = this.parseExpr();
+    }
+    return { kind: "RangeValue", start: first, end, step, inclusive, span: spanOf(start) };
+  }
+
   parseExpr() {
     return this.nested(() => {
       let left = this.parseOr();
@@ -893,7 +941,10 @@ class Parser {
     this.skipNewlines();
     const start = this.peek();
     while (!this.at("DEDENT") && !this.at("EOF")) {
-      stmts.push(this.parseStmt());
+      const stmt = this.parseStmt();
+      // let (a, (b, c)) = ... is several lets.
+      if (stmt.kind === "Seq") stmts.push(...stmt.stmts);
+      else stmts.push(stmt);
       this.skipNewlines();
     }
     this.expect("DEDENT", "expected dedent");
@@ -924,25 +975,81 @@ class Parser {
     return null;
   }
 
+  /** Whether a let or for pattern starts here: (a, b) or Point(x, y). */
+  atLetPattern() {
+    return this.at("LPAREN") || (this.at("IDENT") && this.tokens[this.pos + 1]?.kind === "LPAREN" && looksLikeTypeName(this.peek().value));
+  }
+
+  /** A pattern after let or for: a name, _, (p, q, ...), or Type(p, q, ...). */
+  parseLetPattern() {
+    return this.nested(() => {
+      const start = this.peek();
+      const parts = () => {
+        this.expect("LPAREN", "expected (");
+        const list = [];
+        for (;;) {
+          list.push(this.parseLetPattern());
+          if (!this.at("COMMA")) break;
+          this.advance();
+        }
+        this.expect("RPAREN", "expected ) after the names");
+        return list;
+      };
+      if (this.at("LPAREN")) {
+        const list = parts();
+        if (list.length < 2) throw new ParseError("a tuple pattern has two or more parts", start.line, start.col);
+        return { kind: "tuple", parts: list, tok: start };
+      }
+      const name = this.expect("IDENT", "expected a name");
+      if (this.at("LPAREN") && looksLikeTypeName(name.value)) return { kind: "struct", type: name.value, parts: parts(), tok: name };
+      return { kind: "name", name: name.value, tok: name };
+    });
+  }
+
+  /**
+   * The lets that take init apart by a pattern. A tuple of names is one
+   * let; anything deeper keeps init under a hidden name and takes each part
+   * from it: a tuple's by .0, .1, a struct's by its fields in order.
+   */
+  patternLets(pattern, init, mutable, span) {
+    if (pattern.kind === "name") {
+      const stmt = ast.letStmt(pattern.name, null, init, span, mutable);
+      stmt.nameSpan = spanOf(pattern.tok);
+      return [stmt];
+    }
+    if (pattern.kind === "tuple" && pattern.parts.every((p) => p.kind === "name")) {
+      const stmt = ast.letStmt(null, null, init, span, mutable);
+      stmt.names = pattern.parts.map((p) => p.name);
+      return [stmt];
+    }
+    const hidden = `let.${pattern.tok.line}.${pattern.tok.col}`;
+    const out = [ast.letStmt(hidden, null, init, span, false)];
+    const holder = () => ast.ident(hidden, spanOf(pattern.tok));
+    if (pattern.kind === "struct") {
+      // The whole value is checked to be this struct, even when every part is _.
+      out[0].init = { kind: "FieldAt", object: init, type: pattern.type, count: pattern.parts.length, index: null, span: spanOf(pattern.tok) };
+    }
+    pattern.parts.forEach((p, i) => {
+      if (p.kind === "name" && p.name === "_") return;
+      const access = pattern.kind === "tuple"
+        ? ast.member(holder(), String(i), spanOf(p.tok))
+        : { kind: "FieldAt", object: holder(), type: pattern.type, count: pattern.parts.length, index: i, span: spanOf(p.tok) };
+      out.push(...this.patternLets(p, access, mutable, span));
+    });
+    return out;
+  }
+
   parseBinding(mutable) {
     const start = this.peek();
     this.advance(); // LET or MUT
-    if (this.at("LPAREN")) {
-      // let (q, r) = divmod(a, b)
-      this.advance();
-      const names = [];
-      for (;;) {
-        names.push(this.expect("IDENT", "expected a name in the tuple").value);
-        if (!this.at("COMMA")) break;
-        this.advance();
-      }
-      this.expect("RPAREN", "expected ) after the names");
+    if (this.atLetPattern()) {
+      // let (q, r) = divmod(a, b), let ((a, b), c) = ..., let Point(x, y) = p
+      const pattern = this.parseLetPattern();
       this.expect("EQ", "expected =");
-      const init = this.parseExpr();
+      const init = this.parseValue();
       this.endStatement("expected newline after binding");
-      const stmt = ast.letStmt(null, null, init, spanOf(start), mutable);
-      stmt.names = names;
-      return stmt;
+      const stmts = this.patternLets(pattern, init, mutable, spanOf(start));
+      return stmts.length === 1 ? stmts[0] : { kind: "Seq", stmts, span: spanOf(start) };
     }
     const name = this.expect("IDENT", "expected name");
     let type = null;
@@ -951,7 +1058,7 @@ class Parser {
       type = this.parseType();
     }
     this.expect("EQ", "expected =");
-    const init = this.parseExpr();
+    const init = this.parseValue();
     this.endStatement("expected newline after binding");
     const stmt = ast.letStmt(name.value, type, init, spanOf(start), mutable);
     stmt.nameSpan = spanOf(name);
@@ -1051,7 +1158,7 @@ class Parser {
     if (this.at("RETURN")) {
       const start = this.advance();
       let value = null;
-      if (!this.at("NEWLINE")) value = this.parseExpr();
+      if (!this.at("NEWLINE")) value = this.parseValue();
       this.endStatement("expected newline after return");
       return ast.returnStmt(value, spanOf(start));
     }
@@ -1146,29 +1253,21 @@ class Parser {
 
     if (this.at("FOR")) {
       const start = this.advance();
-      // for (a, b) in pairs: a hidden loop variable, taken apart by a
-      // let at the top of the body.
+      // for (a, b) in pairs: a hidden loop variable, taken apart by lets
+      // at the top of the body.
       const tupleNames = () => {
-        if (!this.at("LPAREN")) return null;
-        const open = this.advance();
-        const names = [];
-        for (;;) {
-          names.push(this.expect("IDENT", "expected a name in the tuple").value);
-          if (!this.at("COMMA")) break;
-          this.advance();
-        }
-        this.expect("RPAREN", "expected ) after the names");
-        if (names.length < 2) throw new ParseError("a tuple of loop variables has two or more names", open.line, open.col);
-        return { names, open };
+        if (!this.atLetPattern()) return null;
+        const open = this.peek();
+        const pattern = this.parseLetPattern();
+        return { pattern, open, names: patternNames(pattern) };
       };
       const loop = (valueName, tuple, header) => {
         const body = this.parseBlock();
         if (tuple) {
           const span = spanOf(tuple.open);
-          const take = ast.letStmt(null, null, ast.ident(valueName, span), span, false);
-          take.names = tuple.names;
-          take.loopTuple = true;
-          body.stmts.unshift(take);
+          const takes = this.patternLets(tuple.pattern, ast.ident(valueName, span), false, span);
+          takes[0].loopTuple = true;
+          body.stmts.unshift(...takes);
         }
         return ast.forStmt(valueName, header, body, spanOf(start));
       };

@@ -1,0 +1,26 @@
+const K = 2 ** 10
+const B: i64 = 3 ** 30
+const W: u32 = 2 ** 33
+const R = 2.0 ** 0.5
+
+fn more()
+  print(2 ** 10)
+  print(-2 ** 2)
+  print((-2) ** 3)
+  print(2 ** 3 ** 2)
+  let n = 5
+  print(3 ** n)
+  let big: i64 = 3 ** 30
+  print(big)
+  print(u32(2) ** 31)
+  print(2.0 ** 0.5)
+  let x = 1.5
+  print(x ** 2.0)
+  print(2 * 3 ** 2 + 1)
+
+fn main()
+  print(K)
+  print(B)
+  print(W)
+  print(R)
+  more()

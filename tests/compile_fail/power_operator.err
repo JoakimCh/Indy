@@ -1,1 +1,1 @@
-there is no ** operator: write pow(a, b)
+the power after ** on f64 is f64 too, got i32

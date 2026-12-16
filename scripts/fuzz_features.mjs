@@ -55,6 +55,17 @@ const helpers = {
   pairCmp: (p, q) => (p[0] < q[0] ? -1 : p[0] > q[0] ? 1 : p[1] < q[1] ? -1 : p[1] > q[1] ? 1 : 0),
   pairKey: (a, b) => a + "," + b,
   mgetor: (m, k, d) => (m.has(k) ? m.get(k) : d),
+  ipow: (x, k) => {
+    let r = 1;
+    for (let i = 0; i < k; i++) r = Math.imul(r, x);
+    return r;
+  },
+  rangeList: (lo, hi, s, incl) => {
+    const out = [];
+    if (s > 0) for (let i = lo; incl ? i <= hi : i < hi; i += s) out.push(i);
+    else for (let i = lo; incl ? i >= hi : i > hi; i += s) out.push(i);
+    return out;
+  },
   showOpt: (o) => (o === null ? "None" : "Some(" + o + ")"),
   showRes: (r) => (r.ok ? "Ok(" + r.v + ")" : "Err(" + r.e + ")"),
   catchP: (f) => {
@@ -206,7 +217,35 @@ export const featureMethods = {
   featureInt(scope, d) {
     const W = this.featureWeights;
     const a = () => this.int(scope, d);
+    // lo..hi by s as a value, with small ends so it stays short.
+    const range = () => {
+      const [lo, hi] = [a(), a()];
+      const s = this.pick([1, 1, 2, 3, -1, -2]);
+      const incl = this.chance(0.4);
+      const by = s === 1 ? "" : ` by ${s}`;
+      return { i: `((${lo.i}) & 15)${incl ? "..=" : ".."}((${hi.i}) & 15)${by}`, j: `rangeList((${lo.j}) & 15, (${hi.j}) & 15, ${s}, ${incl})` };
+    };
     return this.weighted([
+      [W.tuples, () => {
+        // ** on an i32, with a small power.
+        const x = a();
+        const k = this.below(7);
+        return { i: `(${x.i} ** ${k})`, j: `ipow(${x.j}, ${k})` };
+      }],
+      [W.tuples, () => {
+        const r = range();
+        const form = this.below(3);
+        if (form === 0) return { i: `(${r.i}).sum()`, j: `${r.j}.reduce((s, v) => (s + v) | 0, 0)` };
+        if (form === 1) return { i: `(${r.i}).len`, j: `${r.j}.length` };
+        const z = a();
+        return { i: `(if (${r.i}).contains(${z.i}) then 1 else 0)`, j: `(${r.j}.includes(${z.j}) ? 1 : 0)` };
+      }],
+      [W.tuples, () => {
+        // A copy with one field changed: the copied value comes first.
+        const [x, y, z] = [a(), a(), a()];
+        const field = this.pick(["a", "b"]);
+        return { i: `P(..P(${x.i}, ${y.i}), ${field}: ${z.i}).sum()`, j: `((pb) => P_sum(P(${field === "a" ? `${z.j}, pb.b` : `pb.a, ${z.j}`})))(P(${x.j}, ${y.j}))` };
+      }],
       [W.enums, () => {
         const o = this.opExpr(scope, 2);
         return { i: `eval(${o.i})`, j: `evalOp(${o.j})` };
@@ -590,7 +629,16 @@ export const featureMethods = {
       const m = (e) => (mask < 0 ? e : `(${e}) & ${mask}`);
       return { i: `(${m(x.i)}, ${m(y.i)})`, j: `[${m(x.j)}, ${m(y.j)}]` };
     };
-    const form = this.below(5);
+    const form = this.below(6);
+    if (form === 5) {
+      // let with nested tuple and struct patterns.
+      const [x, y, z, w] = [this.int(scope, 2), this.int(scope, 2), this.int(scope, 2), this.int(scope, 2)];
+      const [a, b, c] = ["da", "db", "dc"].map((n) => this.fresh(n));
+      const skip = this.chance(0.5);
+      this.line(depth, `let ((${a}, ${b}), P(${c}, ${skip ? "_" : this.fresh("dd")})) = ((${x.i}, ${y.i}), P(${z.i}, ${w.i}))`, `{ const ${a} = ${x.j}, ${b} = ${y.j}, ${c} = ${z.j}; ${w.j};`);
+      this.line(depth, `print(${a} * 3 + ${b} - ${c})`, `print((Math.imul(${a}, 3) + ${b} - ${c}) | 0); }`);
+      return true;
+    }
     if (form === 4) {
       // zip and enumerate, taken apart by for (a, b) in ...
       const list = () => Array.from({ length: this.below(5) }, () => this.int(scope, 2));

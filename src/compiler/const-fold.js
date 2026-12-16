@@ -81,6 +81,7 @@ function binary(expr, want, lookup) {
     if (a.type.kind !== "bool" || b.type.kind !== "bool") err(`${op} expects bools`, expr.span);
     return { type: a.type, value: op === "and" ? a.value && b.value : a.value || b.value };
   }
+  if (op === "**") return power(expr, want, lookup);
   const compare = ["==", "!=", "<", "<=", ">", ">="].includes(op);
   // Integer literals take the type of the other side.
   let a = evaluate(expr.left, compare ? null : want, lookup);
@@ -139,6 +140,30 @@ function binary(expr, want, lookup) {
     default: err(`${op} does not work in a const`, expr.span);
   }
   return { type: t, value: wrap(value, t), literal };
+}
+
+/** a ** n: an integer power is an i32 and wraps as * does; a float's is a float. */
+function power(expr, want, lookup) {
+  const a = evaluate(expr.left, want, lookup);
+  const t = a.type;
+  if (isFloatType(t)) {
+    const b = evaluate(expr.right, t, lookup);
+    if (!typeEquals(b.type, t)) err(`the power after ** on ${t.kind} is ${t.kind} too, not ${typeName(b.type)}`, expr.span);
+    const value = roundTo(t, Math.pow(a.value, b.value));
+    if (!Number.isFinite(value)) err("this const is not a finite number", expr.span);
+    return { type: t, value, literal: a.literal && b.literal };
+  }
+  if (!isInt(t)) err("** expects numbers", expr.span);
+  const b = evaluate(expr.right, { kind: "i32" }, lookup);
+  if (b.type.kind !== "i32") err(`the power after ** is an i32, not ${typeName(b.type)}`, expr.span);
+  if (b.value < 0n) err(`pow exponent ${b.value} is negative`, expr.span);
+  let result = 1n;
+  let base = a.value;
+  for (let e = b.value; e > 0n; e >>= 1n) {
+    if (e & 1n) result = wrap(result * base, t);
+    base = wrap(base * base, t);
+  }
+  return { type: t, value: result, literal: a.literal };
 }
 
 function conversion(expr, lookup) {

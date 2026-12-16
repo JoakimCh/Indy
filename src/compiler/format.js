@@ -71,7 +71,7 @@ export function formatIndy(source) {
 }
 
 const BINARY = new Set([
-  "PLUS", "STAR", "SLASH", "PERCENT", "EQEQ", "NE", "LT", "GT", "LE", "GE", "EQ",
+  "PLUS", "STAR", "STARSTAR", "SLASH", "PERCENT", "EQEQ", "NE", "LT", "GT", "LE", "GE", "EQ",
   "PLUS_EQ", "MINUS_EQ", "STAR_EQ", "SLASH_EQ", "PERCENT_EQ", "AMP_EQ", "PIPE_EQ", "CARET_EQ",
   "SHL_EQ", "SHR_EQ", "USHR_EQ", "AMP", "PIPE", "CARET", "SHL", "SHR", "USHR", "QQ", "ARROW", "FATARROW",
 ]);

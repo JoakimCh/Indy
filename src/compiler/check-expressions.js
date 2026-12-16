@@ -996,8 +996,15 @@ function checkExpression(expr, env, ctx, tools, expected) {
         return typeOfExpr(expr, env, ctx, tools, expected);
       }
       if (!found) err(`unknown struct '${expr.name}'${variantHint(expr.name, ctx) || didYouMean(expr.name, [...ctx.structs.values()].filter((d) => !d.enum && !d.interface && !d.typeArgs).map((d) => d.shortName ?? d.name))}`, expr.span);
-      const s = found.generic ? ctx.structs.get(structInstance(found, expr, env, ctx, tools, expected).name) : found;
+      // P(..p, x: 5): p gives each field not named, so p decides the type.
+      const baseT = expr.base ? typeOfExpr(expr.base, env, ctx, tools, found.generic ? expected : tyStruct(found.name)) : null;
+      const fromBase = baseT?.kind === "struct" && ctx.structs.get(baseT.name);
+      if (expr.base && !(fromBase === found || (found.generic && fromBase?.template === found))) {
+        err(`..${expr.base.kind === "Ident" ? expr.base.name : "value"} copies a ${found.shortName ?? found.name}, but it is ${typeName(baseT)}`, expr.baseSpan ?? expr.span);
+      }
+      const s = expr.base ? fromBase : found.generic ? ctx.structs.get(structInstance(found, expr, env, ctx, tools, expected).name) : found;
       if (expr.typeArgs && !found.generic) err(`${found.shortName} takes no type arguments`, expr.span);
+      if (expr.base && expr.args.some((a) => a.kind !== "LabeledArg")) err(`after ..${expr.base.kind === "Ident" ? expr.base.name : "value"}, name each field you change: ${s.shortName ?? s.name}(..p, ${s.fields[0]?.name ?? "field"}: value)`, expr.span);
       if (s.enum) err(`${s.shortName} is an enum; make a value with ${s.shortName}.${s.enum.variants[0].name}`, expr.span);
       if (libraryStruct(s, ctx) && expr.args.length && !expr.internal) {
         const short = found.shortName ?? found.name;
@@ -1026,7 +1033,7 @@ function checkExpression(expr, env, ctx, tools, expected) {
           }
         }
         for (const f of s.fields) {
-          if (!seen.has(f.name) && !f.default) err(`missing field '${f.name}'`, expr.span);
+          if (!seen.has(f.name) && !f.default && !expr.base) err(`missing field '${f.name}'`, expr.span);
         }
       } else {
         expr.args.forEach((a, i) => {
@@ -1041,13 +1048,44 @@ function checkExpression(expr, env, ctx, tools, expected) {
       }
       const given = new Set(labeled ? expr.args.map((a) => a.name) : s.fields.slice(0, expr.args.length).map((f) => f.name));
       for (const f of s.fields) {
-        if (given.has(f.name) || !f.default) continue;
+        if (given.has(f.name) || !f.default || expr.base) continue;
         inStructScope(s, ctx, (scopeEnv) => {
           const dt = typeOfExpr(f.default, scopeEnv, ctx, tools, f.type);
           if (!isAssignable(dt, f.type)) err(`the default of '${f.name}' is ${typeName(dt)}, not ${typeName(f.type)}`, f.default.span ?? expr.span);
         });
       }
       return tyStruct(s.name);
+    }
+    case "RangeValue": {
+      // (0..5) as a value: a Range from the library.
+      for (const part of [expr.start, expr.end, expr.step]) {
+        if (!part) continue;
+        const t = typeOfExpr(part, env, ctx, tools, tyI32());
+        if (t.kind !== "i32") err(`a range counts in i32, got ${typeName(t)}${conversionHint(t, tyI32())}`, part.span ?? expr.span);
+      }
+      const span = expr.span;
+      const step = expr.step ?? { kind: "IntLit", value: 1, raw: "1", span };
+      replaceNode(expr, {
+        kind: "Call",
+        callee: { kind: "Ident", name: `${STD_MODULE}.__range`, span },
+        args: [expr.start, expr.end, step, { kind: "BoolLit", value: !!expr.inclusive, span }],
+        span,
+      });
+      tools.expressionTypes.delete(expr);
+      return typeOfExpr(expr, env, ctx, tools, expected);
+    }
+    case "FieldAt": {
+      // let Point(x, y) = p: the field at a place in the struct's order,
+      // or with no place, the whole value once it is known to be a Point.
+      const t = typeOfExpr(expr.object, env, ctx, tools);
+      const def = t.kind === "struct" ? ctx.structs.get(t.name) : null;
+      const named = def && [def.name, def.shortName, def.template?.shortName, def.template?.name].includes(expr.type);
+      if (def?.enum) err(`let cannot take apart ${typeName(t)}, which may hold another variant: use if let or match`, expr.span);
+      if (!named) err(`let ${expr.type}(...) takes apart a ${expr.type}, not ${typeName(t)}`, expr.span);
+      if (def.fields.length !== expr.count) err(`${expr.type} has ${def.fields.length} field${def.fields.length === 1 ? "" : "s"} (${def.fields.map((f) => f.name).join(", ")}), but the pattern has ${expr.count}`, expr.span);
+      replaceNode(expr, expr.index === null ? { ...expr.object } : { kind: "Member", object: expr.object, name: def.fields[expr.index].name, span: expr.span });
+      tools.expressionTypes.delete(expr);
+      return typeOfExpr(expr, env, ctx, tools, expected);
     }
     case "Member": {
       let variant = variantRef(expr, env, ctx);
@@ -1393,6 +1431,26 @@ function checkExpression(expr, env, ctx, tools, expected) {
           err("null comparison requires a reference type", expr.span);
         }
         return tyBool();
+      }
+      if (expr.op === "**") {
+        // a ** n: a.pow(n) on an integer, whose power is an i32; pow(a, b)
+        // on a float, whose power is a float of the same type.
+        const bt = typeOfExpr(expr.left, env, ctx, tools, isInt(expected) || isFloat(expected) ? expected : null);
+        if (isInt(bt)) {
+          const pt = typeOfExpr(expr.right, env, ctx, tools, tyI32());
+          if (pt.kind !== "i32") err(`the power after ** is an i32 for ${typeName(bt)}, got ${typeName(pt)}${conversionHint(pt, tyI32())}`, expr.right.span ?? expr.span);
+          // A literal base keeps the type it took here: 3 ** 30 as an i64 is i64(3).pow(30).
+          const base = bt.kind === "i32" ? expr.left : { kind: "Call", callee: { kind: "Ident", name: bt.kind, span: expr.span }, args: [expr.left], span: expr.left.span ?? expr.span };
+          becomeMethodCall(expr, base, "pow", [expr.right]);
+        } else if (isFloat(bt)) {
+          const pt = typeOfExpr(expr.right, env, ctx, tools, bt);
+          if (!typeEquals(pt, bt)) err(`the power after ** on ${typeName(bt)} is ${typeName(bt)} too, got ${typeName(pt)}${conversionHint(pt, bt)}`, expr.right.span ?? expr.span);
+          replaceNode(expr, { kind: "Call", callee: { kind: "Ident", name: "pow", span: expr.span }, args: [expr.left, expr.right], span: expr.span });
+        } else {
+          err(`** raises a number to a power, not ${typeName(bt)}`, expr.span);
+        }
+        tools.expressionTypes.delete(expr);
+        return typeOfExpr(expr, env, ctx, tools, expected);
       }
       const { left: lt, right: rt } = binaryTypes(expr, env, ctx, tools, expected);
       if (SIMD_OPERATORS.has(expr.op) && (isVector(lt) || isVector(rt))) {

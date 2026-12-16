@@ -338,7 +338,7 @@ print(t.0 + t.1)              # 3
 print(t)                      # (2, 1)
 ```
 
-`let (a, b) = ...` names each value; `_` skips one. A tuple can also be kept whole and read with `.0`, `.1`, and so on. With `mut`, `t.0 = 5` and `t.0 += 1` change one value. `(a, b) = (b, a)` swaps two `mut` locals, because the right side is computed before anything is stored.
+`let (a, b) = ...` names each value; `_` skips one. The names can nest, and a struct can be taken apart the same way: `let ((x, y), n) = ((1, 2), 3)` and `let Point(x, y) = p` (see [Structs](#structs)). `for` takes the same forms: `for (name, age) in pairs`. A tuple can also be kept whole and read with `.0`, `.1`, and so on. With `mut`, `t.0 = 5` and `t.0 += 1` change one value. `(a, b) = (b, a)` swaps two `mut` locals, because the right side is computed before anything is stored.
 
 A tuple is a value like any other. It can be a parameter, a struct field, a variant's value, a global, an array or `List` element, a `Map` key or value, a type argument, or a value of another tuple, and lambdas take, give, and capture tuples:
 
@@ -707,6 +707,27 @@ for i, (x, y) in points
   print("\{i}: \{x + y}")
 ```
 
+A range is also a value where it stands alone: in parentheses, after `let`, as an argument, or after `return`. It is a `Range`, and `for x in r` walks it without making a list:
+
+```text
+let r = 1..=10 by 3
+print(r.to_list())            # [1, 4, 7, 10]
+print((0..100).sum())         # 4950
+print((0..10).contains(10))   # false
+```
+
+| Range | What it gives |
+|---|---|
+| `r.len` | how many numbers it has |
+| `r.get(i)`, `r[i]` | the number at `i`; past the end stops the program |
+| `r.contains(x)` | whether `x` is one of its numbers |
+| `r.to_list()` | a `List[i32]` of its numbers; for `map` or `reduce`, start here |
+| `r.filter(keep)`, `r.sum()`, `r.each(f)` | as on a `List` |
+| `r.any(test)`, `r.all(test)`, `r.count(test)` | as on a `List` |
+| `r.rev()` | the same numbers, last first |
+
+A step of `0` stops the program when the range is made, and so does a range of more than 2,147,483,647 numbers.
+
 The loop sets its variables each time round, so the body can read them but not assign them. To skip ahead, count with `while`, or copy the counter: `mut j = i`.
 
 `break` and `continue` work in `for` the same way as in `while`.
@@ -787,13 +808,17 @@ A match that gives a value must cover every case, so it needs a `_` arm, or both
 
 ### Arithmetic
 
-`+ - * / %` and a leading `-` for negation.
+`+ - * / %`, `**` for a power, and a leading `-` for negation.
 
 ```text
 print(1 + 2 * 3)    # 7
 print((1 + 2) * 3)  # 9
 print(0 - 4)        # -4
+print(2 ** 10)      # 1024
+print(2.0 ** 0.5)   # 1.4142135623730951
 ```
+
+`a ** n` on an integer is `a.pow(n)`: the power is an `i32`, the result wraps on overflow as `*` does, and a negative power panics. On a float it is `pow(a, b)`, with both sides the same float type. `**` binds tighter than a leading `-` and groups to the right, as in Python: `-2 ** 2` is `-4` and `2 ** 3 ** 2` is `2 ** 9`.
 
 On `i32` and `i64`, `/` divides and drops the fractional part toward zero (`7 / 2` is `3`, `-7 / 2` is `-3`). `%` is the remainder of that division (`7 % 2` is `1`), with the sign of the left side (`-7 % 2` is `-1`).
 
@@ -835,18 +860,20 @@ From tightest (happens first) to loosest:
 
 | Level | Operators |
 |---|---|
-| 1 | unary `-` `~`, and calls, indexing, fields |
-| 2 | `* / %` |
-| 3 | `+ -` |
-| 4 | `<< >>` |
-| 5 | `&` |
-| 6 | `^` |
-| 7 | `\|` |
-| 8 | `== != < > <= >=` |
-| 9 | `not` |
-| 10 | `and` |
-| 11 | `or` |
-| 12 | `??` |
+| 1 | calls, indexing, fields |
+| 2 | `**`, which groups to the right |
+| 3 | unary `-` `~` |
+| 4 | `* / %` |
+| 5 | `+ -` |
+| 6 | `<< >>` |
+| 7 | `&` |
+| 8 | `^` |
+| 9 | `\|` |
+| 10 | `== != < > <= >=` |
+| 11 | `not` |
+| 12 | `and` |
+| 13 | `or` |
+| 14 | `??` |
 
 So `1 & 1 == 1` means `(1 & 1) == 1`, `2 << 1 + 1` means `2 << (1 + 1)`, and `not a == b` means `not (a == b)`, as in Python. Comparisons do not chain: write `a < b and b < c`. When you are unsure, add parentheses.
 
@@ -903,7 +930,7 @@ Two more rewrites save an instruction each, so the plain form costs nothing. `(a
 
 A function or `extern fn` of the same name in your program takes the place of one of these.
 
-`n.pow(e)` raises an integer to a whole power: `two.pow(10)` is `1024`. It works on `i32`, `i64`, `u32` and `u64`, takes an `i32` exponent, and wraps on overflow as `*` does. A negative exponent panics. For floats, use `pow(x, y)`.
+`n.pow(e)` raises an integer to a whole power: `two.pow(10)` is `1024`. It works on `i32`, `i64`, `u32` and `u64`, takes an `i32` exponent, and wraps on overflow as `*` does. A negative exponent panics. For floats, use `pow(x, y)`. `n ** e` is the same as `n.pow(e)`, and `x ** y` the same as `pow(x, y)`.
 
 To read an `i32` or `i64` as unsigned for one operation, convert it: `u32(x) / u32(y)`, `u32(a) < u32(b)`. When a value is always unsigned, declare it `u32` or `u64` and use the ordinary operators.
 
@@ -1250,6 +1277,15 @@ fn main()
 ```
 
 Positional arguments fill the fields from the top, so only fields at the end can be left out that way. Named arguments can leave out any field with a default. A default is computed each time a value is built, so `items: i32[] = []` gives every value its own array. It can call functions, but it cannot read other fields.
+
+`let Point(x, y) = p` names the fields in their order, as `let (a, b) = ...` does for a tuple. Every field gets a name or `_`, and the parts can nest: `let Line(Point(x1, _), end) = line`. It works in `for` too: `for Point(x, y) in points`. An enum cannot be taken apart this way, because its value may be another variant; use `if let` or `match`.
+
+`Point(..p, y: 0)` is a copy of `p` with `y` changed. The fields after `..p` are named, and every field not named comes from `p`. `p` is evaluated once, before the new values:
+
+```text
+let base = Window(title: "Paint")
+let wide = Window(..base, width: 1920)
+```
 
 `p.x` reads a field. `p.x = 1` writes a field. Assigning to a field is allowed on a struct you can reach; you do not mark fields `mut` separately. `let p = Point(1, 2)` still allows `p.x = 9`. It does not allow `p = Point(0, 0)`, because the name `p` is `let`.
 
@@ -2086,7 +2122,6 @@ The compiler checks every function, and reports the first mistake in each, so on
 | `2 \| 3 => ...` in a `match` | Separate the values with commas: `2, 3 => ...`. |
 | `f(x, times = 2)` | A named argument takes a colon: `times: 2`. |
 | `fn helper(...)` inside a function | Functions are declared at the top level. Inside one, name a lambda: `let helper = fn(x: i32) -> i32 => x * 2`. |
-| `2 ** 10` | There is no power operator. Write `pow(2.0, 10.0)` for floats, or `1 << 10` for a power of two. |
 | `assert x == 1`, `print "hi"` | These are functions: `assert(x == 1)`. |
 | `i = 5` inside `for i in ...` | The loop owns `i`. Copy it, or count with `while`. |
 | `"\q"` | An unknown escape. The message lists the ones there are. |

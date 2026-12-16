@@ -1,0 +1,2 @@
+fn main()
+  let Some(a) = Some(1)

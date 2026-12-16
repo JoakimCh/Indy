@@ -89,6 +89,7 @@ const TWO_OPS = {
   "+=": "PLUS_EQ",
   "-=": "MINUS_EQ",
   "*=": "STAR_EQ",
+  "**": "STARSTAR",
   "/=": "SLASH_EQ",
   "%=": "PERCENT_EQ",
   "&=": "AMP_EQ",

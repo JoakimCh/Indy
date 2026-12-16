@@ -19,7 +19,7 @@ What is planned next, as a checklist. A box is ticked in the commit that finishe
 - [x] **Tuples as ordinary values.** A tuple can be a parameter, a field, a variant's value, a global, an element of an array or `List`, a `Map` key or value, a type argument, or a value of another tuple; lambdas take, give and capture them. `==`, `<` and `hash` work on whole tuples, so lists of tuples sort and tuples are keys. `match` takes tuple patterns, nested and inside variants, and checks that they cover every case. A tuple passed or returned is still its values, with nothing allocated.
 - [x] **Library on tuples:** `xs.zip(ys)`, `xs.enumerate()`, `m.entries()`, `s.split_once(sep)`, `s.chars()`, `s.utf8()` and `s.utf8_len()`, and `for (a, b) in pairs` to take each pair apart.
 - [x] **Labeled `break` and `continue`:** `outer: for ...` or `outer: while ...` names a loop, and `break outer` or `continue outer` leaves or restarts it from a loop inside.
-- [ ] **Smaller syntax:** struct destructuring, copy with changes, ranges as values, and `**`.
+- [x] **Smaller syntax:** `a ** n`; `let ((a, b), c) = ...` and `let Point(x, y) = p`, also in `for`; `Point(..p, x: 5)` to copy with changes; and ranges as values, `(0..5).to_list()`, as a `Range` that `for` walks without a list.
 
 ## WebAssembly features
 

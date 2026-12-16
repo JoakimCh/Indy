@@ -1,0 +1,10 @@
+struct P
+  x: i32
+  y: i32
+
+struct Q
+  x: i32
+
+fn main()
+  let q = Q(1)
+  let p = P(..q, x: 2)

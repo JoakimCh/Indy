@@ -1,0 +1,38 @@
+struct Point
+  x: i32
+  y: i32
+
+struct Line
+  from: Point
+  to: Point
+
+struct Pair[T]
+  first: T
+  second: T
+
+fn corners() -> ((i32, i32), (i32, i32))
+  ((1, 2), (3, 4))
+
+fn main()
+  let ((a, b), c) = ((1, 2), 3)
+  print(a + b + c)
+  let ((p, q), (r, s)) = corners()
+  print("\{p} \{q} \{r} \{s}")
+  let Point(x, y) = Point(5, 6)
+  print(x * y)
+  let Line(Point(x1, y1), Point(_, y2)) = Line(Point(1, 2), Point(3, 4))
+  print("\{x1} \{y1} \{y2}")
+  let Pair(f, g) = Pair("a", "b")
+  print(f + g)
+  mut (m, (n, o)) = (1, (2, 3))
+  m += n * o
+  print(m)
+  let pts = [Point(1, 2), Point(3, 4)].to_list()
+  mut total = 0
+  for Point(px, py) in pts
+    total += px * py
+  print(total)
+  for i, ((u, v), w) in [((1, 2), 3), ((4, 5), 6)].to_list()
+    print("\{i}: \{u + v + w}")
+  let (_, (keep, _)) = (9, (8, 7))
+  print(keep)

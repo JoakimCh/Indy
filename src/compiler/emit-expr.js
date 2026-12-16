@@ -143,9 +143,17 @@ export function emitExpression(expr, env, ctx, tools, state, expected = null) {
       const s = ctx.structs.get(t.name);
       const typeIdx = tools.ensureStructHeap(t.name);
       const labeled = expr.args.length && expr.args[0].kind === "LabeledArg";
+      // P(..p, x: 5): p first, then each field from the new values or from p.
+      let base = null;
+      if (expr.base) {
+        emitExpression(expr.base, env, ctx, tools, state);
+        base = state.addLocal(`$base${state.locals.length}`, t);
+        body.push(I.set(base));
+      }
       s.fields.forEach((f, i) => {
         const arg = labeled ? expr.args.find((a) => a.name === f.name)?.value : expr.args[i];
         if (arg) emitBoxed(arg, f.type, env, ctx, tools, state);
+        else if (base !== null) body.push(I.get(base), I.field("struct.get", typeIdx, i));
         else inStructScope(s, ctx, (scopeEnv) => emitBoxed(f.default, f.type, scopeEnv, ctx, tools, state));
       });
       body.push(I.typed("struct.new", typeIdx));

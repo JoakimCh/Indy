@@ -1,0 +1,26 @@
+struct Config
+  name: string
+  size: i32 = 10
+  fast: bool = false
+  pair: (i32, i32) = (0, 0)
+
+struct Box[T]
+  value: T
+  count: i32
+
+fn base() -> Config
+  print("base")
+  Config("a")
+
+fn main()
+  let c = Config(name: "start", size: 3)
+  let d = Config(..c, fast: true)
+  print("\{d.name} \{d.size} \{d.fast}")
+  let e = Config(..base(), name: "b", pair: (1, 2))
+  print("\{e.name} \{e.size} \{e.pair}")
+  let f = Config(..e)
+  print(f.pair.1)
+  let b = Box(value: "x", count: 1)
+  let b2 = Box(..b, count: 2)
+  print("\{b2.value} \{b2.count}")
+  print(c.size)
