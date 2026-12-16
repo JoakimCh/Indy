@@ -394,7 +394,7 @@ export function analyze(program) {
     if (fn.moduleName === STD_MODULE) {
       // std `string_split` is the method `s.split`; `strings_join` is `parts.join`;
       // `i32_cmp` is `n.cmp`.
-      const [, owner, method] = info.shortName.match(/^(strings?|i32|i64|u32|u64|f64|bool)_(.+)$/) ?? [];
+      const [, owner, method] = info.shortName.match(/^(strings?|i32|i64|u32|u64|f64|f32|bool)_(.+)$/) ?? [];
       if (owner) {
         const key = owner === "strings" ? "string[]" : owner;
         if (!methods.has(key)) methods.set(key, new Map());
@@ -563,6 +563,11 @@ function builtinTable(wide) {
     ["panic", [["message", tyString()]], tyVoid(), [I.callImport("env.__indy_panic"), I.op("unreachable")]],
     ["__substring", [["s", tyString()], ["start", tyI32()], ["end", tyI32()]], tyString(),
       [I.callImport("wasm:js-string.substring")]],
+    // The bits of a float, and back: x.to_bits() (in the library), f64_from_bits(n).
+    ["__f64_to_bits", [["x", tyF64()]], tyI64(), [I.op("i64.reinterpret_f64")]],
+    ["__f32_to_bits", [["x", tyF32()]], tyI32(), [I.op("i32.reinterpret_f32")]],
+    ["f64_from_bits", [["bits", tyI64()]], tyF64(), [I.op("f64.reinterpret_i64")]],
+    ["f32_from_bits", [["bits", tyI32()]], tyF32(), [I.op("f32.reinterpret_i32")]],
   ];
   for (const [name, params, returnType, ops] of typedBuiltins) {
     funcs.set(name, {

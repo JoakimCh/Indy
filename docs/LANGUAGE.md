@@ -1225,6 +1225,35 @@ for v in seen
 
 All three are written in Indy, as generic structs (see [Generics](#generics)). A `List[i32]` keeps its values in an `i32[]` that it replaces with a bigger one when full, so `push` is quick on average. A `Map` is a hash table: finding a key takes about the same time however many keys there are.
 
+### Bytes
+
+`Bytes()` is a run of bytes that grows as you add to it, for writing a binary format such as a Wasm module, an image, or a network message. It keeps four bytes to an `i32`, so it takes a quarter of the room a `List[i32]` of the same bytes would.
+
+```text
+let b = Bytes()
+b.push_utf8("\u{0}asm")   # the start of every Wasm module
+b.push_u32_le(1)          # its version
+print(b)                  # Bytes(00 61 73 6d 01 00 00 00)
+```
+
+| Call | Does |
+|---|---|
+| `b.push(byte)` | adds one byte: the low 8 bits of an `i32` |
+| `b[i]`, `b[i] = byte` | reads a byte as 0 through 255, or changes one; an index outside `0..b.len` panics |
+| `b.len` | how many bytes it holds |
+| `b.push_uleb(n)`, `b.push_uleb64(n)` | `n` as an unsigned LEB128 number: 7 bits a byte, the top bit set on all but the last. `-1` counts as the largest unsigned value |
+| `b.push_sleb(n)`, `b.push_sleb64(n)` | `n` as a signed LEB128 number, as Wasm writes `i32.const` and `i64.const` |
+| `b.push_u16_le(n)`, `b.push_u32_le(n)`, `b.push_u64_le(n)` | a number in 2, 4 or 8 bytes, least significant first |
+| `b.push_f32(x)`, `b.push_f64(x)` | a float's bits in 4 or 8 bytes, least significant first |
+| `b.push_utf8(s)` | the UTF-8 bytes of a string, without its length; a lone surrogate becomes U+FFFD |
+| `b.push_bytes(other)` | the bytes of another `Bytes` |
+| `b.clear()` | empties it, keeping the room for reuse |
+| `b.to_list()` | a `List[i32]` of the bytes |
+| `b.copy_to(slice)` | copies the bytes into a `slice_u8` in [linear memory](#arena-allocation), where JavaScript can read them; panics if the slice is too short |
+| `b == other` | whether both hold the same bytes |
+
+`for byte in b` goes through the bytes in order. The bits of a float, as `Bytes` writes them, are `x.to_bits()`: an `i64` for an `f64`, an `i32` for an `f32`. `f64_from_bits(n)` and `f32_from_bits(n)` turn bits back into a float. Nothing is converted: `1.5.to_bits()` is `0x3FF8_0000_0000_0000`.
+
 ### Your own types in [ ] and for
 
 `xs[i]` is short for `xs.get(i)`, and `xs[i] = v` for `xs.set(i, v)`. That works for any struct with those methods:

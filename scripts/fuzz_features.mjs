@@ -81,6 +81,33 @@ const helpers = {
     return i;
   },
   lget: (xs, i) => xs[lidx(xs, i)],
+  // Bytes as an array of numbers 0..255, and its encoders.
+  bUleb: (x) => {
+    let v = x >>> 0;
+    const out = [];
+    while (v >= 0x80) {
+      out.push((v & 0x7f) | 0x80);
+      v >>>= 7;
+    }
+    out.push(v);
+    return out;
+  },
+  bSleb: (x) => {
+    let v = x | 0;
+    const out = [];
+    for (;;) {
+      const b = v & 0x7f;
+      v >>= 7;
+      if ((v === 0 && !(b & 0x40)) || (v === -1 && b & 0x40)) return [...out, b];
+      out.push(b | 0x80);
+    }
+  },
+  bLe: (x, n) => Array.from({ length: n }, (_, k) => (x >>> (8 * k)) & 255),
+  bGet: (b, i) => {
+    if (i < 0 || i >= b.length) throw new Panic("bytes index " + i + " is outside 0.." + b.length);
+    return b[i];
+  },
+  showBytes: (b) => "Bytes(" + b.map((x) => x.toString(16).padStart(2, "0")).join(" ") + ")",
   lset: (xs, i, v) => {
     xs[lidx(xs, i)] = v;
   },
@@ -641,6 +668,59 @@ export const featureMethods = {
     }
   },
 
+  // A Bytes built from pushes of each kind, maybe joined with another,
+  // then read back as a number: its length, a checksum, or one byte.
+  bytesStatement(scope, depth, flags) {
+    const fill = (b) => {
+      // Edges of LEB128's byte counts, where an off-by-one would show.
+      const EDGES = [63, 64, -64, -65, 127, 128, 16383, 16384, -8192, -8193, 2147483647];
+      for (let n = 1 + this.below(4); n > 0; n--) {
+        const edge = this.chance(0.3) ? this.pick([...EDGES, "min"]) : null;
+        const x = edge === "min" ? { i: "(-2147483647 - 1)", j: "(-2147483648)" } : edge !== null ? { i: `(${edge})`, j: `(${edge})` } : this.int(scope, 2);
+        const [m, j] = this.pick([
+          ["push", `[(${x.j}) & 255]`],
+          ["push_uleb", `bUleb(${x.j})`],
+          ["push_sleb", `bSleb(${x.j})`],
+          ["push_u16_le", `bLe(${x.j}, 2)`],
+          ["push_u32_le", `bLe(${x.j}, 4)`],
+          ["push_utf8", null],
+        ]);
+        if (m === "push_utf8") this.line(depth, `${b}.push_utf8(str(${x.i}))`, `${b}.push(...new TextEncoder().encode(String(${x.j})));`);
+        else this.line(depth, `${b}.${m}(${x.i})`, `${b}.push(...${j});`);
+      }
+    };
+    const b = this.fresh("b");
+    this.line(depth, `let ${b} = Bytes()`, `const ${b} = [];`);
+    fill(b);
+    if (this.chance(0.4)) {
+      const c = this.fresh("b");
+      this.line(depth, `let ${c} = Bytes()`, `const ${c} = [];`);
+      fill(c);
+      this.line(depth, `${b}.push_bytes(${c})`, `${b}.push(...${c});`);
+      if (this.chance(0.5)) fill(b);
+    }
+    const v = this.fresh("bv");
+    const form = this.below(4);
+    if (form === 0) {
+      this.line(depth, `let ${v} = ${b}.len`, `let ${v} = ${b}.length;`);
+    } else if (form === 1) {
+      const x = this.fresh("x");
+      this.line(depth, `mut ${v} = 0`, `let ${v} = 0;`);
+      this.line(depth, `for ${x} in ${b}`, `for (const ${x} of ${b}) {`);
+      this.line(depth + 1, `${v} = ${v} * 31 + ${x}`, `${v} = (Math.imul(${v}, 31) + ${x}) | 0; }`);
+    } else if (form === 2) {
+      const k = this.int(scope, 2);
+      this.line(depth, `let ${v} = ${b}[(${k.i} & 0x7FFF_FFFF) % ${b}.len]`, `let ${v} = ${b}[((${k.j}) & 0x7fffffff) % ${b}.length];`);
+    } else {
+      // An index that may be outside: the panic message must match.
+      const k = this.below(12);
+      this.line(depth, `let ${v} = ${b}[${k}]`, `let ${v} = bGet(${b}, ${k});`);
+    }
+    scope.ints.push({ name: v, mut: false });
+    if (!flags.inHelper && this.chance(0.3)) this.line(depth, `print(${b})`, `print(showBytes(${b}));`);
+    return true;
+  },
+
   // Tuples as values: in a List, as Map keys, matched, and compared whole.
   tupleValueStatement(scope, depth, flags) {
     if (flags.inHelper) return false;
@@ -865,6 +945,7 @@ export const featureMethods = {
       }],
       [scope.pushable.length ? W.lists * 3 : 0, () => this.listStatement(scope, depth, flags)],
       [W.sets * 2, () => this.setStatement(scope, depth, flags)],
+      [W.lists * 2, () => this.bytesStatement(scope, depth, flags)],
       [nest && scope.pushable.length ? W.lists : 0, () => {
         // while let over a List that loses a value each time round.
         const xs = this.pick(scope.pushable);

@@ -1,0 +1,34 @@
+Bytes(00 61 73 6d 01 00 00 00)
+8
+97
+255
+[255, 97, 115, 109, 1, 0, 0, 0]
+Bytes(e5 8e 26)
+Bytes(ff ff ff ff 0f)
+Bytes(c0 bb 78)
+Bytes(3f)
+Bytes(c0 00)
+Bytes(40)
+Bytes(bf 7f)
+Bytes(80 80 80 80 80 80 80 80 80 7f)
+Bytes(ff ff ff ff ff ff ff ff ff 01)
+Bytes(08 07 06 05 04 03 02 01)
+Bytes(00 00 00 00 00 00 f8 3f)
+Bytes(00 00 80 3f)
+Bytes(c3 a9 e2 82 ac f0 9f 98 80 ef bf bd)
+true
+Bytes(00 01 02 03 0a 0b 0c 0d 0e)
+Bytes(00 01 02 03 0a 0b 0c 0d 0e aa 0a 0b 0c 0d 0e)
+15
+true
+false
+Bytes(07)
+296
+Err(bytes index 99 is outside 0..15)
+10
+170
+Err(copy_to needs 15 bytes, the slice has 2)
+4609434218613702656
+1065353216
+-1
+3.1415927

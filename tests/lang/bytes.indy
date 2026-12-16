@@ -1,0 +1,91 @@
+# Bytes: a growable run of bytes, for writing binary formats.
+
+memory 1..4
+
+fn leb(f: fn(Bytes)) -> string
+  let b = Bytes()
+  f(b)
+  b.to_str()
+
+fn main()
+  # The start of every Wasm module: "\0asm" and version 1.
+  let b = Bytes()
+  b.push_utf8("\u{0}asm")
+  b.push_u32_le(1)
+  print(b)
+  print(b.len)
+  print(b[1])
+  b[0] = 0x1FF
+  print(b[0])
+  print(b.to_list())
+
+  # LEB128, checked against the Wasm spec's examples.
+  print(leb(fn(b) => b.push_uleb(624485)))
+  print(leb(fn(b) => b.push_uleb(-1)))
+  print(leb(fn(b) => b.push_sleb(-123456)))
+  print(leb(fn(b) => b.push_sleb(63)))
+  print(leb(fn(b) => b.push_sleb(64)))
+  print(leb(fn(b) => b.push_sleb(-64)))
+  print(leb(fn(b) => b.push_sleb(-65)))
+  print(leb(fn(b) => b.push_sleb64(-9223372036854775807 - 1)))
+  print(leb(fn(b) => b.push_uleb64(-1)))
+  print(leb(fn(b) => b.push_u64_le(0x0102030405060708)))
+  print(leb(fn(b) => b.push_f64(1.5)))
+  print(leb(fn(b) => b.push_f32(1.0)))
+
+  # UTF-8: two, three and four bytes, and a lone surrogate.
+  let u = Bytes()
+  u.push_utf8("é€😀")
+  u.push_utf8("\u{D800}")
+  print(u)
+  print(u.len == "é€😀".utf8_len() + 3)
+
+  # Joining: on a word boundary and off it.
+  let head = Bytes()
+  for i in 0..4
+    head.push(i)
+  let tail = Bytes()
+  for i in 10..15
+    tail.push(i)
+  head.push_bytes(tail)
+  print(head)
+  head.push(0xAA)
+  head.push_bytes(tail)
+  print(head)
+  print(head.len)
+
+  # Comparing, clearing and reusing.
+  let a = Bytes()
+  a.push_utf8("hi")
+  let c = Bytes()
+  c.push(0x68)
+  c.push(0x69)
+  print(a == c)
+  c.push(0)
+  print(a == c)
+  c.clear()
+  c.push(7)
+  print(c)
+  mut sum = 0
+  for x in head
+    sum += x
+  print(sum)
+  print(catch_panic(fn() => head[99]))
+
+  # Out to linear memory, where JavaScript can read it.
+  if arena_init(1)
+    let out = arena_u8(head.len)
+    head.copy_to(out)
+    print(out[4])
+    print(out[9])
+    let short = fn() -> i32
+      head.copy_to(arena_u8(2))
+      0
+    print(catch_panic(short))
+
+  # The bits of a float, and back.
+  print(1.5.to_bits())
+  let one: f32 = 1.0
+  print(one.to_bits())
+  print(f64_from_bits(-4616189618054758400))
+  print(f32_from_bits(0x40490fdb))

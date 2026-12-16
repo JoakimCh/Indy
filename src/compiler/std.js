@@ -1204,6 +1204,166 @@ pub fn string_utf8(s: string) -> List[i32]
     i += n
   out
 
+pub fn f64_to_bits(x: f64) -> i64
+  __f64_to_bits(x)
+
+pub fn f32_to_bits(x: f32) -> i32
+  __f32_to_bits(x)
+
+# Bytes: a run of bytes that grows as bytes are added, for writing a binary
+# format. Kept four to an i32 word; b[i] calls get and is 0..255.
+
+pub struct Bytes
+  _words: i32[] = []
+  len: i32 = 0
+
+pub fn Bytes.push(self, byte: i32)
+  let n = self.len
+  let w = n >> 2
+  if w == self._words.len
+    self._words = __resize(self._words, w * 2 + 4, 0)
+  let shift = (n & 3) * 8
+  self._words[w] = (self._words[w] & ~(0xFF << shift)) | ((byte & 0xFF) << shift)
+  self.len = n + 1
+
+pub fn Bytes.get(self, i: i32) -> i32
+  if u32(i) >= u32(self.len)
+    panic("bytes index \\{i} is outside 0..\\{self.len}")
+  (self._words[i >> 2] >> ((i & 3) * 8)) & 0xFF
+
+pub fn Bytes.set(self, i: i32, byte: i32)
+  if u32(i) >= u32(self.len)
+    panic("bytes index \\{i} is outside 0..\\{self.len}")
+  let shift = (i & 3) * 8
+  self._words[i >> 2] = (self._words[i >> 2] & ~(0xFF << shift)) | ((byte & 0xFF) << shift)
+
+pub fn Bytes.clear(self)
+  self.len = 0
+
+# n as an unsigned LEB128 number: 7 bits a byte, the high bit set on all
+# but the last. -1 is read as 0xFFFF_FFFF.
+pub fn Bytes.push_uleb(self, n: i32)
+  mut v = u32(n)
+  while v >= 0x80
+    self.push(i32(v & 0x7F) | 0x80)
+    v = v >> 7
+  self.push(i32(v))
+
+# n as a signed LEB128 number, as Wasm writes i32.const.
+pub fn Bytes.push_sleb(self, n: i32)
+  mut v = n
+  while true
+    let byte = v & 0x7F
+    v = v >> 7
+    if (v == 0 and (byte & 0x40) == 0) or (v == -1 and (byte & 0x40) != 0)
+      self.push(byte)
+      return
+    self.push(byte | 0x80)
+
+pub fn Bytes.push_uleb64(self, n: i64)
+  mut v = u64(n)
+  while v >= 0x80
+    self.push(i32(v & 0x7F) | 0x80)
+    v = v >> 7
+  self.push(i32(v))
+
+pub fn Bytes.push_sleb64(self, n: i64)
+  mut v = n
+  while true
+    let byte = i32(v & 0x7F)
+    v = v >> 7
+    if (v == 0 and (byte & 0x40) == 0) or (v == -1 and (byte & 0x40) != 0)
+      self.push(byte)
+      return
+    self.push(byte | 0x80)
+
+# Fixed-width numbers, least significant byte first.
+pub fn Bytes.push_u16_le(self, n: i32)
+  self.push(n)
+  self.push(n >> 8)
+
+pub fn Bytes.push_u32_le(self, n: i32)
+  self.push(n)
+  self.push(n >> 8)
+  self.push(n >> 16)
+  self.push(n >> 24)
+
+pub fn Bytes.push_u64_le(self, n: i64)
+  self.push_u32_le(i32(n))
+  self.push_u32_le(i32(n >> 32))
+
+pub fn Bytes.push_f32(self, x: f32)
+  self.push_u32_le(x.to_bits())
+
+pub fn Bytes.push_f64(self, x: f64)
+  self.push_u64_le(x.to_bits())
+
+# The UTF-8 bytes of s, without its length. A lone surrogate becomes U+FFFD.
+pub fn Bytes.push_utf8(self, s: string)
+  mut i = 0
+  while i < s.len
+    mut (c, n) = __code_point(s, i)
+    if c < 0x80
+      self.push(c)
+    else
+      if c >= 0xD800 and c <= 0xDFFF
+        c = 0xFFFD
+      if c < 0x800
+        self.push(0xC0 | (c >> 6))
+      elif c < 0x10000
+        self.push(0xE0 | (c >> 12))
+        self.push(0x80 | ((c >> 6) & 0x3F))
+      else
+        self.push(0xF0 | (c >> 18))
+        self.push(0x80 | ((c >> 12) & 0x3F))
+        self.push(0x80 | ((c >> 6) & 0x3F))
+      self.push(0x80 | (c & 0x3F))
+    i += n
+
+pub fn Bytes.push_bytes(self, other: Bytes)
+  if (self.len & 3) == 0
+    # Whole words: the bytes line up.
+    let words = (other.len + 3) >> 2
+    let start = self.len >> 2
+    if start + words > self._words.len
+      self._words = __resize(self._words, (start + words) * 2 + 4, 0)
+    for k in 0..words
+      self._words[start + k] = other._words[k]
+    self.len += other.len
+    return
+  for i in 0..other.len
+    self.push(other.get(i))
+
+pub fn Bytes.to_list(self) -> List[i32]
+  let out = List[i32]()
+  for i in 0..self.len
+    out.push(self.get(i))
+  out
+
+# Copies the bytes into linear memory, for JavaScript to read there.
+pub fn Bytes.copy_to(self, dest: slice_u8)
+  if dest.len < self.len
+    panic("copy_to needs \\{self.len} bytes, the slice has \\{dest.len}")
+  for i in 0..self.len
+    dest[i] = (self._words[i >> 2] >> ((i & 3) * 8)) & 0xFF
+
+pub fn Bytes.eq(self, other: Bytes) -> bool
+  if self.len != other.len
+    return false
+  for i in 0..self.len
+    if self.get(i) != other.get(i)
+      return false
+  true
+
+# Bytes(00 61 73 6d)
+pub fn Bytes.to_str(self) -> string
+  mut text = "Bytes("
+  for i in 0..self.len
+    if i > 0
+      text = text + " "
+    text = text + "\\{self.get(i):02x}"
+  text + ")"
+
 # Character classes, for the number of a character such as s[i] or 'a'.
 # They cover ASCII: other letters and digits are not counted.
 
