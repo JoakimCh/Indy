@@ -1,0 +1,65 @@
+# Tuples stored as values: in arrays, fields, variants, lists, maps,
+# globals, parameters, lambdas, and other tuples.
+
+mut origin: (i32, i32) = (0, 0)
+global mut best: (string, f64) = ("none", 0.0)
+mut names: List[(i32, string)] = [(1, "a")].to_list()
+
+struct Edge
+  ends: (i32, i32)
+  name: string
+
+enum Shape
+  Seg((f64, f64), (f64, f64))
+  Dot((f64, f64))
+
+fn total(p: (i32, i32), scale: i32) -> i32
+  (p.0 + p.1) * scale
+
+fn swap(p: (i32, string)) -> (string, i32)
+  (p.1, p.0)
+
+fn main()
+  let pairs: (i32, string)[] = [(1, "one"), (2, "two")]
+  print(pairs[1].1)
+  let e = Edge((3, 4), "e")
+  print(e.ends.0 + e.ends.1)
+  print(total(e.ends, 10))
+  let (s, n) = swap(pairs[0])
+  print(s)
+  print(n)
+  mut xs = List[(i32, i32)]()
+  xs.push((5, 6))
+  xs.push((7, 8))
+  for p in xs
+    print(p.0 * p.1)
+  for p in pairs
+    print(p.1)
+  let nested = ((1, 2), "x")
+  print(nested.0.1)
+  let (ab, c) = nested
+  let (a, b) = ab
+  print(a + b)
+  let sh = Shape.Seg((0.0, 0.0), (3.0, 4.0))
+  match sh
+    Seg(p, q) => print(q.0 - p.0)
+    Dot(p) => print(p.1)
+  let f = fn(t: (i32, i32)) -> i32 => t.0 - t.1
+  print(f((10, 3)))
+  let g = fn(x: i32) -> (i32, i32) => (x, x * 2)
+  let (u, v) = g(4)
+  print(v)
+  let k = (9, 9)
+  let h = fn() -> i32 => k.0 + k.1
+  print(h())
+  mut m = Map[string, (i32, i32)]()
+  m["a"] = (1, 2)
+  print(m["a"].1)
+  for key, val in m
+    print(val.0)
+  print(origin.1)
+  origin = (3, 4)
+  print(origin.0 + origin.1)
+  best = ("x", 2.5)
+  print(best)
+  print(names[0].1)

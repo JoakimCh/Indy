@@ -4,7 +4,7 @@ import { typeError as err, typeEquals, isAssignable, typeName, tyI32, isLinearVi
 import { libraryStruct, optionArg, NO_VALUE_HINT, checkIndex, checkMatch, enumOf, isCatchAll, matchIsExhaustive, indexMethod, freeNames, subscriptAsIndex, typeOfExpr, noteType } from "./check-expressions.js";
 import { becomeMethodCall } from "./rewrite.js";
 import { lookupName, moduleRecord, visibleMember } from "./resolve-names.js";
-import { pushGlobalGet } from "./emit-expr.js";
+import { addValueLocal, boxTuple, pushGlobalGet, setValueLocal, unboxTuple } from "./emit-expr.js";
 import { ARENA_MODULE } from "./arena.js";
 import { STD_MODULE } from "./std.js";
 import { assignableVar } from "./analyze.js";
@@ -362,12 +362,24 @@ export function emitStmtCode(stmt, ctxx) {
         const indices = stmt.names.map((name, i) => {
           if (name === "_") return null;
           if (declared.has(name) || stmt.names.indexOf(name) !== i) err(`redeclaration of '${name}'`, stmt.span);
-          return addLocal(name, initT.elements[i], !!stmt.mutable, stmt.span);
+          const t = initT.elements[i];
+          return addLocal(t.kind === "tuple" ? `$box${ctxx.locals.length}` : name, t, !!stmt.mutable, stmt.span);
         });
         for (let i = n - 1; i >= 0; i--) body.push(indices[i] === null ? I.op("drop") : I.set(indices[i]));
         stmt.names.forEach((name, i) => {
           if (name === "_") return;
-          env.types.set(name, initT.elements[i]);
+          const t = initT.elements[i];
+          if (t.kind === "tuple") {
+            // A tuple in the tuple: one local per value, as for let t = ...
+            body.push(I.get(indices[i]));
+            unboxTuple(t, tools, state);
+            const base = ctxx.locals.length;
+            t.elements.forEach((e, j) => addLocal(`${name}.${j}`, e, !!stmt.mutable, stmt.span));
+            for (let j = t.elements.length - 1; j >= 0; j--) body.push(I.set(base + j));
+            localIndex.set(name, base);
+            mutableLocals.set(name, !!stmt.mutable);
+          }
+          env.types.set(name, t);
           declared.add(name);
         });
         break;
@@ -447,6 +459,7 @@ export function emitStmtCode(stmt, ctxx) {
         const vt = typeExpr(stmt.value, ft);
         if (!isAssignable(vt, ft)) err(`assign type mismatch: ${typeName(vt)} into ${typeName(ft)}${conversionHint(vt, ft)}`, stmt.span);
         emitExpr(stmt.value, ft);
+        boxTuple(ft, tools, body);
         body.push(I.set(localIndex.get(name) + Number(stmt.target.name)));
         break;
       }
@@ -456,6 +469,7 @@ export function emitStmtCode(stmt, ctxx) {
         const vt = typeExpr(stmt.value, rec.type);
         if (!isAssignable(vt, rec.type)) err(`assign type mismatch: ${typeName(vt)} into ${typeName(rec.type)}${conversionHint(vt, rec.type)}`, stmt.span);
         emitExpr(stmt.value, rec.type);
+        boxTuple(rec.type, tools, body);
         body.push(I.globalSet(rec.gid));
         break;
       }
@@ -514,6 +528,7 @@ export function emitStmtCode(stmt, ctxx) {
         emitExpr(stmt.target.object);
         emitExpr(stmt.target.index);
         emitExpr(stmt.value, objT.element);
+        boxTuple(objT.element, tools, body);
         body.push(I.typed("array.set", typeIdx));
         break;
       }
@@ -534,6 +549,7 @@ export function emitStmtCode(stmt, ctxx) {
         if (!isAssignable(vt, ft)) err(`field assign type mismatch: ${typeName(vt)} into ${typeName(ft)}${conversionHint(vt, ft)}`, stmt.span);
         emitExpr(stmt.target.object);
         emitExpr(stmt.value, ft);
+        boxTuple(ft, tools, body);
         body.push(I.field("struct.set", tools.ensureStructHeap(objT.name), fieldIdx));
         break;
       }
@@ -659,9 +675,9 @@ export function emitStmtCode(stmt, ctxx) {
     }
     case "Match": {
       const subject = checkMatch(stmt, env, ctx, tools);
-      const tmp = addLocal(`$match${ctxx.locals.length}`, subject, true);
+      const tmp = addValueLocal(state, `$match${ctxx.locals.length}`, subject, true);
       emitExpr(stmt.expr);
-      body.push(I.set(tmp));
+      setValueLocal(tmp, subject, body);
       body.push(I.block());
       pushLabel(state, "match");
       let armsReturn = true;
@@ -797,9 +813,7 @@ export function emitTupleAssign(stmt, ctxx, state) {
     if (tg.name === "_") return null;
     if (!env.types.has(tg.name)) err(undeclared(tg.name, env), tg.span);
     if (!mutableLocals.get(tg.name)) err(notMutable(tg.name, mutableLocals), tg.span);
-    const t = env.types.get(tg.name);
-    if (t.kind === "tuple") err("a tuple cannot hold another tuple", tg.span);
-    return t;
+    return env.types.get(tg.name);
   });
   const hint = types.every(Boolean) ? { kind: "tuple", elements: types } : null;
   const vt = typeExpr(stmt.value, hint);
@@ -817,6 +831,14 @@ export function emitTupleAssign(stmt, ctxx, state) {
       const held = state.addLocal(`$val${state.locals.length}`, types[i], true);
       body.push(I.set(held), I.get(index), I.get(held));
       body.push(I.field("struct.set", ctxx.tools.ensureBoxHeap(types[i]), 0));
+      continue;
+    }
+    if (index !== null && types[i].kind === "tuple") {
+      // A tuple local takes the values in the box, one local each.
+      const held = state.addLocal(`$val${state.locals.length}`, types[i], true);
+      body.push(I.set(held), I.get(held));
+      unboxTuple(types[i], ctxx.tools, state);
+      for (let j = types[i].elements.length - 1; j >= 0; j--) body.push(I.set(index + j));
       continue;
     }
     body.push(index !== null ? I.set(index) : I.op("drop"));

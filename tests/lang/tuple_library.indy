@@ -1,0 +1,126 @@
+# Tuples through Option, Result, List methods, generics, and function values.
+
+struct Box
+  span: (i32, i32) = (0, 1)
+  tag: string
+
+fn find(xs: List[(string, i32)], key: string) -> (string, i32)?
+  for p in xs
+    if p.0 == key
+      return p
+  null
+
+fn first[T](xs: List[T]) -> T
+  xs[0]
+
+fn add(p: (i32, i32)) -> i32
+  p.0 + p.1
+
+fn twice(p: (i32, i32)) -> (i32, i32)
+  (p.0 * 2, p.1 * 2)
+
+fn main()
+  let xs = [("a", 1), ("b", 2), ("c", 3)].to_list()
+  if let Some(p) = find(xs, "b")
+    print(p.1)
+  print(find(xs, "z") == null)
+  let got = find(xs, "c") ?? ("none", 0)
+  print(got.0)
+  let got2 = find(xs, "q") ?? ("none", 0)
+  print(got2.0)
+  match find(xs, "a")
+    Some(p) => print("found \{p}")
+    None => print("no")
+  let names = xs.map(fn(p) => p.0)
+  print(names)
+  let big = xs.filter(fn(p) => p.1 >= 2)
+  print(big.len)
+  print(xs.map(fn(p) => p.1 * 10).sum())
+  let firstp = first(xs)
+  print(firstp.0)
+  let f = add
+  print(f((3, 4)))
+  let g = twice
+  let (a, b) = g((1, 2))
+  print(a + b)
+  mut b1 = Box(tag: "x")
+  print(b1.span.1)
+  b1.span = (5, 6)
+  print(b1.span.0)
+  mut arr = [(1, 1), (2, 2)]
+  arr[1] = (9, 9)
+  print(arr[1].0)
+  mut ys = List[(i32, i32)]()
+  ys.push((1, 2))
+  ys.push((3, 4))
+  ys[0] = (7, 8)
+  print(ys[0].1)
+  let last = ys.pop()
+  print(last.0)
+  ys.insert(0, (0, 0))
+  print(ys.len)
+  print(ys == [(0, 0), (7, 8)].to_list())
+  print(ys)
+  mut zs = [(2, "b"), (1, "a")].to_list()
+  zs.sort_by(fn(x, y) => x.0 < y.0)
+  print(zs[0].1)
+  print(zs.map(fn(p) => p.1).join(","))
+  let pairs = ys.map(fn(p) => (p.1, p.0))
+  print(pairs[1].0)
+  let opt: (i32, i32)? = (1, 2)
+  print(opt.unwrap().1)
+  mut cnt = Map[(i32, i32), i32]()
+  for p in [(1, 1), (2, 2), (1, 1)]
+    cnt[p] = cnt.get_or(p, 0) + 1
+  print(cnt[(1, 1)])
+  more()
+
+struct Pair[A, B]
+  a: A
+  b: B
+
+fn lookup(m: Map[string, (i32, i32)], k: string) -> (i32, i32)?
+  m.find(k)
+
+fn sum_at(m: Map[string, (i32, i32)], k: string) -> i32?
+  let p = lookup(m, k)?
+  p.0 + p.1
+
+fn pop_pair(xs: List[(i32, i32)]) -> (i32, i32)?
+  if xs.len == 0
+    return null
+  xs.pop()
+
+fn more()
+  mut m = Map[string, (i32, i32)]()
+  m["a"] = (1, 2)
+  if let Some((x, y)) = lookup(m, "a")
+    print(x * 10 + y)
+  print(sum_at(m, "a") ?? -1)
+  print(sum_at(m, "b") ?? -1)
+  let pr = Pair((1, 2), ("s", true))
+  print(pr.a.1)
+  print(pr.b.0)
+  mut xs = [(1, 2), (3, 4)].to_list()
+  while let Some((a, b)) = pop_pair(xs)
+    print(a + b)
+  let k = (5, 6)
+  let fs = [fn(n: i32) -> i32 => n + k.0, fn(n: i32) -> i32 => n * k.1]
+  print(fs[0](1) + fs[1](2))
+  let mk = fn(n: i32) -> (i32, string) => (n, "n\{n}")
+  let made = [1, 2, 3].to_list().map(mk)
+  print(made[2].1)
+  let grid = [[(0, 0), (0, 1)], [(1, 0), (1, 1)]]
+  print(grid[1][0].0)
+  mut sorted = [(2, "b"), (1, "a")].to_list()
+  sorted.sort()
+  print(sorted[0].1)
+  mut dd = [(1, 2), (1, 2), (3, 4)].to_list()
+  dd.dedup()
+  print(dd.len)
+  print([(3, 1), (1, 9)].to_list().min())
+  print([(3, 1), (1, 9)].to_list().max_by_key(fn(p) => p.1))
+  let r: Result[(i32, i32), string] = Ok((7, 8))
+  match r
+    Ok((a, b)) => print(a * b)
+    Err(e) => print(e)

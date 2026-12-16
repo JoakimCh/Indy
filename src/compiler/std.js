@@ -1206,4 +1206,26 @@ pub fn fmt_pad(s: string, width: i32, align: i32, zero: bool) -> string
     let left = n / 2
     return " ".repeat(left) + s + " ".repeat(n - left)
   " ".repeat(n) + s
-`;
+` + tupleHelpers(8);
+
+/**
+ * a == b, a < b and hash(a) on tuples: one function each per size, with
+ * each value compared or hashed as a value of its own type would be.
+ */
+function tupleHelpers(most) {
+  let text = "\n# Tuples: a == b, a < b (each value in turn) and hash(a).\n";
+  for (let n = 2; n <= most; n++) {
+    const names = "ABCDEFGH".slice(0, n).split("");
+    const params = `[${names.join(", ")}]`;
+    const type = `(${names.join(", ")})`;
+    const at = (i) => [...Array(n).keys()].map(i);
+    text += `\nfn __tuple_eq${n}${params}(a: ${type}, b: ${type}) -> bool\n  ${at((i) => `a.${i} == b.${i}`).join(" and ")}\n`;
+    text += `\nfn __tuple_cmp${n}${params}(a: ${type}, b: ${type}) -> i32\n`;
+    for (const i of at((i) => i)) text += `  if a.${i} < b.${i}\n    return -1\n  if b.${i} < a.${i}\n    return 1\n`;
+    text += "  0\n";
+    text += `\nfn __tuple_hash${n}${params}(a: ${type}) -> i32\n  mut h = hash(a.0)\n`;
+    for (const i of at((i) => i).slice(1)) text += `  h = hash_u32(u32(h) * 31 + u32(hash(a.${i})))\n`;
+    text += "  h\n";
+  }
+  return text;
+}

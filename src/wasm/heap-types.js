@@ -1,8 +1,9 @@
-import { typeName, unwrapNullable, reprType } from "../compiler/types.js";
+import { typeName, unwrapNullable, reprType, tupleBoxName } from "../compiler/types.js";
 
 export function heapTypeKey(type) {
   const inner = unwrapNullable(reprType(type));
   if (inner.kind === "struct") return `struct:${inner.name}`;
+  if (inner.kind === "tuple") return `struct:${tupleBoxName(inner)}`;
   // A function value is a closure: a struct whose first field is the code.
   if (inner.kind === "func") return `struct:${closureName(inner)}`;
   if (inner.kind === "sigref") return `sig:${inner.key}`;

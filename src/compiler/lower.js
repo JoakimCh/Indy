@@ -1,6 +1,6 @@
 /** From checked functions to the Wasm module: heap types, imports, helpers the compiler writes, and each function's body. */
 import { TABLES_MEMORY } from "./memories.js";
-import { TypeError, typeError as err, resolveAstType, typeName, tyI32, tyVoid, tyExtern, isWide, wasmKind, isNullable, unwrapNullable, asNullable, refNeedsInit, reprType } from "./types.js";
+import { TypeError, typeError as err, resolveAstType, typeName, tupleBoxName, flatTypes, tyI32, tyVoid, tyExtern, isWide, wasmKind, isNullable, unwrapNullable, asNullable, refNeedsInit, reprType } from "./types.js";
 import { typeOfExpr, noteType } from "./check-expressions.js";
 import { optimizeFunctions } from "./optimize.js";
 import { useTailCalls } from "./tail-calls.js";
@@ -11,7 +11,7 @@ import { IMM, OP_LIST } from "../wasm/ops.js";
 import { I, OP } from "./ins.js";
 import { boundaryWasmType, hostWasmParam, hostWasmResult, JS_MATH_ONE, JS_MATH_TWO } from "./analyze.js";
 import { checkGenericBodies, checkPendingBounds, combinedError, compile } from "./compile.js";
-import { boxName, capturedMutNames, emitExpression, popLabel, pushLabel } from "./emit-expr.js";
+import { addValueLocal, boxName, capturedMutNames, emitExpression, popLabel, pushLabel, setValueLocal, unboxTuple } from "./emit-expr.js";
 import { ACC_IDENTITY, emitStmt, notMutable, planTailRecursion } from "./emit-stmt.js";
 
 /** JavaScript string builtins (the `wasm:js-string` module), imported when used. */
@@ -73,6 +73,18 @@ export function lower(program, ctx, optimize, checkOnly = false) {
     if (inner.kind === "array") ensureArrayHeap(inner.element);
     if (inner.kind === "func") ensureClosureHeap(inner);
     if (inner.kind === "struct" && ctx.structs.has(inner.name)) ensureStructHeap(inner.name);
+    if (inner.kind === "tuple") ensureTupleHeap(inner);
+  };
+
+  // A tuple held as one value: a struct of its values, which never change.
+  const ensureTupleHeap = (type) => {
+    const name = tupleBoxName(type);
+    if (heapIndex.has(`struct:${name}`)) return heapIndex.get(`struct:${name}`);
+    const idx = heapTypes.length;
+    heapIndex.set(`struct:${name}`, idx);
+    heapTypes.push({ kind: "struct", name, fields: type.elements.map((t, i) => ({ name: `${i}`, type: t, mutable: false })) });
+    type.elements.forEach(ensureTypeHeap);
+    return idx;
   };
 
   // A function value is a closure: a struct whose first field is the code,
@@ -87,8 +99,8 @@ export function lower(program, ctx, optimize, checkOnly = false) {
     heapTypes.push({
       kind: "func",
       name: `sig:${key}`,
-      params: [funcType, ...funcType.params],
-      results: funcType.ret.kind === "void" ? [] : [funcType.ret],
+      params: [funcType, ...flatTypes(funcType.params)],
+      results: flatTypes([funcType.ret]),
     });
     const baseIdx = heapTypes.length;
     heapIndex.set(base, baseIdx);
@@ -228,6 +240,7 @@ export function lower(program, ctx, optimize, checkOnly = false) {
     ensureClosureHeap,
     ensureLambdaHeap,
     ensureBoxHeap,
+    ensureTupleHeap,
     funcIndex,
     heapTypes,
     funcs: ctx.funcs,
@@ -594,7 +607,7 @@ export function wasmValType(t) {
   t = reprType(t);
   if (isNullable(t)) {
     const inner = t.inner;
-    if (inner.kind === "struct" || inner.kind === "array") return { ref: inner, nullable: true };
+    if (inner.kind === "struct" || inner.kind === "array" || inner.kind === "tuple") return { ref: inner, nullable: true };
     if (inner.kind === "string" || inner.kind === "Extern") return "externref";
   }
   switch (t.kind) {
@@ -615,6 +628,7 @@ export function wasmValType(t) {
       return "externref";
     case "struct":
     case "array":
+    case "tuple":
       return { ref: t, nullable: false };
     case "void":
       return null;
@@ -753,10 +767,19 @@ export function lowerFunctionOnce(fn, ctx, tools, boxedNames, report) {
 
   const resolve = (node) => resolveAstType(node, ctx.structs, ctx.aliases);
 
-  for (const p of fn.params) {
-    addLocal(p.name, resolve(p.type), !!p.mutable, p.span);
-    noteType(ctx, p.span, { name: p.name, type: typeName(resolve(p.type)) });
-  }
+  // A tuple parameter is one Wasm parameter per value, as a tuple local is.
+  const paramTypes = fn.params.map((p) => resolve(p.type));
+  fn.params.forEach((p, i) => {
+    const type = paramTypes[i];
+    if (type.kind === "tuple") {
+      const base = locals.length;
+      type.elements.forEach((e, j) => addLocal(`${p.name}.${j}`, e, false, p.span));
+      localIndex.set(p.name, base);
+      mutableLocals.set(p.name, false);
+    } else addLocal(p.name, type, !!p.mutable, p.span);
+    noteType(ctx, p.span, { name: p.name, type: typeName(type) });
+  });
+  const paramCount = locals.length;
 
   const returnType = fn.returnType ? resolve(fn.returnType) : tyVoid();
   const body = [];
@@ -784,7 +807,7 @@ export function lowerFunctionOnce(fn, ctx, tools, boxedNames, report) {
     // Locals whose value stays in a known range: { min, max }.
     rangeLocals: new Map(),
     self: fn.name,
-    mutResults: fn.params.flatMap((p, i) => (p.mutable ? [i] : [])),
+    mutResults: fn.params.flatMap((p) => (p.mutable ? [localIndex.get(p.name)] : [])),
     // mut variables a lambda uses: by name, then by local once declared.
     boxedNames: boxedNames ?? capturedMutNames(fn.body),
     boxedLocals: new Set(),
@@ -799,9 +822,13 @@ export function lowerFunctionOnce(fn, ctx, tools, boxedNames, report) {
     const self = addLocal("$self", asNullable({ kind: "struct", name: `$closure:${fn.name}` }), false);
     body.push(I.get(0), I.cast("ref.cast", closureIdx), I.set(self));
     captures.forEach((c, i) => {
-      const index = addLocal(c.name, c.boxed ? c.stored : c.type, c.boxed, fn.span);
+      // A tuple comes out of its box into one local per value.
+      const local = { addLocal, locals, localIndex, body };
+      const index = c.boxed ? addLocal(c.name, c.stored, true, fn.span) : addValueLocal(local, c.name, c.type, false, fn.span);
       env.types.set(c.name, c.type);
-      body.push(I.get(self), I.field("struct.get", closureIdx, i + 1), I.set(index));
+      body.push(I.get(self), I.field("struct.get", closureIdx, i + 1));
+      if (!c.boxed) unboxTuple(c.type, tools, local);
+      setValueLocal(index, c.boxed ? c.stored : c.type, body);
       if (c.boxed) fnState.boxedLocals.add(index);
     });
   }
@@ -948,6 +975,16 @@ export function lowerFunctionOnce(fn, ctx, tools, boxedNames, report) {
   // stands for the parameter -> the lambda, its type, and the caller's names.
   fnState.inlineLambdas = new Map();
 
+  // An argument's value in new locals, one per value of a tuple: the first.
+  const bindArg = (name, type, arg) => {
+    const base = locals.length;
+    const parts = type.kind === "tuple" ? type.elements : [type];
+    parts.forEach((t) => addLocal(`${name}${locals.length}`, t, false));
+    emitExpr(arg, type);
+    for (let i = parts.length - 1; i >= 0; i--) body.push(I.set(base + i));
+    return base;
+  };
+
   fnState.expandInline = (info, call, receiver, lambdaParams = null) => {
     const name = info.shortName || info.name;
     if (fnState.inlining.includes(info.name) || info.name === fnState.self) {
@@ -967,9 +1004,7 @@ export function lowerFunctionOnce(fn, ctx, tools, boxedNames, report) {
         bindings.push({ name: param.name, index, type: param.type, mutable: false });
         return;
       }
-      const index = addLocal(`$${name}.${param.name}${locals.length}`, param.type, false);
-      emitExpr(arg, param.type);
-      body.push(I.set(index));
+      const index = bindArg(`$${name}.${param.name}`, param.type, arg);
       bindings.push({ name: param.name, index, type: param.type, mutable: false });
     };
     const offset = receiver ? 1 : 0;
@@ -1004,9 +1039,7 @@ export function lowerFunctionOnce(fn, ctx, tools, boxedNames, report) {
   // names where the lambda was written.
   fnState.expandLambda = ({ lambda, type, scope }, call) => {
     const bindings = lambda.params.map((p, i) => {
-      const index = addLocal(`$lambda.${p.name}${locals.length}`, type.params[i], false);
-      emitExpr(call.args[i], type.params[i]);
-      body.push(I.set(index));
+      const index = bindArg(`$lambda.${p.name}`, type.params[i], call.args[i]);
       return { name: p.name, index, type: type.params[i], mutable: false };
     });
     const block = lambda.body ?? { kind: "Block", stmts: [{ kind: "ExprStmt", expr: lambda.value, span: lambda.value.span }], span: lambda.span };
@@ -1033,7 +1066,7 @@ export function lowerFunctionOnce(fn, ctx, tools, boxedNames, report) {
   };
 
   const self = ctx.funcs.get(fn.name);
-  const tail = tools.optimize && !self?.inline ? planTailRecursion(fn, self, returnType, ctx) : null;
+  const tail = tools.optimize && !self?.inline && !paramTypes.some((t) => t.kind === "tuple") ? planTailRecursion(fn, self, returnType, ctx) : null;
   if (tail) {
     // The body runs inside a loop. A self call in return position sets the
     // parameters and jumps back; `x op self(...)` folds x into acc first.
@@ -1066,10 +1099,10 @@ export function lowerFunctionOnce(fn, ctx, tools, boxedNames, report) {
 
   return {
     name: fn.name,
-    params: fn.params.map((p) => resolve(p.type)),
+    params: flatTypes(paramTypes),
     returnType,
     extraResults: fnState.mutResults.map((i) => locals[i].type),
-    locals: locals.slice(fn.params.length),
+    locals: locals.slice(paramCount),
     allLocals: locals,
     body,
     ...(fn.sigKey ? { sigKey: fn.sigKey } : {}),

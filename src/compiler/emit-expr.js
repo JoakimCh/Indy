@@ -1,5 +1,5 @@
 /** Wasm for expressions: values, operators, calls, lambdas, and the labels that branches count. */
-import { typeError as err, typeName, tyI32, tyI64, tyString, tyFunc, tyExtern, isLinearView, isNumeric, isVector, isInt, isUnsigned, isWide, wasmKind, isNullable, unwrapNullable, asNullable, refNeedsInit, isRefType, reprType } from "./types.js";
+import { typeError as err, typeName, typeEquals, flatTypes, tyI32, tyI64, tyString, tyFunc, tyExtern, isLinearView, isNumeric, isVector, isInt, isUnsigned, isWide, wasmKind, isNullable, unwrapNullable, asNullable, refNeedsInit, isRefType, reprType } from "./types.js";
 import { fusePipeline } from "./fuse.js";
 import { binaryTypes, variantRef, intOpTypes, isCatchAll, inStructScope, freeNames, typeOfExpr, parseCall } from "./check-expressions.js";
 import { lookupName, moduleRecord, visibleMember } from "./resolve-names.js";
@@ -60,12 +60,16 @@ export function emitExpression(expr, env, ctx, tools, state, expected = null) {
       }
       if (hit?.kind === "var") {
         pushGlobalGet(body, hit.v);
+        unboxTuple(t, tools, state);
         break;
       }
       if (t.kind === "tuple") {
-        // A tuple lives in one local per value.
+        // A tuple lives in one local per value, or in one local as its box.
         const base = state.localIndex.get(expr.name);
-        t.elements.forEach((_, i) => body.push(I.get(base + i)));
+        if (boxedTupleLocal(base, t, state)) {
+          body.push(I.get(base));
+          unboxTuple(t, tools, state);
+        } else t.elements.forEach((_, i) => body.push(I.get(base + i)));
         break;
       }
       {
@@ -113,7 +117,7 @@ export function emitExpression(expr, env, ctx, tools, state, expected = null) {
       const typeIdx = tools.ensureArrayHeap(el);
       const n = expr.elements.length;
       if (n <= MAX_NEW_FIXED) {
-        for (const e of expr.elements) emitExpression(e, env, ctx, tools, state, el);
+        for (const e of expr.elements) emitBoxed(e, el, env, ctx, tools, state);
         body.push(I.arrayNewFixed(typeIdx, n));
         break;
       }
@@ -123,7 +127,7 @@ export function emitExpression(expr, env, ctx, tools, state, expected = null) {
       const piece = state.addLocal(`$lit${state.locals.length}`, asNullable(t), true);
       for (let start = 0; start < n; start += MAX_NEW_FIXED) {
         const part = expr.elements.slice(start, start + MAX_NEW_FIXED);
-        for (const e of part) emitExpression(e, env, ctx, tools, state, el);
+        for (const e of part) emitBoxed(e, el, env, ctx, tools, state);
         body.push(I.arrayNewFixed(typeIdx, part.length), I.set(piece));
         if (start === 0) {
           body.push(I.get(piece), I.i32(0), I.typed("array.get", typeIdx));
@@ -141,8 +145,8 @@ export function emitExpression(expr, env, ctx, tools, state, expected = null) {
       const labeled = expr.args.length && expr.args[0].kind === "LabeledArg";
       s.fields.forEach((f, i) => {
         const arg = labeled ? expr.args.find((a) => a.name === f.name)?.value : expr.args[i];
-        if (arg) emitExpression(arg, env, ctx, tools, state, f.type);
-        else inStructScope(s, ctx, (scopeEnv) => emitExpression(f.default, scopeEnv, ctx, tools, state, f.type));
+        if (arg) emitBoxed(arg, f.type, env, ctx, tools, state);
+        else inStructScope(s, ctx, (scopeEnv) => emitBoxed(f.default, f.type, scopeEnv, ctx, tools, state));
       });
       body.push(I.typed("struct.new", typeIdx));
       break;
@@ -151,7 +155,10 @@ export function emitExpression(expr, env, ctx, tools, state, expected = null) {
       const v = ctx.globalNS?.vars.get(expr.name);
       const c = ctx.globalNS?.consts.get(expr.name);
       if (c) emitConstValue(c, tools, body);
-      else pushGlobalGet(body, v);
+      else {
+        pushGlobalGet(body, v);
+        unboxTuple(t, tools, state);
+      }
       break;
     }
     case "Member": {
@@ -165,7 +172,10 @@ export function emitExpression(expr, env, ctx, tools, state, expected = null) {
         if (mod) {
           const hit = visibleMember(mod, expr.name, ctx, expr.span);
           if (hit?.kind === "const") emitConstValue(hit.c, tools, body);
-          else if (hit?.kind === "var") pushGlobalGet(body, hit.v);
+          else if (hit?.kind === "var") {
+            pushGlobalGet(body, hit.v);
+            unboxTuple(t, tools, state);
+          }
           else if (hit?.kind === "func") emitFunctionValue(hit.fn, t, tools, state);
           break;
         }
@@ -173,8 +183,11 @@ export function emitExpression(expr, env, ctx, tools, state, expected = null) {
       const objT = typeOfExpr(expr.object, env, ctx, tools);
       if (objT.kind === "tuple") {
         const i = Number(expr.name);
-        if (expr.object.kind === "Ident" && state.localIndex.has(expr.object.name)) {
-          body.push(I.get(state.localIndex.get(expr.object.name) + i));
+        if (expr.object.kind === "Ident" && state.localIndex.has(expr.object.name) && !state.fnState?.boxedLocals?.has(state.localIndex.get(expr.object.name))) {
+          const base = state.localIndex.get(expr.object.name);
+          if (boxedTupleLocal(base, objT, state)) body.push(I.get(base), I.field("struct.get", tools.ensureTupleHeap(objT), i));
+          else body.push(I.get(base + i));
+          unboxTuple(objT.elements[i], tools, state);
           break;
         }
         // Keep value i, drop the others.
@@ -182,6 +195,7 @@ export function emitExpression(expr, env, ctx, tools, state, expected = null) {
         const keep = state.addLocal(`$tuple${state.locals.length}`, objT.elements[i], true);
         for (let j = objT.elements.length - 1; j >= 0; j--) body.push(j === i ? I.set(keep) : I.op("drop"));
         body.push(I.get(keep));
+        unboxTuple(objT.elements[i], tools, state);
         break;
       }
       if (expr.name === "len" && objT.kind === "string") {
@@ -215,6 +229,7 @@ export function emitExpression(expr, env, ctx, tools, state, expected = null) {
       const typeIdx = tools.ensureStructHeap(objT.name);
       emitExpression(expr.object, env, ctx, tools, state);
       body.push(I.field("struct.get", typeIdx, fieldIdx));
+      unboxTuple(s.fields[fieldIdx].type, tools, state);
       break;
     }
     case "Index": {
@@ -256,10 +271,11 @@ export function emitExpression(expr, env, ctx, tools, state, expected = null) {
       emitExpression(expr.object, env, ctx, tools, state);
       emitExpression(expr.index, env, ctx, tools, state);
       body.push(I.typed("array.get", typeIdx));
+      unboxTuple(objT.element, tools, state);
       break;
     }
     case "TupleLit":
-      expr.elements.forEach((e, i) => emitExpression(e, env, ctx, tools, state, t.elements[i]));
+      expr.elements.forEach((e, i) => emitBoxed(e, t.elements[i], env, ctx, tools, state));
       break;
     case "SliceRange":
       if (t.kind === "string") {
@@ -336,7 +352,7 @@ export function emitExpression(expr, env, ctx, tools, state, expected = null) {
         emitExpression(expr.args[1], env, ctx, tools, state, tyI32());
         body.push(I.set(n));
         const dst = state.addLocal(`$resize${state.locals.length}`, asNullable(at), true);
-        emitExpression(expr.args[2], env, ctx, tools, state, at.element);
+        emitBoxed(expr.args[2], at.element, env, ctx, tools, state);
         body.push(I.get(n), I.typed("array.new", typeIdx), I.tee(dst));
         // array.copy dst 0 src 0 min(n, src.len)
         body.push(I.i32(0), I.get(src), I.i32(0));
@@ -613,9 +629,9 @@ export function emitExpression(expr, env, ctx, tools, state, expected = null) {
     case "MatchExpr": {
       const subject = expr.subjectType;
       const result = t.kind === "void" ? null : t;
-      const tmp = state.addLocal(`$match${state.locals.length}`, subject, true);
+      const tmp = addValueLocal(state, `$match${state.locals.length}`, subject, true);
       emitExpression(expr.subject, env, ctx, tools, state);
-      body.push(I.set(tmp));
+      setValueLocal(tmp, subject, body);
       let opened = 0;
       let closed = false;
       for (const arm of expr.arms) {
@@ -814,6 +830,8 @@ export function emitNull(nullableType, tools, body) {
     body.push(I.refNull(tools.ensureArrayHeap(inner.element), "array"));
   } else if (inner.kind === "func") {
     body.push(I.refNull(tools.ensureClosureHeap(inner).baseIdx, "struct"));
+  } else if (inner.kind === "tuple") {
+    body.push(I.refNull(tools.ensureTupleHeap(inner), "struct"));
   } else {
     body.push(I.refNull(0, "extern"));
   }
@@ -883,7 +901,9 @@ export function emitLambda(expr, ft, env, ctx, tools, state) {
   for (const name of freeNames(expr)) {
     if (!env.types.has(name) || !state.localIndex.has(name)) continue;
     const index = state.localIndex.get(name);
-    captures.push({ name, type: env.types.get(name), boxed: !!state.fnState?.boxedLocals?.has(index), index });
+    const type = env.types.get(name);
+    if (type.kind === "tuple" && state.mutableLocals.get(name)) err(`a lambda cannot use the mut tuple '${name}'; copy it into a let first`, expr.span);
+    captures.push({ name, type, boxed: !!state.fnState?.boxedLocals?.has(index), index });
   }
   const name = `$lambda.${ctx.lambdaCount++}`;
   const stored = captures.map((c) => (c.boxed ? asNullable(boxType(c.type)) : c.type));
@@ -910,7 +930,7 @@ export function emitLambda(expr, ft, env, ctx, tools, state) {
   body.push(I.refFunc(name));
   for (const c of captures) {
     if (c.boxed) body.push(I.get(c.index));
-    else emitExpression({ kind: "Ident", name: c.name, span: expr.span }, env, ctx, tools, state, c.type);
+    else emitBoxed({ kind: "Ident", name: c.name, span: expr.span }, c.type, env, ctx, tools, state);
   }
   body.push(I.typed("struct.new", closureIdx));
 }
@@ -918,10 +938,11 @@ export function emitLambda(expr, ft, env, ctx, tools, state) {
 /** A named function as a value: a closure around a small function that calls it. */
 export function emitFunctionValue(fn, ft, tools, state) {
   const { baseIdx } = tools.ensureClosureHeap(ft);
-  const name = tools.helper(`$fnref.${fn.name}`, [ft, ...ft.params], ft.ret, {
+  const params = flatTypes(ft.params);
+  const name = tools.helper(`$fnref.${fn.name}`, [ft, ...params], ft.ret, {
     sigKey: `sig:${typeName(ft)}`,
     build: (helperState) => {
-      ft.params.forEach((_, i) => helperState.body.push(I.get(i + 1)));
+      params.forEach((_, i) => helperState.body.push(I.get(i + 1)));
       if (fn.extern && fn.crossesFn) helperState.body.push(I.call(tools.boundary.adapter(fn, "extern")));
       else if (fn.extern) helperState.body.push(I.callImport(`${fn.importModule}.${fn.name}`));
       else helperState.body.push(I.call(fn.arena ?? fn.name));
@@ -962,3 +983,51 @@ function tableCopy(element, tools) {
   });
 }
 
+
+/**
+ * A tuple is its values on the stack, and one value, a box, where Wasm holds
+ * one: a field, an array element, a global, a capture, a value of a tuple.
+ * This makes the box from the values on the stack.
+ */
+export function boxTuple(t, tools, body) {
+  if (t?.kind === "tuple") body.push(I.typed("struct.new", tools.ensureTupleHeap(t)));
+}
+
+/** The values of the box on the stack, for a tuple; nothing for another type. */
+export function unboxTuple(t, tools, state) {
+  if (t?.kind !== "tuple") return;
+  const typeIdx = tools.ensureTupleHeap(t);
+  const held = state.addLocal(`$box${state.locals.length}`, asNullable(t), true);
+  state.body.push(I.set(held));
+  t.elements.forEach((_, i) => state.body.push(I.get(held), I.field("struct.get", typeIdx, i)));
+}
+
+/** An expression's value as one Wasm value: a tuple is boxed. */
+export function emitBoxed(expr, t, env, ctx, tools, state) {
+  emitExpression(expr, env, ctx, tools, state, t);
+  boxTuple(t, tools, state.body);
+}
+
+/** Whether the local at index holds tuple t as one box, not as one local per value. */
+export function boxedTupleLocal(index, t, state) {
+  const stored = unwrapNullable(state.locals[index]?.type);
+  return stored?.kind === "tuple" && typeEquals(stored, t);
+}
+
+/**
+ * A named local for a value of type t: a tuple gets one local per value, and
+ * the name the first of them. Returns that index.
+ */
+export function addValueLocal(state, name, t, mutable, span = null) {
+  if (t.kind !== "tuple") return state.addLocal(name, t, mutable, span);
+  const base = state.locals.length;
+  t.elements.forEach((e, i) => state.addLocal(`${name}.${i}`, e, mutable, span));
+  state.localIndex.set(name, base);
+  return base;
+}
+
+/** Stores the value of type t on the stack in the locals addValueLocal made. */
+export function setValueLocal(index, t, body) {
+  const n = t.kind === "tuple" ? t.elements.length : 1;
+  for (let i = n - 1; i >= 0; i--) body.push(I.set(index + i));
+}

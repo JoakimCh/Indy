@@ -1,7 +1,7 @@
 /** Wasm for enums: variants, tags, patterns in match and if let, equality, and the ? operator. */
-import { typeError as err, typeEquals, tyI32, tyBool, isWide, wasmKind, asNullable, refNeedsInit, isRefType, nullReps } from "./types.js";
+import { typeError as err, typeEquals, tyI32, tyBool, isWide, wasmKind, asNullable, unwrapNullable, refNeedsInit, isRefType, nullReps } from "./types.js";
 import { findMethod, typeOfExpr } from "./check-expressions.js";
-import { emitExpression, emitNull, popLabel, pushLabel } from "./emit-expr.js";
+import { addValueLocal, boxedTupleLocal, emitBoxed, emitExpression, emitNull, popLabel, pushLabel, setValueLocal, unboxTuple } from "./emit-expr.js";
 import { emitReturn, restoreBinding, saveBinding } from "./emit-stmt.js";
 import { emitStrOfTop } from "./emit-text.js";
 import { I } from "./ins.js";
@@ -72,9 +72,55 @@ export function emitPatternTest(p, tmp, subject, ctx, tools, state) {
       }
       return;
     }
+    case "tuple": {
+      // Each value against its pattern; each tried only once those before it matched.
+      const base = tupleLocals(tmp, subject, tools, state);
+      p.elements.forEach((q, i) => {
+        if (i) body.push(I.if("i32"));
+        emitPatternTest(q, base + i, subject.elements[i], ctx, tools, state);
+      });
+      for (let i = 1; i < p.elements.length; i++) body.push(I.else(), I.i32(0), I.end());
+      return;
+    }
     default:
       err("unknown pattern", null);
   }
+}
+
+/**
+ * The first of the locals that hold tuple t's values, one each: tmp itself,
+ * or new ones if tmp holds the tuple as one box.
+ */
+function tupleLocals(tmp, t, tools, state) {
+  if (!boxedTupleLocal(tmp, t, state)) return tmp;
+  state.body.push(I.get(tmp));
+  unboxTuple(t, tools, state);
+  const base = state.locals.length;
+  t.elements.forEach((e) => state.addLocal(`$part${state.locals.length}`, e, true));
+  setValueLocal(base, t, state.body);
+  return base;
+}
+
+/** Binds the names of a tuple pattern that matched the tuple in tmp. */
+function bindTuplePattern(p, tmp, subject, env, ctx, tools, state, restores) {
+  const base = tupleLocals(tmp, subject, tools, state);
+  p.elements.forEach((q, i) => {
+    const t = subject.elements[i];
+    if (q.kind === "bind") bindCopy(q.name, base + i, t, env, tools, state, restores);
+    else if (q.kind === "tuple") bindTuplePattern(q, base + i, t, env, ctx, tools, state, restores);
+    else if (q.kind === "variant" && (q.bindings?.length || q.sub)) bindVariantPattern(q, base + i, t, env, ctx, tools, state, restores);
+  });
+}
+
+/** name, a new local with the value of type t in local from (a tuple: one local each). */
+function bindCopy(name, from, t, env, tools, state, restores) {
+  restores?.push([name, saveBinding(env, state.localIndex, state.mutableLocals, name)]);
+  const parts = t.kind === "tuple" ? tupleLocals(from, t, tools, state) : from;
+  const idx = addValueLocal(state, name, t, false);
+  const n = t.kind === "tuple" ? t.elements.length : 1;
+  for (let i = 0; i < n; i++) state.body.push(I.get(parts + i));
+  setValueLocal(idx, t, state.body);
+  env.types.set(name, t);
 }
 
 /** Pushes the value of a variant's field, read from the enum value in local tmp. */
@@ -94,9 +140,10 @@ export function bindVariantPattern(p, tmp, subject, env, ctx, tools, state, rest
   const def = ctx.structs.get(subject.name);
   const bind = (name, type, load) => {
     restores.push([name, saveBinding(env, state.localIndex, state.mutableLocals, name)]);
-    const idx = state.addLocal(name, type, false);
+    const idx = addValueLocal(state, name, type, false);
     load();
-    state.body.push(I.set(idx));
+    unboxTuple(type, tools, state);
+    setValueLocal(idx, type, state.body);
     env.types.set(name, type);
   };
   (p.bindings ?? []).forEach((name, i) => {
@@ -115,6 +162,7 @@ export function bindVariantPattern(p, tmp, subject, env, ctx, tools, state, rest
       });
     }
     if (sub.kind === "variant" && (sub.bindings?.length || sub.sub)) bindVariantPattern(sub, local, field.type, env, ctx, tools, state, restores);
+    if (sub.kind === "tuple") bindTuplePattern(sub, local, field.type, env, ctx, tools, state, restores);
   }
 }
 
@@ -123,18 +171,17 @@ export function withArm(arm, tmp, subject, env, ctx, tools, state, f) {
   const p = arm.patterns.length === 1 ? arm.patterns[0] : null;
   if (p?.kind === "bind") {
     const saved = saveBinding(env, state.localIndex, state.mutableLocals, p.name);
-    const idx = state.addLocal(p.name, subject, false);
-    state.body.push(I.get(tmp), I.set(idx));
-    env.types.set(p.name, subject);
+    bindCopy(p.name, tmp, subject, env, tools, state, null);
     try {
       return f(env);
     } finally {
       restoreBinding(env, state.localIndex, state.mutableLocals, p.name, saved);
     }
   }
-  if (p?.kind === "variant" && (p.bindings?.length || p.sub)) {
+  if ((p?.kind === "variant" && (p.bindings?.length || p.sub)) || p?.kind === "tuple") {
     const restores = [];
-    bindVariantPattern(p, tmp, subject, env, ctx, tools, state, restores);
+    if (p.kind === "tuple") bindTuplePattern(p, tmp, subject, env, ctx, tools, state, restores);
+    else bindVariantPattern(p, tmp, subject, env, ctx, tools, state, restores);
     try {
       return f(env);
     } finally {
@@ -196,6 +243,7 @@ export function emitTry(expr, env, ctx, tools, state) {
   if (defIdx === null) return body.push(I.op("ref.as_non_null"));
   body.push(I.field("struct.get", defIdx, value.slot));
   if (refNeedsInit(value.type)) body.push(I.op("ref.as_non_null"));
+  unboxTuple(value.type, tools, state);
 }
 
 /**
@@ -280,7 +328,7 @@ export function emitEnumTag(tmp, def, typeIdx, body) {
 
 /** The zero value of a field slot: 0, false, or null. */
 export function emitZero(t, tools, body) {
-  if (isRefType(t)) return emitNull(asNullable(t), tools, body);
+  if (isRefType(t) || unwrapNullable(t).kind === "tuple") return emitNull(asNullable(t), tools, body);
   const kind = wasmKind(t.kind === "bool" ? "i32" : t);
   body.push(I.num(`${kind}.const`, kind === "i64" ? 0n : 0));
 }
@@ -301,7 +349,7 @@ export function emitVariant(ref, env, ctx, tools, state) {
   body.push(I.i32(variant.tag));
   for (let slot = 1; slot < def.fields.length; slot++) {
     const i = variant.fields.findIndex((f) => f.slot === slot);
-    if (i >= 0) emitExpression(ref.args[i], env, ctx, tools, state, variant.fields[i].type);
+    if (i >= 0) emitBoxed(ref.args[i], variant.fields[i].type, env, ctx, tools, state);
     else emitZero(def.fields[slot].type, tools, body);
   }
   body.push(I.typed("struct.new", tools.ensureStructHeap(def.name)));

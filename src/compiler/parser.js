@@ -245,13 +245,7 @@ class Parser {
       }
       this.expect("RPAREN", "expected ) after the tuple's types");
       if (elements.length < 2) throw new ParseError("a tuple type has two or more types: (i32, i32)", start.line, start.col);
-      const tuple = { kind: "TypeTuple", elements, span: spanOf(start) };
-      if (this.at("LBRACK") && this.tokens[this.pos + 1]?.kind === "RBRACK") {
-        this.advance();
-        this.advance();
-        return ast.typeArray(tuple, spanOf(start));
-      }
-      return tuple;
+      return this.parseTypeSuffixes({ kind: "TypeTuple", elements, span: spanOf(start) }, start);
     }
     const t = this.expect("IDENT", "expected type");
     let typeName = t.value;
@@ -271,13 +265,19 @@ class Parser {
       }
       this.expect("RBRACK", "expected ] after the type arguments");
     }
-    // Suffixes apply left to right: i32?[] is an array of i32?, i32[]? a
-    // missing or present array.
+    return this.parseTypeSuffixes(ty, t);
+  }
+
+  /**
+   * [] and ? after a type. They apply left to right: i32?[] is an array of
+   * i32?, i32[]? a missing or present array.
+   */
+  parseTypeSuffixes(ty, start) {
     for (;;) {
-      if (this.at("LBRACK")) {
+      if (this.at("LBRACK") && this.tokens[this.pos + 1]?.kind === "RBRACK") {
         this.advance();
-        this.expect("RBRACK", "expected ] in array type");
-        ty = ast.typeArray(ty, spanOf(t));
+        this.advance();
+        ty = ast.typeArray(ty, spanOf(start));
       } else if (this.at("QUESTION")) {
         const q = this.advance();
         ty = ast.typeNullable(ty, spanOf(q));
@@ -655,6 +655,23 @@ class Parser {
         return { kind: "range", lo, hi, inclusive };
       }
       return { kind: "int", raw: lo, value: Number(BigInt.asIntN(32, lo)) };
+    }
+    if (this.at("LPAREN")) {
+      // (x, 0): a tuple, each value against a pattern of its own; a name binds one.
+      const start = this.advance();
+      const elements = [];
+      while (!this.at("RPAREN")) {
+        const next = this.tokens[this.pos + 1]?.kind;
+        if (this.at("IDENT") && (next === "COMMA" || next === "RPAREN") && !/^[A-Z]/.test(this.peek().value) && this.peek().value !== "_") {
+          const name = this.advance();
+          elements.push({ kind: "bind", name: name.value, span: spanOf(name) });
+        } else elements.push(this.parsePattern());
+        if (!this.at("COMMA")) break;
+        this.advance();
+      }
+      this.expect("RPAREN", "expected ) after the tuple pattern");
+      if (elements.length < 2) throw new ParseError("a tuple pattern has two or more patterns: (a, 0)", start.line, start.col);
+      return { kind: "tuple", elements, span: spanOf(start) };
     }
     if (this.at("IDENT")) {
       // An enum variant, optionally with names for its fields.

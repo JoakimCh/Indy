@@ -41,7 +41,7 @@ import { didYouMean } from "./suggest.js";
 import { namedMemory, namedMemoryMethod } from "./memories.js";
 import {
   arrayToList, arrayToListCall, arrayToSet, becomeEquals, becomeMethodCall, becomeNotEq, compareByCmp,
-  indexToTypeArgs, qualifyVariant, rangeToSlice,
+  indexToTypeArgs, qualifyVariant, rangeToSlice, replaceNode,
 } from "./rewrite.js";
 import { cloneTree } from "./ast.js";
 import { STD_MODULE } from "./std.js";
@@ -227,8 +227,20 @@ export function inStructScope(def, ctx, f) {
   }
 }
 
+// The most values a tuple has for ==, < and hash: see tupleHelpers in std.js.
+const TUPLE_MOST = 8;
+
+/** The first value of tuple t, or t itself, that has no order for <; null if all do. */
+function unordered(t, ctx) {
+  if (t.kind === "tuple") return t.elements.map((e) => unordered(e, ctx)).find(Boolean) ?? null;
+  if (isNumeric(t) || t.kind === "string") return null;
+  if (t.kind === "struct" && operatorMethod(t, t, "<", ctx) === "cmp") return null;
+  return t;
+}
+
 /** Whether hash() and Map keys accept a value of type t. */
 export function hashable(t, ctx) {
+  if (t.kind === "tuple") return t.elements.every((e) => hashable(e, ctx));
   return isNumeric(t) || t.kind === "bool" || t.kind === "string" || t.kind === "enum" || !!keyMethods(t, ctx);
 }
 
@@ -321,7 +333,6 @@ export function functionValueType(fn, expr) {
     : fn.generic ? "is generic; pass a lambda that calls it, as in fn(x) => " + expr.name + "(x)"
     : fn.inline ? "is an inline fn"
     : fn.params.some((p) => p.mutable) ? "has mut parameters"
-    : fn.returnType?.kind === "tuple" || fn.params.some((p) => p.type?.kind === "tuple") ? "takes or gives a tuple"
     : null;
   if (why) err(`'${expr.name}' cannot be used as a value: it ${why}`, expr.span);
   return tyFunc(fn.params.map((p) => p.type), fn.returnType);
@@ -476,10 +487,6 @@ function lambdaType(expr, env, ctx, tools, expected) {
       err(`this lambda should give ${typeName(ret)}, but its value is ${typeName(vt)}${conversionHint(vt, ret)}`, expr.value.span);
     }
   } else if (!ret) ret = tyVoid();
-  if (ret.kind === "tuple") err("a lambda cannot give a tuple yet; give a struct", expr.span);
-  for (const name of freeNames(expr)) {
-    if (env.types.get(name)?.kind === "tuple") err(`a lambda cannot use the tuple '${name}'; take its values out first`, expr.span);
-  }
   return tyFunc(params, ret);
 }
 
@@ -1206,7 +1213,13 @@ function checkExpression(expr, env, ctx, tools, expected) {
           becomeMethodCall(expr, expr.args[0], "hash", []);
           return typeOfExpr(expr, env, ctx, tools);
         }
-        if (!hashable(t, ctx)) err(`hash works on numbers, bool, string, plain enums, and structs with hash and eq methods, not ${typeName(t)}`, expr.args[0].span);
+        if (!hashable(t, ctx)) err(`hash works on numbers, bool, string, plain enums, structs with hash and eq methods, and tuples of those, not ${typeName(t)}`, expr.args[0].span);
+        if (t.kind === "tuple") {
+          if (t.elements.length > TUPLE_MOST) err(`hash works on tuples of at most ${TUPLE_MOST} values`, expr.span);
+          tools.calls.delete(expr);
+          replaceNode(expr, { kind: "Call", callee: { kind: "Ident", name: `${STD_MODULE}.__tuple_hash${t.elements.length}`, span: expr.span }, args: [expr.args[0]], span: expr.span });
+          return typeOfExpr(expr, env, ctx, tools);
+        }
         return tyI32();
       } else if (fn.same) {
         // __same(a, b): a.eq(b) for a struct that has it, otherwise a == b.
@@ -1425,8 +1438,22 @@ function checkExpression(expr, env, ctx, tools, expected) {
         }
         if (lt.kind === "enum" && expr.op !== "==" && expr.op !== "!=") err(`${typeName(lt)} values support only == and !=`, expr.span);
         if (lt.kind === "tuple") {
-          const parts = lt.elements.map((_, i) => `a.${i} ${expr.op === "!=" ? "!=" : "=="} b.${i}`).join(expr.op === "!=" ? " or " : " and ");
-          err(`tuples do not compare whole; compare their values: ${parts}`, expr.span);
+          // Value by value, in the library: (a, b) < (c, d) is __tuple_cmp2(...) < 0.
+          const n = lt.elements.length;
+          if (n > TUPLE_MOST) err(`tuples of more than ${TUPLE_MOST} values do not compare whole; compare their values`, expr.span);
+          const span = expr.span;
+          const call = (name) => ({ kind: "Call", callee: { kind: "Ident", name: `${STD_MODULE}.__tuple_${name}${n}`, span }, args: [expr.left, expr.right], span });
+          if (expr.op === "==" || expr.op === "!=") {
+            const eq = call("eq");
+            replaceNode(expr, expr.op === "==" ? eq : { kind: "Unary", op: "not", expr: eq, span });
+          } else {
+            const bad = unordered(lt, ctx);
+            if (bad) err(`${typeName(lt)} has no order for ${expr.op}: ${typeName(bad)} has none`, span);
+            const cmp = call("cmp");
+            expr.left = cmp;
+            expr.right = { kind: "IntLit", value: 0, raw: "0", span };
+          }
+          return typeOfExpr(expr, env, ctx, tools, expected);
         }
         if (lt.kind === "bool" && expr.op !== "==" && expr.op !== "!=") err("bool values support only == and !=", expr.span);
         const ordered = operatorMethod(lt, rt, expr.op, ctx);
@@ -1461,7 +1488,6 @@ function checkExpression(expr, env, ctx, tools, expected) {
       const elements = expr.elements.map((e, i) => {
         const t = typeOfExpr(e, env, ctx, tools, hint[i] ?? null);
         if (t.kind === "void") err("a tuple needs a value here", e.span);
-        if (t.kind === "tuple") err("a tuple cannot hold another tuple", e.span);
         return t;
       });
       return { kind: "tuple", elements };
@@ -1576,8 +1602,8 @@ export function checkMatch(node, env, ctx, tools) {
   const subjectExpr = node.subject ?? node.expr;
   const subject = typeOfExpr(subjectExpr, env, ctx, tools);
   const isEnum = !!enumOf(subject, ctx);
-  if (!MATCHABLE.has(subject.kind) && !isEnum) {
-    err(`match works on integers, bool, string, and enums, not ${typeName(subject)}`, subjectExpr.span);
+  if (!MATCHABLE.has(subject.kind) && !isEnum && subject.kind !== "tuple") {
+    err(`match works on integers, bool, string, enums, and tuples, not ${typeName(subject)}`, subjectExpr.span);
   }
   node.subjectType = subject;
   for (const arm of node.arms) {
@@ -1619,6 +1645,13 @@ function checkPattern(p, subject, ctx, span) {
       return;
     case "bind":
       return;
+    case "tuple":
+      if (subject.kind !== "tuple" || subject.elements.length !== p.elements.length) {
+        err(`a tuple pattern of ${p.elements.length} values cannot match ${typeName(subject)}`, p.span ?? span);
+      }
+      p.elements.forEach((q, i) => checkPattern(q, subject.elements[i], ctx, span));
+      if (new Set(patternNames(p)).size !== patternNames(p).length) err("a pattern names each value once", p.span ?? span);
+      return;
     default:
       err("unknown pattern", span);
   }
@@ -1646,6 +1679,7 @@ function checkVariantPattern(p, subject, ctx, span) {
 /** The names a pattern binds, nested ones included. */
 export function patternNames(p) {
   if (p.kind === "bind") return [p.name];
+  if (p.kind === "tuple") return p.elements.flatMap(patternNames);
   if (p.kind !== "variant") return [];
   return [...(p.bindings ?? []).filter((name) => name !== "_"), ...Object.values(p.sub ?? {}).flatMap(patternNames)];
 }
@@ -1653,17 +1687,18 @@ export function patternNames(p) {
 
 
 /** Runs f with the names a variant pattern binds (nested ones too) set to their types. */
-function bindVariantTypes(p, env, f) {
+function bindVariantTypes(p, subject, env, f) {
   const typed = [];
   const collect = (q, type) => {
     if (q.kind === "bind") typed.push([q.name, type]);
+    if (q.kind === "tuple") q.elements.forEach((e, i) => collect(e, type.elements[i]));
     if (q.kind !== "variant" || !q.variant) return;
     (q.bindings ?? []).forEach((name, i) => {
       if (name !== "_") typed.push([name, q.variant.fields[i].type]);
     });
     for (const [i, sub] of Object.entries(q.sub ?? {})) collect(sub, q.variant.fields[i].type);
   };
-  collect(p, null);
+  collect(p, subject);
   const saved = typed.map(([name]) => [name, env.types.has(name), env.types.get(name)]);
   for (const [name, type] of typed) env.types.set(name, type);
   try {
@@ -1695,13 +1730,13 @@ export function armScope(arm, subject, env, ctx) {
       }
     };
   }
-  const bound = arm.patterns.length === 1 && arm.patterns[0].kind === "variant" && patternNames(arm.patterns[0]).length;
+  const bound = arm.patterns.length === 1 && ["variant", "tuple"].includes(arm.patterns[0].kind) && patternNames(arm.patterns[0]).length;
   if (!bound) return (f) => f(env);
-  return (f) => bindVariantTypes(arm.patterns[0], env, f);
+  return (f) => bindVariantTypes(arm.patterns[0], subject, env, f);
 }
 
 export function isCatchAll(p) {
-  return p.kind === "wildcard" || p.kind === "bind";
+  return p.kind === "wildcard" || p.kind === "bind" || (p.kind === "tuple" && p.elements.every(isCatchAll));
 }
 
 export function matchIsExhaustive(arms, subject, ctx) {
@@ -1718,6 +1753,12 @@ function covers(rows, types, ctx) {
   if (!types.length) return rows.length > 0;
   const [t, ...rest] = types;
   const catchAll = (p) => p.kind === "wildcard" || p.kind === "bind";
+  if (t.kind === "tuple") {
+    // A tuple's values are columns of their own.
+    const wilds = t.elements.map(() => ({ kind: "wildcard" }));
+    const spread = rows.map(([p, ...after]) => [...(p.kind === "tuple" ? p.elements : wilds), ...after]);
+    return covers(spread, [...t.elements, ...rest], ctx);
+  }
   const named = rows.some((row) => row[0].kind === "variant" || row[0].kind === "bool");
   if (!named) return covers(rows.filter((row) => catchAll(row[0])).map((row) => row.slice(1)), rest, ctx);
   const wild = { kind: "wildcard" };

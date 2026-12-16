@@ -1,0 +1,50 @@
+# Tuple patterns in match: literals, names, nested tuples and variants, guards.
+
+enum Shape
+  Circle(f64)
+  Square(f64)
+
+fn classify(p: (i32, i32)) -> string
+  match p
+    (0, 0) => "origin"
+    (0, _) => "y axis"
+    (x, 0) => "x axis at \{x}"
+    (x, y) if x == y => "diagonal"
+    _ => "elsewhere"
+
+fn area(t: (string, Shape)) -> f64
+  match t
+    (_, Circle(r)) => 3.0 * r * r
+    (_, Square(s)) => s * s
+
+fn fizz(n: i32) -> string
+  match (n % 3, n % 5)
+    (0, 0) => "FizzBuzz"
+    (0, _) => "Fizz"
+    (_, 0) => "Buzz"
+    _ => "\{n}"
+
+fn main()
+  print(classify((0, 0)))
+  print(classify((0, 5)))
+  print(classify((4, 0)))
+  print(classify((3, 3)))
+  print(classify((1, 2)))
+  print(area(("c", Shape.Circle(2.0))))
+  print(area(("s", Shape.Square(3.0))))
+  for i in 1..16
+    print(fizz(i))
+  let o: (i32, (bool, string))? = (1, (true, "deep"))
+  match o
+    Some((n, (true, s))) => print("\{n} \{s}")
+    Some(_) => print("other")
+    None => print("none")
+  match (true, false)
+    (true, true) => print("tt")
+    (true, false) => print("tf")
+    (false, _) => print("f")
+  let whole = (1, "w")
+  match whole
+    t => print(t.1)
+  match ((1, 2), 3)
+    ((a, b), c) => print(a + b + c)

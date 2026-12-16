@@ -340,7 +340,27 @@ print(t)                      # (2, 1)
 
 `let (a, b) = ...` names each value; `_` skips one. A tuple can also be kept whole and read with `.0`, `.1`, and so on. With `mut`, `t.0 = 5` and `t.0 += 1` change one value. `(a, b) = (b, a)` swaps two `mut` locals, because the right side is computed before anything is stored.
 
-A tuple is not stored anywhere on its own: each value is a local, and a function returns them all at once (WebAssembly multi-value). So a tuple costs nothing more than the values in it. It also means a tuple cannot be a parameter, a struct field, an array element, or contain another tuple. Use a struct for data that stays together. JavaScript receives a returned tuple as an array.
+A tuple is a value like any other. It can be a parameter, a struct field, a variant's value, a global, an array or `List` element, a `Map` key or value, a type argument, or a value of another tuple, and lambdas take, give, and capture tuples:
+
+```text
+fn dist(p: (f64, f64)) -> f64
+  sqrt(p.0 * p.0 + p.1 * p.1)
+
+struct Edge
+  ends: (i32, i32)
+
+mut seen = Map[(i32, i32), bool]()
+seen[(2, 3)] = true
+let words = [(3, "c"), (1, "a")].to_list()
+words.sort()                       # by the first value, then the second
+print(words)                       # [(1, a), (3, c)]
+let nested = ((1, 2), "x")
+print(nested.0.1)                  # 2
+```
+
+`==` and `!=` compare two tuples value by value, and `<`, `<=`, `>` and `>=` order them by their first values, then the next, as a dictionary orders words; each value must have an order of its own. `hash` mixes a tuple's values, so a tuple of keys is itself a key. Tuples of up to eight values compare and hash whole.
+
+A tuple in a local, a parameter or a result costs nothing more than its values: each value is a local or a Wasm parameter of its own, and a function returns them all at once (WebAssembly multi-value). Where Wasm holds one value (a field, an element, a global, a value of another tuple) the tuple is a small struct that never changes, made when it is stored. A tuple local's values can change (`t.0 = 5`); a tuple in a field or a `List` is replaced whole (`e.ends = (4, 5)`). A `mut` parameter cannot be a tuple, and neither can a parameter of a function JavaScript calls. JavaScript receives a returned tuple as an array.
 
 ### Functions as values
 
@@ -702,7 +722,7 @@ fn react(cmd: string)
     _ => print("unknown command")
 ```
 
-You can match an integer, a `bool`, or a `string`. Patterns:
+You can match an integer, a `bool`, a `string`, an enum (see [Enums](#enums)), or a tuple. Patterns:
 
 | Pattern | Matches |
 |---|---|
@@ -713,8 +733,22 @@ You can match an integer, a `bool`, or a `string`. Patterns:
 | `a, b, c` | any of them |
 | `_` | anything |
 | `n` | anything, and names the value `n` in that arm |
+| `(0, _)`, `(x, 0)`, `((a, b), c)` | a tuple whose values each fit their pattern |
 
 An arm can add a condition with `if`: `n if n < 0 => "negative"`. The arm only matches when its pattern fits and the condition is `true`.
+
+A tuple pattern holds one pattern per value, and can hold any pattern: a number, a range, a name, `_`, a variant, another tuple. Matching a tuple made on the spot tests two values at once:
+
+```text
+fn fizz(n: i32) -> string
+  match (n % 3, n % 5)
+    (0, 0) => "FizzBuzz"
+    (0, _) => "Fizz"
+    (_, 0) => "Buzz"
+    _ => "\{n}"
+```
+
+`Some((x, y))` takes a tuple out of an Option, and `(name, Circle(r))` looks inside an enum in a tuple.
 
 When every arm uses `=>`, the match gives a value. It can be a function's last line, or the right side of a `let`. A match whose arms hold indented blocks can also end a function: each arm's last line is then the result.
 
@@ -725,7 +759,7 @@ let label = match key
   _ => -1
 ```
 
-A match that gives a value must cover every case, so it needs a `_` arm, or both `true` and `false` for a `bool`. A match used as a statement may skip cases; then nothing happens when no arm fits. Arms do not fall through.
+A match that gives a value must cover every case, so it needs a `_` arm, or both `true` and `false` for a `bool`, or every variant of an enum; for a tuple, every combination of its values' cases. A match used as a statement may skip cases; then nothing happens when no arm fits. Arms do not fall through.
 
 ## Operators
 
@@ -751,7 +785,7 @@ The two sides of `+ - * / %` must be the same numeric type. `"ab" + "c"` is the 
 
 `==` equal, `!=` not equal, `<` `>` `<=` `>=` ordered.
 
-The result is a `bool`. Compare values of the same type. Two `bool`s compare with `==` and `!=`; tuples do not compare whole, so compare their values. `==` and `!=` can also compare a nullable value with a value of its inner type or with `null`. Strings compare by text, and `<` puts them in dictionary order. A `List`, `Map` or `Set` compares by what it holds: the same values in the same order for a `List`, the same keys with equal values for a `Map`, the same values for a `Set`, each compared with `==`. Other structs and arrays compare by identity, unless a struct has an `eq` method. An `Extern` value uses JavaScript strict equality. Reference types support equality comparisons.
+The result is a `bool`. Compare values of the same type. Two `bool`s compare with `==` and `!=`; tuples compare value by value (see [Several results](#several-results)). `==` and `!=` can also compare a nullable value with a value of its inner type or with `null`. Strings compare by text, and `<` puts them in dictionary order. A `List`, `Map` or `Set` compares by what it holds: the same values in the same order for a `List`, the same keys with equal values for a `Map`, the same values for a `Set`, each compared with `==`. Other structs and arrays compare by identity, unless a struct has an `eq` method. An `Extern` value uses JavaScript strict equality. Reference types support equality comparisons.
 
 ### and, or, not
 
@@ -1149,7 +1183,7 @@ fn Grid.set(self, i: i32, value: i32)
 
 ### hash
 
-`hash(x)` turns a number, `bool`, `string`, or enum without values into a well-mixed `i32`. Equal values give equal hashes. `Map` uses it. For a struct with a `hash` method (and `eq`), `hash(x)` calls that method. It is the same in every run, so do not use it where an attacker chooses the keys.
+`hash(x)` turns a number, `bool`, `string`, or enum without values into a well-mixed `i32`. Equal values give equal hashes. `Map` uses it. For a struct with a `hash` method (and `eq`), `hash(x)` calls that method. A tuple of those hashes its values together. It is the same in every run, so do not use it where an attacker chooses the keys.
 
 ## Structs
 

@@ -79,7 +79,7 @@ function unify(node, type, params, bindings, ctx, call, label, soft = false) {
       if (params.includes(node.name) && !node.args) {
         const bound = bindings.get(node.name);
         if (!bound) {
-          if (type.kind !== "void" && type.kind !== "tuple") bindings.set(node.name, unwrapNullable(type) === type ? type : type);
+          if (type.kind !== "void") bindings.set(node.name, type);
         } else if (!typeEquals(bound, type) && !soft) {
           err(`${label}: ${node.name} cannot be both ${typeName(bound)} and ${typeName(type)}; give the values one type`, call.span);
         }

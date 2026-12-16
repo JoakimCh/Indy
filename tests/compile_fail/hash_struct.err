@@ -1,1 +1,1 @@
-hash works on numbers, bool, string, plain enums, and structs with hash and eq methods, not P
+hash works on numbers, bool, string, plain enums, structs with hash and eq methods, and tuples of those, not P

@@ -4,7 +4,7 @@ import { typeError as err, typeName, conversionHint, tyI32, isLinearView, memVie
 import { enumOf, indexMethod, typeOfExpr } from "./check-expressions.js";
 import { becomeMethodCall } from "./rewrite.js";
 import { lookupName } from "./resolve-names.js";
-import { emitExpression, popLabel, pushLabel } from "./emit-expr.js";
+import { addValueLocal, emitExpression, popLabel, pushLabel, setValueLocal, unboxTuple } from "./emit-expr.js";
 import { constOf, constTableOf, constValue, emitSliceLength, emitViewLoad, nonNegative, nonNegativeLiteral } from "./emit-memory.js";
 import { restoreBinding, saveBinding } from "./emit-stmt.js";
 import { I } from "./ins.js";
@@ -596,9 +596,9 @@ export function emitForEachMap(stmt, iterT, ctxx, state) {
   const valueName = stmt.header.indexName ? stmt.name : null;
   const savedKey = saveBinding(env, localIndex, mutableLocals, keyName);
   const savedValue = valueName ? saveBinding(env, localIndex, mutableLocals, valueName) : null;
-  const keyLocal = addLocal(keyName, keyT, false, stmt.span);
+  const keyLocal = addValueLocal(ctxx, keyName, keyT, false, stmt.span);
   mutableLocals.set(keyName, null);
-  const valueLocal = valueName ? addLocal(valueName, valueT, false, stmt.span) : null;
+  const valueLocal = valueName ? addValueLocal(ctxx, valueName, valueT, false, stmt.span) : null;
   if (valueName) mutableLocals.set(valueName, null);
 
   body.push(I.block());
@@ -614,10 +614,10 @@ export function emitForEachMap(stmt, iterT, ctxx, state) {
   emit(at("_alive"));
   body.push(I.op("i32.eqz"), I.brIf(0));
   emit(at("_keys"));
-  body.push(I.set(keyLocal));
+  setValueLocal(keyLocal, keyT, body);
   if (valueName) {
     emit(at("_values"));
-    body.push(I.set(valueLocal));
+    setValueLocal(valueLocal, valueT, body);
   }
   env.types.set(keyName, keyT);
   if (valueName) env.types.set(valueName, valueT);
@@ -664,7 +664,7 @@ export function emitForEachStruct(stmt, iterT, ctxx, state) {
   const savedVal = saveBinding(env, localIndex, mutableLocals, stmt.name);
   const savedIdx = indexName ? saveBinding(env, localIndex, mutableLocals, indexName) : null;
   const element = get.returnType;
-  const valLocal = addLocal(stmt.name, element, false, stmt.span);
+  const valLocal = addValueLocal(ctxx, stmt.name, element, false, stmt.span);
   mutableLocals.set(stmt.name, null);
   let indexLocal = null;
   if (indexName) indexLocal = addLocal(indexName, tyI32(), false, stmt.span);
@@ -681,7 +681,7 @@ export function emitForEachStruct(stmt, iterT, ctxx, state) {
   const call = becomeMethodCall({ span }, list.ident(), "get", [i.ident()]);
   typeOfExpr(call, env, ctx, tools);
   emitExpression(call, env, ctx, tools, state);
-  body.push(I.set(valLocal));
+  setValueLocal(valLocal, element, body);
   // The loop's own names are visible only in its body.
   env.types.set(stmt.name, element);
   if (indexName) env.types.set(indexName, tyI32());
@@ -719,7 +719,7 @@ export function emitForEach(stmt, ctxx, state) {
   const savedVal = saveBinding(env, localIndex, mutableLocals, stmt.name);
   const savedIdx = indexName ? saveBinding(env, localIndex, mutableLocals, indexName) : null;
 
-  const valLocal = addLocal(stmt.name, element, false, stmt.span);
+  const valLocal = addValueLocal(ctxx, stmt.name, element, false, stmt.span);
   mutableLocals.set(stmt.name, null);
   env.types.set(stmt.name, element);
   let indexLocal = null;
@@ -756,8 +756,9 @@ export function emitForEach(stmt, ctxx, state) {
   } else {
     body.push(I.get(iLocal));
     body.push(I.typed("array.get", ctxx.tools.ensureArrayHeap(element, !!tableGid)));
+    unboxTuple(element, ctxx.tools, state);
   }
-  body.push(I.set(valLocal));
+  setValueLocal(valLocal, element, body);
 
   emitForBody(stmt, ctxx, state);
 

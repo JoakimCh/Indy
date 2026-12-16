@@ -166,7 +166,6 @@ export function analyze(program) {
     if (s.template) continue;
     for (const f of s.fields) {
       f.type = resolveAstType(f.ast.type, structs, aliases);
-      if (f.type.kind === "tuple") err(`field '${f.name}' cannot be a tuple; use two fields or a struct`, f.ast.span);
     }
   }
   // An enum with values is one struct: a tag, then every variant's values.
@@ -177,9 +176,8 @@ export function analyze(program) {
     for (const v of s.enum.variants) {
       for (const f of v.fields) {
         f.type = resolveAstType(f.ast.type, structs, aliases);
-        if (f.type.kind === "tuple") err(`a variant's value cannot be a tuple`, f.ast.span);
         f.slot = s.fields.length;
-        const storage = isRefType(f.type) ? asNullable(f.type) : f.type;
+        const storage = isRefType(f.type) || f.type.kind === "tuple" ? asNullable(f.type) : f.type;
         s.fields.push({ name: `${v.name}.${f.name}`, type: storage });
       }
     }
@@ -341,7 +339,7 @@ export function analyze(program) {
       if (names.has(p.name)) err(`duplicate parameter '${p.name}'`, p.span);
       names.add(p.name);
       const type = resolveAstType(p.type, structs, aliases);
-      if (type.kind === "tuple") err(`parameter '${p.name}' cannot be a tuple; take its values as separate parameters`, p.span);
+      if (type.kind === "tuple" && p.mutable) err(`a mut parameter cannot be a tuple; return the new tuple instead`, p.span);
       return { name: p.name, type, mutable: !!p.mutable };
     });
     const hasMut = params.some((p) => p.mutable);
@@ -355,6 +353,8 @@ export function analyze(program) {
     }
     if (inline && exported) err(`'${fn.shortName || fn.name}' is called from JavaScript, so it cannot be inline`, fn.span);
     if (exported) {
+      const tupleParam = params.find((p) => p.type.kind === "tuple");
+      if (tupleParam) err(`'${fn.shortName || fn.name}' is called from JavaScript, so its parameter '${tupleParam.name}' cannot be a tuple; take its values as separate parameters`, fn.span);
       const slice = [returnType, ...params.map((p) => p.type)].find((type) => type.kind === "memslice");
       if (slice) err(`${typeName(slice)} cannot cross the JavaScript boundary directly`, fn.span);
       const vector = [returnType, ...params.map((p) => p.type)].find(isVector);
@@ -424,7 +424,7 @@ export function analyze(program) {
     const initT = folded?.type ?? annotated;
     const t = annotated ?? initT;
     if (!isAssignable(initT, t)) err(`variable type mismatch: ${typeName(initT)} into ${typeName(t)}${conversionHint(initT, t)}`, v.span);
-    if (isVector(t) || t.kind === "tuple" || t.kind === "void") err(`a global cannot hold ${typeName(t)}`, v.span);
+    if (isVector(t) || t.kind === "void") err(`a global cannot hold ${typeName(t)}`, v.span);
     if (v.globalNs && isReservedGlobal(v.shortName)) err(`'${v.shortName}' is reserved`, v.span);
     const rec = {
       gid: v.gid,
@@ -506,7 +506,7 @@ export function analyze(program) {
       // The signature of a generic function's copy, with its types filled in.
       const params = fn.params.map((p) => {
         const type = resolveAstType(p.type, structs, scope);
-        if (type.kind === "tuple") err(`parameter '${p.name}' cannot be a tuple; take its values as separate parameters`, p.span);
+        if (type.kind === "tuple" && p.mutable) err(`a mut parameter cannot be a tuple; return the new tuple instead`, p.span);
         return { name: p.name, type, mutable: !!p.mutable };
       });
       const returnType = fn.returnType ? resolveAstType(fn.returnType, structs, scope) : tyVoid();
@@ -830,14 +830,14 @@ function needsRuntimeInit(v, folding, structs, aliases) {
 /** The value a runtime-initialized global holds before its init runs. */
 function zeroInit(t) {
   const r = reprType(t);
-  if (isRefType(r) || r.kind === "nullable") return { kind: "null" };
+  if (isRefType(r) || r.kind === "nullable" || r.kind === "tuple") return { kind: "null" };
   const kind = r.kind === "f64" || r.kind === "f32" ? r.kind : r.kind === "i64" || r.kind === "u64" || r.kind === "memslice" ? "i64" : "i32";
   return { kind, value: kind === "i64" ? 0n : 0 };
 }
 
 function isNonNullRef(t) {
   const r = reprType(t);
-  return r.kind === "struct" || r.kind === "array" || r.kind === "func" || r.kind === "string";
+  return r.kind === "struct" || r.kind === "array" || r.kind === "func" || r.kind === "string" || r.kind === "tuple";
 }
 
 export function isReservedGlobal(name) {

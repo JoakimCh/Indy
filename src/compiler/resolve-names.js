@@ -18,7 +18,8 @@ export function lookupName(name, env, ctx) {
   if (ctx.consts.has(name)) return { kind: "const", c: ctx.consts.get(name) };
   if (ctx.funcs.has(name)) {
     const fn = ctx.funcs.get(name);
-    if (fn.builtin || fn.extern || !mod) return { kind: "func", fn };
+    // $std.name: a library function the compiler calls for a program; no program can write the name.
+    if (fn.builtin || fn.extern || !mod || name.startsWith("$std.")) return { kind: "func", fn };
   }
   return null;
 }

@@ -1,4 +1,4 @@
-import { typeName, reprType } from "./types.js";
+import { typeName, reprType, tupleBoxName } from "./types.js";
 import { closureName, heapTypeGroups } from "../wasm/heap-types.js";
 import { IMM, OP, OP_LIST } from "../wasm/ops.js";
 
@@ -11,6 +11,7 @@ const MEMORY_KINDS = new Set([IMM.MEMARG, IMM.MEMARG_EXACT, IMM.MEMORY, IMM.MEMO
 function refTypeName(t, nullable = false) {
   const nullTok = nullable ? "null " : "";
   if (t.kind === "struct") return `(ref ${nullTok}$${t.name})`;
+  if (t.kind === "tuple") return `(ref ${nullTok}$${tupleBoxName(t)})`;
   if (t.kind === "array") return `(ref ${nullTok}$${t.readonly ? "const_" : ""}arr_${sanitize(typeName(t.element))})`;
   if (t.kind === "func") return `(ref ${nullTok}$${closureName(t)})`;
   if (t.kind === "sigref") return `(ref ${nullTok}$sig:${t.key})`;
@@ -57,6 +58,7 @@ function valTypeWat(t) {
       return refTypeName(t.inner, true);
     case "struct":
     case "array":
+    case "tuple":
     case "func":
     case "sigref":
       return refTypeName(t, false);

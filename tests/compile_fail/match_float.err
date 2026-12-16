@@ -1,1 +1,1 @@
-match works on integers, bool, string, and enums, not f64
+match works on integers, bool, string, enums, and tuples, not f64

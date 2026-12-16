@@ -52,6 +52,9 @@ const helpers = {
   showSet: (s) => "{" + [...s].join(", ") + "}",
   showMap: (m) => "{" + [...m].map(([k, v]) => k + ": " + v).join(", ") + "}",
   showTuple: (t) => "(" + t.join(", ") + ")",
+  pairCmp: (p, q) => (p[0] < q[0] ? -1 : p[0] > q[0] ? 1 : p[1] < q[1] ? -1 : p[1] > q[1] ? 1 : 0),
+  pairKey: (a, b) => a + "," + b,
+  mgetor: (m, k, d) => (m.has(k) ? m.get(k) : d),
   showOpt: (o) => (o === null ? "None" : "Some(" + o + ")"),
   showRes: (r) => (r.ok ? "Ok(" + r.v + ")" : "Err(" + r.e + ")"),
   catchP: (f) => {
@@ -579,6 +582,85 @@ export const featureMethods = {
     }
   },
 
+  // Tuples as values: in a List, as Map keys, matched, and compared whole.
+  tupleValueStatement(scope, depth, flags) {
+    if (flags.inHelper) return false;
+    const pair = (mask = -1) => {
+      const [x, y] = [this.int(scope, 2), this.int(scope, 2)];
+      const m = (e) => (mask < 0 ? e : `(${e}) & ${mask}`);
+      return { i: `(${m(x.i)}, ${m(y.i)})`, j: `[${m(x.j)}, ${m(y.j)}]` };
+    };
+    const form = this.below(4);
+    if (form === 0) {
+      const xs = this.fresh("pl");
+      const items = Array.from({ length: 1 + this.below(4) }, () => pair(this.chance(0.5) ? 3 : -1));
+      this.line(depth, `mut ${xs} = [${items.map((p) => p.i).join(", ")}].to_list()`, `const ${xs} = [${items.map((p) => p.j).join(", ")}];`);
+      if (this.chance(0.5)) {
+        const p = pair();
+        this.line(depth, `${xs}.push(${p.i})`, `${xs}.push(${p.j});`);
+      }
+      if (this.chance(0.6)) this.line(depth, `${xs}.sort()`, `${xs}.sort(pairCmp);`);
+      const show = this.below(4);
+      if (show === 0) this.line(depth, `print(${xs})`, `print(showList(${xs}.map(showTuple)));`);
+      else if (show === 1) {
+        const p = pair(3);
+        this.line(depth, `print(${xs}.contains(${p.i}))`, `print(((p) => ${xs}.some((q) => pairCmp(p, q) === 0))(${p.j}));`);
+      } else if (show === 2) {
+        const e = this.int(scope, 2);
+        const k = this.below(2);
+        this.line(depth, `print(${xs}[(${e.i} & 1023) % ${xs}.len].${k})`, `print(${xs}[(${e.j} & 1023) % ${xs}.length][${k}]);`);
+      } else {
+        const q = this.fresh("q");
+        this.line(depth, `print(${xs}.map(fn(${q}) => ${q}.0 ^ ${q}.1).sum())`, `print(${xs}.reduce((s, ${q}) => (s + (${q}[0] ^ ${q}[1])) | 0, 0));`);
+      }
+      return true;
+    }
+    if (form === 1) {
+      const m = this.fresh("pm");
+      this.line(depth, `mut ${m} = Map[(i32, i32), i32]()`, `const ${m} = new Map();`);
+      for (let n = 1 + this.below(4); n > 0; n--) {
+        const p = pair(3);
+        const v = this.int(scope, 2);
+        this.line(depth, `${m}[${p.i}] = ${v.i}`, `${m}.set(pairKey(...${p.j}), ${v.j});`);
+      }
+      const q = pair(3);
+      this.line(depth, `print(${m}.len + ${m}.get_or(${q.i}, -1))`, `print((${m}.size + mgetor(${m}, pairKey(...${q.j}), -1)) | 0);`);
+      return true;
+    }
+    if (form === 2) {
+      // A match on a pair of small numbers: literals, _, names with a guard.
+      const p = pair(3);
+      const t = this.fresh("mt");
+      this.line(depth, `match ${p.i}`, `{ const ${t} = ${p.j};`);
+      const lit = () => this.below(4);
+      for (let n = 1 + this.below(3); n > 0; n--) {
+        const v = this.int(scope, 2);
+        const kind = this.below(4);
+        if (kind === 0) {
+          const [a, b] = [lit(), lit()];
+          this.line(depth + 1, `(${a}, ${b}) => print(${v.i})`, `if (${t}[0] === ${a} && ${t}[1] === ${b}) { print(${v.j}); } else`);
+        } else if (kind === 1) {
+          const a = lit();
+          this.line(depth + 1, `(${a}, _) => print(${v.i})`, `if (${t}[0] === ${a}) { print(${v.j}); } else`);
+        } else if (kind === 2) {
+          const b = lit();
+          this.line(depth + 1, `(_, ${b}) => print(${v.i})`, `if (${t}[1] === ${b}) { print(${v.j}); } else`);
+        } else {
+          const [a, b] = [this.fresh("a"), this.fresh("b")];
+          this.line(depth + 1, `(${a}, ${b}) if ${a} < ${b} => print(${a} * 4 + ${b})`, `if (${t}[0] < ${t}[1]) { print((${t}[0] * 4 + ${t}[1]) | 0); } else`);
+        }
+      }
+      const v = this.int(scope, 2);
+      this.line(depth + 1, `_ => print(${v.i})`, `{ print(${v.j}); } }`);
+      return true;
+    }
+    const [p, q] = [pair(this.chance(0.5) ? 1 : -1), pair(this.chance(0.5) ? 1 : -1)];
+    const op = this.pick(["==", "!=", "<", "<=", ">", ">="]);
+    const jsOp = op === "==" ? "===" : op === "!=" ? "!==" : op;
+    this.line(depth, `print(${p.i} ${op} ${q.i})`, `print(pairCmp(${p.j}, ${q.j}) ${jsOp} 0);`);
+    return true;
+  },
+
   // A statement from the features above.
   featureStatement(scope, depth, flags) {
     const W = this.featureWeights;
@@ -654,6 +736,7 @@ export const featureMethods = {
         this.line(depth, `print(${t.name})`, `print(showTuple(${t.name}));`);
         return true;
       }],
+      [nest ? W.tuples * 2 : 0, () => this.tupleValueStatement(scope, depth, flags)],
       [W.enums, () => {
         const o = this.fresh("op");
         const e = this.opExpr(scope, 3);

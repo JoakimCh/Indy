@@ -2,7 +2,7 @@
 import { typeError as err, typeName, tyI32, tyI64, tyU64, tyString, isNumeric, asNullable, refNeedsInit } from "./types.js";
 import { canStringify, noTextError, toStrMethod, typeOfExpr } from "./check-expressions.js";
 import { emitEnumTag, emitVariant, enumHeap } from "./emit-enums.js";
-import { emitExpression } from "./emit-expr.js";
+import { emitExpression, unboxTuple } from "./emit-expr.js";
 import { stdCall } from "./emit-stmt.js";
 import { I } from "./ins.js";
 
@@ -65,6 +65,7 @@ export function emitArrayStr(t, ctx, tools, state) {
     body.push(I.set(text), I.end());
     body.push(I.get(text));
     body.push(I.get(0), I.get(i), I.typed("array.get", typeIdx));
+    unboxTuple(t.element, helperTools, helperState);
     emitStrOfTop(t.element, ctx, helperTools, helperState);
     concat();
     body.push(I.set(text));
@@ -92,6 +93,7 @@ export function emitTupleStr(t, ctx, tools, state) {
       concat();
     }
     body.push(I.get(temps[i]));
+    unboxTuple(e, tools, state);
     emitStrOfTop(e, ctx, tools, state);
     concat();
   });
@@ -130,6 +132,7 @@ export function emitEnumStrBody(t, ctx, tools, state) {
       if (typeIdx === null) body.push(I.op("ref.as_non_null"));
       else body.push(I.field("struct.get", typeIdx, f.slot));
       if (typeIdx !== null && refNeedsInit(f.type)) body.push(I.op("ref.as_non_null"));
+      unboxTuple(f.type, tools, state);
       emitStrOfTop(f.type, ctx, tools, state);
       concat();
     });

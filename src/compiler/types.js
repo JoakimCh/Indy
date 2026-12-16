@@ -159,6 +159,11 @@ export function canBeNullable(t) {
   );
 }
 
+/** The Wasm values of these types, in order: a tuple is one per value, void none. */
+export function flatTypes(types) {
+  return types.flatMap((t) => (t.kind === "tuple" ? t.elements : t.kind === "void" ? [] : [t]));
+}
+
 /** fn(A, B) -> R: the type of a function value (a closure). ret is void for none. */
 export function tyFunc(params, ret) {
   return { kind: "func", params, ret };
@@ -182,6 +187,14 @@ export function isAssignable(from, to) {
   if (typeEquals(from, to)) return true;
   if (isNullable(to) && typeEquals(from, to.inner)) return true;
   return false;
+}
+
+/**
+ * Where a tuple must be one Wasm value (a field, an array element, a global,
+ * a value of another tuple) it is a struct of its values: this names it.
+ */
+export function tupleBoxName(t) {
+  return `$tuple${typeKey(t)}`;
 }
 
 export function typeName(t) {
@@ -326,22 +339,17 @@ export function resolveAstType(node, structs, aliases = new Map()) {
     }
   }
   if (node.kind === "TypeArray") {
-    const element = resolveAstType(node.element, structs, aliases);
-    if (element.kind === "tuple") typeError("an array cannot hold tuples; use a struct", node.span);
-    return tyArray(element);
+    return tyArray(resolveAstType(node.element, structs, aliases));
   }
   if (node.kind === "TypeFn") {
     const params = node.params.map((p) => resolveAstType(p, structs, aliases));
     const ret = node.returnType ? resolveAstType(node.returnType, structs, aliases) : { kind: "void" };
-    if ([...params, ret].some((t) => t.kind === "tuple")) typeError("a function value cannot take or give a tuple yet", node.span);
     return tyFunc(params, ret);
   }
   // A type the compiler has already worked out, in a node it made itself.
   if (node.kind === "TypeResolved") return node.type;
   if (node.kind === "TypeTuple") {
-    const elements = node.elements.map((e) => resolveAstType(e, structs, aliases));
-    if (elements.some((e) => e.kind === "tuple")) typeError("a tuple cannot hold another tuple", node.span);
-    return { kind: "tuple", elements };
+    return { kind: "tuple", elements: node.elements.map((e) => resolveAstType(e, structs, aliases)) };
   }
   throw new TypeError("invalid type", node.span);
 }
@@ -408,11 +416,12 @@ export function instantiateStruct(def, args, structs, span) {
   if (args.length !== def.typeParams.length) {
     typeError(`${def.shortName} takes ${def.typeParams.length} type argument${def.typeParams.length === 1 ? "" : "s"}, got ${args.length}`, span);
   }
-  if (args.some((a) => a.kind === "tuple" || a.kind === "void")) typeError(`${typeName(args.find((a) => a.kind === "tuple" || a.kind === "void"))} cannot be a type argument`, span);
+  if (args.some((a) => a.kind === "void")) typeError("void cannot be a type argument", span);
   const key = args[0];
-  const structKey = key?.kind === "struct" && !structs.get(key.name)?.enum;
-  if (def.name === "$std.Map" && !(isNumeric(key) || ["bool", "string", "enum"].includes(key.kind) || structKey)) {
-    typeError(`a Map key must be a number, bool, string, plain enum, or struct with hash and eq methods, not ${typeName(key)}`, span);
+  const canKey = (k) => isNumeric(k) || ["bool", "string", "enum"].includes(k.kind) || (k.kind === "struct" && !structs.get(k.name)?.enum) ||
+    (k.kind === "tuple" && k.elements.every(canKey));
+  if (def.name === "$std.Map" && !canKey(key)) {
+    typeError(`a Map key must be a number, bool, string, plain enum, struct with hash and eq methods, or tuple of those, not ${typeName(key)}`, span);
   }
   const label = args.map(typeName).join(", ");
   const name = `${def.name}[${args.map(typeKey).join(", ")}]`;
@@ -420,7 +429,7 @@ export function instantiateStruct(def, args, structs, span) {
     // Interfaces are checked once every method is known.
     const via = origin?.name;
     if (def.bounds) boundChecks.push({ bounds: def.bounds, params: def.typeParams, args, span, label: def.shortName, via });
-    if (def.name === "$std.Map" && structKey) {
+    if (def.name === "$std.Map" && key.kind === "struct" && !structs.get(key.name)?.enum) {
       boundChecks.push({ bounds: { K: [{ kind: "TypeNamed", name: "$std.Key" }] }, params: def.typeParams, args, span, label: "Map", via });
     }
     const savedOrigin = libraryOrigin;
@@ -462,9 +471,8 @@ function fillInstance(def, args, structs, name, label) {
           tag,
           fields: v.fields.map((f) => {
             const type = resolveAstType(f.type, structs, scope);
-            if (type.kind === "tuple") typeError("a variant's value cannot be a tuple", f.span);
             const slot = inst.fields.length;
-            inst.fields.push({ name: `${v.name}.${f.name}`, type: isRefType(type) ? asNullable(type) : type });
+            inst.fields.push({ name: `${v.name}.${f.name}`, type: isRefType(type) || type.kind === "tuple" ? asNullable(type) : type });
             return { name: f.name, type, ast: f, slot };
           }),
         })),
@@ -473,7 +481,6 @@ function fillInstance(def, args, structs, name, label) {
     }
     inst.fields = def.ast.fields.map((f) => {
       const type = resolveAstType(f.type, structs, scope);
-      if (type.kind === "tuple") typeError(`field '${f.name}' cannot be a tuple; use two fields or a struct`, f.span);
       return { name: f.name, type, default: f.default ? cloneTree(f.default) : null };
     });
   }
@@ -545,6 +552,6 @@ export function isRefType(t) {
 export function refNeedsInit(t) {
   if (!t) return false;
   if (nullRepInner(t)) return false;
-  if (t.kind === "struct" || t.kind === "array" || t.kind === "func") return true;
+  if (t.kind === "struct" || t.kind === "array" || t.kind === "func" || t.kind === "tuple") return true;
   return false;
 }
