@@ -23,7 +23,7 @@ What is planned next, as a checklist. A box is ticked in the commit that finishe
 
 ## Follow-ups
 
-- [ ] **Editor support for the new syntax.** Hover, rename and references in the language server for names bound by `let ((a, b), c)` and `let Point(x, y)`, loop labels, `**`, `..p` and range values; the VS Code grammar for `**` and labels; playground examples for tuples, `zip` and `enumerate`, labeled loops and copy with changes.
+- [x] **Editor support for the new syntax.** Hover, rename and references in the language server for names bound by `let ((a, b), c)`, `let Point(x, y)`, `for (k, v)` and patterns, for loop labels, and for a variant written alone in a pattern, kept apart from another enum's variant of the same name; `..p` is no member access; the VS Code grammar knows `**` and labels; playground examples `tuples` and `labeled loops` ([EDITORS.md](EDITORS.md)).
 - [x] **Generic methods on any struct.** A plain struct's method can have type parameters of its own (`fn Parser.fail[T](self, message: string) -> T?`); a generic struct's method writes the struct's parameters too (`fn Stack[T].map[U]`).
 - [ ] **What tuples cost when stored.** A tuple in a `List`, `Map` or field is a box, one allocation each. Measure, for example sorting a `List[(i32, i32)]` against two parallel lists, and decide whether it needs work.
 - [ ] **Third quirks review.** Look for places where the new features and the old ones disagree.

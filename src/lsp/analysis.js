@@ -75,6 +75,11 @@ export function declaredIn(text, name, { start, end }) {
     new RegExp(`\\bif let\\s+(\\w+\\()?([^=]*[\\s,(])?${escaped}\\b[^=]*=`),
     new RegExp(`\\b[A-Z]\\w*\\(([^)]*[\\s,(])?${escaped}\\s*[,)][^=]*=>`),
     new RegExp(`\\(\\s*(\\w+\\s*,\\s*)*${escaped}\\s*(,\\s*\\w+\\s*)*\\)\\s*=`),
+    // let ((a, b), c) = ..., let Point(x, y) = p, for (k, v) in ..., for Point(x, y) in ...
+    new RegExp(`\\b(let|mut)\\s+(\\w+)?\\(([^=]*[\\s,(])?${escaped}\\s*[,)][^=]*=`),
+    new RegExp(`\\bfor\\s+(\\w+)?\\((.*[\\s,(])?${escaped}\\s*[,)].*\\bin\\b`),
+    // outer: for ...: a loop label.
+    new RegExp(`^\\s*${escaped}\\s*:\\s*(for|while)\\b`),
   ];
   for (let i = start - 1; i < end && i < lines.length; i++) {
     const code = lines[i].replace(/#.*$/, "");

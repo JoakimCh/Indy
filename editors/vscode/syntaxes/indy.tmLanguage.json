@@ -52,6 +52,14 @@
     },
     "keyword": {
       "patterns": [
+        {
+          "match": "^\\s*([A-Za-z_]\\w*)\\s*(:)(?=\\s*(for|while)\\b)",
+          "captures": { "1": { "name": "entity.name.label.indy" }, "2": { "name": "punctuation.separator.label.indy" } }
+        },
+        {
+          "match": "\\b(break|continue)\\s+([A-Za-z_]\\w*)",
+          "captures": { "1": { "name": "keyword.control.indy" }, "2": { "name": "entity.name.label.indy" } }
+        },
         { "name": "keyword.control.indy", "match": "\\b(if|elif|else|while|for|in|by|match|return|break|continue|then)\\b" },
         { "name": "keyword.operator.word.indy", "match": "\\b(and|or|not)\\b" },
         { "match": "\\b(extern)\\s+(async)\\b", "captures": { "1": { "name": "storage.modifier.indy" }, "2": { "name": "storage.modifier.indy" } } },
@@ -59,7 +67,7 @@
         { "name": "storage.modifier.indy", "match": "^from(?=\\s+\\w+\\s+import\\b)" },
         { "name": "storage.modifier.indy", "match": "\\b(let|mut|const|pub|export|extern|inline|global|import|as|memory|memory64|fn)\\b" },
         { "name": "constant.language.indy", "match": "\\b(true|false|null|self)\\b" },
-        { "name": "keyword.operator.indy", "match": "=>|->|\\?\\?|\\.\\.=?|[-+*/%&|^~<>=!]=?|\\?" }
+        { "name": "keyword.operator.indy", "match": "=>|->|\\?\\?=?|\\.\\.=?|\\*\\*|<<=?|>>=?|[-+*/%&|^~<>=!]=?|\\?" }
       ]
     },
     "number": {

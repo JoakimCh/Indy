@@ -1,0 +1,24 @@
+# A label names a loop, so break and continue can reach past the loop
+# they are in.
+fn first_pair(xs: List[i32], target: i32) -> (i32, i32)?
+  mut found: (i32, i32)? = null
+  search: for i in 0..xs.len
+    for j in i + 1..xs.len
+      if xs[i] + xs[j] == target
+        found = (xs[i], xs[j])
+        break search
+  found
+
+fn main()
+  let xs = [3, 9, 4, 7, 1].to_list()
+  # if let gives a value with then and else.
+  print(if let Some((a, b)) = first_pair(xs, 11) then "\{a} + \{b}" else "none")
+  print(if let Some((a, b)) = first_pair(xs, 99) then "\{a} + \{b}" else "none")
+
+  # Rows whose cells are all even: continue rows skips to the next one.
+  let grid = [[2, 4], [6, 7], [8, 0]]
+  rows: for row in grid
+    for cell in row
+      if cell % 2 != 0
+        continue rows
+    print("all even: \{row[0]}, \{row[1]}")

@@ -805,7 +805,9 @@ function resolveCall(expr, env, ctx, tools) {
       }
       if (type?.kind === "array" && callee.name === "to_list") {
         if (expr.args.length) err("to_list takes no arguments", expr.span);
-        arrayToListCall(expr, instantiateStruct(ctx.structs.get("$std.List"), [type.element], ctx.structs, expr.span).name);
+        const list = instantiateStruct(ctx.structs.get("$std.List"), [type.element], ctx.structs, expr.span);
+        noteType(ctx, callee.span ?? expr.span, { name: "to_list", signature: `fn ${typeName(type)}.to_list(self) -> ${typeName(list)}` });
+        arrayToListCall(expr, list.name);
         return resolveCall(expr, env, ctx, tools);
       }
       const method = findMethod(type, callee.name, ctx, callee.span ?? expr.span);
@@ -1821,6 +1823,10 @@ function checkPattern(p, subject, ctx, span) {
       return;
     case "tuple":
       if (subject.kind !== "tuple" || subject.elements.length !== p.elements.length) {
+        const inner = optionArg(subject, ctx);
+        if (inner?.kind === "tuple" && inner.elements.length === p.elements.length) {
+          err(`${typeName(subject)} may be missing: match the tuple inside with Some((...))`, p.span ?? span);
+        }
         err(`a tuple pattern of ${p.elements.length} values cannot match ${typeName(subject)}`, p.span ?? span);
       }
       p.elements.forEach((q, i) => checkPattern(q, subject.elements[i], ctx, span));
@@ -1851,6 +1857,11 @@ function checkVariantPattern(p, subject, ctx, span) {
     err(`${def.shortName}.${name} has ${variant.fields.length} value${variant.fields.length === 1 ? "" : "s"}; the pattern names ${p.bindings.length}`, p.span ?? span);
   }
   p.variant = variant;
+  // For editors: which enum a variant written in a pattern belongs to.
+  if (ctx.typeInfo && p.span?.line && !p.ifLetName) {
+    const col = p.span.col + (prefix ? prefix.length + 1 : 0);
+    noteType(ctx, { line: p.span.line, col, endCol: col + name.length, file: p.span.file }, { name, owner: typeName(subject), variant: true });
+  }
   for (const [i, sub] of Object.entries(p.sub ?? {})) checkPattern(sub, variant.fields[i].type, ctx, span);
 }
 

@@ -175,7 +175,8 @@ function wordAt(text, line, character) {
   const word = lineText.slice(start, end);
   let before = start;
   while (before > 0 && lineText[before - 1] === " ") before--;
-  const afterDot = lineText[before - 1] === ".";
+  // ..p and 1..n are no member access.
+  const afterDot = lineText[before - 1] === "." && lineText[before - 2] !== ".";
   // The name before the dot, for module members: geo.area.
   let qualifier = null;
   if (afterDot) {
@@ -238,8 +239,53 @@ export class IndyLanguageServer {
   typeAt(uri, position) {
     const hits = (this.types.get(uri) ?? []).filter((t) =>
       t.line === position.line + 1 && t.col - 1 <= position.character && position.character < (t.endCol ?? t.col + 1) - 1);
-    // A call's signature says more than the type of the name.
-    return hits.find((t) => t.signature) ?? hits[0] ?? null;
+    // Several things at one place, as in let Point(x, y) = p, where the
+    // name x also reads the field: the one named as the word under the
+    // cursor, and a call's signature, which says more than a type.
+    const { word } = wordAt(this.docs.get(uri) ?? "", position.line, position.character);
+    const named = hits.filter((t) => t.name === word);
+    const pool = named.length ? named : hits;
+    return pool.find((t) => t.signature) ?? pool[0] ?? null;
+  }
+
+  /**
+   * The type of a local where it is declared, as in for (k, v) in pairs or
+   * Some(x) => ...: what the compiler found at its next use in the same
+   * function, when it noted nothing where the name is bound.
+   */
+  declaredType(uri, position) {
+    const text = this.docs.get(uri) ?? "";
+    const { word, afterDot } = wordAt(text, position.line, position.character);
+    if (!word || afterDot) return null;
+    const line = position.line + 1;
+    const item = enclosingItem(text, line);
+    if (!declaredIn(text, word, item)) return null;
+    const notes = (this.types.get(uri) ?? []).filter((t) => t.name === word && t.type && !t.owner && t.line <= item.end);
+    const after = notes.filter((t) => t.line > line || (t.line === line && t.col > position.character + 1));
+    after.sort((a, b) => a.line - b.line || a.col - b.col);
+    return after[0] ?? null;
+  }
+
+  /** A loop label at a position: the line of the loop it names, or null. */
+  labelAt(uri, position) {
+    const text = this.docs.get(uri) ?? "";
+    const { word, start } = wordAt(text, position.line, position.character);
+    if (!word) return null;
+    const lines = text.split(/\r\n?|\n/);
+    const lineText = lines[position.line] ?? "";
+    // One expression for every name: a name can be longer than an
+    // expression made from it is allowed to be.
+    const declares = (text) => {
+      const m = /^(\s*)(\w+)\s*:\s*(for|while)\b/.exec(text ?? "");
+      return m && m[2] === word ? m[1].length : -1;
+    };
+    const isLabel = declares(lineText) === start || /\b(break|continue)\s+$/.test(lineText.slice(0, start));
+    if (!isLabel) return null;
+    // The loop of that name around this line, from here up.
+    for (let i = position.line; i >= 0; i--) {
+      if (declares(lines[i]) >= 0) return lines[i].trim();
+    }
+    return null;
   }
 
   /**
@@ -260,8 +306,10 @@ export class IndyLanguageServer {
     if (afterDot && qualifier) {
       const qualified = all.filter((s) => s.name === `${qualifier}.${word}`);
       if (qualified.length) return qualified;
-      // xs.find: only the find of the type xs has, when that is known.
-      const known = this.typeAt(uri, position)?.owner ?? this.receiverType(uri, position, qualifier);
+      // xs.find: only the find of the type xs has, when that is known; and
+      // Shape.Circle: the Circle of Shape.
+      const typeNamed = all.some((s) => !s.member && s.name === qualifier && ["enum", "struct"].includes(s.kind));
+      const known = this.typeAt(uri, position)?.owner ?? (typeNamed ? qualifier : this.receiverType(uri, position, qualifier));
       if (known) {
         const owner = ownerName(known);
         const owned = all.filter((s) => s.name === word && s.member && ownerName(s.owner) === owner);
@@ -272,7 +320,13 @@ export class IndyLanguageServer {
     if (matches.length) return matches;
     // Color.Red: a variant after its enum's name.
     if (afterDot) return all.filter((s) => s.name === word);
-    return [];
+    // Circle(r) => ...: a variant in a pattern, of the enum the compiler matched.
+    const variants = all.filter((s) => s.name === word && s.kind === "variant");
+    const declared = variants.filter((s) => s.uri === uri && s.line === position.line + 1 && s.col - 1 <= position.character && position.character < s.col - 1 + word.length);
+    if (declared.length) return declared;
+    const seen = this.typeAt(uri, position);
+    const owned = seen?.variant ? variants.filter((s) => ownerName(s.owner) === ownerName(seen.owner)) : [];
+    return owned.length ? owned : variants;
   }
 
   /**
@@ -308,10 +362,15 @@ export class IndyLanguageServer {
     const declHere = memberDecls.filter((s) => s.line === line && s.col - 1 <= position.character && position.character < s.col - 1 + word.length);
     const notes = (this.types.get(uri) ?? []).filter((n) => n.name === word && n.owner);
     const notesAt = (l, c) => notes.filter((n) => n.line === l && n.col === c);
-    const labeledHere = !afterDot && notesAt(line, start + 1).some((n) => n.field);
+    const labeledHere = !afterDot && notesAt(line, start + 1).some((n) => n.field || n.variant);
+    // Shape.Circle: a variant or method written after its type's name.
+    const typeNames = new Set(symbols.filter((s) => !s.member && ["enum", "struct"].includes(s.kind)).map((s) => s.name));
+    const typeBefore = (t) => (t.afterDot && typeNames.has(t.qualifier) ? t.qualifier : null);
     if (declHere.length || afterDot || labeledHere) {
-      // Whose member it is: the declaration's type, or the type the compiler found here.
+      // Whose member it is: the declaration's type, the type the compiler
+      // found here, or the type written before the dot.
       const owners = new Set((declHere.length ? declHere : notesAt(line, start + 1)).map((n) => ownerName(n.owner)));
+      if (!owners.size && afterDot && typeNames.has(qualifier)) owners.add(qualifier);
       const decls = owners.size ? memberDecls.filter((d) => owners.has(ownerName(d.owner))) : memberDecls;
       // A member of a type from elsewhere, such as List.push, is not renamed here.
       if (!decls.length) return null;
@@ -323,6 +382,7 @@ export class IndyLanguageServer {
         if (t.name !== word) return false;
         const seen = notesAt(t.line, t.col);
         if (seen.length) return seen.some((n) => owners.has(ownerName(n.owner))) || (!owners.size && alone);
+        if (typeBefore(t) && owners.size) return owners.has(typeBefore(t));
         return (t.afterDot || variant) && (alone || !owners.size);
       }).map(at(uri));
       for (const d of decls) if (!found.some((f) => f.line === d.line && f.col === d.col)) found.push({ uri, line: d.line, col: d.col });
@@ -487,8 +547,14 @@ export class IndyLanguageServer {
         const uri = params.textDocument.uri;
         const text = this.docs.get(uri) ?? "";
         const { word, afterDot } = wordAt(text, params.position.line, params.position.character);
+        const label = this.labelAt(uri, params.position);
+        if (label) {
+          const about = `A loop label: \`break ${word}\` leaves this loop, and \`continue ${word}\` goes on with its next round.`;
+          return reply({ contents: { kind: "markdown", value: `\`\`\`indy\n${label}\n\`\`\`\n${about}` } });
+        }
         const found = this.lookup(uri, params.position).slice(0, 4);
-        const typed = this.typeAt(uri, params.position);
+        let typed = this.typeAt(uri, params.position);
+        if (!typed || (typed.name !== word && !typed.signature)) typed = this.declaredType(uri, params.position) ?? typed;
         if (typed?.signature) {
           // The call as made, with its types filled in, and the comment above the method.
           const doc = found.find((s) => s.doc && (s.kind === "method" || s.kind === "function"))?.doc;

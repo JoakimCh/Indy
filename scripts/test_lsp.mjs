@@ -213,6 +213,64 @@ try {
   const memHover = await request("textDocument/hover", { textDocument: { uri: memUri }, position: { line: 4, character: 8 } });
   assert.match(memHover?.contents.value ?? "", /load_f64/);
 
+  // Names bound by patterns, loop labels, and variants written bare in a pattern.
+  const patUri = twoUri.replace(/\.indy$/, "_patterns.indy");
+  const pat = [
+    "struct P",
+    "  x: i32",
+    "  y: i32",
+    "",
+    "enum E",
+    "  A(n: i32)",
+    "  B",
+    "",
+    "enum F",
+    "  A(s: string)",
+    "",
+    "fn main()",
+    "  let ((a, b), c) = ((1, 2), 3)",
+    "  let P(px, py) = P(4, 5)",
+    "  for (k, v) in [(1, 2)].to_list()",
+    "    print(a + b + c + px + py + k + v)",
+    "  outer: for i in 0..3",
+    "    for j in 0..3",
+    "      if j == i",
+    "        continue outer",
+    "  let e = E.A(1)",
+    "  let f = F.A(\"x\")",
+    "  let m = if let A(got) = e then got else 0",
+    "  match f",
+    "    A(s) => print(s)",
+    "  print(m + P(..P(1, 2), x: 3).x)",
+    "",
+  ].join("\n");
+  const patReady = nextNote("textDocument/publishDiagnostics", patUri);
+  send({ method: "textDocument/didOpen", params: { textDocument: { uri: patUri, languageId: "indy", version: 1, text: pat } } });
+  assert.deepEqual((await patReady).diagnostics, []);
+  const hoverText = async (line, character) => (await request("textDocument/hover", { textDocument: { uri: patUri }, position: { line, character } }))?.contents.value ?? "";
+  const refLines = async (line, character) => (await request("textDocument/references", { textDocument: { uri: patUri }, position: { line, character } })).map((r) => [r.range.start.line, r.range.start.character]).sort((p, q) => p[0] - q[0] || p[1] - q[1]);
+  // Where a pattern binds a name, hover gives its type and references find its uses.
+  assert.match(await hoverText(12, 8), /a: i32/);
+  assert.match(await hoverText(12, 15), /c: i32/);
+  assert.match(await hoverText(13, 8), /px: i32/);
+  assert.match(await hoverText(14, 7), /k: i32/);
+  assert.match(await hoverText(22, 20), /got: i32/);
+  assert.deepEqual(await refLines(12, 8), [[12, 8], [15, 10]]);
+  assert.deepEqual(await refLines(14, 7), [[14, 7], [15, 32]]);
+  assert.deepEqual(await refLines(22, 20), [[22, 19], [22, 33]]);
+  // A loop label: hover shows its loop, and rename changes it and its continue.
+  assert.match(await hoverText(19, 18), /outer: for i in 0\.\.3/);
+  const outer = await request("textDocument/rename", { textDocument: { uri: patUri }, position: { line: 19, character: 18 }, newName: "rows" });
+  assert.deepEqual(spots(outer.changes[patUri]), [[16, 2], [19, 17]]);
+  // A variant in a pattern is the one of the enum matched; E.A and F.A stay apart.
+  assert.match(await hoverText(22, 17), /E\.A\(i32\)/);
+  assert.match(await hoverText(24, 4), /F\.A\(string\)/);
+  assert.deepEqual(await refLines(5, 2), [[5, 2], [20, 12], [22, 17]]);
+  assert.deepEqual(await refLines(24, 4), [[9, 2], [21, 12], [24, 4]]);
+  // ..p is no member access; .to_list() on an array is the array's.
+  assert.match(await hoverText(25, 16), /struct P/);
+  assert.match(await hoverText(14, 26), /to_list\(self\) -> List\[\(i32, i32\)\]/);
+
   // Signature help: the parameters of the call being typed.
   const sig = await request("textDocument/signatureHelp", { textDocument: { uri }, position: { line: 14, character: 20 } });
   assert.equal(sig.signatures[0].label, "fn area(side: i32) -> i32");
