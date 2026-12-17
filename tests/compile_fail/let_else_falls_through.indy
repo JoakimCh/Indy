@@ -1,0 +1,7 @@
+fn f(x: i32?) -> i32
+  let v = x else
+    print("none")
+  v
+
+fn main()
+  print(f(3))

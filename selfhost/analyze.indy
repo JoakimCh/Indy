@@ -3,7 +3,7 @@
 # memories, and every function's signature.
 from ast import Span, Expr, Stmt, Block, FnDef, StructDef, ConstDef, VarDef, MemoryDef, Bound, Param
 import ast
-from types import Type, type_name, type_equals, is_int, is_numeric, is_wide, is_vector, wasm_kind, unwrap_nullable, as_nullable, is_ref_type, repr_type, null_rep_inner
+from types import Type, type_name, type_equals, is_int, is_numeric, is_wide, is_vector, wasm_kind, unwrap_nullable, as_nullable, is_ref_type, repr_type, null_rep_inner, conversion_hint
 from tables import Tables, StructInfo, FieldInfo, VariantInfo, BoundCheck, layout_enum, is_storage, named_view
 from const_fold import Folder, Folded, Value, literal_node, float_value
 from builtins import FuncInfo, ParamInfo, Builtins, builtin_table
@@ -977,11 +977,6 @@ pub fn Analysis.assert_host_type(self, t: Type, label: string, span: Span)
     _ => is_numeric(t)
   if not ok
     self.fail("extern \{label}: type \{type_name(t)} cannot cross the JS boundary (use a number type, bool, string, or Extern)", span)
-
-fn conversion_hint(from: Type, to: Type) -> string
-  if not is_numeric(from) or not is_numeric(to) or type_equals(from, to)
-    return ""
-  ". Convert with \{type_name(to)}(...)"
 
 fn Analysis.add_vars(self, program: Program, folding: ConstFolding, runtime: Runtime)
   for i, v in program.vars

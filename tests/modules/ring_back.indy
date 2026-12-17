@@ -1,0 +1,4 @@
+from ring import base
+
+pub fn twice() -> i32
+  base() * 2

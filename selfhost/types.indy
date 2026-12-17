@@ -32,6 +32,8 @@ pub enum Type
   Vector(shape: string)
   # The signature type a closure's code has.
   SigRef(key: string)
+  # A lambda's result while it is still to be found.
+  Infer
 
 # Option[T] for a reference type T is stored as a nullable T: its name maps
 # to T here. Filled in as Option types are made.
@@ -162,6 +164,7 @@ pub fn kind_name(t: Type) -> string
     Slice(_, _) => "memslice"
     Vector(shape) => shape
     SigRef(_) => "sigref"
+    Infer => "infer"
 
 pub fn type_name(t: Type) -> string
   type_text(t, false)
@@ -243,6 +246,31 @@ pub fn heap_type_key(t: Type) -> string
     SigRef(key) => "sig:" + key
     Array(element, readonly) => (if readonly then "constarray:" else "array:") + type_name(element)
     _ => ""
+
+# The type one element of a view or slice of this storage reads as.
+pub fn storage_value_type(storage: string) -> Type
+  match storage
+    "u8", "u16", "u32" => Type.U32
+    "i64" => Type.I64
+    "u64" => Type.U64
+    "f32" => Type.F32
+    "f64" => Type.F64
+    _ => Type.I32
+
+# How many bytes one element of this storage takes.
+pub fn storage_stride(storage: string) -> i32
+  match storage
+    "i8", "u8" => 1
+    "i16", "u16" => 2
+    "i32", "u32", "f32" => 4
+    "i64", "u64", "f64" => 8
+    _ => 0
+
+# For a mismatch between two number types: how to convert one to the other.
+pub fn conversion_hint(from: Type, to: Type) -> string
+  if not is_numeric(from) or not is_numeric(to) or kind_name(from) == kind_name(to)
+    return ""
+  ". Convert with \{kind_name(to)}(...)"
 
 pub fn type_equals(a: Type, b: Type) -> bool
   match a

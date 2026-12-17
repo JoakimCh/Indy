@@ -807,3 +807,12 @@ pub fn op_name(op: i32) -> string
 # The op's kind of immediate.
 pub fn op_imm(op: i32) -> Imm
   Imm(OP_IMM[op])
+
+mut op_ids: Map[string, i32] = Map[string, i32]()
+
+# The op's number, from its name; -1 for none.
+pub fn op_id(name: string) -> i32
+  if op_ids.len == 0
+    for i, n in OP_NAMES
+      op_ids[n] = i
+  op_ids.get_or(name, -1)

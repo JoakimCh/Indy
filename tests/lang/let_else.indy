@@ -1,0 +1,30 @@
+enum Shape
+  Circle(r: f64)
+  Square(side: f64)
+
+fn radius(s: Shape) -> f64
+  let Circle(r) = s else return -1.0
+  r
+
+fn first_even(xs: List[i32]) -> i32
+  for x in xs
+    let y = if x % 2 == 0 then x else 0
+    let Some(v) = if y > 0 then Some(y) else None else continue
+    return v
+  -1
+
+fn name_len(names: Map[string, string], key: string) -> i32
+  let name = names.find(key) else
+    print("no \{key}")
+    return 0
+  let n = name.len
+  n * 10
+
+fn main()
+  print(radius(Shape.Circle(2.5)))
+  print(radius(Shape.Square(1.0)))
+  print(first_even([1, 3, 4, 6].to_list()))
+  let m = Map[string, string]()
+  m["a"] = "xyz"
+  print(name_len(m, "a"))
+  print(name_len(m, "b"))

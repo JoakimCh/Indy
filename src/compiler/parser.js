@@ -85,6 +85,44 @@ function asBlock(stmt) {
   return stmt?.kind === "If" ? ast.block([stmt], stmt.span) : stmt;
 }
 
+/**
+ * Whether a block never goes on past its end: its last statement returns,
+ * breaks, continues or panics, or is an if or match whose every branch does.
+ */
+function leaves(block) {
+  const last = block?.stmts?.[block.stmts.length - 1];
+  if (!last) return false;
+  switch (last.kind) {
+    case "Return":
+    case "Break":
+    case "Continue":
+      return true;
+    case "ExprStmt":
+      return last.expr.kind === "Call" && last.expr.callee.kind === "Ident" && last.expr.callee.name === "panic";
+    case "If":
+    case "IfLet":
+      return leaves(last.thenBlock) && leaves(asBlock(last.elseBlock));
+    case "Match":
+      return last.arms.every((arm) => leaves(arm.body));
+    default:
+      return false;
+  }
+}
+
+/**
+ * let P = value else E, then the rest of its block: if let P = value with
+ * the rest as its then and E as its else, which must leave.
+ */
+function letElseStmt(le, rest) {
+  const thenBlock = ast.block(rest, rest[0]?.span ?? le.span);
+  if (le.pattern.ifLetName) return ast.ifLetStmt(le.pattern.bindings[0], le.subject, thenBlock, le.elseBlock, le.span);
+  const arms = [
+    { ...ast.matchArm([le.pattern], thenBlock, le.span), guard: null },
+    { ...ast.matchArm([{ kind: "wildcard" }], le.elseBlock, le.span), guard: null },
+  ];
+  return ast.matchStmt(le.subject, arms, le.span);
+}
+
 function isLiteralDefault(e) {
   switch (e.kind) {
     case "IntLit":
@@ -1049,7 +1087,47 @@ class Parser {
       this.skipNewlines();
     }
     this.expect("DEDENT", "expected dedent");
+    // let P = value else ...: the rest of the block runs where P matched.
+    for (let i = stmts.length - 1; i >= 0; i--) {
+      if (stmts[i].kind === "LetElse") stmts[i] = letElseStmt(stmts[i], stmts.splice(i + 1));
+    }
     return ast.block(stmts, spanOf(start));
+  }
+
+  /**
+   * Whether the `let` here is `let P = value else ...`: its line has an else
+   * that no `if` on it takes.
+   */
+  letElseAhead() {
+    let ifs = 0;
+    let elses = 0;
+    for (let i = this.pos; i < this.tokens.length; i++) {
+      const kind = this.tokens[i].kind;
+      if (kind === "NEWLINE" || kind === "EOF" || kind === "INDENT" || kind === "DEDENT") break;
+      if (kind === "IF") ifs++;
+      else if (kind === "ELSE") elses++;
+    }
+    return elses > ifs;
+  }
+
+  /** let P = value else ..., before the rest of its block is known. */
+  parseLetElse() {
+    const start = this.peek();
+    const { pattern, subject } = this.parseIfLetHead(null);
+    const elseTok = this.expect("ELSE", "expected else");
+    let elseBlock;
+    if (this.at("NEWLINE")) {
+      this.advance();
+      elseBlock = this.parseBlock();
+    } else {
+      const part = this.parseInlineStmt();
+      this.endStatement("expected newline after let ... else");
+      elseBlock = ast.block([part.stmt], part.stmt.span);
+    }
+    if (!leaves(elseBlock)) {
+      throw new ParseError("the else of a let must leave: end it with return, break, continue or panic", elseTok.line, elseTok.col);
+    }
+    return { kind: "LetElse", pattern, subject, elseBlock, span: spanOf(start) };
   }
 
   /** `if let` with an indented block, after the `if`. */
@@ -1166,6 +1244,7 @@ class Parser {
   }
 
   parseBinding(mutable) {
+    if (!mutable && this.letElseAhead()) return this.parseLetElse();
     const start = this.peek();
     this.advance(); // LET or MUT
     if (this.atLetPattern()) {

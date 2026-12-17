@@ -1,0 +1,3 @@
+ok 4
+type error too big 5 at 5
+caught: list index 5 is outside 0..2

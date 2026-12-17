@@ -1,0 +1,6 @@
+# The compiler from source text to module bytes, for scripts/test_selfhost_compile.mjs.
+from check import option_arg
+from generics import make_info
+
+export fn ping() -> i32
+  1

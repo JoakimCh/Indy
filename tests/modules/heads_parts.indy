@@ -1,0 +1,15 @@
+from heads_types import Item, Box
+
+pub fn total() -> i32
+  let box = Box()
+  mut n = 0
+  # In a for loop's header.
+  for it in box.items ?? List[Item]()
+    n += it.n
+  # In an if expression's branches.
+  let xs = if n == 0 then List[Item]() else List[Item]()
+  # In a match's subject and an arm's guard.
+  let k = match List[Item]().len
+    0 if List[Item]().len == 0 => 10
+    _ => 0
+  n + xs.len + k

@@ -51,6 +51,16 @@ pub struct FuncInfo
   method_of: string? = None
   inline: bool = false
   has_mut: bool = false
+  # A copy of a generic function: the types its type parameters name, and
+  # the name of the template it was made from.
+  type_scope: Map[string, Type]? = None
+  instance_of: string = ""
+  # A method of a generic struct with type parameters of its own: the
+  # struct's type arguments, and the method's template.
+  owner_bindings: Map[string, Type]? = None
+  method_template: FuncInfo? = None
+  # A named memory's method (named in the JS compiler).
+  named: bool = false
 
 fn param(name: string, ty: Type) -> ParamInfo
   ParamInfo(name, ty)

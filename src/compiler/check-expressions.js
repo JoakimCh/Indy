@@ -1014,7 +1014,9 @@ function checkExpression(expr, env, ctx, tools, expected) {
     case "StructNew": {
       const mod = currentMod(ctx);
       const name = mod?.structs.get(expr.name) ?? expr.name;
-      const found = ctx.structs.get(name) ?? ctx.structs.get(`$std.${name}`);
+      // Another module sees its own structs and the library's, not the entry module's.
+      const own = !mod || ctx.currentModule === ctx.entryModule || name !== expr.name || /[.[]/.test(expr.name);
+      const found = (own ? ctx.structs.get(name) : null) ?? ctx.structs.get(`$std.${name}`);
       if (!found && STD_VARIANTS[expr.name] && !lookupName(expr.name, env, ctx)) {
         // Some(3): a variant of Option, written alone.
         qualifyVariant(expr, STD_VARIANTS[name], name);

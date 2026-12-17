@@ -67,6 +67,7 @@ struct Linker
   options: LinkOptions
   error: string = ""
   span: Span = 0
+  entry: string = ""
   known: Map[string, Map[string, string]] = Map[string, Map[string, string]]()
 
 fn Linker.fail(self, message: string, span: Span) -> bool
@@ -245,6 +246,9 @@ fn Linker.load_imports(self, items: Items, file: string, stack: List[string], se
       return
     if has_alias(seen, im.alias)
       continue
+    # A cycle back to the entry file: its items are already the entry module's.
+    if im.alias == self.entry and join_path(dir, "\{im.name}.indy") == self.options.file
+      continue
     let candidates = [join_path(dir, "\{im.name}.indy"), join_path(self.options.lib_dir, "\{im.name}.indy")]
     mut source: string? = null
     mut path = ""
@@ -366,6 +370,7 @@ pub fn link(items: Items, options: LinkOptions) -> LinkResult
 fn Linker.link_program(self, items: Items) -> Program?
   let options = self.options
   let entry = if options.module_name.len > 0 then options.module_name elif options.file.len > 0 then strip_indy(base_name(options.file)) else "main"
+  self.entry = entry
   if reserved(entry)
     self.fail("entry module cannot be named '\{entry}'", first_line())
     return None

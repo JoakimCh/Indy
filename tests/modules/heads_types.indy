@@ -1,0 +1,5 @@
+pub struct Item
+  n: i32
+
+pub struct Box
+  items: List[Item]? = None

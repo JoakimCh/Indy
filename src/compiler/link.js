@@ -153,8 +153,10 @@ function walkStmt(stmt, fn) {
   if (stmt.kind === "Let" || stmt.kind === "VarDef" || stmt.kind === "ConstDef") qualifyType(stmt.type, fn.known ?? new Map());
 }
 
-const CHILD_KEYS = ["type", "returnType", "left", "right", "expr", "init", "value", "cond", "object", "index", "start", "end", "callee", "target", "length", "default"];
-const CHILD_LIST_KEYS = ["args", "elements", "stmts", "params", "fields", "arms", "variants", "typeArgs", "methods"];
+// Every key of a node that can hold a type as written: a for loop's header,
+// an if expression's branches, a match's subject and guards, and the rest.
+const CHILD_KEYS = ["type", "returnType", "left", "right", "expr", "init", "value", "cond", "object", "index", "start", "end", "step", "callee", "target", "length", "default", "header", "iter", "subject", "then", "else", "guard", "collection", "base"];
+const CHILD_LIST_KEYS = ["args", "elements", "stmts", "params", "fields", "arms", "variants", "typeArgs", "methods", "items"];
 
 function qualifyNode(node, known) {
   if (!node || typeof node !== "object") return;
@@ -349,6 +351,8 @@ function loadImports(program, options, stack, seen) {
       fail(`'${im.alias}' is a reserved module name`, im.span);
     }
     if (seen.has(im.alias)) continue;
+    // A cycle back to the entry file: its items are already the entry module's.
+    if (im.alias === options.entryName && joinPath(dir, `${im.name}.indy`) === options.entryFile) continue;
     const candidates = [
       joinPath(dir, `${im.name}.indy`),
       fileUrlToPath(new URL(`../../lib/${im.name}.indy`, import.meta.url)),
@@ -431,7 +435,7 @@ export function linkProgram(program, options = {}) {
   }
 
   const seen = new Map();
-  loadImports(program, options, new Set(options.file ? [options.file] : []), seen);
+  loadImports(program, { ...options, entryName, entryFile: options.file }, new Set(options.file ? [options.file] : []), seen);
   const externs = new Map();
   for (const fn of program.funcs) {
     if (fn.extern) externs.set(fn.name, externKey(fn));

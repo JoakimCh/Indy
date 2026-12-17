@@ -158,6 +158,21 @@ Next comes [`analyze.indy`](../selfhost/analyze.indy), `analyze.js` in Indy: it 
 - **`else None` makes a `T?`**, as `else null` already did: `if ok then n else None` is an `i32?`. A bare `None` could not tell which Option it was, though the other branch said.
 - Two things the port worked around: no `import ... as` for one name (the analysis has both the written `Type` of `ast.indy` and the resolved one of `types.indy`, so it imports `ast` whole and writes `ast.Type`), and a `return` cannot end a `=>` arm of a `match` that gives a value. A `match` statement whose `=>` arms give values silently drops them, which cost one bug in the test bridge; a warning for a value no one uses would have caught it.
 
+## The checker
+
+The checker is `check-expressions.js` and `generics.js` in Indy, and it compiles: [`check.indy`](../selfhost/check.indy) has the helpers (options, struct instances, named arguments, interface bounds, methods, variants), [`check_expr.indy`](../selfhost/check_expr.indy) the type of every expression and the rewrites its type decides, [`check_match.indy`](../selfhost/check_match.indy) patterns, whether a match covers every value, the common type of branches, and lambdas, and [`generics.indy`](../selfhost/generics.indy) type inference and the copies of generic functions. [`ctx.indy`](../selfhost/ctx.indy) holds a compile's state and how a name is found, [`node.indy`](../selfhost/node.indy) the tree it works on, [`rewrite.indy`](../selfhost/rewrite.indy) the rewrites, [`memories.indy`](../selfhost/memories.indy) the named memories' methods, and [`ins.indy`](../selfhost/ins.indy) the instruction builder the emitters will use.
+
+It cannot be checked on its own: the JavaScript checker's results are read by its emitters, not kept, so the check is the one for the whole step, byte-identical modules once the emitters and the lowering driver are ported too.
+
+The JavaScript checker throws a `TypeError` and catches it where it tries one reading and then another (a bare `None` that cannot tell its type, an `if` whose branch types are found from each other). The Indy one does the same with `catch_panic`: `err` records the error and panics, and `attempt(f)` gives `Ok` with `f`'s value or `Err` with the error recorded. A panic with no error recorded is a bug in the compiler, and goes on up. `guarded(f, after)` is `try ... finally`, for names a match arm adds to a scope.
+
+### What the checker asked for
+
+- **`let P = value else ...`.** `let Some(def) = ctx.structs.find(name) else return None`, and `let Struct(name) = t else return None`: the value's parts are named for the rest of the block, and the `else` must leave it, with `return`, `break`, `continue` or `panic`. Without it, a lookup that may fail nests the rest of the function one level deeper or needs a `match` and a `mut`. The checker has a hundred of them ([LANGUAGE.md](LANGUAGE.md#let--else)).
+- **A fix: a program's `struct Err` no longer hides `Result.Err` in the library.** The checker's error record was a `struct Err` at first, and `catch_panic` in the library built that instead of a `Result`. Another module now sees its own structs and the library's, not the entry file's.
+- **A fix: an import cycle may pass through the entry file.** `check.indy` imports `check_expr.indy`, which imports `check.indy`; compiling `check.indy` itself read the cycle back to `check.indy` as a second module and failed. An import of the entry file's own name, from its folder, is now the entry module.
+- **A fix: type names in a `for` loop's header, an `if` expression's branches, a match's subject and guards, `in` and `..base` are named for their module.** `for v in def.variants ?? List[VariantInfo]()` in an imported file said `VariantInfo` was unknown: the linker's walk over the tree skipped those keys.
+
 ## What stays in JavaScript
 
 The compiler becomes a Wasm module with one job: source text in, a module's bytes and a list of errors out. These stay in JavaScript:
@@ -175,11 +190,11 @@ The compiler becomes a Wasm module with one job: source text in, a module's byte
 
 ## The tree
 
-The JavaScript compiler's tree is plain objects that later passes change in place: checking replaces a node by its desugared form (`replaceNodes`), records types in `WeakMap`s keyed by node, and puts flags on nodes. Indy's enums are typed, but a variant's values cannot be assigned, and Wasm cannot hash an object by its address. So:
+The JavaScript compiler's tree is plain objects that later passes change in place: checking replaces a node by its desugared form (`replaceNode`), records types in `WeakMap`s keyed by node, and puts flags on nodes. Indy's enums are typed, but a variant's values cannot be assigned, and Wasm cannot hash an object by its address. So:
 
-- **The parser makes an immutable tree** of enums with data: `Expr` with `Binary(op, left, right)`, `Call(callee, args)` and so on, and `Stmt` likewise. Each node holds a `Span` and an `id: i32` handed out by the parser in order.
-- **What later passes learn goes in tables indexed by id**: the type of each expression, the binding a name resolves to, the function a call reaches. A `List[Type]` where the JavaScript compiler has `tools.expressionTypes`. This settles [identity for tree nodes](ROADMAP.md#compiling-indy-in-indy): an id on each node, no identity map.
-- **Desugaring makes a new tree** instead of rewriting the old one: checking turns `x ** n`, `for (a, b) in ...`, range values and the like into a lowered tree that the emitters read. That also removes the JavaScript compiler's need to copy library bodies before checking them.
+- **The parser makes an immutable tree** of enums with data: `Expr` with `Binary(op, left, right)`, `Call(callee, args)` and so on, and `Stmt` likewise. The parser, the formatter and the linker read it.
+- **The checker works on a mutable tree made from it**: one `Node` struct for every expression, statement and pattern ([`node.indy`](../selfhost/node.indy)), with its children in slots and an `id: i32` of its own. A function's tree is made the first time it is checked, so a copy of a generic function is a deep copy with new ids. Rewriting in place is then what the JavaScript checker does: `x ** n` becomes `x.pow(n)` in the same node, keeping its id, and every later pass sees the plain form. The first plan, a new tree per rewrite, would have meant two checkers' worth of code for one.
+- **What the checker learns goes in tables keyed by id**: the type of each expression for each type expected there, and what each call calls, in maps the JavaScript compiler keeps as `tools.expressionTypes` and `tools.calls`. A few facts that belong to one node (a match's subject type, the variant a member names) are fields of the node. This settles [identity for tree nodes](ROADMAP.md#compiling-indy-in-indy): an id on each node, no identity map.
 
 GC structs are the right first form: they need no new language feature, and the collector frees a compile's tree when it is done. Records in linear memory come later, and only for what has to be shared between threads.
 
@@ -199,7 +214,7 @@ Each step is checked against the JavaScript compiler, which stays the reference 
 2. **Parser and formatter.** Done: [the parser](#the-parser) gives the same tree as `parser.js`, or the same error, and [the formatter](#the-formatter) the same text as `format.js`, on every file and on changed copies. The tree has no node ids yet: they come with the checker, which is what needs them.
 3. **Assembler.** Done: [the assembler](#the-assembler) makes byte-identical modules, fed the JavaScript compiler's IR.
 4. **IR passes** (cleanup, optimize, tail calls). Done: [the passes](#the-ir-passes) leave byte-identical modules, fed the IR the JavaScript passes are fed.
-5. **Checker and emitters**, the largest step. Check: byte-identical modules for every test, example and fuzz program (the fuzzers already make programs by the thousand). Started: [the linker](#the-linker) links every program as `link.js` does, and [analysis](#analysis) learns what `analyze.js` does.
+5. **Checker and emitters**, the largest step. Check: byte-identical modules for every test, example and fuzz program (the fuzzers already make programs by the thousand). Started: [the linker](#the-linker) links every program as `link.js` does, [analysis](#analysis) learns what `analyze.js` does, and [the checker](#the-checker) is ported.
 6. **Self-build.** The JavaScript compiler builds `indy.wasm`; `indy.wasm` builds itself; the two outputs must be identical. From then on the Wasm compiler is the default, and the JavaScript one is kept as long as the tests still compare against it.
 
 Byte-identical output is a strict test, but the cheapest one to read: any difference is a bug in one of the two, and the first differing byte points at it.

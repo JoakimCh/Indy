@@ -1,0 +1,105 @@
+# Named memories (src/compiler/memories.js): `memory scratch 1..N` and
+# `memory64 big 1..N` declare memories beside the main one. Code reaches
+# them through methods on the name, as scratch.load_i32(p). A memory64
+# memory takes and gives i64 addresses and sizes.
+from ast import Span
+from types import Type
+from builtins import FuncInfo, ParamInfo
+from analyze import MemInfo
+from ctx import Ctx, Env, err
+
+# The library module that makes a named memory's slices.
+pub fn memory_module_name(name: string) -> string
+  "$mem_\{name}"
+
+# The memory const tables live in; no Indy name can have a dot.
+pub const TABLES_MEMORY = "indy.tables"
+
+# load_X and store_X: the Wasm ops, the natural alignment, and the value type.
+pub struct Access
+  load: string
+  store: string
+  align: i32
+  ty: Type
+
+pub fn named_access(w: string) -> Access?
+  match w
+    "i32" => Some(Access("i32.load", "i32.store", 2, Type.I32))
+    "u8" => Some(Access("i32.load8_u", "i32.store8", 0, Type.U32))
+    "u16" => Some(Access("i32.load16_u", "i32.store16", 1, Type.U32))
+    "i8" => Some(Access("i32.load8_s", "i32.store8", 0, Type.I32))
+    "i16" => Some(Access("i32.load16_s", "i32.store16", 1, Type.I32))
+    "i64" => Some(Access("i64.load", "i64.store", 3, Type.I64))
+    "u32" => Some(Access("i32.load", "i32.store", 2, Type.U32))
+    "u64" => Some(Access("i64.load", "i64.store", 3, Type.U64))
+    "f32" => Some(Access("f32.load", "f32.store", 2, Type.F32))
+    "f64" => Some(Access("f64.load", "f64.store", 3, Type.F64))
+    _ => None
+
+fn is_slice_storage(s: string) -> bool
+  s in ["i8", "u8", "i16", "u16", "i32", "u32", "i64", "u64", "f32", "f64"]
+
+# The named memory a name refers to, unless a local of that name hides it.
+pub fn named_memory(name: string, env: Env?, ctx: Ctx) -> MemInfo?
+  let m = ctx.memories.find(name) else return None
+  if let e = env
+    if e.types.has(name)
+      return None
+  Some(m)
+
+fn record(mem_info: MemInfo, method: string, params: List[ParamInfo], ret: Type) -> FuncInfo
+  FuncInfo("\{mem_info.name}.\{method}", params, ret, builtin: "memory", named: true)
+
+fn p(name: string, t: Type) -> ParamInfo
+  ParamInfo(name, t)
+
+# The builtin that memory.method(...) calls.
+pub fn named_memory_method(mem_info: MemInfo, method: string, ctx: Ctx, span: Span) -> FuncInfo
+  let addr = if mem_info.wide then Type.I64 else Type.I32
+  let (head, rest) = method.split_once("_") ?? (method, "")
+  if head == "load" or head == "store"
+    if let a = named_access(rest)
+      if head == "load"
+        return record(mem_info, method, [p("ptr", addr)].to_list(), a.ty)
+      return record(mem_info, method, [p("ptr", addr), p("v", a.ty)].to_list(), Type.Void)
+  # scratch.view_f32(p) and scratch.slice_f32(offset, length): like the main
+  # memory's, but every access goes to this memory.
+  if (head == "view" or head == "slice") and is_slice_storage(rest)
+    if mem_info.wide
+      err("\{mem_info.name}.\{method}: views and slices hold 32-bit offsets, so a memory64 memory has none; use \{mem_info.name}.load_* and store_*", span)
+    if head == "view"
+      return record(mem_info, method, [p("ptr", Type.I32)].to_list(), Type.View(rest, mem_info.name))
+    let f = record(mem_info, method, [p("offset", Type.I32), p("length", Type.I32)].to_list(), Type.Slice(rest, mem_info.name))
+    f.builtin = "arena"
+    f.arena = "\{memory_module_name(mem_info.name)}.at_\{rest}"
+    return f
+  # scratch.atomic_add_i32(p, v): the main memory's atomics, on this memory.
+  if head == "atomic" and method != "atomic_fence"
+    if let main = ctx.funcs.find(method)
+      if main.builtin == "memory"
+        let params = [p("ptr", addr)].to_list()
+        params.extend(main.params[1..])
+        return record(mem_info, method, params, main.ret ?? Type.Void)
+  let main_addr = if let m = ctx.main_memory then (if m.wide then Type.I64 else Type.I32) else Type.I32
+  match method
+    "size" => return record(mem_info, method, List[ParamInfo](), addr)
+    "grow" => return record(mem_info, method, [p("pages", addr)].to_list(), addr)
+    "fill" => return record(mem_info, method, [p("dst", addr), p("byte", Type.I32), p("n", addr)].to_list(), Type.Void)
+    "copy" => return record(mem_info, method, [p("dst", addr), p("src", addr), p("n", addr)].to_list(), Type.Void)
+  if method == "copy_in" or method == "copy_out"
+    if ctx.main_memory == None
+      err("\{mem_info.name}.\{method} copies to or from the main memory, so it needs a `memory N` line too", span)
+    # Between two memories the count has the narrower address type.
+    let wide_main = if let m = ctx.main_memory then m.wide else false
+    let n = if mem_info.wide and wide_main then Type.I64 else Type.I32
+    if method == "copy_in"
+      return record(mem_info, method, [p("dst", addr), p("src", main_addr), p("n", n)].to_list(), Type.Void)
+    return record(mem_info, method, [p("dst", main_addr), p("src", addr), p("n", n)].to_list(), Type.Void)
+  let has = "load_*, store_*, size, grow, fill, copy, copy_in, copy_out, atomic_*\{if mem_info.wide then "" else ", view_* and slice_*"}"
+  if method.starts_with("arena_")
+    err("\{mem_info.name}.\{method}: the arena works on the main memory; a named memory has \{has}", span)
+  elif method == "atomic_fence"
+    err("atomic_fence orders every memory: call it as atomic_fence()", span)
+  else
+    err("memory '\{mem_info.name}' has no method '\{method}'; it has \{has}", span)
+  record(mem_info, method, List[ParamInfo](), Type.Void)

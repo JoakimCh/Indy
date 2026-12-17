@@ -1,0 +1,294 @@
+# The checker's state for one compile (ctx in the JavaScript compiler),
+# its errors, its functions as mutable trees, and how a name is found
+# (src/compiler/resolve-names.js).
+#
+# The JavaScript checker throws a TypeError and catches it where it tries
+# one reading and then another. Here err records the error and panics, and
+# attempt catches the panic: a panic with no error recorded is a bug in the
+# compiler, and goes on up.
+import ast
+from ast import Span, FnDef, span_line, span_col
+from types import Type, type_name, unwrap_nullable
+from tables import Tables, StructInfo
+from builtins import FuncInfo
+from analyze import Analysis, ConstInfo, VarInfo, ModuleInfo, GlobalNames, MemInfo
+from node import Node, K, make, param_nodes, block_node, clone_tree, VariantRef
+
+# A mistake in the program: what the JavaScript compiler's TypeError says.
+pub struct CheckError
+  message: string
+  span: Span
+  # Wrapped once already by the generic copy it was found in.
+  in_instance: bool = false
+  # A mistake that another one already explains.
+  follow_on: bool = false
+
+# The error being thrown, between err and the attempt that catches it.
+pub mut thrown: CheckError? = None
+
+# Stops checking with an error at span.
+pub fn err(message: string, span: Span)
+  thrown = CheckError(message, span)
+  panic(message)
+
+# err, where a value is wanted.
+pub fn err_type(message: string, span: Span) -> Type
+  err(message, span)
+  Type.Void
+
+pub fn err_bool(message: string, span: Span) -> bool
+  err(message, span)
+  false
+
+pub fn err_i32(message: string, span: Span) -> i32
+  err(message, span)
+  0
+
+# Throws e again, as it was.
+pub fn rethrow(e: CheckError)
+  thrown = e
+  panic(e.message)
+
+# f's value, with after run whether or not f threw (try and finally).
+pub fn guarded[T](f: fn() -> T, after: fn()) -> T
+  let r = attempt(f)
+  after()
+  if let Err(e) = r
+    rethrow(e)
+  let Ok(v) = r else panic("unreachable")
+  v
+
+# f's value, or the error it threw. A panic that is not an error of the
+# program goes on up.
+pub fn attempt[T](f: fn() -> T) -> Result[T, CheckError]
+  let outer = thrown
+  thrown = None
+  match catch_panic(f)
+    Ok(v)
+      thrown = outer
+      Ok(v)
+    Err(m)
+      if let e = thrown
+        thrown = outer
+        return Err(e)
+      panic(m)
+      Err(CheckError(m, 0))
+
+# A function as the checker works on it: its parameters and body as
+# nodes, which checking rewrites. A copy of a generic function and a
+# lambda's code are FnNodes of their own.
+pub struct FnNode
+  name: string
+  short_name: string
+  module_name: string
+  method_of: string?
+  # K.Param nodes.
+  params: List[Node]
+  ret: ast.Type?
+  body: Node
+  span: Span
+  def: FnDef?
+  is_inline: bool = false
+  is_extern: bool = false
+  is_pub: bool = false
+  global_init: bool = false
+  type_params: List[string]? = None
+  owner_params: List[string]? = None
+  bounds: List[ast.Bound]? = None
+  # Where a generic copy was asked for (madeFor), or 0.
+  made_for: Span = 0
+  # The closure a lambda's code reads its captures from.
+  lambda: LambdaInfo? = None
+  sig_key: string? = None
+
+# What a lambda's code needs: its closure's type and what it captured.
+pub struct LambdaInfo
+  closure_idx: i32
+  captures: List[Capture]
+
+pub struct Capture
+  name: string
+  ty: Type
+  # A mut variable the function and the lambda share, in a box.
+  boxed: bool = false
+  stored: Type = Type.Void
+
+pub fn fn_node_of(f: FnDef) -> FnNode
+  let body = if let b = f.body then block_node(b) else make(K.Block, f.span)
+  FnNode(f.name, if f.short_name.len > 0 then f.short_name else f.name, f.module_name, f.method_of, param_nodes(f.params), f.result, body, f.span, f, is_inline: f.is_inline, is_extern: f.is_extern, is_pub: f.is_pub, global_init: f.global_init, type_params: f.type_params, owner_params: f.owner_params, bounds: f.bounds)
+
+# A deep copy, for a generic function's copies.
+pub fn FnNode.clone(self) -> FnNode
+  let params = List[Node]()
+  for p in self.params
+    params.push(clone_tree(p))
+  FnNode(self.name, self.short_name, self.module_name, self.method_of, params, self.ret, clone_tree(self.body), self.span, self.def, is_inline: self.is_inline, is_extern: self.is_extern, is_pub: self.is_pub, global_init: self.global_init, type_params: self.type_params, owner_params: self.owner_params, bounds: self.bounds, made_for: self.made_for, lambda: self.lambda, sig_key: self.sig_key)
+
+# What the names in a function's scope are.
+pub struct Env
+  return_type: Type?
+  types: Map[string, Type]
+  # Where a local was declared, or 0.
+  declaration_of: fn(string) -> Span
+
+pub fn Env.with_types(self, return_type: Type?, types: Map[string, Type]) -> Env
+  Env(return_type, types, self.declaration_of)
+
+pub fn no_declaration(name: string) -> Span
+  0
+
+pub struct Ctx
+  an: Analysis
+  tables: Tables
+  structs: Map[string, StructInfo]
+  funcs: Map[string, FuncInfo]
+  consts: Map[string, ConstInfo]
+  modules: Map[string, ModuleInfo]
+  global_ns: GlobalNames
+  methods: Map[string, Map[string, FuncInfo]]
+  generic_methods: Map[string, Map[string, FuncInfo]]
+  main_memory: MemInfo?
+  memories: Map[string, MemInfo]
+  entry_module: string
+  current_module: string
+  # The type parameters in scope (ctx.aliases beyond the program's own).
+  scope: Map[string, Type]? = None
+  # Copies of generic functions and lambdas' code, to be lowered.
+  pending: List[FnNode] = List[FnNode]()
+  lambda_count: i32 = 0
+  lowering: FnNode? = None
+  # Methods an interface asked for, by name: callable from any module.
+  interface_methods: Set[string] = Set[string]()
+  failed_bounds: Set[string] = Set[string]()
+  # Each function's tree, by name, made from its FnDef when first needed.
+  nodes: Map[string, FnNode] = Map[string, FnNode]()
+  # The function being lowered: each expression's type, by node id and the
+  # type expected there ("" for none), and what each call calls.
+  expr_types: Map[i32, Map[string, Type]] = Map[i32, Map[string, Type]]()
+  calls: Map[i32, Target] = Map[i32, Target]()
+
+# What a call calls: a function (a method, with its receiver), a variant of
+# an enum, a function value, or a struct written like a call.
+pub enum Target
+  Func(f: FuncInfo, receiver: Node?)
+  Variant(r: VariantRef)
+  Closure(t: Type)
+  Construct(n: Node)
+
+pub fn make_ctx(an: Analysis) -> Ctx
+  Ctx(an, an.tables, an.tables.structs, an.funcs, an.consts, an.modules, an.global_names, an.methods, an.generic_methods, an.main_memory, an.memories, an.entry_module, an.entry_module)
+
+# The tree of a function: its own, or the one made from its FnDef.
+pub fn Ctx.node_of(self, info: FuncInfo) -> FnNode?
+  if let n = self.nodes.find(info.name)
+    return n
+  if let def = info.node
+    let n = fn_node_of(def)
+    self.nodes[info.name] = n
+    return n
+  None
+
+# The type a type as written means here.
+pub fn Ctx.resolve(self, t: ast.Type) -> Type
+  self.resolve_in(t, self.scope)
+
+pub fn Ctx.resolve_in(self, t: ast.Type, scope: Map[string, Type]?) -> Type
+  let out = self.tables.resolve(t, self.current_module, scope)
+  if self.tables.failed()
+    let message = self.tables.error
+    let span = self.tables.span
+    self.tables.error = ""
+    self.tables.span = 0
+    err(message, span)
+  out
+
+# The struct of a type made from a generic one: Pair[i32, string].
+pub fn Ctx.instantiate(self, def: StructInfo, args: List[Type], span: Span) -> Type
+  let out = self.tables.instantiate(def, args, span)
+  if self.tables.failed()
+    let message = self.tables.error
+    let at = self.tables.span
+    self.tables.error = ""
+    self.tables.span = 0
+    err(message, at)
+  out
+
+pub fn Ctx.struct_of(self, name: string) -> StructInfo
+  self.structs.find(name) ?? self.missing_struct(name)
+
+fn Ctx.missing_struct(self, name: string) -> StructInfo
+  panic("no struct '\{name}'")
+  self.structs["?"]
+
+# What a plain name means: a local, a const, a global, a function or a
+# struct.
+pub enum Hit
+  NoHit
+  Local
+  Const(c: ConstInfo)
+  Var(v: VarInfo)
+  Func(f: FuncInfo)
+  Struct(name: string)
+
+pub fn Ctx.current_mod(self) -> ModuleInfo?
+  self.modules.find(self.current_module)
+
+pub fn lookup_name(name: string, env: Env?, ctx: Ctx) -> Hit
+  if let e = env
+    if e.types.has(name)
+      return Hit.Local
+  let mod = ctx.current_mod()
+  if let m = mod
+    if let c = m.consts.find(name)
+      return Hit.Const(c)
+    if let v = m.vars.find(name)
+      return Hit.Var(v)
+    if let f = m.funcs.find(name)
+      return Hit.Func(f)
+    if let s = m.structs.find(name)
+      return Hit.Struct(s)
+  let g = ctx.global_ns
+  if let c = g.consts.find(name)
+    return Hit.Const(c)
+  if let v = g.vars.find(name)
+    return Hit.Var(v)
+  if let f = g.funcs.find(name)
+    return Hit.Func(f)
+  if let c = ctx.consts.find(name)
+    return Hit.Const(c)
+  if let f = ctx.funcs.find(name)
+    # $std.name: a library function the compiler calls for a program; no
+    # program can write the name.
+    if f.builtin.len > 0 or f.is_extern or mod == None or name.starts_with("$std.")
+      return Hit.Func(f)
+  Hit.NoHit
+
+pub fn module_record(name: string, env: Env?, ctx: Ctx) -> ModuleInfo?
+  let m = ctx.modules.find(name)
+  if m == None
+    return None
+  if let e = env
+    if e.types.has(name)
+      return None
+  m
+
+pub fn visible_member(mod: ModuleInfo, name: string, ctx: Ctx, span: Span) -> Hit
+  let own = mod.name == ctx.current_module
+  if let f = mod.funcs.find(name)
+    if not f.is_pub and not own
+      err("'\{mod.name}.\{name}' is private", span)
+    return Hit.Func(f)
+  if let c = mod.consts.find(name)
+    if not c.is_pub and not own
+      err("'\{mod.name}.\{name}' is private", span)
+    return Hit.Const(c)
+  if let v = mod.vars.find(name)
+    if not v.is_pub and not own
+      err("'\{mod.name}.\{name}' is private", span)
+    return Hit.Var(v)
+  if let full = mod.structs.find(name)
+    if let s = ctx.structs.find(full)
+      if not s.is_pub and not own
+        err("'\{mod.name}.\{name}' is private", span)
+    return Hit.Struct(full)
+  Hit.NoHit

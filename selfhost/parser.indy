@@ -29,6 +29,19 @@ pub struct Parser
   error: string = ""
   error_line: i32 = 0
   error_col: i32 = 0
+  # let P = value else ... read in the blocks being read: each takes the
+  # rest of its block once the block ends.
+  let_elses: List[LetElse] = List[LetElse]()
+
+# let P = value else E, until the rest of its block is known. name is the
+# name of let x = value else E, whose x is the value in an Option.
+struct LetElse
+  at: i32
+  pattern: Pattern
+  name: string
+  subject: Expr
+  else_block: Block
+  span: Span
 
 # A parse of a whole file: the items, or the first error.
 pub struct Parse
@@ -1116,16 +1129,101 @@ fn Parser.parse_expr(self) -> Expr?
 fn Parser.parse_block(self) -> Block?
   self.deeper(self.pos)?
   self.expect(Kind.INDENT, "expected indented block")?
-  let stmts = List[Stmt]()
+  mut stmts = List[Stmt]()
   self.skip_newlines()
   let start = self.pos
+  let mark = self.let_elses.len
   while not self.at(Kind.DEDENT) and not self.at(Kind.EOF)
     # let (a, (b, c)) = ... is several lets.
     self.parse_stmt(stmts)?
     self.skip_newlines()
   self.expect(Kind.DEDENT, "expected dedent")?
   self.depth -= 1
+  # let P = value else ...: the rest of the block runs where P matched.
+  while self.let_elses.len > mark
+    let le = self.let_elses.pop()
+    let rest = stmts[le.at + 1..]
+    stmts = stmts[..le.at]
+    stmts.push(let_else_stmt(le, rest))
   Block(stmts, self.span(start))
+
+# Whether a block never goes on past its end: its last statement returns,
+# breaks, continues or panics, or is an if or match whose every branch does.
+fn leaves(b: Block) -> bool
+  if b.stmts.len == 0
+    return false
+  leaves_stmt(b.stmts[b.stmts.len - 1])
+
+fn leaves_stmt(st: Stmt) -> bool
+  match st
+    Return(_, _), Break(_, _, _), Continue(_, _, _) => true
+    ExprStmt(e, _)
+      if let Call(callee, _, _, _) = e
+        if let Ident(name, _, _) = callee
+          return name == "panic"
+      false
+    If(_, yes, no, _) => leaves(yes) and leaves_else(no)
+    IfLet(_, _, yes, no, _) => leaves(yes) and leaves_else(no)
+    Match(_, arms, _)
+      for arm in arms
+        let body = arm.body else return false
+        if not leaves_stmt(body)
+          return false
+      true
+    Body(b) => leaves(b)
+    _ => false
+
+fn leaves_else(no: Stmt?) -> bool
+  if let st = no
+    return leaves_stmt(st)
+  false
+
+# let P = value else E, then the rest of its block: if let P = value with
+# the rest as its then and E as its else, which must leave.
+fn let_else_stmt(le: LetElse, rest: List[Stmt]) -> Stmt
+  let then_block = Block(rest, if rest.len > 0 then stmt_span(rest[0]) else le.span)
+  if le.name.len > 0
+    return Stmt.IfLet(le.name, le.subject, then_block, Stmt.Body(le.else_block), le.span)
+  Stmt.Match(le.subject, if_let_arms(le.pattern, null, null, Stmt.Body(then_block), Stmt.Body(le.else_block), le.span), le.span)
+
+# Whether the let here is `let P = value else ...`: its line has an else
+# that no `if` on it takes.
+fn Parser.let_else_ahead(self) -> bool
+  mut ifs = 0
+  mut elses = 0
+  mut i = self.pos
+  while i < self.t.kind.len
+    let k = self.kind(i)
+    if k == Kind.NEWLINE or k == Kind.EOF or k == Kind.INDENT or k == Kind.DEDENT
+      break
+    if k == Kind.IF
+      ifs += 1
+    elif k == Kind.ELSE
+      elses += 1
+    i += 1
+  elses > ifs
+
+# let P = value else ..., kept until the rest of its block is known.
+fn Parser.parse_let_else(self, out: List[Stmt]) -> i32?
+  let start = self.pos
+  let name = if self.next_is(Kind.IDENT) and self.kind(self.pos + 2) == Kind.EQ then self.name(self.pos + 1) else ""
+  let (pattern, subject) = self.if_let_head("")?
+  let else_at = self.pos
+  self.expect(Kind.ELSE, "expected else")?
+  mut else_block = Block(List[Stmt](), self.span(start))
+  if self.at(Kind.NEWLINE)
+    self.advance()
+    else_block = self.parse_block()?
+  else
+    let part = self.parse_inline_stmt()?
+    self.end_statement("expected newline after let ... else")?
+    else_block = block_of(part)
+  if not leaves(else_block)
+    return self.fail_at("the else of a let must leave: end it with return, break, continue or panic", else_at)
+  self.let_elses.push(LetElse(out.len, pattern, name, subject, else_block, self.span(start)))
+  # The place the if let will take, once the rest of the block is known.
+  out.push(Stmt.Body(else_block))
+  0
 
 # The else after an if's block: a Body, an If for an elif, or null.
 fn Parser.parse_else_chain(self) -> Stmt?
@@ -1247,6 +1345,8 @@ fn Parser.pattern_lets(self, pattern: LetPattern, init: Expr, mutable: bool, s: 
     self.pattern_lets(p, access, mutable, s, out)
 
 fn Parser.parse_binding(self, mutable: bool, out: List[Stmt]) -> i32?
+  if not mutable and self.let_else_ahead()
+    return self.parse_let_else(out)
   let start = self.advance()
   if self.at_let_pattern()
     # let (q, r) = divmod(a, b), let ((a, b), c) = ..., let Point(x, y) = p

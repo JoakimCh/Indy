@@ -699,6 +699,24 @@ else
   print("nothing")
 ```
 
+### let ... else
+
+`let` with a pattern and `else` keeps the names the pattern binds for the rest of the block, and runs the `else` when the value does not match. The `else` must leave the block: its last line returns, breaks, continues or panics, or is an `if` or `match` whose every branch does. It takes one simple statement on the same line, or a block:
+
+```text
+fn radius(s: Shape) -> f64
+  let Circle(r) = s else return 0.0
+  r
+
+fn greet(names: Map[string, string], key: string)
+  let name = names.find(key) else
+    print("no \{key}")
+    return
+  print("hello \{name}")
+```
+
+As with `if let`, a bare name stands for `Some(name)`, so `let name = names.find(key) else ...` works on any `T?`. The line is `if let` with the rest of the block as its `then`, so it costs nothing more. A `let` whose value is an `if ... then ... else` expression is still a plain `let`: the `else` that makes a `let ... else` is one no `if` on the line takes.
+
 ### while
 
 ```text

@@ -1,0 +1,172 @@
+# Instructions by kind, for the emitters: the I of src/compiler/ins.js.
+# Where an immediate may be left out it is as there: no result type, no
+# memory named (the first), not nullable.
+from types import Type
+from ir import Ins, X
+from ops import Imm, op_id, op_imm, OP_LOCAL_GET, OP_LOCAL_SET, OP_LOCAL_TEE, OP_GLOBAL_GET, OP_GLOBAL_SET, OP_I32_CONST, OP_I64_CONST, OP_F32_CONST, OP_F64_CONST, OP_STRING_CONST, OP_CALL, OP_CALL_IMPORT, OP_REF_FUNC, OP_REF_NULL, OP_BR, OP_BR_IF, OP_BR_TABLE, OP_BLOCK, OP_LOOP, OP_IF, OP_ELSE, OP_END, OP_SELECT, OP_I8X16_SHUFFLE, OP_TRY_TABLE, OP_ARRAY_NEW_FIXED, OP_ARRAY_COPY, OP_MEMORY_COPY
+
+# The op named, which must exist.
+pub fn op_of(name: string) -> i32
+  let id = op_id(name)
+  if id < 0
+    panic("no op '\{name}'")
+  id
+
+# An op with no immediates, by name.
+pub fn op(name: string) -> Ins
+  let id = op_of(name)
+  match op_imm(id)
+    NONE, FENCE, LOOP, SELECT, BLOCK, MEMORY => Ins(id)
+    IF => Ins(id, -1)
+    MEMORY_COPY => Ins(id, 0, -1)
+    _ => no_form(name)
+
+fn no_form(name: string) -> Ins
+  panic("\{name} needs immediates")
+  Ins(0)
+
+pub fn get(index: i32) -> Ins
+  Ins(OP_LOCAL_GET, index)
+
+pub fn set(index: i32) -> Ins
+  Ins(OP_LOCAL_SET, index)
+
+pub fn tee(index: i32) -> Ins
+  Ins(OP_LOCAL_TEE, index)
+
+pub fn global_get(gid: string) -> Ins
+  Ins(OP_GLOBAL_GET, x: X.Name(gid))
+
+pub fn global_set(gid: string) -> Ins
+  Ins(OP_GLOBAL_SET, x: X.Name(gid))
+
+pub fn i32c(value: i32) -> Ins
+  Ins(OP_I32_CONST, x: X.Int(i64(value)))
+
+pub fn i64c(value: i64) -> Ins
+  Ins(OP_I64_CONST, x: X.Int(value))
+
+pub fn f32c(value: f64) -> Ins
+  Ins(OP_F32_CONST, x: X.Num(value))
+
+pub fn f64c(value: f64) -> Ins
+  Ins(OP_F64_CONST, x: X.Num(value))
+
+# An integer constant of the op named: i32.const or i64.const.
+pub fn int_const(name: string, value: i64) -> Ins
+  Ins(op_of(name), x: X.Int(value))
+
+# A float constant of the op named: f32.const or f64.const.
+pub fn float_const(name: string, value: f64) -> Ins
+  Ins(op_of(name), x: X.Num(value))
+
+pub fn str(value: string) -> Ins
+  Ins(OP_STRING_CONST, x: X.Name(value))
+
+pub fn call(func: string) -> Ins
+  Ins(OP_CALL, x: X.Name(func))
+
+pub fn call_import(key: string) -> Ins
+  Ins(OP_CALL_IMPORT, x: X.Name(key))
+
+pub fn ref_func(func: string) -> Ins
+  Ins(OP_REF_FUNC, x: X.Name(func))
+
+pub fn br(depth: i32) -> Ins
+  Ins(OP_BR, depth)
+
+pub fn br_if(depth: i32) -> Ins
+  Ins(OP_BR_IF, depth)
+
+# A branch by the i32 on the stack: depths[i], or the last depth when i is
+# past the others.
+pub fn br_table(depths: List[i32]) -> Ins
+  Ins(OP_BR_TABLE, x: X.Ints(depths))
+
+fn result_x(result: Type?) -> X
+  if let t = result
+    return X.Ty(t)
+  X.NoX
+
+pub fn block(result: Type?) -> Ins
+  Ins(OP_BLOCK, x: result_x(result))
+
+pub fn loop() -> Ins
+  Ins(OP_LOOP)
+
+pub fn if_(result: Type?) -> Ins
+  Ins(OP_IF, -1, x: result_x(result))
+
+pub fn else_() -> Ins
+  Ins(OP_ELSE)
+
+pub fn end() -> Ins
+  Ins(OP_END)
+
+pub fn select(t: Type?) -> Ins
+  Ins(OP_SELECT, x: result_x(t))
+
+fn kind_op(name: string, kind: Imm) -> i32
+  let id = op_of(name)
+  if op_imm(id) != kind
+    panic("\{name} does not take that immediate")
+  id
+
+# An op whose one immediate is a type: struct.new, array.get, call_ref…
+pub fn typed(name: string, type_idx: i32) -> Ins
+  Ins(kind_op(name, Imm.TYPE), type_idx)
+
+# struct.get or struct.set.
+pub fn field(name: string, type_idx: i32, field_idx: i32) -> Ins
+  Ins(kind_op(name, Imm.TYPE_FIELD), type_idx, field_idx)
+
+pub fn array_new_fixed(type_idx: i32, arity: i32) -> Ins
+  Ins(OP_ARRAY_NEW_FIXED, type_idx, arity)
+
+pub fn array_copy(type_idx: i32, src_type_idx: i32) -> Ins
+  Ins(OP_ARRAY_COPY, type_idx, src_type_idx)
+
+# ref.cast or ref.test.
+pub fn cast(name: string, type_idx: i32, nullable: bool) -> Ins
+  Ins(kind_op(name, Imm.CAST), type_idx, if nullable then 1 else 0)
+
+# ref.null of a type, or of the heap kind named ("extern", "struct"...).
+pub fn ref_null(type_idx: i32, heap: string) -> Ins
+  Ins(OP_REF_NULL, type_idx, x: if heap.len > 0 then X.Name(heap) else X.NoX)
+
+# The memory an instruction names: its index, its name until it has one,
+# or none for the first.
+pub enum Mem
+  First
+  Index(i: i32)
+  Named(name: string)
+
+fn mem_x(m: Mem) -> X
+  match m
+    First => X.NoX
+    Index(i) => X.Int(i64(i))
+    Named(name) => X.Name(name)
+
+# A load, a store or an atomic.
+pub fn mem(name: string, offset: i32, align: i32, m: Mem) -> Ins
+  let id = op_of(name)
+  let kind = op_imm(id)
+  if kind != Imm.MEMARG and kind != Imm.MEMARG_EXACT
+    panic("\{name} is not a load or store")
+  Ins(id, offset, align, mem_x(m))
+
+# memory.size, memory.grow or memory.fill.
+pub fn memory_op(name: string, m: Mem) -> Ins
+  Ins(kind_op(name, Imm.MEMORY), x: mem_x(m))
+
+pub fn memory_copy(m: Mem, src: i32) -> Ins
+  Ins(OP_MEMORY_COPY, 0, src, mem_x(m))
+
+pub fn lane(name: string, at: i32) -> Ins
+  Ins(kind_op(name, Imm.LANE), at)
+
+pub fn shuffle(lanes: List[i32]) -> Ins
+  Ins(OP_I8X16_SHUFFLE, x: X.Ints(lanes))
+
+pub fn try_table(tags: List[string], depths: List[i32]) -> Ins
+  Ins(OP_TRY_TABLE, x: X.Catches(tags, depths))

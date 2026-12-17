@@ -65,6 +65,15 @@ export function opsSource() {
   out.push("pub fn op_imm(op: i32) -> Imm");
   out.push("  Imm(OP_IMM[op])");
   out.push("");
+  out.push("mut op_ids: Map[string, i32] = Map[string, i32]()");
+  out.push("");
+  out.push("# The op's number, from its name; -1 for none.");
+  out.push("pub fn op_id(name: string) -> i32");
+  out.push("  if op_ids.len == 0");
+  out.push("    for i, n in OP_NAMES");
+  out.push("      op_ids[n] = i");
+  out.push("  op_ids.get_or(name, -1)");
+  out.push("");
   return out.join("\n");
 }
 

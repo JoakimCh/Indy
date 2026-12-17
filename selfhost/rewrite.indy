@@ -1,0 +1,145 @@
+# Type-directed rewrites (src/compiler/rewrite.js). The checker calls these
+# when an expression's type decides what it means: [1, 2] where a List is
+# wanted builds a List, xs[i] on a struct calls its get method, a == b on a
+# struct with eq calls eq. Each rule turns the node into the plainer form in
+# place, keeping its id, so every pass after the checker sees only that form.
+import ast
+from ast import Span
+from node import Node, K, make, replace_node
+
+# Makes n a fresh node of this kind, keeping its id: replaceNode.
+pub fn become(n: Node, kind: K, span: Span) -> Node
+  replace_node(n, Node(kind, span, 0))
+  n
+
+pub fn ident(name: string, span: Span) -> Node
+  let n = make(K.Ident, span)
+  n.name = name
+  n
+
+pub fn int_lit(value: i64, span: Span) -> Node
+  let n = make(K.IntLit, span)
+  n.raw = value
+  n
+
+pub fn bool_lit(value: bool, span: Span) -> Node
+  let n = make(K.BoolLit, span)
+  n.flag = value
+  n
+
+pub fn member(object: Node, name: string, span: Span) -> Node
+  let n = make(K.Member, span)
+  n.a = object
+  n.name = name
+  n
+
+pub fn binary(op: string, left: Node, right: Node, span: Span) -> Node
+  let n = make(K.Binary, span)
+  n.op = op
+  n.a = left
+  n.b = right
+  n
+
+pub fn unary(op: string, inner: Node, span: Span) -> Node
+  let n = make(K.Unary, span)
+  n.op = op
+  n.a = inner
+  n
+
+pub fn call(callee: Node, args: List[Node], span: Span) -> Node
+  let n = make(K.Call, span)
+  n.a = callee
+  n.list = args
+  n
+
+pub fn labeled(name: string, value: Node, span: Span) -> Node
+  let n = make(K.LabeledArg, span)
+  n.name = name
+  n.a = value
+  n
+
+# n becomes callee(args...).
+pub fn become_call(n: Node, callee: Node, args: List[Node]) -> Node
+  let span = n.span
+  become(n, K.Call, span)
+  n.a = callee
+  n.list = args
+  n
+
+# object.name(...args), in place of the node.
+pub fn become_method_call(n: Node, object: Node, name: string, args: List[Node]) -> Node
+  become_call(n, member(object, name, n.span), args)
+
+# [1, 2, 3] where a Set is wanted: the List of them, then to_set().
+pub fn array_to_set(n: Node) -> Node
+  let span = n.span
+  let object = make(K.ArrayLit, span)
+  object.list = n.list
+  become_call(n, member(object, "to_set", span), List[Node]())
+  object
+
+# [1, 2, 3] where a List is wanted: List(_items: [1, 2, 3], len: 3).
+pub fn array_to_list(n: Node, list_name: string) -> Node
+  let span = n.span
+  let items = make(K.ArrayLit, span)
+  items.list = n.list
+  become(n, K.StructNew, span)
+  n.name = list_name
+  n.internal = true
+  n.list = [labeled("_items", items, span), labeled("len", int_lit(i64(items.list.len), span), span)].to_list()
+  n
+
+# xs.to_list() on an array: List[T]().__with_array(xs), which copies it.
+pub fn array_to_list_call(n: Node, list_name: string) -> Node
+  let span = n.span
+  let array = n.callee().object()
+  let list = make(K.StructNew, span)
+  list.name = list_name
+  list.internal = true
+  let callee = member(list, "__with_array", span)
+  callee.internal = true
+  become_call(n, callee, [array].to_list())
+
+# largest[Point]: a type given to a generic function, not an index.
+pub fn index_to_type_args(n: Node, ty: ast.Type) -> Node
+  let object = n.object()
+  let span = n.span
+  replace_node(n, object)
+  n.span = span
+  n.type_args = [ty].to_list()
+  n
+
+# xs[a..b] on a List or string is xs.slice(a, b); xs[a..] is xs.slice_from(a).
+pub fn range_to_slice(n: Node) -> Node
+  let object = n.object()
+  let start = n.b ?? int_lit(0, n.span)
+  if let end = n.c
+    return become_method_call(n, object, "slice", [start, end].to_list())
+  become_method_call(n, object, "slice_from", [start].to_list())
+
+# __same(a, b) on values without eq: a == b.
+pub fn become_equals(n: Node, left: Node, right: Node) -> Node
+  let span = n.span
+  become(n, K.Binary, span)
+  n.op = "=="
+  n.a = left
+  n.b = right
+  n
+
+# a != b on a struct with eq: not a.eq(b).
+pub fn become_not_eq(n: Node) -> Node
+  let left = n.left()
+  let right = n.right()
+  let span = n.span
+  let eq = call(member(left, "eq", span), [right].to_list(), span)
+  become(n, K.Unary, span)
+  n.op = "not"
+  n.a = eq
+  n
+
+# a < b on a struct with cmp: a.cmp(b) < 0.
+pub fn compare_by_cmp(n: Node) -> Node
+  let span = n.span
+  n.a = call(member(n.left(), "cmp", span), [n.right()].to_list(), span)
+  n.b = int_lit(0, span)
+  n

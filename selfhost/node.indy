@@ -1,0 +1,628 @@
+# The checker's tree: one mutable node type for every expression,
+# statement, pattern and block, as the JavaScript checker's objects are.
+# Checking rewrites nodes in place (x where a T? is wanted becomes
+# Some(x), x in [..] becomes comparisons) and keeps what it learns per
+# node, by its id. The parser's tree (ast.indy) is turned into these
+# nodes when a function is first checked.
+#
+# A node keeps its children in slots a to c and its lists in list and
+# list2; the accessors below name them as the JavaScript keys do.
+from ast import Span, Expr, Stmt, Block, Pattern, Part, Arm, Param, Format, ForHeader, FnDef
+import ast
+from types import Type
+from tables import StructInfo, VariantInfo
+from builtins import FuncInfo
+
+pub enum K
+  IntLit
+  FloatLit
+  BoolLit
+  NullLit
+  StringLit
+  ArrayLit
+  ArrayNew
+  TupleLit
+  Ident
+  GlobalRef
+  Call
+  StructNew
+  Index
+  SliceRange
+  Member
+  Binary
+  Unary
+  Try
+  IfExpr
+  MatchExpr
+  Lambda
+  RangeValue
+  In
+  LabeledArg
+  SpreadArg
+  MutArg
+  FieldAt
+  # A string's parts.
+  Text
+  Interp
+  Let
+  Assign
+  Update
+  Return
+  ExprStmt
+  If
+  IfLet
+  While
+  For
+  Break
+  Continue
+  Match
+  Block
+  # An arm of a match statement, and of a match expression.
+  MatchArm
+  Arm
+  # A for loop's header.
+  RangeHeader
+  EachHeader
+  Param
+  # Patterns.
+  PWildcard
+  PBool
+  PString
+  PInt
+  PRange
+  PTuple
+  PBind
+  PVariant
+  # Where a list of sub-patterns has none.
+  Missing
+  # Statements and expressions the checker makes.
+  Seq
+  # Color(n): the variant numbered n (value=a, type in rtype).
+  EnumOf
+
+pub struct Node
+  kind: K
+  span: Span
+  id: i32
+  name: string = ""
+  op: string = ""
+  # FieldAt's type name, a string pattern's or text part's value, a loop
+  # label, a for loop's index name.
+  text: string = ""
+  # An integer literal's magnitude (a u64), FieldAt's count, an int
+  # pattern, a range pattern's low end.
+  raw: i64 = 0
+  # FieldAt's index (-1 for none), a range pattern's high end.
+  raw2: i64 = 0
+  num: f64 = 0.0
+  # A bool literal's value, inclusive, negate, mutable.
+  flag: bool = false
+  # A let's loopTuple.
+  flag2: bool = false
+  a: Node? = None
+  b: Node? = None
+  c: Node? = None
+  list: List[Node] = List[Node]()
+  list2: List[Node] = List[Node]()
+  # A let's names, a variant pattern's bindings.
+  names: List[string]? = None
+  # nameSpan, baseSpan, labelSpan.
+  span2: Span = 0
+  # A type as written: a let's, an array's element, a parameter's, a
+  # lambda's result.
+  ty: ast.Type? = None
+  type_args: List[ast.Type]? = None
+  format: Format? = None
+  # In: whether items were written (x in [..]) rather than a collection.
+  has_items: bool = false
+  # What checking learns, as the JavaScript checker keeps it on the node:
+  # a generic function used as a value (fnInstance),
+  fn_instance: FuncInfo? = None
+  # the variant a member names ($variant), and a pattern's (variant),
+  vref: VariantRef? = None
+  pvariant: VariantInfo? = None
+  # how ? turns an error (convert),
+  convert: ErrorConversion? = None
+  # the type whose field or variant a member is (memberOf),
+  member_of: string = ""
+  # a match's subject type, an EnumOf's type, a let's resolvedType or hint,
+  rtype: Type? = None
+  # u32(-1): the unary asks for bits (conversion),
+  conversion: bool = false
+  # a name or call made by the compiler, which may reach private parts,
+  internal: bool = false
+  # a match made from x in [...] (membership),
+  membership: bool = false
+  # an argument named for its place (implicit), arguments filled in,
+  # a generic function passed as a value,
+  implicit: bool = false
+  args_filled: bool = false
+  generic_value: bool = false
+
+# A variant a member or call names: Color.Red, Shape.Circle(r), or a
+# variant of a generic enum (template) until its types are known.
+pub struct VariantRef
+  name: string
+  def: StructInfo?
+  variant: VariantInfo?
+  template: StructInfo? = None
+  variant_name: string = ""
+  fields: List[ast.FieldDef] = List[ast.FieldDef]()
+  span: Span = 0
+  # The values, in field order, once checked.
+  args: List[Node] = List[Node]()
+
+# How ? turns one error into another: into text, or into the variant of an
+# enum that holds one.
+pub struct ErrorConversion
+  str: bool
+  variant: VariantInfo?
+
+mut next_id: i32 = 0
+
+pub fn node_count() -> i32
+  next_id
+
+pub fn make(kind: K, span: Span) -> Node
+  next_id += 1
+  Node(kind, span, next_id)
+
+fn missing_node() -> Node
+  Node(K.Missing, 0, 0)
+
+mut MISSING: Node = missing_node()
+
+# The slots, as the JavaScript keys name them.
+pub fn Node.left(self) -> Node
+  self.a ?? MISSING
+
+pub fn Node.right(self) -> Node
+  self.b ?? MISSING
+
+pub fn Node.expr(self) -> Node
+  self.a ?? MISSING
+
+pub fn Node.object(self) -> Node
+  self.a ?? MISSING
+
+pub fn Node.index(self) -> Node
+  self.b ?? MISSING
+
+pub fn Node.callee(self) -> Node
+  self.a ?? MISSING
+
+pub fn Node.cond(self) -> Node
+  self.a ?? MISSING
+
+pub fn Node.then_node(self) -> Node
+  self.b ?? MISSING
+
+pub fn Node.else_node(self) -> Node?
+  self.c
+
+pub fn Node.init(self) -> Node
+  self.a ?? MISSING
+
+pub fn Node.value(self) -> Node
+  self.a ?? MISSING
+
+pub fn Node.target(self) -> Node
+  self.a ?? MISSING
+
+pub fn Node.subject(self) -> Node
+  self.a ?? MISSING
+
+pub fn Node.length(self) -> Node
+  self.a ?? MISSING
+
+pub fn Node.base(self) -> Node?
+  self.a
+
+pub fn Node.args(self) -> List[Node]
+  self.list
+
+pub fn Node.elements(self) -> List[Node]
+  self.list
+
+pub fn Node.stmts(self) -> List[Node]
+  self.list
+
+pub fn Node.arms(self) -> List[Node]
+  self.list
+
+pub fn Node.params(self) -> List[Node]
+  self.list
+
+pub fn Node.parts(self) -> List[Node]
+  self.list
+
+pub fn Node.patterns(self) -> List[Node]
+  self.list
+
+pub fn Node.is(self, kind: K) -> bool
+  self.kind == kind
+
+# Makes dst the node src is, keeping dst's id: what replaceNode does.
+pub fn replace_node(dst: Node, src: Node)
+  dst.kind = src.kind
+  dst.span = src.span
+  dst.name = src.name
+  dst.op = src.op
+  dst.text = src.text
+  dst.raw = src.raw
+  dst.raw2 = src.raw2
+  dst.num = src.num
+  dst.flag = src.flag
+  dst.flag2 = src.flag2
+  dst.a = src.a
+  dst.b = src.b
+  dst.c = src.c
+  dst.list = src.list
+  dst.list2 = src.list2
+  dst.names = src.names
+  dst.span2 = src.span2
+  dst.ty = src.ty
+  dst.type_args = src.type_args
+  dst.format = src.format
+  dst.has_items = src.has_items
+  dst.fn_instance = src.fn_instance
+  dst.vref = src.vref
+  dst.pvariant = src.pvariant
+  dst.convert = src.convert
+  dst.member_of = src.member_of
+  dst.rtype = src.rtype
+  dst.conversion = src.conversion
+  dst.internal = src.internal
+  dst.membership = src.membership
+  dst.implicit = src.implicit
+  dst.args_filled = src.args_filled
+  dst.generic_value = src.generic_value
+
+# A copy of a node alone, with an id of its own.
+pub fn shallow_copy(n: Node) -> Node
+  let out = make(n.kind, n.span)
+  replace_node(out, n)
+  out
+
+fn copy_opt(n: Node?) -> Node?
+  if let x = n
+    return clone_tree(x)
+  None
+
+fn copy_list(xs: List[Node]) -> List[Node]
+  let out = List[Node]()
+  for x in xs
+    out.push(clone_tree(x))
+  out
+
+# A deep copy, with new ids.
+pub fn clone_tree(n: Node) -> Node
+  if n.kind == K.Missing
+    return n
+  let out = shallow_copy(n)
+  out.a = copy_opt(n.a)
+  out.b = copy_opt(n.b)
+  out.c = copy_opt(n.c)
+  out.list = copy_list(n.list)
+  out.list2 = copy_list(n.list2)
+  out
+
+fn with_list(n: Node, xs: List[Node]) -> Node
+  n.list = xs
+  n
+
+# The parser's tree as nodes.
+pub fn expr_node(e: Expr) -> Node
+  match e
+    Int(value, s)
+      let n = make(K.IntLit, s)
+      n.raw = value
+      return n
+    Float(text, s)
+      let n = make(K.FloatLit, s)
+      n.num = text.replace("_", "").parse_f64().unwrap_or(0.0)
+      return n
+    Bool(value, s)
+      let n = make(K.BoolLit, s)
+      n.flag = value
+      return n
+    Null(s) => return make(K.NullLit, s)
+    Str(parts, s)
+      let out = List[Node]()
+      for p in parts
+        match p
+          Text(value)
+            let t = make(K.Text, 0)
+            t.text = value
+            out.push(t)
+          Interp(x, format)
+            let t = make(K.Interp, 0)
+            t.a = expr_node(x)
+            t.format = format
+            out.push(t)
+      return with_list(make(K.StringLit, s), out)
+    ArrayLit(elements, s) => return with_list(make(K.ArrayLit, s), expr_nodes(elements))
+    ArrayNew(element, length, s)
+      let n = make(K.ArrayNew, s)
+      n.ty = element
+      n.a = expr_node(length)
+      return n
+    TupleLit(elements, s) => return with_list(make(K.TupleLit, s), expr_nodes(elements))
+    Ident(name, type_args, s)
+      let n = make(K.Ident, s)
+      n.name = name
+      n.type_args = type_args
+      return n
+    GlobalRef(name, s)
+      let n = make(K.GlobalRef, s)
+      n.name = name
+      return n
+    Call(callee, args, type_args, s)
+      let n = with_list(make(K.Call, s), expr_nodes(args))
+      n.a = expr_node(callee)
+      n.type_args = type_args
+      return n
+    StructNew(name, args, type_args, base, base_span, s)
+      let n = with_list(make(K.StructNew, s), expr_nodes(args))
+      n.name = name
+      n.type_args = type_args
+      n.a = opt_expr(base)
+      n.span2 = base_span
+      return n
+    Index(object, index, s) => return two(K.Index, s, object, index)
+    SliceRange(object, start, end, s)
+      let n = make(K.SliceRange, s)
+      n.a = expr_node(object)
+      n.b = opt_expr(start)
+      n.c = opt_expr(end)
+      return n
+    Member(object, name, s)
+      let n = make(K.Member, s)
+      n.a = expr_node(object)
+      n.name = name
+      return n
+    Binary(op, left, right, s)
+      let n = two(K.Binary, s, left, right)
+      n.op = op
+      return n
+    Unary(op, inner, s)
+      let n = make(K.Unary, s)
+      n.op = op
+      n.a = expr_node(inner)
+      return n
+    Try(inner, s)
+      let n = make(K.Try, s)
+      n.a = expr_node(inner)
+      return n
+    IfExpr(cond, yes, no, s)
+      let n = two(K.IfExpr, s, cond, yes)
+      n.c = opt_expr(no)
+      return n
+    MatchExpr(subject, arms, s)
+      let n = with_list(make(K.MatchExpr, s), arm_nodes(arms, K.Arm))
+      n.a = expr_node(subject)
+      return n
+    Lambda(params, result, value, body, s)
+      let n = with_list(make(K.Lambda, s), param_nodes(params))
+      n.ty = result
+      n.a = opt_expr(value)
+      if let b = body
+        n.b = block_node(b)
+      return n
+    RangeValue(start, end, step, inclusive, s)
+      let n = two(K.RangeValue, s, start, end)
+      n.c = opt_expr(step)
+      n.flag = inclusive
+      return n
+    In(value, items, collection, negate, s)
+      let n = make(K.In, s)
+      n.a = expr_node(value)
+      if let xs = items
+        n.list = expr_nodes(xs)
+        n.has_items = true
+      n.b = opt_expr(collection)
+      n.flag = negate
+      return n
+    LabeledArg(name, value, s)
+      let n = make(K.LabeledArg, s)
+      n.name = name
+      n.a = expr_node(value)
+      return n
+    SpreadArg(value, s)
+      let n = make(K.SpreadArg, s)
+      n.a = expr_node(value)
+      return n
+    MutArg(target, s)
+      let n = make(K.MutArg, s)
+      n.a = expr_node(target)
+      return n
+    FieldAt(object, type_name, count, index, s)
+      let n = make(K.FieldAt, s)
+      n.a = expr_node(object)
+      n.text = type_name
+      n.raw = i64(count)
+      n.raw2 = i64(index)
+      return n
+  MISSING
+
+fn two(kind: K, s: Span, x: Expr, y: Expr) -> Node
+  let n = make(kind, s)
+  n.a = expr_node(x)
+  n.b = expr_node(y)
+  n
+
+fn opt_expr(e: Expr?) -> Node?
+  if let x = e
+    return expr_node(x)
+  None
+
+pub fn expr_nodes(es: List[Expr]) -> List[Node]
+  let out = List[Node]()
+  for e in es
+    out.push(expr_node(e))
+  out
+
+pub fn param_nodes(params: List[Param]) -> List[Node]
+  let out = List[Node]()
+  for p in params
+    let n = make(K.Param, p.span)
+    n.name = p.name
+    n.ty = p.ty
+    n.flag = p.mutable
+    n.a = opt_expr(p.value)
+    out.push(n)
+  out
+
+fn arm_nodes(arms: List[Arm], kind: K) -> List[Node]
+  let out = List[Node]()
+  for arm in arms
+    let n = with_list(make(kind, arm.span), pattern_nodes(arm.patterns))
+    n.a = opt_expr(arm.guard)
+    n.b = opt_expr(arm.value)
+    if let body = arm.body
+      n.c = stmt_node(body)
+    out.push(n)
+  out
+
+pub fn pattern_node(p: Pattern) -> Node
+  match p
+    Wildcard => return make(K.PWildcard, 0)
+    Bool(value)
+      let n = make(K.PBool, 0)
+      n.flag = value
+      return n
+    Str(value)
+      let n = make(K.PString, 0)
+      n.text = value
+      return n
+    Int(value)
+      let n = make(K.PInt, 0)
+      n.raw = value
+      return n
+    Range(lo, hi, inclusive)
+      let n = make(K.PRange, 0)
+      n.raw = lo
+      n.raw2 = hi
+      n.flag = inclusive
+      return n
+    Tuple(elements, s) => return with_list(make(K.PTuple, s), pattern_nodes(elements))
+    Bind(name, s)
+      let n = make(K.PBind, s)
+      n.name = name
+      return n
+    Variant(name, bindings, sub, s)
+      let n = make(K.PVariant, s)
+      n.name = name
+      n.names = bindings
+      if let found = sub
+        for x in found
+          n.list2.push(if let q = x then pattern_node(q) else missing_node())
+        n.flag = true
+      return n
+  MISSING
+
+fn pattern_nodes(ps: List[Pattern]) -> List[Node]
+  let out = List[Node]()
+  for p in ps
+    out.push(pattern_node(p))
+  out
+
+pub fn block_node(b: Block) -> Node
+  let out = List[Node]()
+  for st in b.stmts
+    out.push(stmt_node(st))
+  with_list(make(K.Block, b.span), out)
+
+fn opt_stmt(st: Stmt?) -> Node?
+  if let x = st
+    return stmt_node(x)
+  None
+
+pub fn stmt_node(st: Stmt) -> Node
+  match st
+    Let(name, names, ty, init, mutable, name_span, loop_tuple, s)
+      let n = make(K.Let, s)
+      n.name = name ?? ""
+      n.names = names
+      n.ty = ty
+      n.a = expr_node(init)
+      n.flag = mutable
+      n.span2 = name_span
+      n.flag2 = loop_tuple
+      return n
+    Assign(target, value, s) => return two(K.Assign, s, target, value)
+    Update(target, op, value, s)
+      let n = make(K.Update, s)
+      n.a = expr_node(target)
+      n.op = op
+      n.b = opt_expr(value)
+      return n
+    Return(value, s)
+      let n = make(K.Return, s)
+      n.a = opt_expr(value)
+      return n
+    ExprStmt(e, s)
+      let n = make(K.ExprStmt, s)
+      n.a = expr_node(e)
+      return n
+    If(cond, yes, no, s)
+      let n = make(K.If, s)
+      n.a = expr_node(cond)
+      n.b = block_node(yes)
+      n.c = opt_stmt(no)
+      return n
+    IfLet(name, init, yes, no, s)
+      let n = make(K.IfLet, s)
+      n.name = name
+      n.a = expr_node(init)
+      n.b = block_node(yes)
+      n.c = opt_stmt(no)
+      return n
+    While(cond, body, label, label_span, s)
+      let n = make(K.While, s)
+      n.a = expr_node(cond)
+      n.b = block_node(body)
+      n.text = label
+      n.span2 = label_span
+      return n
+    For(name, header, body, label, label_span, s)
+      let n = make(K.For, s)
+      n.name = name
+      n.a = header_node(header)
+      n.b = block_node(body)
+      n.text = label
+      n.span2 = label_span
+      return n
+    Break(label, label_span, s)
+      let n = make(K.Break, s)
+      n.text = label
+      n.span2 = label_span
+      return n
+    Continue(label, label_span, s)
+      let n = make(K.Continue, s)
+      n.text = label
+      n.span2 = label_span
+      return n
+    Match(subject, arms, s)
+      let n = with_list(make(K.Match, s), arm_nodes(arms, K.MatchArm))
+      n.a = expr_node(subject)
+      return n
+    Body(b) => return block_node(b)
+  MISSING
+
+fn header_node(h: ForHeader) -> Node
+  match h
+    Range(start, end, inclusive, step)
+      let n = make(K.RangeHeader, 0)
+      n.a = expr_node(start)
+      n.b = expr_node(end)
+      n.c = opt_expr(step)
+      n.flag = inclusive
+      return n
+    Each(iter, index_name)
+      let n = make(K.EachHeader, 0)
+      n.a = expr_node(iter)
+      n.text = index_name ?? ""
+      n.flag = index_name != null
+      return n
+  MISSING

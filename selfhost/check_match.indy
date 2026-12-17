@@ -1,0 +1,759 @@
+# The checker's matches, branches and lambdas (the second half of
+# src/compiler/check-expressions.js): match subjects and patterns, whether
+# a match covers every value, the common type of if and match branches,
+# a lambda's type and the names it captures, and the small checks calls
+# share (number builtins, parsing, mut arguments, indexes).
+from ast import Span
+from types import Type, type_name, type_equals, unwrap_nullable, is_nullable, as_nullable, can_be_nullable, is_numeric, is_int, is_float, conversion_hint
+from tables import StructInfo, VariantInfo
+from builtins import FuncInfo, ParamInfo
+from analyze import is_assignable
+from node import Node, K, make
+from ctx import Ctx, Env, Hit, CheckError, err, err_type, attempt, rethrow, guarded, lookup_name
+from check import option_arg, enum_of, can_stringify
+from check_expr import type_of
+from node import ErrorConversion
+
+fn span_or(a: Span, b: Span) -> Span
+  if a != 0 then a else b
+
+# ---- patterns ----
+
+fn matchable(t: Type) -> bool
+  match t
+    I32, U32, I64, U64, Bool, Str => true
+    _ => false
+
+# Checks the subject, patterns, and guards of a match; gives the subject type.
+pub fn check_match(node: Node, env: Env, ctx: Ctx) -> Type
+  let subject_expr = node.subject()
+  let subject = type_of(subject_expr, env, ctx, None)
+  let is_enum = enum_of(subject, ctx) != None
+  mut is_tuple = false
+  if let Tuple(_) = subject
+    is_tuple = true
+  if not matchable(subject) and not is_enum and not is_tuple
+    err("match works on integers, bool, string, enums, and tuples, not \{type_name(subject)}", subject_expr.span)
+  node.rtype = subject
+  for arm in node.arms()
+    for p in arm.patterns()
+      check_pattern(p, subject, ctx, arm.span)
+    if arm.patterns().len > 1
+      for p in arm.patterns()
+        if pattern_names(p).len > 0
+          err("a pattern that names the value must be the arm's only pattern", arm.span)
+    if let guard = arm.a
+      with_arm(arm, subject, env, ctx, fn(e: Env) => check_guard(guard, e, ctx))
+  subject
+
+fn check_guard(guard: Node, env: Env, ctx: Ctx) -> bool
+  if type_of(guard, env, ctx, None) != Type.Bool
+    err("a match guard must be bool", guard.span)
+  true
+
+fn pattern_fail(what: string, p: Node, subject: Type, span: Span)
+  err("a \{what} pattern cannot match \{type_name(subject)}", span_or(p.span, span))
+
+fn check_pattern(p: Node, subject: Type, ctx: Ctx, span: Span)
+  match p.kind
+    PWildcard, PBind, Missing => return
+    PInt
+      if not is_int(subject)
+        pattern_fail("number", p, subject, span)
+    PRange
+      if not is_int(subject)
+        pattern_fail("range", p, subject, span)
+    PBool
+      if subject != Type.Bool
+        pattern_fail("true/false", p, subject, span)
+    PString
+      if subject != Type.Str
+        pattern_fail("string", p, subject, span)
+    PVariant
+      if enum_of(subject, ctx) == None and p.names == None and not p.name.contains(".")
+        # A plain name matches anything and names the value.
+        p.kind = K.PBind
+        return
+      check_variant_pattern(p, subject, ctx, span)
+    PTuple
+      let n = p.list.len
+      mut fits = false
+      if let Tuple(elements) = subject
+        fits = elements.len == n
+      if not fits
+        if let Tuple(inner) = option_arg(subject, ctx) ?? Type.Void
+          if inner.len == n
+            err("\{type_name(subject)} may be missing: match the tuple inside with Some((...))", span_or(p.span, span))
+        err("a tuple pattern of \{n} values cannot match \{type_name(subject)}", span_or(p.span, span))
+      let Tuple(elements) = subject else return
+      for i, q in p.list
+        check_pattern(q, elements[i], ctx, span)
+      let names = pattern_names(p)
+      let distinct = Set[string]()
+      for name in names
+        distinct.add(name)
+      if distinct.len != names.len
+        err("a pattern names each value once", span_or(p.span, span))
+    _ => err("unknown pattern", span)
+
+fn check_variant_pattern(p: Node, subject: Type, ctx: Ctx, span: Span)
+  let at = span_or(p.span, span)
+  let info = enum_of(subject, ctx) else
+    if p.name == "Some" or p.name == "None"
+      err("\{p.name} matches an Option or a nullable value; this is \{type_name(subject)}", at)
+    err("'\{p.name}' is not a pattern here; match \{type_name(subject)} against literals or _", at)
+    return
+  let def = info
+  let (prefix, name) = split_last(p.name)
+  let tpl_short = if let t = def.template then t.short_name else ""
+  if prefix.len > 0 and prefix != def.short_name and prefix != def.name and not def.name.ends_with(".\{prefix}") and prefix != tpl_short
+    err("'\{p.name}' is not a \{def.short_name}", at)
+  mut found: VariantInfo? = None
+  let names = List[string]()
+  for v in info.variants ?? List[VariantInfo]()
+    names.push(v.name)
+    if v.name == name and found == None
+      found = v
+  let variant = found else
+    err("\{def.short_name} has no variant '\{name}'. It has \{names.join(", ")}.", at)
+    return
+  if let bindings = p.names
+    let n = variant.fields.len
+    if bindings.len != n
+      err("\{def.short_name}.\{name} has \{n} value\{if n == 1 then "" else "s"}; the pattern names \{bindings.len}", at)
+  p.pvariant = variant
+  for i, sub in p.list2
+    if sub.kind != K.Missing
+      check_pattern(sub, variant.fields[i].ty, ctx, span)
+
+# Shape.Circle: the part before the last dot, and the name after it.
+pub fn split_last(s: string) -> (string, string)
+  mut at = -1
+  for i in 0..s.len
+    if s[i] == '.'
+      at = i
+  if at < 0
+    return ("", s)
+  (s[..at], s[at + 1..])
+
+# The names a pattern binds, nested ones included.
+pub fn pattern_names(p: Node) -> List[string]
+  let out = List[string]()
+  add_pattern_names(p, out)
+  out
+
+fn add_pattern_names(p: Node, out: List[string])
+  match p.kind
+    PBind => out.push(p.name)
+    PTuple
+      for q in p.list
+        add_pattern_names(q, out)
+    PVariant
+      for name in p.names ?? List[string]()
+        if name != "_"
+          out.push(name)
+      for q in p.list2
+        add_pattern_names(q, out)
+    _ => out.len
+
+# The names a pattern binds with their types: bindVariantTypes' collect.
+fn typed_names(q: Node, t: Type, out: List[(string, Type)])
+  if q.kind == K.PBind
+    out.push((q.name, t))
+  if q.kind == K.PTuple
+    if let Tuple(elements) = t
+      for i, e in q.list
+        typed_names(e, elements[i], out)
+  if q.kind != K.PVariant
+    return
+  let variant = q.pvariant else return
+  for i, name in q.names ?? List[string]()
+    if name != "_"
+      out.push((name, variant.fields[i].ty))
+  for i, sub in q.list2
+    if sub.kind != K.Missing
+      typed_names(sub, variant.fields[i].ty, out)
+
+# Runs f with names set to their types in env, then puts env back.
+pub fn with_names[T](typed: List[(string, Type)], env: Env, f: fn(Env) -> T) -> T
+  let saved = List[(string, Type?)]()
+  for (name, _) in typed
+    saved.push((name, env.types.find(name)))
+  for (name, t) in typed
+    env.types[name] = t
+  let restore = fn()
+    for (name, before) in saved
+      if let b = before
+        env.types[name] = b
+      else
+        env.types.remove(name)
+  guarded(fn() => f(env), restore)
+
+# Runs f with the environment an arm's guard and value see: the value a
+# lone name pattern names, or the fields a variant or tuple pattern names.
+pub fn with_arm[T](arm: Node, subject: Type, env: Env, ctx: Ctx, f: fn(Env) -> T) -> T
+  if arm.list.len != 1
+    return f(env)
+  let only = arm.list[0]
+  if only.kind == K.PBind
+    return with_names([(only.name, subject)].to_list(), env, f)
+  if (only.kind == K.PVariant or only.kind == K.PTuple) and pattern_names(only).len > 0
+    let typed = List[(string, Type)]()
+    typed_names(only, subject, typed)
+    return with_names(typed, env, f)
+  f(env)
+
+pub fn is_catch_all(p: Node) -> bool
+  if p.kind == K.PWildcard or p.kind == K.PBind
+    return true
+  if p.kind != K.PTuple
+    return false
+  for q in p.list
+    if not is_catch_all(q)
+      return false
+  true
+
+pub fn match_is_exhaustive(arms: List[Node], subject: Type, ctx: Ctx) -> bool
+  let rows = List[List[Node]]()
+  for arm in arms
+    if arm.a != None
+      continue
+    for p in arm.list
+      rows.push([p].to_list())
+  covers(rows, [subject].to_list(), ctx)
+
+mut WILD: Node = make(K.PWildcard, 0)
+
+fn bare(p: Node) -> bool
+  p.kind == K.PWildcard or p.kind == K.PBind or p.kind == K.Missing
+
+fn rest_of(row: List[Node]) -> List[Node]
+  row[1..]
+
+fn catch_all_rows(rows: List[List[Node]]) -> List[List[Node]]
+  let out = List[List[Node]]()
+  for row in rows
+    if bare(row[0])
+      out.push(rest_of(row))
+  out
+
+# True if every value of the given types matches some row: each row is a
+# list of patterns, one per type. A column is split by variant (or true and
+# false) only when some row names one; otherwise only catch-alls cover it.
+fn covers(rows: List[List[Node]], types: List[Type], ctx: Ctx) -> bool
+  if types.len == 0
+    return rows.len > 0
+  let t = types[0]
+  let rest = types[1..]
+  if let Tuple(elements) = t
+    # A tuple's values are columns of their own.
+    let spread = List[List[Node]]()
+    for row in rows
+      let out = List[Node]()
+      if row[0].kind == K.PTuple
+        out.extend(row[0].list)
+      else
+        for _ in elements
+          out.push(WILD)
+      out.extend(rest_of(row))
+      spread.push(out)
+    let all = List[Type]()
+    all.extend(elements)
+    all.extend(rest)
+    return covers(spread, all, ctx)
+  mut named = false
+  for row in rows
+    if row[0].kind == K.PVariant or row[0].kind == K.PBool
+      named = true
+  if not named
+    return covers(catch_all_rows(rows), rest, ctx)
+  if t == Type.Bool
+    for value in [true, false]
+      let kept = List[List[Node]]()
+      for row in rows
+        if bare(row[0]) or (row[0].kind == K.PBool and row[0].flag == value)
+          kept.push(rest_of(row))
+      if not covers(kept, rest, ctx)
+        return false
+    return true
+  let info = enum_of(t, ctx) else return covers(catch_all_rows(rows), rest, ctx)
+  for v in info.variants ?? List[VariantInfo]()
+    let fields = List[Type]()
+    for f in v.fields
+      fields.push(f.ty)
+    let specialized = List[List[Node]]()
+    for row in rows
+      let p = row[0]
+      if bare(p)
+        let out = List[Node]()
+        for _ in fields
+          out.push(WILD)
+        out.extend(rest_of(row))
+        specialized.push(out)
+      elif p.kind == K.PVariant and split_last(p.name).1 == v.name
+        let out = List[Node]()
+        for i in 0..fields.len
+          out.push(if i < p.list2.len and p.list2[i].kind != K.Missing then p.list2[i] else WILD)
+        out.extend(rest_of(row))
+        specialized.push(out)
+    let all = List[Type]()
+    all.extend(fields)
+    all.extend(rest)
+    if not covers(specialized, all, ctx)
+      return false
+  true
+
+# ---- branches ----
+
+fn is_panic_call(e: Node) -> bool
+  e.kind == K.Call and e.callee().kind == K.Ident and e.callee().name == "panic"
+
+fn std_owner(name: string) -> string
+  match name
+    "Some", "None" => "Option"
+    "Ok", "Err" => "Result"
+    _ => ""
+
+# The common type of the branches of an if or match expression. Literals
+# and null take their type from the other branches. arms, for a match,
+# gives each branch the names its pattern binds.
+pub fn unify_branches(all: List[Node], env: Env, ctx: Ctx, expected: Type?, span: Span, arms: List[Node]?, subject: Type) -> Type
+  let scoped = fn(i: i32, f: fn(Env) -> Type) -> Type
+    if let a = arms
+      return with_arm(a[i], subject, env, ctx, f)
+    f(env)
+  # A branch that panics never gives a value, so it fits any type: it is
+  # checked on its own, and the others decide the type.
+  let panics = List[bool]()
+  for i, e in all
+    mut p = false
+    if is_panic_call(e)
+      let found = scoped(i, fn(s: Env) => panic_type(e, s, ctx))
+      p = found == Type.Bool
+    panics.push(p)
+  mut every = true
+  for i, e in all
+    if panics[i]
+      scoped(i, fn(s: Env) => type_of(e, s, ctx, None))
+    else
+      every = false
+  if every
+    return Type.Void
+  let kept = List[i32]()
+  for i in 0..all.len
+    if not panics[i]
+      kept.push(i)
+  let exprs = List[Node]()
+  for i in kept
+    exprs.push(all[i])
+  let type_at = fn(i: i32, hint: Type?) -> Type
+    scoped(kept[i], fn(e: Env) => type_of(exprs[i], e, ctx, hint))
+  mut hint: Type? = None
+  if let e = expected
+    if e != Type.Void
+      hint = e
+  if hint == None
+    # A branch that cannot be typed alone (a bare None or Err) takes its
+    # type from the others.
+    mut unsure: CheckError? = None
+    # A bare None, like null, makes the others' T a T?.
+    mut bare_none = false
+    let types = List[Type]()
+    for i, e in exprs
+      if e.kind == K.NullLit
+        continue
+      # Checking a bare None names it Option.None in place.
+      let none = e.kind == K.Ident and e.name == "None"
+      match attempt(fn() => type_at(i, None))
+        Ok(t)
+          types.push(t)
+        Err(error)
+          if not error.message.starts_with("cannot tell which")
+            rethrow(error)
+          if unsure == None
+            unsure = error
+          if none
+            bare_none = true
+    if types.len == 0
+      if let u = unsure
+        let joined = join_std_variants(exprs, type_at, env, ctx) else
+          rethrow(u)
+          return Type.Void
+        types.push(joined)
+    if types.len == 0
+      err("null needs a type; give one branch a value or annotate the binding", span)
+    mut pick = types[0]
+    mut chosen = false
+    for t in types
+      if is_int(t) and t != Type.I32
+        pick = t
+        chosen = true
+        break
+    if not chosen
+      for t in types
+        if is_nullable(t) or option_arg(t, ctx) != None
+          pick = t
+          break
+    mut any_null = bare_none
+    for e in exprs
+      if e.kind == K.NullLit
+        any_null = true
+    # A null branch makes the others' T a T?, as T? is written: an Option[T].
+    if any_null and not is_nullable(pick) and option_arg(pick, ctx) == None
+      if let option = ctx.structs.find("$std.Option")
+        pick = ctx.instantiate(option, [pick].to_list(), span)
+      elif can_be_nullable(pick)
+        pick = as_nullable(pick)
+    hint = pick
+  mut result = hint ?? Type.Void
+  for i, e in exprs
+    let t = type_at(i, hint)
+    if type_equals(t, result)
+      continue
+    if let Nullable(inner) = t
+      if type_equals(inner, result)
+        result = t
+        continue
+    if not is_assignable(t, result)
+      err("branches give different types: \{type_name(result)} and \{type_name(t)}\{conversion_hint(t, result)}", span_or(e.span, span))
+  result
+
+# Bool if the call's panic is the builtin panic, as lookupName finds it.
+fn panic_type(e: Node, env: Env, ctx: Ctx) -> Type
+  if let Func(f) = lookup_name(e.callee().name, env, ctx)
+    if f.name == "panic"
+      return Type.Bool
+  Type.Void
+
+# if c then Err("bad") else Ok(n): neither branch says the whole Result, but
+# together they do. The type the bare Some, None, Ok, and Err branches make
+# together, or None.
+fn join_std_variants(exprs: List[Node], type_at: fn(i32, Type?) -> Type, env: Env, ctx: Ctx) -> Type?
+  let found = Map[string, Type]()
+  mut owner = ""
+  for e in exprs
+    if e.kind == K.NullLit
+      return None
+    let callee = if e.kind == K.Call then e.callee() else e
+    mut name = ""
+    if callee.kind == K.Ident
+      name = callee.name
+    elif callee.kind == K.Member and callee.object().kind == K.Ident
+      name = callee.name
+    let from = if callee.kind == K.Member then callee.object().name else std_owner(name)
+    if std_owner(name).len == 0 or std_owner(name) != from or (owner.len > 0 and owner != from)
+      return None
+    owner = from
+    if e.kind != K.Call
+      continue
+    if e.list.len != 1 or e.list[0].kind == K.LabeledArg
+      return None
+    let param = if name == "Err" then "E" else "T"
+    if not found.has(param)
+      found[param] = type_of(e.list[0], env, ctx, None)
+  let template = ctx.structs.find("$std.\{owner}") else return None
+  let args = List[Type]()
+  for p in template.type_params
+    let t = found.find(p) else return None
+    args.push(t)
+  Some(ctx.instantiate(template, args, exprs[0].span))
+
+# How ? turns an error of type from into one of type to: into text, or into
+# the one variant of the enum to that holds just a from. None if neither.
+pub fn error_conversion(from: Type, to: Type, ctx: Ctx) -> ErrorConversion?
+  if to == Type.Str and can_stringify(from, ctx, Set[string]())
+    return ErrorConversion(true, None)
+  let info = enum_of(to, ctx) else return None
+  let Struct(_) = to else return None
+  mut fit: VariantInfo? = None
+  mut count = 0
+  for v in info.variants ?? List[VariantInfo]()
+    if v.fields.len == 1 and type_equals(v.fields[0].ty, from)
+      fit = v
+      count += 1
+  if count == 1
+    return ErrorConversion(false, fit)
+  None
+
+# ---- calls ----
+
+pub struct IntOpTypes
+  width: Type
+  result: Type
+
+fn accepts(f: FuncInfo, t: Type) -> bool
+  if f.builtin == "select"
+    return is_numeric(t) or t == Type.Bool
+  let op = f.int_op else return is_int(t)
+  if op.float
+    return is_float(t)
+  if op.numeric
+    return is_numeric(t)
+  is_int(t)
+
+# Width and result of a generic number builtin (rotl, clz, min, abs...)
+# or of select. The first value argument sets the width unless it is a
+# literal and the other one is wider.
+pub fn int_op_types(expr: Node, f: FuncInfo, env: Env, ctx: Ctx, expected: Type?) -> IntOpTypes
+  let name = f.name
+  let select = f.builtin == "select"
+  let arity = if select then 3 elif let op = f.int_op then op.arity else 0
+  if expr.list.len != arity
+    err("\{name} expects \{arity} args", expr.span)
+  for arg in expr.list
+    if arg.kind == K.LabeledArg
+      err("argument labels are only for struct constructors", arg.span)
+  let values = if select then expr.list[1..] else expr.list
+  if select
+    if type_of(expr.list[0], env, ctx, None) != Type.Bool
+      err("select condition must be bool", expr.list[0].span)
+  mut what = "integers"
+  if select
+    what = "numbers or bools"
+  elif let op = f.int_op
+    what = if op.float then "f32 or f64" elif op.numeric then "numbers" else "integers"
+  mut context: Type? = None
+  if let e = expected
+    if accepts(f, e)
+      context = e
+  mut width = type_of(values[0], env, ctx, context)
+  if not accepts(f, width)
+    err("\{name} expects \{what}, got \{type_name(width)}", values[0].span)
+  if values.len == 2
+    let other = type_of(values[1], env, ctx, width)
+    if (width == Type.I32 and is_int(other) and other != Type.I32) or (width == Type.F64 and other == Type.F32)
+      width = type_of(values[0], env, ctx, other)
+    if not type_equals(width, other)
+      err("\{name} expects matching \{what}, got \{type_name(width)} and \{type_name(other)}", expr.span)
+  IntOpTypes(width, width)
+
+# `i32(text)` parses; `i32(text, fallback)` gives fallback for bad text.
+fn parser_of(t: Type) -> string
+  match t
+    I32 => "parse_i32"
+    U32 => "parse_u32"
+    I64 => "parse_i64"
+    F64 => "parse_f64"
+    _ => ""
+
+# The parse a conversion call stands for, or "" when it converts a number.
+pub fn parse_call(expr: Node, f: FuncInfo, env: Env, ctx: Ctx) -> string
+  if expr.list.len == 0 or expr.list.len > 2
+    return ""
+  let arg = expr.list[0]
+  if arg.kind == K.MutArg
+    return ""
+  if type_of(arg, env, ctx, None) != Type.Str
+    return ""
+  let parser = parser_of(f.convert ?? Type.Void)
+  if parser.len == 0
+    err("\{f.name}(text) is not available; parse an i64 and convert it", expr.span)
+  if expr.list.len == 2 then "\{parser}_or" else parser
+
+pub fn parse_target(expr: Node, f: FuncInfo, env: Env, ctx: Ctx) -> Type?
+  let parser = parse_call(expr, f, env, ctx)
+  let convert = f.convert ?? Type.Void
+  if parser.len == 0
+    if expr.list.len == 2
+      err("\{f.name}(text, fallback) needs text, not \{type_name(type_of(expr.list[0], env, ctx, None))}", expr.list[0].span)
+    return None
+  if expr.list.len == 2
+    let fallback = type_of(expr.list[1], env, ctx, convert)
+    if not type_equals(fallback, convert)
+      err("the fallback of \{f.name}(text, fallback) must be \{type_name(convert)}, got \{type_name(fallback)}", expr.list[1].span)
+  convert
+
+pub fn check_mut_arg(arg: Node, param: ParamInfo, f: FuncInfo, env: Env, ctx: Ctx)
+  let callee = if f.short_name.len > 0 then f.short_name else f.name
+  if arg.kind != K.MutArg
+    err("'\{param.name}' is a mut parameter of \{callee}. Pass a mutable local as `mut name`.", arg.span)
+  if not param.mutable
+    err("'\{param.name}' is not a mut parameter of \{callee}; drop mut", arg.span)
+  let target = arg.target()
+  if target.kind != K.Ident or lookup_name(target.name, env, ctx) != Hit.Local
+    err("a mut argument must name a local variable", arg.span)
+  let t = env.types[target.name]
+  let want = param.ty ?? Type.Void
+  if not type_equals(t, want)
+    err("mut \{param.name} expects \{type_name(want)}, got \{type_name(t)}", arg.span)
+
+pub fn check_index(index: Node, env: Env, ctx: Ctx)
+  let t = type_of(index, env, ctx, None)
+  if t != Type.I32 and t != Type.U32
+    err("index must be i32 or u32, got \{type_name(t)}", index.span)
+
+# ---- lambdas ----
+
+# The types a lambda's parameters and result have, from what it says and
+# what is expected.
+pub fn lambda_type(expr: Node, env: Env, ctx: Ctx, expected: Type?) -> Type
+  mut want: List[Type]? = None
+  mut want_ret = Type.Infer
+  mut want_type = Type.Void
+  if let e = expected
+    if let Func(ps, r) = unwrap_nullable(e)
+      want = ps
+      want_ret = r
+      want_type = unwrap_nullable(e)
+  let params = expr.list
+  if let w = want
+    if w.len != params.len
+      err("this lambda takes \{params.len} value\{if params.len == 1 then "" else "s"}, but \{type_name(want_type)} is expected here", expr.span)
+  let types = List[Type]()
+  for i, p in params
+    if let written = p.ty
+      let t = ctx.resolve(written)
+      if let w = want
+        if not type_equals(t, w[i])
+          err("'\{p.name}' is \{type_name(t)}, but \{type_name(want_type)} is expected here", p.span)
+      types.push(t)
+    elif let w = want
+      types.push(w[i])
+    else
+      err("give '\{p.name}' a type, as in fn(\{p.name}: i32) => ...; nothing here says what it is", span_or(p.span, expr.span))
+  mut ret: Type? = None
+  if let r = expr.ty
+    ret = ctx.resolve(r)
+  elif want != None and want_ret != Type.Infer
+    ret = want_ret
+  if let r = ret
+    if want != None and want_ret != Type.Infer and not type_equals(r, want_ret)
+      err("this lambda gives \{type_name(r)}, but \{type_name(want_type)} is expected here", expr.span)
+  let scope = Map[string, Type]()
+  for k, v in env.types
+    scope[k] = v
+  for i, p in params
+    scope[p.name] = types[i]
+  let inner = env.with_types(ret, scope)
+  if let value = expr.a
+    let hint: Type? = if let r = ret then (if r != Type.Void then r else None) else None
+    let vt = type_of(value, inner, ctx, hint)
+    if let r = ret
+      if r != Type.Void and not is_assignable(vt, r)
+        err("this lambda should give \{type_name(r)}, but its value is \{type_name(vt)}\{conversion_hint(vt, r)}", value.span)
+    else
+      ret = vt
+  elif ret == None
+    ret = Type.Void
+  Type.Func(types, ret ?? Type.Void)
+
+# The names a lambda reads from around it, in the order the JavaScript
+# checker meets them (its objects' key order).
+pub fn free_names(lambda: Node) -> List[string]
+  let w = FreeWalk(List[string](), Set[string]())
+  w.walk(lambda, Set[string]())
+  w.order
+
+struct FreeWalk
+  order: List[string]
+  seen: Set[string]
+
+fn copy_set(s: Set[string]) -> Set[string]
+  let out = Set[string]()
+  for x in s
+    out.add(x)
+  out
+
+fn FreeWalk.block(self, stmts: List[Node], bound: Set[string])
+  let scope = copy_set(bound)
+  for s in stmts
+    self.stmt(s, scope)
+
+fn FreeWalk.stmt(self, s: Node, scope: Set[string])
+  match s.kind
+    Let
+      self.walk(s.init(), scope)
+      if let names = s.names
+        for n in names
+          scope.add(n)
+      else
+        scope.add(s.name)
+    For
+      let h = s.a ?? s
+      self.opt(h.a, scope)
+      self.opt(h.b, scope)
+      self.opt(h.c, scope)
+      let inner = copy_set(scope)
+      inner.add(s.name)
+      if h.kind == K.EachHeader and h.flag
+        inner.add(h.text)
+      self.block(s.right().list, inner)
+    IfLet
+      self.walk(s.init(), scope)
+      let inner = copy_set(scope)
+      inner.add(s.name)
+      self.block(s.right().list, inner)
+      if let e = s.c
+        self.any(e, scope)
+    Match
+      self.walk(s.subject(), scope)
+      for arm in s.list
+        self.arm(arm, scope)
+    _ => self.any(s, scope)
+
+fn FreeWalk.arm(self, arm: Node, scope: Set[string])
+  let inner = copy_set(scope)
+  for p in arm.list
+    for b in pattern_names(p)
+      inner.add(b)
+  if let g = arm.a
+    self.walk(g, inner)
+  if let body = arm.c
+    if body.kind == K.Block
+      self.block(body.list, inner)
+    else
+      self.any(body, inner)
+  elif let value = arm.b
+    self.any(value, inner)
+
+fn FreeWalk.opt(self, n: Node?, scope: Set[string])
+  if let x = n
+    self.walk(x, scope)
+
+fn FreeWalk.walk(self, n: Node, scope: Set[string])
+  match n.kind
+    Ident
+      if not scope.has(n.name) and self.seen.add(n.name)
+        self.order.push(n.name)
+    Lambda
+      let inner = copy_set(scope)
+      for p in n.list
+        inner.add(p.name)
+      if let body = n.b
+        self.block(body.list, inner)
+      else
+        self.opt(n.a, inner)
+    Block => self.block(n.list, scope)
+    Let, For, IfLet, Match => self.stmt(n, scope)
+    MatchExpr
+      self.walk(n.subject(), scope)
+      for arm in n.list
+        self.arm(arm, scope)
+    _ => self.any(n, scope)
+
+# The children of a node in its JavaScript keys' order.
+fn FreeWalk.any(self, n: Node, scope: Set[string])
+  match n.kind
+    # callee, args
+    Call
+      self.opt(n.a, scope)
+      self.each(n.list, scope)
+    # args, base
+    StructNew
+      self.each(n.list, scope)
+      self.opt(n.a, scope)
+    # value, items, collection
+    In
+      self.opt(n.a, scope)
+      self.each(n.list, scope)
+      self.opt(n.b, scope)
+    _
+      self.opt(n.a, scope)
+      self.opt(n.b, scope)
+      self.opt(n.c, scope)
+      self.each(n.list, scope)
+      self.each(n.list2, scope)
+
+fn FreeWalk.each(self, xs: List[Node], scope: Set[string])
+  for x in xs
+    self.walk(x, scope)

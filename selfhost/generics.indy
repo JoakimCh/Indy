@@ -1,0 +1,324 @@
+# Generic functions are templates (src/compiler/generics.js). A call works
+# out the type arguments from its values (or takes them as written:
+# largest[f64](xs)), and the function is copied with those types filled
+# in. Each copy is an ordinary function, checked and compiled like
+# hand-written code.
+import ast
+from ast import Span
+from types import Type, type_name, type_key, type_equals, unwrap_nullable
+from builtins import FuncInfo, ParamInfo
+from node import Node, K
+from ctx import Ctx, FnNode, err, attempt
+from check import option_arg, check_bounds
+
+# What inference reads of a generic function, or of a generic struct or
+# variant made from values: its type parameters and its parameters' types
+# as written, in the module they are written in.
+pub struct Template
+  type_params: List[string]
+  short_name: string
+  params: List[ast.Type]
+  ret: ast.Type?
+  module_name: string
+  owner_bindings: Map[string, Type]? = None
+
+fn no_type() -> ast.Type
+  ast.Type.Tuple(List[ast.Type](), 0)
+
+# The type arguments for a call to template, by parameter name. arg_type(i,
+# hint) gives the type of the call's i-th value; receiver is set for a
+# method call, whose first parameter is the receiver.
+pub fn infer_type_args(template: Template, args: List[Node], type_args: List[ast.Type]?, receiver: Type?, span: Span, ctx: Ctx, arg_type: fn(i32, Type?) -> Type, is_literal: fn(Node) -> bool, expected: Type?) -> Map[string, Type]
+  let params = template.type_params
+  let bindings = Map[string, Type]()
+  let label = template.short_name
+  if let written = type_args
+    if written.len != params.len
+      err("\{label} takes \{params.len} type argument\{if params.len == 1 then "" else "s"}, got \{written.len}", span)
+    let saved = ctx.current_module
+    for i, node in written
+      bindings[params[i]] = ctx.resolve(node)
+    ctx.current_module = saved
+    return bindings
+  let offset = if receiver != None then 1 else 0
+  let formal = template.params
+  if let owner = template.owner_bindings
+    for k, v in owner
+      bindings[k] = v
+  let u = Unifier(params, bindings, ctx, span, label, template.module_name)
+  # Plain literals go last: max_of(big, 0) takes T from big.
+  for pass in [false, true]
+    for i, arg in args
+      if i + offset >= formal.len
+        continue
+      let p = formal[i + offset]
+      if is_literal(arg) != pass or arg.kind == K.MutArg or arg.kind == K.Lambda or arg.generic_value
+        continue
+      let hint = if pass then u.substitute(p) else None
+      u.unify(p, arg_type(i, hint), false)
+  # Lambdas after that: their parameters' types come from what is known by
+  # now, and their result can tell the rest (xs.map(fn(x) => str(x)) makes
+  # U string).
+  for i, arg in args
+    if i + offset >= formal.len
+      continue
+    let p = formal[i + offset]
+    if arg.kind != K.Lambda and not arg.generic_value
+      continue
+    let node = if let Nullable(inner, _) = p then inner else p
+    mut hint: Type? = None
+    if let Func(fps, fret, _) = node
+      let types = List[Type]()
+      mut all = true
+      for n in fps
+        if let t = u.substitute(n)
+          types.push(t)
+        else
+          all = false
+      if all
+        mut ret = Type.Void
+        if let r = fret
+          ret = u.substitute(r) ?? Type.Infer
+        hint = Type.Func(types, ret)
+    u.unify(p, arg_type(i, hint), false)
+  for i, arg in args
+    if arg.kind == K.MutArg and i + offset < formal.len
+      u.unify(formal[i + offset], arg_type(i, None), false)
+  if let r = template.ret
+    if let e = expected
+      u.unify(r, e, true)
+  let missing = List[string]()
+  for p in params
+    if not bindings.has(p)
+      missing.push(p)
+  if missing.len > 0
+    # catch_panic gives Ok with f's value, so f must give one.
+    if template.module_name == "$std" and label == "catch_panic"
+      err("catch_panic runs a function that gives a value, and gives it back in Ok: give the function a result, as in fn() -> i32", span)
+    err("cannot tell what \{missing.join(" and ")} \{if missing.len == 1 then "is" else "are"} in this call to \{label}; write \{label}[\{params.join(", ")}](...) with types", span)
+  bindings
+
+struct Unifier
+  params: List[string]
+  bindings: Map[string, Type]
+  ctx: Ctx
+  span: Span
+  label: string
+  module_name: string
+
+# Matches a parameter's written type against a value's type, binding type
+# parameters.
+fn Unifier.unify(self, node: ast.Type, t: Type, soft: bool)
+  match node
+    Named(name, args, _)
+      if name in self.params and args.len == 0
+        if let bound = self.bindings.find(name)
+          if not type_equals(bound, t) and not soft
+            err("\{self.label}: \{name} cannot be both \{type_name(bound)} and \{type_name(t)}; give the values one type", self.span)
+        elif t != Type.Void
+          self.bindings[name] = t
+        return
+      if args.len > 0
+        if let Array(element, _) = t
+          if name == "List" or name == "$std.List"
+            # [a, b] passed where a List[T] goes: T is the values' type.
+            self.unify(args[0], element, soft)
+            return
+        let Struct(sname) = t else
+          self.fail(node, t, soft)
+          return
+        let def = self.ctx.struct_of(sname)
+        if def.template == None
+          self.fail(node, t, soft)
+          return
+        for i, a in def.type_args
+          if i < args.len
+            self.unify(args[i], a, soft)
+    Array(element, _)
+      let Array(e, _) = t else
+        self.fail(node, t, soft)
+        return
+      self.unify(element, e, soft)
+    Nullable(inner, _)
+      # T? against an Option[string] (string? is one): T is string.
+      self.unify(inner, option_arg(t, self.ctx) ?? unwrap_nullable(t), soft)
+    Func(ps, ret, _)
+      let Func(tps, tret) = t else
+        self.fail(node, t, soft)
+        return
+      if tps.len != ps.len
+        self.fail(node, t, soft)
+        return
+      for i, e in ps
+        self.unify(e, tps[i], soft)
+      if let r = ret
+        self.unify(r, tret, soft)
+    Tuple(elements, _)
+      let Tuple(tes) = t else
+        self.fail(node, t, soft)
+        return
+      if tes.len != elements.len
+        self.fail(node, t, soft)
+        return
+      for i, e in elements
+        self.unify(e, tes[i], soft)
+
+fn Unifier.fail(self, node: ast.Type, t: Type, soft: bool)
+  if soft
+    return
+  err("\{self.label} expects \{describe(node)}, got \{type_name(t)}", self.span)
+
+pub fn describe(node: ast.Type) -> string
+  match node
+    Named(name, args, _)
+      if args.len == 0
+        return name
+      let parts = List[string]()
+      for a in args
+        parts.push(describe(a))
+      "\{name}[\{parts.join(", ")}]"
+    Array(element, _) => describe(element) + "[]"
+    Nullable(inner, _) => describe(inner) + "?"
+    Tuple(elements, _)
+      let parts = List[string]()
+      for e in elements
+        parts.push(describe(e))
+      "(\{parts.join(", ")})"
+    Func(ps, ret, _)
+      let parts = List[string]()
+      for p in ps
+        parts.push(describe(p))
+      "fn(\{parts.join(", ")})\{if let r = ret then " -> " + describe(r) else ""}"
+
+# A parameter's type with what is known so far, or None if it still has
+# unknowns.
+fn Unifier.substitute(self, node: ast.Type) -> Type?
+  let scope = Map[string, Type]()
+  if let s = self.ctx.scope
+    for k, v in s
+      scope[k] = v
+  for k, v in self.bindings
+    scope[k] = v
+  let saved = self.ctx.current_module
+  self.ctx.current_module = self.module_name
+  let result = attempt(fn() => self.ctx.resolve_in(node, scope))
+  self.ctx.current_module = saved
+  match result
+    Ok(t) => t
+    Err(_) => None
+
+# The signature of a generic function's copy, with its types filled in.
+pub fn make_info(node: FnNode, scope: Map[string, Type], ctx: Ctx) -> FuncInfo
+  let saved = ctx.current_module
+  ctx.current_module = node.module_name
+  let params = List[ParamInfo]()
+  mut has_mut = false
+  for p in node.params
+    let t = ctx.resolve_in(p.ty ?? no_type(), scope)
+    if p.flag
+      has_mut = true
+      if let Tuple(_) = t
+        err("a mut parameter cannot be a tuple; return the new tuple instead", p.span)
+    params.push(ParamInfo(p.name, t, p.flag))
+  let ret = if let r = node.ret then ctx.resolve_in(r, scope) else Type.Void
+  ctx.current_module = saved
+  FuncInfo(node.name, params, ret, node: node.def, is_pub: node.is_pub, module_name: node.module_name, short_name: node.short_name, method_of: node.method_of, inline: node.is_inline, has_mut: has_mut)
+
+# The function template with bindings filled in, registered in ctx.funcs
+# (and queued to be compiled) the first time it is asked for.
+pub fn instantiate_function(template: FuncInfo, bindings: Map[string, Type], ctx: Ctx, span: Span) -> FuncInfo
+  let labels = List[string]()
+  let keys = List[string]()
+  let args = List[Type]()
+  for p in template.type_params
+    let t = bindings[p]
+    labels.push(type_name(t))
+    keys.push(type_key(t))
+    args.push(t)
+  let label = labels.join(", ")
+  # Two stand-ins named T are different types, so the cache and the copy's
+  # name use type_key.
+  let key = keys.join(", ")
+  if let made = template.instances.find(key)
+    return made
+  let tnode = ctx.node_of(template) ?? no_node(template)
+  check_bounds(tnode.bounds, template.type_params, args, ctx, span, template.short_name, "", template.module_name)
+  let node = tnode.clone()
+  let scope = Map[string, Type]()
+  for k, v in bindings
+    scope[k] = v
+  if let owner_name = template.method_of
+    # A method of Stack[i32] belongs to that struct. Its own type
+    # parameters, if any, name the copy: List[i32].map[string].
+    let owner = ctx.struct_of(owner_name)
+    let owner_args = List[Type]()
+    for p in tnode.owner_params ?? owner.type_params
+      owner_args.push(bindings[p])
+    let Struct(owner_type) = ctx.instantiate(owner, owner_args, span) else return template
+    let own = tnode.type_params ?? List[string]()
+    mut own_label = ""
+    mut own_key = ""
+    if own.len > 0
+      let ls = List[string]()
+      let ks = List[string]()
+      for p in own
+        ls.push(type_name(bindings[p]))
+        ks.push(type_key(bindings[p]))
+      own_label = "[\{ls.join(", ")}]"
+      own_key = "[\{ks.join(", ")}]"
+    node.method_of = owner_type
+    node.name = "\{owner_type}.\{template.short_name}\{own_key}"
+    node.short_name = "\{template.short_name}\{own_label}"
+  else
+    node.name = "\{template.name}[\{key}]"
+    node.short_name = "\{template.short_name}[\{label}]"
+  node.type_params = None
+  mut made_for = span
+  if let lowering = ctx.lowering
+    if lowering.made_for != 0 and lowering.module_name == tnode.module_name
+      made_for = lowering.made_for
+  node.made_for = made_for
+  node.owner_params = None
+  let info = make_info(node, scope, ctx)
+  info.type_scope = scope
+  info.instance_of = template.name
+  template.instances[key] = info
+  ctx.funcs[node.name] = info
+  ctx.nodes[node.name] = node
+  if not info.inline
+    ctx.pending.push(node)
+  info
+
+fn no_node(f: FuncInfo) -> FnNode
+  panic("no tree for '\{f.name}'")
+  FnNode(f.name, f.name, "", None, List[Node](), None, Node(K.Block, 0, 0), 0, None)
+
+# The method name of a struct made from a generic template, made on first
+# use.
+pub fn generic_method(struct_type: Type, name: string, ctx: Ctx, span: Span) -> FuncInfo?
+  let Struct(sname) = struct_type else return None
+  let def = ctx.structs.find(sname) else return None
+  let tpl = def.template else
+    # A plain struct's method with type parameters of its own.
+    let table = ctx.generic_methods.find(sname) else return None
+    let template = table.find(name) else return None
+    let own = if let n = ctx.node_of(template) then n.type_params ?? List[string]() else List[string]()
+    return FuncInfo(..template, type_params: own, owner_bindings: Map[string, Type](), method_template: template)
+  let table = ctx.generic_methods.find(tpl.name) else return None
+  let template = table.find(name) else return None
+  let tnode = ctx.node_of(template) else return None
+  # The method may name the struct's type parameters its own way: fn
+  # Box[U].get.
+  let names = tnode.owner_params ?? tpl.type_params
+  let bindings = Map[string, Type]()
+  for i, p in names
+    bindings[p] = def.type_args[i]
+  if let own = tnode.type_params
+    if own.len > 0
+      # The method has type parameters of its own, found at each call.
+      return FuncInfo(..template, type_params: own, owner_bindings: bindings, method_template: template)
+  let info = instantiate_function(template, bindings, ctx, span)
+  if not ctx.methods.has(sname)
+    ctx.methods[sname] = Map[string, FuncInfo]()
+  ctx.methods[sname][name] = info
+  info
