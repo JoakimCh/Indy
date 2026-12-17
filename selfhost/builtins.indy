@@ -1,0 +1,230 @@
+# What a function is to the checker, and the built-in functions
+# (analyze.js builtinTable).
+from ast import Span, FnDef
+import ast
+from types import Type
+from simd import SimdSpec, SIMD_BUILTINS
+
+pub struct ParamInfo
+  name: string
+  # None for a builtin that takes any type there.
+  ty: Type? = None
+  mutable: bool = false
+  # A generic function's parameter, as written.
+  written: ast.Type? = None
+
+# min, rotl, sqrt: an operation on numbers, by name.
+pub struct IntOp
+  op: string
+  arity: i32
+  numeric: bool = false
+  float: bool = false
+
+pub struct FuncInfo
+  name: string
+  params: List[ParamInfo]
+  # None where the arguments decide it.
+  ret: Type?
+  # "" for a function of the program; else what kind of builtin: print,
+  # str, typed, assert, assert_eq, try_call, hash, same, resize, convert,
+  # int_op, select, memory, arena or simd.
+  builtin: string = ""
+  convert: Type? = None
+  int_op: IntOp? = None
+  # An arena builtin's function in the arena module.
+  arena: string = ""
+  any_slice: bool = false
+  simd: SimdSpec? = None
+  node: FnDef? = None
+  generic: bool = false
+  type_params: List[string] = List[string]()
+  instances: Map[string, FuncInfo] = Map[string, FuncInfo]()
+  is_extern: bool = false
+  is_async: bool = false
+  crosses_fn: bool = false
+  import_module: string = "env"
+  exported: bool = false
+  is_pub: bool = false
+  global_ns: bool = false
+  module_name: string = ""
+  short_name: string = ""
+  method_of: string? = None
+  inline: bool = false
+  has_mut: bool = false
+
+fn param(name: string, ty: Type) -> ParamInfo
+  ParamInfo(name, ty)
+
+fn untyped(name: string) -> ParamInfo
+  ParamInfo(name)
+
+fn builtin(name: string, kind: string, params: List[ParamInfo], ret: Type?) -> FuncInfo
+  FuncInfo(name, params, ret, builtin: kind)
+
+pub fn js_math_one() -> List[string]
+  ["sin", "cos", "tan", "asin", "acos", "atan", "sinh", "cosh", "tanh", "asinh", "acosh", "atanh", "exp", "expm1", "log", "log1p", "log2", "log10", "cbrt"].to_list()
+
+pub fn js_math_two() -> List[string]
+  ["pow", "atan2", "hypot"].to_list()
+
+# Integer operations that work on either i32 or i64, and their longer names;
+# min, max and abs also take floats; rounding and square root take only
+# floats; the rest call JavaScript's Math.
+pub fn int_ops() -> List[(string, IntOp)]
+  let out = [
+    ("rotl", IntOp("rotl", 2)),
+    ("rotr", IntOp("rotr", 2)),
+    ("clz", IntOp("clz", 1)),
+    ("ctz", IntOp("ctz", 1)),
+    ("popcnt", IntOp("popcnt", 1)),
+    ("bswap", IntOp("bswap", 1)),
+    ("rotate_left", IntOp("rotl", 2)),
+    ("rotate_right", IntOp("rotr", 2)),
+    ("leading_zeros", IntOp("clz", 1)),
+    ("trailing_zeros", IntOp("ctz", 1)),
+    ("count_ones", IntOp("popcnt", 1)),
+    ("swap_bytes", IntOp("bswap", 1)),
+    ("min", IntOp("min", 2, numeric: true)),
+    ("max", IntOp("max", 2, numeric: true)),
+    ("abs", IntOp("abs", 1, numeric: true)),
+    ("sqrt", IntOp("sqrt", 1, float: true)),
+    ("floor", IntOp("floor", 1, float: true)),
+    ("ceil", IntOp("ceil", 1, float: true)),
+    ("trunc", IntOp("trunc", 1, float: true)),
+    ("round", IntOp("nearest", 1, float: true)),
+  ].to_list()
+  for name in js_math_one()
+    out.push((name, IntOp("js:\{name}", 1, float: true)))
+  for name in js_math_two()
+    out.push((name, IntOp("js:\{name}", 2, float: true)))
+  out
+
+pub fn number_type_names() -> List[string]
+  ["i32", "i64", "u32", "u64", "f32", "f64"].to_list()
+
+pub fn number_type(name: string) -> Type
+  match name
+    "i32" => Type.I32
+    "i64" => Type.I64
+    "u32" => Type.U32
+    "u64" => Type.U64
+    "f32" => Type.F32
+    _ => Type.F64
+
+fn ptr() -> ParamInfo
+  param("ptr", Type.I32)
+
+fn memory_builtins() -> List[FuncInfo]
+  let i32 = Type.I32
+  let out = List[FuncInfo]()
+  let add = fn(name: string, params: List[ParamInfo], ret: Type) => out.push(builtin(name, "memory", params, ret))
+  for (w, t) in [("i32", Type.I32), ("u8", Type.U32), ("u16", Type.U32), ("i8", Type.I32), ("i16", Type.I32), ("i64", Type.I64), ("u32", Type.U32), ("u64", Type.U64), ("f32", Type.F32), ("f64", Type.F64)]
+    add("load_\{w}", [ptr()].to_list(), t)
+    add("store_\{w}", [ptr(), param("v", t)].to_list(), Type.Void)
+  for s in ["i32", "u8", "u16", "i8", "i16", "i64", "u32", "u64", "f32", "f64"]
+    add("view_\{s}", [ptr()].to_list(), Type.View(s, ""))
+  add("memory_size", List[ParamInfo](), i32)
+  add("memory_grow", [param("pages", i32)].to_list(), i32)
+  # Atomics: one indivisible step on memory that other threads also use.
+  for (w, t) in [("i32", Type.I32), ("i64", Type.I64)]
+    add("atomic_load_\{w}", [ptr()].to_list(), t)
+    add("atomic_store_\{w}", [ptr(), param("v", t)].to_list(), Type.Void)
+    for op in ["add", "sub", "and", "or", "xor", "swap"]
+      add("atomic_\{op}_\{w}", [ptr(), param("v", t)].to_list(), t)
+    add("atomic_cas_\{w}", [ptr(), param("expected", t), param("replacement", t)].to_list(), t)
+    add("atomic_wait_\{w}", [ptr(), param("expected", t), param("timeout_ns", Type.I64)].to_list(), i32)
+  add("atomic_notify", [ptr(), param("count", i32)].to_list(), i32)
+  add("atomic_fence", List[ParamInfo](), Type.Void)
+  add("memory_fill", [param("dst", i32), param("byte", i32), param("n", i32)].to_list(), Type.Void)
+  add("memory_copy", [param("dst", i32), param("src", i32), param("n", i32)].to_list(), Type.Void)
+  out
+
+fn wide(p: ParamInfo) -> ParamInfo
+  ParamInfo(p.name, Type.I64)
+
+# A memory64 main memory takes and gives i64 addresses, sizes and page
+# counts; a value stored, memory_fill's byte and atomic_notify's count stay.
+fn widen(f: FuncInfo) -> FuncInfo
+  if f.name.starts_with("view_")
+    return f
+  let ps = f.params
+  match f.name
+    "memory_size" => return builtin(f.name, "memory", ps, Type.I64)
+    "memory_grow" => return builtin(f.name, "memory", [wide(ps[0])].to_list(), Type.I64)
+    "memory_fill" => return builtin(f.name, "memory", [wide(ps[0]), ps[1], wide(ps[2])].to_list(), f.ret)
+    "memory_copy" => return builtin(f.name, "memory", [wide(ps[0]), wide(ps[1]), wide(ps[2])].to_list(), f.ret)
+  if ps.len == 0
+    return f
+  let out = [wide(ps[0])].to_list()
+  out.extend(ps[1..])
+  builtin(f.name, "memory", out, f.ret)
+
+pub struct Builtins
+  funcs: Map[string, FuncInfo]
+  # The names of the arena builtins, which a program cannot take.
+  arena: Set[string]
+
+# The built-in functions, for a main memory of 32-bit or 64-bit addresses.
+pub fn builtin_table(wide_memory: bool) -> Builtins
+  let funcs = Map[string, FuncInfo]()
+  let set = fn(f: FuncInfo)
+    funcs[f.name] = f
+  set(builtin("print", "print", [untyped("v")].to_list(), Type.Void))
+  set(builtin("str", "str", [untyped("v")].to_list(), Type.Str))
+  # Builtins with fixed parameter types whose code is a fixed sequence.
+  set(builtin("chr", "typed", [param("code", Type.I32)].to_list(), Type.Str))
+  set(builtin("random", "typed", List[ParamInfo](), Type.F64))
+  set(builtin("panic", "typed", [param("message", Type.Str)].to_list(), Type.Void))
+  set(builtin("__substring", "typed", [param("s", Type.Str), param("start", Type.I32), param("end", Type.I32)].to_list(), Type.Str))
+  set(builtin("__f64_to_bits", "typed", [param("x", Type.F64)].to_list(), Type.I64))
+  set(builtin("__f32_to_bits", "typed", [param("x", Type.F32)].to_list(), Type.I32))
+  set(builtin("f64_from_bits", "typed", [param("bits", Type.I64)].to_list(), Type.F64))
+  set(builtin("f32_from_bits", "typed", [param("bits", Type.I32)].to_list(), Type.F32))
+  set(builtin("assert", "assert", List[ParamInfo](), Type.Void))
+  set(builtin("assert_eq", "assert_eq", List[ParamInfo](), Type.Void))
+  set(builtin("__try_call", "try_call", List[ParamInfo](), Type.Void))
+  set(builtin("hash", "hash", List[ParamInfo](), Type.I32))
+  set(builtin("__hash", "hash", List[ParamInfo](), Type.I32))
+  set(builtin("__same", "same", List[ParamInfo](), Type.Bool))
+  set(builtin("__resize", "resize", List[ParamInfo](), None))
+  # f64(n), u32(x): convert any number to the named type.
+  for name in number_type_names()
+    let t = number_type(name)
+    let f = builtin(name, "convert", [untyped("value")].to_list(), t)
+    f.convert = t
+    set(f)
+  for (name, op) in int_ops()
+    let params = List[ParamInfo]()
+    for i in 0..op.arity
+      params.push(untyped("a\{i}"))
+    let f = builtin(name, "int_op", params, None)
+    f.int_op = op
+    set(f)
+  set(builtin("select", "select", [param("cond", Type.Bool), untyped("a"), untyped("b")].to_list(), None))
+  for f in memory_builtins()
+    set(if wide_memory then widen(f) else f)
+  let arena = Set[string]()
+  let add_arena = fn(name: string, target: string, params: List[ParamInfo], ret: Type)
+    arena.add(name)
+    let f = builtin(name, "arena", params, ret)
+    f.arena = "$arena.\{target}"
+    f.any_slice = name == "slice_offset"
+    set(f)
+  add_arena("arena_init", "init", [param("pages", Type.I32)].to_list(), Type.Bool)
+  add_arena("arena_alloc", "alloc", [param("size", Type.I32), param("alignment", Type.I32)].to_list(), Type.I32)
+  add_arena("arena_reset", "reset", List[ParamInfo](), Type.Void)
+  add_arena("slice_offset", "offset", [param("slice", Type.Slice("f32", ""))].to_list(), Type.I32)
+  for s in ["i8", "u8", "i16", "u16", "i32", "u32", "i64", "u64", "f32", "f64"]
+    let t = Type.Slice(s, "")
+    add_arena("arena_\{s}", "slice_\{s}", [param("length", Type.I32)].to_list(), t)
+    # slice_f32(offset, length): the slice at a byte offset.
+    add_arena("slice_\{s}", "at_\{s}", [param("offset", Type.I32), param("length", Type.I32)].to_list(), t)
+    add_arena("subslice_\{s}", "subslice_\{s}", [param("slice", t), param("start", Type.I32), param("length", Type.I32)].to_list(), t)
+  for name, spec in SIMD_BUILTINS
+    let params = List[ParamInfo]()
+    for t in spec.params
+      params.push(ParamInfo("", t))
+    let f = builtin(name, "simd", params, spec.ret)
+    f.simd = spec
+    set(f)
+  Builtins(funcs, arena)

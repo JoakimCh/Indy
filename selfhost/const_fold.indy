@@ -1,0 +1,374 @@
+# Evaluates a const or global initializer at compile time
+# (src/compiler/const-fold.js): literals, other consts, arithmetic, bit
+# operations, comparisons, and/or/not, string +, and the number
+# conversions such as f64(N). The result is a literal node, so every later
+# pass sees a const exactly as if its value had been written out.
+from ast import Span, Expr, Part
+from types import Type, type_name, type_equals, is_int, is_unsigned, is_wide, is_float
+
+# A folded value. An integer keeps its bits as the type has them: an i32 or
+# a u32 is sign- or zero-extended, a u64 is its bits.
+pub enum Value
+  Int(bits: i64)
+  Float(value: f64)
+  Bool(value: bool)
+  Str(value: string)
+  Tuple(parts: List[Folded])
+
+pub struct Folded
+  ty: Type
+  value: Value
+  # A bare integer literal, which takes its type from the other side of an
+  # operator, as in `W * 2` with an i64 W.
+  literal: bool = false
+
+# One folding: lookup gives the folded value of a const an expression
+# names, or None. The first mistake stops it, as a thrown error does in
+# const-fold.js.
+pub struct Folder
+  lookup: fn(Expr) -> Folded?
+  error: string = ""
+  span: Span = 0
+
+pub fn Folder.failed(self) -> bool
+  self.error.len > 0
+
+pub fn Folder.fail(self, message: string, span: Span) -> Folded
+  if self.error.len == 0
+    self.error = message
+    self.span = span
+  nothing()
+
+fn nothing() -> Folded
+  Folded(Type.I32, Value.Int(0))
+
+fn wrap(value: i64, t: Type) -> i64
+  match t
+    I32 => i64(i32(value))
+    U32 => value & 0xFFFF_FFFF
+    _ => value
+
+# A float rounded to the precision of t.
+fn round_to(t: Type, v: f64) -> f64
+  if t == Type.F32 then f64(f32(v)) else v
+
+fn finite(v: f64) -> bool
+  v - v == 0.0
+
+pub fn float_value(text: string) -> f64
+  text.replace("_", "").parse_f64().unwrap_or(0.0)
+
+fn span_of(e: Expr) -> Span
+  e.span
+
+fn Folder.evaluate(self, expr: Expr, want: Type?, tuples: bool) -> Folded
+  match expr
+    TupleLit(elements, span)
+      # const ORIGIN = (0, 0): a tuple of consts, for a const only.
+      if not tuples
+        return self.cannot(span, tuples)
+      let parts = List[Folded]()
+      let types = List[Type]()
+      for i, e in elements
+        let p = self.evaluate(e, want_part(want, i), true)
+        if self.failed()
+          return nothing()
+        parts.push(p)
+        types.push(p.ty)
+      Folded(Type.Tuple(types), Value.Tuple(parts))
+    Int(value, _)
+      let t = if let w = want then (if is_int(w) then w else Type.I32) else Type.I32
+      Folded(t, Value.Int(wrap(value, t)), true)
+    Float(text, _)
+      # A float literal is an f32 when one is wanted, and an f64 otherwise.
+      if want == Type.F32
+        return Folded(Type.F32, Value.Float(f64(f32(float_value(text)))), true)
+      Folded(Type.F64, Value.Float(float_value(text)), true)
+    Bool(value, _) => Folded(Type.Bool, Value.Bool(value))
+    Str(parts, span)
+      mut text = ""
+      for p in parts
+        match p
+          Text(value) => text += value
+          Interp(_, _) => return self.fail("a const string cannot interpolate", span)
+      Folded(Type.Str, Value.Str(text))
+    Ident(_, _, _), Member(_, _, _), GlobalRef(_, _)
+      let span = expr.span
+      let hit = self.lookup(expr)
+      if self.failed()
+        return nothing()
+      if let h = hit
+        if let Tuple(_) = h.ty
+          if not tuples
+            return self.fail("a const can only use literals and other consts", span)
+        return Folded(h.ty, h.value)
+      self.fail("a const can only use literals and other consts", span)
+    Unary(op, inner, span) => self.unary(op, inner, span, want)
+    Binary(op, left, right, span) => self.binary(op, left, right, span, want)
+    Call(callee, args, _, span) => self.conversion(callee, args, span)
+    Null(span) => self.fail("const null needs an explicit type", span)
+    _ => self.cannot(expr.span, tuples)
+
+fn want_part(want: Type?, i: i32) -> Type?
+  if let w = want
+    if let Tuple(wanted) = w
+      if i < wanted.len
+        return wanted[i]
+  None
+
+fn Folder.cannot(self, span: Span, tuples: bool) -> Folded
+  let tail = if tuples then ", or be a tuple of these" else ""
+  self.fail("a const can only use literals, other consts, operators, and number conversions\{tail}", span)
+
+fn Folder.unary(self, op: string, inner: Expr, span: Span, want: Type?) -> Folded
+  let a = self.evaluate(inner, want, false)
+  if self.failed()
+    return nothing()
+  if op == "not"
+    if a.ty != Type.Bool
+      return self.fail("not expects a bool, got \{type_name(a.ty)}", span)
+    if let Bool(v) = a.value
+      return Folded(a.ty, Value.Bool(not v))
+  if op == "-" and is_float(a.ty)
+    if let Float(v) = a.value
+      return Folded(a.ty, Value.Float(-v), a.literal)
+  if not is_int(a.ty)
+    return self.fail("\{op} expects a number", span)
+  let x = int_of(a)
+  Folded(a.ty, Value.Int(wrap(if op == "-" then 0 - x else ~x, a.ty)), a.literal)
+
+fn int_of(f: Folded) -> i64
+  if let Int(v) = f.value
+    return v
+  0
+
+fn float_of(f: Folded) -> f64
+  if let Float(v) = f.value
+    return v
+  0.0
+
+fn adopts(t: Type) -> bool
+  is_int(t) or t == Type.F32
+
+fn Folder.binary(self, op: string, left: Expr, right: Expr, span: Span, want: Type?) -> Folded
+  if op == "and" or op == "or"
+    let a = self.evaluate(left, want, false)
+    if self.failed()
+      return nothing()
+    let b = self.evaluate(right, want, false)
+    if self.failed()
+      return nothing()
+    if a.ty != Type.Bool or b.ty != Type.Bool
+      return self.fail("\{op} expects bools", span)
+    let x = a.value == Value.Bool(true)
+    let y = b.value == Value.Bool(true)
+    return Folded(a.ty, Value.Bool(if op == "and" then x and y else x or y))
+  if op == "**"
+    return self.power(left, right, span, want)
+  let compare = op in ["==", "!=", "<", "<=", ">", ">="]
+  # Integer literals take the type of the other side.
+  let side_want = if compare then None else want
+  mut a = self.evaluate(left, side_want, false)
+  if self.failed()
+    return nothing()
+  mut b = self.evaluate(right, side_want, false)
+  if self.failed()
+    return nothing()
+  if a.literal and not b.literal and adopts(b.ty)
+    a = self.evaluate(left, b.ty, false)
+  elif b.literal and not a.literal and adopts(a.ty)
+    b = self.evaluate(right, a.ty, false)
+  if self.failed()
+    return nothing()
+  let shift = op == "<<" or op == ">>" or op == ">>>"
+  if not shift and not type_equals(a.ty, b.ty)
+    return self.fail("\{op} needs both sides of one type, not \{type_name(a.ty)} and \{type_name(b.ty)}", span)
+  let t = a.ty
+  let literal = a.literal and b.literal
+  if compare
+    if t == Type.Bool and op != "==" and op != "!="
+      return self.fail("\{op} does not compare bools", span)
+    return Folded(Type.Bool, Value.Bool(compare_values(op, a, b)))
+  if t == Type.Str
+    if op != "+"
+      return self.fail("\{op} does not work on strings", span)
+    if let Str(x) = a.value
+      if let Str(y) = b.value
+        return Folded(t, Value.Str(x + y))
+  if is_float(t)
+    if op not in ["+", "-", "*", "/", "%"]
+      return self.fail("\{op} does not work on \{type_name(t)}", span)
+    let x = float_of(a)
+    let y = float_of(b)
+    let exact = match op
+      "+" => x + y
+      "-" => x - y
+      "*" => x * y
+      "/" => x / y
+      _ => x % y
+    let value = round_to(t, exact)
+    if not finite(value)
+      return self.fail("this const is not a finite number", span)
+    return Folded(t, Value.Float(value), literal)
+  if not is_int(t)
+    return self.fail("\{op} expects numbers", span)
+  if shift and not is_int(b.ty)
+    return self.fail("\{op} expects an integer shift", span)
+  let x = int_of(a)
+  let y = int_of(b)
+  let bits: i64 = if is_wide(t) then 64 else 32
+  let n = y & (bits - 1)
+  if op not in ["+", "-", "*", "/", "%", "&", "|", "^", "<<", ">>", ">>>"]
+    return self.fail("\{op} does not work in a const", span)
+  if op == "/" or op == "%"
+    if y == 0
+      return self.fail("division by zero in a const", span)
+    if not is_unsigned(t) and y == -1 and op == "/" and x == 0 - (1 << (bits - 1))
+      return self.fail("this division overflows", span)
+  let value = match op
+    "+" => x + y
+    "-" => x - y
+    "*" => x * y
+    # Both round toward zero, as Wasm does.
+    "/" => if t == Type.U64 then i64(u64(x) / u64(y)) else x / y
+    "%" => if t == Type.U64 then i64(u64(x) % u64(y)) else x % y
+    "&" => x & y
+    "|" => x | y
+    "^" => x ^ y
+    "<<" => x << n
+    # An unsigned value of 32 bits is already zero-extended.
+    ">>" => if t == Type.U64 then x >>> n else x >> n
+    _ => (if bits == 32 then x & 0xFFFF_FFFF else x) >>> n
+  Folded(t, Value.Int(wrap(value, t)), literal)
+
+# -1, 0 or 1; 2 when unordered (NaN, or bools that differ).
+fn order_of(a: Folded, b: Folded) -> i32
+  match a.value
+    Int(x)
+      let y = int_of(b)
+      if a.ty == Type.U64
+        return if u64(x) < u64(y) then -1 elif u64(x) > u64(y) then 1 else 0
+      return if x < y then -1 elif x > y then 1 else 0
+    Float(x)
+      let y = float_of(b)
+      return if x < y then -1 elif x > y then 1 elif x == y then 0 else 2
+    Bool(x) => return if b.value == Value.Bool(x) then 0 else 2
+    Str(x)
+      if let Str(y) = b.value
+        return if x < y then -1 elif x > y then 1 else 0
+    Tuple(_) => return 2
+  2
+
+fn compare_values(op: string, a: Folded, b: Folded) -> bool
+  let order = order_of(a, b)
+  match op
+    "==" => order == 0
+    "!=" => order != 0
+    "<" => order == -1
+    "<=" => order == -1 or order == 0
+    ">" => order == 1
+    _ => order == 1 or order == 0
+
+# a ** n: an integer power is an i32 and wraps as * does; a float's is a float.
+fn Folder.power(self, left: Expr, right: Expr, span: Span, want: Type?) -> Folded
+  let a = self.evaluate(left, want, false)
+  if self.failed()
+    return nothing()
+  let t = a.ty
+  if is_float(t)
+    let b = self.evaluate(right, t, false)
+    if self.failed()
+      return nothing()
+    if not type_equals(b.ty, t)
+      return self.fail("the power after ** on \{type_name(t)} is \{type_name(t)} too, not \{type_name(b.ty)}", span)
+    let value = round_to(t, pow(float_of(a), float_of(b)))
+    if not finite(value)
+      return self.fail("this const is not a finite number", span)
+    return Folded(t, Value.Float(value), a.literal and b.literal)
+  if not is_int(t)
+    return self.fail("** expects numbers", span)
+  let b = self.evaluate(right, Type.I32, false)
+  if self.failed()
+    return nothing()
+  if b.ty != Type.I32
+    return self.fail("the power after ** is an i32, not \{type_name(b.ty)}", span)
+  let n = int_of(b)
+  if n < 0
+    return self.fail("pow exponent \{n} is negative", span)
+  mut result: i64 = 1
+  mut base = int_of(a)
+  mut e = n
+  while e > 0
+    if e & 1 != 0
+      result = wrap(result * base, t)
+    base = wrap(base * base, t)
+    e >>= 1
+  Folded(t, Value.Int(result), a.literal)
+
+fn number_type(name: string) -> Type?
+  match name
+    "i32" => Type.I32
+    "i64" => Type.I64
+    "u32" => Type.U32
+    "u64" => Type.U64
+    "f32" => Type.F32
+    "f64" => Type.F64
+    _ => None
+
+fn Folder.conversion(self, callee: Expr, args: List[Expr], span: Span) -> Folded
+  let name = if let Ident(n, _, _) = callee then n else ""
+  let target = number_type(name)
+  if target == null
+    return self.fail("a const can only call the number conversions, such as f64(N)", span)
+  let t = target ?? Type.I32
+  if args.len != 1
+    return self.fail("\{name}(...) takes one value", span)
+  let a = self.evaluate(args[0], None, false)
+  if self.failed()
+    return nothing()
+  if is_float(t)
+    if not is_int(a.ty) and not is_float(a.ty)
+      return self.fail("\{name} cannot convert \{type_name(a.ty)}", span)
+    # JavaScript's Number(n) first, then f32 rounding: as const-fold.js does.
+    let v = match a.value
+      Int(x) => if a.ty == Type.U64 then f64(u64(x)) else f64(x)
+      Float(x) => x
+      _ => 0.0
+    return Folded(t, Value.Float(round_to(t, v)))
+  if is_float(a.ty)
+    # As at run time: truncate toward zero, saturate at the ends, NaN is 0.
+    let x = float_of(a)
+    let bits = match t
+      I32 => i64(i32(x))
+      U32 => i64(u32(x))
+      U64 => i64(u64(x))
+      _ => i64(x)
+    return Folded(t, Value.Int(if t == Type.U32 then bits & 0xFFFF_FFFF else bits))
+  if not is_int(a.ty)
+    return self.fail("\{name} cannot convert \{type_name(a.ty)}", span)
+  Folded(t, Value.Int(wrap(int_of(a), t)))
+
+# The literal node that writes a value of type t.
+pub fn literal_node(f: Folded, span: Span) -> Expr
+  match f.value
+    Tuple(parts)
+      let elements = List[Expr]()
+      for p in parts
+        elements.push(literal_node(p, span))
+      Expr.TupleLit(elements, span)
+    Int(bits)
+      if bits < 0 and f.ty != Type.U64
+        return Expr.Unary("-", Expr.Int(0 - bits, span), span)
+      Expr.Int(bits, span)
+    Float(v)
+      if v.to_bits() < 0
+        return Expr.Unary("-", Expr.Float(str(0.0 - v), span), span)
+      Expr.Float(str(v), span)
+    Bool(v) => Expr.Bool(v, span)
+    Str(v) => Expr.Str([Part.Text(v)].to_list(), span)
+
+# Folds expr for a const or global of type annotated (or None): the folded
+# value and its literal node. A plain literal comes back as itself.
+pub fn Folder.fold(self, expr: Expr, annotated: Type?, tuples: bool) -> (Folded, Expr)
+  let r = self.evaluate(expr, annotated, tuples)
+  (r, literal_node(r, expr.span))

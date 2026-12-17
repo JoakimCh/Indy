@@ -1720,13 +1720,18 @@ function unifyBranches(allExprs, env, ctx, tools, expected, span, scopes = null)
   if (!hint) {
     // A branch that cannot be typed alone (a bare None or Err) takes its type from the others.
     let unsure = null;
+    // A bare None, like null, makes the others' T a T?.
+    let bareNone = false;
     const types = exprs.map((e, i) => {
       if (e.kind === "NullLit") return null;
+      // Checking a bare None names it Option.None in place.
+      const none = e.kind === "Ident" && e.name === "None";
       try {
         return typeAt(i, null);
       } catch (error) {
         if (!String(error.detail).startsWith("cannot tell which")) throw error;
         unsure ??= error;
+        if (none) bareNone = true;
         return null;
       }
     }).filter(Boolean);
@@ -1738,7 +1743,7 @@ function unifyBranches(allExprs, env, ctx, tools, expected, span, scopes = null)
     if (!types.length) err("null needs a type; give one branch a value or annotate the binding", span);
     hint = types.find((t) => isInt(t) && t.kind !== "i32") ?? types.find((t) => isNullable(t) || optionArg(t, ctx)) ?? types[0];
     // A null branch makes the others' T a T?, as T? is written: an Option[T].
-    if (exprs.some((e) => e.kind === "NullLit") && !isNullable(hint) && !optionArg(hint, ctx)) {
+    if ((bareNone || exprs.some((e) => e.kind === "NullLit")) && !isNullable(hint) && !optionArg(hint, ctx)) {
       const option = ctx.structs.get("$std.Option");
       if (option) hint = instantiateStruct(option, [hint], ctx.structs, span);
       else if (canBeNullable(hint)) hint = asNullable(hint);

@@ -41,6 +41,7 @@ const SUITES = [
   ["selfhost_asm", "scripts/test_selfhost_asm.mjs", "--quick"],
   ["selfhost_passes", "scripts/test_selfhost_passes.mjs", "--quick"],
   ["selfhost_link", "scripts/test_selfhost_link.mjs"],
+  ["selfhost_analyze", "scripts/test_selfhost_analyze.mjs"],
   ["generated", "scripts/test_generated.mjs"],
   ["host", "scripts/test_host.mjs"],
   ["lsp", "scripts/test_lsp.mjs"],

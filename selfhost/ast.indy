@@ -152,6 +152,8 @@ pub struct FnDef
   test_name: string? = null
   # The module it is in, once linked (link.indy).
   module_name: string = ""
+  # A global's init function, which analysis makes.
+  global_init: bool = false
 
 pub struct FieldDef
   name: string

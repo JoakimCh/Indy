@@ -1,0 +1,73 @@
+# "Did you mean ...?" for names the compiler does not know: the closest
+# name that is there, when one is close enough to be a typo
+# (src/compiler/suggest.js).
+
+# Edits between two names: insertions, deletions, changes, and swaps of
+# neighbors.
+pub fn edit_distance(a: string, b: string) -> i32
+  let w = b.len + 1
+  let d = i32[(a.len + 1) * w]
+  for i in 0..a.len + 1
+    d[i * w] = i
+  for j in 1..b.len + 1
+    d[j] = j
+  for i in 1..a.len + 1
+    for j in 1..b.len + 1
+      let cost = if a[i - 1] == b[j - 1] then 0 else 1
+      mut best = min(d[(i - 1) * w + j] + 1, d[i * w + j - 1] + 1)
+      best = min(best, d[(i - 1) * w + j - 1] + cost)
+      if i > 1 and j > 1 and a[i - 1] == b[j - 2] and a[i - 2] == b[j - 1]
+        best = min(best, d[(i - 2) * w + j - 2] + 1)
+      d[i * w + j] = best
+  d[a.len * w + b.len]
+
+# Names from other languages that mean an Indy one.
+fn familiar() -> List[(string, string)]
+  [
+    ("println", "print"),
+    ("printf", "print"),
+    ("puts", "print"),
+    ("echo", "print"),
+    ("length", "len"),
+    ("size", "len"),
+    ("append", "push"),
+    ("add", "push"),
+    ("toString", "str"),
+    ("to_string", "str"),
+  ].to_list()
+
+# The candidate closest to name, or None when none is close enough to be
+# a typo.
+pub fn closest(name: string, candidates: List[string]) -> string?
+  let seen = List[string]()
+  let distinct = Set[string]()
+  for c in candidates
+    if not distinct.add(c)
+      continue
+    if c.len > 0 and c != name and not c.starts_with("$") and not c.starts_with("_")
+      seen.push(c)
+  # length, or a typo of it, for len.
+  let lower = name.lower()
+  for (other, indy) in familiar()
+    if seen.contains(indy) and edit_distance(lower, other.lower()) <= (if other.len > 4 then 1 else 0)
+      return indy
+  for c in seen
+    if c.lower() == lower
+      return c
+  let limit = if name.len <= 3 then 1 elif name.len <= 6 then 2 else 3
+  mut best: string? = None
+  mut best_distance = limit + 1
+  for c in seen
+    if abs(c.len - name.len) > limit
+      continue
+    let distance = edit_distance(lower, c.lower())
+    if distance < best_distance
+      best = c
+      best_distance = distance
+  best
+
+# "; did you mean 'x'?" for the closest candidate, or "".
+pub fn did_you_mean(name: string, candidates: List[string]) -> string
+  if let hit = closest(name, candidates)
+    return "; did you mean '\{hit}'?"
+  ""

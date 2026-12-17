@@ -44,6 +44,9 @@ pub fn reset_types()
 pub fn set_null_rep(name: string, inner: Type)
   null_reps[name] = inner
 
+pub fn has_null_rep(name: string) -> bool
+  null_reps.has(name)
+
 pub fn is_nullable(t: Type) -> bool
   match t
     Nullable(_) => true
@@ -70,6 +73,64 @@ pub fn repr_type(t: Type) -> Type
   if let inner = null_rep_inner(t)
     return as_nullable(inner)
   t
+
+# A type a local holds a reference in that must be set before Wasm lets it
+# be read: a struct, an array, a function value or a tuple.
+pub fn ref_needs_init(t: Type) -> bool
+  if null_rep_inner(t) != null
+    return false
+  match t
+    Struct(_), Array(_, _), Func(_, _), Tuple(_) => true
+    _ => false
+
+pub fn is_ref_type(t: Type) -> bool
+  match unwrap_nullable(t)
+    Struct(_), Array(_, _), Str, Extern, Func(_, _) => true
+    _ => false
+
+# What T? can be stored as a null reference for.
+pub fn can_be_nullable(t: Type) -> bool
+  match t
+    Struct(_), Array(_, _), Str, Extern, Func(_, _) => true
+    _ => false
+
+pub fn is_int(t: Type) -> bool
+  match unwrap_nullable(t)
+    I32, I64, U32, U64 => true
+    _ => false
+
+pub fn is_float(t: Type) -> bool
+  match t
+    F32, F64 => true
+    _ => false
+
+pub fn is_numeric(t: Type) -> bool
+  let u = unwrap_nullable(t)
+  is_int(u) or is_float(u)
+
+pub fn is_unsigned(t: Type) -> bool
+  match t
+    U32, U64 => true
+    _ => false
+
+# True for the 64-bit integer types.
+pub fn is_wide(t: Type) -> bool
+  match t
+    I64, U64 => true
+    _ => false
+
+pub fn is_linear_view(t: Type) -> bool
+  match t
+    View(_, _), Slice(_, _) => true
+    _ => false
+
+# The Wasm value type behind a number type: u32 is an i32 and u64 an i64
+# whose operations treat the bits as unsigned. Another type gives its kind.
+pub fn wasm_kind(t: Type) -> string
+  match t
+    I32, U32, Bool, Enum(_) => "i32"
+    I64, U64 => "i64"
+    _ => kind_name(t)
 
 pub fn is_vector(t: Type) -> bool
   match t

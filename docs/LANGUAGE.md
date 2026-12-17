@@ -1821,7 +1821,7 @@ let a = Node(1, leaf)
 print((leaf ?? a).value)     # 1
 ```
 
-When one side of an `if` or `match` that gives a value is `null`, the others' `T` becomes a `T?`: `if found then n else null` is an `i32?`.
+When one side of an `if` or `match` that gives a value is `null` or a bare `None`, the others' `T` becomes a `T?`: `if found then n else null` and `if found then n else None` are both an `i32?`.
 
 A number literal where a `T?` of a number is wanted is that number, as it would be where the `T` is wanted: `return 0` in a function that returns `i64?` gives `Some` of the `i64` 0, and `let scale: f32? = 0.5` holds an `f32`.
 

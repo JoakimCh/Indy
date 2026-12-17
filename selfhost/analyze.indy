@@ -1,0 +1,1035 @@
+# The program's names and types before any code is made
+# (src/compiler/analyze.js): structs, enums, aliases, consts, globals,
+# memories, and every function's signature.
+from ast import Span, Expr, Stmt, Block, FnDef, StructDef, ConstDef, VarDef, MemoryDef, Bound, Param
+import ast
+from types import Type, type_name, type_equals, is_int, is_numeric, is_wide, is_vector, wasm_kind, unwrap_nullable, as_nullable, is_ref_type, repr_type, null_rep_inner
+from tables import Tables, StructInfo, FieldInfo, VariantInfo, BoundCheck, layout_enum, is_storage, named_view
+from const_fold import Folder, Folded, Value, literal_node, float_value
+from builtins import FuncInfo, ParamInfo, Builtins, builtin_table
+from simd import SIMD_BUILTINS
+from link import Program, ModuleNames
+from ir import Literal
+from suggest import did_you_mean
+
+pub struct ConstTable
+  ty: Type
+  element: Type
+  values: List[Literal]
+
+pub struct ConstInfo
+  name: string
+  ty: Type
+  # The value as a literal node.
+  init: Expr
+  span: Span
+  short_name: string
+  global_ns: bool
+  is_pub: bool
+  module_name: string
+  # A const array of numbers: an immutable global.
+  table: ConstTable? = None
+  table_gid: string = ""
+
+pub struct VarInfo
+  gid: string
+  short_name: string
+  ty: Type
+  mutable: bool
+  is_pub: bool
+  global_ns: bool
+  module_name: string
+  literal: Literal
+  # Held as a nullable reference until its init runs, and checked on read.
+  store_type: Type? = None
+  non_null_read: bool = false
+
+pub struct MemInfo
+  name: string
+  initial: i64
+  max: i64
+  wide: bool
+  shared: bool
+  index: i32
+  span: Span
+
+pub struct ModuleInfo
+  name: string
+  funcs: Map[string, FuncInfo] = Map[string, FuncInfo]()
+  consts: Map[string, ConstInfo] = Map[string, ConstInfo]()
+  vars: Map[string, VarInfo] = Map[string, VarInfo]()
+  structs: Map[string, string] = Map[string, string]()
+  aliases: Map[string, string] = Map[string, string]()
+
+# What global.name finds.
+pub struct GlobalNames
+  consts: Map[string, ConstInfo] = Map[string, ConstInfo]()
+  vars: Map[string, VarInfo] = Map[string, VarInfo]()
+  funcs: Map[string, FuncInfo] = Map[string, FuncInfo]()
+
+pub struct Analysis
+  tables: Tables
+  funcs: Map[string, FuncInfo] = Map[string, FuncInfo]()
+  consts: Map[string, ConstInfo] = Map[string, ConstInfo]()
+  main_memory: MemInfo? = None
+  memories: Map[string, MemInfo] = Map[string, MemInfo]()
+  modules: Map[string, ModuleInfo] = Map[string, ModuleInfo]()
+  global_names: GlobalNames = GlobalNames()
+  methods: Map[string, Map[string, FuncInfo]] = Map[string, Map[string, FuncInfo]]()
+  generic_methods: Map[string, Map[string, FuncInfo]] = Map[string, Map[string, FuncInfo]]()
+  var_list: List[VarInfo] = List[VarInfo]()
+  entry_module: string = "main"
+  arena_builtins: Set[string] = Set[string]()
+
+pub fn Analysis.fail(self, message: string, span: Span)
+  self.tables.fail(message, span)
+
+pub fn Analysis.failed(self) -> bool
+  self.tables.failed()
+
+pub fn Analysis.resolve(self, t: ast.Type, mod_name: string) -> Type
+  self.tables.resolve(t, mod_name, None)
+
+fn short_of(short: string, name: string) -> string
+  if short.len > 0 then short else name
+
+pub fn analyze(program: Program) -> Analysis
+  let a = Analysis(Tables(known: program.known), entry_module: program.entry)
+  a.add_structs(program)
+  a.add_aliases(program)
+  if a.failed()
+    return a
+  a.resolve_fields()
+  if a.failed()
+    return a
+  let folding = ConstFolding(a, program.consts)
+  a.add_consts(program, folding)
+  if a.failed()
+    return a
+  let runtime = a.runtime_inits(program, folding)
+  if a.failed()
+    return a
+  a.add_memories(program)
+  if a.failed()
+    return a
+  let builtins = builtin_table(if let m = a.main_memory then m.wide else false)
+  for name, f in builtins.funcs
+    a.funcs[name] = f
+  a.arena_builtins = builtins.arena
+  a.add_generics(program)
+  for f in program.funcs
+    if a.failed()
+      return a
+    a.add_function(f)
+  if a.failed()
+    return a
+  a.add_vars(program, folding, runtime)
+  if a.failed()
+    return a
+  for _, c in a.consts
+    if c.global_ns
+      if a.global_names.vars.has(c.short_name) or a.global_names.consts.has(c.short_name)
+        a.fail("duplicate global '\{c.short_name}'", c.span)
+      if is_reserved_global(c.short_name)
+        a.fail("'\{c.short_name}' is reserved", c.span)
+      a.global_names.consts[c.short_name] = c
+  for mod_name, names in program.table
+    a.modules[mod_name] = a.module_of(mod_name, names)
+  a
+
+fn Analysis.add_structs(self, program: Program)
+  let structs = self.tables.structs
+  for s in program.structs
+    if self.failed()
+      return
+    if structs.has(s.name)
+      self.fail("duplicate struct '\{s.name}'", s.span)
+    let short = short_of(s.short_name, s.name)
+    let info = StructInfo(s.name, short, s.module_name, s.is_pub, s.span, def: s)
+    if let methods = s.methods
+      let seen = Set[string]()
+      for m in methods
+        if not seen.add(m.name)
+          self.fail("duplicate method '\{m.name}' in interface \{short}", m.span)
+      info.interface = true
+      info.methods = methods
+      structs[s.name] = info
+      continue
+    if let params = s.type_params
+      if let vs = s.variants
+        if vs.len == 0
+          self.fail("enum \{short} needs at least one variant", s.span)
+      info.generic = true
+      info.type_params = params
+      info.bounds = s.bounds
+      structs[s.name] = info
+      continue
+    if let vs = s.variants
+      if vs.len == 0
+        self.fail("enum \{short} needs at least one variant", s.span)
+      let seen = Set[string]()
+      let variants = List[VariantInfo]()
+      mut unit = true
+      for tag, v in vs
+        if not seen.add(v.name)
+          self.fail("duplicate variant '\{v.name}'", v.span)
+        let names = Set[string]()
+        let fields = List[FieldInfo]()
+        for f in v.fields
+          if not names.add(f.name)
+            self.fail("duplicate value '\{f.name}' in \{v.name}", f.span)
+          fields.push(FieldInfo(f.name, Type.Void))
+        if fields.len > 0
+          unit = false
+        variants.push(VariantInfo(v.name, tag, fields))
+      info.variants = variants
+      info.unit_enum = unit
+      structs[s.name] = info
+      continue
+    let names = Set[string]()
+    for f in s.fields
+      if not names.add(f.name)
+        self.fail("duplicate field '\{f.name}'", f.span)
+      info.fields.push(FieldInfo(f.name, Type.Void, f.value))
+    structs[s.name] = info
+
+fn Analysis.add_aliases(self, program: Program)
+  for al in program.aliases
+    if self.failed()
+      return
+    if self.tables.aliases.has(al.name) or self.tables.structs.has(al.name)
+      self.fail("duplicate type '\{al.name}'", al.span)
+    # Resolved with the aliases so far: no forward references.
+    let t = self.resolve(al.ty, al.module_name)
+    self.tables.aliases[al.name] = t
+
+fn Analysis.resolve_fields(self)
+  # Instances made along the way (a field of type List[Item]) resolve
+  # their own fields.
+  let before = List[StructInfo]()
+  for _, s in self.tables.structs
+    before.push(s)
+  for s in before
+    if s.template != null or s.interface or s.generic or s.is_enum()
+      continue
+    if let d = s.def
+      for i, f in s.fields
+        f.ty = self.resolve(d.fields[i].ty, s.module_name)
+  # An enum with values is a struct of its tag and values.
+  let enums = List[StructInfo]()
+  for _, s in self.tables.structs
+    enums.push(s)
+  for s in enums
+    if s.template != null or not s.is_enum()
+      continue
+    if let d = s.def
+      let variants = s.variants ?? List[VariantInfo]()
+      let written = d.variants ?? List[ast.Variant]()
+      for vi, v in variants
+        for fi, f in v.fields
+          f.ty = self.resolve(written[vi].fields[fi].ty, s.module_name)
+    layout_enum(s)
+
+# Folds const initializers on demand, so a const can use another declared
+# anywhere. A name resolves to a const of the same module, then to one in
+# the global namespace; m.X to a const of module m.
+struct ConstFolding
+  a: Analysis
+  list: List[ConstDef]
+  folder: Folder = Folder(fn(e) => None)
+  done: Map[i32, Folded] = Map[i32, Folded]()
+  active: Set[i32] = Set[i32]()
+
+fn ConstFolding.index_of(self, c: ConstDef) -> i32
+  for i, x in self.list
+    if x == c
+      return i
+  -1
+
+fn ConstFolding.fold_const(self, i: i32) -> Folded?
+  if let d = self.done.find(i)
+    return d
+  let c = self.list[i]
+  if self.active.has(i)
+    self.folder.fail("const '\{short_of(c.short_name, c.name)}' depends on itself", c.span)
+    return None
+  if let ArrayLit(_, _) = c.init
+    return None
+  self.active.add(i)
+  let annotated = if let t = c.ty then self.a.resolve(t, c.module_name) else None
+  let saved = self.folder.lookup
+  self.folder.lookup = self.lookup_from(c.module_name)
+  let (folded, _) = self.folder.fold(c.init, annotated, true)
+  self.folder.lookup = saved
+  if self.folder.failed()
+    return None
+  if let t = annotated
+    if not is_assignable(folded.ty, t)
+      self.folder.fail("const type \{type_name(t)} != init \{type_name(folded.ty)}", c.span)
+      return None
+  let result = Folded(annotated ?? folded.ty, folded.value, folded.literal)
+  self.active.remove(i)
+  self.done[i] = result
+  result
+
+fn ConstFolding.lookup_from(self, mod_name: string) -> fn(Expr) -> Folded?
+  fn(expr: Expr) => self.lookup(expr, mod_name)
+
+fn ConstFolding.lookup(self, expr: Expr, mod_name: string) -> Folded?
+  mut found = -1
+  match expr
+    Ident(name, _, _)
+      for i, x in self.list
+        if x.module_name == mod_name and short_of(x.short_name, x.name) == name
+          found = i
+          break
+      if found < 0
+        found = self.global_const(name)
+    GlobalRef(name, _) => found = self.global_const(name)
+    Member(object, name, _)
+      if let Ident(m, _, _) = object
+        for i, x in self.list
+          if x.module_name == m and x.short_name == name and (x.module_name == mod_name or x.is_pub)
+            found = i
+            break
+  if found < 0
+    return None
+  self.fold_const(found)
+
+fn ConstFolding.global_const(self, name: string) -> i32
+  for i, x in self.list
+    if x.global_ns and x.short_name == name
+      return i
+  -1
+
+# Folds expr for a global of module mod_name: the folder's mistake, if
+# any, is left in it.
+fn ConstFolding.fold(self, expr: Expr, annotated: Type?, mod_name: string, tuples: bool) -> (Folded, Expr)
+  let saved = self.folder.lookup
+  self.folder.lookup = self.lookup_from(mod_name)
+  let result = self.folder.fold(expr, annotated, tuples)
+  self.folder.lookup = saved
+  result
+
+# Moves the folder's mistake to the analysis, as a thrown error.
+fn ConstFolding.raise(self)
+  if self.folder.failed()
+    self.a.fail(self.folder.error, self.folder.span)
+
+pub fn is_assignable(from: Type, to: Type) -> bool
+  if type_equals(from, to)
+    return true
+  if let Nullable(inner) = to
+    return type_equals(from, inner)
+  false
+
+fn Analysis.add_consts(self, program: Program, folding: ConstFolding)
+  for i, c in program.consts
+    if self.failed()
+      return
+    if self.consts.has(c.name)
+      self.fail("duplicate const '\{c.name}'", c.span)
+    let annotated = if let t = c.ty then self.resolve(t, c.module_name) else None
+    mut table: ConstTable? = None
+    mut init = c.init
+    mut init_type = Type.I32
+    if let ArrayLit(elements, span) = c.init
+      let element_want = if let t = annotated then (if let Array(e, _) = t then e else None) else None
+      let folded = List[Expr]()
+      for e in elements
+        let (_, node) = folding.fold(e, element_want, c.module_name, false)
+        folding.raise()
+        if self.failed()
+          return
+        folded.push(node)
+      let made = self.const_table(Expr.ArrayLit(folded, span), annotated, c.span)
+      if self.failed()
+        return
+      table = made
+      init_type = made.ty
+    else
+      let f = folding.fold_const(i)
+      folding.raise()
+      if self.failed()
+        return
+      if let value = f
+        init = literal_node(value, c.init.span)
+        init_type = value.ty
+    let t = annotated ?? init_type
+    if not is_assignable(init_type, t)
+      self.fail("const type \{type_name(t)} != init \{type_name(init_type)}", c.span)
+    let info = ConstInfo(c.name, t, init, c.span, short_of(c.short_name, c.name), c.global_ns, c.is_pub, c.module_name, table)
+    if table != null
+      info.table_gid = "const.\{c.name}"
+    self.consts[c.name] = info
+
+# A top-level const NAME = [literal, ...] becomes an immutable global array.
+fn Analysis.const_table(self, init: Expr, annotated: Type?, span: Span) -> ConstTable
+  let elements = if let ArrayLit(es, _) = init then es else List[Expr]()
+  mut element = Type.I32
+  mut found = false
+  if let t = annotated
+    if let Array(e, _) = t
+      element = e
+      found = true
+    else
+      self.fail("const type \{type_name(t)} cannot hold an array", span)
+  if not found
+    if elements.len == 0
+      self.fail("empty const array needs a type", span)
+      return ConstTable(Type.I32, Type.I32, List[Literal]())
+    element = self.type_of_const_init(elements[0], None)
+  if not is_numeric(element)
+    self.fail("const arrays hold number literals, not \{type_name(element)}", span)
+  if elements.len > 10000
+    self.fail("const arrays are limited to 10000 elements", span)
+  let values = List[Literal]()
+  for e in elements
+    if self.failed()
+      break
+    let et = self.type_of_const_init(e, element)
+    if not type_equals(et, element)
+      self.fail("const array element expects \{type_name(element)}, got \{type_name(et)}", e.span)
+    values.push(self.literal_init(e, element, e.span))
+  ConstTable(Type.Array(element, false), element, values)
+
+fn Analysis.type_of_const_init(self, expr: Expr, expected: Type?) -> Type
+  let want_int = if let t = expected then is_int(t) else false
+  let want_f32 = expected == Type.F32
+  match expr
+    Int(_, _) => return if want_int then expected ?? Type.I32 else Type.I32
+    Float(_, _) => return if want_f32 then Type.F32 else Type.F64
+    Bool(_, _) => return Type.Bool
+    Str(parts, span)
+      for p in parts
+        if let Interp(_, _) = p
+          self.fail("const string cannot interpolate", span)
+      return Type.Str
+    Null(span) => self.fail("const null needs an explicit type", span)
+    Unary(op, inner, span)
+      if op == "-"
+        if let Int(_, _) = inner
+          return if want_int then expected ?? Type.I32 else Type.I32
+        if let Float(_, _) = inner
+          return if want_f32 then Type.F32 else Type.F64
+      self.fail("const init must be a literal", span)
+    _ => self.fail("const init must be a literal", expr.span)
+  Type.I32
+
+# The value of an integer literal of type t, as its bits: a 32-bit one
+# sign-extended. A literal holds its magnitude as a u64.
+pub fn Analysis.integer_literal(self, magnitude: i64, t: Type, negative: bool, span: Span) -> i64
+  # A literal gives its bits, as an i32 or a u32 alike; one too big for
+  # either is a mistake, not a bit pattern.
+  if not is_wide(t) and u64(magnitude) >= u64(1) << 32
+    self.fail("\{u64(magnitude)} does not fit in 32 bits, so it cannot be \{type_name(t)}; for a bigger number make it an i64: let n: i64 = \{u64(magnitude)}", span)
+  let value = if negative then 0 - magnitude else magnitude
+  if is_wide(t) then value else i64(i32(value))
+
+fn float_init(value: f64, t: Type) -> Literal
+  if t == Type.F32 then Literal.LF32(f64(f32(value))) else Literal.LF64(value)
+
+fn int_init(value: i64, t: Type) -> Literal
+  if wasm_kind(t) == "i64" then Literal.LI64(value) else Literal.LI32(value)
+
+fn Analysis.literal_init(self, expr: Expr, t: Type, span: Span) -> Literal
+  match expr
+    Bool(v, _) => return Literal.LI32(if v then 1 else 0)
+    Float(text, _) => return float_init(float_value(text), t)
+    Str(parts, _)
+      mut text = ""
+      for p in parts
+        if let Text(v) = p
+          text += v
+      return Literal.LStr(text)
+    Int(v, s) => return int_init(self.integer_literal(v, t, false, s), t)
+    Unary(op, inner, _)
+      if op == "-"
+        if let Int(v, s) = inner
+          return int_init(self.integer_literal(v, t, true, s), t)
+        if let Float(text, _) = inner
+          return float_init(0.0 - float_value(text), t)
+  self.fail("global and module variables must start as a literal", span)
+  Literal.LNull
+
+# The value a runtime-initialized global holds before its init runs.
+fn zero_init(t: Type) -> Literal
+  let r = repr_type(t)
+  if is_ref_type(r)
+    return Literal.LNull
+  match r
+    Nullable(_), Tuple(_) => Literal.LNull
+    F64 => Literal.LF64(0.0)
+    F32 => Literal.LF32(0.0)
+    I64, U64, Slice(_, _) => Literal.LI64(0)
+    _ => Literal.LI32(0)
+
+fn is_non_null_ref(t: Type) -> bool
+  match repr_type(t)
+    Struct(_), Array(_, _), Func(_, _), Str, Tuple(_) => true
+    _ => false
+
+pub fn is_reserved_global(name: string) -> bool
+  name == "print" or name == "str" or name.starts_with("memory_") or name.starts_with("load_") or name.starts_with("store_") or name.starts_with("view_") or name.starts_with("atomic_")
+
+# True when a global's initializer is not a const expression: it calls a
+# function, builds a struct or array, or is null. Mistakes in a const
+# expression, such as dividing by zero, are still reported.
+fn Analysis.needs_runtime_init(self, v: VarDef, folding: ConstFolding) -> bool
+  let annotated = if let t = v.ty then self.resolve(t, v.module_name) else None
+  if annotated != null
+    if let Null(_) = v.init
+      return true
+  folding.fold(v.init, annotated, v.module_name, false)
+  let message = folding.folder.error
+  if message.len == 0
+    return false
+  if message.contains("a const can only") or message.contains("const null needs") or message.contains("a const string cannot")
+    folding.folder.error = ""
+    return true
+  folding.raise()
+  false
+
+# The type of a global's init that is a tuple of consts, or None.
+fn tuple_of_consts(v: VarDef, folding: ConstFolding) -> Type?
+  if let TupleLit(_, _) = v.init
+    let (folded, _) = folding.fold(v.init, None, v.module_name, true)
+    if folding.folder.failed()
+      folding.folder.error = ""
+      return None
+    return folded.ty
+  None
+
+struct Runtime
+  inferred: List[Type?] = List[Type?]()
+  init: List[bool] = List[bool]()
+
+# A global that does not start from a const expression starts at zero or
+# null and gets its value from an init function, run in declaration order
+# by the module's start function before anything else.
+fn Analysis.runtime_inits(self, program: Program, folding: ConstFolding) -> Runtime
+  let r = Runtime()
+  mut count = 0
+  for v in program.vars
+    r.inferred.push(None)
+    r.init.push(false)
+  for i, v in program.vars
+    if self.failed()
+      return r
+    if not self.needs_runtime_init(v, folding)
+      continue
+    if self.failed()
+      return r
+    # global mut spot = (1, 2): a tuple of consts says its own type.
+    if v.ty == null
+      r.inferred[i] = tuple_of_consts(v, folding)
+      if r.inferred[i] == null
+        let short = short_of(v.short_name, v.name)
+        self.fail("write the type of '\{short}', which starts from a computed value: mut \{short}: Type = ...", v.span)
+        return r
+    let target = if v.global_ns then Expr.GlobalRef(v.short_name, v.span) else Expr.Ident(short_of(v.short_name, v.name), None, v.span)
+    let name = "$init.\{count}"
+    count += 1
+    let body = Block([Stmt.Assign(target, v.init, v.span)].to_list(), v.span)
+    let f = FnDef(name, name, None, List[Param](), None, body, v.span, module_name: v.module_name, global_init: true)
+    r.init[i] = true
+    program.funcs.push(f)
+  r
+
+fn Analysis.add_memories(self, program: Program)
+  if let m = program.main_memory
+    self.main_memory = MemInfo("", m.initial, m.max, m.wide, m.shared, 0, m.span)
+  # Named memories come after the main one in Wasm's memory index space.
+  let top_names = Set[string]()
+  for m in program.modules
+    top_names.add(m.name)
+  for f in program.funcs
+    if f.module_name == program.entry
+      top_names.add(short_of(f.short_name, f.name))
+  for v in program.vars
+    if v.module_name == program.entry
+      top_names.add(short_of(v.short_name, v.name))
+  for c in program.consts
+    if c.module_name == program.entry
+      top_names.add(short_of(c.short_name, c.name))
+  # Imported memories, the shared ones, come first; the main memory must
+  # stay at index 0, so a shared named memory needs a shared main memory.
+  let named = program.memories
+  for d in named
+    if d.shared
+      if let m = self.main_memory
+        if not m.shared
+          let max = if m.max >= 0 then m.max else m.initial
+          self.fail("memory '\{d.name ?? ""}' is shared, so the main memory must be too: memory \{m.initial}..\{max} shared", d.span)
+          return
+      break
+  let ordered = List[MemoryDef]()
+  for d in named
+    if d.shared
+      ordered.push(d)
+  for d in named
+    if not d.shared
+      ordered.push(d)
+  let first = if self.main_memory != null then 1 else 0
+  for d in ordered
+    let name = d.name ?? ""
+    if top_names.has(name)
+      self.fail("memory '\{name}' has the name of something else in this file; rename one", d.span)
+    self.memories[name] = MemInfo(name, d.initial, d.max, d.wide, d.shared, first + self.memories.len, d.span)
+  # scratch.view_f32 and scratch.slice_u8 name a memory, which must be a
+  # declared one with 32-bit addresses.
+  let check = fn(t: ast.Type) => self.check_type_names(t)
+  for f in program.funcs
+    if not f.module_name.starts_with("$")
+      each_fn_type(f, check)
+  for s in program.structs
+    if not s.module_name.starts_with("$")
+      each_struct_type(s, check)
+  for v in program.vars
+    if not v.module_name.starts_with("$")
+      if let t = v.ty
+        each_type(t, check)
+      each_expr_type(v.init, check)
+  for c in program.consts
+    if not c.module_name.starts_with("$")
+      if let t = c.ty
+        each_type(t, check)
+      each_expr_type(c.init, check)
+  for al in program.aliases
+    if not al.module_name.starts_with("$")
+      each_type(al.ty, check)
+
+fn Analysis.check_type_names(self, t: ast.Type)
+  if let Named(name, _, span) = t
+    self.check_named(name, span)
+
+fn Analysis.check_named(self, name: string, span: Span)
+  if let m = self.main_memory
+    if m.wide
+      for prefix in ["view_", "slice_"]
+        if name.starts_with(prefix) and is_storage(name[prefix.len..])
+          self.fail("\{name}: views and slices hold 32-bit offsets, so a memory64 main memory has none", span)
+  if let Some((mem, _, storage)) = named_view(name)
+    if is_storage(storage)
+      if let target = self.memories.find(mem)
+        if target.wide
+          self.fail("\{name}: a memory64 memory has no views or slices", span)
+      else
+        let names = List[string]()
+        for n, _ in self.memories
+          names.push(n)
+        self.fail("there is no memory '\{mem}' for \{name}\{did_you_mean(mem, names)}", span)
+
+# Every type written in a function, a struct, an expression or a type.
+pub fn each_type(t: ast.Type, visit: fn(ast.Type))
+  visit(t)
+  match t
+    Named(_, args, _)
+      for a in args
+        each_type(a, visit)
+    Array(e, _) => each_type(e, visit)
+    Nullable(inner, _) => each_type(inner, visit)
+    Func(params, result, _)
+      for p in params
+        each_type(p, visit)
+      if let r = result
+        each_type(r, visit)
+    Tuple(elements, _)
+      for e in elements
+        each_type(e, visit)
+
+fn each_types(ts: List[ast.Type]?, visit: fn(ast.Type))
+  if let list = ts
+    for t in list
+      each_type(t, visit)
+
+pub fn each_fn_type(f: FnDef, visit: fn(ast.Type))
+  each_params_type(f.params, visit)
+  if let r = f.result
+    each_type(r, visit)
+  if let b = f.body
+    each_block_type(b, visit)
+
+fn each_params_type(params: List[Param], visit: fn(ast.Type))
+  for p in params
+    if let t = p.ty
+      each_type(t, visit)
+    if let v = p.value
+      each_expr_type(v, visit)
+
+pub fn each_struct_type(s: StructDef, visit: fn(ast.Type))
+  for f in s.fields
+    each_type(f.ty, visit)
+    if let v = f.value
+      each_expr_type(v, visit)
+  if let vs = s.variants
+    for v in vs
+      for f in v.fields
+        each_type(f.ty, visit)
+  if let ms = s.methods
+    for m in ms
+      each_params_type(m.params, visit)
+      if let r = m.result
+        each_type(r, visit)
+
+fn each_block_type(b: Block, visit: fn(ast.Type))
+  for st in b.stmts
+    each_stmt_type(st, visit)
+
+fn each_stmt_type(st: Stmt, visit: fn(ast.Type))
+  match st
+    Let(_, _, ty, init, _, _, _, _)
+      if let t = ty
+        each_type(t, visit)
+      each_expr_type(init, visit)
+    Assign(target, value, _)
+      each_expr_type(target, visit)
+      each_expr_type(value, visit)
+    Update(target, _, value, _)
+      each_expr_type(target, visit)
+      if let v = value
+        each_expr_type(v, visit)
+    Return(value, _)
+      if let v = value
+        each_expr_type(v, visit)
+    ExprStmt(e, _) => each_expr_type(e, visit)
+    If(cond, then_block, else_block, _)
+      each_expr_type(cond, visit)
+      each_block_type(then_block, visit)
+      if let e = else_block
+        each_stmt_type(e, visit)
+    IfLet(_, init, then_block, else_block, _)
+      each_expr_type(init, visit)
+      each_block_type(then_block, visit)
+      if let e = else_block
+        each_stmt_type(e, visit)
+    While(cond, body, _, _, _)
+      each_expr_type(cond, visit)
+      each_block_type(body, visit)
+    For(_, header, body, _, _, _)
+      match header
+        Range(start, end, _, step)
+          each_expr_type(start, visit)
+          each_expr_type(end, visit)
+          if let s = step
+            each_expr_type(s, visit)
+        Each(iter, _) => each_expr_type(iter, visit)
+      each_block_type(body, visit)
+    Match(e, arms, _)
+      each_expr_type(e, visit)
+      each_arms_type(arms, visit)
+    Body(b) => each_block_type(b, visit)
+
+fn each_arms_type(arms: List[ast.Arm], visit: fn(ast.Type))
+  for arm in arms
+    if let g = arm.guard
+      each_expr_type(g, visit)
+    if let v = arm.value
+      each_expr_type(v, visit)
+    if let b = arm.body
+      each_stmt_type(b, visit)
+
+fn each_exprs_type(es: List[Expr], visit: fn(ast.Type))
+  for e in es
+    each_expr_type(e, visit)
+
+pub fn each_expr_type(e: Expr, visit: fn(ast.Type))
+  match e
+    Str(parts, _)
+      for p in parts
+        if let Interp(x, _) = p
+          each_expr_type(x, visit)
+    ArrayLit(es, _) => each_exprs_type(es, visit)
+    ArrayNew(t, length, _)
+      each_type(t, visit)
+      each_expr_type(length, visit)
+    TupleLit(es, _) => each_exprs_type(es, visit)
+    Ident(_, args, _) => each_types(args, visit)
+    Call(callee, args, type_args, _)
+      each_expr_type(callee, visit)
+      each_exprs_type(args, visit)
+      each_types(type_args, visit)
+    StructNew(_, args, type_args, base, _, _)
+      each_exprs_type(args, visit)
+      each_types(type_args, visit)
+      if let b = base
+        each_expr_type(b, visit)
+    Index(o, i, _)
+      each_expr_type(o, visit)
+      each_expr_type(i, visit)
+    SliceRange(o, start, end, _)
+      each_expr_type(o, visit)
+      if let s = start
+        each_expr_type(s, visit)
+      if let x = end
+        each_expr_type(x, visit)
+    Member(o, _, _) => each_expr_type(o, visit)
+    Binary(_, l, r, _)
+      each_expr_type(l, visit)
+      each_expr_type(r, visit)
+    Unary(_, x, _) => each_expr_type(x, visit)
+    Try(x, _) => each_expr_type(x, visit)
+    IfExpr(c, t, o, _)
+      each_expr_type(c, visit)
+      each_expr_type(t, visit)
+      if let x = o
+        each_expr_type(x, visit)
+    MatchExpr(s, arms, _)
+      each_expr_type(s, visit)
+      each_arms_type(arms, visit)
+    Lambda(params, result, value, body, _)
+      each_params_type(params, visit)
+      if let r = result
+        each_type(r, visit)
+      if let v = value
+        each_expr_type(v, visit)
+      if let b = body
+        each_block_type(b, visit)
+    RangeValue(start, end, step, _, _)
+      each_expr_type(start, visit)
+      each_expr_type(end, visit)
+      if let s = step
+        each_expr_type(s, visit)
+    In(value, items, collection, _, _)
+      each_expr_type(value, visit)
+      if let xs = items
+        each_exprs_type(xs, visit)
+      if let c = collection
+        each_expr_type(c, visit)
+    LabeledArg(_, v, _) => each_expr_type(v, visit)
+    SpreadArg(v, _) => each_expr_type(v, visit)
+    MutArg(t, _) => each_expr_type(t, visit)
+    FieldAt(o, _, _, _, _) => each_expr_type(o, visit)
+
+# fn largest[T](...) and fn Stack[T].push(...) are templates: each use with
+# new types makes a function of its own when it is checked.
+fn Analysis.add_generics(self, program: Program)
+  for f in program.funcs
+    if self.failed()
+      return
+    if f.type_params == null and f.owner_params == null
+      continue
+    let label = short_of(f.short_name, f.name)
+    if f.exported
+      self.fail("'\{label}' is called from JavaScript, so it cannot be generic", f.span)
+    if let existing = self.funcs.find(f.name)
+      if existing.builtin.len == 0
+        self.fail("duplicate function '\{f.name}'", f.span)
+    let params = List[string]()
+    params.extend(f.owner_params ?? List[string]())
+    params.extend(f.type_params ?? List[string]())
+    let ps = List[ParamInfo]()
+    for p in f.params
+      ps.push(ParamInfo(p.name, None, p.mutable, p.ty))
+    let info = FuncInfo(f.name, ps, None, node: f, generic: true, type_params: params, short_name: label, module_name: f.module_name, is_pub: f.is_pub, method_of: f.method_of, inline: f.is_inline)
+    if f.owner_params != null or f.method_of != null
+      # fn Stack[T].push, or fn Parser.fail[T]: a method of a plain struct
+      # with type parameters of its own.
+      let owner_name = f.method_of ?? ""
+      let owner = self.tables.structs.find(owner_name)
+      let owner_generic = if let o = owner then o.generic else false
+      if let own = f.owner_params
+        if not owner_generic
+          self.fail("'\{owner_name}' is not a generic struct", f.span)
+          return
+      elif owner_generic
+        if let o = owner
+          self.fail("write \{o.short_name}'s type parameters too: fn \{o.short_name}[\{o.type_params.join(", ")}].\{label}[...]", f.span)
+      if let own = f.owner_params
+        if let o = owner
+          let n = o.type_params.len
+          if n != own.len
+            self.fail("\{o.short_name} takes \{n} type parameter\{if n == 1 then "" else "s"}", f.span)
+      if not self.generic_methods.has(owner_name)
+        self.generic_methods[owner_name] = Map[string, FuncInfo]()
+      let table = self.generic_methods[owner_name]
+      if table.has(label)
+        self.fail("duplicate method '\{owner_name}.\{label}'", f.span)
+      table[label] = info
+    else
+      self.funcs[f.name] = info
+      if f.global_ns
+        self.global_names.funcs[label] = info
+
+fn Analysis.add_function(self, f: FnDef)
+  if f.type_params != null or f.owner_params != null
+    return
+  let name = if f.global_ns then f.short_name else f.name
+  if self.arena_builtins.has(name) or SIMD_BUILTINS.has(name)
+    self.fail("'\{f.short_name}' is a built-in function", f.span)
+  if let existing = self.funcs.find(f.name)
+    if existing.builtin.len == 0
+      self.fail("duplicate function '\{f.name}'", f.span)
+  let label = short_of(f.short_name, f.name)
+  # An extern's types are as written: link.js does not rename them.
+  let mod_name = if f.is_extern then "" else f.module_name
+  let names = Set[string]()
+  let params = List[ParamInfo]()
+  for p in f.params
+    if not names.add(p.name)
+      self.fail("duplicate parameter '\{p.name}'", p.span)
+    let t = if let written = p.ty then self.tables.resolve(written, mod_name, None) else Type.I32
+    if p.mutable
+      if let Tuple(_) = t
+        self.fail("a mut parameter cannot be a tuple; return the new tuple instead", p.span)
+    params.push(ParamInfo(p.name, t, p.mutable))
+  mut has_mut = false
+  for p in params
+    if p.mutable
+      has_mut = true
+  let ret = if let r = f.result then self.tables.resolve(r, mod_name, None) else Type.Void
+  let exported = f.exported or f.short_name == "main" or f.name == "main"
+  if has_mut and (exported or f.is_extern)
+    self.fail("\{if f.is_extern then "extern" else "exported"} fn '\{label}' cannot take mut parameters", f.span)
+  if f.is_inline and exported
+    self.fail("'\{label}' is called from JavaScript, so it cannot be inline", f.span)
+  let all = [ret].to_list()
+  for p in params
+    all.push(p.ty ?? Type.Void)
+  if exported
+    for p in params
+      if let Tuple(_) = p.ty ?? Type.Void
+        self.fail("'\{label}' is called from JavaScript, so its parameter '\{p.name}' cannot be a tuple; take its values as separate parameters", f.span)
+        break
+    for t in all
+      if let Slice(_, _) = t
+        self.fail("\{type_name(t)} cannot cross the JavaScript boundary directly", f.span)
+        break
+    for t in all
+      if is_vector(t)
+        self.fail("\{type_name(t)} cannot cross the JavaScript boundary directly. Share a buffer offset and length instead.", f.span)
+        break
+    for t in all
+      self.assert_boundary_func(t, f.span)
+    # A missing number has no JavaScript form: a T? crosses only as a
+    # reference that may be null.
+    for t in all
+      if let Struct(n) = t
+        if n.starts_with("$std.Option[") and null_rep_inner(t) == null
+          self.fail("\{type_name(t)} cannot cross the JavaScript boundary; only a string, struct, array, function value, or Extern can be missing there", f.span)
+          break
+  if f.is_extern
+    for p in params
+      self.assert_host_type(unwrap_nullable(repr_type(p.ty ?? Type.Void)), p.name, f.span)
+    if ret != Type.Void
+      self.assert_host_type(unwrap_nullable(repr_type(ret)), "return", f.span)
+  # A function value goes to JavaScript as a JS function, and comes back as one.
+  mut crosses = false
+  if exported or f.is_extern
+    for t in all
+      if let Func(_, _) = unwrap_nullable(repr_type(t))
+        crosses = true
+  let info = FuncInfo(f.name, params, ret, node: f, is_extern: f.is_extern, is_async: f.is_async, crosses_fn: crosses, import_module: if f.import_module.len > 0 then f.import_module else "env", exported: exported, is_pub: f.is_pub or exported, global_ns: f.global_ns, module_name: f.module_name, short_name: label, method_of: f.method_of, inline: f.is_inline, has_mut: has_mut)
+  self.funcs[f.name] = info
+  if f.module_name == "$std"
+    # std string_split is the method s.split; strings_join is parts.join;
+    # i32_cmp is n.cmp.
+    for owner in ["strings", "string", "i32", "i64", "u32", "u64", "f64", "f32", "bool"]
+      if label.starts_with(owner + "_") and label.len > owner.len + 1
+        let key = if owner == "strings" then "string[]" else owner
+        self.method_table(key)[label[owner.len + 1..]] = info
+        break
+  if let owner = f.method_of
+    let table = self.method_table(owner)
+    if table.has(label)
+      self.fail("duplicate method '\{owner}.\{label}'", f.span)
+    table[label] = info
+  if f.global_ns
+    if self.global_names.funcs.has(label) or self.funcs.has(label) and label != f.name
+      self.fail("duplicate global fn '\{label}'", f.span)
+    if is_reserved_global(label)
+      self.fail("'\{label}' is reserved", f.span)
+    self.global_names.funcs[label] = info
+
+fn Analysis.method_table(self, owner: string) -> Map[string, FuncInfo]
+  if let t = self.methods.find(owner)
+    return t
+  let t = Map[string, FuncInfo]()
+  self.methods[owner] = t
+  t
+
+fn fits_boundary(x: Type) -> bool
+  if is_numeric(x)
+    return true
+  match x
+    Bool, Str, Extern, Enum(_), Struct(_), Array(_, _) => true
+    _ => false
+
+# A function value can cross to JavaScript when what it takes and gives
+# can: numbers, bools, strings, Extern, plain enums, structs and arrays.
+pub fn Analysis.assert_boundary_func(self, t: Type, span: Span)
+  if let Func(params, ret) = unwrap_nullable(repr_type(t))
+    let all = List[Type]()
+    all.extend(params)
+    all.push(ret)
+    for x in all
+      let u = unwrap_nullable(repr_type(x))
+      if u != Type.Void and not fits_boundary(u)
+        self.fail("a function value (\{type_name(t)}) cannot cross to JavaScript: it takes or gives \{type_name(u)}, and only numbers, bools, strings, Extern, enums, structs, and arrays can", span)
+        return
+
+pub fn Analysis.assert_host_type(self, t: Type, label: string, span: Span)
+  if let Func(_, _) = unwrap_nullable(repr_type(t))
+    self.assert_boundary_func(t, span)
+    return
+  let ok = match t
+    Bool, Str, Extern => true
+    _ => is_numeric(t)
+  if not ok
+    self.fail("extern \{label}: type \{type_name(t)} cannot cross the JS boundary (use a number type, bool, string, or Extern)", span)
+
+fn conversion_hint(from: Type, to: Type) -> string
+  if not is_numeric(from) or not is_numeric(to) or type_equals(from, to)
+    return ""
+  ". Convert with \{type_name(to)}(...)"
+
+fn Analysis.add_vars(self, program: Program, folding: ConstFolding, runtime: Runtime)
+  for i, v in program.vars
+    if self.failed()
+      return
+    let annotated = if let t = v.ty then self.resolve(t, v.module_name) else runtime.inferred[i]
+    mut folded: (Folded, Expr)? = None
+    if not runtime.init[i]
+      folded = folding.fold(v.init, annotated, v.module_name, false)
+      folding.raise()
+      if self.failed()
+        return
+    let init_type = if let Some((f, _)) = folded then f.ty else annotated ?? Type.I32
+    let t = annotated ?? init_type
+    if not is_assignable(init_type, t)
+      self.fail("variable type mismatch: \{type_name(init_type)} into \{type_name(t)}\{conversion_hint(init_type, t)}", v.span)
+    if is_vector(t) or t == Type.Void
+      self.fail("a global cannot hold \{type_name(t)}", v.span)
+    if v.global_ns and is_reserved_global(v.short_name)
+      self.fail("'\{v.short_name}' is reserved", v.span)
+    let literal = if let Some((_, node)) = folded then self.literal_init(node, t, v.span) else zero_init(t)
+    let rec = VarInfo(v.gid, v.short_name, t, true, v.is_pub, v.global_ns, v.module_name, literal)
+    if folded == null and is_non_null_ref(t)
+      rec.store_type = as_nullable(t)
+      rec.non_null_read = true
+    if v.global_ns
+      if self.global_names.vars.has(v.short_name) or self.global_names.consts.has(v.short_name)
+        self.fail("duplicate global '\{v.short_name}'", v.span)
+      self.global_names.vars[v.short_name] = rec
+    else
+      for r in self.var_list
+        if r.gid == rec.gid
+          self.fail("duplicate '\{v.short_name}'", v.span)
+    self.var_list.push(rec)
+
+fn Analysis.module_of(self, mod_name: string, table: ModuleNames) -> ModuleInfo
+  let m = ModuleInfo(mod_name, structs: table.structs, aliases: table.aliases)
+  for short, full in table.funcs
+    if short.len == 0
+      continue
+    if let info = self.funcs.find(full)
+      m.funcs[short] = info
+  for short, full in table.consts
+    if let c = self.consts.find(full)
+      m.consts[short] = c
+  for short, gid in table.vars
+    for r in self.var_list
+      if r.gid == gid
+        m.vars[short] = r
+        break
+  m

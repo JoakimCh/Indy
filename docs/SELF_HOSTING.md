@@ -140,6 +140,24 @@ It does not rename type names inside a module's tree, as `link.js` does, since t
 
 - **A fix: the entry file's struct no longer takes a library type's place in another module.** The entry file's structs keep their short names, so with a `struct Names` in `link_main.indy`'s import chain, `Names()` in the lexer, meaning the library's, found the entry's struct instead. In a module or an imported file, a name that both the entry file and the library define now means the library's.
 
+## Analysis
+
+Next comes [`analyze.indy`](../selfhost/analyze.indy), `analyze.js` in Indy: it gathers the program's structs, enums, interfaces and generic templates, resolves every field's type and lays out each enum with values (a tag, the values all variants share, then each variant's own, split into a struct per variant when that is smaller), folds the consts, decides which globals start from a literal and which get an init function, orders the named memories, and records every function's signature, methods and module table. The pieces it stands on came with it:
+
+- [`tables.indy`](../selfhost/tables.indy): the records of structs and their fields, and the resolver. A type name is looked up through its module's map of names from the linker, since the tree is not rewritten; an `extern fn`'s types are not, as `link.js` leaves them alone. Generic instances are made and laid out as they are named, as `types.js` does.
+- [`const_fold.indy`](../selfhost/const_fold.indy): the constant folder. A value keeps its bits as its type has them, so an `i32` wraps to 32 bits, a `u64` divides and compares unsigned, and `>>>` shifts zeros in, as the BigInts of `const-fold.js` do.
+- [`builtins.indy`](../selfhost/builtins.indy) and [`simd.indy`](../selfhost/simd.indy): the built-in functions, in the same order, so a suggestion for a misspelled name picks the same one.
+- [`suggest.indy`](../selfhost/suggest.indy): "did you mean".
+
+`analyze.js` throws at its first mistake. The Indy analysis keeps the first one and goes on with a stand-in type, and stops at the next step; where `analyze.js` catches a folding error to decide that a global needs an init function, the folder keeps its own error, which the analysis looks at and clears.
+
+`scripts/test_selfhost_analyze.mjs` analyzes every test, example and selfhost file both ways, with and without its test blocks, plus 82 small programs written to hit each mistake and corner (cyclic consts, unsigned and float folding, const tables, shared memories, the JavaScript boundary), and compares what each learns: 994 programs, all the same, in about six seconds.
+
+### What analysis asked for
+
+- **`else None` makes a `T?`**, as `else null` already did: `if ok then n else None` is an `i32?`. A bare `None` could not tell which Option it was, though the other branch said.
+- Two things the port worked around: no `import ... as` for one name (the analysis has both the written `Type` of `ast.indy` and the resolved one of `types.indy`, so it imports `ast` whole and writes `ast.Type`), and a `return` cannot end a `=>` arm of a `match` that gives a value. A `match` statement whose `=>` arms give values silently drops them, which cost one bug in the test bridge; a warning for a value no one uses would have caught it.
+
 ## What stays in JavaScript
 
 The compiler becomes a Wasm module with one job: source text in, a module's bytes and a list of errors out. These stay in JavaScript:
@@ -181,7 +199,7 @@ Each step is checked against the JavaScript compiler, which stays the reference 
 2. **Parser and formatter.** Done: [the parser](#the-parser) gives the same tree as `parser.js`, or the same error, and [the formatter](#the-formatter) the same text as `format.js`, on every file and on changed copies. The tree has no node ids yet: they come with the checker, which is what needs them.
 3. **Assembler.** Done: [the assembler](#the-assembler) makes byte-identical modules, fed the JavaScript compiler's IR.
 4. **IR passes** (cleanup, optimize, tail calls). Done: [the passes](#the-ir-passes) leave byte-identical modules, fed the IR the JavaScript passes are fed.
-5. **Checker and emitters**, the largest step. Check: byte-identical modules for every test, example and fuzz program (the fuzzers already make programs by the thousand). Started: [the linker](#the-linker) links every program as `link.js` does.
+5. **Checker and emitters**, the largest step. Check: byte-identical modules for every test, example and fuzz program (the fuzzers already make programs by the thousand). Started: [the linker](#the-linker) links every program as `link.js` does, and [analysis](#analysis) learns what `analyze.js` does.
 6. **Self-build.** The JavaScript compiler builds `indy.wasm`; `indy.wasm` builds itself; the two outputs must be identical. From then on the Wasm compiler is the default, and the JavaScript one is kept as long as the tests still compare against it.
 
 Byte-identical output is a strict test, but the cheapest one to read: any difference is a bug in one of the two, and the first differing byte points at it.

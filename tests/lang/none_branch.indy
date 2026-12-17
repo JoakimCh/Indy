@@ -1,0 +1,14 @@
+fn half(n: i32) -> i32?
+  if n % 2 == 0 then n / 2 else None
+
+fn main()
+  let a = if true then 5 else None
+  print(a ?? 0)
+  let b = if false then "x" else None
+  print(b ?? "none")
+  let c = match 3
+    1 => None
+    _ => 7
+  print(c ?? 0)
+  print(half(8) ?? -1)
+  print(half(7) ?? -1)

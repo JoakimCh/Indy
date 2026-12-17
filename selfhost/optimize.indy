@@ -3,7 +3,7 @@
 # callers, structs that never leave a function become locals, multiplying
 # by a constant becomes shifts, and a function that returns a small struct
 # it has just made returns the numbers instead.
-from types import Type, as_nullable, unwrap_nullable, null_rep_inner
+from types import Type, as_nullable, unwrap_nullable, null_rep_inner, ref_needs_init, is_ref_type
 from ops import OP_CALL, OP_REF_FUNC, OP_LOCAL_GET, OP_LOCAL_SET, OP_LOCAL_TEE, OP_BLOCK, OP_LOOP, OP_IF, OP_END, OP_BR, OP_BR_IF, OP_BR_TABLE, OP_RETURN, OP_DROP, OP_STRUCT_NEW, OP_STRUCT_GET, OP_REF_AS_NON_NULL, OP_UNREACHABLE, OP_I32_CONST, OP_I64_CONST, OP_F32_CONST, OP_F64_CONST, OP_REF_NULL, OP_I32_MUL, OP_I64_MUL, OP_I32_ADD, OP_I64_ADD, OP_I32_SUB, OP_I64_SUB, OP_I32_SHL, OP_I64_SHL
 from ir import Pos, X, Ins, Field, HeapKind, HeapType, Local, Func
 from cleanup import opens, is_local, x_int, x_ints, int_ins, cleanup_function
@@ -51,20 +51,6 @@ fn call_sites(functions: List[Func]) -> CallSites
       elif ins.op == OP_REF_FUNC
         out.taken.add(x_name(ins))
   out
-
-# A type a local holds a reference in that must be set before Wasm lets it
-# be read: a struct, an array, a function value or a tuple.
-pub fn ref_needs_init(t: Type) -> bool
-  if null_rep_inner(t) != null
-    return false
-  match t
-    Struct(_), Array(_, _), Func(_, _), Tuple(_) => true
-    _ => false
-
-pub fn is_ref_type(t: Type) -> bool
-  match unwrap_nullable(t)
-    Struct(_), Array(_, _), Str, Extern, Func(_, _) => true
-    _ => false
 
 # The Wasm number kind of a type: "i32", "i64", "f32", "f64", or another
 # kind's name (src/compiler/types.js wasmKind).

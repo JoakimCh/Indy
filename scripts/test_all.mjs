@@ -28,6 +28,7 @@ run("scripts/test_selfhost.mjs");
 run("scripts/test_selfhost_asm.mjs");
 run("scripts/test_selfhost_passes.mjs");
 run("scripts/test_selfhost_link.mjs");
+run("scripts/test_selfhost_analyze.mjs");
 run("scripts/test_generated.mjs");
 run("scripts/test_fuzz.mjs");
 run("scripts/test_crash_fuzz.mjs");
