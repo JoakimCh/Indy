@@ -131,6 +131,8 @@ pub struct Node
   conversion: bool = false
   # a name or call made by the compiler, which may reach private parts,
   internal: bool = false
+  # A `for (k, v) in m` over a Map: its let says how to get both.
+  over_map: bool = false
   # a match made from x in [...] (membership),
   membership: bool = false
   # an argument named for its place (implicit), arguments filled in,
@@ -520,6 +522,13 @@ pub fn pattern_node(p: Pattern) -> Node
         for x in found
           n.list2.push(if let q = x then pattern_node(q) else missing_node())
         n.flag = true
+      return n
+    IfLet(name, s)
+      # flag2: an if let's name, for the message when the value is no Option.
+      let n = make(K.PVariant, s)
+      n.name = "Some"
+      n.names = [name].to_list()
+      n.flag2 = true
       return n
   MISSING
 

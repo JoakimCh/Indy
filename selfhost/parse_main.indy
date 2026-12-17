@@ -249,6 +249,7 @@ fn pattern_text(p: Pattern) -> string
     Tuple(elements, s) => node("tuple", fields().add("elements", patterns_text(elements)).add("span", span_text(s)))
     Bind(name, s) => node("bind", fields().add("name", quote(name)).add("span", span_text(s)))
     Variant(name, bindings, sub, s) => node("variant", fields().add("name", quote(name)).maybe_names("bindings", bindings).maybe_sub(sub).add("span", span_text(s)))
+    IfLet(name, s) => node("variant", fields().add("name", quote("Some")).maybe_names("bindings", [name].to_list()).maybe_sub(null).add("span", span_text(s)))
 
 fn Fields.maybe_sub(self, sub: List[Pattern?]?) -> Fields
   if let found = sub

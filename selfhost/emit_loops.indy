@@ -1,16 +1,182 @@
-# Wasm for loops: while, for over a range, and for over a collection
-# (src/compiler/emit-loops.js).
+# Wasm for loops: while, for over ranges, arrays, slices, strings, Lists,
+# Maps and Sets, with hoisting and unrolling (src/compiler/emit-loops.js).
+from ast import Span
+from types import Type, type_name, conversion_hint, is_linear_view, storage_stride, storage_value_type
 import ins
-from node import Node, K
-from ctx import err
-from state import St, LoopInfo
-from emit_expr import emit_expr
-from emit_stmt import Cx
+from node import Node, K, make
+from ctx import Ctx, Env, Hit, err, lookup_name
+from check import enum_of, index_method
+from check_expr import type_of
+from rewrite import become_method_call, member
+from state import St, LoopInfo, SliceFacts, Range
+from emit_expr import emit_expr, add_value_local, set_value_local, unbox_tuple
+from emit_memory import const_of, const_table_of, const_value, emit_slice_length, non_negative, emit_view_load
+from emit_stmt import Cx, save_binding, restore_binding
 
 pub const UNROLL_WHILE = false
 
+# Full unrolling of `for i in A..B` when A and B are known and the counter
+# picks const-table entries or linear-memory slots. Those then become
+# literals and fixed offsets, as in Clang's output for the same loops.
+pub const UNROLL_MAX_TRIPS = 64
+pub const UNROLL_BUDGET = 8000
+# What a build that favors small code allows (SMALL in optimize.js).
+const SMALL_UNROLL_BUDGET = 0
+
+# ---- Walking the tree
+
+# The nodes right below n.
+fn children(x: Node) -> List[Node]
+  let out = List[Node]()
+  for c in [x.a, x.b, x.c]
+    if let y = c
+      out.push(y)
+  out.extend(x.list)
+  out.extend(x.list2)
+  out
+
+# Names passed as `mut name` anywhere inside n.
+fn collect_mut_args(n: Node?, out: Set[string])
+  let Some(x) = n else return
+  if x.kind == K.MutArg and x.target().kind == K.Ident
+    out.add(x.target().name)
+  for y in children(x)
+    collect_mut_args(y, out)
+
+# The statements of a block, or of the one statement an else holds.
+fn stmts_of(n: Node?) -> List[Node]
+  let Some(x) = n else return List[Node]()
+  if x.kind == K.Block
+    return x.list
+  [x].to_list()
+
+# A statement's then block, else block or body, as JavaScript's keys name
+# them: thenBlock and elseBlock of an if, body of a loop.
+fn then_block(s: Node) -> Node?
+  if s.kind == K.If or s.kind == K.IfLet then s.b else None
+
+fn else_block(s: Node) -> Node?
+  if s.kind == K.If or s.kind == K.IfLet then s.c else None
+
+fn loop_body(s: Node) -> Node?
+  if s.kind == K.While or s.kind == K.For then s.b else None
+
+pub fn collect_assigned(stmts: List[Node], out: Set[string])
+  for s in stmts
+    collect_mut_args(s, out)
+  collect_assigned_here(stmts, out)
+
+fn collect_assigned_here(stmts: List[Node], out: Set[string])
+  for s in stmts
+    if s.kind == K.Let and s.name.len > 0
+      out.add(s.name)
+    if (s.kind == K.Assign or s.kind == K.Update) and s.target().kind == K.Ident
+      out.add(s.target().name)
+    if let b = loop_body(s)
+      collect_assigned_here(b.list, out)
+    if let b = then_block(s)
+      collect_assigned_here(b.list, out)
+    if let b = else_block(s)
+      collect_assigned_here(stmts_of(b), out)
+    if s.kind == K.Match
+      for arm in s.list
+        collect_assigned_here(stmts_of(arm.c), out)
+
+fn expr_is_invariant(e: Node, assigned: Set[string], env: Env, ctx: Ctx) -> bool
+  if e.kind == K.IntLit or e.kind == K.FloatLit
+    return true
+  if e.kind != K.Ident or assigned.has(e.name)
+    return false
+  # Calls in the loop can change globals. Only locals and constants are safe.
+  match lookup_name(e.name, env, ctx)
+    Local, Const(_) => true
+    _ => false
+
+struct Hoisting
+  assigned: Set[string]
+  temps: Map[string, i32] = Map[string, i32]()
+  hoisted: List[i32] = List[i32]()
+
+# The parts of an expression JavaScript's hoisting looks into: left, right,
+# expr, object, index, cond, init, value and length.
+fn hoist_parts(e: Node) -> List[Node]
+  let out = List[Node]()
+  let add = fn(n: Node?)
+    if let x = n
+      out.push(x)
+  match e.kind
+    Binary, Index
+      add(e.a)
+      add(e.b)
+    Unary, Try, Member, SliceRange, FieldAt, IfExpr, ArrayNew, In, LabeledArg, SpreadArg, Lambda => add(e.a)
+    _ => 0
+  out
+
+fn hoist_expr(e: Node?, h: Hoisting, st: St)
+  let Some(expr) = e else return
+  let env = st.env
+  let ctx = st.ctx
+  if expr.kind == K.Call and expr.callee().kind == K.Ident and not h.assigned.has(expr.callee().name)
+    if let Func(f) = lookup_name(expr.callee().name, env, ctx)
+      let args = expr.args()
+      mut all = true
+      for a in args
+        if not expr_is_invariant(a, h.assigned, env, ctx)
+          all = false
+      if f.convert != None and args.len == 1 and all
+        let t = type_of(expr, env, ctx, None)
+        let arg = args[0]
+        let key = "\{f.name}:\{arg.kind}:\{arg.name}:\{arg.raw}:\{arg.num}"
+        # The same expression may be emitted again, in a loop copied out by
+        # unrolling: a temp from an earlier copy holds an old value.
+        st.hoisted.remove(expr.id)
+        mut idx = -1
+        if let known = h.temps.find(key)
+          idx = known
+        else
+          idx = st.add_local("$hoist\{st.locals.len}", t, false, 0)
+          emit_expr(expr, env, st, t)
+          st.body.push(ins.set(idx))
+          h.temps[key] = idx
+        st.hoisted[expr.id] = idx
+        h.hoisted.push(expr.id)
+        return
+  for part in hoist_parts(expr)
+    hoist_expr(part, h, st)
+  if expr.kind == K.Call or expr.kind == K.StructNew
+    for a in expr.list
+      hoist_expr(if a.kind == K.LabeledArg then a.a else Some(a), h, st)
+  if expr.kind == K.ArrayLit or expr.kind == K.TupleLit
+    for x in expr.list
+      hoist_expr(x, h, st)
+
+# A statement's expr, init, value and cond, as JavaScript's keys name them.
+fn stmt_parts(s: Node) -> List[Node]
+  let out = List[Node]()
+  match s.kind
+    ExprStmt, Let, Return, If, IfLet, Match
+      if let x = s.a
+        out.push(x)
+    Assign, Update
+      if let x = s.b
+        out.push(x)
+    _ => 0
+  out
+
+# Gives the ids of the expressions hoisted, to forget once the loop is
+# emitted.
 pub fn hoist_while_invariants(stmt: Node, st: St) -> List[i32]
-  List[i32]()
+  let assigned = Set[string]()
+  let block = stmt.b ?? stmt
+  collect_assigned(block.list, assigned)
+  let h = Hoisting(assigned)
+  hoist_expr(stmt.cond(), h, st)
+  for s in block.list
+    if s.kind == K.While or s.kind == K.For
+      continue
+    for part in stmt_parts(s)
+      hoist_expr(part, h, st)
+  h.hoisted
 
 pub fn emit_unrolled_while(stmt: Node, st: St, cx: Cx) -> bool
   false
@@ -63,8 +229,747 @@ pub fn emit_rotated_while(stmt: Node, st: St, cx: Cx) -> LoopInfo
   st.pop_label()
   l
 
+fn header(stmt: Node) -> Node
+  stmt.a ?? stmt
+
+fn index_name(stmt: Node) -> string?
+  let h = header(stmt)
+  if h.kind == K.EachHeader and h.flag then Some(h.text) else None
+
+# Branching out of the body on continue still runs the loop's increment.
+# extra: blocks opened between the loop and its body.
+fn emit_for_body(stmt: Node, st: St, cx: Cx, slice_range: SliceFacts?, extra: i32)
+  let body = st.body
+  body.push(ins.block(None))
+  st.push_label("continue")
+  st.loops.push(LoopInfo(stmt.text, st.label_stack.len - 3 - extra, st.label_stack.len - 1, slice_range: slice_range))
+  let bindings = [stmt.name].to_list()
+  if let n = index_name(stmt)
+    bindings.push(n)
+  st.check_block(stmt.b ?? stmt, cx.expected_return, bindings, false)
+  st.loops.pop()
+  st.pop_label()
+  body.push(ins.end())
+
+fn non_negative_literal(e: Node?) -> i64?
+  let Some(x) = e else return None
+  if x.kind != K.IntLit or u64(x.raw) >= u64(2147483648)
+    return None
+  let v = i64(i32(x.raw))
+  if v >= 0 then Some(v) else None
+
+fn is_slice(t: Type?) -> bool
+  match t
+    Some(Slice(_, _)) => true
+    _ => false
+
+# A nonnegative literal start and an exclusive length bound prove direct
+# indexing. len - k covers offsets through k, while len / stride covers
+# all fields in a complete record: i * stride + offset, offset < stride.
+fn slice_range_of(stmt: Node, st: St) -> SliceFacts?
+  let h = header(stmt)
+  let end = h.b ?? h
+  if not st.tools.optimize or non_negative_literal(h.a) == None
+    return None
+  let adjusts = end.kind == K.Binary and (end.op == "-" or end.op == "/")
+  let adjustment = if adjusts then non_negative_literal(end.b) else Some(i64(0))
+  let Some(adj) = adjustment else return None
+  if adjusts and end.op == "/" and adj == 0
+    return None
+  let length = if adjusts then end.left() else end
+  if length.kind != K.Member or length.name != "len" or length.object().kind != K.Ident
+    return None
+  let name = length.object().name
+  if name == stmt.name or not is_slice(st.env.types.find(name)) or (st.mutable_locals.find(name) ?? false)
+    return None
+  let assigned = Set[string]()
+  collect_assigned((stmt.b ?? stmt).list, assigned)
+  if assigned.has(stmt.name)
+    return None
+  let stride = if adjusts and end.op == "/" then adj else 1
+  let max_offset = if adjusts and end.op == "/" then stride - 1 else adj
+  Some(SliceFacts(st.local_index.find(name) ?? -1, -1, stride, max_offset))
+
+# Rough code size after expansion: mut-parameter calls and known nested
+# loops count in full.
+fn ast_size(n: Node?, st: St, seen: Set[string]) -> i64
+  let Some(x) = n else return 0
+  mut size: i64 = 1
+  if x.kind == K.Call and x.callee().kind == K.Ident
+    if let f = st.ctx.funcs.find(x.callee().name)
+      if (f.inline or f.has_mut) and not seen.has(f.name)
+        if let def = f.node
+          seen.add(f.name)
+          size += ast_size(st.ctx.node_of_def(def).body, st, seen)
+          seen.remove(f.name)
+  mut factor: i64 = 1
+  if x.kind == K.For and header(x).kind == K.RangeHeader
+    let a = const_value(header(x).a ?? x, st.env, st)
+    let b = const_value(header(x).b ?? x, st.env, st)
+    if let lo = a
+      if let hi = b
+        if hi > lo
+          factor = hi - lo
+  size += ast_size(x.a, st, seen)
+  size += (if x.kind == K.For or x.kind == K.While then factor else 1) * ast_size(x.b, st, seen)
+  size += ast_size(x.c, st, seen)
+  for y in x.list
+    size += ast_size(y, st, seen)
+  for y in x.list2
+    size += ast_size(y, st, seen)
+  size
+
+# True if a break or continue in these statements would target this loop.
+# Inside a nested loop (inner holds the labels of those loops), only a
+# break or continue naming another loop leaves this one.
+fn exits_loop(stmts: List[Node], inner: Set[string]?) -> bool
+  for s in stmts
+    if s.kind == K.Break or s.kind == K.Continue
+      if s.text.len > 0
+        if let labels = inner
+          if not labels.has(s.text)
+            return true
+        else
+          return true
+      elif inner == None
+        return true
+      continue
+    if s.kind == K.While or s.kind == K.For
+      let labels = Set[string]()
+      if let outer = inner
+        for l in outer
+          labels.add(l)
+      if s.text.len > 0
+        labels.add(s.text)
+      if exits_loop((s.b ?? s).list, labels)
+        return true
+      continue
+    for b in [then_block(s), else_block(s), loop_body(s)]
+      if exits_loop(stmts_of(b), inner)
+        return true
+    if s.kind == K.Match
+      for arm in s.list
+        if exits_loop(stmts_of(arm.c), inner)
+          return true
+  false
+
+fn mentions(n: Node?, names: Set[string]) -> bool
+  let Some(x) = n else return false
+  if x.kind == K.Ident and names.has(x.name)
+    return true
+  for y in children(x)
+    if mentions(y, names)
+      return true
+  false
+
+fn is_address_builtin(name: string) -> bool
+  name.starts_with("load_") or name.starts_with("store_")
+
+# True if the counter (or a name computed from it) selects a const-table
+# entry, a view or slice element, or a load/store address. Views declared
+# inside the body count too.
+fn indexes_with(stmts: List[Node], names: Set[string], st: St) -> bool
+  let views = Set[string]()
+  let is_view = fn(name: string) -> bool
+    if views.has(name)
+      return true
+    if let t = st.env.types.find(name)
+      return is_linear_view(t)
+    false
+  let visit_expr = fn(n: Node?) -> bool => selects(n, names, is_view, st)
+  visit_stmts(stmts, views, visit_expr)
+
+fn selects(n: Node?, names: Set[string], is_view: fn(string) -> bool, st: St) -> bool
+  let Some(x) = n else return false
+  if x.kind == K.Index and mentions(x.b, names) and x.object().kind == K.Ident
+    if is_view(x.object().name) or const_table_of(x.object(), st.env, st.ctx) != None
+      return true
+  if x.kind == K.Call and x.callee().kind == K.Ident and is_address_builtin(x.callee().name) and x.list.len > 0 and mentions(x.list[0], names)
+    return true
+  for y in children(x)
+    if selects(y, names, is_view, st)
+      return true
+  false
+
+fn visit_stmts(stmts: List[Node], views: Set[string], visit_expr: fn(Node?) -> bool) -> bool
+  for s in stmts
+    if s.kind == K.Let and s.name.len > 0
+      let init = s.init()
+      if init.kind == K.Call and init.callee().kind == K.Ident and init.callee().name.starts_with("view_")
+        views.add(s.name)
+    let parts = List[Node?]()
+    match s.kind
+      ExprStmt, Let, Return, If, IfLet, While, For, Match => parts.push(s.a)
+      Assign, Update
+        parts.push(s.a)
+        parts.push(s.b)
+      _ => 0
+    for p in parts
+      if visit_expr(p)
+        return true
+    for b in [then_block(s), else_block(s), loop_body(s)]
+      if b != None and visit_stmts(stmts_of(b), views, visit_expr)
+        return true
+  false
+
+# The counter, plus `let` names computed from it, in statement order.
+fn counter_names(stmts: List[Node], name: string) -> Set[string]
+  let names = Set[string]()
+  names.add(name)
+  add_counter_names(stmts, names)
+  names
+
+fn add_counter_names(stmts: List[Node], names: Set[string])
+  for s in stmts
+    if s.kind == K.Let and s.name.len > 0 and not s.flag and mentions(s.a, names)
+      names.add(s.name)
+    for b in [then_block(s), else_block(s), loop_body(s)]
+      if b != None
+        add_counter_names(stmts_of(b), names)
+
+fn try_unroll_range(stmt: Node, st: St, cx: Cx) -> bool
+  let env = st.env
+  let h = header(stmt)
+  let Some(first) = const_value(h.a ?? h, env, st) else return false
+  let Some(last) = const_value(h.b ?? h, env, st) else return false
+  mut step: i64 = 1
+  if let s = h.c
+    let Some(v) = const_value(s, env, st) else return false
+    step = v
+  if step == 0
+    return false
+  let values = List[i64]()
+  mut k = first
+  while (if step > 0 then k < last else k > last) or (h.flag and k == last)
+    values.push(k)
+    if values.len > UNROLL_MAX_TRIPS
+      return false
+    k += step
+  let trips = values.len
+  if trips < 1
+    return false
+  let block = stmt.b ?? stmt
+  if exits_loop(block.list, None)
+    return false
+  let assigned = Set[string]()
+  collect_assigned(block.list, assigned)
+  if assigned.has(stmt.name)
+    return false
+  let budget = if st.tools.small then SMALL_UNROLL_BUDGET else UNROLL_BUDGET
+  if ast_size(block, st, Set[string]()) * i64(trips) > i64(budget)
+    return false
+  if not indexes_with(block.list, counter_names(block.list, stmt.name), st)
+    return false
+  let saved = save_binding(st, stmt.name)
+  let idx = st.add_local(stmt.name, Type.I32, false, stmt.span)
+  env.types[stmt.name] = Type.I32
+  for v in values
+    st.body.push(ins.i32c(i32(v)))
+    st.body.push(ins.set(idx))
+    st.const_locals[idx] = v
+    st.check_block(block, cx.expected_return, [stmt.name].to_list(), false)
+  st.const_locals.remove(idx)
+  restore_binding(st, stmt.name, saved)
+  true
+
 pub fn emit_for_range(stmt: Node, st: St, cx: Cx)
-  err("not yet: for over a range", stmt.span)
+  let env = st.env
+  let body = st.body
+  let h = header(stmt)
+  let start = h.a ?? h
+  let end = h.b ?? h
+  for bound in [start, end]
+    let t = st.ty(bound, None)
+    if t != Type.I32
+      err("a for range counts in i32, got \{type_name(t)}\{conversion_hint(t, Type.I32)}", if bound.span != 0 then bound.span else stmt.span)
+  let step = range_step(stmt, st)
+  if st.tools.optimize and try_unroll_range(stmt, st, cx)
+    return
+  let Some(step_value) = step else
+    emit_runtime_step_range(stmt, st, cx)
+    return
+  if step_value != 1 or h.flag
+    emit_stepped_range(stmt, st, cx, step_value)
+    return
+  let slice_range = slice_range_of(stmt, st)
+  let saved = save_binding(st, stmt.name)
+  let end_local = st.add_local("$end\{st.locals.len}", Type.I32, false, 0)
+  st.emit(start, None)
+  st.emit(end, None)
+  body.push(ins.set(end_local))
+  let idx = st.add_local(stmt.name, Type.I32, true, stmt.span)
+  st.mark_loop_var(stmt.name)
+  env.types[stmt.name] = Type.I32
+  body.push(ins.set(idx))
+  let rotate = st.tools.optimize
+  if rotate and non_negative(start, env, st)
+    # The counter runs from start up to end, so it stays non-negative
+    # unless the body assigns it.
+    let assigned = Set[string]()
+    collect_assigned((stmt.b ?? stmt).list, assigned)
+    if not assigned.has(stmt.name)
+      st.non_neg_locals.add(idx)
+  # A counter between two constants stays between them: K[i] needs no check.
+  if let first = const_value(start, env, st)
+    if let last = const_value(end, env, st)
+      if first < last
+        st.range_locals[idx] = Range(first, last - 1)
+  body.push(ins.block(None))
+  st.push_label("break")
+  if rotate
+    # Check once on entry, then at the bottom of each iteration.
+    body.push(ins.get(idx))
+    body.push(ins.get(end_local))
+    body.push(ins.op("i32.ge_s"))
+    body.push(ins.br_if(0))
+  body.push(ins.loop())
+  st.push_label("loop")
+  if not rotate
+    body.push(ins.get(idx))
+    body.push(ins.get(end_local))
+    body.push(ins.op("i32.ge_s"))
+    body.push(ins.br_if(1))
+  if let r = slice_range
+    r.index_local = idx
+  emit_for_body(stmt, st, cx, slice_range, 0)
+  body.push(ins.get(idx))
+  body.push(ins.i32c(1))
+  body.push(ins.op("i32.add"))
+  if rotate
+    body.push(ins.tee(idx))
+    body.push(ins.get(end_local))
+    body.push(ins.op("i32.lt_s"))
+    body.push(ins.br_if(0))
+  else
+    body.push(ins.set(idx))
+    body.push(ins.br(0))
+  body.push(ins.end())
+  body.push(ins.end())
+  st.pop_label()
+  st.pop_label()
+  restore_binding(st, stmt.name, saved)
+
+# The step of a `for` range: 1, the constant after `by`, or None when the
+# step is known only at run time.
+fn range_step(stmt: Node, st: St) -> i64?
+  let Some(step) = header(stmt).c else return Some(i64(1))
+  if st.ty(step, None) != Type.I32
+    err("the step after by must be an i32", step.span)
+  let value = const_value(step, st.env, st)
+  if value == Some(i64(0))
+    err("the step after by cannot be 0", step.span)
+  value
+
+# `for i in a..b by s` where s is known only at run time. The step is read
+# once, after the start and the end: 0 panics, and its sign picks the
+# direction. Otherwise the loop is the one emit_stepped_range makes.
+fn emit_runtime_step_range(stmt: Node, st: St, cx: Cx)
+  let env = st.env
+  let body = st.body
+  let h = header(stmt)
+  let inclusive = h.flag
+  let saved = save_binding(st, stmt.name)
+  let end_local = st.add_local("$end\{st.locals.len}", Type.I32, false, 0)
+  let step_local = st.add_local("$step\{st.locals.len}", Type.I32, false, 0)
+  let up_local = st.add_local("$up\{st.locals.len}", Type.I32, false, 0)
+  let size_local = st.add_local("$size\{st.locals.len}", Type.I32, false, 0)
+  st.emit(h.a ?? h, None)
+  st.emit(h.b ?? h, None)
+  body.push(ins.set(end_local))
+  # The step is read before the counter is bound, so it sees the outer names.
+  st.emit(h.c ?? h, None)
+  body.push(ins.tee(step_local))
+  body.push(ins.op("i32.eqz"))
+  body.push(ins.if_(None))
+  body.push(ins.str(st.tools.heaps.intern("the step after by is 0")))
+  body.push(ins.call_import("env.__indy_panic"))
+  body.push(ins.op("unreachable"))
+  body.push(ins.end())
+  let idx = st.add_local(stmt.name, Type.I32, true, stmt.span)
+  st.mark_loop_var(stmt.name)
+  env.types[stmt.name] = Type.I32
+  body.push(ins.set(idx))
+  body.push(ins.get(step_local))
+  body.push(ins.i32c(0))
+  body.push(ins.op("i32.gt_s"))
+  body.push(ins.set(up_local))
+  # The size of one step: |step|, read as unsigned so the smallest i32 works.
+  body.push(ins.get(step_local))
+  body.push(ins.i32c(0))
+  body.push(ins.get(step_local))
+  body.push(ins.op("i32.sub"))
+  body.push(ins.get(up_local))
+  body.push(ins.select(None))
+  body.push(ins.set(size_local))
+  body.push(ins.block(None))
+  st.push_label("break")
+  # Skip the loop when the range is empty.
+  body.push(ins.get(idx))
+  body.push(ins.get(end_local))
+  body.push(ins.op(if inclusive then "i32.gt_s" else "i32.ge_s"))
+  body.push(ins.get(idx))
+  body.push(ins.get(end_local))
+  body.push(ins.op(if inclusive then "i32.lt_s" else "i32.le_s"))
+  body.push(ins.get(up_local))
+  body.push(ins.select(None))
+  body.push(ins.br_if(0))
+  body.push(ins.loop())
+  st.push_label("loop")
+  emit_for_body(stmt, st, cx, None, 0)
+  # Stop when the distance left is smaller than one step (or equal, when
+  # the end itself is excluded).
+  body.push(ins.get(end_local))
+  body.push(ins.get(idx))
+  body.push(ins.op("i32.sub"))
+  body.push(ins.get(idx))
+  body.push(ins.get(end_local))
+  body.push(ins.op("i32.sub"))
+  body.push(ins.get(up_local))
+  body.push(ins.select(None))
+  body.push(ins.get(size_local))
+  body.push(ins.op(if inclusive then "i32.lt_u" else "i32.le_u"))
+  body.push(ins.br_if(1))
+  body.push(ins.get(idx))
+  body.push(ins.get(step_local))
+  body.push(ins.op("i32.add"))
+  body.push(ins.set(idx))
+  body.push(ins.br(0))
+  body.push(ins.end())
+  st.pop_label()
+  body.push(ins.end())
+  st.pop_label()
+  restore_binding(st, stmt.name, saved)
+
+# `for i in a..b by s` and `a..=b`. The loop stops before the counter would
+# pass the end, comparing the distance left instead of the next value, so
+# a range that ends near the largest i32 does not overflow.
+fn emit_stepped_range(stmt: Node, st: St, cx: Cx, step: i64)
+  let env = st.env
+  let body = st.body
+  let h = header(stmt)
+  let start = h.a ?? h
+  let end = h.b ?? h
+  let inclusive = h.flag
+  let up = step > 0
+  let size = if step < 0 then 0 - step else step
+  let saved = save_binding(st, stmt.name)
+  let end_local = st.add_local("$end\{st.locals.len}", Type.I32, false, 0)
+  st.emit(start, None)
+  st.emit(end, None)
+  body.push(ins.set(end_local))
+  let idx = st.add_local(stmt.name, Type.I32, true, stmt.span)
+  st.mark_loop_var(stmt.name)
+  env.types[stmt.name] = Type.I32
+  body.push(ins.set(idx))
+  if st.tools.optimize
+    let assigned = Set[string]()
+    collect_assigned((stmt.b ?? stmt).list, assigned)
+    let bound = if up then start else end
+    if not assigned.has(stmt.name) and non_negative(bound, env, st)
+      st.non_neg_locals.add(idx)
+  body.push(ins.block(None))
+  st.push_label("break")
+  # Skip the loop when the range is empty.
+  body.push(ins.get(idx))
+  body.push(ins.get(end_local))
+  body.push(ins.op(if up then (if inclusive then "i32.gt_s" else "i32.ge_s") else (if inclusive then "i32.lt_s" else "i32.le_s")))
+  body.push(ins.br_if(0))
+  body.push(ins.loop())
+  st.push_label("loop")
+  emit_for_body(stmt, st, cx, None, 0)
+  # Stop when the distance left is smaller than one step (or equal, when
+  # the end itself is excluded).
+  body.push(ins.get(if up then end_local else idx))
+  body.push(ins.get(if up then idx else end_local))
+  body.push(ins.op("i32.sub"))
+  body.push(ins.i32c(i32(size)))
+  body.push(ins.op(if inclusive then "i32.lt_u" else "i32.le_u"))
+  body.push(ins.br_if(1))
+  body.push(ins.get(idx))
+  body.push(ins.i32c(i32(step)))
+  body.push(ins.op("i32.add"))
+  body.push(ins.set(idx))
+  body.push(ins.br(0))
+  body.push(ins.end())
+  st.pop_label()
+  body.push(ins.end())
+  st.pop_label()
+  restore_binding(st, stmt.name, saved)
+
+# A local the compiler names, with an Ident to read it by.
+struct Named
+  index: i32
+  name: string
+  span: Span
+
+fn named(st: St, prefix: string, t: Type, mutable: bool, span: Span) -> Named
+  let name = "\{prefix}\{st.locals.len}"
+  let index = st.add_local(name, t, mutable, 0)
+  st.env.types[name] = t
+  Named(index, name, span)
+
+fn Named.ident(self) -> Node
+  let n = make(K.Ident, self.span)
+  n.name = self.name
+  n
+
+fn struct_name(t: Type) -> string
+  match t
+    Struct(name) => name
+    _ => ""
+
+# for k in m, for k, v in m: a Map's keys, or keys and values, in the order
+# they were first set. The loop walks the entries, skipping removed ones.
+fn emit_for_each_map(stmt: Node, iter: Node, iter_t: Type, st: St, cx: Cx)
+  let env = st.env
+  let ctx = st.ctx
+  let body = st.body
+  let def = ctx.struct_of(struct_name(iter_t))
+  let key_t = def.type_args[0]
+  let value_t = def.type_args[1]
+  let span = iter.span
+  # for (k, v) in m: the loop gives keys, so say how to get both.
+  let block = stmt.b ?? stmt
+  if block.list.len > 0
+    let first = block.list[0]
+    if first.kind == K.Let and first.flag2 and first.init().name == stmt.name
+      first.over_map = true
+  let m = named(st, "$map", iter_t, false, span)
+  let i = named(st, "$i", Type.I32, true, span)
+  st.emit(iter, None)
+  body.push(ins.set(m.index))
+  body.push(ins.i32c(0))
+  body.push(ins.set(i.index))
+  let field = fn(name: string) -> Node
+    let n = member(m.ident(), name, span)
+    n.internal = true
+    n
+  let at = fn(name: string) -> Node
+    let n = make(K.Index, span)
+    n.a = field(name)
+    n.b = i.ident()
+    n
+  let emit = fn(e: Node)
+    type_of(e, env, ctx, None)
+    emit_expr(e, env, st, None)
+  # With two names the first is the key: for k, v in m.
+  let value_name = index_name(stmt)
+  let key_name = value_name ?? stmt.name
+  let real_value_name = if value_name != None then stmt.name else ""
+  let saved_key = save_binding(st, key_name)
+  let saved_value = if real_value_name.len > 0 then Some(save_binding(st, real_value_name)) else None
+  let key_local = add_value_local(st, key_name, key_t, false, stmt.span)
+  st.mark_loop_var(key_name)
+  mut value_local = -1
+  if real_value_name.len > 0
+    value_local = add_value_local(st, real_value_name, value_t, false, stmt.span)
+    st.mark_loop_var(real_value_name)
+  body.push(ins.block(None))
+  st.push_label("break")
+  body.push(ins.loop())
+  st.push_label("loop")
+  body.push(ins.get(i.index))
+  emit(field("_count"))
+  body.push(ins.op("i32.ge_s"))
+  body.push(ins.br_if(1))
+  # A removed entry: on to the next.
+  body.push(ins.block(None))
+  st.push_label("skip")
+  emit(at("_alive"))
+  body.push(ins.op("i32.eqz"))
+  body.push(ins.br_if(0))
+  emit(at("_keys"))
+  set_value_local(key_local, key_t, body)
+  if real_value_name.len > 0
+    emit(at("_values"))
+    set_value_local(value_local, value_t, body)
+  env.types[key_name] = key_t
+  if real_value_name.len > 0
+    env.types[real_value_name] = value_t
+  emit_for_body(stmt, st, cx, None, 1)
+  body.push(ins.end())
+  st.pop_label()
+  body.push(ins.get(i.index))
+  body.push(ins.i32c(1))
+  body.push(ins.op("i32.add"))
+  body.push(ins.set(i.index))
+  body.push(ins.br(0))
+  body.push(ins.end())
+  body.push(ins.end())
+  st.pop_label()
+  st.pop_label()
+  restore_binding(st, key_name, saved_key)
+  if let sv = saved_value
+    restore_binding(st, real_value_name, sv)
+
+fn emit_for_each_struct(stmt: Node, iter_t: Type, st: St, cx: Cx)
+  let env = st.env
+  let ctx = st.ctx
+  let body = st.body
+  let iter = header(stmt).a ?? stmt
+  let def = ctx.struct_of(struct_name(iter_t))
+  if let template = def.template
+    if template.name == "$std.Map"
+      emit_for_each_map(stmt, iter, iter_t, st, cx)
+      return
+    if template.name == "$std.Set"
+      # A Set's values are the keys of the Map inside it.
+      if index_name(stmt) != None
+        err("for over a Set gives one value at a time: for v in s", iter.span)
+      let inner = member(iter, "_m", iter.span)
+      inner.internal = true
+      for f in def.fields
+        if f.name == "_m"
+          emit_for_each_map(stmt, inner, f.ty, st, cx)
+          return
+  mut has_len = false
+  for f in def.fields
+    if f.name == "len" and f.ty == Type.I32
+      has_len = true
+  let get = index_method(iter_t, "get", ctx)
+  let get_ok = if let g = get then g.params.len == 2 else false
+  if not has_len or not get_ok
+    err("for-in over \{type_name(iter_t)} needs a len: i32 field and a get(i: i32) method", iter.span)
+  let span = iter.span
+  let list = named(st, "$list", iter_t, false, span)
+  let i = named(st, "$i", Type.I32, true, span)
+  st.emit(iter, None)
+  body.push(ins.set(list.index))
+  body.push(ins.i32c(0))
+  body.push(ins.set(i.index))
+  let idx_name = index_name(stmt)
+  let saved_val = save_binding(st, stmt.name)
+  let saved_idx = if let n = idx_name then Some(save_binding(st, n)) else None
+  let element = if let g = get then g.ret ?? Type.Void else Type.Void
+  let val_local = add_value_local(st, stmt.name, element, false, stmt.span)
+  st.mark_loop_var(stmt.name)
+  mut index_local = -1
+  if let n = idx_name
+    index_local = st.add_local(n, Type.I32, false, stmt.span)
+    st.mark_loop_var(n)
+  body.push(ins.block(None))
+  st.push_label("break")
+  body.push(ins.loop())
+  st.push_label("loop")
+  body.push(ins.get(i.index))
+  emit_expr(member(list.ident(), "len", span), env, st, None)
+  body.push(ins.op("i32.ge_s"))
+  body.push(ins.br_if(1))
+  if index_local >= 0
+    body.push(ins.get(i.index))
+    body.push(ins.set(index_local))
+  let call = become_method_call(make(K.Call, span), list.ident(), "get", [i.ident()].to_list())
+  type_of(call, env, ctx, None)
+  emit_expr(call, env, st, None)
+  set_value_local(val_local, element, body)
+  # The loop's own names are visible only in its body.
+  env.types[stmt.name] = element
+  if let n = idx_name
+    env.types[n] = Type.I32
+  emit_for_body(stmt, st, cx, None, 0)
+  body.push(ins.get(i.index))
+  body.push(ins.i32c(1))
+  body.push(ins.op("i32.add"))
+  body.push(ins.set(i.index))
+  body.push(ins.br(0))
+  body.push(ins.end())
+  body.push(ins.end())
+  st.pop_label()
+  st.pop_label()
+  restore_binding(st, stmt.name, saved_val)
+  if let n = idx_name
+    if let s = saved_idx
+      restore_binding(st, n, s)
 
 pub fn emit_for_each(stmt: Node, st: St, cx: Cx)
-  err("not yet: for over a collection", stmt.span)
+  let env = st.env
+  let body = st.body
+  let iter = header(stmt).a ?? stmt
+  let iter_t = st.ty(iter, None)
+  if let Struct(_) = iter_t
+    if enum_of(iter_t, st.ctx) == None
+      emit_for_each_struct(stmt, iter_t, st, cx)
+      return
+  mut storage = ""
+  mut element = Type.I32
+  mut is_text = false
+  match iter_t
+    Slice(s, _)
+      storage = s
+      element = storage_value_type(s)
+    Str => is_text = true
+    Array(e, _) => element = e
+    _ => err("for-in expects an array, slice, string, List, Map or Set, got \{type_name(iter_t)}", iter.span)
+  let slice = storage.len > 0
+  # A loop over a const table reads the table itself, which it cannot change.
+  mut table_gid = ""
+  if let Array(_, _) = iter_t
+    if let c = const_of(iter, env, st.ctx)
+      table_gid = c.table_gid
+  let arr_t = if table_gid.len > 0 then Type.Array(element, true) else iter_t
+  let arr_local = st.add_local("$arr\{st.locals.len}", arr_t, false, 0)
+  let i_local = st.add_local("$i\{st.locals.len}", Type.I32, true, 0)
+  if table_gid.len > 0
+    body.push(ins.global_get(table_gid))
+  else
+    st.emit(iter, None)
+  body.push(ins.set(arr_local))
+  body.push(ins.i32c(0))
+  body.push(ins.set(i_local))
+  let idx_name = index_name(stmt)
+  let saved_val = save_binding(st, stmt.name)
+  let saved_idx = if let n = idx_name then Some(save_binding(st, n)) else None
+  let val_local = add_value_local(st, stmt.name, element, false, stmt.span)
+  st.mark_loop_var(stmt.name)
+  env.types[stmt.name] = element
+  mut index_local = -1
+  if let n = idx_name
+    index_local = st.add_local(n, Type.I32, false, stmt.span)
+    env.types[n] = Type.I32
+  body.push(ins.block(None))
+  st.push_label("break")
+  body.push(ins.loop())
+  st.push_label("loop")
+  body.push(ins.get(i_local))
+  body.push(ins.get(arr_local))
+  if slice
+    emit_slice_length(st)
+  elif is_text
+    body.push(ins.call_import("wasm:js-string.length"))
+  else
+    body.push(ins.op("array.len"))
+  body.push(ins.op("i32.ge_s"))
+  body.push(ins.br_if(1))
+  if index_local >= 0
+    body.push(ins.get(i_local))
+    body.push(ins.set(index_local))
+  body.push(ins.get(arr_local))
+  if slice
+    body.push(ins.op("i32.wrap_i64"))
+    body.push(ins.get(i_local))
+    body.push(ins.i32c(storage_stride(storage)))
+    body.push(ins.op("i32.mul"))
+    body.push(ins.op("i32.add"))
+    emit_view_load(iter_t, body, 0)
+  elif is_text
+    body.push(ins.get(i_local))
+    body.push(ins.call_import("wasm:js-string.charCodeAt"))
+  else
+    body.push(ins.get(i_local))
+    body.push(ins.typed("array.get", st.tools.heaps.ensure_array(element, table_gid.len > 0)))
+    unbox_tuple(element, st)
+  set_value_local(val_local, element, body)
+  emit_for_body(stmt, st, cx, None, 0)
+  body.push(ins.get(i_local))
+  body.push(ins.i32c(1))
+  body.push(ins.op("i32.add"))
+  body.push(ins.set(i_local))
+  body.push(ins.br(0))
+  body.push(ins.end())
+  body.push(ins.end())
+  st.pop_label()
+  st.pop_label()
+  restore_binding(st, stmt.name, saved_val)
+  if let n = idx_name
+    if let s = saved_idx
+      restore_binding(st, n, s)

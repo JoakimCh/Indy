@@ -255,7 +255,13 @@ pub fn St.add_local(self, name: string, t: Type, mutable: bool, span: Span) -> i
   self.locals.push(LocalInfo(name, t, mutable, span))
   self.local_index[name] = idx
   self.mutable_locals[name] = mutable
+  self.loop_vars.remove(name)
   idx
+
+# A for loop's own variable: the loop sets it, and the body only reads it.
+pub fn St.mark_loop_var(self, name: string)
+  self.mutable_locals[name] = false
+  self.loop_vars.add(name)
 
 pub fn St.push(self, i: Ins)
   self.body.push(i)

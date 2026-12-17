@@ -794,9 +794,7 @@ fn Parser.if_let_head(self, need_then: string) -> (Pattern, Expr)?
   mut pattern: Pattern? = null
   if self.at(Kind.IDENT) and self.next_is(Kind.EQ)
     let name = self.advance()
-    let bindings = List[string]()
-    bindings.push(self.name(name))
-    pattern = Pattern.Variant("Some", bindings, null, self.span(name))
+    pattern = Pattern.IfLet(self.name(name), self.span(name))
   else
     pattern = self.parse_pattern()?
   self.expect(Kind.EQ, "expected = in if let")?

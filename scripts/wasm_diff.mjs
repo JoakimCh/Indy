@@ -255,6 +255,47 @@ function importedFuncs(bytes, section) {
   return funcs;
 }
 
+/** The type section's entries as text, one line for each type. */
+function typeTexts(bytes, section) {
+  const r = new Reader(bytes, section.start, section.end);
+  const out = [];
+  const field = () => {
+    const t = valType(r);
+    return r.byte() ? `(mut ${t})` : t;
+  };
+  const vec = (read) => {
+    const n = r.u32();
+    const xs = [];
+    for (let i = 0; i < n; i++) xs.push(read());
+    return xs.join(" ");
+  };
+  const composite = () => {
+    const form = r.byte();
+    if (form === 0x60) return `(func (param ${vec(() => valType(r))}) (result ${vec(() => valType(r))}))`;
+    if (form === 0x5f) return `(struct ${vec(field)})`;
+    if (form === 0x5e) return `(array ${field()})`;
+    return `?${form.toString(16)}`;
+  };
+  const sub = () => {
+    const b = r.b[r.at];
+    if (b === 0x50 || b === 0x4f) {
+      r.at++;
+      const supers = vec(() => r.u32());
+      return `(sub ${b === 0x4f ? "final " : ""}${supers} ${composite()})`;
+    }
+    return composite();
+  };
+  const n = r.u32();
+  for (let i = 0; i < n; i++) {
+    if (r.b[r.at] === 0x4e) {
+      r.at++;
+      const m = r.u32();
+      for (let k = 0; k < m; k++) out.push(`rec[${k}/${m}] ${sub()}`);
+    } else out.push(sub());
+  }
+  return out;
+}
+
 const same = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
 
 /**
@@ -275,6 +316,18 @@ export function describeDifference(expected, actual, funcName = () => null, cont
     const xs = expected.subarray(x.start, x.end);
     const ys = actual.subarray(y.start, y.end);
     if (same(xs, ys)) continue;
+    if (x.id === 1) {
+      const ta = typeTexts(expected, x);
+      const tb = typeTexts(actual, y);
+      let k = 0;
+      while (k < ta.length && ta[k] === tb[k]) k++;
+      lines.push(`the type section differs at entry ${k}`);
+      lines.push("  expected:");
+      for (let j = Math.max(0, k - 2); j < Math.min(ta.length, k + context); j++) lines.push(`    ${j}: ${ta[j]}`);
+      lines.push("  actual:");
+      for (let j = Math.max(0, k - 2); j < Math.min(tb.length, k + context); j++) lines.push(`    ${j}: ${tb[j]}`);
+      break;
+    }
     if (x.id !== 10) {
       let at = 0;
       while (at < xs.length && xs[at] === ys[at]) at++;

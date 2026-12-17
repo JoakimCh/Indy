@@ -254,7 +254,12 @@ pub fn instantiate_function(template: FuncInfo, bindings: Map[string, Type], ctx
     let owner_args = List[Type]()
     for p in tnode.owner_params ?? owner.type_params
       owner_args.push(bindings[p])
-    let Struct(owner_type) = ctx.instantiate(owner, owner_args, span) else return template
+    # A plain struct's method with type parameters of its own belongs to
+    # the struct itself.
+    mut owner_type = owner.name
+    if owner_args.len > 0
+      let Struct(made) = ctx.instantiate(owner, owner_args, span) else return template
+      owner_type = made
     let own = tnode.type_params ?? List[string]()
     mut own_label = ""
     mut own_key = ""

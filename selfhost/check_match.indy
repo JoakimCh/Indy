@@ -33,6 +33,9 @@ pub fn check_match(node: Node, env: Env, ctx: Ctx) -> Type
   if let Tuple(_) = subject
     is_tuple = true
   if not matchable(subject) and not is_enum and not is_tuple
+    let arms = node.arms()
+    if arms.len > 0 and arms[0].patterns().len > 0 and arms[0].patterns()[0].kind == K.PVariant and arms[0].patterns()[0].flag2
+      err("if let expects an Option or a nullable value, got \{type_name(subject)}", subject_expr.span)
     err("match works on integers, bool, string, enums, and tuples, not \{type_name(subject)}", subject_expr.span)
   node.rtype = subject
   for arm in node.arms()
@@ -99,6 +102,8 @@ fn check_pattern(p: Node, subject: Type, ctx: Ctx, span: Span)
 fn check_variant_pattern(p: Node, subject: Type, ctx: Ctx, span: Span)
   let at = span_or(p.span, span)
   let info = enum_of(subject, ctx) else
+    if p.flag2
+      err("if let expects an Option or a nullable value, got \{type_name(subject)}", at)
     if p.name == "Some" or p.name == "None"
       err("\{p.name} matches an Option or a nullable value; this is \{type_name(subject)}", at)
     err("'\{p.name}' is not a pattern here; match \{type_name(subject)} against literals or _", at)

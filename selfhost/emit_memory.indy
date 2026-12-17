@@ -856,7 +856,7 @@ fn store_op(storage: string) -> (string, i32)
     "f64" => ("f64.store", 3)
     _ => ("", 0)
 
-fn emit_view_load(view_t: Type, body: List[Ins], offset: i32)
+pub fn emit_view_load(view_t: Type, body: List[Ins], offset: i32)
   let (op, align) = load_op(storage_of(view_t))
   if op.len == 0
     err("bad memory view \{type_name(view_t)}", 0)

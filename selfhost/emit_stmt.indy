@@ -513,7 +513,8 @@ fn emit_let(stmt: Node, st: St, cx: Cx)
     let n = names.len
     let es = elements_of(init_t)
     if kind_name(init_t) != "tuple" or es.len != n
-      err("\{if stmt.flag2 then "for" else "let"} (\{names.join(", ")}) needs a tuple of \{n} values, got \{type_name(init_t)}", init.span)
+      let map_hint = if stmt.over_map and n == 2 then "; a loop over a Map gives its keys, and for \{names.join(", ")} in ... gives each key with its value" else ""
+      err("\{if stmt.flag2 then "for" else "let"} (\{names.join(", ")}) needs a tuple of \{n} values, got \{type_name(init_t)}\{map_hint}", init.span)
     st.emit(init, init_t)
     let indices = List[i32]()
     for i, name in names
@@ -1392,11 +1393,16 @@ pub struct Binding
   ty: Type
   local: i32?
   mutable: bool?
+  loop_var: bool
 
 pub fn save_binding(st: St, name: string) -> Binding
-  Binding(st.env.types.has(name), st.env.types.find(name) ?? Type.Void, st.local_index.find(name), st.mutable_locals.find(name))
+  Binding(st.env.types.has(name), st.env.types.find(name) ?? Type.Void, st.local_index.find(name), st.mutable_locals.find(name), st.loop_vars.has(name))
 
 pub fn restore_binding(st: St, name: string, saved: Binding)
+  if saved.loop_var
+    st.loop_vars.add(name)
+  else
+    st.loop_vars.remove(name)
   if saved.had
     st.env.types[name] = saved.ty
     if let l = saved.local

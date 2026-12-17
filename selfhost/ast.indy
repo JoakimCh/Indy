@@ -68,6 +68,9 @@ pub enum Pattern
   # bindings is null for a variant written without ( ); sub holds the
   # patterns written in place of names, null where a name is.
   Variant(name: string, bindings: List[string]?, sub: List[Pattern?]?, span: Span)
+  # `if let x = value`: Some(x), where a value that is no Option is a
+  # mistake of its own.
+  IfLet(name: string, span: Span)
 
 # An expression. Spread is only ever inside a StructNew's arguments while
 # they are read; FieldAt takes a let pattern apart.

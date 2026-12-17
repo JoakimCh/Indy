@@ -18,16 +18,16 @@ mut out: Bytes = Bytes()
 fn error_text(e: CheckError) -> string
   "error \{span_line(e.span)}:\{span_col(e.span)}: \{e.message}"
 
-# Compiles a program: "ok" with the bytes kept for byte_at, or what went
-# wrong. optimize: 0 none, 1 speed, 2 size.
+# Compiles a program: "ok" with the bytes kept for byte_at, or its first
+# error as "error L:C: message". optimize: 0 none, 1 speed, 2 size.
 export fn compile_text(source: string, file: string, tests: bool, lib_dir: string, optimize: i32) -> string
   reset_types()
   out = Bytes()
   let parsed = parse(source)
-  let Some(items) = parsed.items else return "parse error"
+  let Some(items) = parsed.items else return "error \{parsed.line}:\{parsed.col}: \{parsed.error}"
   let options = LinkOptions(file: file, tests: tests, lib_dir: lib_dir, read: fn(path) => read_file(path), library: fn(name) => library_source(name))
   let result = link(items, options)
-  let Some(program) = result.program else return "link error"
+  let Some(program) = result.program else return "error \{span_line(result.span)}:\{span_col(result.span)}: \{result.error}"
   let a = analyze(program)
   if a.failed()
     return "error \{span_line(a.tables.span)}:\{span_col(a.tables.span)}: \{a.tables.error}"

@@ -47,7 +47,7 @@ export async function loadIndyCompiler() {
   const result = process.env.INDY_STACK
     ? compile(readFileSync(join(root, "selfhost/compile_main.indy"), "utf8"), { file: join(root, "selfhost/compile_main.indy"), debug: true, optimize: false, readFile: (p) => readFileSync(p, "utf8") })
     : compileSelfhost("compile_main.indy");
-  const { exports } = await instantiateIndy(result.bytes, () => {}, result.neededEnv, { read_file: readOrNull, library_source: librarySource });
+  const { exports } = await instantiateIndy(result.bytes, process.env.INDY_PRINT ? (s) => console.log(s) : () => {}, result.neededEnv, { read_file: readOrNull, library_source: librarySource });
   return exports;
 }
 
@@ -58,8 +58,9 @@ function jsCompile(source, file, optimize) {
     return { bytes: result.bytes, funcs: result.ir.functions.map((f) => f.name) };
   } catch (e) {
     const first = e.errors?.[0] ?? e;
-    if (first.detail === undefined && first.name !== "ParseError") return { error: `crash ${e.message}` };
-    return { error: first.name === "ParseError" ? "parse error" : `error ${first.span?.line}:${first.span?.col}: ${first.detail}` };
+    if (first.detail === undefined) return { error: `crash ${e.message}` };
+    if (first.line !== undefined && !first.span) return { error: `error ${first.line}:${first.col}: ${first.detail}` };
+    return { error: `error ${first.span?.line}:${first.span?.col}: ${first.detail}` };
   }
 }
 
