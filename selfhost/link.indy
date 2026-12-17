@@ -68,6 +68,8 @@ struct Linker
   error: string = ""
   span: Span = 0
   entry: string = ""
+  # The span file of the last file imported; the entry file's is 0.
+  files: i32 = 0
   known: Map[string, Map[string, string]] = Map[string, Map[string, string]]()
 
 fn Linker.fail(self, message: string, span: Span) -> bool
@@ -213,8 +215,12 @@ struct Loaded
   alias: string
   items: Items
 
-fn Linker.parse_text(self, source: string) -> Items?
-  let result = parse(source)
+# The library modules share one span file, for they are parsed once for
+# every compile.
+const LIBRARY_FILE = 255
+
+fn Linker.parse_text(self, source: string, file: i32) -> Items?
+  let result = parse(source, file)
   if let items = result.items
     return items
   self.fail(result.error, span_of(result.line, result.col, result.col + 1))
@@ -263,7 +269,8 @@ fn Linker.load_imports(self, items: Items, file: string, stack: List[string], se
       self.fail("cannot read module '\{im.name}' (\{im.name}.indy next to the importer, or in lib/)", im.span)
       return
     stack.push(path)
-    let parsed = self.parse_text(source ?? "")
+    self.files += 1
+    let parsed = self.parse_text(source ?? "", self.files)
     if parsed == null
       return
     let loaded = parsed ?? Items()
@@ -313,7 +320,7 @@ fn Linker.library(self, name: string) -> Module?
   if let m = libraries.find(name)
     self.known[name] = library_known[name]
     return m
-  let items = self.parse_text(self.options.library(name))
+  let items = self.parse_text(self.options.library(name), LIBRARY_FILE)
   if let lib = items
     if not self.mangle(lib, name, first_line(), Map[string, string]())
       return None

@@ -362,7 +362,7 @@ pub fn literal_node(f: Folded, span: Span) -> Expr
       Expr.Int(bits, span)
     Float(v)
       if v.to_bits() < 0
-        return Expr.Unary("-", Expr.Float(str(0.0 - v), span), span)
+        return Expr.Unary("-", Expr.Float(str(-v), span), span)
       Expr.Float(str(v), span)
     Bool(v) => Expr.Bool(v, span)
     Str(v) => Expr.Str([Part.Text(v)].to_list(), span)

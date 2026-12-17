@@ -22,6 +22,8 @@ pub struct Parser
   t: Tokens
   pos: i32 = 0
   depth: i32 = 0
+  # Which file of the program this is: it goes in every span.
+  file: i32 = 0
   # Inside a match guard, (x) => is the arm's arrow, not a lambda.
   in_guard: bool = false
   # The bounds of the type parameters read since the last item took them.
@@ -50,11 +52,11 @@ pub struct Parse
   line: i32
   col: i32
 
-pub fn parse(source: string) -> Parse
+pub fn parse(source: string, file: i32 = 0) -> Parse
   let t = lex(source)
   if t.error.len > 0
     return Parse(null, t.error, t.error_line, t.error_col)
-  let p = Parser(t)
+  let p = Parser(t, file: file)
   let items = p.parse_program()
   Parse(items, p.error, p.error_line, p.error_col)
 
@@ -75,7 +77,7 @@ fn Parser.advance(self) -> i32
   self.pos - 1
 
 fn Parser.span(self, k: i32) -> Span
-  span_of(self.t.line[k], self.t.col[k], self.t.end_col(k))
+  span_of(self.t.line[k], self.t.col[k], self.t.end_col(k), self.file)
 
 # The text of a name or keyword token.
 fn Parser.name(self, k: i32) -> string
@@ -341,7 +343,7 @@ fn parse_interpolation(outer: Parser, source: string, line: i32, col: i32) -> Ex
   if t.error.len > 0
     return outer.fail(t.error, t.error_line, t.error_col)
   # An interpolation counts as nested inside the string around it.
-  let p = Parser(t, depth: outer.depth + 1)
+  let p = Parser(t, depth: outer.depth + 1, file: outer.file)
   if let e = p.parse_expr()
     p.skip_newlines()
     if p.at(Kind.EOF)

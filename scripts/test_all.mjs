@@ -30,6 +30,8 @@ run("scripts/test_selfhost_passes.mjs");
 run("scripts/test_selfhost_link.mjs");
 run("scripts/test_selfhost_analyze.mjs");
 run("scripts/test_selfhost_compile.mjs", "--all", "--strict");
+run("scripts/test_selfhost_compile.mjs", "--all", "--fuzz", "100");
+run("scripts/test_selfhost_compile.mjs", "--mutants", "500");
 run("scripts/test_selfhost_build.mjs");
 run("scripts/test_generated.mjs");
 run("scripts/test_fuzz.mjs");

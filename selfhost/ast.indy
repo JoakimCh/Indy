@@ -3,21 +3,25 @@
 # the JavaScript ones where they can; parse_main.indy prints a tree in the
 # form scripts/test_selfhost.mjs compares.
 
-# Where a node starts and ends: line << 42 | col << 21 | end_col, the column
-# after its first token.
+# Where a node starts and ends: file << 56 | line << 36 | col << 18 |
+# end_col, the column after its first token. file tells the files of one
+# program apart (0 is the entry file), as a JavaScript span's file does.
 pub type Span = i64
 
-pub fn span_of(line: i32, col: i32, end_col: i32) -> Span
-  i64(line) << 42 | i64(col) << 21 | i64(end_col)
+pub fn span_of(line: i32, col: i32, end_col: i32, file: i32 = 0) -> Span
+  i64(file) << 56 | i64(line) << 36 | i64(col) << 18 | i64(end_col)
+
+pub fn span_file(s: Span) -> i32
+  i32(s >> 56) & 0xFF
 
 pub fn span_line(s: Span) -> i32
-  i32(s >> 42)
+  i32(s >> 36) & 0xF_FFFF
 
 pub fn span_col(s: Span) -> i32
-  i32(s >> 21) & 0x1F_FFFF
+  i32(s >> 18) & 0x3_FFFF
 
 pub fn span_end(s: Span) -> i32
-  i32(s) & 0x1F_FFFF
+  i32(s) & 0x3_FFFF
 
 # A type as written. A Named type's args are empty when none are written.
 pub enum Type

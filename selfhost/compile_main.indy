@@ -1,7 +1,7 @@
 # The compiler from source text to module bytes, for
 # scripts/test_selfhost_compile.mjs: what it makes of a program is compared
 # with what the JavaScript compiler makes.
-from ast import span_line, span_col
+from ast import span_file, span_line, span_col
 from parser import parse
 from link import LinkOptions, link
 from types import reset_types
@@ -39,9 +39,15 @@ fn generic_errors(source: string, options: LinkOptions) -> List[CheckError]
   check_generic_bodies(program, make_ctx(a))
 
 fn at(e: CheckError) -> string
-  "\{span_line(e.span)}:\{span_col(e.span)}"
+  "\{span_file(e.span)}:\{span_line(e.span)}:\{span_col(e.span)}"
 
-fn before(a: CheckError, b: CheckError) -> bool
+# Whether a comes before b: by file, in the order the errors first name
+# them, then by line and column.
+fn before(a: CheckError, b: CheckError, files: List[i32]) -> bool
+  let fa = files.index_of(span_file(a.span))
+  let fb = files.index_of(span_file(b.span))
+  if fa != fb
+    return fa < fb
   let la = span_line(a.span)
   let lb = span_line(b.span)
   la < lb or (la == lb and span_col(a.span) < span_col(b.span))
@@ -82,9 +88,13 @@ export fn compile_text(source: string, file: string, tests: bool, lib_dir: strin
   if errors.len == 0
     return "ok"
   # The first in source order is the one reported.
+  let files = List[i32]()
+  for e in errors
+    if not files.contains(span_file(e.span))
+      files.push(span_file(e.span))
   mut first = errors[0]
   for e in errors
-    if before(e, first)
+    if before(e, first, files)
       first = e
   out = Bytes()
   error_text(first)

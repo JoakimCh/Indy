@@ -52,7 +52,8 @@ pub fn infer_type_args(template: Template, args: List[Node], type_args: List[ast
       if i + offset >= formal.len
         continue
       let p = formal[i + offset]
-      if is_literal(arg) != pass or arg.kind == K.MutArg or arg.kind == K.Lambda or arg.generic_value
+      # A field left out of a struct: no type to learn from (null in JS).
+      if is_literal(arg) != pass or arg.kind == K.MutArg or arg.kind == K.Lambda or arg.generic_value or arg.kind == K.Missing
         continue
       let hint = if pass then u.substitute(p) else None
       u.unify(p, arg_type(i, hint), false)

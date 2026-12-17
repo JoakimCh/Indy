@@ -12,7 +12,11 @@
  * --all compares the three builds: optimized, unoptimized, and optimized
  * for size. --quick leaves out the selfhost files, the slowest to
  * compile; test_selfhost_build.mjs still compiles the compiler's whole
- * source.
+ * source. --fuzz N compares N programs of the differential fuzzer
+ * (scripts/fuzz_program.mjs) instead, from seed 1 or --start S, and
+ * --mutants N the crash fuzzer's changed programs (scripts/fuzz_mutate.mjs),
+ * most of which stop with an error that both compilers must give alike.
+ * --focus a,b weights the fuzzer's areas as test_fuzz.mjs does.
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -24,6 +28,8 @@ import { ARENA_SOURCE } from "../src/compiler/arena.js";
 import { memoryModuleSource } from "../src/compiler/memories.js";
 import { compileSelfhost, indyFiles } from "./test_selfhost.mjs";
 import { describeDifference } from "./wasm_diff.mjs";
+import { Program, setFocus } from "./fuzz_program.mjs";
+import { mutant } from "./fuzz_mutate.mjs";
 
 const root = new URL("..", import.meta.url).pathname;
 const libDir = join(root, "lib");
@@ -116,13 +122,30 @@ if (process.argv[1] === new URL(import.meta.url).pathname) {
   const buildName = (optimize) => (optimize === "size" ? " (size)" : optimize ? "" : " (unoptimized)");
   const verbose = args.includes("--verbose");
   const show = args.includes("--show");
-  const named = args.filter((a) => !a.startsWith("--"));
+  const valueOf = (flag) => {
+    const i = args.indexOf(flag);
+    return i >= 0 ? args[i + 1] : undefined;
+  };
+  const fuzz = Number(valueOf("--fuzz") ?? 0);
+  const mutants = Number(valueOf("--mutants") ?? 0);
+  const fuzzStart = Number(valueOf("--start") ?? 1);
+  setFocus((valueOf("--focus") ?? "").split(",").filter(Boolean));
+  const named = args.filter((a, i) => !a.startsWith("--") && !["--fuzz", "--mutants", "--start", "--focus"].includes(args[i - 1]));
   const compiler = await loadIndyCompiler();
   const files = (named.length ? named : indyFiles(args.includes("--quick") ? ["tests", "examples"] : ["tests", "examples", "selfhost"])).map((file) => {
     const path = file.startsWith("/") ? file : join(root, file);
     return { file, path, source: readFileSync(path, "utf8") };
   });
-  if (!named.length) files.push(...embeddedPrograms("scripts/test_host.mjs"), ...embeddedPrograms("scripts/test_jspi.mjs"));
+  if (fuzz || mutants) {
+    files.length = 0;
+    for (let seed = fuzzStart; seed < fuzzStart + fuzz; seed++) {
+      files.push({ file: `fuzz seed ${seed}`, path: join(root, `fuzz-${seed}.indy`), source: new Program(seed).build().indy });
+    }
+    for (let seed = fuzzStart; seed < fuzzStart + mutants; seed++) {
+      const m = mutant(seed);
+      files.push({ file: `mutant seed ${seed}`, path: m.path, source: m.mutant });
+    }
+  } else if (!named.length) files.push(...embeddedPrograms("scripts/test_host.mjs"), ...embeddedPrograms("scripts/test_jspi.mjs"));
   let same = 0;
   let skipped = 0;
   let failed = 0;

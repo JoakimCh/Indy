@@ -52,7 +52,7 @@ The port also stopped counting columns: a token's column is its offset minus the
 
 ## The parser
 
-[`selfhost/parser.indy`](../selfhost/parser.indy) is `parser.js` ported to Indy, about 2,000 lines, making the tree of [`selfhost/ast.indy`](../selfhost/ast.indy): enums with data for types, patterns, expressions and statements (`Expr.Binary(op, left, right, span)`), structs for items, and a span packed in an `i64` (line, column and end column, 21 bits each). Each parse function gives `null` when it fails and `?` passes that up, so the first error is the one reported and parsing stops there, as in `parser.js`. Where `parser.js` tries a reading and catches the error to try another (type arguments in `f[i32](x)`), the Indy parser saves its position and puts it back. A `match` used as a value ends with a dedent that the statement around it still wants as a newline; `parser.js` splices a token in, and the Indy parser turns the dedent it has just read into that newline.
+[`selfhost/parser.indy`](../selfhost/parser.indy) is `parser.js` ported to Indy, about 2,000 lines, making the tree of [`selfhost/ast.indy`](../selfhost/ast.indy): enums with data for types, patterns, expressions and statements (`Expr.Binary(op, left, right, span)`), structs for items, and a span packed in an `i64`: the file (8 bits, 0 for the entry file), the line (20), the column and the end column (18 each). Each parse function gives `null` when it fails and `?` passes that up, so the first error is the one reported and parsing stops there, as in `parser.js`. Where `parser.js` tries a reading and catches the error to try another (type arguments in `f[i32](x)`), the Indy parser saves its position and puts it back. A `match` used as a value ends with a dedent that the statement around it still wants as a newline; `parser.js` splices a token in, and the Indy parser turns the dedent it has just read into that newline.
 
 [`selfhost/parse_main.indy`](../selfhost/parse_main.indy) prints a tree as text, and `scripts/test_selfhost.mjs` prints the tree `parser.js` makes the same way: every key, sorted, without the ones that are null or false, so a missing field or a wrong span shows. Both parsers agree on every `.indy` file in the repository and on eight changed copies of each (cut short, or with a token such as `)`, `=>`, ` then ` or an indented new line put in): the same tree, or the same error at the same place. With the lexer's own copies that is 14,760 sources.
 
@@ -179,7 +179,18 @@ The JavaScript checker throws a `TypeError` and catches it where it tries one re
 
 `scripts/test_selfhost_compile.mjs` compiles each test, example and selfhost file with both compilers and compares the bytes, or the first error's position and text; a program that stops with "not yet" would count as skipped. The programs written inside `test_host.mjs` and `test_jspi.mjs` come too, for the boundary adapters and `extern async fn`. Where two modules differ, `--show` prints the first function that does, instruction by instruction, read by [`scripts/wasm_diff.mjs`](../scripts/wasm_diff.mjs) from the assembler's op table, since WABT cannot read GC types; where the type sections differ, it prints the types. `INDY_STACK=1` prints where the Indy compiler panicked, with function names. With `--all` it compares the plain, optimized and size-optimized builds of all 494 programs: 1482 builds, all the same, in about 30 seconds.
 
-One difference stays, in how errors are ordered. The JavaScript compiler reports the first error in source order, files first; a span in the Indy compiler has a line and a column but no file, so it orders by line and column alone. Every test reports the same error both ways.
+Both compilers report the first error in source order, files first: the files in the order the errors first name them, then lines and columns. A JavaScript span has its file; the Indy parser puts a number for the file in its spans, 0 for the entry file, one more for each file imported, and one for all the library modules, which are parsed once for every compile.
+
+### Fuzzing both compilers
+
+`--fuzz N` compares the first N programs of the differential fuzzer ([`fuzz_program.mjs`](../scripts/fuzz_program.mjs)) and `--mutants N` the crash fuzzer's changed copies of the tests and examples ([`fuzz_mutate.mjs`](../scripts/fuzz_mutate.mjs)), most of which stop with an error that both compilers must give at the same place, with the same text. 2,800 fuzz programs, most in all three builds, and 26,000 changed programs came out the same, after these fixes:
+
+- **`-0.0`.** A negative float literal or folded constant was `0.0 - x`, which is `+0.0` for `x = 0.0`; it is `-x` now, as in JavaScript.
+- **Did you mean.** An unknown type's suggestions now include the type parameters in scope, after the aliases, as `tables.js` lists them.
+- **A field left out of a struct.** Inferring a generic struct's type arguments skips it, as JavaScript skips its `null`, where the port tried to type it.
+- **Errors in two files.** An import cycle with an error in each file reported the one with the smaller line; JavaScript reports the one in the file its errors name first. That is why spans now have a file.
+
+`test_all.mjs` compares 100 fuzz programs in three builds and 500 changed programs, and `test_quick.mjs` 40 and 200.
 
 ### What lowering asked for
 
@@ -188,7 +199,7 @@ One difference stays, in how errors are ordered. The JavaScript compiler reports
 
 ## The self-build
 
-`scripts/test_selfhost_build.mjs` builds the compiler three times. The JavaScript compiler builds [`compile_main.indy`](../selfhost/compile_main.indy) into stage 1, a 703,102-byte module; stage 1 builds the same source into stage 2, and stage 2 builds it into stage 3. The three are the same bytes, so the compiler written in Indy is a fixed point: it makes what the JavaScript compiler makes, of itself too, and what it makes works.
+`scripts/test_selfhost_build.mjs` builds the compiler three times. The JavaScript compiler builds [`compile_main.indy`](../selfhost/compile_main.indy) into stage 1, a 703,275-byte module; stage 1 builds the same source into stage 2, and stage 2 builds it into stage 3. The three are the same bytes, so the compiler written in Indy is a fixed point: it makes what the JavaScript compiler makes, of itself too, and what it makes works.
 
 Built to Wasm, the compiler builds itself in 1.0 to 1.3 seconds, where the JavaScript compiler takes 1.9 to 3.2 seconds on the same source: five compiles each in one Node 22 process, on this machine.
 
@@ -233,7 +244,7 @@ Each step is checked against the JavaScript compiler, which stays the reference 
 2. **Parser and formatter.** Done: [the parser](#the-parser) gives the same tree as `parser.js`, or the same error, and [the formatter](#the-formatter) the same text as `format.js`, on every file and on changed copies. The tree has no node ids yet: they come with the checker, which is what needs them.
 3. **Assembler.** Done: [the assembler](#the-assembler) makes byte-identical modules, fed the JavaScript compiler's IR.
 4. **IR passes** (cleanup, optimize, tail calls). Done: [the passes](#the-ir-passes) leave byte-identical modules, fed the IR the JavaScript passes are fed.
-5. **Checker and emitters**, the largest step. Check: byte-identical modules for every test, example and fuzz program (the fuzzers already make programs by the thousand). Done: [the linker](#the-linker) links every program as `link.js` does, [analysis](#analysis) learns what `analyze.js` does, [the checker](#the-checker) is ported, and [lowering and the emitters](#lowering-and-the-emitters) make the same bytes for every test, example and selfhost file in every build. The fuzz programs are still to compare.
+5. **Checker and emitters**, the largest step. Check: byte-identical modules for every test, example and fuzz program (the fuzzers already make programs by the thousand). Done: [the linker](#the-linker) links every program as `link.js` does, [analysis](#analysis) learns what `analyze.js` does, [the checker](#the-checker) is ported, and [lowering and the emitters](#lowering-and-the-emitters) make the same bytes for every test, example and selfhost file in every build, and for thousands of [fuzz programs](#fuzzing-both-compilers).
 6. **Self-build.** The JavaScript compiler builds `indy.wasm`; `indy.wasm` builds itself; the two outputs must be identical. Done: [the self-build](#the-self-build) reaches a fixed point. Next, the Wasm compiler becomes the default, and the JavaScript one is kept as long as the tests still compare against it.
 
 Byte-identical output is a strict test, but the cheapest one to read: any difference is a bug in one of the two, and the first differing byte points at it.

@@ -448,7 +448,7 @@ fn Analysis.literal_init(self, expr: Expr, t: Type, span: Span) -> Literal
         if let Int(v, s) = inner
           return int_init(self.integer_literal(v, t, true, s), t)
         if let Float(text, _) = inner
-          return float_init(0.0 - float_value(text), t)
+          return float_init(-float_value(text), t)
   self.fail("global and module variables must start as a literal", span)
   Literal.LNull
 

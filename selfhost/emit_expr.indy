@@ -1137,7 +1137,7 @@ fn float_of_literal(arg: Node, t: Type) -> f64?
   let negative = arg.kind == K.Unary and arg.op == "-"
   let lit = if negative then arg.expr() else arg
   if lit.kind == K.FloatLit
-    return if negative then 0.0 - lit.num else lit.num
+    return if negative then -lit.num else lit.num
   if lit.kind != K.IntLit
     return None
   # Integers negate before converting, so -0 is 0.0.
@@ -1171,7 +1171,7 @@ pub fn emit_const_value(init: ast.Expr, t: Type, c: ConstInfo?, tools: Tools, bo
         err("bad const", s)
       match inner
         Int(value, at) => body.push(int_ins(t, const_bits(value, t, true, at)))
-        Float(text, _) => body.push(float_ins(t, 0.0 - float_text(text)))
+        Float(text, _) => body.push(float_ins(t, -float_text(text)))
         _ => err("bad const", s)
     TupleLit(elements, s)
       # A tuple const: its values, one after the other, as any tuple; a
