@@ -1,0 +1,70 @@
+# Wasm for loops: while, for over a range, and for over a collection
+# (src/compiler/emit-loops.js).
+import ins
+from node import Node, K
+from ctx import err
+from state import St, LoopInfo
+from emit_expr import emit_expr
+from emit_stmt import Cx
+
+pub const UNROLL_WHILE = false
+
+pub fn hoist_while_invariants(stmt: Node, st: St) -> List[i32]
+  List[i32]()
+
+pub fn emit_unrolled_while(stmt: Node, st: St, cx: Cx) -> bool
+  false
+
+pub fn emit_plain_while(stmt: Node, st: St, cx: Cx) -> LoopInfo
+  let body = st.body
+  body.push(ins.block(None))
+  st.push_label("break")
+  body.push(ins.loop())
+  st.push_label("continue")
+  let l = LoopInfo(stmt.text, st.label_stack.len - 2, st.label_stack.len - 1)
+  st.loops.push(l)
+  emit_expr(stmt.cond(), st.env, st, None)
+  body.push(ins.op("i32.eqz"))
+  body.push(ins.br_if(1))
+  st.check_block(stmt.b ?? stmt, cx.expected_return, List[string](), false)
+  body.push(ins.br(0))
+  body.push(ins.end())
+  body.push(ins.end())
+  st.loops.pop()
+  st.pop_label()
+  st.pop_label()
+  l
+
+# Test the condition once before the loop and again at the bottom, so each
+# iteration takes one branch instead of two. `continue` leaves the inner
+# block and reaches the test.
+pub fn emit_rotated_while(stmt: Node, st: St, cx: Cx) -> LoopInfo
+  let body = st.body
+  body.push(ins.block(None))
+  st.push_label("break")
+  emit_expr(stmt.cond(), st.env, st, None)
+  body.push(ins.op("i32.eqz"))
+  body.push(ins.br_if(0))
+  body.push(ins.loop())
+  st.push_label("loop")
+  body.push(ins.block(None))
+  st.push_label("continue")
+  let l = LoopInfo(stmt.text, st.label_stack.len - 3, st.label_stack.len - 1)
+  st.loops.push(l)
+  st.check_block(stmt.b ?? stmt, cx.expected_return, List[string](), false)
+  st.loops.pop()
+  st.pop_label()
+  body.push(ins.end())
+  emit_expr(stmt.cond(), st.env, st, None)
+  body.push(ins.br_if(0))
+  body.push(ins.end())
+  body.push(ins.end())
+  st.pop_label()
+  st.pop_label()
+  l
+
+pub fn emit_for_range(stmt: Node, st: St, cx: Cx)
+  err("not yet: for over a range", stmt.span)
+
+pub fn emit_for_each(stmt: Node, st: St, cx: Cx)
+  err("not yet: for over a collection", stmt.span)

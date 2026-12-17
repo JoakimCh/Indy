@@ -100,6 +100,10 @@ pub struct FnNode
   # The closure a lambda's code reads its captures from.
   lambda: LambdaInfo? = None
   sig_key: string? = None
+  # A lambda's code: the type parameters in scope where it was written,
+  # and its result type (its parameters' types are their nodes' rtype).
+  type_scope: Map[string, Type]? = None
+  ret_type: Type? = None
 
 # What a lambda's code needs: its closure's type and what it captured.
 pub struct LambdaInfo
@@ -166,6 +170,8 @@ pub struct Ctx
   # type expected there ("" for none), and what each call calls.
   expr_types: Map[i32, Map[string, Type]] = Map[i32, Map[string, Type]]()
   calls: Map[i32, Target] = Map[i32, Target]()
+  # How big each function's body is, as countNodes counts it.
+  node_counts: Map[string, i32] = Map[string, i32]()
 
 # What a call calls: a function (a method, with its receiver), a variant of
 # an enum, a function value, or a struct written like a call.
@@ -187,6 +193,14 @@ pub fn Ctx.node_of(self, info: FuncInfo) -> FnNode?
     self.nodes[info.name] = n
     return n
   None
+
+# The tree of a function of the program, made once.
+pub fn Ctx.node_of_def(self, f: FnDef) -> FnNode
+  if let n = self.nodes.find(f.name)
+    return n
+  let n = fn_node_of(f)
+  self.nodes[f.name] = n
+  n
 
 # The type a type as written means here.
 pub fn Ctx.resolve(self, t: ast.Type) -> Type

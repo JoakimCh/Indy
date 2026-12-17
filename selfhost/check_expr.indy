@@ -994,7 +994,7 @@ fn check_member(expr: Node, env: Env, ctx: Ctx, expected: Type?) -> Type
   expr.member_of = type_name(obj_t)
   fi.ty
 
-fn all_digits(s: string) -> bool
+pub fn all_digits(s: string) -> bool
   if s.len == 0
     return false
   for i in 0..s.len
@@ -1256,7 +1256,7 @@ fn fits_simd(f: FuncInfo, at: Type, i: i32) -> bool
 
 # store_u32(p, -1): a u32 or u64 slot takes a signed value too, except a
 # literal, which takes the slot's type.
-fn store_value_type(arg: Node, t: Type) -> Type
+pub fn store_value_type(arg: Node, t: Type) -> Type
   let signed = match t
     U32 => Type.I32
     U64 => Type.I64

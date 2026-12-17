@@ -458,6 +458,12 @@ pub fn List[T].last(self) -> T
 pub fn List[T].clear(self)
   self.len = 0
 
+# Keeps the first n values and drops the rest.
+pub fn List[T].truncate(self, n: i32)
+  if u32(n) > u32(self.len)
+    panic("truncate to \\{n} is outside 0..=\\{self.len}")
+  self.len = n
+
 pub fn List[T].insert(self, i: i32, value: T)
   if u32(i) > u32(self.len)
     panic("insert at \\{i} is outside 0..=\\{self.len}")

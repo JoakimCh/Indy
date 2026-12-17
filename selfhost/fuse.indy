@@ -1,0 +1,8 @@
+# List pipelines fused into one loop (src/compiler/fuse.js).
+from node import Node
+from ctx import Env
+from builtins import FuncInfo
+from state import St
+
+pub fn fuse_pipeline(f: FuncInfo, call: Node, receiver: Node?, env: Env, st: St) -> bool
+  false

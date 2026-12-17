@@ -49,6 +49,10 @@ pub fn set_null_rep(name: string, inner: Type)
 pub fn has_null_rep(name: string) -> bool
   null_reps.has(name)
 
+# The T an Option named name is stored as a nullable T of, if it is.
+pub fn null_rep_of(name: string) -> Type?
+  null_reps.find(name)
+
 pub fn is_nullable(t: Type) -> bool
   match t
     Nullable(_) => true

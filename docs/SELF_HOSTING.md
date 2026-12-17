@@ -173,6 +173,16 @@ The JavaScript checker throws a `TypeError` and catches it where it tries one re
 - **A fix: an import cycle may pass through the entry file.** `check.indy` imports `check_expr.indy`, which imports `check.indy`; compiling `check.indy` itself read the cycle back to `check.indy` as a second module and failed. An import of the entry file's own name, from its folder, is now the entry module.
 - **A fix: type names in a `for` loop's header, an `if` expression's branches, a match's subject and guards, `in` and `..base` are named for their module.** `for v in def.variants ?? List[VariantInfo]()` in an imported file said `VariantInfo` was unknown: the linker's walk over the tree skipped those keys.
 
+## Lowering and the emitters
+
+[`lower_module.indy`](../selfhost/lower_module.indy) is `lower.js`'s driver: it lowers each function, then the library functions and generic copies they call, runs the IR passes and puts the module together. [`lower.indy`](../selfhost/lower.indy) lowers one function and expands inline functions and lambdas; [`state.indy`](../selfhost/state.indy) holds what one function's lowering knows (`state` and `fnState` in JavaScript) and what the module shares (`tools`), const tables' places in memory included. The emitters are [`emit_expr.indy`](../selfhost/emit_expr.indy), [`emit_stmt.indy`](../selfhost/emit_stmt.indy), [`emit_enums.indy`](../selfhost/emit_enums.indy), [`emit_text.indy`](../selfhost/emit_text.indy) and [`emit_memory.indy`](../selfhost/emit_memory.indy). `for` loops, list pipelines and the JavaScript boundary's adapters are not ported yet: a program that needs them stops with "not yet".
+
+`scripts/test_selfhost_compile.mjs` compiles each test and example with both compilers and compares the bytes; a program that stops with "not yet" counts as skipped. Where two modules differ, `--show` prints the first function that does, instruction by instruction, read by [`scripts/wasm_diff.mjs`](../scripts/wasm_diff.mjs) from the assembler's op table, since WABT cannot read GC types. `INDY_STACK=1` prints where the Indy compiler panicked, with function names. Of the 135 programs in `tests/lang`, 65 come out byte-identical so far and the other 70 are skipped or differ, nearly all for want of `for` loops.
+
+### What lowering asked for
+
+- **`xs.truncate(n)`.** Keeps the first `n` values of a list, for the stacks of labels and loops a function's lowering pushes and pops back to a mark.
+
 ## What stays in JavaScript
 
 The compiler becomes a Wasm module with one job: source text in, a module's bytes and a list of errors out. These stay in JavaScript:

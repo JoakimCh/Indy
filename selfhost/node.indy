@@ -138,6 +138,8 @@ pub struct Node
   implicit: bool = false
   args_filled: bool = false
   generic_value: bool = false
+  # A nested pattern: the local its value was put in when tested.
+  local: i32 = -1
 
 # A variant a member or call names: Color.Red, Shape.Circle(r), or a
 # variant of a generic enum (template) until its types are known.

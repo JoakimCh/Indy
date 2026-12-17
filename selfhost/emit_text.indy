@@ -1,0 +1,279 @@
+# Wasm that turns values into text: print, str, interpolation, and its
+# formats (src/compiler/emit-text.js).
+from ast import Format
+from types import Type, type_name, is_numeric, as_nullable, kind_name
+import ins
+from node import Node, K
+from ctx import Ctx, Env, err
+from check import can_stringify, no_text_error, to_str_method
+from check_expr import type_of
+from state import St, Tools
+from emit_expr import emit_expr, unbox_tuple, elements_of, element_of, struct_name
+from emit_enums import emit_enum_tag, enum_heap, load_variant_field
+from emit_stmt import std_call
+from tables import StructInfo, VariantInfo
+
+pub fn emit_str(expr: Node, env: Env, st: St)
+  let ctx = st.ctx
+  let t = type_of(expr, env, ctx, None)
+  if t == Type.Str
+    emit_expr(expr, env, st, None)
+    return
+  if not can_stringify(t, ctx, Set[string]())
+    # The library's own messages name a value they cannot show by its
+    # type, as in "key (a Point) is not in the map", so a Map of Point keys
+    # works whether or not Point has to_str. The program's own text must
+    # show it.
+    if ctx.current_module == "$std"
+      st.body.push(ins.str(st.tools.heaps.intern("(a \{type_name(t)})")))
+      return
+    err(no_text_error(t, ctx), expr.span)
+  emit_expr(expr, env, st, None)
+  emit_str_of_top(t, st)
+
+# Replaces the value of type t on the stack with its text.
+pub fn emit_str_of_top(t: Type, st: St)
+  let body = st.body
+  match t
+    Str => 0
+    I32 => body.push(ins.call_import("env.str_i32"))
+    I64 => body.push(ins.call_import("env.str_i64"))
+    U32
+      # Every u32 is exact as an f64, and str_f64 prints it without a fraction.
+      body.push(ins.op("f64.convert_i32_u"))
+      body.push(ins.call_import("env.str_f64"))
+    U64 => emit_str_u64(st)
+    F64 => body.push(ins.call_import("env.str_f64"))
+    F32 => body.push(ins.call_import("env.str_f32"))
+    Bool => body.push(ins.call_import("env.str_bool"))
+    Tuple(_) => emit_tuple_str(t, st)
+    Array(_, _) => emit_array_str(t, st)
+    _
+      if let m = to_str_method(t, st.ctx)
+        body.push(ins.call(m.name))
+      else
+        emit_enum_str(t, st)
+
+# `[1, 2, 3]`: a call to a generated function.
+pub fn emit_array_str(t: Type, st: St)
+  let name = st.tools.helper("$str.\{type_name(t)}", [t].to_list(), Type.Str, None, false, fn(h) => build_array_str(h, t))
+  st.body.push(ins.call(name))
+
+fn build_array_str(h: St, t: Type)
+  let body = h.body
+  let el = element_of(t)
+  let type_idx = h.tools.heaps.ensure_array(el, false)
+  let i = h.add_local("i", Type.I32, false, 0)
+  let text = h.add_local("text", Type.Str, false, 0)
+  body.push(ins.str(h.tools.heaps.intern("[")))
+  body.push(ins.set(text))
+  body.push(ins.block(None))
+  body.push(ins.loop())
+  body.push(ins.get(i))
+  body.push(ins.get(0))
+  body.push(ins.op("array.len"))
+  body.push(ins.op("i32.ge_s"))
+  body.push(ins.br_if(1))
+  body.push(ins.get(i))
+  body.push(ins.if_(None))
+  body.push(ins.get(text))
+  body.push(ins.str(h.tools.heaps.intern(", ")))
+  body.push(ins.call_import("wasm:js-string.concat"))
+  body.push(ins.set(text))
+  body.push(ins.end())
+  body.push(ins.get(text))
+  body.push(ins.get(0))
+  body.push(ins.get(i))
+  body.push(ins.typed("array.get", type_idx))
+  unbox_tuple(el, h)
+  emit_str_of_top(el, h)
+  body.push(ins.call_import("wasm:js-string.concat"))
+  body.push(ins.set(text))
+  body.push(ins.get(i))
+  body.push(ins.i32c(1))
+  body.push(ins.op("i32.add"))
+  body.push(ins.set(i))
+  body.push(ins.br(0))
+  body.push(ins.end())
+  body.push(ins.end())
+  body.push(ins.get(text))
+  body.push(ins.str(h.tools.heaps.intern("]")))
+  body.push(ins.call_import("wasm:js-string.concat"))
+  body.push(ins.op("return"))
+
+# `(1, 2)`
+pub fn emit_tuple_str(t: Type, st: St)
+  let body = st.body
+  let es = elements_of(t)
+  let temps = List[i32]()
+  for e in es
+    temps.push(st.add_local("$tuplestr\{st.locals.len}", e, true, 0))
+  mut k = temps.len - 1
+  while k >= 0
+    body.push(ins.set(temps[k]))
+    k -= 1
+  body.push(ins.str(st.tools.heaps.intern("(")))
+  for i, e in es
+    if i > 0
+      body.push(ins.str(st.tools.heaps.intern(", ")))
+      body.push(ins.call_import("wasm:js-string.concat"))
+    body.push(ins.get(temps[i]))
+    unbox_tuple(e, st)
+    emit_str_of_top(e, st)
+    body.push(ins.call_import("wasm:js-string.concat"))
+  body.push(ins.str(st.tools.heaps.intern(")")))
+  body.push(ins.call_import("wasm:js-string.concat"))
+
+# `Red`, or `Circle(2.5)` for a variant with values: a call to a generated
+# function.
+pub fn emit_enum_str(t: Type, st: St)
+  let name = st.tools.helper("$str.\{struct_name(t)}", [t].to_list(), Type.Str, None, false, fn(h) => build_enum_str(h, t))
+  st.body.push(ins.call(name))
+
+fn build_enum_str(h: St, t: Type)
+  h.body.push(ins.get(0))
+  emit_enum_str_body(t, h)
+  h.body.push(ins.op("return"))
+
+pub fn emit_enum_str_body(t: Type, st: St)
+  let body = st.body
+  let def = st.ctx.struct_of(struct_name(t))
+  let variants = def.variants ?? List[VariantInfo]()
+  let tmp = st.add_local("$enumstr\{st.locals.len}", if def.unit_enum then t else as_nullable(t), true, 0)
+  let type_idx = enum_heap(def, st.tools)
+  body.push(ins.set(tmp))
+  for i, v in variants
+    if i == variants.len - 1
+      variant_text(v, tmp, def, st)
+      break
+    emit_enum_tag(tmp, def, type_idx, body)
+    body.push(ins.i32c(v.tag))
+    body.push(ins.op("i32.eq"))
+    body.push(ins.if_(Type.Externref))
+    variant_text(v, tmp, def, st)
+    body.push(ins.else_())
+  for _ in 1..variants.len
+    body.push(ins.end())
+
+fn variant_text(v: VariantInfo, tmp: i32, def: StructInfo, st: St)
+  let body = st.body
+  if v.fields.len == 0
+    body.push(ins.str(st.tools.heaps.intern(v.name)))
+    return
+  body.push(ins.str(st.tools.heaps.intern("\{v.name}(")))
+  for i, f in v.fields
+    if i > 0
+      body.push(ins.str(st.tools.heaps.intern(", ")))
+      body.push(ins.call_import("wasm:js-string.concat"))
+    load_variant_field(tmp, def, f, st.tools, body)
+    unbox_tuple(f.ty, st)
+    emit_str_of_top(f.ty, st)
+    body.push(ins.call_import("wasm:js-string.concat"))
+  body.push(ins.str(st.tools.heaps.intern(")")))
+  body.push(ins.call_import("wasm:js-string.concat"))
+
+# Text for the u64 on the stack. Below 2^63 it prints like an i64. Above,
+# print x / 10 as an i64 (now below 2^63, and never 0) and then the last
+# digit.
+pub fn emit_str_u64(st: St)
+  let body = st.body
+  let x = st.add_local("$stru64_\{st.locals.len}", Type.U64, true, 0)
+  body.push(ins.tee(x))
+  body.push(ins.i64c(0))
+  body.push(ins.op("i64.ge_s"))
+  body.push(ins.if_(Type.RefExtern))
+  body.push(ins.get(x))
+  body.push(ins.call_import("env.str_i64"))
+  body.push(ins.else_())
+  body.push(ins.get(x))
+  body.push(ins.i64c(10))
+  body.push(ins.op("i64.div_u"))
+  body.push(ins.call_import("env.str_i64"))
+  body.push(ins.get(x))
+  body.push(ins.i64c(10))
+  body.push(ins.op("i64.rem_u"))
+  body.push(ins.op("i32.wrap_i64"))
+  body.push(ins.call_import("env.str_i32"))
+  body.push(ins.call_import("wasm:js-string.concat"))
+  body.push(ins.end())
+
+pub fn emit_print(expr: Node, env: Env, st: St)
+  emit_str(expr, env, st)
+  st.body.push(ins.call_import("env.print_str"))
+
+pub fn emit_string(expr: Node, env: Env, st: St)
+  let body = st.body
+  let parts = List[Node]()
+  for p in expr.list
+    if not (p.kind == K.Text and p.text.len == 0)
+      parts.push(p)
+  if parts.len == 0
+    body.push(ins.str(st.tools.heaps.intern("")))
+    return
+  for i, p in parts
+    if p.kind == K.Text
+      body.push(ins.str(st.tools.heaps.intern(p.text)))
+    elif let format = p.format
+      emit_formatted(p.a ?? p, format, env, st)
+    else
+      emit_str(p.a ?? p, env, st)
+    if i > 0
+      body.push(ins.call_import("wasm:js-string.concat"))
+
+# "\{x:>8.2}": the text of x, in a base or with fixed decimals, then padded.
+pub fn emit_formatted(value: Node, format: Format, env: Env, st: St)
+  let body = st.body
+  let t = type_of(value, env, st.ctx, None)
+  if format.radix.len > 0
+    # The size as a u64, and whether there is a minus sign.
+    let wide = st.add_local("$fmt\{st.locals.len}", Type.I64, true, 0)
+    emit_expr(value, env, st, t)
+    if t == Type.I32
+      body.push(ins.op("i64.extend_i32_s"))
+    if t == Type.U32
+      body.push(ins.op("i64.extend_i32_u"))
+    body.push(ins.set(wide))
+    if t == Type.I32 or t == Type.I64
+      body.push(ins.i64c(0))
+      body.push(ins.get(wide))
+      body.push(ins.op("i64.sub"))
+      body.push(ins.get(wide))
+      body.push(ins.get(wide))
+      body.push(ins.i64c(0))
+      body.push(ins.op("i64.lt_s"))
+      body.push(ins.select(None))
+      body.push(ins.get(wide))
+      body.push(ins.i64c(0))
+      body.push(ins.op("i64.lt_s"))
+    else
+      body.push(ins.get(wide))
+      body.push(ins.i32c(0))
+    let base = match format.radix
+      "x", "X" => 16
+      "b" => 2
+      _ => 8
+    body.push(ins.i32c(base))
+    body.push(ins.i32c(if format.radix == "X" then 1 else 0))
+    body.push(std_call("fmt_radix"))
+  elif format.precision >= 0
+    emit_expr(value, env, st, t)
+    let to_f64 = match t
+      I32 => "f64.convert_i32_s"
+      U32 => "f64.convert_i32_u"
+      I64 => "f64.convert_i64_s"
+      U64 => "f64.convert_i64_u"
+      F32 => "f64.promote_f32"
+      _ => ""
+    if to_f64.len > 0
+      body.push(ins.op(to_f64))
+    body.push(ins.i32c(format.precision))
+    body.push(std_call("fmt_fixed"))
+  else
+    emit_str(value, env, st)
+  if format.width > 0
+    # Numbers line up on the right unless told otherwise; text on the left.
+    let align = if format.align != 0 then format.align elif is_numeric(t) then 2 else 1
+    body.push(ins.i32c(format.width))
+    body.push(ins.i32c(align))
+    body.push(ins.i32c(if format.zero then 1 else 0))
+    body.push(std_call("fmt_pad"))

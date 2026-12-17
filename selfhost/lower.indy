@@ -1,0 +1,383 @@
+# Lowering: each function checked and made into Wasm instructions, and the
+# module around them (src/compiler/lower.js).
+from ast import Span
+from types import Type, type_name, flat_types, is_wide, wasm_kind, kind_name, as_nullable, ref_needs_init, unwrap_nullable, repr_type
+from ir import Ins, Func, Local, Import
+import ins
+from node import Node, K, make
+from ctx import Ctx, Env, FnNode, CheckError, Target, err, attempt, rethrow
+from builtins import FuncInfo
+from state import St, Tools, LocalInfo, LoopInfo, InlineReturn, InlineLambda, Scope, TailPlan
+from emit_expr import emit_expr, captured_mut_names, add_value_local, set_value_local, unbox_tuple, func_params, func_ret, lambda_block
+from emit_stmt import Cx, emit_stmt, plan_tail_recursion, acc_identity, not_mutable
+
+# A parameter's type: as written, or as the compiler gave it.
+pub fn param_type(p: Node, ctx: Ctx) -> Type
+  if let t = p.rtype
+    return t
+  if let ty = p.ty
+    return ctx.resolve(ty)
+  err("parameter '\{p.name}' has no type", p.span)
+  Type.Void
+
+pub fn lower_function(f: FnNode, ctx: Ctx, tools: Tools) -> Func
+  # A copy of a generic function sees its type parameters as type names.
+  mut scope = f.type_scope
+  if let info = ctx.funcs.find(f.name)
+    if let s = info.type_scope
+      scope = s
+  let Some(s) = scope else return lower_function_body(f, ctx, tools)
+  let saved = ctx.scope
+  ctx.scope = s
+  let out = attempt(fn() => lower_function_body(f, ctx, tools))
+  ctx.scope = saved
+  match out
+    Ok(v) => v
+    Err(e)
+      rethrow(e)
+      lower_function_body(f, ctx, tools)
+
+# A mut variable that a lambda uses lives in a box both can reach. When
+# every such lambda was expanded in place instead, no closure holds the
+# box, so the function is lowered again with that variable in a plain
+# local; the lambdas made the first time are dropped, and made again if
+# still needed.
+pub fn lower_function_body(f: FnNode, ctx: Ctx, tools: Tools) -> Func
+  let lambda_count = ctx.lambda_count
+  let pending = ctx.pending.len
+  let report = Report()
+  let first = lower_function_once(f, ctx, tools, None, report)
+  let boxed = report.boxed_names
+  mut all_captured = true
+  for name in boxed
+    if not report.captured.has(name)
+      all_captured = false
+  if not tools.optimize or all_captured
+    return first
+  ctx.lambda_count = lambda_count
+  let queued = List[FnNode]()
+  while ctx.pending.len > pending
+    queued.push(ctx.pending.pop())
+  mut i = queued.len - 1
+  while i >= 0
+    if queued[i].lambda == null
+      ctx.pending.push(queued[i])
+    i -= 1
+  let kept = Set[string]()
+  for name in boxed
+    if report.captured.has(name)
+      kept.add(name)
+  lower_function_once(f, ctx, tools, kept, Report())
+
+pub struct Report
+  boxed_names: Set[string] = Set[string]()
+  captured: Set[string] = Set[string]()
+
+pub fn lower_function_once(f: FnNode, ctx: Ctx, tools: Tools, boxed_names: Set[string]?, report: Report) -> Func
+  ctx.current_module = if f.module_name.len > 0 then f.module_name else ctx.entry_module
+  ctx.calls = Map[i32, Target]()
+  ctx.expr_types = Map[i32, Map[string, Type]]()
+  let env = Env(None, Map[string, Type](), fn(name) => 0)
+  let st = St(ctx, tools, env)
+  # A tuple parameter is one Wasm parameter per value, as a tuple local is.
+  let param_types = List[Type]()
+  for p in f.params
+    param_types.push(param_type(p, ctx))
+  for i, p in f.params
+    let t = param_types[i]
+    if let Tuple(es) = t
+      let base = st.locals.len
+      for j, e in es
+        st.add_local("\{p.name}.\{j}", e, false, p.span)
+      st.local_index[p.name] = base
+      st.mutable_locals[p.name] = false
+    else
+      st.add_local(p.name, t, p.flag, p.span)
+  let param_count = st.locals.len
+  let return_type = if let r = f.ret_type then r elif let ty = f.ret then ctx.resolve(ty) else Type.Void
+  env.return_type = return_type
+  for i, p in f.params
+    env.types[p.name] = param_types[i]
+  st.self_name = f.name
+  st.in_lambda = f.lambda != null
+  for p in f.params
+    if p.flag
+      st.mut_results.push(st.local_index[p.name])
+  st.boxed_names = boxed_names ?? captured_mut_names(f.body)
+  report.boxed_names = st.boxed_names
+  report.captured = st.captured_boxes
+  let body = st.body
+  if let lambda = f.lambda
+    # The closure comes in as its general type; read the values it carries
+    # into locals of the names the body uses.
+    let closure_idx = lambda.closure_idx
+    let self_local = st.add_local("$self", as_nullable(Type.Struct("$closure:\{f.name}")), false, 0)
+    body.push(ins.get(0))
+    body.push(ins.cast("ref.cast", closure_idx, false))
+    body.push(ins.set(self_local))
+    for i, c in lambda.captures
+      # A tuple comes out of its box into one local per value.
+      let index = if c.boxed then st.add_local(c.name, c.stored, true, f.span) else add_value_local(st, c.name, c.ty, false, f.span)
+      env.types[c.name] = c.ty
+      body.push(ins.get(self_local))
+      body.push(ins.field("struct.get", closure_idx, i + 1))
+      if not c.boxed
+        unbox_tuple(c.ty, st)
+      set_value_local(index, if c.boxed then c.stored else c.ty, body)
+      if c.boxed
+        st.boxed_locals.add(index)
+  let self_info = ctx.funcs.find(f.name)
+  mut has_tuple_param = false
+  for t in param_types
+    if kind_name(t) == "tuple"
+      has_tuple_param = true
+  mut inline_self = false
+  if let s = self_info
+    inline_self = s.inline
+  if tools.optimize and not inline_self and not has_tuple_param
+    if let tail = plan_tail_recursion(f.params, f.body, f.module_name, self_info, return_type, ctx)
+      # The body runs inside a loop. A self call in return position sets
+      # the parameters and jumps back; `x op self(...)` folds x into acc first.
+      if tail.op.len > 0
+        tail.acc = st.add_local("$acc\{st.locals.len}", return_type, true, 0)
+        body.push(ins.int_const("\{wasm_kind(return_type)}.const", acc_identity(tail.op)))
+        body.push(ins.set(tail.acc))
+      tail.params = param_types
+      body.push(ins.loop())
+      st.push_label("tail")
+      tail.label_idx = st.label_stack.len - 1
+      st.tail = tail
+  let names = List[string]()
+  for p in f.params
+    names.push(p.name)
+  let terminates = st.check_block(f.body, return_type, names, true)
+  if st.tail != null
+    st.pop_label()
+    body.push(ins.end())
+  # Wasm does not treat nested `return` as covering the function; keep the
+  # type checker happy when every branch already returned.
+  if return_type != Type.Void
+    if not terminates
+      err("function '\{if f.short_name.len > 0 then f.short_name else f.name}' can exit without returning \{type_name(return_type)}", f.span)
+    body.push(ins.op("unreachable"))
+  elif not terminates
+    for index in st.mut_results
+      body.push(ins.get(index))
+  let all = st.local_list()
+  let extra = List[Type]()
+  for i in st.mut_results
+    extra.push(st.locals[i].ty)
+  Func(f.name, flat_types(param_types), return_type, extra_results: extra, sig_key: f.sig_key, body: body, locals: all.slice(param_count, all.len), all_locals: all)
+
+# Compile-time block scope: Wasm locals stay function-wide, but names
+# declared in this block must not leak to sibling blocks.
+pub fn St.check_block(self, block: Node, expected_return: Type, bindings: List[string], function_body: bool) -> bool
+  let env = self.env
+  let type_snap = Map[string, Type]()
+  # Only the names in env.types are put back below, so only theirs are
+  # kept: local_index also holds every hidden temporary made so far.
+  let local_snap = Map[string, i32?]()
+  let mut_snap = Map[string, bool?]()
+  for name, t in env.types
+    type_snap[name] = t
+    local_snap[name] = self.local_index.find(name)
+    mut_snap[name] = self.mutable_locals.find(name)
+  let declared = Set[string]()
+  for b in bindings
+    declared.add(b)
+  mut terminates = false
+  let stmts = block.list
+  for i, stmt in stmts
+    let cx = Cx(function_body and i == stmts.len - 1 and expected_return != Type.Void, declared, expected_return)
+    if emit_stmt(stmt, self, cx)
+      terminates = true
+  let now = List[string]()
+  for name, _ in env.types
+    now.push(name)
+  for name in now
+    if let t = type_snap.find(name)
+      env.types[name] = t
+      put(self.local_index, name, local_snap[name])
+      put_bool(self.mutable_locals, name, mut_snap[name])
+    else
+      env.types.remove(name)
+      self.local_index.remove(name)
+      self.mutable_locals.remove(name)
+  terminates
+
+fn put(m: Map[string, i32], name: string, v: i32?)
+  if let x = v
+    m[name] = x
+  else
+    m.remove(name)
+
+fn put_bool(m: Map[string, bool], name: string, v: bool?)
+  if let x = v
+    m[name] = x
+  else
+    m.remove(name)
+
+# A local the expanded body binds a name to.
+pub struct Bound
+  name: string
+  index: i32
+  ty: Type
+  mutable: bool
+
+# Compiles block in place, with only bindings (plus scope, if given) in
+# view, `return` leaving the block, and the result left on the stack.
+fn St.expand_body(self, name: string, block: Node, bindings: List[Bound], result_type: Type, scope: Scope?, module_name: string, aliases: Map[string, Type]?)
+  let saved = self.scope_now()
+  let saved_loops = List[LoopInfo]()
+  for l in self.loops
+    saved_loops.push(l)
+  self.loops.clear()
+  let saved_return = self.inline_return
+  let saved_type = self.env.return_type
+  let saved_in_loop = self.in_loop
+  # The caller's loops are out of reach of break and continue here, but
+  # the body still runs once per iteration.
+  self.in_loop = saved_in_loop or saved_loops.len > 0
+  self.env.types.clear()
+  self.local_index.clear()
+  self.mutable_locals.clear()
+  if let s = scope
+    for k, v in s.types
+      self.env.types[k] = v
+    for k, v in s.local_index
+      self.local_index[k] = v
+    for k, v in s.mutable
+      self.mutable_locals[k] = v
+  if aliases != null
+    self.ctx.scope = aliases
+  self.env.return_type = result_type
+  for b in bindings
+    self.env.types[b.name] = b.ty
+    self.local_index[b.name] = b.index
+    self.mutable_locals[b.name] = b.mutable
+  self.ctx.current_module = module_name
+  let parts = if result_type == Type.Void then List[Type]() elif let Tuple(es) = result_type then es else [result_type].to_list()
+  mut result: List[i32]? = None
+  if result_type != Type.Void
+    let r = List[i32]()
+    for t in parts
+      r.push(self.add_local("$\{name}.result\{self.locals.len}", if ref_needs_init(t) then as_nullable(t) else t, true, 0))
+    result = r
+  self.body.push(ins.block(None))
+  self.push_label("inline")
+  self.inline_return = InlineReturn(self.label_stack.len - 1, result)
+  let names = List[string]()
+  for b in bindings
+    names.push(b.name)
+  self.check_block(block, result_type, names, true)
+  self.pop_label()
+  self.body.push(ins.end())
+  self.env.types.clear()
+  self.local_index.clear()
+  self.mutable_locals.clear()
+  for k, v in saved.types
+    self.env.types[k] = v
+  for k, v in saved.local_index
+    self.local_index[k] = v
+  for k, v in saved.mutable
+    self.mutable_locals[k] = v
+  for l in saved_loops
+    self.loops.push(l)
+  self.ctx.current_module = saved.module_name
+  self.ctx.scope = saved.aliases
+  self.env.return_type = saved_type
+  self.inline_return = saved_return
+  self.in_loop = saved_in_loop
+  if let r = result
+    for i, index in r
+      self.body.push(ins.get(index))
+      if ref_needs_init(parts[i])
+        self.body.push(ins.op("ref.as_non_null"))
+
+# An argument's value in new locals, one per value of a tuple: the first.
+fn St.bind_arg(self, name: string, t: Type, arg: Node) -> i32
+  let base = self.locals.len
+  let parts = if let Tuple(es) = t then es else [t].to_list()
+  for p in parts
+    self.add_local("\{name}\{self.locals.len}", p, false, 0)
+  emit_expr(arg, self.env, self, t)
+  mut i = parts.len - 1
+  while i >= 0
+    self.body.push(ins.set(base + i))
+    i -= 1
+  base
+
+pub fn St.expand_inline(self, info: FuncInfo, call: Node, receiver: Node?, lambda_params: Set[string]?)
+  let name = if info.short_name.len > 0 then info.short_name else info.name
+  if info.name in self.inlining or info.name == self.self_name
+    err("'\{name}' is an inline fn, so it is copied into each call and cannot call itself", call.span)
+  let Some(callee) = self.ctx.node_of(info) else return err("no body for '\{name}'", call.span)
+  # Arguments are evaluated in the caller's scope, left to right. A mut
+  # parameter is another name for the caller's local, not a copy.
+  let bindings = List[Bound]()
+  let aliased = Set[i32]()
+  let offset = if receiver != null then 1 else 0
+  if let r = receiver
+    self.bind_value(info.params[0].name, info.params[0].ty ?? Type.Void, r, name, lambda_params, bindings)
+  for i, arg in call.list
+    let param = info.params[i + offset]
+    let pt = param.ty ?? Type.Void
+    if not param.mutable
+      self.bind_value(param.name, pt, arg, name, lambda_params, bindings)
+      continue
+    let local = arg.target().name
+    if not (self.mutable_locals.find(local) ?? false)
+      err(not_mutable(local, self), arg.target().span)
+    let index = self.local_index.find(local) ?? -1
+    if aliased.has(index)
+      err("'\{local}' is passed to two mut parameters of \{name}", arg.span)
+    aliased.add(index)
+    bindings.push(Bound(param.name, index, pt, true))
+  self.inlining.push(info.name)
+  let module_name = if callee.module_name.len > 0 then callee.module_name else self.ctx.entry_module
+  self.expand_body(name, callee.body, bindings, info.ret ?? Type.Void, None, module_name, info.type_scope)
+  self.inlining.pop()
+
+fn St.bind_value(self, pname: string, pt: Type, arg: Node, name: string, lambda_params: Set[string]?, bindings: List[Bound])
+  if let lp = lambda_params
+    if lp.has(pname)
+      # Never a value: each call of it becomes the lambda's body.
+      let index = self.add_local("$\{name}.\{pname}\{self.locals.len}", Type.I32, true, 0)
+      mut passed_on: InlineLambda? = None
+      if arg.kind == K.Ident
+        if let l = self.local_index.find(arg.name)
+          passed_on = self.inline_lambdas.find(l)
+      self.inline_lambdas[index] = passed_on ?? InlineLambda(arg, pt, self.scope_now())
+      bindings.push(Bound(pname, index, pt, false))
+      return
+  let index = self.bind_arg("$\{name}.\{pname}", pt, arg)
+  bindings.push(Bound(pname, index, pt, false))
+
+# f(x) where f is a lambda passed to the function being expanded: the
+# lambda's body, with its parameters bound to the arguments, among the
+# names where the lambda was written.
+pub fn St.expand_lambda(self, inlined: InlineLambda, call: Node)
+  let lambda = inlined.lambda
+  let params = func_params(inlined.ty)
+  let bindings = List[Bound]()
+  for i, p in lambda.list
+    let index = self.bind_arg("$lambda.\{p.name}", params[i], call.list[i])
+    bindings.push(Bound(p.name, index, params[i], false))
+  # Still the lambda's own body: break and continue cannot leave it.
+  let was_lambda = self.in_lambda
+  self.in_lambda = true
+  self.expand_body("lambda", lambda_block(lambda), bindings, func_ret(inlined.ty), inlined.scope, inlined.scope.module_name, inlined.scope.aliases)
+  self.in_lambda = was_lambda
+
+# An expanded lambda used as a value after all: make the closure, among
+# the names where the lambda was written.
+pub fn St.materialize_lambda(self, inlined: InlineLambda)
+  let saved = self.scope_now()
+  self.swap_to(inlined.scope)
+  emit_expr(inlined.lambda, self.env, self, inlined.ty)
+  self.swap_to(saved)
+
+# fn as JavaScript sees it: function values as JS functions.
+pub fn adapter(tools: Tools, f: FuncInfo, direction: string) -> string
+  err("not yet: function values across the JavaScript boundary", 0)
+  ""

@@ -1,0 +1,18 @@
+# truncate keeps the first n values; a count outside 0..=len panics.
+export fn main()
+  let xs = [1, 2, 3, 4, 5].to_list()
+  xs.truncate(3)
+  print(xs.len)
+  print(xs[2])
+  xs.truncate(3)
+  print(xs.len)
+  xs.truncate(0)
+  print(xs.len)
+  xs.push(9)
+  print(xs[0])
+  let cut = fn() -> i32
+    xs.truncate(2)
+    xs.len
+  match catch_panic(cut)
+    Ok(_) => print("no panic")
+    Err(m) => print(m)

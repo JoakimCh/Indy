@@ -1,0 +1,1442 @@
+# Wasm for statements: let, assignment, if, match, return, and calls
+# expanded in place (src/compiler/emit-stmt.js). Checking a statement and
+# making its code are one step, as in the JavaScript compiler.
+from ast import Span, span_line, span_col
+from types import Type, type_name, type_equals, is_linear_view, is_numeric, is_int, is_wide, wasm_kind, kind_name, is_nullable, unwrap_nullable, as_nullable, ref_needs_init, conversion_hint, storage_value_type, has_null_rep
+from ir import Ins, Pos
+import ins
+from node import Node, K, make, shallow_copy, clone_tree
+from ctx import Ctx, Env, Hit, err, lookup_name, module_record, visible_member
+from analyze import is_assignable, VarInfo
+from builtins import FuncInfo
+from tables import StructInfo
+from check import option_arg, enum_of, subscript_as_index, index_method, NO_VALUE_HINT
+from check_expr import type_of, library_struct, all_digits, store_value_type
+from check_match import check_match, is_catch_all, match_is_exhaustive, free_names, check_index
+from rewrite import become, become_method_call, int_lit
+from suggest import did_you_mean
+from state import St, Tools, LoopInfo, TailPlan
+from emit_expr import emit_expr, emit_boxed, box_tuple, unbox_tuple, push_global_get, add_value_local, set_value_local, box_type, number_op, float_remainder, elements_of, element_of, struct_name, any_catch_all
+from emit_enums import emit_arm_test, emit_jump_match, jump_table, with_arm
+from emit_loops import UNROLL_WHILE, emit_for_each, emit_for_range, emit_plain_while, emit_rotated_while, emit_unrolled_while, hoist_while_invariants
+from emit_memory import const_value, index_range, emit_mem_view_addr, emit_mem_view_store, emit_view_load_at, emit_view_store_at, non_negative
+from emit_text import emit_str
+
+# What a statement is checked against: whether it is a function's last
+# line, which then gives its result; the names its block declared; and the
+# type a return gives.
+pub struct Cx
+  implicit_result: bool
+  declared: Set[string]
+  expected_return: Type
+
+pub fn Cx.plain(self) -> Cx
+  Cx(false, self.declared, self.expected_return)
+
+pub fn St.ty(self, e: Node, expected: Type?) -> Type
+  type_of(e, self.env, self.ctx, expected)
+
+pub fn St.emit(self, e: Node, expected: Type?) -> Type
+  emit_expr(e, self.env, self, expected)
+
+# The error for assigning to a name no let or mut made.
+fn undeclared(name: string, env: Env) -> string
+  let locals = List[string]()
+  for n, _ in env.types
+    if is_word(n)
+      locals.push(n)
+  "cannot assign to '\{name}': it is not declared. Write 'mut \{name} = ...' to make a variable\{did_you_mean(name, locals)}"
+
+fn is_word(s: string) -> bool
+  if s.len == 0
+    return false
+  for i in 0..s.len
+    let c = s[i]
+    let letter = (c >= 65 and c <= 90) or (c >= 97 and c <= 122) or c == 95
+    if not letter and not (i > 0 and c >= 48 and c <= 57)
+      return false
+  true
+
+pub fn update_bin(op: string) -> string
+  match op
+    "+=", "++" => "+"
+    "-=", "--" => "-"
+    "*=" => "*"
+    "/=" => "/"
+    "%=" => "%"
+    "&=" => "&"
+    "|=" => "|"
+    "^=" => "^"
+    "<<=" => "<<"
+    ">>=" => ">>"
+    ">>>=" => ">>>"
+    _ => ""
+
+pub fn reject_const_table_write(target: Node, env: Env, ctx: Ctx)
+  subscript_as_index(target, env, ctx)
+  let object = target.object()
+  mut hit = Hit.NoHit
+  if object.kind == K.Ident
+    hit = lookup_name(object.name, env, ctx)
+  elif object.kind == K.GlobalRef
+    if let c = ctx.global_ns.consts.find(object.name)
+      hit = Hit.Const(c)
+  elif object.kind == K.Member and object.object().kind == K.Ident
+    if let m = module_record(object.object().name, env, ctx)
+      hit = visible_member(m, object.name, ctx, object.span)
+  if let Const(c) = hit
+    if c.table != null
+      err("cannot write into const array '\{c.short_name}'", target.span)
+
+# The global a target names, or None for a local or a place in a value.
+fn global_target(target: Node, env: Env, ctx: Ctx) -> bool
+  if target.kind == K.GlobalRef
+    return true
+  if target.kind == K.Ident
+    if let Var(_) = lookup_name(target.name, env, ctx)
+      return true
+    return false
+  target.kind == K.Member and target.object().kind == K.Ident and module_record(target.object().name, env, ctx) != null
+
+pub fn assignable_var(target: Node, env: Env, ctx: Ctx) -> VarInfo
+  mut rec: VarInfo? = None
+  if target.kind == K.GlobalRef
+    rec = ctx.global_ns.vars.find(target.name)
+  elif target.kind == K.Ident
+    if let Var(v) = lookup_name(target.name, env, ctx)
+      rec = v
+  elif target.kind == K.Member and target.object().kind == K.Ident
+    if let m = module_record(target.object().name, env, ctx)
+      if let Var(v) = visible_member(m, target.name, ctx, target.span)
+        rec = v
+  let Some(v) = rec else return no_var(target)
+  if not v.mutable
+    err("cannot assign to '\{if target.kind == K.GlobalRef then "global." else ""}\{target.name}'", target.span)
+  v
+
+fn no_var(target: Node) -> VarInfo
+  err("invalid assignment target", target.span)
+  panic("unreachable")
+  no_var(target)
+
+# A place an update reads and writes: worked out once (capture), read
+# (load) and written from a local (store).
+pub enum PlaceKind
+  Global
+  Local
+  Boxed
+  View
+  ArrayItem
+  Field
+
+pub struct Place
+  kind: PlaceKind
+  ty: Type
+  index: i32 = -1
+  type_idx: i32 = 0
+  field: i32 = 0
+  var: VarInfo? = None
+  target: Node? = None
+  view: Type = Type.Void
+  obj: i32 = -1
+  idx: i32 = -1
+  offset: i32 = 0
+
+pub fn bind_place(target: Node, env: Env, st: St) -> Place
+  let ctx = st.ctx
+  let tools = st.tools
+  if global_target(target, env, ctx)
+    let rec = assignable_var(target, env, ctx)
+    return Place(PlaceKind.Global, rec.ty, var: rec)
+  if target.kind == K.Member and all_digits(target.name) and target.object().kind == K.Ident
+    if let tuple_t = env.types.find(target.object().name)
+      if let Tuple(es) = tuple_t
+        # One value of a tuple local is a local of its own.
+        let name = target.object().name
+        if not (st.mutable_locals.find(name) ?? false)
+          err(not_mutable(name, st), target.span)
+        let i = target.name.parse_i32().unwrap_or(0)
+        if i >= es.len
+          err("a \{type_name(tuple_t)} has fields .0 to .\{es.len - 1}", target.span)
+        return Place(PlaceKind.Local, es[i], index: (st.local_index.find(name) ?? 0) + i)
+  if target.kind == K.Ident
+    if let Const(_) = lookup_name(target.name, env, ctx)
+      err("cannot assign to const '\{target.name}'", target.span)
+    let Some(t) = env.types.find(target.name) else return bad_place(undeclared(target.name, env), target.span)
+    if not (st.mutable_locals.find(target.name) ?? false)
+      err(not_mutable(target.name, st), target.span)
+    let index = st.local_index.find(target.name) ?? -1
+    if st.boxed_locals.has(index)
+      return Place(PlaceKind.Boxed, t, index: index, type_idx: tools.heaps.ensure_box(t))
+    return Place(PlaceKind.Local, t, index: index)
+  if target.kind == K.Index
+    reject_const_table_write(target, env, ctx)
+    let obj_t = type_of(target.object(), env, ctx, None)
+    if is_nullable(obj_t)
+      err("index through nullable requires if let or ??. Unwrap it or provide a fallback before indexing.", target.span)
+    check_index(target.index(), env, ctx)
+    if is_linear_view(obj_t)
+      return Place(PlaceKind.View, view_element(obj_t), target: target, view: obj_t)
+    if kind_name(obj_t) != "array"
+      err("can only assign to array or memory view index", target.span)
+    let el = element_of(obj_t)
+    return Place(PlaceKind.ArrayItem, el, type_idx: tools.heaps.ensure_array(el, false), target: target, view: obj_t)
+  if target.kind == K.Member
+    let obj_t = type_of(target.object(), env, ctx, None)
+    if is_nullable(obj_t) or kind_name(obj_t) != "struct"
+      err("bad field assign", target.span)
+    let s = ctx.struct_of(struct_name(obj_t))
+    let field_idx = field_index(s, target.name)
+    if field_idx < 0
+      err("no field '\{target.name}'", target.span)
+    if s.is_enum()
+      err(enum_value_set(s, target.name), target.span)
+    let type_idx = tools.heaps.ensure_struct(struct_name(obj_t))
+    tools.heaps.types[type_idx].fields[field_idx].mutable = true
+    return Place(PlaceKind.Field, s.fields[field_idx].ty, type_idx: type_idx, field: field_idx, target: target, view: obj_t)
+  bad_place("invalid assignment target", target.span)
+
+fn bad_place(message: string, span: Span) -> Place
+  err(message, span)
+  Place(PlaceKind.Local, Type.Void)
+
+pub fn view_element(t: Type) -> Type
+  match t
+    View(storage, _) => storage_value_type(storage)
+    Slice(storage, _) => storage_value_type(storage)
+    _ => Type.Void
+
+pub fn field_index(s: StructInfo, name: string) -> i32
+  for i, f in s.fields
+    if f.name == name
+      return i
+  -1
+
+pub fn Place.capture(self, env: Env, st: St)
+  let body = st.body
+  match self.kind
+    View
+      self.obj = st.add_local("$addr\{st.locals.len}", Type.I32, true, 0)
+      let target = self.target ?? make(K.Missing, 0)
+      self.offset = emit_mem_view_addr(self.view, target.object(), target.index(), env, st)
+      body.push(ins.set(self.obj))
+    ArrayItem
+      let target = self.target ?? make(K.Missing, 0)
+      self.obj = st.add_local("$obj\{st.locals.len}", self.view, true, 0)
+      emit_expr(target.object(), env, st, None)
+      body.push(ins.set(self.obj))
+      self.idx = st.add_local("$idx\{st.locals.len}", Type.I32, true, 0)
+      emit_expr(target.index(), env, st, None)
+      body.push(ins.set(self.idx))
+    Field
+      let target = self.target ?? make(K.Missing, 0)
+      self.obj = st.add_local("$obj\{st.locals.len}", self.view, true, 0)
+      emit_expr(target.object(), env, st, None)
+      body.push(ins.set(self.obj))
+    _ => 0
+
+pub fn Place.load(self, st: St)
+  let body = st.body
+  match self.kind
+    Global
+      if let v = self.var
+        push_global_get(body, v)
+    Local => body.push(ins.get(self.index))
+    Boxed
+      body.push(ins.get(self.index))
+      body.push(ins.field("struct.get", self.type_idx, 0))
+    View => emit_view_load_at(self.view, self.obj, body, self.offset)
+    ArrayItem
+      body.push(ins.get(self.obj))
+      body.push(ins.get(self.idx))
+      body.push(ins.typed("array.get", self.type_idx))
+    Field
+      body.push(ins.get(self.obj))
+      body.push(ins.field("struct.get", self.type_idx, self.field))
+
+pub fn Place.store(self, val: i32, st: St)
+  let body = st.body
+  match self.kind
+    Global
+      body.push(ins.get(val))
+      if let v = self.var
+        body.push(ins.global_set(v.gid))
+    Local
+      body.push(ins.get(val))
+      body.push(ins.set(self.index))
+    Boxed
+      body.push(ins.get(self.index))
+      body.push(ins.get(val))
+      body.push(ins.field("struct.set", self.type_idx, 0))
+    View => emit_view_store_at(self.view, self.obj, val, body, self.offset)
+    ArrayItem
+      body.push(ins.get(self.obj))
+      body.push(ins.get(self.idx))
+      body.push(ins.get(val))
+      body.push(ins.typed("array.set", self.type_idx))
+    Field
+      body.push(ins.get(self.obj))
+      body.push(ins.get(val))
+      body.push(ins.field("struct.set", self.type_idx, self.field))
+
+# m[k] += v on a struct is m.set(k, m.get(k) + v), with m and k worked out
+# once and kept in locals.
+pub fn emit_index_update(stmt: Node, obj_t: Type, env: Env, st: St)
+  let ctx = st.ctx
+  for name in ["get", "set"]
+    if index_method(obj_t, name, ctx) == null
+      err("\{type_name(obj_t)} has no \{name} method, so \{stmt.op} cannot update it", stmt.span)
+  let target = stmt.target()
+  let object = hold(target.object(), obj_t, env, st)
+  let getter = index_method(obj_t, "get", ctx)
+  mut key_type: Type? = None
+  if let g = getter
+    if g.params.len > 1
+      key_type = g.params[1].ty
+  let kt = key_type ?? type_of(target.index(), env, ctx, None)
+  # The key is held in a local first, so check it here, as the get call would.
+  let key_given = type_of(target.index(), env, ctx, kt)
+  if not is_assignable(key_given, kt)
+    err("arg 0 expects \{type_name(kt)}, got \{type_name(key_given)}\{conversion_hint(key_given, kt)}", target.index().span)
+  let key = hold(target.index(), kt, env, st)
+  let current = become_method_call(make(K.Call, stmt.span), object, "get", [key].to_list())
+  let op = if stmt.op == "++" then "+" elif stmt.op == "--" then "-" else stmt.op[0..stmt.op.len - 1]
+  let value = if stmt.op == "++" or stmt.op == "--" then int_lit(1, stmt.span) else stmt.b ?? stmt
+  let update = make(K.Binary, stmt.span)
+  update.op = op
+  update.a = current
+  update.b = value
+  let call = become_method_call(make(K.Call, stmt.span), shallow_copy(object), "set", [shallow_copy(key), update].to_list())
+  let t = type_of(call, env, ctx, None)
+  emit_expr(call, env, st, None)
+  if t != Type.Void
+    st.body.push(ins.op("drop"))
+
+fn hold(expr: Node, t: Type, env: Env, st: St) -> Node
+  let name = "$at\{st.locals.len}"
+  let index = st.add_local(name, t, false, 0)
+  env.types[name] = t
+  emit_expr(expr, env, st, t)
+  st.body.push(ins.set(index))
+  let n = make(K.Ident, expr.span)
+  n.name = name
+  n
+
+pub fn emit_update(stmt: Node, env: Env, st: St)
+  let body = st.body
+  let ctx = st.ctx
+  let bin = update_bin(stmt.op)
+  if bin.len == 0
+    err("unknown update \{stmt.op}", stmt.span)
+  let target = stmt.target()
+  if target.kind == K.Index
+    let obj_t = type_of(target.object(), env, ctx, None)
+    if kind_name(obj_t) == "struct" and enum_of(obj_t, ctx) == null
+      emit_index_update(stmt, obj_t, env, st)
+      return
+  let place = bind_place(target, env, st)
+  place.capture(env, st)
+  let pt = place.ty
+  let value = stmt.b ?? stmt
+  if stmt.op == "++" or stmt.op == "--"
+    if not is_numeric(pt)
+      err("\{stmt.op} expects a number", stmt.span)
+  elif stmt.op == "+=" and pt == Type.Str
+    let rt = type_of(value, env, ctx, None)
+    if not is_numeric(rt) and rt != Type.Str and rt != Type.Bool
+      err("+= on string expects a string, number, or bool", stmt.span)
+  elif stmt.op in ["&=", "|=", "^=", "<<=", ">>=", ">>>="]
+    if not is_int(pt)
+      err("\{stmt.op} expects an integer", stmt.span)
+    let rt = type_of(value, env, ctx, pt)
+    if not type_equals(rt, pt)
+      err("\{stmt.op} type mismatch: \{type_name(pt)} and \{type_name(rt)}\{conversion_hint(rt, pt)}", stmt.span)
+  else
+    if not is_numeric(pt)
+      err("\{stmt.op} expects a number", stmt.span)
+    let rt = type_of(value, env, ctx, pt)
+    if not type_equals(rt, pt)
+      err("\{stmt.op} type mismatch: \{type_name(pt)} and \{type_name(rt)}\{conversion_hint(rt, pt)}", stmt.span)
+  place.load(st)
+  if stmt.op == "++" or stmt.op == "--"
+    if is_wide(pt)
+      body.push(ins.i64c(1))
+    elif pt == Type.F64 or pt == Type.F32
+      body.push(ins.float_const("\{kind_name(pt)}.const", 1.0))
+    else
+      body.push(ins.i32c(1))
+  elif stmt.op == "+=" and pt == Type.Str
+    emit_str(value, env, st)
+  else
+    emit_expr(value, env, st, if is_numeric(pt) then pt else None)
+  if pt == Type.Str
+    body.push(ins.call_import("wasm:js-string.concat"))
+  elif bin == "%" and (pt == Type.F64 or pt == Type.F32)
+    body.push(float_remainder(pt))
+  else
+    body.push(ins.op(number_op(bin, pt)))
+  let val = st.add_local("$upd\{st.locals.len}", pt, true, 0)
+  body.push(ins.set(val))
+  place.store(val, st)
+
+# Emits a statement, and marks its instructions with its line, so a panic
+# or trap can say where it happened. The library's own lines are not
+# marked: its instructions count as the line that called it.
+pub fn emit_stmt(stmt: Node, st: St, cx: Cx) -> bool
+  let body = st.body
+  let start = body.len
+  let result = emit_stmt_code(stmt, st, cx)
+  let line = span_line(stmt.span)
+  let m = st.ctx.current_module
+  if line == 0 or m == "$std" or m == "$arena"
+    return result
+  # Only the file's name: a module should not carry the path it was built in.
+  let pos = Pos(line, span_col(stmt.span), st.file)
+  for i in start..body.len
+    if body[i].pos == null
+      body[i].pos = pos
+  result
+
+fn emit_stmt_code(stmt: Node, st: St, cx: Cx) -> bool
+  let env = st.env
+  let ctx = st.ctx
+  let tools = st.tools
+  let body = st.body
+  match stmt.kind
+    Let => emit_let(stmt, st, cx)
+    Update
+      subscript_as_index(stmt.target(), env, ctx)
+      emit_update(stmt, env, st)
+    Assign => emit_assign(stmt, st, cx)
+    Return
+      if let value = stmt.a
+        let t = st.ty(value, cx.expected_return)
+        if not is_assignable(t, cx.expected_return)
+          err("return \{type_name(t)} but expected \{type_name(cx.expected_return)}\{conversion_hint(t, cx.expected_return)}", stmt.span)
+        if emit_tail_return(value, st, cx)
+          return true
+        if emit_branched_return(value, st, cx)
+          return true
+        st.emit(value, cx.expected_return)
+      elif cx.expected_return != Type.Void
+        err("missing return value", stmt.span)
+      emit_return(st)
+      return true
+    Break
+      let l = target_loop(stmt, st, "break")
+      l.has_break = true
+      body.push(ins.br(st.branch_depth(l.break_idx)))
+    Continue
+      let l = target_loop(stmt, st, "continue")
+      body.push(ins.br(st.branch_depth(l.continue_idx)))
+    ExprStmt
+      if emit_wide_assert_eq(stmt, st, cx)
+        return false
+      let e = stmt.expr()
+      let t = st.ty(e, if cx.implicit_result then cx.expected_return else None)
+      if cx.implicit_result and is_assignable(t, cx.expected_return)
+        if emit_tail_return(e, st, cx)
+          return true
+        if emit_branched_return(e, st, cx)
+          return true
+        st.emit(e, cx.expected_return)
+        emit_return(st)
+        return true
+      if cx.implicit_result and t != Type.Void
+        # The last line gives the function's result, but of another type.
+        err("this function gives \{type_name(cx.expected_return)}, but its last line is \{type_name(t)}\{conversion_hint(t, cx.expected_return)}", e.span)
+      st.emit(e, if cx.implicit_result then cx.expected_return else None)
+      if let Tuple(es) = t
+        for _ in 0..es.len
+          body.push(ins.op("drop"))
+      elif t != Type.Void
+        body.push(ins.op("drop"))
+      # panic(...) does not come back, so nothing after it needs a value.
+      if e.kind == K.Call and e.callee().kind == K.Ident
+        if let Func(f) = lookup_name(e.callee().name, env, ctx)
+          if f.name == "panic"
+            return true
+    If
+      let cond = stmt.cond()
+      if st.ty(cond, None) != Type.Bool
+        err("if condition must be bool", cond.span)
+      st.emit(cond, None)
+      body.push(ins.if_(None))
+      st.push_label("if")
+      # The last statement of a function can be an indented if: each
+      # branch's last line then gives the function's result.
+      let then_returns = st.check_block(stmt.then_node(), cx.expected_return, List[string](), cx.implicit_result)
+      body.push(ins.else_())
+      let else_returns = emit_else(stmt.else_node(), st, cx)
+      body.push(ins.end())
+      st.pop_label()
+      if cond.kind == K.BoolLit
+        return if cond.flag then then_returns else else_returns
+      return then_returns and else_returns
+    IfLet => return emit_if_let(stmt, st, cx)
+    While
+      check_label(stmt, st)
+      let hoisted = if tools.optimize then hoist_while_invariants(stmt, st) else List[i32]()
+      if st.ty(stmt.cond(), None) != Type.Bool
+        err("while condition must be bool", stmt.cond().span)
+      if tools.optimize and UNROLL_WHILE and emit_unrolled_while(stmt, st, cx)
+        forget(hoisted, st)
+        return false
+      let l = if tools.optimize then emit_rotated_while(stmt, st, cx) else emit_plain_while(stmt, st, cx)
+      forget(hoisted, st)
+      return stmt.cond().kind == K.BoolLit and stmt.cond().flag and not l.has_break
+    For
+      check_label(stmt, st)
+      if (stmt.a ?? stmt).kind == K.RangeHeader
+        emit_for_range(stmt, st, cx)
+      else
+        emit_for_each(stmt, st, cx)
+    Match => return emit_match(stmt, st, cx)
+    Block => return st.check_block(stmt, cx.expected_return, List[string](), cx.implicit_result)
+    _ => err("unknown stmt \{stmt.kind}", stmt.span)
+  false
+
+fn forget(hoisted: List[i32], st: St)
+  for id in hoisted
+    st.hoisted.remove(id)
+
+fn emit_let(stmt: Node, st: St, cx: Cx)
+  let env = st.env
+  let ctx = st.ctx
+  let tools = st.tools
+  let body = st.body
+  let declared = cx.declared
+  let init = stmt.init()
+  if let names = stmt.names
+    # let (q, r) = divmod(a, b)
+    let init_t = st.ty(init, stmt.rtype)
+    let n = names.len
+    let es = elements_of(init_t)
+    if kind_name(init_t) != "tuple" or es.len != n
+      err("\{if stmt.flag2 then "for" else "let"} (\{names.join(", ")}) needs a tuple of \{n} values, got \{type_name(init_t)}", init.span)
+    st.emit(init, init_t)
+    let indices = List[i32]()
+    for i, name in names
+      if name == "_"
+        indices.push(-1)
+        continue
+      if declared.has(name) or names.index_of(name) != i
+        err("redeclaration of '\{name}'", stmt.span)
+      let t = es[i]
+      indices.push(st.add_local(if kind_name(t) == "tuple" then "$box\{st.locals.len}" else name, t, stmt.flag, stmt.span))
+    mut k = n - 1
+    while k >= 0
+      body.push(if indices[k] < 0 then ins.op("drop") else ins.set(indices[k]))
+      k -= 1
+    for i, name in names
+      if name == "_"
+        continue
+      let t = es[i]
+      if let Tuple(parts) = t
+        # A tuple in the tuple: one local per value, as for let t = ...
+        body.push(ins.get(indices[i]))
+        unbox_tuple(t, st)
+        let base = st.locals.len
+        for j, e in parts
+          st.add_local("\{name}.\{j}", e, stmt.flag, stmt.span)
+        mut j = parts.len - 1
+        while j >= 0
+          body.push(ins.set(base + j))
+          j -= 1
+        st.local_index[name] = base
+        st.mutable_locals[name] = stmt.flag
+      env.types[name] = t
+      declared.add(name)
+    return
+  let name = stmt.name
+  if declared.has(name)
+    err("'\{name}' is already declared in this block; give the new value its own name, or declare the first with mut and assign to it", stmt.span)
+  if init.kind == K.Lambda and not env.types.has(name) and name in free_names(init) and lookup_name(name, env, ctx) == Hit.NoHit
+    err("a lambda cannot call itself by the name it is being given; write a named fn \{name}(...) instead", init.span)
+  let annotation: Type? = if let ty = stmt.ty then ctx.resolve(ty) else stmt.rtype
+  let init_t = st.ty(init, annotation)
+  let t = annotation ?? init_t
+  if init_t == Type.Void
+    err("initializer must produce a value\{if init.kind == K.Call then NO_VALUE_HINT else ""}", init.span)
+  if stmt.ty != null and not is_assignable(init_t, t)
+    # An array where a List is wanted: only a literal becomes one by itself.
+    mut list_hint = ""
+    if struct_name(t).starts_with("$std.List[") and kind_name(init_t) == "array"
+      list_hint = ". An array does not become a List by itself: \{if init.kind == K.Ident then init.name else "the array"}.to_list() copies it into one"
+    err("'\{name}' is declared \{type_name(t)}, but its value is \{type_name(init_t)}\{conversion_hint(init_t, t)}\{list_hint}", stmt.span)
+  st.emit(init, t)
+  if stmt.flag and st.boxed_names.has(name) and kind_name(t) != "tuple"
+    # A lambda uses this variable: keep it in a box both can reach.
+    body.push(ins.typed("struct.new", tools.heaps.ensure_box(t)))
+    let idx = st.add_local(name, as_nullable(box_type(t)), true, stmt.span)
+    st.boxed_locals.add(idx)
+    env.types[name] = t
+    declared.add(name)
+    body.push(ins.set(idx))
+    return
+  if let Tuple(es) = t
+    let base = st.locals.len
+    for i, e in es
+      st.add_local("\{name}.\{i}", e, stmt.flag, stmt.span)
+    mut k = es.len - 1
+    while k >= 0
+      body.push(ins.set(base + k))
+      k -= 1
+    st.local_index[name] = base
+    st.mutable_locals[name] = stmt.flag
+    env.types[name] = t
+    declared.add(name)
+    return
+  let idx = st.add_local(name, t, stmt.flag, stmt.span)
+  if tools.optimize and not stmt.flag and (t == Type.I32 or kind_name(t) == "memview")
+    if let value = const_value(init, env, st)
+      st.const_locals[idx] = value
+  if tools.optimize and not stmt.flag and (t == Type.I32 or t == Type.I64) and non_negative(init, env, st)
+    st.non_neg_locals.add(idx)
+  # A let keeps the range of what it was bound to, as `let s = r * 16`
+  # does for a counter r: then K[s + 15] can be proven in range.
+  if not stmt.flag and t == Type.I32
+    if let range = index_range(init, env, st)
+      st.range_locals[idx] = range
+  env.types[name] = t
+  declared.add(name)
+  body.push(ins.set(idx))
+
+fn type_mismatch(vt: Type, t: Type, span: Span, what: string)
+  if not is_assignable(vt, t)
+    err("\{what} type mismatch: \{type_name(vt)} into \{type_name(t)}\{conversion_hint(vt, t)}", span)
+
+fn emit_assign(stmt: Node, st: St, cx: Cx)
+  let env = st.env
+  let ctx = st.ctx
+  let tools = st.tools
+  let body = st.body
+  let target = stmt.target()
+  let value = stmt.b ?? stmt
+  if target.kind == K.TupleLit
+    emit_tuple_assign(stmt, st, cx)
+    return
+  if target.kind == K.Member and all_digits(target.name) and target.object().kind == K.Ident
+    let name = target.object().name
+    if let Tuple(_) = env.types.find(name) ?? Type.Void
+      if not (st.mutable_locals.find(name) ?? false)
+        err(not_mutable(name, st), stmt.span)
+      let ft = st.ty(target, None)
+      let vt = st.ty(value, ft)
+      type_mismatch(vt, ft, stmt.span, "assign")
+      st.emit(value, ft)
+      box_tuple(ft, tools, body, st)
+      body.push(ins.set((st.local_index.find(name) ?? 0) + target.name.parse_i32().unwrap_or(0)))
+      return
+  subscript_as_index(target, env, ctx)
+  if global_target(target, env, ctx)
+    let rec = assignable_var(target, env, ctx)
+    let vt = st.ty(value, rec.ty)
+    type_mismatch(vt, rec.ty, stmt.span, "assign")
+    st.emit(value, rec.ty)
+    box_tuple(rec.ty, tools, body, st)
+    body.push(ins.global_set(rec.gid))
+    return
+  if target.kind == K.Ident
+    let name = target.name
+    if let Const(_) = lookup_name(name, env, ctx)
+      err("cannot assign to const '\{name}'", stmt.span)
+    let Some(t) = env.types.find(name) else return err(undeclared(name, env), stmt.span)
+    if not (st.mutable_locals.find(name) ?? false)
+      err(not_mutable(name, st), target.span)
+    let vt = st.ty(value, t)
+    type_mismatch(vt, t, stmt.span, "assign")
+    let index = st.local_index.find(name) ?? -1
+    if st.boxed_locals.has(index)
+      body.push(ins.get(index))
+      st.emit(value, t)
+      body.push(ins.field("struct.set", tools.heaps.ensure_box(t), 0))
+      return
+    st.emit(value, t)
+    if let Tuple(es) = t
+      mut k = es.len - 1
+      while k >= 0
+        body.push(ins.set(index + k))
+        k -= 1
+      return
+    body.push(ins.set(index))
+    return
+  if target.kind == K.Index
+    reject_const_table_write(target, env, ctx)
+    let obj_t = st.ty(target.object(), None)
+    if is_nullable(obj_t)
+      err("index through nullable requires if let or ??. Unwrap it or provide a fallback before indexing.", stmt.span)
+    if kind_name(obj_t) == "struct" and enum_of(obj_t, ctx) == null
+      # xs[i] = v is xs.set(i, v).
+      if index_method(obj_t, "set", ctx) == null
+        err("\{type_name(obj_t)} has no set method, so xs[i] = v cannot store into it", stmt.span)
+      let call = become_method_call(make(K.Call, stmt.span), target.object(), "set", [target.index(), value].to_list())
+      let wrapped = make(K.ExprStmt, stmt.span)
+      wrapped.a = call
+      emit_stmt(wrapped, st, cx.plain())
+      return
+    check_index(target.index(), env, ctx)
+    if is_linear_view(obj_t)
+      let el = view_element(obj_t)
+      # v[i] = n takes an i32 into a u8 view, as store_u8 does: the bits stored are the same.
+      let vt = st.ty(value, store_value_type(value, el))
+      let same_bits = is_int(vt) and is_int(el) and wasm_kind(vt) == wasm_kind(el)
+      if not is_assignable(vt, el) and not same_bits
+        err("index assign type mismatch: \{type_name(vt)} into \{type_name(el)}\{conversion_hint(vt, el)}", stmt.span)
+      emit_mem_view_store(obj_t, target.object(), target.index(), value, env, st)
+      return
+    if kind_name(obj_t) != "array"
+      err("can only assign to array or memory view index", stmt.span)
+    let el = element_of(obj_t)
+    let vt = st.ty(value, el)
+    type_mismatch(vt, el, stmt.span, "index assign")
+    let type_idx = tools.heaps.ensure_array(el, false)
+    st.emit(target.object(), None)
+    st.emit(target.index(), None)
+    st.emit(value, el)
+    box_tuple(el, tools, body, st)
+    body.push(ins.typed("array.set", type_idx))
+    return
+  if target.kind == K.Member
+    let obj_t = st.ty(target.object(), None)
+    if is_nullable(obj_t) or kind_name(obj_t) != "struct"
+      err("bad field assign", stmt.span)
+    let s = ctx.struct_of(struct_name(obj_t))
+    let field_idx = field_index(s, target.name)
+    if field_idx < 0
+      err("no field '\{target.name}'", stmt.span)
+    if s.is_enum()
+      err(enum_value_set(s, target.name), target.span)
+    if library_struct(s, ctx)
+      let short = if let tpl = s.template then tpl.short_name else s.short_name
+      err("\{short}'s \{target.name} cannot be set; change a \{short} through its methods", stmt.span)
+    let type_idx = tools.heaps.ensure_struct(struct_name(obj_t))
+    tools.heaps.types[type_idx].fields[field_idx].mutable = true
+    let ft = s.fields[field_idx].ty
+    let vt = st.ty(value, ft)
+    type_mismatch(vt, ft, stmt.span, "field assign")
+    st.emit(target.object(), None)
+    st.emit(value, ft)
+    box_tuple(ft, tools, body, st)
+    body.push(ins.field("struct.set", tools.heaps.ensure_struct(struct_name(obj_t)), field_idx))
+    return
+  err("invalid assignment target", stmt.span)
+
+fn emit_if_let(stmt: Node, st: St, cx: Cx) -> bool
+  let env = st.env
+  let ctx = st.ctx
+  let body = st.body
+  let init = stmt.init()
+  let init_t = st.ty(init, None)
+  # if let x = value, with a T?: the match on Some(x).
+  if option_arg(init_t, ctx) != null
+    let span = stmt.span
+    let some = make(K.PVariant, span)
+    some.name = "Some"
+    some.names = [stmt.name].to_list()
+    let first = make(K.MatchArm, span)
+    first.list.push(some)
+    first.c = stmt.b
+    let second = make(K.MatchArm, span)
+    second.list.push(make(K.PWildcard, 0))
+    second.c = stmt.c ?? make(K.Block, span)
+    become(stmt, K.Match, span)
+    stmt.a = init
+    stmt.list = [first, second].to_list()
+    return emit_stmt(stmt, st, cx)
+  if not is_nullable(init_t)
+    err("if let expects an Option or a nullable value, got \{type_name(init_t)}", init.span)
+  let inner = unwrap_nullable(init_t)
+  let tmp = st.add_local("$iflet\{st.locals.len}", init_t, true, 0)
+  st.emit(init, init_t)
+  body.push(ins.set(tmp))
+  body.push(ins.get(tmp))
+  body.push(ins.op("ref.is_null"))
+  body.push(ins.op("i32.eqz"))
+  body.push(ins.if_(None))
+  st.push_label("if")
+  let saved = save_binding(st, stmt.name)
+  let bind_storage = if ref_needs_init(inner) then as_nullable(inner) else inner
+  let bind_idx = st.add_local(stmt.name, bind_storage, false, stmt.span)
+  env.types[stmt.name] = inner
+  body.push(ins.get(tmp))
+  body.push(ins.set(bind_idx))
+  let then_returns = st.check_block(stmt.then_node(), cx.expected_return, [stmt.name].to_list(), cx.implicit_result)
+  restore_binding(st, stmt.name, saved)
+  body.push(ins.else_())
+  let else_returns = emit_else(stmt.else_node(), st, cx)
+  body.push(ins.end())
+  st.pop_label()
+  then_returns and else_returns
+
+fn emit_match(stmt: Node, st: St, cx: Cx) -> bool
+  let env = st.env
+  let ctx = st.ctx
+  let body = st.body
+  let subject = check_match(stmt, env, ctx)
+  let tmp = add_value_local(st, "$match\{st.locals.len}", subject, true, 0)
+  st.emit(stmt.subject(), None)
+  set_value_local(tmp, subject, body)
+  if let plan = jump_table(stmt.list, subject, ctx)
+    let all = Flag(true)
+    # (Every arm is emitted, whatever the ones before did.)
+    emit_jump_match(plan, tmp, subject, None, st, fn(arm) => arm_block(arm, tmp, subject, st, cx, all))
+    return all.on and match_is_exhaustive(stmt.list, subject, ctx)
+  body.push(ins.block(None))
+  st.push_label("match")
+  let all = Flag(true)
+  for arm in stmt.list
+    if arm.a == null and any_catch_all(arm.list)
+      arm_block(arm, tmp, subject, st, cx, all)
+      body.push(ins.br(0))
+      break
+    emit_arm_test(arm, tmp, subject, env, st)
+    body.push(ins.if_(None))
+    st.push_label("if")
+    arm_block(arm, tmp, subject, st, cx, all)
+    # exit match
+    body.push(ins.br(1))
+    body.push(ins.end())
+    st.pop_label()
+  body.push(ins.end())
+  st.pop_label()
+  all.on and match_is_exhaustive(stmt.list, subject, ctx)
+
+pub struct Flag
+  on: bool
+
+fn arm_block(arm: Node, tmp: i32, subject: Type, st: St, cx: Cx, all: Flag)
+  let block = as_block(arm.c ?? make(K.Block, arm.span))
+  let returns = with_arm(arm, tmp, subject, st.env, st, fn(e) => st.check_block(block, cx.expected_return, List[string](), cx.implicit_result))
+  all.on = all.on and returns
+
+# Calls to a function with mut parameters are expanded in place when
+# optimizing and the body is small; otherwise they are real calls.
+pub const MUT_EXPAND_MAX_NODES = 400
+
+# What a build that favors small code allows (SMALL in optimize.js).
+pub const SMALL_MUT_EXPAND_NODES = 40
+pub const SMALL_LOOP_MUT_EXPAND_NODES = 100
+pub const SMALL_LAMBDA_EXPAND_NODES = 300
+
+pub fn expands_at_call(f: FuncInfo, st: St) -> bool
+  if f.inline
+    return true
+  if not f.has_mut or not st.tools.optimize
+    return false
+  if st.self_name == f.name or f.name in st.inlining
+    return false
+  let n = node_count_of(f, st)
+  if not st.tools.small
+    return n <= MUT_EXPAND_MAX_NODES
+  # A build that favors small code still expands a small one in a loop.
+  let in_loop = st.loops.len > 0 or st.in_loop
+  n <= (if in_loop then SMALL_LOOP_MUT_EXPAND_NODES else SMALL_MUT_EXPAND_NODES)
+
+# A call that passes a lambda straight to a small function is expanded in
+# place when optimizing, and each call of the lambda becomes its body: no
+# closure and no indirect call. The function may only call the parameter.
+pub const LAMBDA_EXPAND_MAX_NODES = 300
+
+fn passes_lambda(arg: Node, st: St) -> bool
+  if arg.kind == K.Lambda
+    return true
+  if arg.kind != K.Ident
+    return false
+  let Some(index) = st.local_index.find(arg.name) else return false
+  st.inline_lambdas.has(index)
+
+pub fn inlinable_lambdas(f: FuncInfo, call: Node, receiver: Node?, st: St) -> Set[string]?
+  if not st.tools.optimize or f.is_extern or f.builtin.len > 0
+    return None
+  let Some(node) = st.ctx.node_of(f) else return None
+  mut any = false
+  for arg in call.list
+    if passes_lambda(arg, st)
+      any = true
+  if not any
+    return None
+  if st.self_name == f.name or f.name in st.inlining
+    return None
+  if node_count_of(f, st) > (if st.tools.small then SMALL_LAMBDA_EXPAND_NODES else LAMBDA_EXPAND_MAX_NODES)
+    return None
+  let offset = if receiver != null then 1 else 0
+  let names = Set[string]()
+  for i, arg in call.list
+    let param = f.params[i + offset]
+    if passes_lambda(arg, st) and not param.mutable and kind_name(param.ty ?? Type.Void) == "func" and only_called(node.body, param.name)
+      names.add(param.name)
+  if names.len > 0 then names else None
+
+# How big a function's body is, as countNodes counts it.
+fn node_count_of(f: FuncInfo, st: St) -> i32
+  if let n = st.ctx.node_counts.find(f.name)
+    return n
+  let Some(node) = st.ctx.node_of(f) else return 0
+  let n = count_nodes(node.body)
+  st.ctx.node_counts[f.name] = n
+  n
+
+pub fn count_nodes(n: Node) -> i32
+  mut count = 1
+  for x in [n.a, n.b, n.c]
+    if let y = x
+      count += count_nodes(y)
+  for y in n.list
+    count += count_nodes(y)
+  for y in n.list2
+    count += count_nodes(y)
+  count
+
+# True if name is called in block, and otherwise only passed straight to
+# another call: never stored or used by a lambda, and never declared again.
+# (A lambda that is never called is compiled on its own, so it is checked.)
+pub fn only_called(block: Node, name: string) -> bool
+  let w = CallWalk(name)
+  w.visit(block, false)
+  w.ok and w.called
+
+struct CallWalk
+  name: string
+  ok: bool = true
+  called: bool = false
+
+fn CallWalk.visit(self, n: Node, call_operand: bool)
+  if not self.ok or n.kind == K.Missing
+    return
+  # Passed on, it is either expanded there too or made into a closure:
+  # checked either way.
+  if n.kind == K.Ident and n.name == self.name
+    if call_operand
+      self.called = true
+    else
+      self.ok = false
+  if n.kind == K.Lambda and self.name in free_names(n)
+    self.ok = false
+  # Anything else with the name (a let, a loop variable, a binding) may
+  # hide it; play safe.
+  if n.kind != K.Ident and n.kind != K.Member
+    if n.name == self.name or (n.kind == K.EachHeader and n.text == self.name)
+      self.ok = false
+    if let bs = n.names
+      if self.name in bs
+        self.ok = false
+  let in_call = n.kind == K.Call
+  if let y = n.a
+    self.visit(y, in_call)
+  for x in [n.b, n.c]
+    if let y = x
+      self.visit(y, false)
+  for y in n.list
+    self.visit(y, in_call)
+  for y in n.list2
+    self.visit(y, false)
+
+pub fn mut_arg_local(arg: Node, f: FuncInfo, taken: List[i32], st: St) -> i32
+  let local = arg.target().name
+  let index = st.local_index.find(local) ?? -1
+  if st.boxed_locals.has(index)
+    err("'\{local}' is used by a lambda, so it cannot be passed as mut; copy it into another local first", arg.span)
+  if not (st.mutable_locals.find(local) ?? false)
+    err(not_mutable(local, st), arg.target().span)
+  if index in taken
+    err("'\{local}' is passed to two mut parameters of \{if f.short_name.len > 0 then f.short_name else f.name}", arg.span)
+  index
+
+# Why a name cannot be assigned: a loop's own variable, or a let.
+pub fn not_mutable(name: string, st: St) -> string
+  if st.loop_vars.has(name)
+    return "'\{name}' is the for loop's variable, which the loop sets each time round; copy it to change it (mut j = \{name}), or count with while"
+  "'\{name}' is not mutable — did you mean `mut \{name}`?"
+
+# `(a, b) = (b, a)`: the right side is computed in full, then stored.
+fn emit_tuple_assign(stmt: Node, st: St, cx: Cx)
+  let env = st.env
+  let body = st.body
+  let targets = stmt.target().list
+  let value = stmt.b ?? stmt
+  mut all_idents = true
+  for tg in targets
+    if tg.kind != K.Ident
+      all_idents = false
+  if not all_idents
+    # (xs[i], xs[j]) = (xs[j], xs[i]): the values into hidden locals first,
+    # then each place in turn, as one assignment each.
+    for tg in targets
+      if tg.kind != K.Ident and tg.kind != K.Member and tg.kind != K.Index
+        err("each place in (a, b) = ... must be a mut local, a field, an element or _", tg.span)
+    # Each place's type, for the values' hint, from a copy: reading xs[i]
+    # turns it into a call to get, and the place itself is set later.
+    let types = List[Type]()
+    let names = List[string]()
+    mut every = true
+    let n = st.locals.len
+    for i, tg in targets
+      if tg.kind == K.Ident and tg.name == "_"
+        every = false
+        names.push("_")
+      else
+        types.push(st.ty(clone_tree(tg), None))
+        names.push("tuple.\{n}.\{i}")
+    let l = make(K.Let, stmt.span)
+    l.names = names
+    l.a = value
+    if every
+      l.rtype = Type.Tuple(types)
+    emit_stmt(l, st, cx)
+    for i, tg in targets
+      if names[i] != "_"
+        let a = make(K.Assign, tg.span)
+        a.a = tg
+        let id = make(K.Ident, tg.span)
+        id.name = names[i]
+        a.b = id
+        emit_stmt(a, st, cx)
+    return
+  let types = List[Type?]()
+  mut every = true
+  for tg in targets
+    if tg.name == "_"
+      types.push(None)
+      every = false
+      continue
+    let Some(t) = env.types.find(tg.name) else return err(undeclared(tg.name, env), tg.span)
+    if not (st.mutable_locals.find(tg.name) ?? false)
+      err(not_mutable(tg.name, st), tg.span)
+    types.push(t)
+  mut hint: Type? = None
+  if every
+    let ts = List[Type]()
+    for t in types
+      ts.push(t ?? Type.Void)
+    hint = Type.Tuple(ts)
+  let vt = st.ty(value, hint)
+  let es = elements_of(vt)
+  if kind_name(vt) != "tuple" or es.len != targets.len
+    err("assigning \{targets.len} places needs a tuple of \{targets.len} values, got \{type_name(vt)}", value.span)
+  for i, t in types
+    if let x = t
+      if not is_assignable(es[i], x)
+        err("assign type mismatch: \{type_name(es[i])} into \{type_name(x)}", targets[i].span)
+  st.emit(value, hint ?? vt)
+  mut i = targets.len - 1
+  while i >= 0
+    if let t = types[i]
+      let index = st.local_index.find(targets[i].name) ?? -1
+      if st.boxed_locals.has(index)
+        # A variable a lambda shares: through its box.
+        let held = st.add_local("$val\{st.locals.len}", t, true, 0)
+        body.push(ins.set(held))
+        body.push(ins.get(index))
+        body.push(ins.get(held))
+        body.push(ins.field("struct.set", st.tools.heaps.ensure_box(t), 0))
+      elif let Tuple(parts) = t
+        # A tuple local takes the values in the box, one local each.
+        let held = st.add_local("$val\{st.locals.len}", t, true, 0)
+        body.push(ins.set(held))
+        body.push(ins.get(held))
+        unbox_tuple(t, st)
+        mut j = parts.len - 1
+        while j >= 0
+          body.push(ins.set(index + j))
+          j -= 1
+      else
+        body.push(ins.set(index))
+    else
+      body.push(ins.op("drop"))
+    i -= 1
+
+# The type both sides of assert_eq share.
+pub fn assert_eq_type(expr: Node, env: Env, ctx: Ctx) -> Type
+  if expr.list.len != 2
+    err("assert_eq takes the actual value and the expected one", expr.span)
+  mut t = type_of(expr.list[0], env, ctx, None)
+  let other = type_of(expr.list[1], env, ctx, t)
+  if t == Type.I32 and is_int(other) and expr.list[0].kind == K.IntLit
+    t = other
+  if not type_equals(t, other)
+    err("assert_eq compares two values of one type, got \{type_name(t)} and \{type_name(other)}\{conversion_hint(other, t)}", expr.span)
+  t
+
+# A number, bool, string or plain enum: assert_eq compares these in place.
+pub fn plain_assert_type(t: Type) -> bool
+  is_numeric(t) or t == Type.Bool or t == Type.Str or kind_name(t) == "enum"
+
+# assert_eq on a tuple, a List, an Option and the rest that == compares:
+# the two values into hidden locals, then `if actual != expected` panics
+# with both, so the comparison and the text are those of == and print.
+fn emit_wide_assert_eq(stmt: Node, st: St, cx: Cx) -> bool
+  let call = stmt.expr()
+  if call.kind != K.Call or call.callee().kind != K.Ident or call.callee().name != "assert_eq"
+    return false
+  if st.env.types.has("assert_eq")
+    return false
+  let t = assert_eq_type(call, st.env, st.ctx)
+  if plain_assert_type(t)
+    return false
+  if kind_name(t) == "func"
+    err("assert_eq cannot compare functions: \{type_name(t)} has no ==", call.span)
+  let span = call.span
+  let n = st.locals.len
+  let names = List[string]()
+  for i, which in ["actual", "expected"]
+    let name = "assert.\{n}.\{which}"
+    let l = make(K.Let, span)
+    l.name = name
+    l.a = call.list[i]
+    l.rtype = t
+    emit_stmt(l, st, cx)
+    names.push(name)
+  let message = make(K.StringLit, span)
+  message.list.push(text_part("expected "))
+  message.list.push(interp_part(ident_at(names[1], span)))
+  message.list.push(text_part(", got "))
+  message.list.push(interp_part(ident_at(names[0], span)))
+  let panic_call = make(K.Call, span)
+  panic_call.a = ident_at("panic", span)
+  panic_call.list.push(message)
+  let panic_stmt = make(K.ExprStmt, span)
+  panic_stmt.a = panic_call
+  let cond = make(K.Binary, span)
+  cond.op = "!="
+  cond.a = ident_at(names[0], span)
+  cond.b = ident_at(names[1], span)
+  let block = make(K.Block, span)
+  block.list.push(panic_stmt)
+  let test = make(K.If, span)
+  test.a = cond
+  test.b = block
+  emit_stmt(test, st, cx)
+  true
+
+fn ident_at(name: string, span: Span) -> Node
+  let n = make(K.Ident, span)
+  n.name = name
+  n
+
+fn text_part(value: string) -> Node
+  let t = make(K.Text, 0)
+  t.text = value
+  t
+
+fn interp_part(e: Node) -> Node
+  let t = make(K.Interp, 0)
+  t.a = e
+  t
+
+# A call to a std library function; lowering adds the function when used.
+pub fn std_call(name: string) -> Ins
+  ins.call("$std.\{name}")
+
+# The value, if any, is on the stack.
+pub fn emit_return(st: St)
+  let Some(target) = st.inline_return else return real_return(st)
+  if let result = target.result
+    mut i = result.len - 1
+    while i >= 0
+      st.body.push(ins.set(result[i]))
+      i -= 1
+  st.body.push(ins.br(st.branch_depth(target.label_idx)))
+
+fn real_return(st: St)
+  if let tail = st.tail
+    if tail.acc >= 0
+      st.body.push(ins.get(tail.acc))
+      st.body.push(ins.op(tail.wasm_op))
+  for index in st.mut_results
+    st.body.push(ins.get(index))
+  st.body.push(ins.op("return"))
+
+# Associative, commutative integer operators an accumulator can collect.
+pub fn acc_op(op: string) -> string
+  match op
+    "+" => "add"
+    "*" => "mul"
+    "&" => "and"
+    "|" => "or"
+    "^" => "xor"
+    _ => ""
+
+pub fn acc_identity(op: string) -> i64
+  match op
+    "*" => 1
+    "&" => -1
+    _ => 0
+
+pub fn self_call_of(expr: Node?, self_info: FuncInfo, ctx: Ctx) -> Node?
+  let Some(e) = expr else return None
+  if e.kind != K.Call or e.callee().kind != K.Ident
+    return None
+  let Func(f) = lookup_name(e.callee().name, None, ctx) else return None
+  if f.name != self_info.name
+    return None
+  for a in e.list
+    if a.kind == K.MutArg
+      return None
+  e
+
+# Only literals, names, and arithmetic: nothing a call could change or observe.
+pub fn is_plain_value(n: Node) -> bool
+  match n.kind
+    IntLit, FloatLit, BoolLit, Ident => true
+    Unary => is_plain_value(n.expr())
+    Binary => n.op != "/" and n.op != "%" and is_plain_value(n.left()) and is_plain_value(n.right())
+    _ => false
+
+pub fn has_mut_arg(n: Node) -> bool
+  if n.kind == K.MutArg
+    return true
+  for x in [n.a, n.b, n.c]
+    if let y = x
+      if has_mut_arg(y)
+        return true
+  for y in n.list
+    if has_mut_arg(y)
+      return true
+  for y in n.list2
+    if has_mut_arg(y)
+      return true
+  false
+
+# How a returned expression ends in a self call: a plain tail call, or one
+# whose other operand of + * & | ^ can go into an accumulator first.
+# Evaluation order must not change: `other op self(args)` already evaluates
+# other first, and in `self(args) op other`, other may only read locals and
+# literals, which the call cannot change.
+pub struct TailShape
+  call: Node
+  other: Node? = None
+  op: string = ""
+
+pub fn tail_shape(expr: Node, self_info: FuncInfo, ctx: Ctx) -> TailShape?
+  if let c = self_call_of(expr, self_info, ctx)
+    return TailShape(c)
+  if expr.kind != K.Binary or acc_op(expr.op).len == 0
+    return None
+  if let right = self_call_of(expr.right(), self_info, ctx)
+    return TailShape(right, other: expr.left(), op: expr.op)
+  if let left = self_call_of(expr.left(), self_info, ctx)
+    if is_plain_value(expr.right()) and not has_mut_arg(left)
+      return TailShape(left, other: expr.right(), op: expr.op)
+  None
+
+pub fn plan_tail_recursion(params: List[Node], body: Node, module_name: string, self_info: FuncInfo?, return_type: Type, ctx: Ctx) -> TailPlan?
+  let Some(info) = self_info else return None
+  if return_type == Type.Void
+    return None
+  for p in params
+    if p.flag
+      return None
+  let saved = ctx.current_module
+  ctx.current_module = if module_name.len > 0 then module_name else ctx.entry_module
+  let shapes = List[TailShape?]()
+  visit_tails(body.list, true, info, ctx, shapes)
+  ctx.current_module = saved
+  let ops = List[string]()
+  mut found = 0
+  for s in shapes
+    if let x = s
+      found += 1
+      if x.op.len > 0 and not (x.op in ops)
+        ops.push(x.op)
+  if found == 0 or ops.len > 1
+    return None
+  let op = if ops.len > 0 then ops[0] else ""
+  if op.len > 0 and not is_int(return_type)
+    return None
+  TailPlan(info, op, if op.len > 0 then "\{wasm_kind(return_type)}.\{acc_op(op)}" else "")
+
+fn visit_tails(stmts: List[Node], last: bool, info: FuncInfo, ctx: Ctx, shapes: List[TailShape?])
+  for i, s in stmts
+    let at_end = last and i == stmts.len - 1
+    if s.kind == K.Return
+      if let v = s.a
+        for e in tail_leaves(v)
+          shapes.push(tail_shape(e, info, ctx))
+    if at_end and s.kind == K.ExprStmt
+      for e in tail_leaves(s.expr())
+        shapes.push(tail_shape(e, info, ctx))
+    # The branches of an if or match that ends the function end it too.
+    let ends = at_end and (s.kind == K.If or s.kind == K.IfLet or s.kind == K.Match)
+    if s.kind == K.If or s.kind == K.IfLet
+      for b in [s.b, s.c]
+        if let x = b
+          visit_tails(if x.kind == K.Block then x.list else [x].to_list(), ends, info, ctx, shapes)
+    elif s.kind == K.While or s.kind == K.For
+      if let x = s.b
+        visit_tails(x.list, false, info, ctx, shapes)
+    elif s.kind == K.Match
+      for arm in s.list
+        if let x = arm.c
+          visit_tails(if x.kind == K.Block then x.list else [x].to_list(), ends, info, ctx, shapes)
+
+# The values a returned expression can end in: each side of
+# `if c then a else b`, nested.
+pub fn tail_leaves(expr: Node) -> List[Node]
+  if expr.kind == K.IfExpr
+    if let no = expr.c
+      let out = tail_leaves(expr.then_node())
+      for x in tail_leaves(no)
+        out.push(x)
+      return out
+  [expr].to_list()
+
+# Emit a planned tail call as a jump. False when expr has another shape.
+pub fn emit_tail_return(expr: Node, st: St, cx: Cx) -> bool
+  let Some(tail) = st.tail else return false
+  if st.inline_return != null
+    return false
+  let body = st.body
+  let leaves = tail_leaves(expr)
+  if expr.kind == K.IfExpr and expr.c != null and leaves.len > 1
+    # `if b == 0 then a else gcd(b, a % b)`: each side returns on its own,
+    # so the side that calls itself can jump instead.
+    mut fits = false
+    for e in leaves
+      if let shape = tail_shape(e, tail.self_info, st.ctx)
+        if shape.op.len == 0 or shape.op == tail.op
+          fits = true
+    if not fits
+      return false
+    st.ty(expr, cx.expected_return)
+    st.emit(expr.cond(), None)
+    body.push(ins.if_(None))
+    st.push_label("if")
+    tail_side(expr.then_node(), st, cx)
+    body.push(ins.else_())
+    tail_side(expr.c ?? expr, st, cx)
+    body.push(ins.end())
+    st.pop_label()
+    body.push(ins.op("unreachable"))
+    return true
+  let Some(shape) = tail_shape(expr, tail.self_info, st.ctx) else return false
+  if shape.op.len > 0 and shape.op != tail.op
+    return false
+  st.ty(expr, cx.expected_return)
+  if let other = shape.other
+    st.emit(other, cx.expected_return)
+    body.push(ins.get(tail.acc))
+    body.push(ins.op(tail.wasm_op))
+    body.push(ins.set(tail.acc))
+  let temps = List[i32]()
+  for i, arg in shape.call.list
+    let t = tail.params[i]
+    let index = st.add_local("$tailArg\{st.locals.len}", t, true, 0)
+    st.emit(arg, t)
+    body.push(ins.set(index))
+    temps.push(index)
+  for i, index in temps
+    body.push(ins.get(index))
+    body.push(ins.set(i))
+  body.push(ins.br(st.branch_depth(tail.label_idx)))
+  true
+
+fn tail_side(value: Node, st: St, cx: Cx)
+  if emit_tail_return(value, st, cx)
+    return
+  st.emit(value, cx.expected_return)
+  emit_return(st)
+
+# return if c then Some(x) else None: each side returns on its own, so the
+# struct each one makes goes straight out. Once the function is expanded
+# into its caller, the optimizer can then keep the fields in locals.
+pub fn emit_branched_return(expr: Node, st: St, cx: Cx) -> bool
+  if not st.tools.optimize or expr.kind != K.IfExpr or expr.c == null
+    return false
+  let t = st.ty(expr, cx.expected_return)
+  if kind_name(t) != "struct"
+    return false
+  let Some(def) = st.ctx.structs.find(struct_name(t)) else return false
+  if not def.is_enum() or def.unit_enum or has_null_rep(def.name)
+    return false
+  let body = st.body
+  st.emit(expr.cond(), None)
+  body.push(ins.if_(None))
+  st.push_label("if")
+  branched_side(expr.then_node(), st, cx)
+  body.push(ins.else_())
+  branched_side(expr.c ?? expr, st, cx)
+  body.push(ins.end())
+  st.pop_label()
+  body.push(ins.op("unreachable"))
+  true
+
+fn branched_side(value: Node, st: St, cx: Cx)
+  if emit_tail_return(value, st, cx) or emit_branched_return(value, st, cx)
+    return
+  st.emit(value, cx.expected_return)
+  emit_return(st)
+
+pub fn emit_else(block: Node?, st: St, cx: Cx) -> bool
+  let Some(b) = block else return false
+  if b.kind == K.Block
+    return st.check_block(b, cx.expected_return, List[string](), cx.implicit_result)
+  emit_stmt(b, st, cx)
+
+# The error for setting a value an enum's variants share.
+fn enum_value_set(s: StructInfo, name: string) -> string
+  let short = if let t = s.template then t.short_name else s.short_name
+  "an enum's values cannot change: make a new \{short} with another \{name}"
+
+# A statement as a block of its own: an elif where a block is wanted.
+pub fn as_block(n: Node) -> Node
+  if n.kind == K.Block
+    return n
+  let b = make(K.Block, n.span)
+  b.list.push(n)
+  b
+
+# A name's binding, to put back once a scope that hid it ends.
+pub struct Binding
+  had: bool
+  ty: Type
+  local: i32?
+  mutable: bool?
+
+pub fn save_binding(st: St, name: string) -> Binding
+  Binding(st.env.types.has(name), st.env.types.find(name) ?? Type.Void, st.local_index.find(name), st.mutable_locals.find(name))
+
+pub fn restore_binding(st: St, name: string, saved: Binding)
+  if saved.had
+    st.env.types[name] = saved.ty
+    if let l = saved.local
+      st.local_index[name] = l
+    else
+      st.local_index.remove(name)
+    if let m = saved.mutable
+      st.mutable_locals[name] = m
+    else
+      st.mutable_locals.remove(name)
+  else
+    st.env.types.remove(name)
+    st.local_index.remove(name)
+    st.mutable_locals.remove(name)
+
+# The loop a break or continue leaves: the innermost, or the one it names.
+fn target_loop(stmt: Node, st: St, word: string) -> LoopInfo
+  let loops = st.loops
+  if loops.len == 0 and st.in_lambda
+    err("\{word} cannot leave a lambda: its body is a function of its own, so the loops around it are out of reach; return from the lambda instead", stmt.span)
+  if loops.len == 0
+    err("\{word} outside loop", stmt.span)
+  if stmt.text.len == 0
+    return loops[loops.len - 1]
+  mut i = loops.len - 1
+  while i >= 0
+    if loops[i].label == stmt.text
+      return loops[i]
+    i -= 1
+  let names = List[string]()
+  for l in loops
+    if l.label.len > 0
+      names.push("'\{l.label}'")
+  err("no loop named '\{stmt.text}' around this \{word}\{if names.len > 0 then "; the loops here are named \{names.join(", ")}" else ""}", if stmt.span2 != 0 then stmt.span2 else stmt.span)
+  loops[0]
+
+# A loop's name must differ from the loops around it.
+fn check_label(stmt: Node, st: St)
+  if stmt.text.len == 0
+    return
+  for l in st.loops
+    if l.label == stmt.text
+      err("a loop around this one is already named '\{stmt.text}'", if stmt.span2 != 0 then stmt.span2 else stmt.span)

@@ -1,7 +1,46 @@
-# The compiler from source text to module bytes, for scripts/test_selfhost_compile.mjs.
-from check import option_arg
-from generics import make_info
-from heaps import Heaps
+# The compiler from source text to module bytes, for
+# scripts/test_selfhost_compile.mjs: what it makes of a program is compared
+# with what the JavaScript compiler makes.
+from ast import span_line, span_col
+from parser import parse
+from link import LinkOptions, link
+from types import reset_types
+from analyze import analyze
+from ctx import make_ctx, CheckError
+from lower_module import lower_module
+from assemble import assemble, AssembleOptions
 
-export fn ping() -> i32
-  1
+extern fn read_file(path: string) -> string?
+extern fn library_source(name: string) -> string
+
+mut out: Bytes = Bytes()
+
+fn error_text(e: CheckError) -> string
+  "error \{span_line(e.span)}:\{span_col(e.span)}: \{e.message}"
+
+# Compiles a program: "ok" with the bytes kept for byte_at, or what went
+# wrong. optimize: 0 none, 1 speed, 2 size.
+export fn compile_text(source: string, file: string, tests: bool, lib_dir: string, optimize: i32) -> string
+  reset_types()
+  out = Bytes()
+  let parsed = parse(source)
+  let Some(items) = parsed.items else return "parse error"
+  let options = LinkOptions(file: file, tests: tests, lib_dir: lib_dir, read: fn(path) => read_file(path), library: fn(name) => library_source(name))
+  let result = link(items, options)
+  let Some(program) = result.program else return "link error"
+  let a = analyze(program)
+  if a.failed()
+    return "error \{span_line(a.tables.span)}:\{span_col(a.tables.span)}: \{a.tables.error}"
+  let ctx = make_ctx(a)
+  let lowered = lower_module(program, ctx, optimize > 0, optimize == 2)
+  if lowered.errors.len > 0
+    return error_text(lowered.errors[0])
+  let assembled = assemble(lowered.ir, AssembleOptions())
+  out = assembled.bytes
+  "ok"
+
+export fn byte_count() -> i32
+  out.len
+
+export fn byte_at(i: i32) -> i32
+  out[i]

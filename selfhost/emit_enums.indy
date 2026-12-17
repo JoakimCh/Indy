@@ -1,0 +1,624 @@
+# Wasm for enums: variants, tags, patterns in match and if let, equality,
+# and the ? operator (src/compiler/emit-enums.js).
+from types import Type, type_equals, is_wide, wasm_kind, kind_name, as_nullable, unwrap_nullable, ref_needs_init, is_ref_type, has_null_rep, null_rep_of
+from ir import Ins
+import ins
+from node import Node, K, make, VariantRef
+from ctx import Ctx, Env, err
+from tables import StructInfo, FieldInfo, VariantInfo
+from check import find_method
+from check_expr import type_of
+from check_match import is_catch_all
+from state import St, Tools
+from emit_expr import add_value_local, boxed_tuple_local, emit_boxed, emit_expr, emit_null, set_value_local, unbox_tuple, struct_name, elements_of, any_catch_all
+from emit_stmt import emit_return, save_binding, restore_binding, Binding
+from emit_text import emit_str_of_top
+
+# Pushes an i32: 1 when one of the arm's patterns matches the subject in
+# local tmp and its guard holds.
+pub fn emit_arm_test(arm: Node, tmp: i32, subject: Type, env: Env, st: St)
+  let body = st.body
+  for i, p in arm.list
+    emit_pattern_test(p, tmp, subject, st)
+    if i > 0
+      body.push(ins.op("i32.or"))
+  if let guard = arm.a
+    body.push(ins.if_(Type.I32))
+    st.push_label("if")
+    with_arm(arm, tmp, subject, env, st, fn(e) => emit_expr(guard, e, st, None))
+    body.push(ins.else_())
+    body.push(ins.i32c(0))
+    body.push(ins.end())
+    st.pop_label()
+
+# A match that can jump straight to its arm with br_table: on an enum's
+# tag, or on i32 numbers close together. Each arm without a guard tests
+# only variants (that bind fields, at most) or numbers; a catch-all may end
+# it. Gives the arms that win an entry, the entry of each value from min,
+# and the catch-all arm; None when the chain of tests is as good.
+pub struct JumpPlan
+  min: i64
+  entries: List[i32]
+  arms: List[Node]
+  catch_all: Node?
+
+pub fn jump_table(arms: List[Node], subject: Type, ctx: Ctx) -> JumpPlan?
+  let kind = kind_name(subject)
+  mut is_enum = false
+  if kind == "struct" or kind == "enum"
+    if let def = ctx.structs.find(struct_name(subject))
+      is_enum = def.is_enum()
+  if not is_enum and subject != Type.I32
+    return None
+  let first_keys = List[i64]()
+  let first_arm = Map[i64, Node]()
+  let winners = List[Node]()
+  mut catch_all: Node? = None
+  for arm in arms
+    if arm.a != null
+      return None
+    if any_catch_all(arm.list)
+      catch_all = arm
+      break
+    let values = List[i64]()
+    for p in arm.list
+      if is_enum and p.kind == K.PVariant and not p.flag
+        if let v = p.pvariant
+          values.push(i64(v.tag))
+      elif not is_enum and p.kind == K.PInt
+        values.push(i64(i32(p.raw)))
+      elif not is_enum and p.kind == K.PRange
+        let hi = p.raw2 - (if p.flag then 0 else 1)
+        if hi - p.raw > 256
+          return None
+        mut v = p.raw
+        while v <= hi
+          values.push(v)
+          v += 1
+      else
+        return None
+    mut wins = false
+    for v in values
+      if first_arm.has(v)
+        continue
+      first_arm[v] = arm
+      first_keys.push(v)
+      wins = true
+    if wins
+      winners.push(arm)
+  if winners.len < 3
+    return None
+  mut min: i64 = 0
+  if not is_enum
+    min = first_keys[0]
+    for k in first_keys
+      if k < min
+        min = k
+  mut max = first_keys[0]
+  for k in first_keys
+    if k > max
+      max = k
+  let size = max - min + 1
+  # A table entry is a byte, a test about seven: holes are cheap, but a
+  # table mostly of them still costs more than the tests it saves.
+  if size > 1024 or size > 8 * i64(first_keys.len) + 16
+    return None
+  let entries = List[i32]()
+  for i in 0..i32(size)
+    if let arm = first_arm.find(min + i64(i))
+      entries.push(index_of_arm(winners, arm))
+    else
+      entries.push(-1)
+  JumpPlan(min, entries, winners, catch_all)
+
+fn index_of_arm(arms: List[Node], arm: Node) -> i32
+  for i, a in arms
+    if a.id == arm.id
+      return i
+  -1
+
+# The match of a jump_table plan, the subject in local tmp: a block per arm
+# inside the match's block, and br_table to the arm's. arm_body(arm) emits
+# an arm (with its value when the match has a result).
+pub fn emit_jump_match(plan: JumpPlan, tmp: i32, subject: Type, result: Type?, st: St, arm_body: fn(Node))
+  let body = st.body
+  let count = plan.arms.len
+  # Values with no arm go to the catch-all, or out of the match; with a
+  # result and no catch-all, the checker has made sure there are none.
+  let fallback = plan.catch_all != null or result != null
+  body.push(ins.block(result))
+  st.push_label("match")
+  if fallback
+    body.push(ins.block(None))
+    st.push_label("block")
+  for _ in 0..count
+    body.push(ins.block(None))
+    st.push_label("block")
+  if subject == Type.I32
+    body.push(ins.get(tmp))
+    if plan.min != 0
+      body.push(ins.i32c(i32(plan.min)))
+      body.push(ins.op("i32.sub"))
+  else
+    let def = st.ctx.struct_of(struct_name(subject))
+    emit_enum_tag(tmp, def, enum_heap(def, st.tools), body)
+  let depths = List[i32]()
+  for e in plan.entries
+    depths.push(if e < 0 then count else e)
+  depths.push(count)
+  body.push(ins.br_table(depths))
+  for i in 0..count
+    body.push(ins.end())
+    st.pop_label()
+    arm_body(plan.arms[i])
+    body.push(ins.br(count - 1 - i + (if fallback then 1 else 0)))
+  if fallback
+    body.push(ins.end())
+    st.pop_label()
+    if let c = plan.catch_all
+      arm_body(c)
+    else
+      body.push(ins.op("unreachable"))
+  body.push(ins.end())
+  st.pop_label()
+
+fn pattern_literal(subject: Type, v: i64) -> Ins
+  let kind = wasm_kind(subject)
+  ins.int_const("\{kind}.const", if is_wide(subject) then v else i64(i32(v)))
+
+pub fn emit_pattern_test(p: Node, tmp: i32, subject: Type, st: St)
+  let body = st.body
+  let kind = wasm_kind(subject)
+  match p.kind
+    PWildcard, PBind => body.push(ins.i32c(1))
+    PInt
+      body.push(ins.get(tmp))
+      body.push(pattern_literal(subject, p.raw))
+      body.push(ins.op("\{kind}.eq"))
+    PRange
+      # lo <= x < hi as one unsigned comparison: (x - lo) < (hi - lo).
+      let width = p.raw2 - p.raw + (if p.flag then 1 else 0)
+      if width <= 0
+        body.push(ins.i32c(0))
+        return
+      body.push(ins.get(tmp))
+      body.push(pattern_literal(subject, p.raw))
+      body.push(ins.op("\{kind}.sub"))
+      body.push(pattern_literal(subject, width))
+      body.push(ins.op("\{kind}.lt_u"))
+    PBool
+      body.push(ins.get(tmp))
+      if not p.flag
+        body.push(ins.op("i32.eqz"))
+    PString
+      body.push(ins.get(tmp))
+      body.push(ins.str(st.tools.heaps.intern(p.text)))
+      body.push(ins.call_import("wasm:js-string.equals"))
+    PVariant
+      let def = st.ctx.struct_of(struct_name(subject))
+      let Some(v) = p.pvariant else return err("unknown pattern", p.span)
+      emit_enum_tag(tmp, def, enum_heap(def, st.tools), body)
+      body.push(ins.i32c(v.tag))
+      body.push(ins.op("i32.eq"))
+      # Some(Circle(r)): each nested pattern is tried only once the ones
+      # before it matched.
+      for i, sub in p.list2
+        if sub.kind == K.Missing
+          continue
+        let field = v.fields[i]
+        # Nullable: Wasm cannot see that the if below always sets it.
+        let local = st.add_local("$sub\{st.locals.len}", if ref_needs_init(field.ty) then as_nullable(field.ty) else field.ty, true, 0)
+        sub.local = local
+        body.push(ins.if_(Type.I32))
+        load_variant_field(tmp, def, field, st.tools, body)
+        body.push(ins.set(local))
+        emit_pattern_test(sub, local, field.ty, st)
+        body.push(ins.else_())
+        body.push(ins.i32c(0))
+        body.push(ins.end())
+    PTuple
+      # Each value against its pattern; each tried only once those before
+      # it matched.
+      let base = tuple_locals(tmp, subject, st)
+      let es = elements_of(subject)
+      for i, q in p.list
+        if i > 0
+          body.push(ins.if_(Type.I32))
+        emit_pattern_test(q, base + i, es[i], st)
+      for _ in 1..p.list.len
+        body.push(ins.else_())
+        body.push(ins.i32c(0))
+        body.push(ins.end())
+    _ => err("unknown pattern", p.span)
+
+# The first of the locals that hold tuple t's values, one each: tmp itself,
+# or new ones if tmp holds the tuple as one box.
+fn tuple_locals(tmp: i32, t: Type, st: St) -> i32
+  if not boxed_tuple_local(tmp, t, st)
+    return tmp
+  st.body.push(ins.get(tmp))
+  unbox_tuple(t, st)
+  let base = st.locals.len
+  for e in elements_of(t)
+    st.add_local("$part\{st.locals.len}", e, true, 0)
+  set_value_local(base, t, st.body)
+  base
+
+# A name a pattern bound, and what it hid.
+pub struct Restore
+  name: string
+  saved: Binding
+
+# Binds the names of a tuple pattern that matched the tuple in tmp.
+fn bind_tuple_pattern(p: Node, tmp: i32, subject: Type, env: Env, st: St, restores: List[Restore])
+  let base = tuple_locals(tmp, subject, st)
+  let es = elements_of(subject)
+  for i, q in p.list
+    let t = es[i]
+    if q.kind == K.PBind
+      bind_copy(q.name, base + i, t, env, st, restores)
+    elif q.kind == K.PTuple
+      bind_tuple_pattern(q, base + i, t, env, st, restores)
+    elif q.kind == K.PVariant and (has_bindings(q) or q.flag)
+      bind_variant_pattern(q, base + i, t, env, st, restores)
+
+fn has_bindings(p: Node) -> bool
+  if let bs = p.names
+    return bs.len > 0
+  false
+
+# name, a new local with the value of type t in local from (a tuple: one
+# local each).
+fn bind_copy(name: string, from: i32, t: Type, env: Env, st: St, restores: List[Restore]?)
+  if let r = restores
+    r.push(Restore(name, save_binding(st, name)))
+  let is_tuple = kind_name(t) == "tuple"
+  let parts = if is_tuple then tuple_locals(from, t, st) else from
+  let idx = add_value_local(st, name, t, false, 0)
+  let n = if is_tuple then elements_of(t).len else 1
+  for i in 0..n
+    st.body.push(ins.get(parts + i))
+  set_value_local(idx, t, st.body)
+  env.types[name] = t
+
+# Pushes the value of a variant's field, read from the enum value in local tmp.
+pub fn load_variant_field(tmp: i32, def: StructInfo, field: FieldInfo, tools: Tools, body: List[Ins])
+  body.push(ins.get(tmp))
+  read_variant_field(def, field, tools, body)
+
+# Replaces the enum value on the stack, which is the variant that has
+# field, with the field's value. A split enum's variant has a struct of its
+# own, and the value is cast to it: the tag has already said it is that one.
+pub fn read_variant_field(def: StructInfo, field: FieldInfo, tools: Tools, body: List[Ins])
+  if has_null_rep(def.name)
+    body.push(ins.op("ref.as_non_null"))
+    return
+  # A split enum's shared values are in the enum's own struct.
+  if def.split and field.slot >= def.fields.len
+    let heap = tools.heaps.ensure_variant(def.name, field.variant)
+    body.push(ins.cast("ref.cast", heap, false))
+    body.push(ins.field("struct.get", heap, field.slot))
+    return
+  body.push(ins.field("struct.get", tools.heaps.ensure_struct(def.name), field.slot))
+  if ref_needs_init(field.ty)
+    body.push(ins.op("ref.as_non_null"))
+
+# Binds the names of a variant pattern that matched the value in local
+# tmp, nested patterns' names too; each name and what it hid go on restores.
+pub fn bind_variant_pattern(p: Node, tmp: i32, subject: Type, env: Env, st: St, restores: List[Restore])
+  let def = st.ctx.struct_of(struct_name(subject))
+  let Some(v) = p.pvariant else return
+  if let bs = p.names
+    for i, name in bs
+      if name == "_"
+        continue
+      let field = v.fields[i]
+      restores.push(Restore(name, save_binding(st, name)))
+      let idx = add_value_local(st, name, field.ty, false, 0)
+      load_variant_field(tmp, def, field, st.tools, st.body)
+      unbox_tuple(field.ty, st)
+      set_value_local(idx, field.ty, st.body)
+      env.types[name] = field.ty
+  # A nested pattern's value was put in a local of its own by the test.
+  for i, sub in p.list2
+    if sub.kind == K.Missing
+      continue
+    let field = v.fields[i]
+    let local = sub.local
+    if sub.kind == K.PBind
+      restores.push(Restore(sub.name, save_binding(st, sub.name)))
+      let idx = add_value_local(st, sub.name, field.ty, false, 0)
+      st.body.push(ins.get(local))
+      if ref_needs_init(field.ty)
+        st.body.push(ins.op("ref.as_non_null"))
+      unbox_tuple(field.ty, st)
+      set_value_local(idx, field.ty, st.body)
+      env.types[sub.name] = field.ty
+    if sub.kind == K.PVariant and (has_bindings(sub) or sub.flag)
+      bind_variant_pattern(sub, local, field.ty, env, st, restores)
+    if sub.kind == K.PTuple
+      bind_tuple_pattern(sub, local, field.ty, env, st, restores)
+
+# Runs f inside the scope of an arm: with the enum fields it binds, if any.
+pub fn with_arm[T](arm: Node, tmp: i32, subject: Type, env: Env, st: St, f: fn(Env) -> T) -> T
+  let p: Node? = if arm.list.len == 1 then arm.list[0] else None
+  let Some(q) = p else return f(env)
+  if q.kind == K.PBind
+    let saved = save_binding(st, q.name)
+    bind_copy(q.name, tmp, subject, env, st, None)
+    let out = f(env)
+    restore_binding(st, q.name, saved)
+    return out
+  if (q.kind == K.PVariant and (has_bindings(q) or q.flag)) or q.kind == K.PTuple
+    let restores = List[Restore]()
+    if q.kind == K.PTuple
+      bind_tuple_pattern(q, tmp, subject, env, st, restores)
+    else
+      bind_variant_pattern(q, tmp, subject, env, st, restores)
+    let out = f(env)
+    mut i = restores.len - 1
+    while i >= 0
+      restore_binding(st, restores[i].name, restores[i].saved)
+      i -= 1
+    return out
+  f(env)
+
+# x?: if x is an Err (or None), return it from this function as the
+# function's own Result (or Option); otherwise x's value.
+pub fn emit_try(expr: Node, env: Env, st: St)
+  let body = st.body
+  let ctx = st.ctx
+  let tools = st.tools
+  let inner_t = type_of(expr.expr(), env, ctx, None)
+  let def = ctx.struct_of(struct_name(inner_t))
+  let def_idx = enum_heap(def, tools)
+  let held = st.add_local("$try\{st.locals.len}", as_nullable(inner_t), true, 0)
+  emit_expr(expr.expr(), env, st, inner_t)
+  body.push(ins.set(held))
+  let variants = def.variants ?? List[VariantInfo]()
+  let good = variants[0]
+  let bad = variants[1]
+  emit_enum_tag(held, def, def_idx, body)
+  body.push(ins.i32c(bad.tag))
+  body.push(ins.op("i32.eq"))
+  body.push(ins.if_(None))
+  let ret_def = ctx.struct_of(struct_name(env.return_type ?? Type.Void))
+  let ret_bad = (ret_def.variants ?? List[VariantInfo]())[1]
+  if let rep = null_rep_of(ret_def.name)
+    # The function gives a T? that is a null reference: return null. What
+    # was tried may be an Option of a number, a struct, so its value is
+    # taken out below as for any other.
+    emit_null(rep, tools, body)
+    emit_return(st)
+    body.push(ins.end())
+    try_value(good, held, def_idx, st)
+    return
+  body.push(ins.i32c(ret_bad.tag))
+  for slot in 1..ret_def.fields.len
+    if bad.fields.len > 0 and ret_bad.fields[0].slot == slot
+      # The error as the caller's error type: as it is, as text, or in a variant.
+      body.push(ins.get(held))
+      body.push(ins.field("struct.get", def_idx, bad.fields[0].slot))
+      let err_t = bad.fields[0].ty
+      if let conv = expr.convert
+        if ref_needs_init(err_t)
+          body.push(ins.op("ref.as_non_null"))
+        if conv.str
+          emit_str_of_top(err_t, st)
+        if let variant = conv.variant
+          let target = ret_bad.fields[0].ty
+          let local = st.add_local("$err\{st.locals.len}", err_t, true, 0)
+          body.push(ins.set(local))
+          let arg = make(K.Ident, expr.span)
+          arg.name = "$err"
+          st.hoisted[arg.id] = local
+          let target_def = ctx.struct_of(struct_name(target))
+          emit_variant(VariantRef(target_def.name, target_def, variant, args: [arg].to_list()), env, st)
+    else
+      emit_zero(ret_def.fields[slot].ty, tools, body)
+  body.push(ins.typed("struct.new", tools.heaps.ensure_struct(ret_def.name)))
+  emit_return(st)
+  body.push(ins.end())
+  try_value(good, held, def_idx, st)
+
+# The value inside the Ok or Some that x? found.
+fn try_value(good: VariantInfo, held: i32, def_idx: i32, st: St)
+  let body = st.body
+  let value = good.fields[0]
+  body.push(ins.get(held))
+  if def_idx < 0
+    body.push(ins.op("ref.as_non_null"))
+    return
+  body.push(ins.field("struct.get", def_idx, value.slot))
+  if ref_needs_init(value.ty)
+    body.push(ins.op("ref.as_non_null"))
+  unbox_tuple(value.ty, st)
+
+# Replaces two values of type t on the stack with whether they are equal:
+# by value for numbers, strings and enums with values, by a struct's eq
+# method when it has one, and by identity for other references.
+pub fn emit_value_eq(t: Type, st: St)
+  let body = st.body
+  let ctx = st.ctx
+  if let Struct(name) = t
+    if let def = ctx.structs.find(name)
+      if def.is_enum()
+        let params = [as_nullable(t), as_nullable(t)].to_list()
+        let helper = st.tools.helper("$eq.\{name}", params, Type.Bool, None, false, fn(h) => emit_enum_eq_body(t, def, h))
+        body.push(ins.call(helper))
+        return
+    if let eq = find_method(t, "eq", ctx, 0)
+      if not eq.generic and eq.params.len == 2 and type_equals(eq.params[1].ty ?? Type.Void, t) and eq.ret == Type.Bool
+        body.push(ins.call(eq.name))
+        return
+  if let Tuple(es) = t
+    # Two boxed tuples, as a variant holds them: equal when each value is.
+    let type_idx = st.tools.heaps.ensure_tuple(t)
+    let a = st.add_local("$eqbox\{st.locals.len}", as_nullable(t), true, 0)
+    let b = st.add_local("$eqbox\{st.locals.len}", as_nullable(t), true, 0)
+    body.push(ins.set(b))
+    body.push(ins.set(a))
+    for i, e in es
+      body.push(ins.get(a))
+      body.push(ins.field("struct.get", type_idx, i))
+      body.push(ins.get(b))
+      body.push(ins.field("struct.get", type_idx, i))
+      emit_value_eq(e, st)
+      if i > 0
+        body.push(ins.op("i32.and"))
+    return
+  if t == Type.Str
+    body.push(ins.call_import("wasm:js-string.equals"))
+    return
+  if t == Type.Extern
+    body.push(ins.call_import("env.__indy_ref_eq"))
+    return
+  if is_ref_type(t)
+    body.push(ins.op("ref.eq"))
+    return
+  if t == Type.F64
+    body.push(ins.op("f64.eq"))
+    return
+  body.push(ins.op("\{if t == Type.Bool then "i32" else wasm_kind(t)}.eq"))
+
+pub fn emit_enum_eq_body(t: Type, def: StructInfo, st: St)
+  let body = st.body
+  let a = 0
+  let b = 1
+  if let inner = null_rep_of(def.name)
+    # Option stored as a nullable value: both None, or both Some with
+    # equal values.
+    body.push(ins.get(a))
+    body.push(ins.op("ref.is_null"))
+    body.push(ins.get(b))
+    body.push(ins.op("ref.is_null"))
+    body.push(ins.op("i32.or"))
+    body.push(ins.if_(None))
+    body.push(ins.get(a))
+    body.push(ins.op("ref.is_null"))
+    body.push(ins.get(b))
+    body.push(ins.op("ref.is_null"))
+    body.push(ins.op("i32.and"))
+    body.push(ins.op("return"))
+    body.push(ins.end())
+    body.push(ins.get(a))
+    body.push(ins.op("ref.as_non_null"))
+    body.push(ins.get(b))
+    body.push(ins.op("ref.as_non_null"))
+    emit_value_eq(inner, st)
+    body.push(ins.op("return"))
+    return
+  let type_idx = st.tools.heaps.ensure_struct(def.name)
+  body.push(ins.get(a))
+  body.push(ins.get(b))
+  body.push(ins.op("ref.eq"))
+  body.push(ins.if_(None))
+  body.push(ins.i32c(1))
+  body.push(ins.op("return"))
+  body.push(ins.end())
+  for x in [a, b]
+    body.push(ins.get(x))
+    body.push(ins.field("struct.get", type_idx, 0))
+  body.push(ins.op("i32.ne"))
+  body.push(ins.if_(None))
+  body.push(ins.i32c(0))
+  body.push(ins.op("return"))
+  body.push(ins.end())
+  for v in def.variants ?? List[VariantInfo]()
+    if v.fields.len == 0
+      continue
+    body.push(ins.get(a))
+    body.push(ins.field("struct.get", type_idx, 0))
+    body.push(ins.i32c(v.tag))
+    body.push(ins.op("i32.eq"))
+    body.push(ins.if_(None))
+    for f in v.fields
+      load_variant_field(a, def, f, st.tools, body)
+      load_variant_field(b, def, f, st.tools, body)
+      emit_value_eq(f.ty, st)
+      body.push(ins.op("i32.eqz"))
+      body.push(ins.if_(None))
+      body.push(ins.i32c(0))
+      body.push(ins.op("return"))
+      body.push(ins.end())
+    body.push(ins.end())
+  body.push(ins.i32c(1))
+  body.push(ins.op("return"))
+
+# The heap type of an enum's struct: -1 for a plain enum and for an Option
+# stored as a nullable value.
+pub fn enum_heap(def: StructInfo, tools: Tools) -> i32
+  if def.unit_enum or has_null_rep(def.name)
+    return -1
+  tools.heaps.ensure_struct(def.name)
+
+# The tag of the enum value in local tmp. For an Option stored as a
+# nullable value, None (tag 1) is null.
+pub fn emit_enum_tag(tmp: i32, def: StructInfo, type_idx: i32, body: List[Ins])
+  body.push(ins.get(tmp))
+  if has_null_rep(def.name)
+    body.push(ins.op("ref.is_null"))
+  elif not def.unit_enum
+    body.push(ins.field("struct.get", type_idx, 0))
+
+# The zero value of a field slot: 0, false, or null.
+pub fn emit_zero(t: Type, tools: Tools, body: List[Ins])
+  if is_ref_type(t) or kind_name(unwrap_nullable(t)) == "tuple"
+    emit_null(as_nullable(t), tools, body)
+    return
+  let kind = if t == Type.Bool then "i32" else wasm_kind(t)
+  body.push(ins.int_const("\{kind}.const", 0))
+
+# A variant value: the tag for a plain enum, or a new struct.
+pub fn emit_variant(r: VariantRef, env: Env, st: St)
+  let body = st.body
+  let tools = st.tools
+  let Some(def) = r.def else return err("unknown variant", r.span)
+  let Some(variant) = r.variant else return err("unknown variant", r.span)
+  if def.unit_enum
+    body.push(ins.i32c(variant.tag))
+    return
+  if let rep = null_rep_of(def.name)
+    if variant.fields.len > 0
+      emit_expr(r.args[0], env, st, variant.fields[0].ty)
+    else
+      emit_null(rep, tools, body)
+    return
+  # The values go in by slot; where that is not the order they are written
+  # in (a shared value comes first), each is worked out first, in order.
+  mut in_order = true
+  for i, f in variant.fields
+    if i > 0 and f.slot <= variant.fields[i - 1].slot
+      in_order = false
+  let held = List[i32]()
+  if not in_order
+    for i, f in variant.fields
+      emit_boxed(r.args[i], f.ty, env, st)
+      let nullable = is_ref_type(f.ty) or kind_name(f.ty) == "tuple"
+      let local = st.add_local("$value\{st.locals.len}", if nullable then as_nullable(f.ty) else f.ty, true, 0)
+      body.push(ins.set(local))
+      held.push(local)
+  body.push(ins.i32c(variant.tag))
+  let split = def.split and variant.fields.len > 0
+  mut slots = def.fields.len
+  if split
+    for f in variant.fields
+      if f.slot >= def.fields.len
+        slots += 1
+  for slot in 1..slots
+    mut i = -1
+    for j, f in variant.fields
+      if f.slot == slot
+        i = j
+        break
+    if i >= 0
+      let ft = variant.fields[i].ty
+      if in_order
+        emit_boxed(r.args[i], ft, env, st)
+      else
+        body.push(ins.get(held[i]))
+        if ref_needs_init(ft) or kind_name(ft) == "tuple"
+          body.push(ins.op("ref.as_non_null"))
+    else
+      emit_zero(def.fields[slot].ty, tools, body)
+  body.push(ins.typed("struct.new", if split then tools.heaps.ensure_variant(def.name, variant.name) else tools.heaps.ensure_struct(def.name)))

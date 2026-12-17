@@ -1230,6 +1230,7 @@ print(ages)              # {Ada: 37, Linus: 21}
 | `xs.sort()` | sorts from smallest to largest with `<`. Equal values keep their order. |
 | `xs.reverse()` | reverses the order |
 | `xs.clear()` | removes every value |
+| `xs.truncate(n)` | keeps the first `n` values and drops the rest |
 | `xs.to_array()` | a `T[]` with the values |
 | `xs[a..b]`, `xs.slice(a, b)` | a new `List` of the values from `a` up to but not including `b`. `xs[a..]` goes to the end and `xs[..b]` starts at `0`. Stops the program if the range is outside `0..xs.len`. |
 | `xs.to_set()` | a `Set` of the values |

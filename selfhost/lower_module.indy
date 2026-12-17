@@ -1,0 +1,391 @@
+# The module: every function lowered, the library's as they are used, and
+# the imports, exports, memories and globals around them (lower() in
+# src/compiler/lower.js).
+from ast import Span, FnDef, span_line, span_col
+import ast
+from types import Type, type_name, unwrap_nullable, repr_type, is_numeric, kind_name, wasm_kind
+from ir import Ins, X, Func, Import, Tag, Memory, Export, Global, Literal, Module, HeapType, Data
+from memories import TABLES_MEMORY
+import ins
+from ops import OP_CALL, OP_CALL_IMPORT, OP_GLOBAL_GET, OP_TRY_TABLE, Imm, op_imm, op_name
+from link import Program
+from analyze import VarInfo, MemInfo
+from builtins import FuncInfo
+from node import Node
+from ctx import Ctx, FnNode, CheckError, err, attempt, rethrow, fn_node_of
+from check import check_bounds
+from heaps import Heaps
+from state import Tools, tables_home
+from passes import run_passes
+from lower import lower_function
+
+# The imports every module may use; those it uses are kept.
+fn base_imports() -> List[Import]
+  let ext = Type.Externref
+  let out = List[Import]()
+  out.push(Import("env", "print_str", [ext].to_list(), List[Type]()))
+  out.push(Import("env", "str_i32", [Type.I32].to_list(), [Type.RefExtern].to_list()))
+  out.push(Import("env", "str_i64", [Type.I64].to_list(), [Type.RefExtern].to_list()))
+  out.push(Import("env", "str_f64", [Type.F64].to_list(), [Type.RefExtern].to_list()))
+  out.push(Import("env", "str_f32", [Type.F32].to_list(), [Type.RefExtern].to_list()))
+  out.push(Import("env", "str_bool", [Type.I32].to_list(), [Type.RefExtern].to_list()))
+  out.push(Import("env", "__indy_ref_eq", [ext, ext].to_list(), [Type.I32].to_list()))
+  out.push(Import("env", "__indy_panic", [ext].to_list(), List[Type]()))
+  out.push(Import("env", "__indy_frem", [Type.F64, Type.F64].to_list(), [Type.F64].to_list()))
+  out.push(Import("env", "__indy_frem32", [Type.F32, Type.F32].to_list(), [Type.F32].to_list()))
+  # What a caught panic says: the "indy:panic" module comes with every host.
+  out.push(Import("indy:panic", "message", [ext].to_list(), [Type.RefExtern].to_list()))
+  out.push(Import("wasm:js-string", "concat", [ext, ext].to_list(), [Type.RefExtern].to_list()))
+  out.push(Import("wasm:js-string", "equals", [ext, ext].to_list(), [Type.I32].to_list()))
+  out.push(Import("wasm:js-string", "compare", [ext, ext].to_list(), [Type.I32].to_list()))
+  out.push(Import("wasm:js-string", "length", [ext].to_list(), [Type.I32].to_list()))
+  out.push(Import("wasm:js-string", "charCodeAt", [ext, Type.I32].to_list(), [Type.I32].to_list()))
+  out.push(Import("wasm:js-string", "codePointAt", [ext, Type.I32].to_list(), [Type.I32].to_list()))
+  out.push(Import("wasm:js-string", "substring", [ext, Type.I32, Type.I32].to_list(), [Type.RefExtern].to_list()))
+  out.push(Import("wasm:js-string", "fromCharCode", [Type.I32].to_list(), [Type.RefExtern].to_list()))
+  out.push(Import("wasm:js-string", "fromCodePoint", [Type.I32].to_list(), [Type.RefExtern].to_list()))
+  # JavaScript's Math, for what Wasm has no instruction for.
+  for name in ["sin", "cos", "tan", "asin", "acos", "atan", "sinh", "cosh", "tanh", "asinh", "acosh", "atanh", "exp", "expm1", "log", "log1p", "log2", "log10", "cbrt"]
+    out.push(Import("indy:math", name, [Type.F64].to_list(), [Type.F64].to_list()))
+  for name in ["pow", "atan2", "hypot"]
+    out.push(Import("indy:math", name, [Type.F64, Type.F64].to_list(), [Type.F64].to_list()))
+  out.push(Import("indy:math", "random", List[Type](), [Type.F64].to_list()))
+  out
+
+# A value's Wasm type where it crosses to JavaScript.
+pub fn host_wasm_param(t: Type) -> Type
+  let u = unwrap_nullable(repr_type(t))
+  match u
+    I32, U32, Bool => Type.I32
+    I64, U64, Slice(_, _) => Type.I64
+    F32 => Type.F32
+    F64 => Type.F64
+    Str, Extern, Func(_, _) => Type.Externref
+    _ => bad_host(t)
+
+fn bad_host(t: Type) -> Type
+  err("bad host type \{type_name(t)}", 0)
+  Type.Void
+
+pub fn host_wasm_result(t: Type) -> List[Type]
+  if t == Type.Void
+    return List[Type]()
+  [host_wasm_param(t)].to_list()
+
+fn is_library(name: string) -> bool
+  name == "$std" or name == "$arena"
+
+fn is_template(f: FnDef) -> bool
+  f.type_params != null or f.owner_params != null
+
+fn is_inline(f: FnDef, ctx: Ctx) -> bool
+  if let info = ctx.funcs.find(f.name)
+    return info.inline
+  false
+
+pub struct Lowered
+  ir: Module
+  errors: List[CheckError]
+  roots: Set[string]
+
+fn global_of(v: VarInfo) -> Global
+  Global(v.gid, v.mutable, v.ty, v.store_type, v.literal)
+
+pub fn lower_module(program: Program, ctx: Ctx, optimize: bool, small: bool) -> Lowered
+  let heaps = Heaps(ctx)
+  for v in ctx.an.var_list
+    if let LStr(text) = v.literal
+      heaps.intern(text)
+  let tools = Tools(ctx, heaps, optimize, small)
+  # Const tables read at a run-time index live in a memory of their own, or
+  # after the main memory's pages, where a read is one load.
+  tools.table_home = tables_home(ctx)
+  if tools.table_home == "main"
+    if let m = ctx.main_memory
+      tools.table_base = i32(m.initial * 65536)
+  heaps.ensure_eager()
+  # Intern string consts from top-level const defs.
+  for _, c in ctx.consts
+    intern_const(c.init, heaps)
+  tools.imports = base_imports()
+  for f in program.funcs
+    if not f.is_extern
+      continue
+    let Some(info) = ctx.funcs.find(f.name) else continue
+    let params = List[Type]()
+    for p in info.params
+      params.push(host_wasm_param(p.ty ?? Type.Void))
+    tools.imports.push(Import(info.import_module, f.name, params, host_wasm_result(info.ret ?? Type.Void), waits: info.is_async))
+  let defined_order = List[string]()
+  for f in program.funcs
+    if f.is_extern or is_inline(f, ctx) or is_template(f)
+      continue
+    defined_order.push(f.name)
+  let errors = List[CheckError]()
+  for f in program.funcs
+    # An inline fn is expanded where it is called. Lower it once on its own
+    # anyway, so its body is checked even when unused.
+    if not f.is_extern and is_inline(f, ctx) and not is_template(f)
+      let node = ctx.node_of_def(f)
+      try_work(ctx, errors, fn() => lower_function(node, ctx, tools))
+  # Library functions (the arena and std modules) are lowered only when
+  # something calls them, then the unused ones are dropped.
+  let library = Map[string, FnDef]()
+  for f in program.funcs
+    if not f.is_extern and is_library(f.module_name)
+      library[f.name] = f
+  try_work(ctx, errors, fn() => check_pending_bounds(ctx))
+  for f in program.funcs
+    if not f.is_extern and not is_inline(f, ctx) and not is_library(f.module_name) and not is_template(f)
+      let node = ctx.node_of_def(f)
+      try_work(ctx, errors, fn() => lower_defined(node, ctx, tools))
+  # Library functions and copies of generic functions join as they are used.
+  mut scanned = 0
+  while scanned < tools.functions.len or ctx.pending.len > 0
+    while ctx.pending.len > 0
+      try_work(ctx, errors, fn() => check_pending_bounds(ctx))
+      let next = ctx.pending.remove(0)
+      try_work(ctx, errors, fn() => lower_defined(next, ctx, tools))
+    try_work(ctx, errors, fn() => check_pending_bounds(ctx))
+    if scanned >= tools.functions.len
+      break
+    for x in tools.functions[scanned].body
+      if x.op != OP_CALL
+        continue
+      let Name(callee) = x.x else continue
+      let Some(f) = library.find(callee) else continue
+      library.remove(callee)
+      let node = ctx.node_of_def(f)
+      try_work(ctx, errors, fn() => lower_defined(node, ctx, tools))
+    scanned += 1
+  try_work(ctx, errors, fn() => check_pending_bounds(ctx))
+  for name in defined_order
+    let info = ctx.funcs[name]
+    if info.exported and info.crosses_fn and errors.len == 0
+      err("not yet: exported functions that take function values", 0)
+  let m = Module()
+  let roots = Set[string]()
+  if errors.len > 0
+    return Lowered(m, errors, roots)
+  # Globals that start from a computed value get it here, in the order they
+  # are declared, before the host can call anything.
+  let inits = List[Ins]()
+  for f in program.funcs
+    if f.global_init
+      inits.push(ins.call(f.name))
+  if inits.len > 0
+    tools.functions.push(Func("$start", List[Type](), Type.Void, body: inits))
+  mut uses_arena = false
+  for f in tools.functions
+    if f.name.starts_with("$arena.")
+      uses_arena = true
+  # What the module exports; anything they cannot reach is dropped.
+  for name in tools.extra_exports
+    roots.add(name)
+  if inits.len > 0
+    roots.add("$start")
+  for name in defined_order
+    if ctx.funcs[name].exported
+      roots.add(name)
+  m.functions = tools.functions
+  m.heap_types = heaps.types
+  run_passes(m, optimize, roots, small)
+  let func_index = Map[string, i32]()
+  for i, f in m.functions
+    func_index[f.name] = i
+  for f in m.functions
+    heaps.ensure_type(f.return_type)
+    for l in f.all_locals
+      heaps.ensure_type(l.ty)
+  for v in ctx.an.var_list
+    heaps.ensure_type(v.ty)
+  let used_keys = Set[string]()
+  let used_globals = Set[string]()
+  for f in m.functions
+    for x in f.body
+      if let Name(text) = x.x
+        if x.op == OP_CALL_IMPORT
+          used_keys.add(text)
+        if x.op == OP_GLOBAL_GET
+          used_globals.add(text)
+  let used_imports = List[Import]()
+  for im in tools.imports
+    if used_keys.has("\{im.mod_name}.\{im.name}")
+      used_imports.push(im)
+  # A const table is also an array only where something uses it whole or
+  # loops over it; its reads at an index are loads from the tables' memory.
+  let table_globals = List[Global]()
+  for _, c in ctx.consts
+    let Some(table) = c.table else continue
+    if not used_globals.has(c.table_gid)
+      continue
+    let type_idx = heaps.ensure_array(table.element, true)
+    let ints = List[i64]()
+    let floats = List[f64]()
+    for v in table.values
+      match v
+        LI32(n) => ints.push(n)
+        LI64(n) => ints.push(n)
+        LF32(x) => floats.push(x)
+        LF64(x) => floats.push(x)
+        _ => ints.push(0)
+    let literal = Literal.LArray(wasm_kind(table.element), ints, floats, type_idx)
+    table_globals.push(Global(c.table_gid, false, Type.Array(table.element, true), None, literal))
+  let exports = List[Export]()
+  for name in defined_order
+    if ctx.funcs[name].exported
+      exports.push(Export(name, "func", func_index[name]))
+  for name in tools.extra_exports
+    exports.push(Export(name, "func", func_index[name]))
+  if let mem = ctx.main_memory
+    exports.push(Export("memory", "memory", 0))
+  # Each named memory is exported under its name, for JavaScript to read.
+  for _, mem in ctx.memories
+    for ex in exports
+      if ex.name == mem.name
+        err("memory '\{mem.name}' and an exported function share a name; rename one", mem.span)
+    exports.push(Export(mem.name, "memory", mem.index))
+  # A view or slice of a named memory tagged its accesses with the memory's
+  # name; here they get its index.
+  let table_pages = i64((tools.table_bytes.len + 65535) / 65536)
+  let own_tables = tools.table_bytes.len > 0 and tools.table_home == "own"
+  for f in m.functions
+    mut named = false
+    for x in f.body
+      if names_memory(x)
+        named = true
+    if not named
+      continue
+    let out = List[Ins]()
+    for x in f.body
+      if not names_memory(x)
+        out.push(x)
+        continue
+      let Name(mem_name) = x.x else continue
+      mut index = -1
+      if mem_name == TABLES_MEMORY
+        if own_tables
+          index = 0
+      elif let mem = ctx.memories.find(mem_name)
+        index = mem.index
+      if index < 0
+        err("there is no memory '\{mem_name}'; declare it with memory \{mem_name} 1..N", 0)
+      let y = x.copy()
+      y.x = X.Int(i64(index))
+      out.push(y)
+    f.body = out
+  # Memory builtins used? (Atomics name their memory, so they do not count.)
+  if ctx.main_memory == null
+    for f in m.functions
+      for x in f.body
+        if x.x == X.NoX and first_memory_op(x.op)
+          err("memory load/store used but no `memory N` declaration", 0)
+  m.imports = used_imports
+  for im in used_imports
+    if im.waits
+      err("not yet: extern async fn", 0)
+  m.string_consts = List[string]()
+  for text, _ in heaps.strings
+    m.string_consts.push(text)
+  mut try_tables = false
+  for f in m.functions
+    for x in f.body
+      if x.op == OP_TRY_TABLE
+        try_tables = true
+  if try_tables
+    m.tags.push(Tag("indy:panic", "tag", "indy:panic.tag", [Type.Externref].to_list()))
+  m.exports = exports
+  m.start = if inits.len > 0 then "$start" else None
+  if let mem = ctx.main_memory
+    # In the program's own memory, the tables take pages after the ones it declares.
+    let extra = if tools.table_bytes.len > 0 and tools.table_home == "main" then table_pages else 0
+    let max = if mem.max < 0 or extra == 0 then mem.max else mem.max + extra
+    m.main_memory = Memory(mem.name, mem.initial + extra, max, wide: mem.wide, shared: mem.shared, index: mem.index)
+  for _, mem in ctx.memories
+    m.memories.push(Memory(mem.name, mem.initial, mem.max, wide: mem.wide, shared: mem.shared, index: mem.index))
+  if own_tables
+    m.memories.push(Memory(TABLES_MEMORY, table_pages, table_pages, index: 0))
+  if tools.table_bytes.len > 0
+    m.data.push(Data(0, tools.table_base, tools.table_bytes))
+  for v in ctx.an.var_list
+    if uses_arena or v.module_name != "$arena"
+      m.globals.push(global_of(v))
+  m.globals.extend(table_globals)
+  m.heap_types = heaps.types
+  Lowered(m, errors, roots)
+
+# The plain loads and stores, v128 ones included, and memory.*: the ones
+# that use the first memory when they name none.
+# A load, store or memory.* that names its memory by name, still.
+fn names_memory(x: Ins) -> bool
+  let Name(_) = x.x else return false
+  let kind = op_imm(x.op)
+  kind == Imm.MEMARG or kind == Imm.MEMARG_EXACT or kind == Imm.MEMORY or kind == Imm.MEMORY_COPY
+
+fn first_memory_op(op: i32) -> bool
+  let kind = op_imm(op)
+  let name = op_name(op)
+  kind == Imm.MEMARG or name == "v128.load" or name == "v128.store" or kind == Imm.MEMORY or kind == Imm.MEMORY_COPY
+
+fn intern_const(init: ast.Expr, heaps: Heaps)
+  match init
+    Str(parts, _)
+      mut text = ""
+      for p in parts
+        if let Text(v) = p
+          text += v
+      heaps.intern(text)
+    TupleLit(elements, _)
+      for e in elements
+        intern_const(e, heaps)
+    _ => 0
+
+fn lower_defined(f: FnNode, ctx: Ctx, tools: Tools)
+  let outer = ctx.lowering
+  ctx.lowering = f
+  let out = attempt(fn() => lower_function(f, ctx, tools))
+  ctx.lowering = outer
+  match out
+    Ok(func) => tools.functions.push(func)
+    Err(e) => throw_in_instance(e, f, ctx)
+
+# A mistake inside a generic function shows up for one set of types: say
+# which, and where that copy was asked for.
+fn throw_in_instance(e: CheckError, f: FnNode, ctx: Ctx)
+  if f.made_for == 0 or e.in_instance
+    rethrow(e)
+  let label = if let owner = f.method_of then "\{type_name(Type.Struct(owner))}.\{f.short_name}" else f.short_name
+  let at = f.made_for
+  let wrapped = if f.module_name == "$std" then CheckError("\{label} cannot work here: \{e.message}", at) else CheckError("\{e.message} (in \{label}, used at line \{span_line(at)}:\{span_col(at)})", e.span)
+  wrapped.in_instance = true
+  if f.module_name == "$std" and ctx.failed_bounds.len > 0
+    if let owner = f.method_of
+      if let s = ctx.structs.find(owner)
+        for t in s.type_args
+          if ctx.failed_bounds.has(type_name(t))
+            wrapped.follow_on = true
+  rethrow(wrapped)
+
+# A mistake stops its own function, not the others: each function's first
+# error is kept, and all of them are reported together.
+fn try_work(ctx: Ctx, errors: List[CheckError], work: fn())
+  let module_name = ctx.current_module
+  let scope = ctx.scope
+  let lowering = ctx.lowering
+  let out = attempt(fn() => run(work))
+  if let Err(e) = out
+    ctx.current_module = module_name
+    ctx.scope = scope
+    ctx.lowering = lowering
+    if not e.follow_on
+      errors.push(e)
+
+fn run(work: fn()) -> bool
+  work()
+  true
+
+pub fn check_pending_bounds(ctx: Ctx)
+  let checks = ctx.tables.bound_checks
+  while checks.len > 0
+    let b = checks.remove(0)
+    check_bounds(b.bounds, b.params, b.args, ctx, b.span, b.label, b.via, ctx.current_module)

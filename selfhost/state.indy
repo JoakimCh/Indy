@@ -1,0 +1,305 @@
+# The state of lowering one function (lowerFunctionOnce's closures in
+# src/compiler/lower.js, and the `state` and `fnState` objects the emitters
+# share): its locals, the names in scope, the code made so far, the labels
+# branches count, and what is known about its locals.
+from ast import Span
+from types import Type, wasm_kind
+from ir import Ins, Func, Local, Import, Literal
+from node import Node
+from ctx import Ctx, Env, FnNode, no_declaration, err
+from analyze import ConstInfo, ConstTable
+from memories import TABLES_MEMORY
+from heaps import Heaps
+from builtins import FuncInfo
+
+# What the whole module's lowering shares with each function: tools in the
+# JavaScript compiler.
+pub struct Tools
+  ctx: Ctx
+  heaps: Heaps
+  optimize: bool
+  small: bool
+  # The functions made so far, the helpers among them.
+  functions: List[Func] = List[Func]()
+  # The helpers the compiler writes itself, by name.
+  generated: Set[string] = Set[string]()
+  imports: List[Import] = List[Import]()
+  # Helpers JavaScript calls: the invokers of closures that went out.
+  extra_exports: List[string] = List[string]()
+  # Const tables read at a run-time index live in memory: "main" after the
+  # program's own pages, "own" in a memory of their own, or "" where they
+  # stay arrays. Each table's place, by its global, and the bytes so far.
+  table_home: string = ""
+  table_base: i32 = 0
+  table_layouts: Map[string, TableLayout] = Map[string, TableLayout]()
+  table_bytes: Bytes = Bytes()
+
+# How a const table's numbers are stored in the tables' memory: integers in
+# the fewest bytes that hold every value, read back with a load that widens
+# them. offset and mem are set once the table has its place.
+pub struct TableLayout
+  kind: string
+  size: i32
+  shift: i32
+  load: string
+  offset: i32 = 0
+  mem: string = ""
+
+pub fn table_layout(table: ConstTable) -> TableLayout
+  let kind = wasm_kind(table.element)
+  if kind == "f32" or kind == "f64"
+    let size = if kind == "f64" then 8 else 4
+    return TableLayout(kind, size, if size == 8 then 3 else 2, "\{kind}.load")
+  let wide = kind == "i64"
+  let values = List[i64]()
+  for v in table.values
+    match v
+      LI32(n) => values.push(i64(i32(n)))
+      LI64(n) => values.push(n)
+      _ => values.push(0)
+  let sizes = if wide then [1, 2, 4].to_list() else [1, 2].to_list()
+  for size in sizes
+    for signed in [false, true]
+      if fits_all(values, size * 8, signed)
+        let shift = if size == 1 then 0 elif size == 2 then 1 else 2
+        return TableLayout(kind, size, shift, "\{kind}.load\{size * 8}_\{if signed then "s" else "u"}")
+  let size = if wide then 8 else 4
+  TableLayout(kind, size, if wide then 3 else 2, "\{kind}.load")
+
+fn fits_all(values: List[i64], bits: i32, signed: bool) -> bool
+  let shift = 64 - bits
+  for v in values
+    let back = if signed then (v << i64(shift)) >> i64(shift) else i64(u64(v << i64(shift)) >> u64(i64(shift)))
+    if back != v
+      return false
+  true
+
+# Where the const tables live: see Tools.table_home.
+pub fn tables_home(ctx: Ctx) -> string
+  mut most: i64 = 0
+  mut any = false
+  for _, c in ctx.consts
+    if let t = c.table
+      any = true
+      most += i64(8 + t.values.len * table_layout(t).size)
+  if not any
+    return ""
+  let pages = (most + 65535) / 65536
+  let Some(m) = ctx.main_memory else return if ctx.memories.len > 0 then "" else "own"
+  # A 64-bit memory takes i64 addresses; a shared one is set up again by each
+  # thread's instance. There the tables stay arrays.
+  if m.shared or m.wide
+    return ""
+  if m.initial + pages <= 65536 and (m.max < 0 or m.max + pages <= 65536)
+    return "main"
+  ""
+
+# Makes the helper function name once: its parameters are params, and build
+# writes its body.
+pub fn Tools.helper(self, name: string, params: List[Type], ret: Type, sig_key: string?, opaque: bool, build: fn(St)) -> string
+  if self.generated.has(name)
+    return name
+  self.generated.add(name)
+  let h = St(self.ctx, self, Env(None, Map[string, Type](), no_declaration))
+  for i, t in params
+    h.locals.push(LocalInfo("p\{i}", t, false, 0))
+  let f = Func(name, params, ret, sig_key: sig_key, opaque: opaque)
+  self.functions.push(f)
+  build(h)
+  f.body = h.body
+  f.all_locals = h.local_list()
+  f.locals = f.all_locals.slice(params.len, f.all_locals.len)
+  name
+
+# Where a const table's numbers are in memory, or None where tables stay
+# arrays. The first call for a table gives it its place.
+pub fn Tools.table_address(self, c: ConstInfo) -> TableLayout?
+  if self.table_home.len == 0
+    return None
+  let Some(table) = c.table else return None
+  if let known = self.table_layouts.find(c.table_gid)
+    return known
+  let layout = table_layout(table)
+  while self.table_bytes.len % layout.size != 0
+    self.table_bytes.push(0)
+  layout.offset = self.table_base + self.table_bytes.len
+  layout.mem = if self.table_home == "main" then "" else TABLES_MEMORY
+  for v in table.values
+    match v
+      LF64(x) => self.table_bytes.push_u64_le(x.to_bits())
+      LF32(x) => self.table_bytes.push_u32_le(f32(x).to_bits())
+      LI32(n) => push_low(self.table_bytes, n, layout.size)
+      LI64(n) => push_low(self.table_bytes, n, layout.size)
+      _ => push_low(self.table_bytes, 0, layout.size)
+  self.table_layouts[c.table_gid] = layout
+  layout
+
+fn push_low(out: Bytes, n: i64, size: i32)
+  for i in 0..size
+    out.push(i32((n >> i64(i * 8)) & 255))
+
+pub fn Tools.ensure_import(self, im: Import)
+  for x in self.imports
+    if x.mod_name == im.mod_name and x.name == im.name
+      return
+  self.imports.push(im)
+
+pub struct LocalInfo
+  name: string
+  ty: Type
+  mutable: bool
+  span: Span
+
+# A loop a break or continue can reach: its label, and where its block and
+# its loop are on the label stack.
+pub struct LoopInfo
+  label: string
+  break_idx: i32
+  continue_idx: i32
+  has_break: bool = false
+  # A loop over a slice's indices: what it proves about them.
+  slice_range: SliceFacts? = None
+
+# Inside `for i in 0..s.len by k` (and the like), s[i * k + c] is in s for
+# every c up to max_offset.
+pub struct SliceFacts
+  slice_local: i32
+  index_local: i32
+  stride: i64
+  max_offset: i64
+
+# Where `return` goes while a function is expanded in another one: the
+# block it leaves, and the locals its result goes in (None for none).
+pub struct InlineReturn
+  label_idx: i32
+  result: List[i32]?
+
+# The names in scope at a point, so a lambda expanded elsewhere can switch
+# back to them.
+pub struct Scope
+  types: Map[string, Type]
+  local_index: Map[string, i32]
+  mutable: Map[string, bool]
+  module_name: string
+  aliases: Map[string, Type]?
+
+# A lambda passed straight to a function expanded here: what each call of
+# the parameter becomes.
+pub struct InlineLambda
+  lambda: Node
+  ty: Type
+  scope: Scope
+
+# A function whose self calls in tail position become a loop: op is the
+# operator an accumulator collects ("" for none).
+pub struct TailPlan
+  self_info: FuncInfo
+  op: string
+  wasm_op: string
+  acc: i32 = -1
+  label_idx: i32 = 0
+  params: List[Type] = List[Type]()
+
+pub struct Range
+  min: i64
+  max: i64
+
+pub struct St
+  ctx: Ctx
+  tools: Tools
+  env: Env
+  locals: List[LocalInfo] = List[LocalInfo]()
+  local_index: Map[string, i32] = Map[string, i32]()
+  mutable_locals: Map[string, bool] = Map[string, bool]()
+  body: List[Ins] = List[Ins]()
+  label_stack: List[string] = List[string]()
+  loops: List[LoopInfo] = List[LoopInfo]()
+  # Expressions already in a local, by node id.
+  hoisted: Map[i32, i32] = Map[i32, i32]()
+  # fnState:
+  inline_return: InlineReturn? = None
+  inlining: List[string] = List[string]()
+  # Locals whose value is known at compile time, that are never negative,
+  # and that stay in a known range.
+  const_locals: Map[i32, i64] = Map[i32, i64]()
+  non_neg_locals: Set[i32] = Set[i32]()
+  range_locals: Map[i32, Range] = Map[i32, Range]()
+  self_name: string = ""
+  # The file the function is in, for the lines its code is marked with.
+  file: string? = None
+  # The names of for loops' own variables, which cannot be assigned.
+  loop_vars: Set[string] = Set[string]()
+  # A lambda's body: a break in it cannot reach a loop around the lambda.
+  in_lambda: bool = false
+  in_loop: bool = false
+  mut_results: List[i32] = List[i32]()
+  # mut variables a lambda uses: by name, then by local once declared.
+  boxed_names: Set[string] = Set[string]()
+  boxed_locals: Set[i32] = Set[i32]()
+  # The boxed names a closure made here holds on to.
+  captured_boxes: Set[string] = Set[string]()
+  inline_lambdas: Map[i32, InlineLambda] = Map[i32, InlineLambda]()
+  tail: TailPlan? = None
+  # The locals unbox_tuple set, with the tuple's type: a box just taken
+  # apart is the tuple itself (see box_tuple).
+  unboxed: Map[i32, i32] = Map[i32, i32]()
+
+pub fn St.local_list(self) -> List[Local]
+  let out = List[Local]()
+  for l in self.locals
+    out.push(Local(l.name, l.ty))
+  out
+
+pub fn St.add_local(self, name: string, t: Type, mutable: bool, span: Span) -> i32
+  let idx = self.locals.len
+  self.locals.push(LocalInfo(name, t, mutable, span))
+  self.local_index[name] = idx
+  self.mutable_locals[name] = mutable
+  idx
+
+pub fn St.push(self, i: Ins)
+  self.body.push(i)
+
+pub fn St.push_label(self, kind: string)
+  self.label_stack.push(kind)
+
+pub fn St.pop_label(self)
+  self.label_stack.pop()
+
+pub fn St.branch_depth(self, target_idx: i32) -> i32
+  self.label_stack.len - 1 - target_idx
+
+pub fn St.scope_now(self) -> Scope
+  Scope(copy_types(self.env.types), copy_ints(self.local_index), copy_bools(self.mutable_locals), self.ctx.current_module, self.ctx.scope)
+
+# Puts the names of scope in view, in place of those now.
+pub fn St.swap_to(self, s: Scope)
+  self.env.types.clear()
+  self.local_index.clear()
+  self.mutable_locals.clear()
+  for k, v in s.types
+    self.env.types[k] = v
+  for k, v in s.local_index
+    self.local_index[k] = v
+  for k, v in s.mutable
+    self.mutable_locals[k] = v
+  self.ctx.current_module = s.module_name
+  self.ctx.scope = s.aliases
+
+pub fn copy_types(m: Map[string, Type]) -> Map[string, Type]
+  let out = Map[string, Type]()
+  for k, v in m
+    out[k] = v
+  out
+
+pub fn copy_ints(m: Map[string, i32]) -> Map[string, i32]
+  let out = Map[string, i32]()
+  for k, v in m
+    out[k] = v
+  out
+
+pub fn copy_bools(m: Map[string, bool]) -> Map[string, bool]
+  let out = Map[string, bool]()
+  for k, v in m
+    out[k] = v
+  out
