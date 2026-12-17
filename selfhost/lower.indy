@@ -1,7 +1,7 @@
 # Lowering: each function checked and made into Wasm instructions, and the
 # module around them (src/compiler/lower.js).
 from ast import Span
-from types import Type, type_name, flat_types, is_wide, wasm_kind, kind_name, as_nullable, ref_needs_init, unwrap_nullable, repr_type
+from types import Type, type_name, flat_types, is_wide, wasm_kind, kind_name, as_nullable, ref_needs_init, unwrap_nullable, repr_type, is_nullable
 from ir import Ins, Func, Local, Import
 import ins
 from node import Node, K, make
@@ -381,7 +381,162 @@ pub fn St.materialize_lambda(self, inlined: InlineLambda)
   emit_expr(inlined.lambda, self.env, self, inlined.ty)
   self.swap_to(saved)
 
-# fn as JavaScript sees it: function values as JS functions.
+# A value's Wasm type where it crosses to JavaScript.
+pub fn host_wasm_param(t: Type) -> Type
+  let u = unwrap_nullable(repr_type(t))
+  match u
+    I32, U32, Bool => Type.I32
+    I64, U64, Slice(_, _) => Type.I64
+    F32 => Type.F32
+    F64 => Type.F64
+    Str, Extern, Func(_, _) => Type.Externref
+    _ => bad_host(t)
+
+fn bad_host(t: Type) -> Type
+  err("bad host type \{type_name(t)}", 0)
+  Type.Void
+
+pub fn host_wasm_result(t: Type) -> List[Type]
+  if t == Type.Void
+    return List[Type]()
+  [host_wasm_param(t)].to_list()
+
+# A value of a function value's signature, as the indy:fn import passes
+# it: host types as host_wasm_param, structs and arrays as themselves.
+fn boundary_wasm_type(t: Type) -> Type
+  match unwrap_nullable(repr_type(t))
+    I32, I64, U32, U64, F32, F64, Bool, Str, Extern => host_wasm_param(t)
+    _ => t
+
+fn is_func(t: Type) -> bool
+  if let Func(_, _) = unwrap_nullable(repr_type(t))
+    return true
+  false
+
+# Function values at the JavaScript boundary. An Indy closure goes out as
+# a JS function that calls back in through the export __indy_call:<sig>;
+# a JS function comes in as a closure whose code calls the import
+# indy:fn.apply:<sig>. indy-runtime.js supplies that module.
+#
+# Final, so a lambda that captures one externref is not mistaken for it:
+# Wasm GC types with the same fields and finality are the same type.
+fn js_closure(tools: Tools, ft: Type) -> i32
+  tools.heaps.ensure_lambda("$jsfn:\{type_name(ft)}", ft, [Type.Extern].to_list(), true)
+
+# The closure on the stack, as a JS function (externref).
+fn to_js(tools: Tools, ft: Type, h: St)
+  let key = type_name(ft)
+  tools.ensure_import(Import("indy:fn", "wrap:\{key}", [Type.Externref].to_list(), [Type.Externref].to_list()))
+  let params = List[Type]()
+  params.push(Type.Extern)
+  params.extend(func_params(ft))
+  let invoker = tools.helper("__indy_call:\{key}", params, func_ret(ft), None, false, fn(g) => build_invoker(g, ft))
+  if not (invoker in tools.extra_exports)
+    tools.extra_exports.push(invoker)
+  # A JS function that came in goes back out as itself.
+  let js = js_closure(tools, ft)
+  let held = h.add_local("$out\{h.locals.len}", as_nullable(ft), true, 0)
+  h.body.push(ins.tee(held))
+  h.body.push(ins.cast("ref.test", js, false))
+  h.body.push(ins.if_(Type.Externref))
+  h.body.push(ins.get(held))
+  h.body.push(ins.cast("ref.cast", js, false))
+  h.body.push(ins.field("struct.get", js, 1))
+  h.body.push(ins.else_())
+  h.body.push(ins.get(held))
+  h.body.push(ins.op("extern.convert_any"))
+  h.body.push(ins.call_import("indy:fn.wrap:\{key}"))
+  h.body.push(ins.end())
+
+fn build_invoker(g: St, ft: Type)
+  let c = g.tools.heaps.ensure_closure(ft)
+  let held = g.add_local("c", as_nullable(ft), true, 0)
+  g.body.push(ins.get(0))
+  g.body.push(ins.op("any.convert_extern"))
+  g.body.push(ins.cast("ref.cast", c.base, true))
+  g.body.push(ins.tee(held))
+  g.body.push(ins.op("ref.as_non_null"))
+  for i, _ in func_params(ft)
+    g.body.push(ins.get(i + 1))
+  g.body.push(ins.get(held))
+  g.body.push(ins.field("struct.get", c.base, 0))
+  g.body.push(ins.typed("call_ref", c.sig))
+
+# The JS function (externref) on the stack, as a closure of type t.
+fn from_js(tools: Tools, t: Type, h: St)
+  let ft = unwrap_nullable(repr_type(t))
+  let key = type_name(ft)
+  let params = List[Type]()
+  params.push(Type.Externref)
+  for p in func_params(ft)
+    params.push(boundary_wasm_type(p))
+  let ret = func_ret(ft)
+  let results = if ret == Type.Void then List[Type]() else [boundary_wasm_type(ret)].to_list()
+  tools.ensure_import(Import("indy:fn", "apply:\{key}", params, results))
+  let js = js_closure(tools, ft)
+  let code_params = List[Type]()
+  code_params.push(ft)
+  code_params.extend(func_params(ft))
+  let code = tools.helper("$jsfn.code:\{key}", code_params, ret, "sig:\{key}", false, fn(g) => build_js_code(g, ft, js, key))
+  let held = h.add_local("$in\{h.locals.len}", Type.Extern, true, 0)
+  h.body.push(ins.set(held))
+  if not is_nullable(repr_type(t))
+    make_js_closure(h, code, held, js)
+    return
+  let c = tools.heaps.ensure_closure(ft)
+  h.body.push(ins.get(held))
+  h.body.push(ins.op("ref.is_null"))
+  h.body.push(ins.if_(t))
+  h.body.push(ins.ref_null(c.base, "struct"))
+  h.body.push(ins.else_())
+  make_js_closure(h, code, held, js)
+  h.body.push(ins.end())
+
+fn make_js_closure(h: St, code: string, held: i32, js: i32)
+  h.body.push(ins.ref_func(code))
+  h.body.push(ins.get(held))
+  h.body.push(ins.typed("struct.new", js))
+
+fn build_js_code(g: St, ft: Type, js: i32, key: string)
+  g.body.push(ins.get(0))
+  g.body.push(ins.cast("ref.cast", js, false))
+  g.body.push(ins.field("struct.get", js, 1))
+  for i, _ in func_params(ft)
+    g.body.push(ins.get(i + 1))
+  g.body.push(ins.call_import("indy:fn.apply:\{key}"))
+
+# f as JavaScript sees it: function values as JS functions. direction is
+# "export" for an exported function JavaScript calls, "extern" for an
+# extern fn Indy calls.
 pub fn adapter(tools: Tools, f: FuncInfo, direction: string) -> string
-  err("not yet: function values across the JavaScript boundary", 0)
-  ""
+  let out = direction == "export"
+  let params = List[Type]()
+  for p in f.params
+    let t = p.ty ?? Type.Void
+    params.push(if out and is_func(t) then Type.Extern else t)
+  let ret0 = f.ret ?? Type.Void
+  let ret = if out and is_func(ret0) then Type.Extern else ret0
+  tools.helper("$\{direction}.\{f.name}", params, ret, None, false, fn(h) => build_adapter(h, f, out))
+
+fn build_adapter(h: St, f: FuncInfo, out: bool)
+  let tools = h.tools
+  for i, p in f.params
+    let t = p.ty ?? Type.Void
+    h.body.push(ins.get(i))
+    if not is_func(t)
+      continue
+    if out
+      from_js(tools, t, h)
+    else
+      to_js(tools, unwrap_nullable(repr_type(t)), h)
+  if out
+    h.body.push(ins.call(f.name))
+  else
+    h.body.push(ins.call_import("\{f.import_module}.\{f.name}"))
+  let ret = f.ret ?? Type.Void
+  if not is_func(ret)
+    return
+  if out
+    to_js(tools, unwrap_nullable(repr_type(ret)), h)
+  else
+    from_js(tools, ret, h)

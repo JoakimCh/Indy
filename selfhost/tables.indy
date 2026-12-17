@@ -52,6 +52,10 @@ pub struct StructInfo
   template: StructInfo? = null
   type_args: List[Type] = List[Type]()
   scope: Map[string, Type]? = null
+  # The stand-in for a type parameter while a generic function's body is
+  # checked, and what its interfaces promise.
+  placeholder: bool = false
+  promise: string = ""
 
 pub fn StructInfo.is_enum(self) -> bool
   self.variants != null

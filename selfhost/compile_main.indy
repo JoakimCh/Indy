@@ -6,9 +6,11 @@ from parser import parse
 from link import LinkOptions, link
 from types import reset_types
 from analyze import analyze
-from ctx import make_ctx, CheckError
+from ctx import make_ctx, CheckError, attempt
 from lower_module import lower_module
 from assemble import assemble, AssembleOptions
+from generic_check import check_generic_bodies
+from link import Program
 
 extern fn read_file(path: string) -> string?
 extern fn library_source(name: string) -> string
@@ -17,6 +19,32 @@ mut out: Bytes = Bytes()
 
 fn error_text(e: CheckError) -> string
   "error \{span_line(e.span)}:\{span_col(e.span)}: \{e.message}"
+
+fn has_user_generics(program: Program) -> bool
+  for f in program.funcs
+    if (f.type_params != null or f.owner_params != null) and f.module_name != "$std" and f.module_name != "$arena"
+      return true
+  false
+
+# The errors in generic functions' bodies, each checked on its own in a
+# fresh link and analysis of the program, so that the check's types never
+# reach the module.
+fn generic_errors(source: string, options: LinkOptions) -> List[CheckError]
+  let parsed = parse(source)
+  let Some(items) = parsed.items else return List[CheckError]()
+  let Some(program) = link(items, options).program else return List[CheckError]()
+  let a = analyze(program)
+  if a.failed()
+    return List[CheckError]()
+  check_generic_bodies(program, make_ctx(a))
+
+fn at(e: CheckError) -> string
+  "\{span_line(e.span)}:\{span_col(e.span)}"
+
+fn before(a: CheckError, b: CheckError) -> bool
+  let la = span_line(a.span)
+  let lb = span_line(b.span)
+  la < lb or (la == lb and span_col(a.span) < span_col(b.span))
 
 # Compiles a program: "ok" with the bytes kept for byte_at, or its first
 # error as "error L:C: message". optimize: 0 none, 1 speed, 2 size.
@@ -32,12 +60,34 @@ export fn compile_text(source: string, file: string, tests: bool, lib_dir: strin
   if a.failed()
     return "error \{span_line(a.tables.span)}:\{span_col(a.tables.span)}: \{a.tables.error}"
   let ctx = make_ctx(a)
-  let lowered = lower_module(program, ctx, optimize > 0, optimize == 2)
-  if lowered.errors.len > 0
-    return error_text(lowered.errors[0])
-  let assembled = assemble(lowered.ir, AssembleOptions())
-  out = assembled.bytes
-  "ok"
+  # An error outside any one function stops the whole module.
+  let known = List[CheckError]()
+  match attempt(fn() => lower_module(program, ctx, optimize > 0, optimize == 2))
+    Ok(lowered)
+      known.extend(lowered.errors)
+      # Assembled before the generic bodies are checked: that check makes
+      # types of its own.
+      if known.len == 0
+        out = assemble(lowered.ir, AssembleOptions()).bytes
+    Err(e) => known.push(e)
+  let errors = List[CheckError]()
+  errors.extend(known)
+  if has_user_generics(program)
+    let taken = Set[string]()
+    for e in known
+      taken.add(at(e))
+    for e in generic_errors(source, options)
+      if not taken.has(at(e))
+        errors.push(e)
+  if errors.len == 0
+    return "ok"
+  # The first in source order is the one reported.
+  mut first = errors[0]
+  for e in errors
+    if before(e, first)
+      first = e
+  out = Bytes()
+  error_text(first)
 
 export fn byte_count() -> i32
   out.len

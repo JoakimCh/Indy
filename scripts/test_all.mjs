@@ -7,9 +7,9 @@ import { fileURLToPath } from "node:url";
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const node = process.execPath;
 
-function run(script) {
-  console.log(`\n>>> ${script}`);
-  const r = spawnSync(node, [join(root, script)], { stdio: "inherit" });
+function run(script, ...args) {
+  console.log(`\n>>> ${[script, ...args].join(" ")}`);
+  const r = spawnSync(node, [join(root, script), ...args], { stdio: "inherit" });
   if (r.error || r.signal) console.error(r.error ?? `${script} terminated by ${r.signal}`);
   if (r.status !== 0) process.exit(r.status ?? 1);
 }
@@ -29,6 +29,8 @@ run("scripts/test_selfhost_asm.mjs");
 run("scripts/test_selfhost_passes.mjs");
 run("scripts/test_selfhost_link.mjs");
 run("scripts/test_selfhost_analyze.mjs");
+run("scripts/test_selfhost_compile.mjs", "--all", "--strict");
+run("scripts/test_selfhost_build.mjs");
 run("scripts/test_generated.mjs");
 run("scripts/test_fuzz.mjs");
 run("scripts/test_crash_fuzz.mjs");

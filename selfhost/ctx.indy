@@ -172,6 +172,8 @@ pub struct Ctx
   calls: Map[i32, Target] = Map[i32, Target]()
   # How big each function's body is, as countNodes counts it.
   node_counts: Map[string, i32] = Map[string, i32]()
+  # The stand-ins for type parameters made so far.
+  placeholder_count: i32 = 0
 
 # What a call calls: a function (a method, with its receiver), a variant of
 # an enum, a function value, or a struct written like a call.

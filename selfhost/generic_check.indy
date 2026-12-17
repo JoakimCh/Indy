@@ -1,0 +1,195 @@
+# Each generic function checked once on its own: checkGenericBodies in
+# src/compiler/compile.js. The type parameters get stand-in types: a
+# stand-in for `T: Shape` has only Shape's methods, so the body must keep
+# to what its interfaces promise. A `T` without interfaces may be
+# anything, so an error about it counts only if it comes for every type
+# tried in its place.
+from ast import FnDef, Span, span_line, span_col
+import ast
+from types import Type
+from tables import StructInfo
+from node import Node, K, make, param_nodes
+from ctx import Ctx, FnNode, CheckError, attempt
+from builtins import FuncInfo
+from generics import make_info, instantiate_function
+from link import Program
+from lower_module import check_copies
+
+fn is_user(f: FnDef) -> bool
+  f.module_name != "$std" and f.module_name != "$arena"
+
+fn is_generic(f: FnDef) -> bool
+  f.type_params != null or f.owner_params != null
+
+# The interface a bound of f names, or None. A name is looked up in f's
+# module first.
+fn interface_def(b: ast.Type, f: FnDef, ctx: Ctx) -> StructInfo?
+  let Named(name, _, _) = b else return None
+  if let d = ctx.interface_named(name, f.module_name)
+    if d.interface
+      return d
+  None
+
+fn bound_types(bounds: List[ast.Bound]?, name: string, out: List[ast.Type])
+  let Some(all) = bounds else return
+  for b in all
+    if b.name == name
+      out.extend(b.types)
+
+fn last_part(name: string) -> string
+  let at = name.find_last(".")
+  if at >= 0 then name[at + 1..name.len] else name
+
+# A stand-in for the type parameter p: a struct named p with the methods
+# its interfaces ask for.
+fn placeholder_type(p: string, bounds: List[ast.Type], f: FnDef, ctx: Ctx) -> Type
+  let name = "$param:\{ctx.placeholder_count}:\{p}"
+  ctx.placeholder_count += 1
+  let t = Type.Struct(name)
+  let names = List[string]()
+  let methods = List[string]()
+  for b in bounds
+    if let Named(bname, _, _) = b
+      names.push(last_part(bname))
+    if let def = interface_def(b, f, ctx)
+      for m in def.methods
+        methods.push(m.name)
+  let promise = if names.len > 0 then "\{p} is only known to have what \{names.join(" + ")} asks for: \{methods.join(", ")}" else "\{p} could be any type; give it an interface, as in \{p}: Shape"
+  ctx.structs[name] = StructInfo(name, p, f.module_name, true, f.span, placeholder: true, promise: promise)
+  let table = Map[string, FuncInfo]()
+  ctx.methods[name] = table
+  let scope = Map[string, Type]()
+  scope["Self"] = t
+  for b in bounds
+    let Some(def) = interface_def(b, f, ctx) else continue
+    for m in def.methods
+      let params = List[ast.Param]()
+      params.push(ast.Param("self", ast.Type.Named("Self", List[ast.Type](), 0), span: m.span))
+      params.extend(m.params)
+      let span = if m.span != 0 then m.span else f.span
+      let node = FnNode("\{name}.\{m.name}", m.name, f.module_name, name, param_nodes(params), m.result, make(K.Block, span), span, None, is_pub: true)
+      let info = make_info(node, scope, ctx)
+      table[m.name] = info
+      ctx.funcs[node.name] = info
+  t
+
+fn same_def(a: FnDef?, f: FnDef) -> bool
+  let Some(d) = a else return false
+  d.name == f.name and d.span == f.span
+
+# The template analysis made for f.
+fn template_of(f: FnDef, ctx: Ctx) -> FuncInfo?
+  if let owner = f.method_of
+    let Some(table) = ctx.generic_methods.find(owner) else return None
+    for _, t in table
+      if same_def(t.node, f)
+        return t
+    return None
+  for _, t in ctx.funcs
+    if same_def(t.node, f)
+      return t
+  None
+
+fn key_of(e: CheckError) -> string
+  "\{span_line(e.span)}:\{span_col(e.span)}"
+
+# The interfaces of p: the struct's, under the name the method gives its
+# parameter, and the function's own.
+fn bounds_of(p: string, f: FnDef, owner: StructInfo?) -> List[ast.Type]
+  let out = List[ast.Type]()
+  if let o = owner
+    let own = f.owner_params ?? List[string]()
+    let i = own.index_of(p)
+    if i >= 0 and i < o.type_params.len
+      bound_types(o.bounds, o.type_params[i], out)
+  bound_types(f.bounds, p, out)
+  out
+
+# One copy of f, with tried for the open parameters and stand-ins for the
+# rest, lowered to see its errors. False when f has no template.
+fn try_copy(f: FnDef, params: List[string], open: Set[string], tried: Type?, owner: StructInfo?, program: Program, ctx: Ctx, errors: List[CheckError]) -> bool
+  let bindings = Map[string, Type]()
+  for p in params
+    if let t = tried
+      if open.has(p)
+        bindings[p] = t
+        continue
+    bindings[p] = placeholder_type(p, bounds_of(p, f, owner), f, ctx)
+  if let o = owner
+    let args = List[Type]()
+    for p in f.owner_params ?? List[string]()
+      args.push(bindings[p])
+    ctx.instantiate(o, args, f.span)
+  let Some(template) = template_of(f, ctx) else return false
+  template.instances.clear()
+  let info = instantiate_function(template, bindings, ctx, 0)
+  if info.inline
+    if let n = ctx.nodes.find(info.name)
+      ctx.pending.push(n)
+  errors.extend(check_copies(program, ctx))
+  true
+
+# The errors in generic functions' bodies. program and ctx are a fresh
+# link and analysis of the program: the check's types never reach the
+# module.
+pub fn check_generic_bodies(program: Program, ctx: Ctx) -> List[CheckError]
+  let kept = List[CheckError]()
+  for f in program.funcs
+    if not is_generic(f) or not is_user(f)
+      continue
+    let owner = if f.owner_params != null then ctx.structs.find(f.method_of ?? "") else None
+    let params = List[string]()
+    params.extend(f.owner_params ?? List[string]())
+    params.extend(f.type_params ?? List[string]())
+    # A Key may be a number, which has no methods: such a T may be many
+    # things too.
+    let open = Set[string]()
+    for p in params
+      let bounds = bounds_of(p, f, owner)
+      mut is_open = bounds.len == 0
+      for b in bounds
+        if let d = interface_def(b, f, ctx)
+          if d.name == "$std.Key"
+            is_open = true
+      if is_open
+        open.add(p)
+    # An error counts only if it comes for every type tried for the open
+    # parameters.
+    let tries = List[Type?]()
+    tries.push(None)
+    if open.len > 0
+      tries.push(Type.I32)
+      tries.push(Type.Str)
+      tries.push(Type.F64)
+    mut common: Set[string]? = None
+    mut first = List[CheckError]()
+    for tried in tries
+      let errors = List[CheckError]()
+      let made = attempt(fn() => try_copy(f, params, open, tried, owner, program, ctx, errors))
+      match made
+        Ok(found)
+          if not found
+            break
+        Err(e)
+          errors.push(e)
+          ctx.pending.clear()
+      let here = Set[string]()
+      for e in errors
+        here.add(key_of(e))
+      if tried == None
+        first = errors
+      let next = Set[string]()
+      for k in here
+        if let c = common
+          if c.has(k)
+            next.add(k)
+        else
+          next.add(k)
+      common = next
+      if next.len == 0
+        break
+    if let c = common
+      for e in first
+        if c.has(key_of(e))
+          kept.push(e)
+  kept

@@ -355,6 +355,8 @@ fn resolve_call(expr: Node, env: Env, ctx: Ctx) -> Target
           if func_like(f.ty, ctx)
             return closure_target(f.ty, callee)
         if let d = def
+          if d.placeholder
+            err("\{d.short_name} has no method '\{callee.name}': \{d.promise}", callee.span)
           if d.variants == None and field == None
             err("\{type_name(t)} has no method '\{callee.name}'\{member_hint(callee.name, t, ctx)}", callee.span)
       # s.len(): len is a field, read without parentheses.
@@ -1453,7 +1455,10 @@ fn check_comparison(expr: Node, lt: Type, rt: Type, env: Env, ctx: Ctx, expected
     if enum_of(lt, ctx) != None and not equality
       err("\{type_name(lt)} values support only == and !=; use match to look inside", expr.span)
   if is_ref_type(lt) and not equality and not (lt == Type.Str and rt == Type.Str)
-    if let Struct(_) = lt
+    if let Struct(lname) = lt
+      if let d = ctx.structs.find(lname)
+        if d.placeholder
+          err("\{d.short_name} has no order for \{op}: \{d.promise}. Ord gives one.", expr.span)
       err("\{type_name(lt)} has no order for \{op}; give it a cmp(self, other: \{type_name(lt)}) -> i32 method (see Ord)", expr.span)
     err("reference values support only == and !=", expr.span)
   Type.Bool

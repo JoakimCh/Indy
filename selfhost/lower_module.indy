@@ -7,7 +7,7 @@ from types import Type, type_name, unwrap_nullable, repr_type, is_numeric, kind_
 from ir import Ins, X, Func, Import, Tag, Memory, Export, Global, Literal, Module, HeapType, Data
 from memories import TABLES_MEMORY
 import ins
-from ops import OP_CALL, OP_CALL_IMPORT, OP_GLOBAL_GET, OP_TRY_TABLE, Imm, op_imm, op_name
+from ops import OP_CALL, OP_RETURN_CALL, OP_CALL_REF, OP_RETURN_CALL_REF, OP_REF_FUNC, OP_CALL_IMPORT, OP_GLOBAL_GET, OP_TRY_TABLE, Imm, op_imm, op_name
 from link import Program
 from analyze import VarInfo, MemInfo
 from builtins import FuncInfo
@@ -17,7 +17,7 @@ from check import check_bounds
 from heaps import Heaps
 from state import Tools, tables_home
 from passes import run_passes
-from lower import lower_function
+from lower import lower_function, adapter, host_wasm_param, host_wasm_result
 
 # The imports every module may use; those it uses are kept.
 fn base_imports() -> List[Import]
@@ -51,26 +51,6 @@ fn base_imports() -> List[Import]
     out.push(Import("indy:math", name, [Type.F64, Type.F64].to_list(), [Type.F64].to_list()))
   out.push(Import("indy:math", "random", List[Type](), [Type.F64].to_list()))
   out
-
-# A value's Wasm type where it crosses to JavaScript.
-pub fn host_wasm_param(t: Type) -> Type
-  let u = unwrap_nullable(repr_type(t))
-  match u
-    I32, U32, Bool => Type.I32
-    I64, U64, Slice(_, _) => Type.I64
-    F32 => Type.F32
-    F64 => Type.F64
-    Str, Extern, Func(_, _) => Type.Externref
-    _ => bad_host(t)
-
-fn bad_host(t: Type) -> Type
-  err("bad host type \{type_name(t)}", 0)
-  Type.Void
-
-pub fn host_wasm_result(t: Type) -> List[Type]
-  if t == Type.Void
-    return List[Type]()
-  [host_wasm_param(t)].to_list()
 
 fn is_library(name: string) -> bool
   name == "$std" or name == "$arena"
@@ -139,30 +119,15 @@ pub fn lower_module(program: Program, ctx: Ctx, optimize: bool, small: bool) -> 
     if not f.is_extern and not is_inline(f, ctx) and not is_library(f.module_name) and not is_template(f)
       let node = ctx.node_of_def(f)
       try_work(ctx, errors, fn() => lower_defined(node, ctx, tools))
-  # Library functions and copies of generic functions join as they are used.
-  mut scanned = 0
-  while scanned < tools.functions.len or ctx.pending.len > 0
-    while ctx.pending.len > 0
-      try_work(ctx, errors, fn() => check_pending_bounds(ctx))
-      let next = ctx.pending.remove(0)
-      try_work(ctx, errors, fn() => lower_defined(next, ctx, tools))
-    try_work(ctx, errors, fn() => check_pending_bounds(ctx))
-    if scanned >= tools.functions.len
-      break
-    for x in tools.functions[scanned].body
-      if x.op != OP_CALL
-        continue
-      let Name(callee) = x.x else continue
-      let Some(f) = library.find(callee) else continue
-      library.remove(callee)
-      let node = ctx.node_of_def(f)
-      try_work(ctx, errors, fn() => lower_defined(node, ctx, tools))
-    scanned += 1
+  lower_queued(library, ctx, tools, errors)
   try_work(ctx, errors, fn() => check_pending_bounds(ctx))
+  # An exported function that takes or gives function values is exported
+  # as its adapter, which JavaScript's functions can pass.
+  let export_as = Map[string, string]()
   for name in defined_order
     let info = ctx.funcs[name]
     if info.exported and info.crosses_fn and errors.len == 0
-      err("not yet: exported functions that take function values", 0)
+      try_work(ctx, errors, fn() => export_as.set(name, adapter(tools, info, "export")))
   let m = Module()
   let roots = Set[string]()
   if errors.len > 0
@@ -186,7 +151,7 @@ pub fn lower_module(program: Program, ctx: Ctx, optimize: bool, small: bool) -> 
     roots.add("$start")
   for name in defined_order
     if ctx.funcs[name].exported
-      roots.add(name)
+      roots.add(export_as.get_or(name, name))
   m.functions = tools.functions
   m.heap_types = heaps.types
   run_passes(m, optimize, roots, small)
@@ -234,7 +199,7 @@ pub fn lower_module(program: Program, ctx: Ctx, optimize: bool, small: bool) -> 
   let exports = List[Export]()
   for name in defined_order
     if ctx.funcs[name].exported
-      exports.push(Export(name, "func", func_index[name]))
+      exports.push(Export(name, "func", func_index[export_as.get_or(name, name)]))
   for name in tools.extra_exports
     exports.push(Export(name, "func", func_index[name]))
   if let mem = ctx.main_memory
@@ -281,9 +246,7 @@ pub fn lower_module(program: Program, ctx: Ctx, optimize: bool, small: bool) -> 
         if x.x == X.NoX and first_memory_op(x.op)
           err("memory load/store used but no `memory N` declaration", 0)
   m.imports = used_imports
-  for im in used_imports
-    if im.waits
-      err("not yet: extern async fn", 0)
+  suspending_exports(m, exports, inits.len > 0, program, heaps)
   m.string_consts = List[string]()
   for text, _ in heaps.strings
     m.string_consts.push(text)
@@ -314,6 +277,77 @@ pub fn lower_module(program: Program, ctx: Ctx, optimize: bool, small: bool) -> 
   m.heap_types = heaps.types
   Lowered(m, errors, roots)
 
+# With `extern async fn`, a call can suspend the whole Wasm stack until a
+# promise settles. JavaScript must enter such a stack through
+# WebAssembly.promising, so the host needs to know which exports can reach
+# a suspending import: through direct calls, and, for a call through a
+# function value, if any function used as a value can.
+fn suspending_exports(m: Module, exports: List[Export], has_start: bool, program: Program, heaps: Heaps)
+  let waits = Set[string]()
+  for im in m.imports
+    if im.waits
+      m.async_imports.push((im.mod_name, im.name))
+      waits.add("\{im.mod_name}.\{im.name}")
+  if waits.len == 0
+    return
+  # A call through a function value can wait when some function of that
+  # signature, taken as a value somewhere, can.
+  let sig_of = Map[string, i32]()
+  for f in m.functions
+    if let key = f.sig_key
+      if let index = heaps.index.find(key)
+        sig_of[f.name] = index
+  let taken = Set[string]()
+  for f in m.functions
+    for x in f.body
+      if x.op == OP_REF_FUNC
+        if let Name(name) = x.x
+          taken.add(name)
+  let suspends = Set[string]()
+  mut changed = true
+  while changed
+    changed = false
+    let waiting = Set[i32]()
+    mut unknown = false
+    for name in taken
+      if suspends.has(name)
+        if let index = sig_of.find(name)
+          waiting.add(index)
+        else
+          unknown = true
+    for f in m.functions
+      if suspends.has(f.name)
+        continue
+      mut can = false
+      for x in f.body
+        if x.op == OP_CALL_IMPORT
+          if let Name(key) = x.x
+            if waits.has(key)
+              can = true
+        elif x.op == OP_CALL or x.op == OP_RETURN_CALL
+          if let Name(callee) = x.x
+            if suspends.has(callee)
+              can = true
+        elif x.op == OP_CALL_REF or x.op == OP_RETURN_CALL_REF
+          if waiting.has(x.a) or unknown
+            can = true
+      if can
+        suspends.add(f.name)
+        changed = true
+  if has_start and suspends.has("$start")
+    mut span: Span = 0
+    for f in program.funcs
+      if f.global_init and span == 0
+        span = f.span
+    for f in program.funcs
+      if f.global_init and suspends.has(f.name)
+        span = f.span
+        break
+    err("a global's starting value cannot wait for an extern async fn: compute it in a function instead", span)
+  for ex in exports
+    if ex.kind == "func" and suspends.has(m.functions[ex.index].name)
+      m.async_exports.push(ex.name)
+
 # The plain loads and stores, v128 ones included, and memory.*: the ones
 # that use the first memory when they name none.
 # A load, store or memory.* that names its memory by name, still.
@@ -339,6 +373,43 @@ fn intern_const(init: ast.Expr, heaps: Heaps)
       for e in elements
         intern_const(e, heaps)
     _ => 0
+
+# Library functions and copies of generic functions join as they are used.
+fn lower_queued(library: Map[string, FnDef], ctx: Ctx, tools: Tools, errors: List[CheckError])
+  mut scanned = 0
+  while scanned < tools.functions.len or ctx.pending.len > 0
+    while ctx.pending.len > 0
+      try_work(ctx, errors, fn() => check_pending_bounds(ctx))
+      let next = ctx.pending.remove(0)
+      try_work(ctx, errors, fn() => lower_defined(next, ctx, tools))
+    try_work(ctx, errors, fn() => check_pending_bounds(ctx))
+    if scanned >= tools.functions.len
+      break
+    for x in tools.functions[scanned].body
+      if x.op != OP_CALL
+        continue
+      let Name(callee) = x.x else continue
+      let Some(f) = library.find(callee) else continue
+      library.remove(callee)
+      let node = ctx.node_of_def(f)
+      try_work(ctx, errors, fn() => lower_defined(node, ctx, tools))
+    scanned += 1
+
+# Just the generic copies queued, and what they call, lowered for their
+# errors: lower(..., checkOnly) in JavaScript, for checkGenericBodies.
+pub fn check_copies(program: Program, ctx: Ctx) -> List[CheckError]
+  let tools = Tools(ctx, Heaps(ctx), false, false)
+  tools.table_home = tables_home(ctx)
+  tools.imports = base_imports()
+  let library = Map[string, FnDef]()
+  for f in program.funcs
+    if not f.is_extern and is_library(f.module_name)
+      library[f.name] = f
+  let errors = List[CheckError]()
+  try_work(ctx, errors, fn() => check_pending_bounds(ctx))
+  lower_queued(library, ctx, tools, errors)
+  try_work(ctx, errors, fn() => check_pending_bounds(ctx))
+  errors
 
 fn lower_defined(f: FnNode, ctx: Ctx, tools: Tools)
   let outer = ctx.lowering
