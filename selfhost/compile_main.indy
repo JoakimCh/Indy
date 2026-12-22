@@ -160,7 +160,10 @@ export fn compile_program(source: string, file: string, with_tests: bool, lib_di
   let noting = want_notes
   ask(false, false)
   let parsed = parse(source)
-  let Some(items) = parsed.items else return fail(CheckError(parsed.error, span_of(parsed.line, parsed.col, parsed.col + 1)), files)
+  let Some(items) = parsed.items else
+    for e in parsed.errors
+      errors.push(CheckError(e.message, span_of(e.line, e.col, e.col + 1)))
+    return errors.len
   let options = LinkOptions(file: file, tests: with_tests, lib_dir: lib_dir, read: fn(path) => read_file(path), library: fn(name) => library_source(name))
   let result = link(items, options)
   let Some(program) = result.program else return fail(CheckError(result.error, result.span), result.files)

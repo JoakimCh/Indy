@@ -118,6 +118,19 @@ fn main()
   show("a")
 `, [[2, /value is not used/]]);
 
+// A syntax error in each item is told, not only the first; past a bracket
+// nobody closed there is nothing to read.
+const places = (source) => {
+  try {
+    compile(source);
+  } catch (e) {
+    return e.errors.map((x) => `${x.span?.line ?? x.line}`);
+  }
+  return [];
+};
+assert.deepEqual(places("fn a()\n  let x = = 3\n\nstruct P\n  x i32\n\nfn empty()\nfn ok()\n  print(1)\n\nfn main()\n  print(1 +)\n"), ["2", "5", "8", "12"]);
+assert.deepEqual(places("fn a(\n  print(1)\n\nfn main()\n  print(1 +)\n").length, 1);
+
 // On an error the warnings are there too.
 assert.throws(() => compile("fn main()\n  1 + 1\n  nope()\n"), (e) => e.errors.length === 1 && e.warnings.length === 1);
 

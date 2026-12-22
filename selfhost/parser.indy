@@ -31,6 +31,8 @@ pub struct Parser
   error: string = ""
   error_line: i32 = 0
   error_col: i32 = 0
+  # The mistakes found so far, once parsing went on after them.
+  errors: List[SyntaxError] = List[SyntaxError]()
   # let P = value else ... read in the blocks being read: each takes the
   # rest of its block once the block ends.
   let_elses: List[LetElse] = List[LetElse]()
@@ -45,19 +47,31 @@ struct LetElse
   else_block: Block
   span: Span
 
-# A parse of a whole file: the items, or the first error.
+pub struct SyntaxError
+  message: string
+  line: i32
+  col: i32
+
+# A parse of a whole file: the items, or the first error, and in errors
+# every one: at most one for each item.
 pub struct Parse
   items: Items?
   error: string
   line: i32
   col: i32
+  errors: List[SyntaxError] = List[SyntaxError]()
+
+const MOST_ERRORS = 20
 
 pub fn parse(source: string, file: i32 = 0) -> Parse
   let t = lex(source)
   if t.error.len > 0
-    return Parse(null, t.error, t.error_line, t.error_col)
+    return Parse(null, t.error, t.error_line, t.error_col, [SyntaxError(t.error, t.error_line, t.error_col)].to_list())
   let p = Parser(t, file: file)
   let items = p.parse_program()
+  if p.errors.len > 0
+    let first = p.errors[0]
+    return Parse(null, first.message, first.line, first.col, p.errors)
   Parse(items, p.error, p.error_line, p.error_col)
 
 # ---- Tokens
@@ -2106,9 +2120,34 @@ fn Parser.parse_items(self, nested: bool) -> Items?
   let items = Items()
   self.skip_newlines()
   while not self.at(Kind.EOF) and not (nested and self.at(Kind.DEDENT))
-    self.parse_item(items, nested)?
+    let start = self.pos
+    if self.parse_item(items, nested) == null
+      if nested or not self.go_on_after_error(start)
+        return null
     self.skip_newlines()
   items
+
+# Keeps the error, and moves to the next item of the file, to find the
+# mistakes there too. start is where the item with the mistake starts.
+# Inside a bracket nobody closed no line ends, so nothing after it is read.
+fn Parser.go_on_after_error(self, start: i32) -> bool
+  self.errors.push(SyntaxError(self.error, self.error_line, self.error_col))
+  if self.errors.len >= MOST_ERRORS
+    return false
+  self.pos = start + 1
+  while not self.at(Kind.EOF) and not (self.t.col[self.pos] == 1 and self.kind(self.pos - 1) in [Kind.NEWLINE, Kind.DEDENT] and self.starts_item())
+    self.pos += 1
+  self.error = ""
+  self.depth = 0
+  self.in_guard = false
+  self.bounds = null
+  self.let_elses.clear()
+  true
+
+fn Parser.starts_item(self) -> bool
+  if self.kind(self.pos) in [Kind.PUB, Kind.GLOBAL, Kind.IMPORT, Kind.MODULE, Kind.MUT, Kind.STRUCT, Kind.TYPE, Kind.CONST, Kind.MEMORY, Kind.EXPORT, Kind.EXTERN, Kind.FN]
+    return true
+  self.at(Kind.IDENT) and self.name(self.pos) in ["enum", "interface", "test", "from", "inline", "memory64"] and self.kind(self.pos + 1) != Kind.EQ
 
 fn Parser.parse_item(self, items: Items, nested: bool) -> i32?
   if self.at_word("profile")
