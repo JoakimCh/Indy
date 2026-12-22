@@ -153,6 +153,11 @@ fn Analysis.add_structs(self, program: Program)
           self.fail("duplicate method '\{m.name}' in interface \{short}", m.span)
       info.interface = true
       info.methods = methods
+      for m in methods
+        if m.body != null
+          if not self.tables.defaults.has(m.name)
+            self.tables.defaults[m.name] = []
+          self.tables.defaults[m.name].push(info)
       for f in s.fields
         info.fields.push(FieldInfo(f.name, Type.Void))
       structs[s.name] = info

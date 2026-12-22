@@ -1,0 +1,7 @@
+interface Animal
+  fn name(self) -> string
+  fn speak(self) -> string => self.name()
+struct Dog
+fn Dog.name(self) -> string => "Dog"
+pub fn main()
+  let f = Dog().speak

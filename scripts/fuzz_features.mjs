@@ -20,9 +20,9 @@ export const FEATURE_INDY = [
   // V sorts from the largest k down, and two are equal when their low bits are.
   "fn V.cmp(self, other: V) -> i32", "  other.k.cmp(self.k)", "",
   "fn V.eq(self, other: V) -> bool", "  (self.k & 7) == (other.k & 7)", "",
-  "interface Score", "  fn score(self) -> i32", "",
+  "interface Score", "  fn score(self) -> i32", "  fn twice(self, k: i32) -> i32 => self.score() * 2 + k", "",
   "fn V.score(self) -> i32", "  self.k * 3", "",
-  "fn total[T: Score](xs: List[T]) -> i32", "  mut s = 0", "  for x in xs", "    s += x.score()", "  s", "",
+  "fn total[T: Score](xs: List[T]) -> i32", "  mut s = 0", "  for x in xs", "    s += x.twice(5) - x.score() - 5", "  s", "",
   "struct W", "  k: i32", "  note: string", "",
   "fn W.score(self) -> i32", "  self.k - self.note.len", "",
   "struct Link", "  v: i32", "  next: Link?", "",
@@ -1442,11 +1442,11 @@ export const featureMethods = {
       this.line(depth, `let ${xs}: List[Score] = [V(${e.i}), W(${f.i}, "ab"), V(3)]`, `const ${xs} = [Math.imul(${e.j}, 3), ((${f.j}) - 2) | 0, 9];`);
       const form2 = this.below(3);
       if (form2 === 0) this.line(depth, `let ${s} = total(${xs})`, `const ${s} = ${xs}.reduce((a, b) => (a + b) | 0, 0);`);
-      else if (form2 === 1) this.line(depth, `let ${s} = ${xs}.map(fn(${x}) => ${x}.score()).max()`, `const ${s} = Math.max(...${xs});`);
+      else if (form2 === 1) this.line(depth, `let ${s} = ${xs}.map(fn(${x}) => ${x}.${this.chance(0.5) ? "score()" : `twice(1) - 1 - ${x}.score()`}).max()`, `const ${s} = Math.max(...${xs});`);
       else {
         const c = this.bool(scope, 1);
         this.line(depth, `let ${x}: Score = if ${c.i} then V(${f.i}) else W(${e.i}, "")`, `const ${x} = ${c.j} ? Math.imul(${f.j}, 3) : ${e.j};`);
-        this.line(depth, `let ${s} = ${x}.score() ^ ${xs}[1].score()`, `const ${s} = ${x} ^ ${xs}[1];`);
+        this.line(depth, `let ${s} = ${x}.score() ^ (${xs}[1].twice(${x}.score()) - ${xs}[1].score() - ${x}.score())`, `const ${s} = ${x} ^ ${xs}[1];`);
       }
       scope.ints.push({ name: s, mut: false });
       return true;

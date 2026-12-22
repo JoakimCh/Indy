@@ -1794,6 +1794,30 @@ The body is held to the same promise. Inside `fn total[T: Shape]`, a `T` has the
 T has no method 'perimeter': T is only known to have what Shape asks for: area
 ```
 
+A method in an interface can have a body. A type that has the other methods then gets that one too, unless it has its own:
+
+```text
+interface Animal
+  fn name(self) -> string
+  fn speak(self) -> string => "\{self.name()} makes a sound"
+
+struct Dog
+
+struct Cat
+
+fn Dog.name(self) -> string => "The dog"
+
+fn Cat.name(self) -> string => "The cat"
+
+fn Cat.speak(self) -> string => "Meow"
+
+fn main()
+  print(Dog().speak())     # The dog makes a sound
+  print(Cat().speak())     # Meow
+```
+
+Inside the body, `self` has what the interface lists. What a type gets this way is as good as its own: `cmp`, `eq`, `hash` and `to_str` work for `<`, `==`, `Map` keys and `\{x}`. A type that would get the same method from two interfaces has to have its own.
+
 A type parameter without an interface may be any type, so its body is checked for each copy, as above. Every generic function is also checked once on its own, even if nothing calls it: a mistake that has nothing to do with its type parameters, such as a misspelled name, is reported straight away.
 
 Copies are still made for each type, so an interface after a type parameter costs nothing at run time.
@@ -1824,7 +1848,7 @@ fn main()
 
 A value becomes a `Shape` where one is wanted. That makes a small object with a function value for each method, and each call goes through one, so prefer `T: Shape` in a loop that must be fast. A struct is still the same struct inside: changing it through the `Shape` changes it everywhere. You can only call the interface's methods on a `Shape`. To find out which type is inside, use an [enum](#enums) instead. Two `Shape`s do not compare with `==`. An interface that names `Self`, such as `Ord`, compares two values of one type, and cannot be a type.
 
- A method an interface asks for can be called by the generic code that asked, even from another module, without `pub`.
+A method an interface asks for can be called by the generic code that asked, even from another module, without `pub`.
 
 `Key` comes with Indy. It is what a `Map` key needs, and you can use it too: `fn count[K: Key](xs: List[K])`. Numbers, `bool`, `string`, and plain enums are keys already.
 

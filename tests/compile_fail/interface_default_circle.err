@@ -1,0 +1,1 @@
+S has no method 'x'; B has one for types with fn y(self) -> i32

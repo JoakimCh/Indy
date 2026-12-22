@@ -1,0 +1,6 @@
+interface A
+  fn x(self) -> i32
+  fn y(self) -> i32 => self.x() + 1
+struct S
+pub fn main()
+  print(S().y())

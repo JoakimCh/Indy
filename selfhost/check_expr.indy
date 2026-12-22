@@ -262,6 +262,8 @@ fn type_field_names(t: Type, ctx: Ctx) -> List[string]
 # one, a method with its parentheses.
 fn member_hint(name: string, t: Type, ctx: Ctx) -> string
   let fields = type_field_names(t, ctx)
+  if let defs = ctx.tables.defaults.find(name) and defs.len == 1 and let bad = misfit(t, defs[0], ctx, 0)
+    return "; \{defs[0].short_name} has one for types with \{bad.wanted}"
   if name in ["is_empty", "isEmpty", "empty"] and "len" in fields
     return "; write .len == 0"
   if name in ["reversed", "sorted"] and t is Struct and member_names(t, ctx).contains("sort")
@@ -1215,7 +1217,7 @@ fn Env.check_member(self, expr: Node, expected: Type?) -> Type
   for f in fields
     if f.name == expr.name and field == null
       field = f
-  if field == null and let table = ctx.methods.find(sname) and table.has(expr.name)
+  if field == null and ((ctx.methods.find(sname) ?? Map()).has(expr.name) or (ctx.tables.defaults.has(expr.name) and find_method(obj_t, expr.name, ctx, 0) != null))
     err("'\{expr.name}' is a method; call it with parentheses", expr.span)
   if field == null and not library_struct(s, ctx) and private_field(s, expr.name, ctx) and expr.name in field_names(s.fields)
     err(private_message(s, expr.name), expr.span)

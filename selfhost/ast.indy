@@ -194,6 +194,8 @@ pub struct InterfaceMethod
   params: List[Param]
   result: Type?
   span: Span
+  # What a type without a method of its own of this name gets.
+  body: Block? = null
 
 # A struct, an enum (with variants), or an interface (with methods).
 pub struct StructDef

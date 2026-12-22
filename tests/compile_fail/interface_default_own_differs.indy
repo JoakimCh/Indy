@@ -1,0 +1,10 @@
+interface A
+  fn x(self) -> i32
+  fn y(self) -> i32 => self.x() + 1
+struct S
+fn S.x(self) -> i32 => 1
+fn S.y(self) -> string => "s"
+fn f[T: A](t: T) -> i32 => t.y()
+pub fn main()
+  print(S().y())
+  print(f(S()))

@@ -2203,10 +2203,14 @@ fn Parser.parse_interface(self) -> StructDef?
     if self.at(Kind.ARROW)
       self.advance()
       result = self.parse_type()?
-    if self.at(Kind.FATARROW) or (self.at(Kind.NEWLINE) and self.next_is(Kind.INDENT))
-      return self.fail_at("an interface says what methods a type must have, not what they do: each type writes its own body", self.pos)
-    self.expect(Kind.NEWLINE, "expected the end of the line after the method")?
-    methods.push(InterfaceMethod(self.name(mname), params, result, self.span(fn_tok)))
+    mut body: Block? = null
+    if self.at(Kind.FATARROW)
+      body = self.line_body()?
+    elif self.at_block()
+      body = self.body_block()?
+    else
+      self.expect(Kind.NEWLINE, "expected the end of the line after the method, or => and what types without one of their own do")?
+    methods.push(InterfaceMethod(self.name(mname), params, result, self.span(fn_tok), body))
     self.skip_newlines()
   self.expect_kind(Kind.DEDENT)?
   StructDef(self.name(name), [], self.span(start), methods: methods)
@@ -2228,6 +2232,14 @@ fn Parser.parse_interface(self) -> StructDef?
 # two values of one type, and cannot be a type.
 fn add_interface_value(s: StructDef, items: Items)
   let methods = s.methods ?? []
+  for m in methods
+    if let body = m.body
+      # fn speak(self) -> string => ... in Animal is a generic function, for
+      # the types that have no speak: fn $default_Animal_speak[Self: Animal].
+      let name = "$default_\{s.name}_\{m.name}"
+      let own = [Param("self", Type.Named("Self", [], m.span), span: m.span), ..m.params]
+      let bound = Bound("Self", [Type.Named(s.name, [], m.span)])
+      items.funcs.push(FnDef(name, name, null, own, m.result, body, m.span, is_pub: true, type_params: ["Self"], bounds: [bound], made: true))
   for m in methods
     for p in m.params
       if names_self(p.ty) or p.mutable

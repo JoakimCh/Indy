@@ -334,7 +334,12 @@ export class IndyLanguageServer {
       // found here, or the type written before the dot.
       const owners = new Set((declHere.length ? declHere : notesAt(line, start + 1)).map((n) => ownerName(n.owner)));
       if (!owners.size && afterDot && typeNames.has(qualifier)) owners.add(qualifier);
-      const decls = owners.size ? memberDecls.filter((d) => owners.has(ownerName(d.owner))) : memberDecls;
+      let decls = owners.size ? memberDecls.filter((d) => owners.has(ownerName(d.owner))) : memberDecls;
+      // A method an interface has is one name for every type that has it: a
+      // type fits the interface by that name.
+      const interfaces = new Set(symbols.filter((s) => s.kind === "interface").map((s) => s.name));
+      const shared = memberDecls.some((d) => interfaces.has(d.owner)) && decls.every((d) => d.kind === "method");
+      if (shared) decls = memberDecls.filter((d) => d.kind === "method");
       // A member of a type from elsewhere, such as List.push, is not renamed here.
       if (!decls.length) return null;
       const variant = decls.some((s) => s.kind === "variant");
@@ -344,6 +349,7 @@ export class IndyLanguageServer {
       const found = tokens.filter((t) => {
         if (t.name !== word) return false;
         const seen = notesAt(t.line, t.col);
+        if (shared) return t.afterDot && (!seen.length || seen.some((n) => n.signature));
         if (seen.length) return seen.some((n) => owners.has(ownerName(n.owner))) || (!owners.size && alone);
         if (typeBefore(t) && owners.size) return owners.has(typeBefore(t));
         return (t.afterDot || variant) && (alone || !owners.size);

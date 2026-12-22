@@ -1,0 +1,30 @@
+# A default from another module uses that module's own names, and a field
+# that holds a function is still called by its name.
+module zoo
+  const LOUD = "!"
+
+  fn shout(s: string) -> string => s + LOUD
+
+  pub interface Animal
+    fn name(self) -> string
+    fn speak(self) -> string => shout(self.name())
+
+  pub fn chorus(xs: List[Animal]) -> string => xs.map(.speak()).join(" ")
+
+  pub fn solo[T: Animal](x: T) -> string => x.speak()
+
+struct Dog
+  age: i32
+
+struct Robot
+  speak: fn() -> string
+
+fn Dog.name(self) -> string => "dog\{self.age}"
+
+fn Robot.name(self) -> string => "robot"
+
+pub fn main()
+  print(zoo.chorus([Dog(1), Dog(2)]))
+  print(zoo.solo(Dog(3)))
+  print(Dog(4).speak())
+  print(Robot(fn() => "beep").speak())

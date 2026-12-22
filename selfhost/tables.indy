@@ -82,6 +82,8 @@ pub struct Tables
   clashes: Map[string, Map[string, string]] = Map[string, Map[string, string]]()
   bound_checks: List[BoundCheck] = []
   origin: Origin? = null
+  # The interfaces that have a method with a body, by the method's name.
+  defaults: Map[string, List[StructInfo]] = Map[string, List[StructInfo]]()
   # Where the program's own code last asked for something of the library.
   used_at: Span = 0
   error: string = ""

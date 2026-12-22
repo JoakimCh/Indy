@@ -448,6 +448,9 @@ fn Scopes.structure(self, s: StructDef)
       let inner = self.live.len
       self.params(m.params)
       self.maybe_type(m.result)
+      if let b = m.body
+        self.bind("self", "local", m.span)
+        self.block(b, self.end)
       self.leave(inner)
   else
     for f in s.fields

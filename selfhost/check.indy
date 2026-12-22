@@ -348,43 +348,14 @@ pub fn check_bounds(bounds: List[ast.Bound]?, params: List[string], args: List[T
         # A plain enum has == as it is.
         if def.name == "$std.Eq" and t is Enum
           continue
-        let scope = Map[string, Type]()
-        scope["Self"] = t
-        let saved_module = ctx.current_module
-        ctx.current_module = def.module_name
-        for m in def.methods
-          let types = List[Type]()
-          let names = List[string]()
-          for p in m.params
-            types.push(ctx.resolve_in(p.ty ?? ast.Type.Tuple([], 0), scope))
-            names.push(p.name)
-          let ret = if let r = m.result then ctx.resolve_in(r, scope) else Type.Void
-          let have = find_method(t, m.name, ctx, span)
-          mut fits = false
-          if let h = have
-            fits = h.generic or (h.params.len == types.len + 1 and type_equals(h.ret ?? Type.Void, ret))
-            if fits and not h.generic
-              for j, wt in types
-                if not type_equals(h.params[j + 1].ty ?? Type.Void, wt)
-                  fits = false
-          if not fits
-            mut has = ", which \{type_name(t)} does not have"
-            if let h = have and not h.generic
-              let hn = List[string]()
-              let ht = List[Type]()
-              for j, p in h.params
-                if j > 0
-                  hn.push(p.name)
-                  ht.push(p.ty ?? Type.Void)
-              has = ", but \{type_name(t)} has \{method_text(m.name, hn, ht, h.ret ?? Type.Void)}"
-            let role = if label.starts_with("$as_") then "used as a \{def.short_name}" elif label == "Map" and param == "K" then (if via.len > 0 then "a key of \{via}" else "a Map key") else "the \{param} in \{if via.len > 0 then via else label}"
-            # The library's methods on this type would fail too: one error says it.
-            ctx.failed_bounds.add(type_name(t))
-            ctx.current_module = saved_module
-            err("\{type_name(t)} cannot be \{role}: \{def.short_name} needs \{method_text(m.name, names, types, ret)}\{has}", span)
-          if let h = have
-            ctx.interface_methods.add(h.name)
-        ctx.current_module = saved_module
+        let bad = misfit(t, def, ctx, span) else continue
+        mut has = ", which \{type_name(t)} does not have"
+        if let h = bad.have and not h.generic
+          has = ", but \{type_name(t)} has \{method_text(h.short_name, h.params[1..].map(.name), param_types(h)[1..], h.ret ?? Type.Void)}"
+        let role = if label.starts_with("$as_") then "used as a \{def.short_name}" elif label == "Map" and param == "K" then (if via.len > 0 then "a key of \{via}" else "a Map key") else "the \{param} in \{if via.len > 0 then via else label}"
+        # The library's methods on this type would fail too: one error says it.
+        ctx.failed_bounds.add(type_name(t))
+        err("\{type_name(t)} cannot be \{role}: \{def.short_name} needs \{bad.wanted}\{has}", span)
 
 # xs[i] on a struct means xs.get(i), and xs[i] = v means xs.set(i, v): the
 # method, if the struct has it.
@@ -565,7 +536,73 @@ pub fn method_key(t: Type) -> string
 pub fn find_method(t: Type, name: string, ctx: Ctx, span: Span) -> FuncInfo?
   if let table = ctx.methods.find(method_key(t)) and let own = table.find(name)
     return own
-  generic_method(method_key(t), name, ctx, span)
+  if let own = generic_method(method_key(t), name, ctx, span)
+    return own
+  find_default(t, name, ctx, span)
+
+# The method name that an interface writes for the types that have the rest
+# of what it asks for, as a copy for t. Two such interfaces are a mistake.
+fn find_default(t: Type, name: string, ctx: Ctx, span: Span) -> FuncInfo?
+  let all = ctx.tables.defaults.find(name) else return null
+  let looked = "\{type_name(t)} \{name}"
+  if t == Type.Void or not ctx.looking.add(looked)
+    return null
+  let found = attempt(fn() => ctx.default_of(all, t, name, span))
+  ctx.looking.remove(looked)
+  match found
+    Ok(f) => f
+    Err(e)
+      rethrow(e)
+      null
+
+fn Ctx.default_of(self, all: List[StructInfo], t: Type, name: string, span: Span) -> FuncInfo?
+  # A field that holds a function is called by its name too.
+  if let Struct(s) = t and let def = self.structs.find(s) and def.fields.any(fn(f) => f.name == name)
+    return null
+  let fitting = all.filter(fn(def) => misfit(t, def, self, span) == null)
+  if fitting.len > 1 and span != 0
+    err("\{type_name(t)} would get \{name} from both \{fitting[0].short_name} and \{fitting[1].short_name}: write fn \{type_name(t)}.\{name} to say which", span)
+  if fitting.len != 1
+    return null
+  let def = fitting[0]
+  let prefix = def.name[..def.name.len - def.short_name.len]
+  let bindings = Map[string, Type]()
+  bindings["Self"] = t
+  let made = instantiate_function(self.funcs["\{prefix}$default_\{def.short_name}_\{name}"], bindings, self, span)
+  # What errors and editors call it.
+  made.short_name = name
+  if let node = self.nodes.find(made.name)
+    node.short_name = "\{def.short_name}.\{name}"
+  made
+
+# A method an interface asks for that a type lacks or has otherwise.
+pub struct Misfit
+  wanted: string
+  have: FuncInfo?
+
+# The first method of the interface def that t does not have as it is
+# asked for, or null when t fits. One with a body in def may be left out.
+pub fn misfit(t: Type, def: StructInfo, ctx: Ctx, span: Span) -> Misfit?
+  let scope = Map[string, Type]()
+  scope["Self"] = t
+  let saved_module = ctx.current_module
+  for m in def.methods
+    ctx.current_module = def.module_name
+    let types = List[Type]()
+    let names = List[string]()
+    for p in m.params
+      types.push(ctx.resolve_in(p.ty ?? ast.Type.Tuple([], 0), scope))
+      names.push(p.name)
+    let ret = if let r = m.result then ctx.resolve_in(r, scope) else Type.Void
+    ctx.current_module = saved_module
+    let have = find_method(t, m.name, ctx, span)
+    if have == null and m.body != null
+      continue
+    if let h = have and (h.generic or fits_method(h, types, ret))
+      ctx.interface_methods.add(h.name)
+      continue
+    return Misfit(method_text(m.name, names, types, ret), have)
+  null
 
 pub fn variant_names(def: StructInfo) -> List[string]
   let out = List[string]()

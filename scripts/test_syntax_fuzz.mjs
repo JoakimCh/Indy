@@ -429,7 +429,7 @@ class Maker {
       () => [[0, `${this.pick(["", "pub "])}fn ${this.pick(["S.", "E.", "", "T."])}${this.name()}[T${this.chance(0.5) ? ": Ord" : ""}](x: T) -> T`], ...block()],
       () => [[0, `struct ${this.pick(["S", "P", "Box[T]"])}`], [1, `a: ${this.type()}`], [1, `b: ${this.type()}`]],
       () => [[0, `enum ${this.pick(["E", "Tree[T]"])}`], [1, "A"], [1, `B(${this.type()})`], [1, `C(x: ${this.type()}, y: ${this.type()})`]],
-      () => [[0, `interface ${this.pick(["I", "Ord"])}`], [1, `fn m(self) -> ${this.type()}`]],
+      () => [[0, `interface ${this.pick(["I", "Ord"])}`], [1, `fn m(self) -> ${this.type()}${this.chance(0.4) ? ` => ${e()}` : ""}`], ...(this.chance(0.3) ? block().map(([i, t]) => [i + 2, t]) : [])],
       () => [[0, `module ${this.pick(["m", "lib"])}`], ...block()],
       () => [[0, `test "${this.name()}"`], ...block()],
       () => [[0, this.pick(["memory 1", "memory 1..4 shared", "memory scratch 1", "memory64 big 1", "memory 0"])]],

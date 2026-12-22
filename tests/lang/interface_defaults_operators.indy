@@ -1,0 +1,45 @@
+# Defaults that give a type <, ==, a hash and its text, and one that
+# another interface asks for.
+interface Ordered
+  fn rank(self) -> i32
+  fn cmp(self, other: Self) -> i32 => self.rank().cmp(other.rank())
+  fn eq(self, other: Self) -> bool => self.rank() == other.rank()
+  fn hash(self) -> i32 => self.rank()
+  fn largest(self, others: List[Self]) -> Self
+    mut best = self
+    for o in others
+      if o > best
+        best = o
+    best
+interface Shape
+  fn area(self) -> f64
+  fn name(self) -> string => "shape"
+
+interface Named
+  fn name(self) -> string
+  fn greet(self) -> string => "I am \{self.name()}"
+
+struct Sq
+
+fn Sq.area(self) -> f64 => 4.0
+
+interface Shown
+  fn rank(self) -> i32
+  fn to_str(self) -> string => "#\{self.rank()}"
+struct Card
+  rank_no: i32
+  suit: string
+fn Card.rank(self) -> i32 => self.rank_no
+pub fn main()
+  let xs = [Card(3, "a"), Card(1, "b"), Card(2, "c")].to_list()
+  xs.sort()
+  print(xs)
+  print(Card(1, "x") == Card(1, "y"))
+  print(Card(1, "x") < Card(2, "y"))
+  print(Card(1, "x").largest(xs))
+  let m = Map[Card, i32]()
+  m[Card(1, "q")] = 5
+  print(m[Card(1, "z")])
+  print(Sq().greet())
+  let n: Named = Sq()
+  print(n.greet())

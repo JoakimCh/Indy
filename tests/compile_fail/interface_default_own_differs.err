@@ -1,0 +1,1 @@
+S cannot be the T in f: A needs fn y(self) -> i32, but S has fn y(self) -> string

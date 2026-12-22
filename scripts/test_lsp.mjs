@@ -286,6 +286,42 @@ try {
   assert.match(await hoverText(25, 16), /struct P/);
   assert.match(await hoverText(14, 26), /to_list\(self\) -> List\[\(i32, i32\)\]/);
 
+  // A method an interface has is one name for all its types, defaults
+  // included, and a default's body has names like any other.
+  const faceUri = twoUri.replace(/\.indy$/, "_interface.indy");
+  const face = [
+    "interface Animal",
+    "  fn name(self) -> string",
+    "  # What it says.",
+    "  fn speak(self, times: i32) -> string",
+    "    let one = self.name()",
+    "    one.repeat(times)",
+    "",
+    "struct Dog",
+    "fn Dog.name(self) -> string => \"Dog\"",
+    "",
+    "fn all[T: Animal](x: T) -> string => x.speak(2)",
+    "",
+    "fn main()",
+    "  let a: Animal = Dog()",
+    "  print(a.speak(1))",
+    "  print(Dog().speak(1))",
+    "  print(all(Dog()))",
+    "  let d = Dog()",
+    "  print(d.name())",
+    "",
+  ].join("\n");
+  const faceReady = nextNote("textDocument/publishDiagnostics", faceUri);
+  send({ method: "textDocument/didOpen", params: { textDocument: { uri: faceUri, languageId: "indy", version: 1, text: face } } });
+  assert.deepEqual((await faceReady).diagnostics, []);
+  const inFace = (what, line, character, more = {}) => request(`textDocument/${what}`, { textDocument: { uri: faceUri }, position: { line, character }, ...more });
+  const faceRefs = async (line, character) => (await inFace("references", line, character)).map((r) => [r.range.start.line, r.range.start.character]).sort((p, q) => p[0] - q[0] || p[1] - q[1]);
+  assert.match((await inFace("hover", 4, 9)).contents.value, /one: string/);
+  assert.match((await inFace("hover", 14, 11)).contents.value, /Animal\.speak\(self, times: i32\) -> string[^]*What it says/);
+  assert.deepEqual(await faceRefs(5, 15), [[3, 17], [5, 15]]);
+  assert.deepEqual(await faceRefs(15, 15), [[3, 5], [10, 39], [14, 10], [15, 14]]);
+  assert.deepEqual(await faceRefs(1, 6), [[1, 5], [4, 19], [8, 7], [18, 10]]);
+
   // Two variables of one name are two, a parameter is renamed with its
   // labeled arguments, and a name from an import is found where it is declared.
   const scopeUri = twoUri.replace(/\.indy$/, "_scopes.indy");

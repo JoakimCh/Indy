@@ -1,0 +1,38 @@
+# Methods with a body in an interface, for the types that have none.
+interface Animal
+  fn name(self) -> string
+
+  # Loud ones write their own.
+  fn speak(self) -> string => "\{self.name()} makes a sound"
+  fn twice(self, sep: string) -> string
+    let s = self.speak()
+    s + sep + s
+
+struct Dog
+struct Cat
+  lives: i32
+enum Bird
+  Crow
+  Owl
+fn Dog.name(self) -> string => "Dog"
+fn Cat.name(self) -> string => "Cat\{self.lives}"
+fn Cat.speak(self) -> string => "Meow"
+fn Bird.name(self) -> string => str(self)
+fn i32.name(self) -> string => "n\{self}"
+
+fn all[T: Animal](xs: List[T]) -> string => xs.map(fn(x) => x.speak()).join(", ")
+fn tell(a: Animal) -> string => a.twice("/")
+
+pub fn main()
+  let xs: List[Animal] = [Dog(), Cat(9), Bird.Owl, 5]
+  for a in xs
+    print(a.speak())
+    print(a.twice("; "))
+  print(Dog().speak())
+  print(Bird.Crow.twice(" "))
+  print(Cat(3).twice(" "))
+  print(7.speak())
+  print(all([Dog(), Dog()]))
+  print(all([Cat(1)]))
+  print(tell(Dog()))
+  print(xs[0].twice("-"))

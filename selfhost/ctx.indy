@@ -162,6 +162,9 @@ pub struct Ctx
   # Methods an interface asked for, by name: callable from any module.
   interface_methods: Set[string] = Set()
   failed_bounds: Set[string] = Set()
+  # The methods find_default is looking for, "type name": one that an
+  # interface asks for in turn is not there by that alone.
+  looking: Set[string] = Set()
   # Each function's tree, by name, made from its FnDef when first needed.
   nodes: Map[string, FnNode] = Map()
   # The function being lowered: each expression's type, by node id and the

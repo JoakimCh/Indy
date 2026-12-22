@@ -1,0 +1,7 @@
+interface A
+  fn hi(self) -> i32 => 1
+interface B
+  fn hi(self) -> i32 => 2
+struct S
+pub fn main()
+  print(S().hi())
