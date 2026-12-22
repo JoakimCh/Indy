@@ -276,6 +276,57 @@ try {
   assert.match(await hoverText(25, 16), /struct P/);
   assert.match(await hoverText(14, 26), /to_list\(self\) -> List\[\(i32, i32\)\]/);
 
+  // Two variables of one name are two, a parameter is renamed with its
+  // labeled arguments, and a name from an import is found where it is declared.
+  const scopeUri = twoUri.replace(/\.indy$/, "_scopes.indy");
+  const scopeText = [
+    "from shapes import area",
+    "",
+    "struct Box",
+    "  size: i32",
+    "",
+    "fn grow(b: Box, size: i32 = 1) -> i32",
+    "  b.size + size",
+    "",
+    "fn main()",
+    "  for i in 0..3",
+    "    print(i)",
+    "  for i in 0..2",
+    "    let size = area(i)",
+    "    print(size)",
+    "  print(grow(Box(size: 2), size: 5))",
+    "",
+  ].join("\n");
+  const change = async (text) => {
+    const done = nextNote("textDocument/publishDiagnostics", scopeUri);
+    send({ method: "textDocument/didChange", params: { textDocument: { uri: scopeUri, version: 2 }, contentChanges: [{ text }] } });
+    return (await done).diagnostics;
+  };
+  const scopeReady = nextNote("textDocument/publishDiagnostics", scopeUri);
+  send({ method: "textDocument/didOpen", params: { textDocument: { uri: scopeUri, languageId: "indy", version: 1, text: scopeText } } });
+  assert.deepEqual((await scopeReady).diagnostics, []);
+  const inScope = (method, line, character, more) => request(`textDocument/${method}`, { textDocument: { uri: scopeUri }, position: { line, character }, ...more });
+  const renamed = async (line, character, newName) => spots((await inScope("rename", line, character, { newName })).changes[scopeUri]);
+  assert.deepEqual(await renamed(9, 6, "k"), [[9, 6], [10, 10]]);
+  assert.deepEqual(await renamed(12, 8, "n"), [[12, 8], [13, 10]]);
+  assert.deepEqual(await renamed(5, 16, "step"), [[5, 16], [6, 11], [14, 27]]);
+  assert.equal(await inScope("rename", 12, 8, { newName: "i" }), undefined, "i is taken there");
+  const both = await inScope("rename", 12, 16, { newName: "square" });
+  assert.deepEqual(spots(both.changes[scopeUri]), [[0, 19], [12, 15]]);
+  assert.deepEqual(spots(both.changes[pathToFileURL(shapes).href]), [[1, 7]]);
+  const [declared] = await inScope("definition", 12, 16);
+  assert.equal(declared.uri, pathToFileURL(shapes).href);
+  const named = await inScope("signatureHelp", 14, 32);
+  assert.equal(named.activeParameter, 1);
+  // Completion offers the locals in scope, and still does on a broken line.
+  const offered = async (line, character) => new Map((await inScope("completion", line, character)).map((i) => [i.label, i.detail]));
+  assert.equal((await offered(13, 4)).get("size"), "i32");
+  assert(!(await offered(10, 4)).has("size"));
+  const errors = await change(scopeText.replace("    print(size)", "    print(size +"));
+  assert.equal(errors.length, 1);
+  assert.equal((await offered(13, 17)).get("size"), "i32");
+  assert.equal(await inScope("rename", 9, 6, { newName: "k" }), undefined, "not with a syntax error");
+
   // Signature help: the parameters of the call being typed.
   const sig = await request("textDocument/signatureHelp", { textDocument: { uri }, position: { line: 14, character: 20 } });
   assert.equal(sig.signatures[0].label, "fn area(side: i32) -> i32");

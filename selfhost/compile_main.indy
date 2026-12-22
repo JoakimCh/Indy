@@ -16,6 +16,7 @@ from generic_check import check_generic_bodies
 from link import Program
 from format import format_source
 from editor import outline, written_names
+from scopes import scopes_json, call_json, params_json
 
 extern fn read_file(path: string) -> string?
 extern fn library_source(name: string) -> string
@@ -268,13 +269,25 @@ export fn warnings_json() -> string
     out.push("{\"line\":\{span_line(w.span)},\"col\":\{span_col(w.span)},\"endCol\":\{span_end(w.span)},\"file\":\{file},\"message\":\{json_string(w.message)}}")
   "[\{out.join(",")}]"
 
-# The names a source declares, or null when it does not parse.
-export fn outline_json(source: string) -> string?
+# The names a source declares.
+export fn outline_json(source: string) -> string
   outline(source)
 
 # Where each name is written in a source.
 export fn names_json(source: string) -> string
   written_names(source)
+
+# The local names of a source, with where each is written.
+export fn locals_json(source: string) -> string
+  scopes_json(source)
+
+# The call the cursor is in, given the source before it, or null.
+export fn call_before(source: string) -> string?
+  call_json(source)
+
+# Where each parameter of a signature is written in it.
+export fn parameter_ranges(signature: string) -> string
+  params_json(signature)
 
 # The source formatted, or null with the error to read.
 export fn format_text(source: string) -> string?

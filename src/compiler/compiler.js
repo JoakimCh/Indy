@@ -71,10 +71,34 @@ export async function loadCompiler(bytes) {
       if (text == null) throw errorsOf(indy, 1);
       return text;
     },
-    /** What a source declares, { symbols, imports }, or null when it does not parse. */
+    /**
+     * What a source declares: { complete, symbols, imports }. After a syntax
+     * error complete is false, and the items without one are there.
+     */
     outline(source) {
-      const text = indy.outline_json(source);
+      return JSON.parse(indy.outline_json(source));
+    },
+    /**
+     * The local names of a source: { complete, bindings: [{ name, kind,
+     * until, at: [[line, col], ...] }], members }. kind is "local", "label"
+     * or "type"; at holds where it is bound, then where it is used; until is
+     * the last line of its scope. members is where fields, variants and
+     * labels of arguments are named.
+     */
+    locals(source) {
+      return JSON.parse(indy.locals_json(source));
+    },
+    /**
+     * The call that the end of a source is in: { name, line, col, qualifier,
+     * afterDot, argument, label }, or null.
+     */
+    callBefore(source) {
+      const text = indy.call_before(source);
       return text == null ? null : JSON.parse(text);
+    },
+    /** The parameters of a signature, as [start, end] offsets into it. */
+    parameterRanges(signature) {
+      return JSON.parse(indy.parameter_ranges(signature));
     },
     /** Every name written in a source: [{ name, line, col, afterDot, qualifier }]. */
     names(source) {

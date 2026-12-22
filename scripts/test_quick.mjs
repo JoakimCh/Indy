@@ -42,6 +42,7 @@ const SUITES = [
   ["warnings", "scripts/test_warnings.mjs"],
   ["host", "scripts/test_host.mjs"],
   ["lsp", "scripts/test_lsp.mjs"],
+  ["locals", "scripts/test_locals.mjs"],
   ["format", "scripts/test_format.mjs"],
   ["docs", "scripts/test_docs.mjs"],
   ["playground", "scripts/test_playground.mjs"],

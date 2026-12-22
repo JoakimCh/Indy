@@ -69,7 +69,7 @@ A compiler written in Indy, built by the JavaScript one and then by itself. The 
   - [x] **The CLI** compiles and formats with it.
   - [x] **The playground and the example pages** compile with it. The website is served with it built; a plain checkout builds it in the page.
   - [x] **The language server** takes errors, types, outlines, names and formatting from it.
-  - [ ] **The language server's own analysis in Indy:** which names are local to a function, and where a name is used, are still found by reading the text in JavaScript.
+  - [x] **The language server's own analysis in Indy:** [`selfhost/scopes.indy`](../selfhost/scopes.indy) walks the tree with its scopes and gives each local name, label and type parameter with every place it is written. `scripts/test_locals.mjs` renames all of them in 207 files at once and gets the same bytes.
 - [x] **Fuzz programs through both compilers.** The differential and crash fuzzers' programs compiled by both, bytes or first errors compared ([SELF_HOSTING.md](SELF_HOSTING.md#fuzzing-both-compilers)).
 - [ ] **Records in linear memory.** A struct whose fields live at fixed offsets in memory, read and written as plain loads and stores through a typed address, instead of offsets worked out by hand: for flat, cache-friendly trees and tables with nothing for the garbage collector to do.
 - [x] **Identity for tree nodes.** Wasm cannot hash an object by its address, as JavaScript's `Map` does. Decided: an id on each node, handed out by the parser, and tables indexed by it ([SELF_HOSTING.md](SELF_HOSTING.md#the-tree)).

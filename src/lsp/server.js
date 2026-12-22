@@ -9,7 +9,7 @@
  *   the comment written above them (List, Map, and string methods included);
  * - go to definition, for names in the file, its modules, and its imports;
  * - completion of keywords, names, and methods after a dot;
- * - references and rename: of a local in its function, of a top-level name
+ * - references and rename: of a local in its scope, of a top-level name
  *   in the file and the files it imports, of a field, method, or variant of
  *   the type the compiler found it on;
  * - the parameters of the call being typed, and the types of let names;
@@ -18,10 +18,9 @@
 import { readFileSync, existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { compile, format, outline } from "../compiler/index.js";
+import { compile, format, outline, names, locals, callBefore, parameterRanges } from "../compiler/index.js";
 import { STD_SOURCE } from "../compiler/std.js";
 import { namedMemoryMethods } from "../compiler/memories.js";
-import { identTokens, enclosingItem, declaredIn, callAt, parameterRanges } from "./analysis.js";
 
 const KEYWORDS = [
   "fn", "let", "mut", "const", "struct", "enum", "interface", "type", "if", "elif", "else", "while",
@@ -45,13 +44,12 @@ const BUILTINS = {
   Err: ["Result.Err(error: E)", "A Result that failed, with why."],
 };
 
-/** What a source declares, as compiler.outline gives it, in a file; null when it does not parse. */
+/** What a source declares, as compiler.outline gives it, in a file. */
 function symbolsIn(text, uri, prefix = "") {
   const found = outline(text);
-  if (!found) return null;
   // A member follows a dot, whatever module its type is in.
   const symbols = found.symbols.map((s) => ({ uri, ...s, name: s.member ? s.name : prefix + s.name }));
-  return { symbols, imports: found.imports };
+  return { complete: found.complete, symbols, imports: found.imports };
 }
 
 /** List, Map, Option, Result, and string methods, from the standard library. */
@@ -107,6 +105,9 @@ export class IndyLanguageServer {
     this.symbols = new Map();
     this.timers = new Map();
     this.published = new Map();
+    // The local names of each document, of its text now and of the last
+    // text that had no syntax error.
+    this.locals = new Map();
     // What the compiler found each name to be, per document, from the last
     // compile that got far enough to say.
     this.types = new Map();
@@ -125,16 +126,26 @@ export class IndyLanguageServer {
   /** Symbols of a document and of the files it imports. */
   index(uri) {
     const text = this.docs.get(uri) ?? "";
-    const found = symbolsIn(text, uri);
-    if (!found) return this.symbols.get(uri) ?? [];
-    const { symbols } = found;
+    const { complete, symbols, imports } = symbolsIn(text, uri);
+    if (!complete) {
+      // The items with a mistake in them, as they were before it.
+      const id = (s) => `${s.uri} ${s.owner ?? ""} ${s.kind} ${s.name}`;
+      const have = new Set(symbols.map(id));
+      const old = this.symbols.get(uri) ?? [];
+      symbols.push(...old.filter((s) => !have.has(id(s)) && (s.uri === uri || !imports.length)));
+    }
     if (uri.startsWith("file:")) {
       const dir = dirname(fileURLToPath(uri));
-      for (const im of found.imports) {
+      for (const im of imports) {
         const path = join(dir, `${im.name}.indy`);
         try {
-          const other = this.textOf(path);
-          symbols.push(...(symbolsIn(other, pathToFileURL(path).href, `${im.alias}.`)?.symbols ?? []));
+          const theirs = symbolsIn(this.textOf(path), pathToFileURL(path).href, `${im.alias}.`).symbols;
+          symbols.push(...theirs);
+          // from geo import area: area, without geo.
+          for (const name of im.names) {
+            const it = theirs.find((s) => !s.member && s.name === `${im.alias}.${name}`);
+            if (it) symbols.push({ ...it, name });
+          }
         } catch {
           // An import that cannot be read: its names are left out.
         }
@@ -142,6 +153,42 @@ export class IndyLanguageServer {
     }
     this.symbols.set(uri, symbols);
     return symbols;
+  }
+
+  /** The local names of a document as it is: see locals in the compiler. */
+  localsOf(uri) {
+    const text = this.docs.get(uri) ?? "";
+    const known = this.locals.get(uri);
+    if (known?.text === text) return known.now;
+    const now = locals(text);
+    // With a mistake in it, what the scopes were before says more.
+    const whole = now.complete || !known ? now : known.whole;
+    this.locals.set(uri, { text, now, whole });
+    return now;
+  }
+
+  /** The local name written at a 1-based place, or null. */
+  localAt(uri, line, col) {
+    return this.localsOf(uri).bindings.find((b) => b.at.some(([l, c]) => l === line && c === col)) ?? null;
+  }
+
+  /** The local names in scope at a position, the innermost of each name. */
+  localsInScope(uri, position) {
+    this.localsOf(uri);
+    const found = new Map();
+    for (const b of this.locals.get(uri).whole.bindings) {
+      const [line, col] = b.at[0];
+      if (line > position.line + 1 || (line === position.line + 1 && col > position.character) || b.until < position.line + 1) continue;
+      const other = found.get(b.name)?.at[0];
+      if (!other || line > other[0] || (line === other[0] && col > other[1])) found.set(b.name, b);
+    }
+    return [...found.values()];
+  }
+
+  /** The type the compiler found for a local name, or null. */
+  localType(uri, binding) {
+    const at = new Set(binding.at.map(([l, c]) => `${l}:${c}`));
+    return (this.types.get(uri) ?? []).find((t) => t.name === binding.name && t.type && at.has(`${t.line}:${t.col}`)) ?? null;
   }
 
   /** What the compiler found at a position: { name, type } or { name, signature, owner }. */
@@ -157,51 +204,24 @@ export class IndyLanguageServer {
     return pool.find((t) => t.signature) ?? pool[0] ?? null;
   }
 
-  /**
-   * The type of a local where it is declared, as in for (k, v) in pairs or
-   * Some(x) => ...: what the compiler found at its next use in the same
-   * function, when it noted nothing where the name is bound.
-   */
-  declaredType(uri, position) {
-    const text = this.docs.get(uri) ?? "";
-    const { word, afterDot } = wordAt(text, position.line, position.character);
-    if (!word || afterDot) return null;
-    const line = position.line + 1;
-    const item = enclosingItem(text, line);
-    if (!declaredIn(text, word, item)) return null;
-    const notes = (this.types.get(uri) ?? []).filter((t) => t.name === word && t.type && !t.owner && t.line <= item.end);
-    const after = notes.filter((t) => t.line > line || (t.line === line && t.col > position.character + 1));
-    after.sort((a, b) => a.line - b.line || a.col - b.col);
-    return after[0] ?? null;
-  }
-
   /** A loop label at a position: the line of the loop it names, or null. */
   labelAt(uri, position) {
     const text = this.docs.get(uri) ?? "";
     const { word, start } = wordAt(text, position.line, position.character);
-    if (!word) return null;
-    const lines = text.split(/\r\n?|\n/);
-    const lineText = lines[position.line] ?? "";
-    // One expression for every name: a name can be longer than an
-    // expression made from it is allowed to be.
-    const declares = (text) => {
-      const m = /^(\s*)(\w+)\s*:\s*(for|while)\b/.exec(text ?? "");
-      return m && m[2] === word ? m[1].length : -1;
-    };
-    const isLabel = declares(lineText) === start || /\b(break|continue)\s+$/.test(lineText.slice(0, start));
-    if (!isLabel) return null;
-    // The loop of that name around this line, from here up.
-    for (let i = position.line; i >= 0; i--) {
-      if (declares(lines[i]) >= 0) return lines[i].trim();
-    }
-    return null;
+    const label = word && this.localAt(uri, position.line + 1, start + 1);
+    if (label?.kind !== "label") return null;
+    return text.split(/\r\n?|\n/)[label.at[0][0] - 1].trim();
   }
 
   /**
-   * The type of the value before a dot at a position: the type the compiler
-   * last found for that name, at or above this line.
+   * The type of the value before a dot at a position: that of the local in
+   * scope there, or the type the compiler last found for that name, at or
+   * above this line.
    */
   receiverType(uri, position, qualifier) {
+    const local = this.localsInScope(uri, position).find((b) => b.name === qualifier && b.kind === "local");
+    const found = local && this.localType(uri, local);
+    if (found) return found.type;
     const seen = (this.types.get(uri) ?? []).filter((t) => t.name === qualifier && t.type && t.line <= position.line + 1);
     seen.sort((a, b) => b.line - a.line || b.col - a.col);
     return seen[0]?.type ?? null;
@@ -247,17 +267,32 @@ export class IndyLanguageServer {
     const { word, afterDot, qualifier, start } = wordAt(text, position.line, position.character);
     if (!word || KEYWORDS.includes(word)) return null;
     const symbols = this.index(uri);
-    const tokens = identTokens(text);
+    const tokens = names(text);
     const at = (u) => (t) => ({ uri: u, line: t.line, col: t.col });
     const line = position.line + 1;
 
-    // geo.area: the name in the imported file, and each geo.area here.
-    const imported = afterDot && qualifier ? symbols.find((s) => s.name === `${qualifier}.${word}` && s.uri !== uri) : null;
+    // A local: each place its variable is written.
+    const local = this.localAt(uri, line, start + 1);
+    if (local) return local.at.map(([l, c]) => ({ uri, line: l, col: c }));
+
+    // The places a top-level name of a text is written, where no local or
+    // member has its name.
+    const topLevel = (u, text, name) => {
+      const { bindings, members } = u === uri ? this.localsOf(uri) : locals(text);
+      const other = new Set([...bindings.filter((b) => b.name === name).flatMap((b) => b.at), ...members].map(([l, c]) => `${l}:${c}`));
+      return names(text).filter((t) => t.name === name && !t.afterDot && !other.has(`${t.line}:${t.col}`)).map(at(u));
+    };
+
+    // geo.area, or area after from geo import area: the name in the imported
+    // file, and each use here.
+    const imported = symbols.find((s) => !s.member && s.uri !== uri && s.name === (afterDot && qualifier ? `${qualifier}.${word}` : afterDot ? null : word));
     if (imported) {
-      const other = this.textOf(fileURLToPath(imported.uri));
+      const other = symbols.find((s) => s.uri === imported.uri && s.line === imported.line && s.name.endsWith(`.${word}`));
+      const alias = other?.name.slice(0, -word.length - 1);
       return [
-        ...tokens.filter((t) => t.name === word && t.afterDot && t.qualifier === qualifier).map(at(uri)),
-        ...identTokens(other).filter((t) => t.name === word && !t.afterDot).map(at(imported.uri)),
+        ...tokens.filter((t) => t.name === word && t.afterDot && t.qualifier === alias).map(at(uri)),
+        ...(symbols.some((s) => s.name === word && s.uri === imported.uri && !s.member) ? topLevel(uri, text, word) : []),
+        ...topLevel(imported.uri, this.textOf(fileURLToPath(imported.uri)), word),
       ];
     }
 
@@ -298,32 +333,22 @@ export class IndyLanguageServer {
       return found;
     }
 
-    // A local: in its own function only.
-    const item = enclosingItem(text, line);
-    if (declaredIn(text, word, item)) {
-      return tokens.filter((t) => t.name === word && !t.afterDot && t.line >= item.start && t.line <= item.end).map(at(uri));
-    }
-
-    // A top-level name of this file: everywhere it is not hidden by a local.
+    // A top-level name of this file.
     if (!symbols.some((s) => !s.member && s.name === word && s.uri === uri)) return null;
-    const hidden = new Map();
-    const shadowed = (t) => {
-      const it = enclosingItem(text, t.line);
-      if (!hidden.has(it.start)) hidden.set(it.start, declaredIn(text, word, it));
-      return hidden.get(it.start);
-    };
-    return tokens.filter((t) => t.name === word && !t.afterDot && !shadowed(t)).map(at(uri));
+    return topLevel(uri, text, word);
   }
 
   /** The signature of the call at a position, with the argument the cursor is at. */
   signatureHelp(uri, position) {
     const text = this.docs.get(uri) ?? "";
-    const call = callAt(text, position.line, position.character);
+    const before = text.split(/\r\n?|\n/).slice(0, position.line + 1);
+    before[position.line] = (before[position.line] ?? "").slice(0, position.character);
+    const call = callBefore(before.join("\n"));
     if (!call) return null;
     const all = [...this.index(uri), ...standardSymbols()];
     let label = null;
     let doc = "";
-    const typed = this.typeAt(uri, { line: call.line, character: call.col });
+    const typed = this.typeAt(uri, { line: call.line - 1, character: call.col - 1 });
     if (typed?.signature && typed.name === call.name) label = typed.signature;
     let found = null;
     if (call.afterDot && call.qualifier) {
@@ -351,10 +376,13 @@ export class IndyLanguageServer {
     const ranges = parameterRanges(label);
     // A method's self is the value before the dot, not an argument.
     const skip = call.afterDot && label.slice(...(ranges[0] ?? [0, 0])).trim() === "self" ? 1 : 0;
+    const shown = ranges.slice(skip);
+    // f(size: 3): the parameter named, wherever it is in the order.
+    const named = call.label ? shown.findIndex(([from, to]) => new RegExp(`^(mut )?${call.label.slice(0, 100)}:`).test(label.slice(from, to))) : -1;
     return {
-      signatures: [{ label, documentation: doc || undefined, parameters: ranges.slice(skip).map((r) => ({ label: r })) }],
+      signatures: [{ label, documentation: doc || undefined, parameters: shown.map((r) => ({ label: r })) }],
       activeSignature: 0,
-      activeParameter: Math.min(call.argument, Math.max(0, ranges.length - skip - 1)),
+      activeParameter: named >= 0 ? named : Math.min(call.argument, Math.max(0, shown.length - 1)),
     };
   }
 
@@ -461,6 +489,7 @@ export class IndyLanguageServer {
         return;
       case "textDocument/didClose":
         this.docs.delete(params.textDocument.uri);
+        this.locals.delete(params.textDocument.uri);
         this.notify("textDocument/publishDiagnostics", { uri: params.textDocument.uri, diagnostics: [] });
         return;
       case "textDocument/hover": {
@@ -474,7 +503,12 @@ export class IndyLanguageServer {
         }
         const found = this.lookup(uri, params.position).slice(0, 4);
         let typed = this.typeAt(uri, params.position);
-        if (!typed || (typed.name !== word && !typed.signature)) typed = this.declaredType(uri, params.position) ?? typed;
+        if (!typed || (typed.name !== word && !typed.signature)) {
+          // Where a pattern binds a name, the type is known at its uses.
+          const { start } = wordAt(text, params.position.line, params.position.character);
+          const local = this.localAt(uri, params.position.line + 1, start + 1);
+          typed = (local && this.localType(uri, local)) ?? typed;
+        }
         if (typed?.signature) {
           // The call as made, with its types filled in, and the comment above the method.
           const doc = found.find((s) => s.doc && (s.kind === "method" || s.kind === "function"))?.doc;
@@ -537,6 +571,7 @@ export class IndyLanguageServer {
             else if (s.member) push(s.name, s.kind === "field" ? 5 : s.kind === "variant" ? 20 : 2, s.detail.split("\n")[0]);
           }
         } else {
+          for (const b of this.localsInScope(uri, pos)) if (b.kind !== "label") push(b.name, b.kind === "type" ? 25 : 6, this.localType(uri, b)?.type);
           for (const k of KEYWORDS) push(k, 14);
           for (const [name, [detail]] of Object.entries(BUILTINS)) push(name, 3, detail);
           for (const s of all) if (!s.member && !s.name.includes(".")) push(s.name, s.kind === "function" ? 3 : s.kind === "struct" ? 22 : 6, s.detail.split("\n")[0]);
@@ -557,12 +592,24 @@ export class IndyLanguageServer {
         const text = this.docs.get(uri) ?? "";
         const { word } = wordAt(text, params.position.line, params.position.character);
         const newName = params.newName;
+        const refuse = (message) => this.send({ jsonrpc: "2.0", id, error: { code: -32602, message } });
         if (!/^[A-Za-z_]\w*$/.test(newName) || KEYWORDS.includes(newName)) {
-          return this.send({ jsonrpc: "2.0", id, error: { code: -32602, message: `'${newName}' is not a name Indy allows` } });
+          return refuse(`'${newName}' is not a name Indy allows`);
+        }
+        // A half-written item could hold a name that would be missed.
+        if (!this.localsOf(uri).complete) return refuse("fix the syntax error in this file first, then rename");
+        if (word === "self") return refuse("self is the value a method is called on, and has no other name");
+        const { start } = wordAt(text, params.position.line, params.position.character);
+        const local = this.localAt(uri, params.position.line + 1, start + 1);
+        if (local) {
+          // A name already there would take over some of its uses, or lose its own.
+          const [from] = local.at[0];
+          const other = this.localsOf(uri).bindings.find((b) => b !== local && b.name === newName && b.kind === local.kind && b.at[0][0] <= local.until && b.until >= from);
+          if (other) return refuse(`'${newName}' is already a name here, from line ${other.at[0][0]}`);
         }
         const found = this.occurrences(uri, params.position);
         if (!found?.length) {
-          return this.send({ jsonrpc: "2.0", id, error: { code: -32602, message: `'${word}' is not declared in this file, so it cannot be renamed here` } });
+          return refuse(`'${word}' is not declared in this file, so it cannot be renamed here`);
         }
         const changes = {};
         for (const o of found) {

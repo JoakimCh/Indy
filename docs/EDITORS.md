@@ -7,16 +7,16 @@ It gives you:
 - **Errors as you type**, from the compiler itself, with its exact words. An error in a file you import is shown in that file, with a note at the top of yours.
 - **Hover** over a variable or field shows its type, as the compiler worked it out: `xs: List[i32]`. Over a call it shows the function as called, with the types filled in: `fn List[i32].map[string](self, f: fn(i32) -> string) -> List[string]`. A name bound by a pattern, as in `let ((a, b), c) = ...`, `for (k, v) in pairs`, `let Point(x, y) = p`, or `Some(n) =>`, shows its type where it is bound too. A loop label shows the loop it names. Over a struct, enum, interface, or constant it shows the declaration. Each comes with the `#` comment written right above it, including for the methods of `List`, `Map`, `Option`, `Result`, and `string`.
 - **Go to definition** for names in the file, its modules, and the files it imports.
-- **Completion** of keywords and names, and after a `.` of what that value's type has: its fields and methods.
-- **Find references** and **rename**. A local is found in its own function only; a top-level name everywhere in the file that a local of the same name does not hide, and in the file it comes from when it is imported (`shapes.area`). A field, method, or variant belongs to a type: it is found where that type declares it, after each dot where the compiler found that type, and as a labeled argument (`Point(x: 1)`). A variant written alone in a pattern, as in `Circle(r) =>`, is the one of the enum matched, and `Shape.Circle` the one of `Shape`. Another type's member of the same name is left alone. A loop label is found with the `break` and `continue` that name it. Names inside `"\{...}"` count too. Library names such as `map` cannot be renamed.
-- **Signature help**: while you type a call, the function's parameters, with the one you are at marked. A method's `self` is left out, and a struct shows its fields as the parameters it is made from.
+- **Completion** of the variables in scope with their types, other names, and keywords, and after a `.` of what that value's type has: its fields and methods.
+- **Find references** and **rename**. A local is found in its own scope only, so two loops that each have an `i` are kept apart; a parameter is found in labeled arguments too (`f(size: 3)`). A top-level name is found everywhere in the file that a local of the same name does not hide, and in the file it comes from when it is imported (`shapes.area`, or `area` after `from shapes import area`). A rename to a name already taken in that scope is refused, and so is one in a file with a syntax error. A field, method, or variant belongs to a type: it is found where that type declares it, after each dot where the compiler found that type, and as a labeled argument (`Point(x: 1)`). A variant written alone in a pattern, as in `Circle(r) =>`, is the one of the enum matched, and `Shape.Circle` the one of `Shape`. Another type's member of the same name is left alone. A loop label is found with the `break` and `continue` that name it. Names inside `"\{...}"` count too. Library names such as `map` cannot be renamed.
+- **Signature help**: while you type a call, the function's parameters, with the one you are at marked, by its label if it has one. A method's `self` is left out, and a struct shows its fields as the parameters it is made from.
 - **Inlay hints**: the type the compiler gave each `let` that does not write it, as `let p: Point`.
 - **An outline** of the file's functions, structs, and enums.
 - **Formatting**, the same as `indy fmt`: two spaces per block, one space around binary operators and after commas and colons, none inside brackets or around `.` and `..`, and at most one blank line in a row. A line with a comment, or a statement that goes over several lines, keeps its own spacing and only gets its indent fixed. A file whose first line is `# fmt: off` is left as it is.
 
 The server needs Node.js 26 or newer and an Indy checkout. Nothing has to be installed with npm. In the commands below, replace `/path/to/Indy` with where your checkout is.
 
-Types come from the last time the file compiled far enough to say. While a line is half-written, the server uses what it learned before.
+Types come from the last time the file compiled far enough to say. While a line is half-written, the server uses what it learned before for the function it is in, and reads the rest of the file as it is.
 
 ## VS Code
 
@@ -39,7 +39,7 @@ New-Item -ItemType Junction -Path "$env:USERPROFILE\.vscode\extensions\indy-lang
 
 Open any `.indy` file. Format it with Format Document (Shift+Alt+F).
 
-The extension finds `scripts/indy.mjs` in the checkout it sits in. If you copy the extension somewhere else, set `indy.cliPath` to the full path of `scripts/indy.mjs`. If `node` on your PATH is older than 24, set `indy.nodePath` to a newer one.
+The extension finds `scripts/indy.mjs` in the checkout it sits in. If you copy the extension somewhere else, set `indy.cliPath` to the full path of `scripts/indy.mjs`. If `node` on your PATH is older than 26, set `indy.nodePath` to a newer one.
 
 ## Neovim
 

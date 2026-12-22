@@ -60,6 +60,8 @@ pub struct Parse
   line: i32
   col: i32
   errors: List[SyntaxError] = List[SyntaxError]()
+  # The items with no mistake in them, for an editor.
+  partial: Items? = null
 
 const MOST_ERRORS = 20
 
@@ -71,8 +73,8 @@ pub fn parse(source: string, file: i32 = 0) -> Parse
   let items = p.parse_program()
   if p.errors.len > 0
     let first = p.errors[0]
-    return Parse(null, first.message, first.line, first.col, p.errors)
-  Parse(items, p.error, p.error_line, p.error_col)
+    return Parse(null, first.message, first.line, first.col, p.errors, items)
+  Parse(items, p.error, p.error_line, p.error_col, partial: items)
 
 # ---- Tokens
 

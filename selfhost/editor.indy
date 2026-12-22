@@ -4,8 +4,8 @@
 import ast
 from ast import Span, span_line, span_col, Param, FnDef, StructDef, Bound, Items
 from assemble import json_string
-from lexer import Kind, lex
 from parser import parse
+from scopes import names_of
 
 fn type_list(types: List[ast.Type]) -> string
   types.map(fn(t) => type_text(t)).join(", ")
@@ -129,41 +129,24 @@ fn Outline.items(self, items: Items, pre: string)
   for v in items.vars
     self.add(pre + v.name, "variable", None, "mut \{v.name}\{typed(v.ty)}", self.comment(v.span), v.span, v.is_pub, false)
 
-# { symbols: [...], imports: [{ name, alias }] } for a source, or None when
-# it does not parse. A name in a module block is module.name.
-pub fn outline(source: string) -> string?
-  let Some(items) = parse(source).items else return null
+# { complete, symbols: [...], imports: [{ name, alias, names }] } for a
+# source. With a mistake in it, complete is false, and its other items are
+# given. A name in a module block is module.name.
+pub fn outline(source: string) -> string
+  let parsed = parse(source)
+  let items = parsed.partial ?? Items()
   let o = Outline(source.replace("\r\n", "\n").replace("\r", "\n").split("\n").to_list())
   o.items(items, "")
   for m in items.modules
     o.add(m.name, "module", None, "module \{m.name}", "", m.span, true, false)
     o.items(m.items, m.name + ".")
-  let imports = items.imports.map(fn(i) => "{\"name\":\{json_string(i.name)},\"alias\":\{json_string(i.alias)}}")
-  "{\"symbols\":[\{o.out.join(",")}],\"imports\":[\{imports.join(",")}]}"
-
-# The names of a piece of a source that starts at line:col, those inside
-# "\{...}" too. A piece that does not lex has none.
-fn names_from(source: string, line: i32, col: i32, out: List[string])
-  let t = lex(source)
-  if t.error.len > 0
-    return
-  for k in 0..t.kind.len
-    let kind = t.kind[k]
-    if kind == Kind.STRING
-      let at = i32(t.value[k])
-      let first = t.string_first[at]
-      for p in first..first + t.string_count[at]
-        if t.part_line[p] > 0
-          names_from(t.part_text[p], line + t.part_line[p] - 1, if t.part_line[p] == 1 then col + t.part_col[p] - 1 else t.part_col[p], out)
-      continue
-    if kind != Kind.IDENT
-      continue
-    let after_dot = k > 0 and t.kind[k - 1] == Kind.DOT
-    let qualifier = if after_dot and k > 1 and t.kind[k - 2] == Kind.IDENT then json_string(t.name(k - 2)) else "null"
-    out.push("{\"name\":\{json_string(t.name(k))},\"line\":\{line + t.line[k] - 1},\"col\":\{if t.line[k] == 1 then col + t.col[k] - 1 else t.col[k]},\"afterDot\":\{after_dot},\"qualifier\":\{qualifier}}")
+  let imports = items.imports.map(fn(i) => "{\"name\":\{json_string(i.name)},\"alias\":\{json_string(i.alias)},\"names\":[\{(i.names ?? List[string]()).map(fn(n) => json_string(n)).join(",")}]}")
+  "{\"complete\":\{parsed.items != null},\"symbols\":[\{o.out.join(",")}],\"imports\":[\{imports.join(",")}]}"
 
 # Every name written in a source: [{ name, line, col, afterDot, qualifier }].
 pub fn written_names(source: string) -> string
   let out = List[string]()
-  names_from(source, 1, 1, out)
+  for w in names_of(source)
+    let qualifier = if let q = w.qualifier then json_string(q) else "null"
+    out.push("{\"name\":\{json_string(w.name)},\"line\":\{w.line},\"col\":\{w.col},\"afterDot\":\{w.after_dot},\"qualifier\":\{qualifier}}")
   "[\{out.join(",")}]"
