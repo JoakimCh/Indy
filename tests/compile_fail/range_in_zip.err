@@ -1,0 +1,1 @@
+zip expects List[U], got Range. Make it a List with .to_list()

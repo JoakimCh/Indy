@@ -212,6 +212,8 @@ fn Parser.foreign(self, k: i32) -> string
   if kind == Kind.IF and before != Kind.NEWLINE
     return "a choice between two values is written `if a then b else c`, with the condition first"
   if kind == Kind.IDENT and before == Kind.IDENT and self.name(k - 1) == "new"
+    if self.kind(k + 1) == Kind.LBRACK
+      return "an array is made without new: \{self.name(k)}[n] is n zeros"
     return "a struct is made without new: \{self.name(k)}(...)"
   if kind == Kind.LET and before == Kind.AND
     return "two values are tested together as a tuple: if let (Some(a), Some(b)) = (x, y)"

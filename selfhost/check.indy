@@ -453,7 +453,10 @@ pub fn no_value_hint(e: Node) -> string
   if e.kind != K.Call
     return ""
   let callee = e.callee()
-  if callee.kind == K.Member and callee.name in ["sort", "sort_by", "sort_by_key", "reverse", "shuffle", "dedup", "push", "insert", "clear", "extend", "swap", "fill"]
+  if callee.kind == K.Member and callee.name in ["sort", "sort_by", "sort_by_key", "reverse"]
+    let copy = if callee.name == "reverse" then "reversed" else "sorted\{callee.name[4..]}"
+    return "; .\{callee.name}() changes the list itself and gives nothing back; .\{copy}() gives a new one"
+  if callee.kind == K.Member and callee.name in ["shuffle", "dedup", "push", "insert", "clear", "extend", "swap", "fill"]
     return "; .\{callee.name}() changes what it is called on and gives nothing back: call it on a line of its own first"
   NO_VALUE_HINT
 

@@ -1,0 +1,2 @@
+pub fn main()
+  (0..4).push(3)

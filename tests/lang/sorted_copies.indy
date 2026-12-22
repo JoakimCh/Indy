@@ -1,0 +1,12 @@
+# sorted, sorted_by, sorted_by_key and reversed leave the list alone.
+pub fn main()
+  let xs = [3, 1, 2].to_list()
+  print(xs.sorted())
+  print(xs.sorted_by(fn(a, b) => a > b))
+  print([3, 1, 2].sorted_by_key(fn(x) => -x))
+  print(xs.reversed())
+  print([1, 2].reversed())
+  print(xs)
+  let empty: List[string] = []
+  print(empty.sorted())
+  print("listen".split("").sorted().join(""))

@@ -1,3 +1,4 @@
 pub fn main()
   let xs = [3, 1].to_list()
-  print(xs.sorted())
+  let ys = xs.reverse()
+  print(ys)

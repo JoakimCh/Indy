@@ -1,0 +1,3 @@
+pub fn main()
+  let s = ["b", "a", "b"].to_set()
+  s.push("c")

@@ -5,7 +5,7 @@
 # hand-written code.
 import ast
 from ast import Span
-from types import Type, type_name, type_key, type_equals, unwrap_nullable
+from types import Type, type_name, values_only, type_key, type_equals, unwrap_nullable
 from builtins import FuncInfo, ParamInfo
 from node import Node, K
 from ctx import Ctx, FnNode, err, attempt
@@ -162,7 +162,7 @@ fn Unifier.unify(self, node: ast.Type, t: Type, soft: bool)
 fn Unifier.fail(self, node: ast.Type, t: Type, soft: bool)
   if soft
     return
-  err("\{self.label} expects \{describe(node)}, got \{type_name(t)}", self.span)
+  err("\{self.label} expects \{describe(node)}, got \{type_name(t)}\{if values_only(t) and describe(node).starts_with("List[") then ". Make it a List with .to_list()" else ""}", self.span)
 
 pub fn describe(node: ast.Type) -> string
   match node

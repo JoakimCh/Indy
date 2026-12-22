@@ -1,0 +1,3 @@
+pub fn main()
+  for i, (a, b) in (0..3).zip(3..6)
+    print("\{i} \{a} \{b}")

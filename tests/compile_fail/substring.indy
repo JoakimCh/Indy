@@ -1,0 +1,2 @@
+pub fn main()
+  print("abc".substring(0, 2))

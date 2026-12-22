@@ -265,6 +265,8 @@ pub fn conversion_hint(from: Type, to: Type) -> string
     if type_name(element) == list
       return ". Make it a List with .to_list()"
     return if from_lists(element, list) then ". Write the type where it is made: let xs: \{type_name(to)} = ..." else ""
+  if list.len > 0 and values_only(from)
+    return ". Make it a List with .to_list()"
   if let Array(element, _) = to and list_of(from) == type_name(element)
     return ". Make it an array with .to_array()"
   if not is_numeric(from) or not is_numeric(to) or kind_name(from) == kind_name(to)
@@ -276,6 +278,9 @@ pub fn conversion_hint(from: Type, to: Type) -> string
 pub fn mix_hint(a: Type, b: Type) -> string
   let order = ["i32", "u32", "i64", "u64", "f32", "f64"]
   if order.index_of(kind_name(a)) < order.index_of(kind_name(b)) then conversion_hint(a, b) else conversion_hint(b, a)
+
+# A range or a Set: values one after another, though it is no List.
+pub fn values_only(t: Type) -> bool => if let Struct(name) = t then name == "$std.Range" or name.starts_with("$std.Set[") else false
 
 # "i32" for List[i32], and "" for what is no List.
 fn list_of(t: Type) -> string

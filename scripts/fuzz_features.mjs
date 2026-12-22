@@ -1506,7 +1506,10 @@ export const featureMethods = {
       } else {
         const v = this.fresh("k");
         const m = this.pick([1, 3, 7]);
-        this.line(depth, `${xs}.sort_by_key(fn(${v}) => ${v} & ${m})`, `${xs}.sort((p, q) => (p & ${m}) - (q & ${m}));`);
+        const how = this.below(3);
+        if (how === 0) this.line(depth, `${xs}.sort_by_key(fn(${v}) => ${v} & ${m})`, `${xs}.sort((p, q) => (p & ${m}) - (q & ${m}));`);
+        else if (how === 1) this.line(depth, `${xs}.extend(${xs}.sorted_by_key(fn(${v}) => ${v} & ${m}).take(2))`, `${xs}.push(...[...${xs}].sort((p, q) => (p & ${m}) - (q & ${m})).slice(0, 2));`);
+        else this.line(depth, `${xs}.extend(${xs}.sorted().reversed().take(2))`, `${xs}.push(...[...${xs}].sort((p, q) => q - p).slice(0, 2));`);
       }
       // Show what the change did.
       if (!flags.inHelper && this.chance(0.5)) this.line(depth, `print(${xs})`, `print(showList(${xs}));`);

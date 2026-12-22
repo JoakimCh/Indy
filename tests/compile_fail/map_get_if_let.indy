@@ -1,0 +1,4 @@
+pub fn main()
+  let m: Map[string, i32] = [("a", 1)]
+  if let x = m.get("a")
+    print(x)

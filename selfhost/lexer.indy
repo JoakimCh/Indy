@@ -731,7 +731,7 @@ pub fn lex_from(source: string, first_line: i32, first_col: i32, fragment: bool,
         else
           kind = Kind.CARET
     if kind == Kind.EOF
-      let hint = if src.at(i) == '{' and holds_value(src, i) then ": a Map is made of pairs, [(key, value)], where its type is known, and a struct is Name(field: value)" else foreign_character(src.at(i))
+      let hint = if src.at(i) == '{' and holds_value(src, i) then ": a Map is made of pairs, [(key, value)], where its type is known, and a struct is Name(field: value)" elif src.at(i) == ';' and delims.len > 0 then ": n of one value are [value].repeat(n), a List, and i32[n] is an array of n zeros" else foreign_character(src.at(i))
       return t.fail("unexpected character '\{src[i..i + 1]}'\{hint}", start_line, start_col)
     if kind in [Kind.RPAREN, Kind.RBRACK] and delims.len > 0
       if delims.last() == ch

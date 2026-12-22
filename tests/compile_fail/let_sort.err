@@ -1,0 +1,1 @@
+initializer must produce a value; .reverse() changes the list itself and gives nothing back; .reversed() gives a new one

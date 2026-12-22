@@ -904,9 +904,10 @@ print((0..10).contains(10))   # false
 | `r.len` | how many numbers it has |
 | `r.get(i)`, `r[i]` | the number at `i`; past the end stops the program |
 | `r.contains(x)` | whether `x` is one of its numbers |
-| `r.to_list()` | a `List[i32]` of its numbers; for `map` or `reduce`, start here |
+| `r.to_list()` | a `List[i32]` of its numbers; the other methods of `List` that leave it as it is, such as `zip`, make one by themselves |
 | `r.map(f)`, `r.filter(keep)`, `r.sum()`, `r.each(f)` | as on a `List`: `(0..n).map(fn(_) => [0].repeat(n))` is a square of zeros |
-| `r.any(test)`, `r.all(test)`, `r.count(test)` | as on a `List` |
+| `r.any(test)`, `r.all(test)`, `r.count(test)`, `r.find(test)`, `r.reduce(start, f)` | as on a `List` |
+| `r.take_while(test)` | the numbers before the first that fails `test`, as a range |
 | `r.rev()` | the same numbers, last first |
 
 A step of `0` stops the program when the range is made, and so does a range of more than 2,147,483,647 numbers.
@@ -1426,10 +1427,12 @@ let sale: Map[string, i32] = [..prices, ("tea", 1)]
 | `xs.min()`, `xs.max()` | the smallest or largest value, by `<`. Stops the program on an empty list. |
 | `xs.min_by_key(key)`, `xs.max_by_key(key)` | the first value whose `key(x)` is smallest or largest |
 | `xs.sort_by_key(key)` | sorts by `key(x)`, smallest first, working out each key once. Equal keys keep their order. |
+| `xs.sorted()`, `xs.sorted_by(less)`, `xs.sorted_by_key(key)`, `xs.reversed()` | a new `List` in that order; `xs` stays as it is |
 | `xs + ys` | a new `List` of the values of `xs`, then those of `ys` |
 | `xs.extend(ys)` | adds the values of `ys` at the end of `xs` |
 | `xs.copy()` | a new `List` of the same values; `let ys = xs` is the same list under two names |
 | `xs.take(n)`, `xs.skip(n)` | a new `List` of the first `n` values, or of all but the first `n` |
+| `xs.take_while(test)`, `xs.skip_while(test)` | a new `List` of the values before the first that fails `test`, or of those from it on |
 | `xs.repeat(n)` | a new `List` of the values `n` times over: `[0].to_list().repeat(8)` |
 | `xs.swap(i, j)` | swaps the values at `i` and `j` |
 | `xs.dedup()` | removes each value equal to the one before it, so a sorted list keeps one of each |
@@ -1498,7 +1501,7 @@ for v in seen
 | `s == other` | whether both hold the same values, in any order |
 | `s.remove(v)` | takes `v` out; `true` if it was there |
 | `s.clear()` | removes every value |
-| `s.values()` | a `List` of the values |
+| `s.values()`, `s.to_list()` | a `List` of the values. A method of `List` that leaves it as it is works on a set too: `s.sorted()`, `s.map(f)`. |
 | `s.any(test)`, `s.all(test)`, `s.count(test)`, `s.find(test)` | as on a `List` |
 | `s.copy()` | a new `Set` of the same values |
 | `s.union(t)`, `s.intersect(t)`, `s.difference(t)` | a new `Set` of the values in either, in both, or in `s` but not `t` |

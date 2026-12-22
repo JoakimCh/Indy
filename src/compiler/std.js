@@ -1151,6 +1151,27 @@ pub fn List[T].sort_by_key[K](self, key: fn(T) -> K)
     sorted[i] = self._items[order._items[i]]
   self._items = sorted
 
+# Sorted or turned around, as a new List.
+pub fn List[T].sorted(self) -> List[T]
+  let out = self.copy()
+  out.sort()
+  out
+
+pub fn List[T].sorted_by(self, less: fn(T, T) -> bool) -> List[T]
+  let out = self.copy()
+  out.sort_by(less)
+  out
+
+pub fn List[T].sorted_by_key[K](self, key: fn(T) -> K) -> List[T]
+  let out = self.copy()
+  out.sort_by_key(key)
+  out
+
+pub fn List[T].reversed(self) -> List[T]
+  let out = self.copy()
+  out.reverse()
+  out
+
 pub fn List[T].extend(self, other: List[T])
   let n = other.len
   for i in 0..n
@@ -1190,6 +1211,19 @@ pub fn List[T].swap(self, i: i32, j: i32)
 # The first n values, or all of them if there are fewer.
 pub fn List[T].take(self, n: i32) -> List[T]
   self.slice(0, max(0, min(n, self.len)))
+
+# The values before the first that fails test, and those from it on.
+pub fn List[T].take_while(self, test: fn(T) -> bool) -> List[T]
+  mut n = 0
+  while n < self.len and test(self._items[n])
+    n += 1
+  self.slice(0, n)
+
+pub fn List[T].skip_while(self, test: fn(T) -> bool) -> List[T]
+  mut n = 0
+  while n < self.len and test(self._items[n])
+    n += 1
+  self.slice(n, self.len)
 
 # All but the first n values.
 pub fn List[T].skip(self, n: i32) -> List[T]
@@ -1748,6 +1782,27 @@ pub fn Range.count(self, test: fn(i32) -> bool) -> i32
     if test(x)
       n += 1
   n
+
+pub fn Range.reduce[A](self, start: A, f: fn(A, i32) -> A) -> A
+  mut acc = start
+  for x in self
+    acc = f(acc, x)
+  acc
+
+pub fn Range.find(self, test: fn(i32) -> bool) -> Option[i32]
+  for x in self
+    if test(x)
+      return Some(x)
+  None
+
+# The numbers before the first that fails test.
+pub fn Range.take_while(self, test: fn(i32) -> bool) -> Range
+  mut n = 0
+  for x in self
+    if not test(x)
+      break
+    n += 1
+  Range(self.start, self.step, n)
 
 # The same numbers, last first.
 pub fn Range.rev(self) -> Range

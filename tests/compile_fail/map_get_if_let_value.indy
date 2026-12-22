@@ -1,0 +1,3 @@
+pub fn main()
+  let m: Map[string, i32] = [("a", 1)]
+  let y = if let x = m.get("a") then x else 0

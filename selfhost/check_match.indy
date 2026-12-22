@@ -37,10 +37,10 @@ pub fn Env.check_match(self, node: Node) -> Type
   let subject = self.type_of(subject_expr)
   let is_enum = enum_of(subject, ctx) != null
   let is_tuple = subject is Tuple
+  let arms = node.arms()
+  if not is_enum and arms.len > 0 and arms[0].patterns().len > 0 and arms[0].patterns()[0].kind == K.PVariant and arms[0].patterns()[0].flag2
+    err("if let expects an Option or a nullable value, got \{type_name(subject)}\{self.find_hint(subject_expr)}", subject_expr.span)
   if not matchable(subject) and not is_enum and not is_tuple and item_type(subject, ctx) == null
-    let arms = node.arms()
-    if arms.len > 0 and arms[0].patterns().len > 0 and arms[0].patterns()[0].kind == K.PVariant and arms[0].patterns()[0].flag2
-      err("if let expects an Option or a nullable value, got \{type_name(subject)}", subject_expr.span)
     err("match works on integers, bool, string, enums, tuples, lists and arrays, not \{type_name(subject)}", subject_expr.span)
   node.rtype = subject
   for arm in node.arms()
@@ -51,6 +51,12 @@ pub fn Env.check_match(self, node: Node) -> Type
       self.with_pattern(arm, subject, fn(e: Env) => e.check_guard(guard))
   warn_of_dead_arms(node.arms(), subject, ctx)
   subject
+
+# if let x = m.get(k): a Map's get is for a key that is there.
+pub fn Env.find_hint(self, e: Node) -> string
+  if e.kind != K.Call or e.callee().kind != K.Member or e.callee().name != "get"
+    return ""
+  if type_name(self.type_of(e.callee().object())).starts_with("Map[") then "; .find(key) gives one, and .get(key) stops the program when the key is missing" else ""
 
 # The patterns of an arm that has several name the same values, of the same
 # types: the arm runs with those of the first that fits.
@@ -222,8 +228,6 @@ fn names_once(p: Node, span: Span)
 fn check_variant_pattern(p: Node, subject: Type, ctx: Ctx, span: Span)
   let at = span_or(p.span, span)
   let info = enum_of(subject, ctx) else
-    if p.flag2
-      err("if let expects an Option or a nullable value, got \{type_name(subject)}", at)
     if p.name in ["Some", "None"]
       err("\{p.name} matches an Option or a nullable value; this is \{type_name(subject)}", at)
     err("'\{p.name}' is not a pattern here; match \{type_name(subject)} against literals or _", at)

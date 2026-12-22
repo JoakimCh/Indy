@@ -266,9 +266,8 @@ fn member_hint(name: string, t: Type, ctx: Ctx) -> string
     return "; \{defs[0].short_name} has one for types with \{bad.wanted}"
   if name in ["is_empty", "isEmpty", "empty"] and "len" in fields
     return "; write .len == 0"
-  if name in ["reversed", "sorted"] and t is Struct and member_names(t, ctx).contains("sort")
-    let there = if name == "sorted" then "sort" else "reverse"
-    return "; .\{there}() changes the list itself: \{there} a .copy() to keep this one"
+  if name in ["substring", "substr", "slice"] and t == Type.Str
+    return "; part of a text is s[a..b]"
   if let hit = closest(name, member_names(t, ctx))
     return if hit in fields then "; did you mean .\{hit}?" else "; did you mean .\{hit}()?"
   if name in ["copy", "clone", "dup", "with"] and let Struct(n) = t
@@ -347,6 +346,11 @@ fn old_conversion(name: string) -> string
 # List's methods that change its length: an array's is fixed.
 fn grows(name: string) -> bool
   name in ["push", "pop", "clear", "truncate", "insert", "remove", "extend", "dedup"]
+
+# A method of List that leaves the list as it is.
+fn gives_list(name: string, ctx: Ctx) -> bool
+  let table = ctx.generic_methods.find("$std.List") else return false
+  table.has(name) and not name.starts_with("_") and not grows(name) and not name in ["sort", "sort_by", "sort_by_key", "reverse", "swap", "set"]
 
 # xs.map(f) on an array is the List's, on a List around the array itself.
 # sort and its kin write back into the array.
@@ -465,6 +469,14 @@ fn Env.resolve_call(self, expr: Node) -> Target
           return self.resolve_call(expr)
         if find_method(t, callee.name, ctx, 0) == null and self.list_method_on_array(expr, element)
           return self.resolve_call(expr)
+      if values_only(t) and find_method(t, callee.name, ctx, 0) == null and (gives_list(callee.name, ctx) or callee.name == "to_list")
+        # (0..n).zip(xs), names.sorted(): what a List has and a range or a
+        # Set does not.
+        if callee.name == "to_list"
+          callee.name = "values"
+        else
+          callee.a = call(member(obj, if t == Type.Struct("$std.Range") then "to_list" else "values", expr.span), [], expr.span)
+        return self.resolve_call(expr)
       if let m = find_method(t, callee.name, ctx, span_or(callee.span, expr.span))
         # A library's _methods are its own.
         if callee.name.starts_with("_") and not callee.internal and m.module_name.starts_with("$") and not ctx.current_module.starts_with("$")
