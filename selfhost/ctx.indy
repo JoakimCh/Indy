@@ -7,7 +7,7 @@
 # attempt catches the panic: a panic with no error recorded is a bug in the
 # compiler, and goes on up.
 import ast
-from ast import Span, FnDef, span_line, span_col
+from ast import Span, FnDef, span_file, span_line, span_col
 from types import Type, type_name, unwrap_nullable
 from tables import Tables, StructInfo
 from builtins import FuncInfo
@@ -174,6 +174,18 @@ pub struct Ctx
   node_counts: Map[string, i32] = Map[string, i32]()
   # The stand-ins for type parameters made so far.
   placeholder_count: i32 = 0
+  # The program's file paths, by the number spans carry.
+  files: List[string] = List[string]()
+
+# The name of the file a span is in, without its folders, or None: the
+# library's, or a source with no file.
+pub fn Ctx.file_of(self, span: Span) -> string?
+  let i = span_file(span)
+  if i >= self.files.len or self.files[i].len == 0
+    return None
+  let path = self.files[i]
+  let cut = max(path.find_last("/"), path.find_last("\\"))
+  path[cut + 1..]
 
 # What a call calls: a function (a method, with its receiver), a variant of
 # an enum, a function value, or a struct written like a call.

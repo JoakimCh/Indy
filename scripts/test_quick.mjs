@@ -46,6 +46,7 @@ const SUITES = [
   ["selfhost_fuzz", "scripts/test_selfhost_compile.mjs", "--all", "--fuzz", "40"],
   ["selfhost_mutants", "scripts/test_selfhost_compile.mjs", "--mutants", "200"],
   ["selfhost_build", "scripts/test_selfhost_build.mjs"],
+  ["wasm_compiler", "scripts/test_wasm_compiler.mjs"],
   ["generated", "scripts/test_generated.mjs"],
   ["host", "scripts/test_host.mjs"],
   ["lsp", "scripts/test_lsp.mjs"],

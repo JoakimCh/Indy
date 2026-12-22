@@ -225,8 +225,6 @@ pub struct St
   non_neg_locals: Set[i32] = Set[i32]()
   range_locals: Map[i32, Range] = Map[i32, Range]()
   self_name: string = ""
-  # The file the function is in, for the lines its code is marked with.
-  file: string? = None
   # The names of for loops' own variables, which cannot be assigned.
   loop_vars: Set[string] = Set[string]()
   # A lambda's body: a break in it cannot reach a loop around the lambda.

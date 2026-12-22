@@ -2,7 +2,7 @@
 
 This tutorial builds one small program, a reading list, one idea at a time. Each step is a whole program you can run. The [language guide](LANGUAGE.md) has every detail; this page is the path through it.
 
-You need Node.js 22 or newer and this repository. Save a step as `books.indy` and run it:
+You need Node.js 24 or newer and this repository. Save a step as `books.indy` and run it:
 
 ```bash
 node scripts/indy.mjs run books.indy

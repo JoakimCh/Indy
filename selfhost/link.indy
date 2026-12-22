@@ -56,11 +56,16 @@ pub struct Program
   known: Map[string, Map[string, string]] = Map[string, Map[string, string]]()
   main_memory: MemoryDef? = null
   memories: List[MemoryDef] = List[MemoryDef]()
+  # The path of each file, by the number its spans carry: the entry file's
+  # first, "" when it has none.
+  files: List[string] = List[string]()
 
 pub struct LinkResult
   program: Program?
   error: string = ""
   span: Span = 0
+  # The paths of the files read, by span file, as Program.files.
+  files: List[string] = List[string]()
 
 # The linker's state: the first error stops it.
 struct Linker
@@ -68,8 +73,8 @@ struct Linker
   error: string = ""
   span: Span = 0
   entry: string = ""
-  # The span file of the last file imported; the entry file's is 0.
-  files: i32 = 0
+  # The paths of the files read, by span file: the entry file's is 0.
+  files: List[string] = List[string]()
   known: Map[string, Map[string, string]] = Map[string, Map[string, string]]()
 
 fn Linker.fail(self, message: string, span: Span) -> bool
@@ -223,7 +228,7 @@ fn Linker.parse_text(self, source: string, file: i32) -> Items?
   let result = parse(source, file)
   if let items = result.items
     return items
-  self.fail(result.error, span_of(result.line, result.col, result.col + 1))
+  self.fail(result.error, span_of(result.line, result.col, result.col + 1, file))
   None
 
 fn has_alias(seen: List[Loaded], alias: string) -> bool
@@ -269,8 +274,8 @@ fn Linker.load_imports(self, items: Items, file: string, stack: List[string], se
       self.fail("cannot read module '\{im.name}' (\{im.name}.indy next to the importer, or in lib/)", im.span)
       return
     stack.push(path)
-    self.files += 1
-    let parsed = self.parse_text(source ?? "", self.files)
+    self.files.push(path)
+    let parsed = self.parse_text(source ?? "", self.files.len - 1)
     if parsed == null
       return
     let loaded = parsed ?? Items()
@@ -371,8 +376,8 @@ pub fn link(items: Items, options: LinkOptions) -> LinkResult
   let l = Linker(options)
   let program = l.link_program(items)
   if l.failed()
-    return LinkResult(null, l.error, l.span)
-  LinkResult(program)
+    return LinkResult(null, l.error, l.span, l.files)
+  LinkResult(program, files: l.files)
 
 fn Linker.link_program(self, items: Items) -> Program?
   let options = self.options
@@ -403,6 +408,7 @@ fn Linker.link_program(self, items: Items) -> Program?
   let stack = List[string]()
   if options.file.len > 0
     stack.push(options.file)
+  self.files.push(options.file)
   self.load_imports(items, options.file, stack, seen)
   if self.failed()
     return None
@@ -431,7 +437,7 @@ fn Linker.link_program(self, items: Items) -> Program?
         return None
   if not self.add_library(modules, "$std")
     return None
-  let p = Program(entry, main_memory: items.main_memory, memories: items.memories)
+  let p = Program(entry, main_memory: items.main_memory, memories: items.memories, files: self.files)
   p.funcs.extend(items.funcs)
   p.structs.extend(items.structs)
   p.aliases.extend(items.aliases)

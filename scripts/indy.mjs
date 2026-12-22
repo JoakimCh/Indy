@@ -14,11 +14,16 @@ import { parseArgs } from "node:util";
 import { compile, COMPILE_OPTIONS, instantiateIndy, runMain, describeError } from "../src/indy.js";
 import { formatIndy } from "../src/compiler/format.js";
 
+// Every command that compiles takes --js: compile with the JavaScript
+// compiler, not the one built to Wasm.
+const js = { js: { type: "boolean" } };
+
 const commandOptions = {
-  run: {},
-  test: { filter: { type: "string" } },
-  check: {},
+  run: { ...js },
+  test: { filter: { type: "string" }, ...js },
+  check: { ...js },
   compile: {
+    ...js,
     out: { type: "string", short: "o" },
     wat: { type: "boolean" },
     "no-meta": { type: "boolean" },
@@ -27,7 +32,7 @@ const commandOptions = {
     small: { type: "boolean" },
     stdout: { type: "boolean" },
   },
-  build: { "out-dir": { type: "string" }, "no-map": { type: "boolean" }, debug: { type: "boolean" }, small: { type: "boolean" } },
+  build: { "out-dir": { type: "string" }, "no-map": { type: "boolean" }, debug: { type: "boolean" }, small: { type: "boolean" }, ...js },
   fmt: {
     write: { type: "boolean", short: "w" },
     check: { type: "boolean" },
@@ -72,14 +77,21 @@ Commands:
       -w, --write             Write files in place
       --check                 Exit 1 if any file would change
 
+Every command that compiles uses the Indy compiler built to Wasm, which is
+built from selfhost/ the first time and kept in .cache/. --js compiles with
+the JavaScript compiler instead; both make the same bytes.
+
 Meta JSON (optional; host loadWasm can use it without inspecting the module):
   { "neededEnv": ["print_str"], "exports": ["main", "..."], "bytes": 248 }
 `);
 }
 
+// The compiler in use: the Wasm one, unless --js.
+let compiler = { compile };
+
 function compileFile(file, { tests = false, debug = false, small = false, sourceMapUrl } = {}) {
   const source = readFileSync(file, "utf8");
-  const result = compile(source, {
+  const result = compiler.compile(source, {
     file: resolve(file),
     readFile: (p) => readFileSync(p, "utf8"),
     tests,
@@ -313,6 +325,10 @@ function formatFiles(files, { write, check }) {
 }
 
 async function main([cmd, ...args]) {
+  if (typeof process.versions.node === "string" && !process.versions.deno && !process.versions.bun && parseInt(process.versions.node, 10) < 24) {
+    console.error(`Indy needs Node.js 24 or newer; this is ${process.versions.node}.`);
+    return 1;
+  }
   if (!cmd || cmd === "--help" || cmd === "-h") {
     usage();
     return cmd ? 0 : 1;
@@ -339,6 +355,10 @@ async function main([cmd, ...args]) {
     const multiple = cmd === "check" || cmd === "fmt" || cmd === "test";
     if (!file || (!multiple && positionals.length !== 1)) {
       throw new Error(`'${cmd}' expects ${multiple ? "one or more input files or directories" : "one input file"}.`);
+    }
+    if (cmd !== "fmt" && !values.js && process.env.INDY_COMPILER !== "js") {
+      const { loadCompiler } = await import("./wasm_compiler.mjs");
+      compiler = await loadCompiler();
     }
     if (cmd === "check") return checkFiles(indyFiles(positionals));
     if (cmd === "fmt") return formatFiles(indyFiles(positionals), values);

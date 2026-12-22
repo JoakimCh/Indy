@@ -342,7 +342,7 @@ export async function compileModule(bytes) {
 }
 
 /**
- * Fallback for engines without native `importedStringConstants` (e.g. Node 22).
+ * Fallback for engines without native `importedStringConstants`.
  * Import field name → JS string. Engines that honor compileOptions ignore this entry.
  */
 export function stringConstantImports() {

@@ -143,8 +143,6 @@ pub struct Func
   body: List[Ins] = List[Ins]()
   # The locals after the parameters, which the assembler reads.
   locals: List[Local] = List[Local]()
-  # The parameters' names, for the name section.
-  param_names: List[string?] = List[string?]()
   type_idx: i32 = -1
   # Every local, the parameters first: what the passes read and change.
   all_locals: List[Local] = List[Local]()

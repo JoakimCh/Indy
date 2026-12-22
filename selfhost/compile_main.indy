@@ -1,7 +1,7 @@
 # The compiler from source text to module bytes, for
 # scripts/test_selfhost_compile.mjs: what it makes of a program is compared
 # with what the JavaScript compiler makes.
-from ast import span_file, span_line, span_col
+from ast import FnDef, span_of, span_file, span_line, span_col, span_end
 from parser import parse
 from link import LinkOptions, link
 from types import reset_types
@@ -9,16 +9,13 @@ from analyze import analyze
 from ctx import make_ctx, CheckError, attempt
 from lower_module import lower_module
 from assemble import assemble, AssembleOptions
+from ir import LineMark, Module
+from emit_wat import emit_wat
 from generic_check import check_generic_bodies
 from link import Program
 
 extern fn read_file(path: string) -> string?
 extern fn library_source(name: string) -> string
-
-mut out: Bytes = Bytes()
-
-fn error_text(e: CheckError) -> string
-  "error \{span_line(e.span)}:\{span_col(e.span)}: \{e.message}"
 
 fn has_user_generics(program: Program) -> bool
   for f in program.funcs
@@ -52,20 +49,52 @@ fn before(a: CheckError, b: CheckError, files: List[i32]) -> bool
   let lb = span_line(b.span)
   la < lb or (la == lb and span_col(a.span) < span_col(b.span))
 
-# Compiles a program: "ok" with the bytes kept for byte_at, or its first
-# error as "error L:C: message". optimize: 0 none, 1 speed, 2 size.
-export fn compile_text(source: string, file: string, tests: bool, lib_dir: string, optimize: i32) -> string
+# What the last compile made: the module's bytes, where its lines start,
+# its imports from env, its exports and its tests; or its errors, in the
+# order they are reported.
+mut out: Bytes = Bytes()
+mut errors: List[CheckError] = List[CheckError]()
+mut files: List[string] = List[string]()
+mut marks: List[LineMark] = List[LineMark]()
+# The files the marks name, numbered as mark_file meets them.
+mut mark_files: List[string] = List[string]()
+mut mark_index: Map[string, i32] = Map[string, i32]()
+mut env: List[string] = List[string]()
+mut exported: List[string] = List[string]()
+mut tests: List[FnDef] = List[FnDef]()
+mut made: Module? = None
+
+fn fail(e: CheckError, paths: List[string]) -> i32
+  errors = [e].to_list()
+  files = paths
+  1
+
+# Compiles a program, and gives how many errors it has: 0 when it made a
+# module. optimize: 0 none, 1 speed, 2 size. debug adds the name section,
+# and map_url, unless it is "", a sourceMappingURL section.
+export fn compile_program(source: string, file: string, with_tests: bool, lib_dir: string, optimize: i32, debug: bool, map_url: string) -> i32
   reset_types()
   out = Bytes()
+  errors = List[CheckError]()
+  files = [file].to_list()
+  marks = List[LineMark]()
+  env = List[string]()
+  exported = List[string]()
+  tests = List[FnDef]()
+  made = None
+  mark_files = List[string]()
+  mark_index = Map[string, i32]()
   let parsed = parse(source)
-  let Some(items) = parsed.items else return "error \{parsed.line}:\{parsed.col}: \{parsed.error}"
-  let options = LinkOptions(file: file, tests: tests, lib_dir: lib_dir, read: fn(path) => read_file(path), library: fn(name) => library_source(name))
+  let Some(items) = parsed.items else return fail(CheckError(parsed.error, span_of(parsed.line, parsed.col, parsed.col + 1)), files)
+  let options = LinkOptions(file: file, tests: with_tests, lib_dir: lib_dir, read: fn(path) => read_file(path), library: fn(name) => library_source(name))
   let result = link(items, options)
-  let Some(program) = result.program else return "error \{span_line(result.span)}:\{span_col(result.span)}: \{result.error}"
+  let Some(program) = result.program else return fail(CheckError(result.error, result.span), result.files)
+  files = program.files
   let a = analyze(program)
   if a.failed()
-    return "error \{span_line(a.tables.span)}:\{span_col(a.tables.span)}: \{a.tables.error}"
+    return fail(CheckError(a.tables.error, a.tables.span), files)
   let ctx = make_ctx(a)
+  ctx.files = program.files
   # An error outside any one function stops the whole module.
   let known = List[CheckError]()
   match attempt(fn() => lower_module(program, ctx, optimize > 0, optimize == 2))
@@ -74,30 +103,122 @@ export fn compile_text(source: string, file: string, tests: bool, lib_dir: strin
       # Assembled before the generic bodies are checked: that check makes
       # types of its own.
       if known.len == 0
-        out = assemble(lowered.ir, AssembleOptions()).bytes
+        let assembled = assemble(lowered.ir, AssembleOptions(names: debug, source_map_url: map_url))
+        out = assembled.bytes
+        marks = assembled.lines
+        made = lowered.ir
+        for im in lowered.ir.imports
+          if im.mod_name == "env"
+            env.push(im.name)
+        for e in lowered.ir.exports
+          exported.push(e.name)
     Err(e) => known.push(e)
-  let errors = List[CheckError]()
-  errors.extend(known)
+  let all = List[CheckError]()
+  all.extend(known)
   if has_user_generics(program)
     let taken = Set[string]()
     for e in known
       taken.add(at(e))
     for e in generic_errors(source, options)
       if not taken.has(at(e))
-        errors.push(e)
-  if errors.len == 0
-    return "ok"
-  # The first in source order is the one reported.
-  let files = List[i32]()
-  for e in errors
-    if not files.contains(span_file(e.span))
-      files.push(span_file(e.span))
-  mut first = errors[0]
-  for e in errors
-    if before(e, first, files)
-      first = e
+        all.push(e)
+  if all.len == 0
+    for f in program.funcs
+      if f.test_name != null
+        tests.push(f)
+    return 0
   out = Bytes()
-  error_text(first)
+  marks = List[LineMark]()
+  env = List[string]()
+  exported = List[string]()
+  made = None
+  # The same mistake found twice, in two copies of a generic function, is
+  # kept once; the first in source order is the one reported.
+  let seen = Set[string]()
+  for e in all
+    let key = "\{at(e)}:\{e.message}"
+    if not seen.has(key)
+      seen.add(key)
+      errors.push(e)
+  let order = List[i32]()
+  for e in errors
+    if not order.contains(span_file(e.span))
+      order.push(span_file(e.span))
+  errors.sort_by(fn(x, y) => before(x, y, order))
+  errors.len
+
+# The last module made, as WebAssembly text; "" after an error.
+export fn wat_text() -> string
+  if let m = made
+    return emit_wat(m)
+  ""
+
+export fn error_count() -> i32
+  errors.len
+
+export fn error_message(i: i32) -> string
+  errors[i].message
+
+# The path of the file the error is in: "" for none.
+export fn error_file(i: i32) -> string
+  let f = span_file(errors[i].span)
+  if f < files.len then files[f] else ""
+
+# Where the error is: 0 for a line when it has no place.
+export fn error_line(i: i32) -> i32
+  span_line(errors[i].span)
+
+export fn error_col(i: i32) -> i32
+  span_col(errors[i].span)
+
+export fn error_end(i: i32) -> i32
+  span_end(errors[i].span)
+
+export fn mark_count() -> i32
+  marks.len
+
+export fn mark_offset(i: i32) -> i32
+  marks[i].offset
+
+export fn mark_line(i: i32) -> i32
+  marks[i].line
+
+export fn mark_col(i: i32) -> i32
+  marks[i].col
+
+# Which of the marks' files a mark is in, or -1 for none. A number, not
+# the name, as there are a hundred thousand marks and few names.
+export fn mark_file(i: i32) -> i32
+  let Some(name) = marks[i].file else return -1
+  if let k = mark_index.find(name)
+    return k
+  mark_index[name] = mark_files.len
+  mark_files.push(name)
+  mark_files.len - 1
+
+export fn mark_file_name(k: i32) -> string
+  mark_files[k]
+
+export fn env_count() -> i32
+  env.len
+
+export fn env_name(i: i32) -> string
+  env[i]
+
+export fn export_count() -> i32
+  exported.len
+
+export fn export_name(i: i32) -> string
+  exported[i]
+
+export fn test_count() -> i32
+  tests.len
+
+export fn test_export(i: i32) -> string
+  tests[i].name
+
+export fn test_name(i: i32) -> string
+  tests[i].test_name ?? ""
 
 export fn byte_count() -> i32
   out.len

@@ -640,6 +640,9 @@ async function runPagePreview() {
 async function runIndyTests() {
   let bytes;
   try {
+    // A compile still waiting would write over this run's status.
+    clearTimeout(autoCompileTimer);
+    autoCompileQuiet();
     clearIndyError();
     const result = compile(indyEl.value, { tests: true });
     bytes = result.bytes;

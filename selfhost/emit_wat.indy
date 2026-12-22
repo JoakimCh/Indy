@@ -1,0 +1,322 @@
+# A module's IR as WebAssembly text, as src/compiler/emit_wat.js prints
+# it: for reading what the compiler made, not for assembling again.
+from types import Type, type_name, repr_type, tuple_box_name, closure_name
+from ir import Module, Func, Ins, X, HeapKind, HeapType, Literal
+from ops import Imm, op_name, op_imm, op_id, OP_PREFIX
+from assemble import heap_type_indices, heap_type_groups, json_string
+from memories import TABLES_MEMORY
+
+fn ref_type_name(t: Type, nullable: bool) -> string
+  let null_tok = if nullable then "null " else ""
+  match t
+    Struct(name) => "(ref \{null_tok}$\{name})"
+    Tuple(_) => "(ref \{null_tok}$\{tuple_box_name(t)})"
+    Array(element, readonly) => "(ref \{null_tok}$\{if readonly then "const_" else ""}arr_\{sanitize(type_name(element))})"
+    Func(_, _) => "(ref \{null_tok}$\{closure_name(t)})"
+    SigRef(key) => "(ref \{null_tok}$sig:\{key})"
+    _ => "externref"
+
+# A type's name as a WAT identifier: [] as A, anything else odd as _.
+fn sanitize(s: string) -> string
+  mut out = ""
+  mut i = 0
+  while i < s.len
+    let c = s[i]
+    if c == '[' and i + 1 < s.len and s[i + 1] == ']'
+      out += "A"
+      i += 2
+      continue
+    let plain = (c >= 'a' and c <= 'z') or (c >= 'A' and c <= 'Z') or (c >= '0' and c <= '9') or c == '_'
+    out += if plain then chr(c) else "_"
+    i += 1
+  out
+
+fn val_type_wat(ty: Type) -> string
+  let t = repr_type(ty)
+  match t
+    I64, U64, Slice(_, _) => "i64"
+    Vector(_) => "v128"
+    F32 => "f32"
+    F64 => "f64"
+    Str, Extern, Externref => "externref"
+    RefExtern => "(ref extern)"
+    Nullable(inner)
+      match inner
+        Str, Extern => "externref"
+        _ => ref_type_name(inner, true)
+    Struct(_), Array(_, _), Tuple(_), Func(_, _), SigRef(_) => ref_type_name(t, false)
+    _ => "i32"
+
+# The WAT name of an array heap type.
+fn array_name(ht: HeapType) -> string
+  "\{if not ht.mutable then "const_" else ""}arr_\{sanitize(type_name(ht.element))}"
+
+fn type_ref(m: Module, idx: i32) -> string
+  let ht = m.heap_types[idx]
+  if ht.kind == HeapKind.ARRAY then "$" + array_name(ht) else "$" + ht.name
+
+# The value a number immediate holds, as JavaScript prints a number.
+fn number_text(x: X) -> string
+  match x
+    Int(v) => str(v)
+    Num(v) => str(v)
+    Name(text) => text
+    _ => ""
+
+fn hex2(b: i32) -> string
+  let digits = "0123456789abcdef"
+  digits[b >> 4..(b >> 4) + 1] + digits[b & 15..(b & 15) + 1]
+
+pub fn emit_wat(m: Module) -> string
+  let lines = ["(module"].to_list()
+  let indices = heap_type_indices(m.heap_types)
+  for (start, count) in heap_type_groups(m.heap_types, indices)
+    let grouped = count > 1
+    if grouped
+      lines.push("  (rec")
+    let indent = if grouped then "    " else "  "
+    for k in start..start + count
+      let ht = m.heap_types[k]
+      if ht.kind == HeapKind.STRUCT
+        let fields = List[string]()
+        for f in ht.fields
+          let ty = val_type_wat(f.ty)
+          fields.push("(field $\{f.name} \{if f.mutable then "(mut \{ty})" else ty})")
+        let sup = if ht.supertype < 0 then "" else " $\{m.heap_types[ht.supertype].name}"
+        lines.push("\{indent}(type $\{ht.name} (sub\{if ht.final then " final" else ""}\{sup} (struct \{fields.join(" ")})))")
+      elif ht.kind == HeapKind.FUNC
+        let params = ht.params.map(fn(p) => val_type_wat(p)).join(" ")
+        let results = ht.results.map(fn(r) => val_type_wat(r)).join(" ")
+        lines.push("\{indent}(type $\{ht.name} (func (param \{params})\{if results.len > 0 then " (result \{results})" else ""}))")
+      else
+        let el = val_type_wat(ht.element)
+        lines.push("\{indent}(type $\{array_name(ht)} (array \{if not ht.mutable then el else "(mut \{el})"}))")
+    if grouped
+      lines.push("  )")
+
+  for text in m.string_consts
+    lines.push("  (global (import \"\" \{json_string(text)}) externref)")
+
+  if let mem = m.main_memory
+    let max = if mem.max >= 0 then " \{mem.max}" else ""
+    let kind = if mem.wide then "i64 " else ""
+    if mem.shared
+      lines.push("  (import \"indy:thread\" \"memory\" (memory \{mem.initial}\{max} shared))")
+      lines.push("  (export \"memory\" (memory 0))")
+    else
+      lines.push("  (memory (export \"memory\") \{kind}\{mem.initial}\{max})")
+  for mem in m.memories
+    let limits = "\{if mem.wide then " i64" else ""} \{mem.initial}\{if mem.max >= 0 then " \{mem.max}" else ""}"
+    if mem.shared
+      lines.push("  (import \"indy:thread\" \"memory.\{mem.name}\" (memory $\{mem.name}\{limits} shared))")
+      lines.push("  (export \"\{mem.name}\" (memory $\{mem.name}))")
+    elif mem.name == TABLES_MEMORY
+      lines.push("  (memory $\{mem.name}\{limits})")
+    else
+      lines.push("  (memory $\{mem.name} (export \"\{mem.name}\")\{limits})")
+
+  # The module's own globals: variables, and const tables as arrays.
+  for g in m.globals
+    mut ty = ""
+    mut init = ""
+    match g.literal
+      LArray(element, ints, floats, type_idx)
+        let arr = "$" + array_name(m.heap_types[type_idx])
+        ty = "(ref \{arr})"
+        let values = List[string]()
+        if element == "f32" or element == "f64"
+          for v in floats
+            values.push("(\{element}.const \{v})")
+        else
+          for v in ints
+            values.push("(\{element}.const \{v})")
+        init = "(array.new_fixed \{arr} \{values.len} \{values.join(" ")})"
+      LNull
+        ty = val_type_wat(g.store_type ?? g.ty)
+        let heap = if ty.starts_with("(ref null ") and ty.ends_with(")") then ty["(ref null ".len..ty.len - 1] else "extern"
+        init = "(ref.null \{heap})"
+      LStr(text)
+        ty = "externref"
+        init = "(global.get \{json_string(text)})"
+      LI32(v)
+        ty = "i32"
+        init = "(i32.const \{v})"
+      LI64(v)
+        ty = "i64"
+        init = "(i64.const \{v})"
+      LF32(v)
+        ty = "f32"
+        init = "(f32.const \{v})"
+      LF64(v)
+        ty = "f64"
+        init = "(f64.const \{v})"
+    lines.push("  (global $\{g.gid} \{if g.mutable then "(mut \{ty})" else ty} \{init})")
+
+  for im in m.imports
+    let params = im.params.map(fn(p) => val_type_wat(p)).join(" ")
+    let results = im.results.map(fn(r) => val_type_wat(r)).join(" ")
+    let param_part = if params.len > 0 then " (param \{params})" else ""
+    let result_part = if results.len > 0 then " (result \{results})" else ""
+    lines.push("  (import \"\{im.mod_name}\" \"\{im.name}\" (func \{param_part}\{result_part}))")
+  for tag in m.tags
+    lines.push("  (import \"\{tag.mod_name}\" \"\{tag.name}\" (tag (param \{tag.params.map(fn(p) => val_type_wat(p)).join(" ")})))")
+
+  if let start = m.start
+    lines.push("  (start $\{start})")
+
+  for f in m.functions
+    emit_func(f, m, lines)
+
+  let ref_func = op_id("ref.func")
+  let referenced = List[string]()
+  let seen = Set[string]()
+  for f in m.functions
+    for ins in f.body
+      if ins.op == ref_func
+        if let Name(name) = ins.x
+          if not seen.has(name)
+            seen.add(name)
+            referenced.push(name)
+  if referenced.len > 0
+    lines.push("  (elem declare func \{referenced.map(fn(r) => "$" + r).join(" ")})")
+
+  for seg in m.data
+    mut text = ""
+    for b in seg.bytes
+      text += "\\" + hex2(b)
+    lines.push("  (data (memory \{seg.mem}) (i32.const \{seg.offset}) \"\{text}\")")
+
+  for ex in m.exports
+    if ex.kind == "memory"
+      continue
+    lines.push("  (export \"\{ex.name}\" (func $\{m.functions[ex.index].name}))")
+
+  lines.push(")")
+  lines.join("\n")
+
+# A name for each local, as the source called it. Unrolled and inlined
+# code repeats names, so a repeat gets a number: $t, $t_2, $t_3.
+fn local_names(f: Func) -> List[string]
+  let taken = Set[string]()
+  let out = List[string]()
+  for i, l in f.all_locals
+    let base = "$" + (l.name ?? "l\{i}")
+    mut name = base
+    mut n = 2
+    while taken.has(name)
+      name = "\{base}_\{n}"
+      n += 1
+    taken.add(name)
+    out.push(name)
+  out
+
+fn emit_func(f: Func, m: Module, lines: List[string])
+  let names = local_names(f)
+  let head = ["(func $\{f.name}"].to_list()
+  if let key = f.sig_key
+    head.push("(type $\{key})")
+  for i, p in f.params
+    head.push("(param \{names[i]} \{val_type_wat(p)})")
+  let results = List[Type]()
+  if let Tuple(elements) = f.return_type
+    results.extend(elements)
+  elif f.return_type != Type.Void
+    results.push(f.return_type)
+  results.extend(f.extra_results)
+  if results.len > 0
+    head.push("(result \{results.map(fn(r) => val_type_wat(r)).join(" ")})")
+  lines.push("  " + head.join(" "))
+  for i in f.params.len..f.all_locals.len
+    lines.push("    (local \{names[i]} \{val_type_wat(f.all_locals[i].ty)})")
+  let end_op = op_id("end")
+  let else_op = op_id("else")
+  let copy_op = op_id("memory.copy")
+  # Nested code is indented, as wasm2wat prints it.
+  mut depth = 0
+  for ins in f.body
+    let imm = op_imm(ins.op)
+    if ins.op == end_op or ins.op == else_op
+      depth = max(0, depth - 1)
+    mut text = format_ins(ins, m)
+    # Another memory than the first: its index follows the op's name.
+    let memory_kind = imm == Imm.MEMARG or imm == Imm.MEMARG_EXACT or imm == Imm.MEMORY or imm == Imm.MEMORY_COPY
+    if memory_kind
+      if let Int(index) = ins.x
+        let cut = text.find(" ")
+        let name = if cut < 0 then text else text[..cut]
+        let rest = if cut < 0 then "" else text[cut..]
+        let second = if ins.op == copy_op then " \{if ins.b != -1 then i64(ins.b) else index}" else ""
+        text = "\{name} \{index}\{second}\{rest}"
+    if imm == Imm.LOCAL
+      text = "\{op_name(ins.op)} \{if ins.a < names.len then names[ins.a] else str(ins.a)}"
+    if text.ends_with(" offset=0")
+      text = text[..text.len - " offset=0".len]
+    lines.push("    " + "  ".repeat(depth) + text)
+    let name = op_name(ins.op)
+    if name == "block" or name == "loop" or name == "if" or name == "else" or name == "try_table"
+      depth += 1
+  lines.push("  )")
+
+fn plain_select(t: Type) -> bool
+  match t
+    I32, U32, I64, U64, F32, F64, Bool, Enum(_), View(_, _), Slice(_, _) => true
+    _ => false
+
+fn format_ins(ins: Ins, m: Module) -> string
+  let name = op_name(ins.op)
+  match op_imm(ins.op)
+    NONE, FENCE, MEMORY, MEMORY_COPY => name
+    I32, I64, F32, F64 => "\{name} \{number_text(ins.x)}"
+    LOCAL, DEPTH, LANE => "\{name} \{ins.a}"
+    GLOBAL, FUNC => "\{name} $\{number_text(ins.x)}"
+    STRING => "global.get (; string \{json_string(number_text(ins.x))} ;)"
+    IMPORT => "call (; \{number_text(ins.x)} ;)"
+    TYPE => "\{name} \{type_ref(m, ins.a)}"
+    TYPE_FIELD, TYPE_ARITY => "\{name} \{type_ref(m, ins.a)} \{ins.b}"
+    ARRAY_COPY => "\{name} \{type_ref(m, ins.a)} \{type_ref(m, ins.b)}"
+    CAST => "\{name} (ref \{if ins.b != 0 then "null " else ""}\{type_ref(m, ins.a)})"
+    REF_NULL
+      if let Name(heap) = ins.x
+        if heap == "extern"
+          return "ref.null extern"
+      "ref.null \{type_ref(m, ins.a)}"
+    MEMARG => "\{name} offset=\{ins.a}"
+    MEMARG_EXACT
+      if OP_PREFIX[ins.op] == 0xfd
+        return "\{name} offset=\{ins.a} align=\{1 << ins.b}"
+      if ins.a != 0 then "\{name} offset=\{ins.a}" else name
+    SHUFFLE, BR_TABLE
+      if let Ints(values) = ins.x
+        return "\{name} \{values.map(fn(v) => str(v)).join(" ")}"
+      name
+    SELECT
+      # References need the typed form, numbers the plain one, as the
+      # assembler writes them.
+      if let Ty(t) = ins.x
+        if not plain_select(t)
+          return "\{name} (result \{val_type_wat(t)})"
+      name
+    BLOCK
+      if let Ty(t) = ins.x
+        return "block (result \{val_type_wat(t)})"
+      "block"
+    LOOP => "loop"
+    IF
+      match ins.x
+        Ty(t)
+          if let Tuple(elements) = t
+            return "if (result \{elements.map(fn(e) => val_type_wat(e)).join(" ")})"
+          "if (result \{val_type_wat(t)})"
+        Name(text) => "if (result \{text})"
+        _ => "if"
+    TRY_TABLE
+      let catches = List[string]()
+      if let Catches(tags, depths) = ins.x
+        for i, key in tags
+          mut index = -1
+          for j, tag in m.tags
+            if tag.key == key
+              index = j
+              break
+          catches.push("(catch \{index} \{depths[i]})")
+      "try_table \{catches.join(" ")}"

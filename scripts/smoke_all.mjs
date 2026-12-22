@@ -21,17 +21,9 @@ const EXTRA = {
     show: () => {},
   },
 };
-// These wait for promises, which needs JavaScript Promise Integration (Node 24).
-const ASYNC = new Set(["web_fetch.indy"]);
-
 let failed = 0;
 for (const file of files) {
   const source = readFileSync(join(dir, file), "utf8");
-  if (ASYNC.has(file) && typeof WebAssembly.Suspending !== "function") {
-    compile(source);
-    console.log(`OK  ${file}  (compiled; running it needs JSPI, which Node ${process.versions.node} lacks)`);
-    continue;
-  }
   try {
     const { bytes, neededEnv } = compile(source, {
       file: join(dir, file),

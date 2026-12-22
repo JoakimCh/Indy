@@ -14,7 +14,7 @@ It gives you:
 - **An outline** of the file's functions, structs, and enums.
 - **Formatting**, the same as `indy fmt`: two spaces per block, one space around binary operators and after commas and colons, none inside brackets or around `.` and `..`, and at most one blank line in a row. A line with a comment, or a statement that goes over several lines, keeps its own spacing and only gets its indent fixed. A file whose first line is `# fmt: off` is left as it is.
 
-The server needs Node.js 22 or newer and an Indy checkout. Nothing has to be installed with npm. In the commands below, replace `/path/to/Indy` with where your checkout is.
+The server needs Node.js 24 or newer and an Indy checkout. Nothing has to be installed with npm. In the commands below, replace `/path/to/Indy` with where your checkout is.
 
 Types come from the last time the file compiled far enough to say. While a line is half-written, the server uses what it learned before.
 
@@ -39,7 +39,7 @@ New-Item -ItemType Junction -Path "$env:USERPROFILE\.vscode\extensions\indy-lang
 
 Open any `.indy` file. Format it with Format Document (Shift+Alt+F).
 
-The extension finds `scripts/indy.mjs` in the checkout it sits in. If you copy the extension somewhere else, set `indy.cliPath` to the full path of `scripts/indy.mjs`. If `node` on your PATH is older than 22, set `indy.nodePath` to a newer one.
+The extension finds `scripts/indy.mjs` in the checkout it sits in. If you copy the extension somewhere else, set `indy.cliPath` to the full path of `scripts/indy.mjs`. If `node` on your PATH is older than 24, set `indy.nodePath` to a newer one.
 
 ## Neovim
 

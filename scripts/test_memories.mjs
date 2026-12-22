@@ -4,14 +4,7 @@
 // every access type, in both builds. Then the bulk operations (size, grow,
 // fill, copy, copy_in, copy_out), a shared main memory beside a named one,
 // atomics on named memories, a shared named memory, and the same for a memory64 memory with i64 addresses.
-//
-// memory64 needs Node 24 or newer (Node 22 cannot copy between a 32-bit and
-// a 64-bit memory). Under an older Node that part re-runs with a newer one
-// if there is one at /opt/node24, and is skipped otherwise.
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
-import { spawnSync } from "node:child_process";
-import { fileURLToPath } from "node:url";
 import { compile, instantiateIndy } from "../src/indy.js";
 
 const TYPES = {
@@ -279,21 +272,6 @@ export fn shuffle(n: i32) -> i32
     sum += i32(load_u8(300 + i)) + i32(big.load_u8(far + i64(i)))
   sum
 `;
-let wideModule = null;
-try {
-  wideModule = await WebAssembly.compile(compile(wideSource).bytes);
-} catch {
-  // An engine without memory64, or without copies between a 32-bit and a 64-bit memory.
-}
-if (!wideModule) {
-  const newer = "/opt/node24/bin/node";
-  if (existsSync(newer) && !process.env.INDY_MEMORY64_RERUN) {
-    const r = spawnSync(newer, [fileURLToPath(import.meta.url)], { stdio: "inherit", env: { ...process.env, INDY_MEMORY64_RERUN: "1" } });
-    process.exit(r.status ?? 1);
-  }
-  console.log(`memories: named memories passed; memory64 skipped, Node ${process.versions.node} cannot run it`);
-  process.exit(0);
-}
 for (const optimize of [false, true]) {
   const label = optimize ? "optimized memory64" : "debug memory64";
   const { exports: e } = await instantiateIndy(compile(wideSource, { optimize }).bytes, () => {});

@@ -3,6 +3,7 @@ dist/
 !examples/**/*.wasm
 .DS_Store
 node_modules/
+.cache/
 *.wasm.map
 fuzz-*.indy
 fuzz-*.js

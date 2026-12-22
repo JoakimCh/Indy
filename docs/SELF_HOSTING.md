@@ -177,7 +177,7 @@ The JavaScript checker throws a `TypeError` and catches it where it tries one re
 
 [`lower_module.indy`](../selfhost/lower_module.indy) is `lower.js`'s driver: it lowers each function, then the library functions and generic copies they call, runs the IR passes and puts the module together. [`lower.indy`](../selfhost/lower.indy) lowers one function and expands inline functions and lambdas; [`state.indy`](../selfhost/state.indy) holds what one function's lowering knows (`state` and `fnState` in JavaScript) and what the module shares (`tools`), const tables' places in memory included. The emitters are [`emit_expr.indy`](../selfhost/emit_expr.indy), [`emit_stmt.indy`](../selfhost/emit_stmt.indy), [`emit_enums.indy`](../selfhost/emit_enums.indy), [`emit_text.indy`](../selfhost/emit_text.indy) [`emit_memory.indy`](../selfhost/emit_memory.indy) and [`emit_loops.indy`](../selfhost/emit_loops.indy), which unrolls and hoists as `emit-loops.js` does. [`fuse.indy`](../selfhost/fuse.indy) turns a list pipeline into one loop: like `fuse.js`, it writes the loop as Indy source, parses it with the ported parser and expands it at the call. [`lower.indy`](../selfhost/lower.indy) also makes the adapters for function values that cross the JavaScript boundary, and `lower_module.indy` finds the exports that can wait for an `extern async fn`. [`generic_check.indy`](../selfhost/generic_check.indy) checks each generic function's body once on its own, as `checkGenericBodies` does: in a fresh link and analysis of the program, with stand-in types for the type parameters that have only the methods their interfaces promise.
 
-`scripts/test_selfhost_compile.mjs` compiles each test, example and selfhost file with both compilers and compares the bytes, or the first error's position and text; a program that stops with "not yet" would count as skipped. The programs written inside `test_host.mjs` and `test_jspi.mjs` come too, for the boundary adapters and `extern async fn`. Where two modules differ, `--show` prints the first function that does, instruction by instruction, read by [`scripts/wasm_diff.mjs`](../scripts/wasm_diff.mjs) from the assembler's op table, since WABT cannot read GC types; where the type sections differ, it prints the types. `INDY_STACK=1` prints where the Indy compiler panicked, with function names. With `--all` it compares the plain, optimized and size-optimized builds of all 494 programs: 1482 builds, all the same, in about 30 seconds.
+`scripts/test_selfhost_compile.mjs` compiles each test, example and selfhost file with both compilers and compares the bytes, or the first error's position and text; a program that stops with "not yet" would count as skipped. The programs written inside `test_host.mjs` and `test_jspi.mjs` come too, for the boundary adapters and `extern async fn`. Where two modules differ, `--show` prints the first function that does, instruction by instruction, read by [`scripts/wasm_diff.mjs`](../scripts/wasm_diff.mjs) from the assembler's op table, since WABT cannot read GC types; where the type sections differ, it prints the types. `INDY_STACK=1` prints where the Indy compiler panicked, with function names. With `--all` it compares the plain, optimized and size-optimized builds of all 495 programs: 1485 builds, all the same, in about a minute on four cores.
 
 Both compilers report the first error in source order, files first: the files in the order the errors first name them, then lines and columns. A JavaScript span has its file; the Indy parser puts a number for the file in its spans, 0 for the entry file, one more for each file imported, and one for all the library modules, which are parsed once for every compile.
 
@@ -199,9 +199,24 @@ Both compilers report the first error in source order, files first: the files in
 
 ## The self-build
 
-`scripts/test_selfhost_build.mjs` builds the compiler three times. The JavaScript compiler builds [`compile_main.indy`](../selfhost/compile_main.indy) into stage 1, a 703,275-byte module; stage 1 builds the same source into stage 2, and stage 2 builds it into stage 3. The three are the same bytes, so the compiler written in Indy is a fixed point: it makes what the JavaScript compiler makes, of itself too, and what it makes works.
+`scripts/test_selfhost_build.mjs` builds the compiler three times. The JavaScript compiler builds [`compile_main.indy`](../selfhost/compile_main.indy) into stage 1, a 718,234-byte module; stage 1 builds the same source into stage 2, and stage 2 builds it into stage 3. The three are the same bytes, so the compiler written in Indy is a fixed point: it makes what the JavaScript compiler makes, of itself too, and what it makes works.
 
 Built to Wasm, the compiler builds itself in 1.0 to 1.3 seconds, where the JavaScript compiler takes 1.9 to 3.2 seconds on the same source: five compiles each in one Node 22 process, on this machine.
+
+## The Wasm compiler in use
+
+The CLI compiles with the Wasm compiler. [`scripts/wasm_compiler.mjs`](../scripts/wasm_compiler.mjs) builds it with the JavaScript compiler the first time, about 4 seconds, and keeps it in `.cache/` under a hash of the sources it was made from, so a change to either compiler builds it again. `--js` (or `INDY_COMPILER=js`) compiles with the JavaScript compiler instead.
+
+[`src/compiler/wasm-compiler.js`](../src/compiler/wasm-compiler.js) gives the module `compile.js`'s interface: the bytes, the source map, the env imports, the exports, the tests and the WAT ([`emit_wat.indy`](../selfhost/emit_wat.indy)), or every error with its file. `test_selfhost_compile.mjs` compares all of them, and `scripts/test_wasm_compiler.mjs` adds debug builds, test blocks and the CLI's own output with and without `--js`.
+
+As whole processes, the median of several runs on this machine:
+
+| `indy check` | Wasm compiler | `--js` |
+|---|---|---|
+| `examples/lab/hello.indy` | 156 ms | 188 ms |
+| `selfhost/compile_main.indy` | 1.4 s | 3.1 s |
+
+The language server still uses the JavaScript compiler, because hover and rename need the type of each expression (`typeInfo`), which the port does not report. So does the playground: it is served as plain files, and the module is a build product that is not in the repository.
 
 ## What stays in JavaScript
 
@@ -245,7 +260,7 @@ Each step is checked against the JavaScript compiler, which stays the reference 
 3. **Assembler.** Done: [the assembler](#the-assembler) makes byte-identical modules, fed the JavaScript compiler's IR.
 4. **IR passes** (cleanup, optimize, tail calls). Done: [the passes](#the-ir-passes) leave byte-identical modules, fed the IR the JavaScript passes are fed.
 5. **Checker and emitters**, the largest step. Check: byte-identical modules for every test, example and fuzz program (the fuzzers already make programs by the thousand). Done: [the linker](#the-linker) links every program as `link.js` does, [analysis](#analysis) learns what `analyze.js` does, [the checker](#the-checker) is ported, and [lowering and the emitters](#lowering-and-the-emitters) make the same bytes for every test, example and selfhost file in every build, and for thousands of [fuzz programs](#fuzzing-both-compilers).
-6. **Self-build.** The JavaScript compiler builds `indy.wasm`; `indy.wasm` builds itself; the two outputs must be identical. Done: [the self-build](#the-self-build) reaches a fixed point. Next, the Wasm compiler becomes the default, and the JavaScript one is kept as long as the tests still compare against it.
+6. **Self-build.** The JavaScript compiler builds `indy.wasm`; `indy.wasm` builds itself; the two outputs must be identical. Done: [the self-build](#the-self-build) reaches a fixed point. [The CLI compiles with it](#the-wasm-compiler-in-use), and the JavaScript one is kept as long as the tests still compare against it.
 
 Byte-identical output is a strict test, but the cheapest one to read: any difference is a bug in one of the two, and the first differing byte points at it.
 

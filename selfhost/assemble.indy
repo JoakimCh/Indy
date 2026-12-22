@@ -127,7 +127,7 @@ pub fn heap_type_indices(types: List[HeapType]) -> Map[string, i32]
 # Forward references must stay in one recursion group: existing type
 # indices are kept, and only the ranges those references cross are merged.
 # Each group as its first index and how many follow.
-fn heap_type_groups(types: List[HeapType], heap: Map[string, i32]) -> List[(i32, i32)]
+pub fn heap_type_groups(types: List[HeapType], heap: Map[string, i32]) -> List[(i32, i32)]
   let groups = List[(i32, i32)]()
   mut index = 0
   while index < types.len
@@ -502,10 +502,19 @@ fn global_init(out: Bytes, g: Global, stored: Type, spaces: Spaces)
       out.push(0x23)
       out.push_uleb(spaces.string_global[text])
 
-fn json_string(s: string) -> string
+# s as JSON.stringify writes it: a lone surrogate as \uXXXX too.
+pub fn json_string(s: string) -> string
   mut out = "\""
-  for c in s
-    if c == '"' or c == '\\'
+  mut i = 0
+  while i < s.len
+    let c = s[i]
+    i += 1
+    if c >= 0xD800 and c <= 0xDBFF and i < s.len and s[i] >= 0xDC00 and s[i] <= 0xDFFF
+      out += s[i - 1..i + 1]
+      i += 1
+    elif c >= 0xD800 and c <= 0xDFFF
+      out += "\\u" + hex4(c)
+    elif c == '"' or c == '\\'
       out += "\\" + chr(c)
     elif c == 8
       out += "\\b"
@@ -562,11 +571,10 @@ fn name_section(out: Bytes, ir: Module, func_import_count: i32)
   for i, f in ir.functions
     locals.push_uleb(func_import_count + i)
     let names = List[(i32, string)]()
-    for j, name in f.param_names
-      if j < f.params.len
-        if let n = name
-          if n.len > 0
-            names.push((j, n))
+    for j in 0..min(f.params.len, f.all_locals.len)
+      if let n = f.all_locals[j].name
+        if n.len > 0
+          names.push((j, n))
     for j, l in f.locals
       if let n = l.name
         if n.len > 0

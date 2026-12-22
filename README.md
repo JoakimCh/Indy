@@ -37,7 +37,7 @@ node /path/to/Indy/scripts/indy.mjs fmt --check src &&
 node /path/to/Indy/scripts/indy.mjs test src
 ```
 
-Node.js 22 or newer, a recent Deno, or Chrome, Edge, or Firefox. Serve the repo over `http://` in the browser. The compiler is plain JavaScript.
+Node.js 24 or newer, a recent Deno, or Chrome, Edge, or Firefox. Serve the repo over `http://` in the browser. The compiler is plain JavaScript.
 
 ```bash
 python3 -m http.server 8877 --bind 127.0.0.1

@@ -391,7 +391,7 @@ pub fn emit_stmt(stmt: Node, st: St, cx: Cx) -> bool
   if line == 0 or m == "$std" or m == "$arena"
     return result
   # Only the file's name: a module should not carry the path it was built in.
-  let pos = Pos(line, span_col(stmt.span), st.file)
+  let pos = Pos(line, span_col(stmt.span), st.ctx.file_of(stmt.span))
   for i in start..body.len
     if body[i].pos == null
       body[i].pos = pos

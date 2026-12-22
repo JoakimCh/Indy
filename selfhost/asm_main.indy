@@ -186,8 +186,7 @@ export fn func_begin(name: string, params: i32, extra: i32, sig_key: string)
   built.functions.push(current)
 
 export fn param_name(name: string, has: bool)
-  let local = Local(if has then name else null, current.params[current.param_names.len])
-  current.param_names.push(local.name)
+  let local = Local(if has then name else null, current.params[current.all_locals.len])
   current.all_locals.push(local)
 
 export fn local(name: string, has: bool)

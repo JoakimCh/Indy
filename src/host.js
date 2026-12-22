@@ -37,7 +37,7 @@ export function createImports(onPrint, neededEnv, extraEnv = {}, otherModules = 
       env[k] = envAll[k];
     }
   }
-  // Always supply "" for string literals — required on Node 22; harmless on 24+/browsers.
+  // Always supply "" for string literals — required by engines without importedStringConstants, harmless on the rest.
   // "indy:fn" carries function values; bindImports ties it to the instance.
   const fns = functionValueImports();
   const imports = { "": stringConstantImports(), env, "indy:fn": fns.module, "indy:panic": panicImports, "indy:math": Math, ...otherModules };

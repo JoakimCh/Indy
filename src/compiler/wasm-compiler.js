@@ -1,0 +1,112 @@
+/**
+ * The Indy compiler built to Wasm: selfhost/compile_main.indy, the compiler
+ * written in Indy, made into a module. It gives what compile.js gives, the
+ * same bytes and source map for every program, and throws the same errors.
+ *
+ *   const compiler = await loadWasmCompiler(bytes);
+ *   const { bytes, sourceMap, neededEnv, exports, tests, wat } = compiler.compile(source, options);
+ *
+ * Options are compile.js's: file, readFile, tests, debug, sourceMapUrl and
+ * optimize (false, true or "size"). typeInfo, capturePasses and
+ * sharedMemory, which only the language server and the tests ask for, are
+ * compile.js's alone, and so are the result's program and ir.
+ */
+import { instantiateIndy } from "../host.js";
+import { STD_SOURCE } from "./std.js";
+import { ARENA_SOURCE } from "./arena.js";
+import { memoryModuleSource } from "./memories.js";
+import { TypeError } from "./types.js";
+import { buildSourceMap } from "./source-map.js";
+
+/** file: URL → path, without node:url, so the playground can load this module. */
+function fileUrlToPath(url) {
+  let p = decodeURIComponent(url.pathname);
+  if (/^\/[A-Za-z]:\//.test(p)) p = p.slice(1);
+  return p;
+}
+
+const LIB_DIR = fileUrlToPath(new URL("../../lib", import.meta.url));
+
+const librarySource = (name) =>
+  name === "$std" ? STD_SOURCE : name === "$arena" ? ARENA_SOURCE : memoryModuleSource(name.slice("$mem_".length));
+
+const baseName = (path) => String(path).split(/[\\/]/).pop();
+
+/** The compiler in a module's bytes, ready to compile. */
+export async function loadWasmCompiler(bytes) {
+  // The file reader of the compile under way.
+  let read = null;
+  const env = {
+    read_file: (path) => {
+      if (!read) return null;
+      try {
+        return read(path);
+      } catch {
+        return null;
+      }
+    },
+    library_source: librarySource,
+  };
+  const { exports: indy } = await instantiateIndy(bytes, () => {}, undefined, env);
+  // The compiler keeps only its last module: a result's WAT is printed
+  // from it while it is still the last, and compiled again after.
+  let last = 0;
+  const compiler = {
+    compile(source, options = {}) {
+      const mine = ++last;
+      const result = compileWith(indy, source, options, (r) => (read = r));
+      let wat;
+      Object.defineProperty(result, "wat", {
+        get: () => (wat ??= last === mine ? indy.wat_text() : compiler.compile(source, options).wat),
+      });
+      return result;
+    },
+  };
+  return compiler;
+}
+
+function compileWith(indy, source, options, setReader) {
+  const sources = new Map([[options.file ? baseName(options.file) : "", source]]);
+  setReader(options.readFile && ((path) => {
+    const text = options.readFile(path);
+    sources.set(baseName(path), text);
+    return text;
+  }));
+  const optimize = options.optimize === "size" ? 2 : options.optimize === false ? 0 : 1;
+  let count;
+  try {
+    count = indy.compile_program(source, options.file ?? "", !!options.tests, LIB_DIR, optimize, !!options.debug, options.sourceMapUrl ?? "");
+  } finally {
+    setReader(null);
+  }
+  if (count > 0) throw errorsOf(indy, count);
+  const n = indy.byte_count();
+  const bytes = new Uint8Array(n);
+  for (let i = 0; i < n; i++) bytes[i] = indy.byte_at(i);
+  const lines = [];
+  const names = [];
+  for (let i = 0, marks = indy.mark_count(); i < marks; i++) {
+    const mark = { offset: indy.mark_offset(i), line: indy.mark_line(i), col: indy.mark_col(i) };
+    const file = indy.mark_file(i);
+    if (file >= 0) mark.file = names[file] ??= indy.mark_file_name(file);
+    lines.push(mark);
+  }
+  const sourceMap = buildSourceMap(lines, sources, options.file ? baseName(options.file).replace(/\.indy$/i, ".wasm") : undefined);
+  const neededEnv = Array.from({ length: indy.env_count() }, (_, i) => indy.env_name(i));
+  const exports = Array.from({ length: indy.export_count() }, (_, i) => indy.export_name(i));
+  const tests = options.tests ? Array.from({ length: indy.test_count() }, (_, i) => ({ export: indy.test_export(i), name: indy.test_name(i) })) : [];
+  return { bytes, sourceMap, neededEnv, exports, tests };
+}
+
+/** The errors of a compile, as compile.js throws them: the first, holding them all. */
+function errorsOf(indy, count) {
+  const errors = [];
+  for (let i = 0; i < count; i++) {
+    const line = indy.error_line(i);
+    const file = indy.error_file(i);
+    const span = line ? { line, col: indy.error_col(i), endCol: indy.error_end(i), ...(file && { file }) } : undefined;
+    errors.push(new TypeError(indy.error_message(i), span));
+  }
+  errors[0].errors = errors;
+  return errors[0];
+}

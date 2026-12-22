@@ -2240,7 +2240,7 @@ export fn tally(thread: i32, n: i32)
 
 A name cannot be one that a function, global or module in the file already has. A local variable of the same name hides the memory.
 
-Engines added these late. Multiple memories need Chrome 120, Firefox 125 or Node 22. `memory64` needs Chrome 133, Firefox 134 or Node 24. A program that declares neither runs where it did before.
+Engines added these late. Multiple memories need Chrome 120, Firefox 125 or Node 24. `memory64` needs Chrome 133, Firefox 134 or Node 24. A program that declares neither runs where it did before.
 
 ## Calling JavaScript, and being called
 

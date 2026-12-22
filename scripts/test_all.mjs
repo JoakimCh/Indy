@@ -33,6 +33,7 @@ run("scripts/test_selfhost_compile.mjs", "--all", "--strict");
 run("scripts/test_selfhost_compile.mjs", "--all", "--fuzz", "100");
 run("scripts/test_selfhost_compile.mjs", "--mutants", "500");
 run("scripts/test_selfhost_build.mjs");
+run("scripts/test_wasm_compiler.mjs");
 run("scripts/test_generated.mjs");
 run("scripts/test_fuzz.mjs");
 run("scripts/test_crash_fuzz.mjs");

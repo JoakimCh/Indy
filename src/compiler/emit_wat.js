@@ -269,6 +269,7 @@ function formatInstr(ins, op, ir) {
       return "loop";
     case IMM.IF:
       if (ins.x?.kind === "tuple") return `if (result ${ins.x.elements.map(valTypeWat).join(" ")})`;
+      if (ins.x === "ref_extern") return "if (result (ref extern))";
       return ins.x ? `if (result ${typeof ins.x === "string" ? ins.x : valTypeWat(ins.x)})` : "if";
     case IMM.BR_TABLE:
       return `${name} ${ins.x.join(" ")}`;

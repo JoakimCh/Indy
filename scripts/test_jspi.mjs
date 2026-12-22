@@ -2,14 +2,7 @@
 // JavaScript, and the Indy code that calls it waits for it as if the call
 // were an ordinary one. Exports that can reach such a call give promises;
 // the others stay plain functions.
-//
-// JSPI needs Node 24 or newer. Under an older Node this script re-runs
-// itself with a newer one if there is one at /opt/node24, and otherwise
-// only checks the clear error and skips the rest.
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
-import { spawnSync } from "node:child_process";
-import { fileURLToPath } from "node:url";
 import { compile, instantiateIndy, instantiateWasm, runMain } from "../src/indy.js";
 import { startThreads } from "../src/indy-threads.js";
 
@@ -68,16 +61,12 @@ const env = {
   log_number: () => {},
 };
 
-if (typeof WebAssembly.Suspending !== "function") {
-  const newer = "/opt/node24/bin/node";
-  if (existsSync(newer) && !process.env.INDY_JSPI_RERUN) {
-    const r = spawnSync(newer, [fileURLToPath(import.meta.url)], { stdio: "inherit", env: { ...process.env, INDY_JSPI_RERUN: "1" } });
-    process.exit(r.status ?? 1);
-  }
-  const { bytes } = compile(source);
-  await assert.rejects(instantiateIndy(bytes, () => {}, undefined, env), /needs JavaScript Promise Integration/);
-  console.log(`jspi: skipped, Node ${process.versions.node} has no WebAssembly.Suspending (the clear error was checked)`);
-  process.exit(0);
+// An engine without JSPI, such as Firefox, gets a clear error.
+{
+  const { Suspending } = WebAssembly;
+  delete WebAssembly.Suspending;
+  await assert.rejects(instantiateIndy(compile(source).bytes, () => {}, undefined, env), /needs JavaScript Promise Integration/);
+  WebAssembly.Suspending = Suspending;
 }
 
 for (const optimize of [false, true]) {

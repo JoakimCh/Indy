@@ -16,13 +16,21 @@
  * (scripts/fuzz_program.mjs) instead, from seed 1 or --start S, and
  * --mutants N the crash fuzzer's changed programs (scripts/fuzz_mutate.mjs),
  * most of which stop with an error that both compilers must give alike.
- * --focus a,b weights the fuzzer's areas as test_fuzz.mjs does.
+ * --focus a,b weights the fuzzer's areas as test_fuzz.mjs does. --jobs N
+ * splits the files between N processes; a run over every file uses up to 4.
+ *
+ * Besides the bytes, a build compares the source map's lines, the env
+ * imports, the exports and the WAT text; a failed one, every error, with
+ * its file.
  */
+import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { availableParallelism } from "node:os";
 import { join } from "node:path";
 import { instantiateIndy } from "../src/indy.js";
 import { indyEnv } from "../src/indy-runtime.js";
 import { compile } from "../src/compiler/compile.js";
+import { buildSourceMap } from "../src/compiler/source-map.js";
 import { STD_SOURCE } from "../src/compiler/std.js";
 import { ARENA_SOURCE } from "../src/compiler/arena.js";
 import { memoryModuleSource } from "../src/compiler/memories.js";
@@ -69,33 +77,58 @@ export async function instantiateCompiler(bytes, neededEnv) {
   return exports;
 }
 
-/** The JS compiler's bytes, or the text of its first error. */
+// What a module says besides its bytes, as text to compare: its source
+// map's sources and mappings, its env imports, its exports and its WAT.
+const extrasText = (map, env, exports, wat) => JSON.stringify([map.sources, map.mappings, env, exports, wat]);
+
+// Every error of a failed compile, one per line, with its file.
+const errorLine = (file, line, col, detail) => `${file ?? ""}:${line}:${col}: ${detail}`;
+
+/**
+ * The JS compiler's bytes and extras, or the text of its first error and
+ * the list of them all.
+ */
 function jsCompile(source, file, optimize) {
   try {
     const result = compile(source, { file, optimize, readFile: (p) => readFileSync(p, "utf8") });
-    return { bytes: result.bytes, funcs: result.ir.functions.map((f) => f.name) };
+    return { bytes: result.bytes, funcs: result.ir.functions.map((f) => f.name), extras: extrasText(result.sourceMap, result.neededEnv, result.exports, result.wat) };
   } catch (e) {
     const first = e.errors?.[0] ?? e;
     if (first.detail === undefined) return { error: `crash ${e.message}` };
-    if (first.line !== undefined && !first.span) return { error: `error ${first.line}:${first.col}: ${first.detail}` };
-    return { error: `error ${first.span?.line}:${first.span?.col}: ${first.detail}` };
+    const all = (e.errors ?? [e]).map((x) => (x.span ? errorLine(x.span.file, x.span.line, x.span.col, x.detail) : errorLine(x.file, x.line ?? 0, x.col ?? 0, x.detail))).join("\n");
+    if (first.line !== undefined && !first.span) return { error: `error ${first.line}:${first.col}: ${first.detail}`, all };
+    return { error: `error ${first.span?.line ?? 0}:${first.span?.col ?? 0}: ${first.detail}`, all };
   }
 }
 
 /** The Indy compiler's bytes for source, or the text of its first error. */
 export function indyCompile(compiler, source, file, optimize) {
-  let text;
+  let count;
   try {
-    text = compiler.compile_text(source, file, false, libDir, optimize === "size" ? 2 : optimize ? 1 : 0);
+    count = compiler.compile_program(source, file, false, libDir, optimize === "size" ? 2 : optimize ? 1 : 0, false, "");
   } catch (e) {
     if (process.env.INDY_STACK) console.log(panicStacks.get(e.message) ?? e.stack);
     return { error: `crash ${e.message}` };
   }
-  if (text !== "ok") return { error: text };
+  if (count > 0) {
+    const all = [];
+    for (let i = 0; i < compiler.error_count(); i++) {
+      all.push(errorLine(compiler.error_file(i) || undefined, compiler.error_line(i), compiler.error_col(i), compiler.error_message(i)));
+    }
+    return { error: `error ${compiler.error_line(0)}:${compiler.error_col(0)}: ${compiler.error_message(0)}`, all: all.join("\n") };
+  }
   const n = compiler.byte_count();
   const bytes = new Uint8Array(n);
   for (let i = 0; i < n; i++) bytes[i] = compiler.byte_at(i);
-  return { bytes };
+  const lines = [];
+  const names = [];
+  for (let i = 0; i < compiler.mark_count(); i++) {
+    const f = compiler.mark_file(i);
+    lines.push({ offset: compiler.mark_offset(i), line: compiler.mark_line(i), col: compiler.mark_col(i), file: f < 0 ? undefined : (names[f] ??= compiler.mark_file_name(f)) });
+  }
+  const env = Array.from({ length: compiler.env_count() }, (_, i) => compiler.env_name(i));
+  const exports = Array.from({ length: compiler.export_count() }, (_, i) => compiler.export_name(i));
+  return { bytes, extras: extrasText(buildSourceMap(lines), env, exports, compiler.wat_text()) };
 }
 
 // The programs in a test script's template literals that declare an extern
@@ -115,6 +148,30 @@ function firstDifference(a, b) {
   return i;
 }
 
+/**
+ * Runs this script once per share of the files, side by side, and adds up
+ * what the shares report. Exits 1 if any share fails.
+ */
+async function runShares(args, jobs) {
+  const totals = [0, 0, 0, 0, 0];
+  let failed = false;
+  await Promise.all(Array.from({ length: jobs }, (_, i) => new Promise((done) => {
+    const child = spawn(process.execPath, [process.argv[1], ...args, "--share", `${i}/${jobs}`], { stdio: ["ignore", "pipe", "inherit"] });
+    let output = "";
+    child.stdout.on("data", (chunk) => (output += chunk));
+    child.on("close", (code) => {
+      const summary = output.match(/(\d+) same, (\d+) differ, (\d+) skipped, of (\d+) builds of (\d+) files\n$/);
+      if (code !== 0 || !summary) failed = true;
+      summary?.slice(1).forEach((n, k) => (totals[k] += Number(n)));
+      process.stdout.write(summary ? output.slice(0, summary.index) : output);
+      done();
+    });
+  })));
+  const [same, differ, skipped, builds, files] = totals;
+  console.log(`${same} same, ${differ} differ, ${skipped} skipped, of ${builds} builds of ${files} files`);
+  process.exit(failed ? 1 : 0);
+}
+
 if (process.argv[1] === new URL(import.meta.url).pathname) {
   const args = process.argv.slice(2);
   const strict = args.includes("--strict");
@@ -130,7 +187,10 @@ if (process.argv[1] === new URL(import.meta.url).pathname) {
   const mutants = Number(valueOf("--mutants") ?? 0);
   const fuzzStart = Number(valueOf("--start") ?? 1);
   setFocus((valueOf("--focus") ?? "").split(",").filter(Boolean));
-  const named = args.filter((a, i) => !a.startsWith("--") && !["--fuzz", "--mutants", "--start", "--focus"].includes(args[i - 1]));
+  const named = args.filter((a, i) => !a.startsWith("--") && !["--fuzz", "--mutants", "--start", "--focus", "--jobs", "--share"].includes(args[i - 1]));
+  // Only the run over every file, selfhost's included, is long enough to split.
+  const jobs = Number(valueOf("--jobs") ?? (named.length || fuzz || mutants || args.includes("--quick") ? 1 : Math.min(4, availableParallelism())));
+  if (jobs > 1 && !args.includes("--share")) await runShares(args, jobs);
   const compiler = await loadIndyCompiler();
   const files = (named.length ? named : indyFiles(args.includes("--quick") ? ["tests", "examples"] : ["tests", "examples", "selfhost"])).map((file) => {
     const path = file.startsWith("/") ? file : join(root, file);
@@ -146,6 +206,9 @@ if (process.argv[1] === new URL(import.meta.url).pathname) {
       files.push({ file: `mutant seed ${seed}`, path: m.path, source: m.mutant });
     }
   } else if (!named.length) files.push(...embeddedPrograms("scripts/test_host.mjs"), ...embeddedPrograms("scripts/test_jspi.mjs"));
+  const [share, shares] = (valueOf("--share") ?? "0/1").split("/").map(Number);
+  const chosen = files.filter((_, i) => i % shares === share);
+  files.splice(0, files.length, ...chosen);
   let same = 0;
   let skipped = 0;
   let failed = 0;
@@ -161,18 +224,24 @@ if (process.argv[1] === new URL(import.meta.url).pathname) {
       continue;
     }
     if (js.error !== undefined || indy.error !== undefined) {
-      if (js.error === indy.error) {
+      if (js.error === indy.error && js.all === indy.all) {
         same++;
         continue;
       }
       failed++;
-      console.log(`FAIL ${file}${buildName(optimize)}\n  compile.js:   ${js.error ?? "ok"}\n  compile.indy: ${indy.error ?? "ok"}`);
+      if (js.error === indy.error) console.log(`FAIL ${file}${buildName(optimize)}: the errors after the first differ\n  compile.js:\n${js.all}\n  compile.indy:\n${indy.all}`);
+      else console.log(`FAIL ${file}${buildName(optimize)}\n  compile.js:   ${js.error ?? "ok"}\n  compile.indy: ${indy.error ?? "ok"}`);
       continue;
     }
     const a = js.bytes;
     const b = indy.bytes;
     if (a.length === b.length && firstDifference(a, b) === a.length) {
-      same++;
+      if (js.extras === indy.extras) {
+        same++;
+        continue;
+      }
+      failed++;
+      console.log(`FAIL ${file}${buildName(optimize)}: the same bytes, but the source map, env imports, exports or WAT differ\n  compile.js:   ${js.extras.slice(0, 400)}\n  compile.indy: ${indy.extras.slice(0, 400)}`);
       continue;
     }
     failed++;
