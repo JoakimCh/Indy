@@ -1,11 +1,9 @@
-# import and module resolved into one program: src/compiler/link.js in
-# Indy. The program's items from every module are gathered in one list per
-# kind, each named for its module (geo.Point), with a table of the names
-# each module has.
+# import and module resolved into one program. The program's items from
+# every module are gathered in one list per kind, each named for its module
+# (geo.Point), with a table of the names each module has.
 #
-# The tree is not changed: where link.js renames a type written Point to
-# geo.Point inside a module, the linker keeps each module's map of short
-# names (known), and names are looked up through it when they are resolved.
+# The tree is not changed: the linker keeps each module's map of short names
+# (known), and names are looked up through it when they are resolved.
 from ast import Span, span_of, Type, FnDef, StructDef, TypeAlias, ConstDef, VarDef, MemoryDef, Import, Items, Module
 from parser import parse
 
@@ -25,11 +23,11 @@ pub struct LinkOptions
 
 # The names of one module, by kind: short name to full name.
 pub struct ModuleNames
-  structs: Map[string, string] = Map[string, string]()
-  aliases: Map[string, string] = Map[string, string]()
-  consts: Map[string, string] = Map[string, string]()
-  vars: Map[string, string] = Map[string, string]()
-  funcs: Map[string, string] = Map[string, string]()
+  structs: Map[string, string] = Map()
+  aliases: Map[string, string] = Map()
+  consts: Map[string, string] = Map()
+  vars: Map[string, string] = Map()
+  funcs: Map[string, string] = Map()
 
 pub fn ModuleNames.of_kind(self, kind: i32) -> Map[string, string]
   match kind
@@ -41,31 +39,31 @@ pub fn ModuleNames.of_kind(self, kind: i32) -> Map[string, string]
 
 pub struct Program
   entry: string
-  funcs: List[FnDef] = List[FnDef]()
-  structs: List[StructDef] = List[StructDef]()
-  aliases: List[TypeAlias] = List[TypeAlias]()
-  consts: List[ConstDef] = List[ConstDef]()
-  vars: List[VarDef] = List[VarDef]()
+  funcs: List[FnDef] = []
+  structs: List[StructDef] = []
+  aliases: List[TypeAlias] = []
+  consts: List[ConstDef] = []
+  vars: List[VarDef] = []
   # The modules after the entry file: its module blocks, the files it
   # imports, and the libraries.
-  modules: List[Module] = List[Module]()
+  modules: List[Module] = []
   # The names of each module.
-  table: Map[string, ModuleNames] = Map[string, ModuleNames]()
+  table: Map[string, ModuleNames] = Map()
   # For each module, what a type name written in it means: its own
   # structs and aliases, and the names it imports with from M import.
   known: Map[string, Map[string, string]] = Map[string, Map[string, string]]()
   main_memory: MemoryDef? = null
-  memories: List[MemoryDef] = List[MemoryDef]()
+  memories: List[MemoryDef] = []
   # The path of each file, by the number its spans carry: the entry file's
   # first, "" when it has none.
-  files: List[string] = List[string]()
+  files: List[string] = []
 
 pub struct LinkResult
   program: Program?
   error: string = ""
   span: Span = 0
   # The paths of the files read, by span file, as Program.files.
-  files: List[string] = List[string]()
+  files: List[string] = []
 
 # The linker's state: the first error stops it.
 struct Linker
@@ -74,7 +72,7 @@ struct Linker
   span: Span = 0
   entry: string = ""
   # The paths of the files read, by span file: the entry file's is 0.
-  files: List[string] = List[string]()
+  files: List[string] = []
   known: Map[string, Map[string, string]] = Map[string, Map[string, string]]()
 
 fn Linker.fail(self, message: string, span: Span) -> bool
@@ -87,7 +85,7 @@ fn Linker.failed(self) -> bool
   self.error.len > 0
 
 fn reserved(name: string) -> bool
-  name == "global" or name == "env"
+  name in ["global", "env"]
 
 fn parent_dir(file: string) -> string
   let i = file.find_last("/")
@@ -103,7 +101,7 @@ fn join_path(dir: string, file: string) -> string
 fn first_line() -> Span
   span_of(1, 1, 1)
 
-# A type as written, for an extern's signature (link.js typeText).
+# A type as written, for an extern's signature.
 fn type_text(t: Type?) -> string
   if let ty = t
     return match ty
@@ -232,10 +230,7 @@ fn Linker.parse_text(self, source: string, file: i32) -> Items?
   None
 
 fn has_alias(seen: List[Loaded], alias: string) -> bool
-  for l in seen
-    if l.alias == alias
-      return true
-  false
+  seen.any(fn(l) => l.alias == alias)
 
 fn Linker.load_imports(self, items: Items, file: string, stack: List[string], seen: List[Loaded])
   # `from geo import area` may name a module block of the same file.
@@ -295,10 +290,7 @@ fn Linker.load_imports(self, items: Items, file: string, stack: List[string], se
     stack.pop()
 
 fn module_block(items: Items, name: string) -> bool
-  for m in items.modules
-    if m.name == name
-      return true
-  false
+  items.modules.any(fn(m) => m.name == name)
 
 fn Linker.take_items(self, items: Items, into: Program, externs: Map[string, string]) -> bool
   for f in items.funcs
@@ -318,7 +310,7 @@ fn Linker.take_items(self, items: Items, into: Program, externs: Map[string, str
 
 # The library modules, parsed and named once: the tree is never changed,
 # so every compile shares them.
-mut libraries: Map[string, Module] = Map[string, Module]()
+mut libraries: Map[string, Module] = Map()
 mut library_known: Map[string, Map[string, string]] = Map[string, Map[string, string]]()
 
 fn Linker.library(self, name: string) -> Module?
@@ -327,7 +319,7 @@ fn Linker.library(self, name: string) -> Module?
     return m
   let items = self.parse_text(self.options.library(name), LIBRARY_FILE)
   if let lib = items
-    if not self.mangle(lib, name, first_line(), Map[string, string]())
+    if not self.mangle(lib, name, first_line(), Map())
       return None
     let m = Module(name, lib, first_line())
     libraries[name] = m
@@ -389,7 +381,7 @@ fn Linker.link_program(self, items: Items) -> Program?
   if options.tests
     items.funcs.extend(items.tests)
   tag_entry(items, entry)
-  self.qualify(entry, items, Map[string, string]())
+  self.qualify(entry, items, Map())
   # The library's structs that the entry file has one of the same name as.
   let shadowed = Map[string, string]()
   if let std = self.library("$std")
@@ -426,10 +418,9 @@ fn Linker.link_program(self, items: Items) -> Program?
       return None
     modules.push(Module(loaded.alias, loaded.items, first_line()))
   # The arena works in 32-bit offsets, so a memory64 main memory has none.
-  if let mem = items.main_memory
-    if not mem.wide
-      if not self.add_library(modules, "$arena")
-        return None
+  if let mem = items.main_memory and not mem.wide
+    if not self.add_library(modules, "$arena")
+      return None
   # Each named 32-bit memory makes its slices in a small library of its own.
   for def in items.memories
     if not def.wide
@@ -472,16 +463,10 @@ fn Linker.link_program(self, items: Items) -> Program?
   p
 
 fn has_struct(items: Items, name: string) -> bool
-  for s in items.structs
-    if s.name == name
-      return true
-  false
+  items.structs.any(fn(s) => s.name == name)
 
 fn has_module(modules: List[Module], name: string) -> bool
-  for m in modules
-    if m.name == name
-      return true
-  false
+  modules.any(fn(m) => m.name == name)
 
 fn strip_indy(name: string) -> string
   if name.lower().ends_with(".indy") then name[0..name.len - 5] else name
@@ -500,9 +485,8 @@ fn Linker.import_names(self, p: Program, importer: string, imports: List[Import]
             continue
           found = true
           let mine = own.of_kind(kind)
-          if let already = mine.find(name)
-            if already != theirs[name]
-              return self.fail("'\{name}' is already a name in this module", span)
+          if let already = mine.find(name) and already != theirs[name]
+            return self.fail("'\{name}' is already a name in this module", span)
           if not is_pub(p, kind, im.alias, name)
             return self.fail("'\{im.name}.\{name}' is private", span)
           mine[name] = theirs[name]

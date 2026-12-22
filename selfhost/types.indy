@@ -1,5 +1,5 @@
-# The compiler's types, as src/compiler/types.js has them: what a value
-# of the language is, and how the back end stores it.
+# The compiler's types: what a value of the language is, and how the back
+# end stores it.
 
 pub enum Type
   I32
@@ -37,11 +37,11 @@ pub enum Type
 
 # Option[T] for a reference type T is stored as a nullable T: its name maps
 # to T here. Filled in as Option types are made.
-mut null_reps: Map[string, Type] = Map[string, Type]()
+mut null_reps: Map[string, Type] = Map()
 
 # Starts a compile's tables afresh.
 pub fn reset_types()
-  null_reps = Map[string, Type]()
+  null_reps = Map()
 
 pub fn set_null_rep(name: string, inner: Type)
   null_reps[name] = inner

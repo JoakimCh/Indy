@@ -1,4 +1,4 @@
-# Type-directed rewrites (src/compiler/rewrite.js). The checker calls these
+# Type-directed rewrites. The checker calls these
 # when an expression's type decides what it means: [1, 2] where a List is
 # wanted builds a List, xs[i] on a struct calls its get method, a == b on a
 # struct with eq calls eq. Each rule turns the node into the plainer form in
@@ -75,7 +75,7 @@ pub fn array_to_set(n: Node) -> Node
   let span = n.span
   let object = make(K.ArrayLit, span)
   object.list = n.list
-  become_call(n, member(object, "to_set", span), List[Node]())
+  become_call(n, member(object, "to_set", span), [])
   object
 
 # [1, 2, 3] where a List is wanted: List(_items: [1, 2, 3], len: 3).
@@ -86,7 +86,7 @@ pub fn array_to_list(n: Node, list_name: string) -> Node
   become(n, K.StructNew, span)
   n.name = list_name
   n.internal = true
-  n.list = [labeled("_items", items, span), labeled("len", int_lit(i64(items.list.len), span), span)].to_list()
+  n.list = [labeled("_items", items, span), labeled("len", int_lit(i64(items.list.len), span), span)]
   n
 
 # xs.to_list() on an array: List[T]().__with_array(xs), which copies it.
@@ -98,7 +98,7 @@ pub fn array_to_list_call(n: Node, list_name: string) -> Node
   list.internal = true
   let callee = member(list, "__with_array", span)
   callee.internal = true
-  become_call(n, callee, [array].to_list())
+  become_call(n, callee, [array])
 
 # largest[Point]: a type given to a generic function, not an index.
 pub fn index_to_type_args(n: Node, ty: ast.Type) -> Node
@@ -106,7 +106,7 @@ pub fn index_to_type_args(n: Node, ty: ast.Type) -> Node
   let span = n.span
   replace_node(n, object)
   n.span = span
-  n.type_args = [ty].to_list()
+  n.type_args = [ty]
   n
 
 # xs[a..b] on a List or string is xs.slice(a, b); xs[a..] is xs.slice_from(a).
@@ -114,8 +114,8 @@ pub fn range_to_slice(n: Node) -> Node
   let object = n.object()
   let start = n.b ?? int_lit(0, n.span)
   if let end = n.c
-    return become_method_call(n, object, "slice", [start, end].to_list())
-  become_method_call(n, object, "slice_from", [start].to_list())
+    return become_method_call(n, object, "slice", [start, end])
+  become_method_call(n, object, "slice_from", [start])
 
 # __same(a, b) on values without eq: a == b.
 pub fn become_equals(n: Node, left: Node, right: Node) -> Node
@@ -131,7 +131,7 @@ pub fn become_not_eq(n: Node) -> Node
   let left = n.left()
   let right = n.right()
   let span = n.span
-  let eq = call(member(left, "eq", span), [right].to_list(), span)
+  let eq = call(member(left, "eq", span), [right], span)
   become(n, K.Unary, span)
   n.op = "not"
   n.a = eq
@@ -140,6 +140,6 @@ pub fn become_not_eq(n: Node) -> Node
 # a < b on a struct with cmp: a.cmp(b) < 0.
 pub fn compare_by_cmp(n: Node) -> Node
   let span = n.span
-  n.a = call(member(n.left(), "cmp", span), [n.right()].to_list(), span)
+  n.a = call(member(n.left(), "cmp", span), [n.right()], span)
   n.b = int_lit(0, span)
   n

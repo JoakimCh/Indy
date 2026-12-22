@@ -1,11 +1,9 @@
-# The checker's state for one compile (ctx in the JavaScript compiler),
-# its errors, its functions as mutable trees, and how a name is found
-# (src/compiler/resolve-names.js).
+# The checker's state for one compile, its errors, its functions as mutable
+# trees, and how a name is found.
 #
-# The JavaScript checker throws a TypeError and catches it where it tries
-# one reading and then another. Here err records the error and panics, and
-# attempt catches the panic: a panic with no error recorded is a bug in the
-# compiler, and goes on up.
+# Where the checker tries one reading and then another, err records the error
+# and panics, and attempt catches the panic: a panic with no error recorded is
+# a bug in the compiler, and goes on up.
 import ast
 from ast import Span, FnDef, span_file, span_line, span_col
 from types import Type, type_name, unwrap_nullable
@@ -14,7 +12,7 @@ from builtins import FuncInfo
 from analyze import Analysis, ConstInfo, VarInfo, ModuleInfo, GlobalNames, MemInfo
 from node import Node, K, make, param_nodes, block_node, clone_tree, VariantRef
 
-# A mistake in the program: what the JavaScript compiler's TypeError says.
+# A mistake in the program.
 pub struct CheckError
   message: string
   span: Span
@@ -157,29 +155,29 @@ pub struct Ctx
   # The type parameters in scope (ctx.aliases beyond the program's own).
   scope: Map[string, Type]? = None
   # Copies of generic functions and lambdas' code, to be lowered.
-  pending: List[FnNode] = List[FnNode]()
+  pending: List[FnNode] = []
   lambda_count: i32 = 0
   lowering: FnNode? = None
   # Methods an interface asked for, by name: callable from any module.
-  interface_methods: Set[string] = Set[string]()
-  failed_bounds: Set[string] = Set[string]()
+  interface_methods: Set[string] = Set()
+  failed_bounds: Set[string] = Set()
   # Each function's tree, by name, made from its FnDef when first needed.
-  nodes: Map[string, FnNode] = Map[string, FnNode]()
+  nodes: Map[string, FnNode] = Map()
   # The function being lowered: each expression's type, by node id and the
   # type expected there ("" for none), and what each call calls.
   expr_types: Map[i32, Map[string, Type]] = Map[i32, Map[string, Type]]()
-  calls: Map[i32, Target] = Map[i32, Target]()
+  calls: Map[i32, Target] = Map()
   # How big each function's body is, as countNodes counts it.
-  node_counts: Map[string, i32] = Map[string, i32]()
+  node_counts: Map[string, i32] = Map()
   # The stand-ins for type parameters made so far.
   placeholder_count: i32 = 0
   # The program's file paths, by the number spans carry.
-  files: List[string] = List[string]()
+  files: List[string] = []
   # What names turned out to be, for editors, when they asked.
   notes: List[Note]? = None
   # What compiles but is likely a mistake, each said once.
-  warnings: List[CheckError] = List[CheckError]()
-  warned: Set[string] = Set[string]()
+  warnings: List[CheckError] = []
+  warned: Set[string] = Set()
 
 # What a name at a place in the program's own code turned out to be: its
 # type, or for a call its signature with the types filled in. role is
@@ -201,7 +199,7 @@ pub fn Ctx.warn(self, message: string, span: Span)
 
 pub fn Ctx.note(self, n: Note)
   let notes = self.notes else return
-  if span_line(n.span) > 0 and self.current_module != "$std" and self.current_module != "$arena"
+  if span_line(n.span) > 0 and self.current_module not in ["$std", "$arena"]
     notes.push(n)
 
 # The name of the file a span is in, without its folders, or None: the
@@ -288,9 +286,8 @@ pub fn Ctx.current_mod(self) -> ModuleInfo?
   self.modules.find(self.current_module)
 
 pub fn lookup_name(name: string, env: Env?, ctx: Ctx) -> Hit
-  if let e = env
-    if e.types.has(name)
-      return Hit.Local
+  if let e = env and e.types.has(name)
+    return Hit.Local
   let mod = ctx.current_mod()
   if let m = mod
     if let c = m.consts.find(name)
@@ -321,9 +318,8 @@ pub fn module_record(name: string, env: Env?, ctx: Ctx) -> ModuleInfo?
   let m = ctx.modules.find(name)
   if m == None
     return None
-  if let e = env
-    if e.types.has(name)
-      return None
+  if let e = env and e.types.has(name)
+    return None
   m
 
 pub fn visible_member(mod: ModuleInfo, name: string, ctx: Ctx, span: Span) -> Hit
@@ -341,8 +337,7 @@ pub fn visible_member(mod: ModuleInfo, name: string, ctx: Ctx, span: Span) -> Hi
       err("'\{mod.name}.\{name}' is private", span)
     return Hit.Var(v)
   if let full = mod.structs.find(name)
-    if let s = ctx.structs.find(full)
-      if not s.is_pub and not own
-        err("'\{mod.name}.\{name}' is private", span)
+    if let s = ctx.structs.find(full) and not s.is_pub and not own
+      err("'\{mod.name}.\{name}' is private", span)
     return Hit.Struct(full)
   Hit.NoHit

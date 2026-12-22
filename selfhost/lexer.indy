@@ -1,15 +1,12 @@
-# The lexer of Indy, written in Indy: a port of src/compiler/lexer.js, and
-# the first step of compiling Indy in Indy (docs/SELF_HOSTING.md).
+# The lexer of Indy.
 #
 # Tokens are kept in columns. Names are numbered with Names, the keywords
 # first, so a name whose number is below KEYWORD_COUNT is a keyword, and
-# Kind(number) is its kind. scripts/test_selfhost.mjs checks that it gives
-# the same tokens as lexer.js for every test and example (through
-# lex_main.indy); scripts/bench_lexer.mjs times the two.
+# Kind(number) is its kind.
 
 pub const KEYWORD_COUNT = 30
 
-# Token kinds, named as lexer.js names them. The first KEYWORD_COUNT are the
+# Token kinds. The first KEYWORD_COUNT are the
 # keywords, in keyword_list's order.
 pub enum Kind
   STRUCT
@@ -114,20 +111,20 @@ pub fn keyword_names() -> Names
 # text is in src.
 pub struct Tokens
   src: string = ""
-  kind: List[Kind] = List[Kind]()
-  line: List[i32] = List[i32]()
-  col: List[i32] = List[i32]()
-  value: List[i64] = List[i64]()
-  start: List[i32] = List[i32]()
-  stop: List[i32] = List[i32]()
-  floats: List[string] = List[string]()
-  string_first: List[i32] = List[i32]()
-  string_count: List[i32] = List[i32]()
-  string_end_line: List[i32] = List[i32]()
-  string_end_col: List[i32] = List[i32]()
-  part_text: List[string] = List[string]()
-  part_line: List[i32] = List[i32]()
-  part_col: List[i32] = List[i32]()
+  kind: List[Kind] = []
+  line: List[i32] = []
+  col: List[i32] = []
+  value: List[i64] = []
+  start: List[i32] = []
+  stop: List[i32] = []
+  floats: List[string] = []
+  string_first: List[i32] = []
+  string_count: List[i32] = []
+  string_end_line: List[i32] = []
+  string_end_col: List[i32] = []
+  part_text: List[string] = []
+  part_line: List[i32] = []
+  part_col: List[i32] = []
   names: Names = Names()
   error: string = ""
   error_line: i32 = 0

@@ -10,7 +10,7 @@ struct Live
   heap: Map[string, i32]
   used: List[bool]
   # Used, but what they name is not marked yet.
-  work: List[i32] = List[i32]()
+  work: List[i32] = []
 
 fn Live.mark(self, idx: i32)
   if idx >= 0 and idx < self.used.len and not self.used[idx]
@@ -42,7 +42,7 @@ pub fn drop_unused_types(m: Module)
   let count = m.heap_types.len
   if count == 0
     return
-  let live = Live(heap_type_indices(m.heap_types), [false].to_list().repeat(count))
+  let live = Live(heap_type_indices(m.heap_types), [false].repeat(count))
   for im in m.imports
     live.mark_types(im.params)
     live.mark_types(im.results)

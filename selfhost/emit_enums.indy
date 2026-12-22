@@ -1,5 +1,5 @@
 # Wasm for enums: variants, tags, patterns in match and if let, equality,
-# and the ? operator (src/compiler/emit-enums.js).
+# and the ? operator.
 from types import Type, type_equals, type_name, is_nullable, is_vector, is_wide, wasm_kind, kind_name, as_nullable, unwrap_nullable, ref_needs_init, is_ref_type, has_null_rep, null_rep_of
 from ir import Ins
 import ins
@@ -26,7 +26,7 @@ pub fn emit_arm_test(arm: Node, tmp: i32, subject: Type, env: Env, st: St)
   if let guard = arm.a
     body.push(ins.if_(Type.I32))
     st.push_label("if")
-    with_arm(arm, tmp, subject, env, st, fn(e) => emit_expr(guard, e, st, None))
+    with_arm(arm, tmp, subject, env, st, fn(e) => emit_expr(guard, e, st))
     body.push(ins.else_())
     body.push(ins.i32c(0))
     body.push(ins.end())
@@ -46,7 +46,7 @@ pub struct JumpPlan
 pub fn jump_table(arms: List[Node], subject: Type, ctx: Ctx) -> JumpPlan?
   let kind = kind_name(subject)
   mut is_enum = false
-  if kind == "struct" or kind == "enum"
+  if kind in ["struct", "enum"]
     if let def = ctx.structs.find(struct_name(subject))
       is_enum = def.is_enum()
   if not is_enum and subject != Type.I32
@@ -89,16 +89,8 @@ pub fn jump_table(arms: List[Node], subject: Type, ctx: Ctx) -> JumpPlan?
       winners.push(arm)
   if winners.len < 3
     return None
-  mut min: i64 = 0
-  if not is_enum
-    min = first_keys[0]
-    for k in first_keys
-      if k < min
-        min = k
-  mut max = first_keys[0]
-  for k in first_keys
-    if k > max
-      max = k
+  let min: i64 = if is_enum then 0 else first_keys.min()
+  let max = first_keys.max()
   let size = max - min + 1
   # A table entry is a byte, a test about seven: holes are cheap, but a
   # table mostly of them still costs more than the tests it saves.
@@ -113,10 +105,7 @@ pub fn jump_table(arms: List[Node], subject: Type, ctx: Ctx) -> JumpPlan?
   JumpPlan(min, entries, winners, catch_all)
 
 fn index_of_arm(arms: List[Node], arm: Node) -> i32
-  for i, a in arms
-    if a.id == arm.id
-      return i
-  -1
+  arms.find_index(fn(a) => a.id == arm.id)
 
 # The match of a jump_table plan, the subject in local tmp: a block per arm
 # inside the match's block, and br_table to the arm's. arm_body(arm) emits
@@ -148,10 +137,10 @@ pub fn emit_jump_match(plan: JumpPlan, tmp: i32, subject: Type, result: Type?, s
     depths.push(if e < 0 then count else e)
   depths.push(count)
   body.push(ins.br_table(depths))
-  for i in 0..count
+  for i, arm in plan.arms
     body.push(ins.end())
     st.pop_label()
-    arm_body(plan.arms[i])
+    arm_body(arm)
     body.push(ins.br(count - 1 - i + (if fallback then 1 else 0)))
   if fallback
     body.push(ins.end())
@@ -370,13 +359,13 @@ pub fn emit_try(expr: Node, env: Env, st: St)
   let body = st.body
   let ctx = st.ctx
   let tools = st.tools
-  let inner_t = type_of(expr.expr(), env, ctx, None)
+  let inner_t = type_of(expr.expr(), env, ctx)
   let def = ctx.struct_of(struct_name(inner_t))
   let def_idx = enum_heap(def, tools)
   let held = st.add_local("$try\{st.locals.len}", as_nullable(inner_t), true, 0)
   emit_expr(expr.expr(), env, st, inner_t)
   body.push(ins.set(held))
-  let variants = def.variants ?? List[VariantInfo]()
+  let variants = def.variants ?? []
   let good = variants[0]
   let bad = variants[1]
   emit_enum_tag(held, def, def_idx, body)
@@ -384,7 +373,7 @@ pub fn emit_try(expr: Node, env: Env, st: St)
   body.push(ins.op("i32.eq"))
   body.push(ins.if_(None))
   let ret_def = ctx.struct_of(struct_name(env.return_type ?? Type.Void))
-  let ret_bad = (ret_def.variants ?? List[VariantInfo]())[1]
+  let ret_bad = (ret_def.variants ?? [])[1]
   if let rep = null_rep_of(ret_def.name)
     # The function gives a T? that is a null reference: return null. What
     # was tried may be an Option of a number, a struct, so its value is
@@ -414,7 +403,7 @@ pub fn emit_try(expr: Node, env: Env, st: St)
           arg.name = "$err"
           st.hoisted[arg.id] = local
           let target_def = ctx.struct_of(struct_name(target))
-          emit_variant(VariantRef(target_def.name, target_def, variant, args: [arg].to_list()), env, st)
+          emit_variant(VariantRef(target_def.name, target_def, variant, args: [arg]), env, st)
     else
       emit_zero(ret_def.fields[slot].ty, tools, body)
   body.push(ins.typed("struct.new", tools.heaps.ensure_struct(ret_def.name)))
@@ -442,19 +431,18 @@ pub fn emit_value_eq(t: Type, st: St)
   let body = st.body
   let ctx = st.ctx
   if let Struct(name) = t
-    if let def = ctx.structs.find(name)
-      if def.is_enum()
-        let params = [as_nullable(t), as_nullable(t)].to_list()
-        let helper = st.tools.helper("$eq.\{name}", params, Type.Bool, None, false, fn(h) => emit_enum_eq_body(t, def, h))
-        body.push(ins.call(helper))
-        return
+    if let def = ctx.structs.find(name) and def.is_enum()
+      let params = [as_nullable(t), as_nullable(t)].to_list()
+      let helper = st.tools.helper("$eq.\{name}", params, Type.Bool, None, false, fn(h) => emit_enum_eq_body(t, def, h))
+      body.push(ins.call(helper))
+      return
     if let eq = eq_method(t, ctx)
       body.push(ins.call(eq.name))
       return
   # Structs and arrays by what they hold, in a helper for the type.
   let whole = unwrap_nullable(t)
   let kind = kind_name(whole)
-  if kind == "struct" or kind == "array"
+  if kind in ["struct", "array"]
     let missing = is_nullable(t)
     let params = [as_nullable(whole), as_nullable(whole)].to_list()
     let name = "$eq\{if missing then "?" else ""}.\{type_name(whole)}"
@@ -613,7 +601,7 @@ pub fn emit_enum_eq_body(t: Type, def: StructInfo, st: St)
   body.push(ins.i32c(0))
   body.push(ins.op("return"))
   body.push(ins.end())
-  for v in def.variants ?? List[VariantInfo]()
+  for v in def.variants ?? []
     if v.fields.len == 0
       continue
     body.push(ins.get(a))

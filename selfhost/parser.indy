@@ -1,16 +1,12 @@
-# The parser of Indy, written in Indy: a port of src/compiler/parser.js.
-# Recursive descent over the tokens of lexer.indy, making the tree of
-# ast.indy. Each parse function gives null when it fails, and `?` passes
-# that up: the first error is kept in the Parser, and parsing stops there,
-# as parser.js stops at the first ParseError. scripts/test_selfhost.mjs
-# checks that both parsers make the same tree, or the same error, for every
-# test and example (through parse_main.indy).
+# The parser of Indy. Recursive descent over the tokens of lexer.indy, making
+# the tree of ast.indy. Each parse function gives null when it fails, and `?`
+# passes that up: the first error of an item is kept in the Parser.
 from lexer import Kind, Tokens, lex, lex_from
 from ast import Span, span_of, span_line, span_col, Type, Format, Part, Param, Arm, Pattern, Expr, Block, ForHeader, Stmt, Bound, FnDef, FieldDef, Variant, InterfaceMethod, StructDef, TypeAlias, ConstDef, VarDef, MemoryDef, Import, Items, Module, stmt_span
 
 # How deeply code may nest: brackets, operators in a row, a chain of calls
 # or members, blocks, elif branches, patterns and types each count one
-# level, as in parser.js.
+# level.
 pub const MAX_NESTING = 256
 
 # A leading not takes in comparisons and everything tighter; x in xs
@@ -32,10 +28,10 @@ pub struct Parser
   error_line: i32 = 0
   error_col: i32 = 0
   # The mistakes found so far, once parsing went on after them.
-  errors: List[SyntaxError] = List[SyntaxError]()
+  errors: List[SyntaxError] = []
   # let P = value else ... read in the blocks being read: each takes the
   # rest of its block once the block ends.
-  let_elses: List[LetElse] = List[LetElse]()
+  let_elses: List[LetElse] = []
 
 # let P = value else E, until the rest of its block is known. name is the
 # name of let x = value else E, whose x is the value in an Option.
@@ -59,7 +55,7 @@ pub struct Parse
   error: string
   line: i32
   col: i32
-  errors: List[SyntaxError] = List[SyntaxError]()
+  errors: List[SyntaxError] = []
   # The items with no mistake in them, for an editor.
   partial: Items? = null
 
@@ -68,7 +64,7 @@ const MOST_ERRORS = 20
 pub fn parse(source: string, file: i32 = 0) -> Parse
   let t = lex(source)
   if t.error.len > 0
-    return Parse(null, t.error, t.error_line, t.error_col, [SyntaxError(t.error, t.error_line, t.error_col)].to_list())
+    return Parse(null, t.error, t.error_line, t.error_col, [SyntaxError(t.error, t.error_line, t.error_col)])
   let p = Parser(t, file: file)
   let items = p.parse_program()
   if p.errors.len > 0
@@ -615,9 +611,9 @@ fn Parser.parse_type_params(self) -> List[string]?
     self.add_bound(b)
   params
 
-# A bound for a name already bound replaces it, as in parser.js.
+# A bound for a name already bound replaces it.
 fn Parser.add_bound(self, b: Bound)
-  let bounds = self.bounds ?? List[Bound]()
+  let bounds = self.bounds ?? []
   for i in 0..bounds.len
     if bounds[i].name == b.name
       bounds[i] = b
@@ -877,7 +873,7 @@ fn Parser.parse_name(self) -> Expr?
       return struct_new(name, args, type_args, s)
     return self.call(Expr.Ident(name, null, s), args, type_args, s)
   if self.at(Kind.LBRACK) and type_like
-    return self.parse_subscript(Expr.Ident(name, null, s), Type.Named(name, List[Type](), s), s)
+    return self.parse_subscript(Expr.Ident(name, null, s), Type.Named(name, [], s), s)
   if self.at(Kind.LBRACK)
     # largest[i32]: a generic function, its types given, as a value.
     if let types = self.try_type_list()
@@ -1390,7 +1386,7 @@ fn Parser.parse_let_else(self, out: List[Stmt]) -> i32?
   let (pattern, subject, guard) = self.if_let_head("")?
   let else_at = self.pos
   self.expect(Kind.ELSE, "expected else")?
-  mut else_block = Block(List[Stmt](), self.span(start))
+  mut else_block = Block([], self.span(start))
   if self.at(Kind.NEWLINE)
     self.advance()
     else_block = self.parse_block()?
@@ -1516,9 +1512,8 @@ fn Parser.pattern_lets(self, pattern: LetPattern, ty: Type?, init: Expr, mutable
   out.push(Stmt.Let(hidden, null, ty, held, false, 0, false, s))
   for i in 0..parts.len
     let p = parts[i]
-    if let LetPattern.Name(n, _) = p
-      if n == "_"
-        continue
+    if let LetPattern.Name(n, _) = p and n == "_"
+      continue
     let holder = Expr.Ident(hidden, null, at)
     let part_at = self.span(let_tok(p))
     let access = if type_name.len > 0 then Expr.FieldAt(holder, type_name, parts.len, i, part_at) else Expr.Member(holder, "\{i}", part_at)
@@ -1588,7 +1583,7 @@ fn Parser.inline_if_let(self, start: i32) -> Stmt?
   let no_expr = if let o = otherwise then stmt_expr(o) else null
   if yes_expr != null and no_expr != null
     return Stmt.ExprStmt(Expr.MatchExpr(subject, if_let_arms(pattern, guard, yes_expr, no_expr, null, null, s), s), s)
-  let no = if let o = otherwise then block_of(o) else Block(List[Stmt](), s)
+  let no = if let o = otherwise then block_of(o) else Block([], s)
   Stmt.Match(subject, if_let_arms(pattern, guard, null, null, Stmt.Body(block_of(yes)), Stmt.Body(no), s), s)
 
 # The `elif ...` or `else ...` of a one-line if, if there is one, and
@@ -1772,7 +1767,7 @@ fn Parser.if_let_stmt(self, start: i32) -> Stmt?
     let (else_chain, ok) = self.else_chain_under(start)
     if not ok
       return null
-    let no = as_body(else_chain) ?? Stmt.Body(Block(List[Stmt](), s))
+    let no = as_body(else_chain) ?? Stmt.Body(Block([], s))
     return Stmt.Match(subject, if_let_arms(pattern, guard, null, null, Stmt.Body(then_block), no, s), s)
   self.advance()
   let name = self.expect(Kind.IDENT, "expected name after if let")?
@@ -1784,7 +1779,7 @@ fn Parser.if_let_stmt(self, start: i32) -> Stmt?
   if not ok
     return null
   if guard != null
-    let no = as_body(else_chain) ?? Stmt.Body(Block(List[Stmt](), s))
+    let no = as_body(else_chain) ?? Stmt.Body(Block([], s))
     return Stmt.Match(init, if_let_arms(Pattern.IfLet(self.name(name), self.span(name)), guard, null, null, Stmt.Body(then_block), no, s), s)
   Stmt.IfLet(self.name(name), init, then_block, as_body(else_chain), s)
 
@@ -1989,7 +1984,7 @@ fn Parser.parse_enum(self) -> StructDef?
     variants.push(Variant(self.name(vname), fields, self.span(vname)))
     self.skip_newlines()
   self.expect_kind(Kind.DEDENT)?
-  StructDef(self.name(name), List[FieldDef](), self.span(start), variants: variants, type_params: some_names(type_params), bounds: self.take_bounds())
+  StructDef(self.name(name), [], self.span(start), variants: variants, type_params: some_names(type_params), bounds: self.take_bounds())
 
 # interface Shape
 #   fn area(self) -> f64
@@ -2023,7 +2018,7 @@ fn Parser.parse_interface(self) -> StructDef?
     methods.push(InterfaceMethod(self.name(mname), params, result, self.span(fn_tok)))
     self.skip_newlines()
   self.expect_kind(Kind.DEDENT)?
-  StructDef(self.name(name), List[FieldDef](), self.span(start), methods: methods)
+  StructDef(self.name(name), [], self.span(start), methods: methods)
 
 # An interface used as a type holds any value that has its methods. It is a
 # struct of functions, one for each method:
@@ -2041,7 +2036,7 @@ fn Parser.parse_interface(self) -> StructDef?
 # is given. An interface that names Self in a method, as Ord does, compares
 # two values of one type, and cannot be a type.
 fn add_interface_value(s: StructDef, items: Items)
-  let methods = s.methods ?? List[InterfaceMethod]()
+  let methods = s.methods ?? []
   for m in methods
     for p in m.params
       if names_self(p.ty) or p.mutable
@@ -2049,7 +2044,7 @@ fn add_interface_value(s: StructDef, items: Items)
     if names_self(m.result)
       return
   let at = s.span
-  let me = Type.Named(s.name, List[Type](), at)
+  let me = Type.Named(s.name, [], at)
   let makers = List[Expr]()
   for m in methods
     let types = List[Type]()
@@ -2068,12 +2063,12 @@ fn add_interface_value(s: StructDef, items: Items)
     return
   let made = Expr.Call(Expr.Ident(s.name, null, at), makers, null, at)
   let maker = "$as_\{s.name}"
-  let bound = Bound("T", [me].to_list())
-  let it = Param("$it", Type.Named("T", List[Type](), at), span: at)
-  items.funcs.push(FnDef(maker, maker, null, [it].to_list(), me, gives(made, me, at), at, is_pub: true, type_params: ["T"].to_list(), bounds: [bound].to_list(), made: true))
+  let bound = Bound("T", [me])
+  let it = Param("$it", Type.Named("T", [], at), span: at)
+  items.funcs.push(FnDef(maker, maker, null, [it], me, gives(made, me, at), at, is_pub: true, type_params: ["T"], bounds: [bound], made: true))
 
 fn gives(e: Expr, result: Type?, at: Span) -> Block
-  Block([if result != null then Stmt.Return(e, at) else Stmt.ExprStmt(e, at)].to_list(), at)
+  Block([if result != null then Stmt.Return(e, at) else Stmt.ExprStmt(e, at)], at)
 
 fn names_self(t: Type?) -> bool
   let ty = t else return false
@@ -2222,7 +2217,7 @@ fn Parser.parse_signature(self) -> Signature?
       let s = self.span(name_tok)
       let args = List[Type]()
       for p in owner_params
-        args.push(Type.Named(p, List[Type](), s))
+        args.push(Type.Named(p, [], s))
       params[0].ty = Type.Named(owner, args, s)
   mut result: Type? = null
   if self.at(Kind.ARROW)
@@ -2266,7 +2261,7 @@ fn Parser.parse_import(self) -> Import?
     self.advance()
     alias = self.name(self.expect(Kind.IDENT, "expected import alias")?)
   self.expect(Kind.NEWLINE, "expected the end of the line after import")?
-  Import(name, alias, null, List[Span](), self.span(start))
+  Import(name, alias, null, [], self.span(start))
 
 # from lexer import Kind, lex: the module, and names of its items to use
 # without lexer.
@@ -2355,7 +2350,7 @@ fn Parser.parse_item(self, items: Items, nested: bool) -> i32?
     self.expect(Kind.NEWLINE, "expected the end of the line after the test name")?
     let export_name = "__test_\{items.tests.len}"
     let body = self.parse_block()?
-    items.tests.push(FnDef(export_name, export_name, null, List[Param](), null, body, self.span(start), exported: true, is_pub: true, test_name: test_name))
+    items.tests.push(FnDef(export_name, export_name, null, [], null, body, self.span(start), exported: true, is_pub: true, test_name: test_name))
     return 0
   let from_import = self.at_word("from") and self.next_is(Kind.IDENT) and self.kind(self.pos + 2) == Kind.IMPORT
   if self.at(Kind.IMPORT) or from_import

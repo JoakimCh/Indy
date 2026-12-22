@@ -1,5 +1,5 @@
 # Lowering: each function checked and made into Wasm instructions, and the
-# module around them (src/compiler/lower.js).
+# module around them.
 from ast import Span
 from types import Type, type_name, flat_types, is_wide, wasm_kind, kind_name, as_nullable, ref_needs_init, unwrap_nullable, repr_type, is_nullable
 from ir import Ins, Func, Local, Import
@@ -50,10 +50,7 @@ pub fn lower_function_body(f: FnNode, ctx: Ctx, tools: Tools) -> Func
   let report = Report()
   let first = lower_function_once(f, ctx, tools, None, report)
   let boxed = report.boxed_names
-  mut all_captured = true
-  for name in boxed
-    if not report.captured.has(name)
-      all_captured = false
+  let all_captured = boxed.values().all(fn(name) => report.captured.has(name))
   if not tools.optimize or all_captured
     return first
   ctx.lambda_count = lambda_count
@@ -72,16 +69,16 @@ pub fn lower_function_body(f: FnNode, ctx: Ctx, tools: Tools) -> Func
   lower_function_once(f, ctx, tools, kept, Report())
 
 pub struct Report
-  boxed_names: Set[string] = Set[string]()
-  captured: Set[string] = Set[string]()
+  boxed_names: Set[string] = Set()
+  captured: Set[string] = Set()
 
 pub fn lower_function_once(f: FnNode, ctx: Ctx, tools: Tools, boxed_names: Set[string]?, report: Report) -> Func
   ctx.current_module = if f.module_name.len > 0 then f.module_name else ctx.entry_module
-  ctx.calls = Map[i32, Target]()
+  ctx.calls = Map()
   ctx.expr_types = Map[i32, Map[string, Type]]()
   if ctx.main_memory != None
     warn_stale(f.body, ctx)
-  let env = Env(None, Map[string, Type](), fn(name) => 0)
+  let env = Env(None, Map(), fn(name) => 0)
   let st = St(ctx, tools, env)
   # Where a local was declared, for a message about it.
   env.declaration_of = fn(name: string) -> Span
@@ -137,10 +134,7 @@ pub fn lower_function_once(f: FnNode, ctx: Ctx, tools: Tools, boxed_names: Set[s
       if c.boxed
         st.boxed_locals.add(index)
   let self_info = ctx.funcs.find(f.name)
-  mut has_tuple_param = false
-  for t in param_types
-    if kind_name(t) == "tuple"
-      has_tuple_param = true
+  let has_tuple_param = param_types.any(fn(t) => kind_name(t) == "tuple")
   mut inline_self = false
   if let s = self_info
     inline_self = s.inline
@@ -272,7 +266,7 @@ fn St.expand_body(self, name: string, block: Node, bindings: List[Bound], result
     self.local_index[b.name] = b.index
     self.mutable_locals[b.name] = b.mutable
   self.ctx.current_module = module_name
-  let parts = if result_type == Type.Void then List[Type]() elif let Tuple(es) = result_type then es else [result_type].to_list()
+  let parts = if result_type == Type.Void then List[Type]() elif let Tuple(es) = result_type then es else [result_type]
   mut result: List[i32]? = None
   if result_type != Type.Void
     let r = List[i32]()
@@ -313,7 +307,7 @@ fn St.expand_body(self, name: string, block: Node, bindings: List[Bound], result
 # An argument's value in new locals, one per value of a tuple: the first.
 fn St.bind_arg(self, name: string, t: Type, arg: Node) -> i32
   let base = self.locals.len
-  let parts = if let Tuple(es) = t then es else [t].to_list()
+  let parts = if let Tuple(es) = t then es else [t]
   for p in parts
     self.add_local("\{name}\{self.locals.len}", p, false, 0)
   emit_expr(arg, self.env, self, t)
@@ -355,17 +349,16 @@ pub fn St.expand_inline(self, info: FuncInfo, call: Node, receiver: Node?, lambd
   self.inlining.pop()
 
 fn St.bind_value(self, pname: string, pt: Type, arg: Node, name: string, lambda_params: Set[string]?, bindings: List[Bound])
-  if let lp = lambda_params
-    if lp.has(pname)
-      # Never a value: each call of it becomes the lambda's body.
-      let index = self.add_local("$\{name}.\{pname}\{self.locals.len}", Type.I32, true, 0)
-      mut passed_on: InlineLambda? = None
-      if arg.kind == K.Ident
-        if let l = self.local_index.find(arg.name)
-          passed_on = self.inline_lambdas.find(l)
-      self.inline_lambdas[index] = passed_on ?? InlineLambda(arg, pt, self.scope_now())
-      bindings.push(Bound(pname, index, pt, false))
-      return
+  if let lp = lambda_params and lp.has(pname)
+    # Never a value: each call of it becomes the lambda's body.
+    let index = self.add_local("$\{name}.\{pname}\{self.locals.len}", Type.I32, true, 0)
+    mut passed_on: InlineLambda? = None
+    if arg.kind == K.Ident
+      if let l = self.local_index.find(arg.name)
+        passed_on = self.inline_lambdas.find(l)
+    self.inline_lambdas[index] = passed_on ?? InlineLambda(arg, pt, self.scope_now())
+    bindings.push(Bound(pname, index, pt, false))
+    return
   let index = self.bind_arg("$\{name}.\{pname}", pt, arg)
   bindings.push(Bound(pname, index, pt, false))
 
@@ -410,8 +403,8 @@ fn bad_host(t: Type) -> Type
 
 pub fn host_wasm_result(t: Type) -> List[Type]
   if t == Type.Void
-    return List[Type]()
-  [host_wasm_param(t)].to_list()
+    return []
+  [host_wasm_param(t)]
 
 # A value of a function value's signature, as the indy:fn import passes
 # it: host types as host_wasm_param, structs and arrays as themselves.
@@ -433,12 +426,12 @@ fn is_func(t: Type) -> bool
 # Final, so a lambda that captures one externref is not mistaken for it:
 # Wasm GC types with the same fields and finality are the same type.
 fn js_closure(tools: Tools, ft: Type) -> i32
-  tools.heaps.ensure_lambda("$jsfn:\{type_name(ft)}", ft, [Type.Extern].to_list(), true)
+  tools.heaps.ensure_lambda("$jsfn:\{type_name(ft)}", ft, [Type.Extern], true)
 
 # The closure on the stack, as a JS function (externref).
 fn to_js(tools: Tools, ft: Type, h: St)
   let key = type_name(ft)
-  tools.ensure_import(Import("indy:fn", "wrap:\{key}", [Type.Externref].to_list(), [Type.Externref].to_list()))
+  tools.ensure_import(Import("indy:fn", "wrap:\{key}", [Type.Externref], [Type.Externref]))
   let params = List[Type]()
   params.push(Type.Extern)
   params.extend(func_params(ft))
@@ -483,7 +476,7 @@ fn from_js(tools: Tools, t: Type, h: St)
   for p in func_params(ft)
     params.push(boundary_wasm_type(p))
   let ret = func_ret(ft)
-  let results = if ret == Type.Void then List[Type]() else [boundary_wasm_type(ret)].to_list()
+  let results = if ret == Type.Void then List[Type]() else [boundary_wasm_type(ret)]
   tools.ensure_import(Import("indy:fn", "apply:\{key}", params, results))
   let js = js_closure(tools, ft)
   let code_params = List[Type]()

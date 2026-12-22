@@ -1,8 +1,7 @@
-# The checker's expressions (src/compiler/check-expressions.js): the type
-# of each expression, found once per node and expected type, and the
-# rewrites its type decides (x where a T? is wanted becomes Some(x), a ?? b
-# becomes a match, x in [..] becomes comparisons, a == b on a struct with
-# eq becomes a.eq(b)).
+# The checker's expressions: the type of each expression, found once per node
+# and expected type, and the rewrites its type decides (x where a T? is wanted
+# becomes Some(x), a ?? b becomes a match, x in [..] becomes comparisons,
+# a == b on a struct with eq becomes a.eq(b)).
 import ast
 from ast import Span, span_line, span_col
 from types import Type, type_name, type_equals, unwrap_nullable, is_nullable, as_nullable, can_be_nullable, is_ref_type, ref_needs_init, is_numeric, is_int, is_float, is_unsigned, is_vector, is_linear_view, conversion_hint, kind_name, wasm_kind, storage_value_type
@@ -43,7 +42,7 @@ fn is_f32(t: Type?) -> bool
 
 # The type of an expression where expected is wanted (None for anything),
 # found once per node and expected type.
-pub fn type_of(expr: Node, env: Env, ctx: Ctx, expected: Type?) -> Type
+pub fn type_of(expr: Node, env: Env, ctx: Ctx, expected: Type? = null) -> Type
   subscript_as_index(expr, env, ctx)
   # Each expression node belongs to one lexical scope. Unrolled copies may
   # use different Wasm locals, but keep the same source types and callees.
@@ -72,7 +71,7 @@ pub fn type_of(expr: Node, env: Env, ctx: Ctx, expected: Type?) -> Type
           ctx.calls[value.id] = c
         ctx.expr_types[value.id] = checked
         ctx.calls.remove(expr.id)
-        become_call(expr, ident("Some", value.span), [value].to_list())
+        become_call(expr, ident("Some", value.span), [value])
         ctx.expr_types.remove(expr.id)
         return type_of(expr, env, ctx, expected)
   checked[key] = t
@@ -94,7 +93,7 @@ fn as_interface(expr: Node, t: Type, want: Type, ctx: Ctx) -> bool
     ctx.expr_types[value.id] = known
   ctx.calls.remove(expr.id)
   let short = def.short_name
-  become_call(expr, ident("\{name[..name.len - short.len]}$as_\{short}", value.span), [value].to_list())
+  become_call(expr, ident("\{name[..name.len - short.len]}$as_\{short}", value.span), [value])
   true
 
 # A function as it was called, with its types filled in:
@@ -120,13 +119,12 @@ fn instantiate_call(template: FuncInfo, expr: Node, env: Env, ctx: Ctx, expected
   # parameter, like a lambda does: xs.reduce(0.0, largest).
   for a in expr.list
     if a.kind == K.Ident and a.type_args == None
-      if let Func(f) = lookup_name(a.name, env, ctx)
-        if f.generic and f.builtin.len == 0
-          a.generic_value = true
-  let receiver_type: Type? = if let r = receiver then type_of(r, env, ctx, None) else None
+      if let Func(f) = lookup_name(a.name, env, ctx) and f.generic and f.builtin.len == 0
+        a.generic_value = true
+  let receiver_type: Type? = if let r = receiver then type_of(r, env, ctx) else None
   let bindings = infer_type_args(ctx.template_of(template), expr.list, expr.type_args, receiver_type, expr.span, ctx, arg_type, is_plain_literal, expected)
   if let method = template.method_template
-    for k, v in template.owner_bindings ?? Map[string, Type]()
+    for k, v in template.owner_bindings ?? Map()
       bindings[k] = v
     return instantiate_function(method, bindings, ctx, expr.span)
   instantiate_function(template, bindings, ctx, expr.span)
@@ -139,7 +137,7 @@ pub fn check_variant_args(r: VariantRef, expr: Node, env: Env, ctx: Ctx, expecte
     r.def = concrete.def
     r.variant = concrete.variant
   let def = r.def ?? ctx.struct_of(r.name)
-  let variant = r.variant ?? VariantInfo("?", 0, List[FieldInfo]())
+  let variant = r.variant ?? VariantInfo("?", 0, [])
   let label = "\{def.short_name}.\{variant.name}"
   let fields = variant.fields
   let args = expr.list
@@ -185,9 +183,8 @@ pub fn check_variant_args(r: VariantRef, expr: Node, env: Env, ctx: Ctx, expecte
 
 fn closure_target(t: Type, callee: Node) -> Target
   mut optional = is_nullable(t)
-  if let Struct(name) = t
-    if name.starts_with("$std.Option[")
-      optional = true
+  if let Struct(name) = t and name.starts_with("$std.Option[")
+    optional = true
   if optional
     err("this function value might be missing; check it with if let first", callee.span)
   if let Func(_, _) = t
@@ -243,7 +240,7 @@ pub fn private_message(s: StructInfo, name: string) -> string
 
 # The fields code here may read.
 fn visible_fields(s: StructInfo?, ctx: Ctx) -> List[FieldInfo]
-  let x = s else return List[FieldInfo]()
+  let x = s else return []
   let out = List[FieldInfo]()
   for f in x.fields
     if not private_field(x, f.name, ctx)
@@ -260,7 +257,7 @@ fn type_field_names(t: Type, ctx: Ctx) -> List[string]
     Slice(_, _)
       out.push("len")
       out.push("offset")
-    _ => out.len
+    _ => pass
   out
 
 # "; did you mean .len?" or "; did you mean .push()?": a field shows as
@@ -276,9 +273,8 @@ fn member_hint(name: string, t: Type, ctx: Ctx) -> string
         return "; \{d.short_name}(..p) is a copy of p, and \{d.short_name}(..p, field: value) one with a change"
   # xs.map(...) on an array: List has it.
   if let Array(_, _) = t
-    if let table = ctx.generic_methods.find("$std.List")
-      if table.has(name)
-        return "; an array's length is fixed: .to_list() copies it into a List, which has \{name}"
+    if let table = ctx.generic_methods.find("$std.List") and table.has(name)
+      return "; an array's length is fixed: .to_list() copies it into a List, which has \{name}"
   ""
 
 # The methods and fields a value of this type has, for a hint.
@@ -305,7 +301,7 @@ fn member_names(t: Type, ctx: Ctx) -> List[string]
       names.push("len")
       names.push("offset")
       names.push("sub")
-    _ => names.len
+    _ => pass
   names
 
 # For a name used alone: the enum variants it could be, written in full.
@@ -355,22 +351,21 @@ fn list_method_on_array(expr: Node, element: Type, env: Env, ctx: Ctx) -> bool
   if grows(name)
     err("an array has a fixed length, so it has no \{name}; .to_list() copies it into a List, which has", span_or(span, expr.span))
   if name in ["sort", "sort_by", "sort_by_key", "reverse", "swap", "set"] and array.kind in [K.Ident, K.Member, K.GlobalRef]
-    if let Array(_, fixed) = type_of(array, env, ctx, None)
-      if fixed or is_const(array, env, ctx)
-        err("a const array cannot be changed; .to_list() gives a copy that can", span_or(span, expr.span))
+    if let Array(_, fixed) = type_of(array, env, ctx) and (fixed or is_const(array, env, ctx))
+      err("a const array cannot be changed; .to_list() gives a copy that can", span_or(span, expr.span))
   if name in ["sort", "sort_by", "sort_by_key"]
     let args = [array].to_list()
     args.extend(expr.list)
     become_call(expr, ident("$std.__\{name}_array", expr.span), args)
     return true
-  let list = ctx.instantiate(ctx.struct_of("$std.List"), [element].to_list(), expr.span)
+  let list = ctx.instantiate(ctx.struct_of("$std.List"), [element], expr.span)
   let Struct(list_name) = list else return false
   let made = make(K.StructNew, expr.span)
   made.name = list_name
   made.internal = true
   let over = member(made, "__over", expr.span)
   over.internal = true
-  callee.a = call(over, [array].to_list(), expr.span)
+  callee.a = call(over, [array], expr.span)
   true
 
 fn is_const(e: Node, env: Env, ctx: Ctx) -> bool
@@ -438,24 +433,23 @@ fn resolve_call(expr: Node, env: Env, ctx: Ctx) -> Target
     if let m = mod
       hit = visible_member(m, callee.name, ctx, expr.span)
     else
-      let t = type_of(obj, env, ctx, None)
+      let t = type_of(obj, env, ctx)
       if is_nullable(t)
         err("dereference nullable with if let or ?? first", callee.span)
       # s.sub(start, length): a view of part of a slice, as subslice_f32 gives.
-      if let Slice(storage, mem) = t
-        if callee.name == "sub"
-          let sub = ctx.funcs["subslice_\{storage}"]
-          if mem.len == 0
-            return Target.Func(sub, obj)
-          # A slice of a named memory gives one of the same memory.
-          let params = [ParamInfo(sub.params[0].name, t)].to_list()
-          params.extend(sub.params[1..])
-          return Target.Func(FuncInfo(..sub, params: params, ret: t), obj)
+      if let Slice(storage, mem) = t and callee.name == "sub"
+        let sub = ctx.funcs["subslice_\{storage}"]
+        if mem.len == 0
+          return Target.Func(sub, obj)
+        # A slice of a named memory gives one of the same memory.
+        let params = [ParamInfo(sub.params[0].name, t)].to_list()
+        params.extend(sub.params[1..])
+        return Target.Func(FuncInfo(..sub, params: params, ret: t), obj)
       if let Array(element, _) = t
         if callee.name == "to_list"
           if expr.list.len > 0
             err("to_list takes no arguments", expr.span)
-          let list = ctx.instantiate(ctx.struct_of("$std.List"), [element].to_list(), expr.span)
+          let list = ctx.instantiate(ctx.struct_of("$std.List"), [element], expr.span)
           ctx.note(Note(span_or(callee.span, expr.span), "to_list", signature: "fn \{type_name(t)}.to_list(self) -> \{type_name(list)}"))
           if let Struct(list_name) = list
             array_to_list_call(expr, list_name)
@@ -479,9 +473,8 @@ fn resolve_call(expr: Node, env: Env, ctx: Ctx) -> Target
           for f in d.fields
             if f.name == callee.name and field == None
               field = f
-        if let f = field
-          if func_like(f.ty, ctx)
-            return closure_target(f.ty, callee)
+        if let f = field and func_like(f.ty, ctx)
+          return closure_target(f.ty, callee)
         if let d = def
           if d.placeholder
             err("\{d.short_name} has no method '\{callee.name}': \{d.promise}", callee.span)
@@ -491,13 +484,12 @@ fn resolve_call(expr: Node, env: Env, ctx: Ctx) -> Target
       if callee.name in type_field_names(t, ctx)
         err("'\{callee.name}' is a field of \{type_name(t)}, not a method: write .\{callee.name} without parentheses", callee.span)
       if callee.name.len > 0
-        if let inside = option_arg(t, ctx)
-          if member_names(inside, ctx).contains(callee.name)
-            err("\{type_name(t)} might be missing; reach .\{callee.name}() with if let or ?? first", callee.span)
+        if let inside = option_arg(t, ctx) and member_names(inside, ctx).contains(callee.name)
+          err("\{type_name(t)} might be missing; reach .\{callee.name}() with if let or ?? first", callee.span)
         err("\{type_name(t)} has no method '\{callee.name}'\{member_hint(callee.name, t, ctx)}", callee.span)
   else
     # make_adder(2)(3), handlers[i](x): any value that is a function.
-    return closure_target(type_of(callee, env, ctx, None), callee)
+    return closure_target(type_of(callee, env, ctx), callee)
   match hit
     Func(f) => return Target.Func(f, None)
     Struct(name)
@@ -515,7 +507,7 @@ fn resolve_call(expr: Node, env: Env, ctx: Ctx) -> Target
     Var(v)
       if func_like(v.ty, ctx)
         return closure_target(v.ty, callee)
-    _ => hit
+    _ => pass
   if callee.name.len > 0
     err("'\{callee.name}' is not callable", callee.span)
   err("expected a function or method name", callee.span)
@@ -551,9 +543,7 @@ pub fn binary_types(expr: Node, env: Env, ctx: Ctx, expected: Type?) -> Sides
   # opt == None: a bare None or Err takes its type from the other side.
   mut hint = context
   if matching
-    mut is_struct = false
-    if let Struct(_) = left
-      is_struct = true
+    let is_struct = if let Struct(_) = left then true else false
     if is_int(left) or left == Type.F32 or (comparison(expr.op) and is_struct)
       hint = left
   let right = type_of(expr.right(), env, ctx, hint)
@@ -581,7 +571,7 @@ fn rewrite_in(expr: Node, method: string)
   let value = expr.value()
   mut test = expr
   if let collection = expr.b
-    test = call(member(collection, method, span), [value].to_list(), span)
+    test = call(member(collection, method, span), [value], span)
   else
     let plain = is_plain_read(value)
     let name = if plain then "" else "in.\{span_line(span)}.\{span_col(span)}"
@@ -593,7 +583,7 @@ fn rewrite_in(expr: Node, method: string)
       if item.kind != K.RangeValue
         return binary("==", x(), item, span)
       if item.c != None
-        return call(member(item, "contains", span), [x()].to_list(), span)
+        return call(member(item, "contains", span), [x()], span)
       binary("and", binary(">=", x(), item.left(), span), binary(if item.flag then "<=" else "<", x(), item.right(), span), span)
     mut joined: Node? = None
     for item in expr.list
@@ -604,16 +594,16 @@ fn rewrite_in(expr: Node, method: string)
       let bind = make(K.PBind, span)
       bind.name = name
       let yes = make(K.Arm, span)
-      yes.list = [bind].to_list()
+      yes.list = [bind]
       yes.a = test
       yes.b = bool_lit(true, span)
       let no = make(K.Arm, span)
-      no.list = [make(K.PWildcard, 0)].to_list()
+      no.list = [make(K.PWildcard, 0)]
       no.b = bool_lit(false, span)
       let m = make(K.MatchExpr, span)
       m.membership = true
       m.a = value
-      m.list = [yes, no].to_list()
+      m.list = [yes, no]
       test = m
   let result = if negate then unary("not", test, span) else test
   replace_node(expr, result)
@@ -624,19 +614,16 @@ fn std_list(t: Type, ctx: Ctx) -> bool
 fn check_expression(expr: Node, env: Env, ctx: Ctx, expected: Type?) -> Type
   match expr.kind
     IntLit
-      if let e = expected
-        if is_int(e)
-          return unwrap_nullable(e)
+      if let e = expected and is_int(e)
+        return unwrap_nullable(e)
       # Where an i64? is expected, 0 is an i64 (and becomes Some(0)).
-      if let arg = option_arg(expected, ctx)
-        if is_int(arg)
-          return arg
+      if let arg = option_arg(expected, ctx) and is_int(arg)
+        return arg
       return Type.I32
     FloatLit
       # A float literal is an f64 unless an f32 (or an f32?) is expected.
-      if let e = expected
-        if unwrap_nullable(e) == Type.F32
-          return Type.F32
+      if let e = expected and unwrap_nullable(e) == Type.F32
+        return Type.F32
       if is_f32(option_arg(expected, ctx))
         return Type.F32
       return Type.F64
@@ -657,7 +644,7 @@ fn check_expression(expr: Node, env: Env, ctx: Ctx, expected: Type?) -> Type
       for p in expr.list
         if p.kind != K.Interp
           continue
-        let t = type_of(p.value(), env, ctx, None)
+        let t = type_of(p.value(), env, ctx)
         if let f = p.format
           if f.radix.len > 0 and not is_int(t)
             err(":\{f.radix} shows an integer in another base, not \{type_name(t)}", p.value().span)
@@ -672,10 +659,10 @@ fn check_expression(expr: Node, env: Env, ctx: Ctx, expected: Type?) -> Type
         return c.ty
       err("undefined global '\{expr.name}'", expr.span)
     ArrayNew
-      let el = ctx.resolve(expr.ty ?? ast.Type.Tuple(List[ast.Type](), 0))
+      let el = ctx.resolve(expr.ty ?? ast.Type.Tuple([], 0))
       if ref_needs_init(el)
         err("array of \{type_name(el)} needs explicit element values", expr.span)
-      let len_t = type_of(expr.length(), env, ctx, None)
+      let len_t = type_of(expr.length(), env, ctx)
       if not type_equals(len_t, Type.I32)
         err("array length must be i32", expr.length().span)
       return Type.Array(el, false)
@@ -693,9 +680,9 @@ fn check_expression(expr: Node, env: Env, ctx: Ctx, expected: Type?) -> Type
       # A Map or Set has has; other collections, and strings, have contains.
       mut method = "contains"
       if let collection = expr.b
-        let ct = unwrap_nullable(type_of(collection, env, ctx, None))
+        let ct = unwrap_nullable(type_of(collection, env, ctx))
         let tpl = template_name(ct, ctx)
-        if tpl == "$std.Set" or tpl == "$std.Map"
+        if tpl in ["$std.Set", "$std.Map"]
           method = "has"
       rewrite_in(expr, method)
       ctx.expr_types.remove(expr.id)
@@ -717,7 +704,7 @@ fn check_expression(expr: Node, env: Env, ctx: Ctx, expected: Type?) -> Type
     Member => return check_member(expr, env, ctx, expected)
     Index => return check_index_expr(expr, env, ctx, expected)
     SliceRange
-      let object = type_of(expr.object(), env, ctx, None)
+      let object = type_of(expr.object(), env, ctx)
       if expr.b == None
         expr.b = int_lit(0, expr.span)
       if std_list(object, ctx) or (object == Type.Str and expr.c == None)
@@ -725,22 +712,17 @@ fn check_expression(expr: Node, env: Env, ctx: Ctx, expected: Type?) -> Type
         # xs.slice_from(a).
         range_to_slice(expr)
         return type_of(expr, env, ctx, expected)
-      mut sliceable = object == Type.Str
-      match object
-        Slice(_, _), Array(_, _)
-          sliceable = true
-        _ => sliceable
+      let sliceable = match object
+        Str, Slice(_, _), Array(_, _) => true
+        _ => false
       if not sliceable
         err("range slicing works on a string, array, List, slice_f32, or slice_f64", expr.span)
-      mut is_array = false
-      if let Array(_, _) = object
-        is_array = true
+      let is_array = if let Array(_, _) = object then true else false
       if expr.c == None and not is_array
         err("this slice needs an end: s[a..b]", expr.span)
-      mut bad = type_of(expr.b ?? expr, env, ctx, None) != Type.I32
-      if let end = expr.c
-        if not bad
-          bad = type_of(end, env, ctx, None) != Type.I32
+      mut bad = type_of(expr.b ?? expr, env, ctx) != Type.I32
+      if let end = expr.c and not bad
+        bad = type_of(end, env, ctx) != Type.I32
       if bad
         err("slice range bounds must be i32", expr.span)
       return object
@@ -754,9 +736,8 @@ fn check_expression(expr: Node, env: Env, ctx: Ctx, expected: Type?) -> Type
       let wanted = option_arg(expected, ctx) ?? expected ?? Type.Void
       for i, e in expr.list
         mut hint: Type? = None
-        if let Tuple(want) = wanted
-          if want.len == expr.list.len
-            hint = want[i]
+        if let Tuple(want) = wanted and want.len == expr.list.len
+          hint = want[i]
         let t = type_of(e, env, ctx, hint)
         if t == Type.Void
           err("a tuple needs a value here", e.span)
@@ -766,14 +747,14 @@ fn check_expression(expr: Node, env: Env, ctx: Ctx, expected: Type?) -> Type
       if narrow_if_expr(expr, env, ctx)
         ctx.expr_types.remove(expr.id)
         return check_expression(expr, env, ctx, expected)
-      if type_of(expr.cond(), env, ctx, None) != Type.Bool
+      if type_of(expr.cond(), env, ctx) != Type.Bool
         err("if condition must be bool", expr.cond().span)
       let other = expr.c else
-        let t = type_of(expr.then_node(), env, ctx, None)
+        let t = type_of(expr.then_node(), env, ctx)
         if t != Type.Void
           err("an if that gives a value needs an else", expr.span)
         return t
-      return unify_branches([expr.then_node(), other].to_list(), env, ctx, expected, expr.span, None, Type.Void)
+      return unify_branches([expr.then_node(), other], env, ctx, expected, expr.span, None, Type.Void)
     MatchExpr
       let subject = check_match(expr, env, ctx)
       let values = List[Node]()
@@ -814,7 +795,7 @@ fn check_ident(expr: Node, env: Env, ctx: Ctx, expected: Type?) -> Type
         let inst = generic_function_value(f, expr, ctx, expected)
         expr.fn_instance = inst
         return function_value_type(inst, expr.name, expr.span)
-    _ => hit
+    _ => pass
   if expr.type_args != None
     err("'\{expr.name}' takes no type arguments", expr.span)
   if let Func(f) = hit
@@ -830,9 +811,9 @@ fn check_ident(expr: Node, env: Env, ctx: Ctx, expected: Type?) -> Type
   Type.Void
 
 fn check_try(expr: Node, env: Env, ctx: Ctx) -> Type
-  let inner = type_of(expr.expr(), env, ctx, None)
+  let inner = type_of(expr.expr(), env, ctx)
   let kind = template_name(inner, ctx)
-  if kind != "$std.Result" and kind != "$std.Option"
+  if kind not in ["$std.Result", "$std.Option"]
     err("? works on a Result or an Option, not \{type_name(inner)}", expr.span)
   let Struct(inner_name) = inner else return Type.Void
   let def = ctx.struct_of(inner_name)
@@ -876,7 +857,7 @@ fn check_array_lit(expr: Node, env: Env, ctx: Ctx, expected: Type?) -> Type
   else
     if expr.list.len == 0
       err("empty array literal needs a type context", expr.span)
-    el = type_of(expr.list[0], env, ctx, None)
+    el = type_of(expr.list[0], env, ctx)
   if el == Type.Void
     err("array elements must produce a value", expr.span)
   for e in expr.list
@@ -886,9 +867,8 @@ fn check_array_lit(expr: Node, env: Env, ctx: Ctx, expected: Type?) -> Type
   Type.Array(el, false)
 
 fn base_label(expr: Node) -> string
-  if let b = expr.a
-    if b.kind == K.Ident
-      return b.name
+  if let b = expr.a and b.kind == K.Ident
+    return b.name
   "value"
 
 fn check_struct_new(expr: Node, env: Env, ctx: Ctx, expected: Type?) -> Type
@@ -947,7 +927,7 @@ fn check_struct_new(expr: Node, env: Env, ctx: Ctx, expected: Type?) -> Type
   if s.unit_enum and args.len == 1 and args[0].kind != K.LabeledArg and args[0].kind != K.MutArg
     # Color(n): the variant numbered n, in declaration order from 0.
     let arg = args[0]
-    let count = (s.variants ?? List[VariantInfo]()).len
+    let count = (s.variants ?? []).len
     let span = expr.span
     let at = type_of(arg, env, ctx, Type.I32)
     if at != Type.I32
@@ -960,8 +940,8 @@ fn check_struct_new(expr: Node, env: Env, ctx: Ctx, expected: Type?) -> Type
       let text = make(K.StringLit, span)
       let part = make(K.Text, 0)
       part.text = s.short_name
-      text.list = [part].to_list()
-      value = call(ident("$std.__enum_check", span), [arg, int_lit(i64(count), span), text].to_list(), span)
+      text.list = [part]
+      value = call(ident("$std.__enum_check", span), [arg, int_lit(i64(count), span), text], span)
     become(expr, K.EnumOf, span)
     expr.a = value
     expr.rtype = Type.Enum(s.name)
@@ -1046,7 +1026,7 @@ fn check_default(d: Node, f: FieldInfo, env: Env, ctx: Ctx, span: Span) -> bool
 fn check_field_at(expr: Node, env: Env, ctx: Ctx, expected: Type?) -> Type
   # let Point(x, y) = p: the field at a place in the struct's order, or with
   # no place, the whole value once it is known to be a Point.
-  let t = type_of(expr.object(), env, ctx, None)
+  let t = type_of(expr.object(), env, ctx)
   let wanted = expr.text
   mut def: StructInfo? = None
   if let Struct(n) = t
@@ -1056,12 +1036,10 @@ fn check_field_at(expr: Node, env: Env, ctx: Ctx, expected: Type?) -> Type
     named = wanted == d.name or wanted == d.short_name
     if let tpl = d.template
       named = named or wanted == tpl.short_name or wanted == tpl.name
-  if let d = def
-    if d.variants != None
-      if let inner = option_arg(t, ctx)
-        if wanted != "Some" and wanted != "None"
-          err("let cannot take apart \{type_name(t)}, which may be missing: if let it = ... gives the \{type_name(inner)} when there is one, and let \{wanted}(...) = it takes that apart", expr.span)
-      err("let cannot take apart \{type_name(t)}, which may hold another variant: use if let or match", expr.span)
+  if let d = def and d.variants != None
+    if let inner = option_arg(t, ctx) and wanted not in ["Some", "None"]
+      err("let cannot take apart \{type_name(t)}, which may be missing: if let it = ... gives the \{type_name(inner)} when there is one, and let \{wanted}(...) = it takes that apart", expr.span)
+    err("let cannot take apart \{type_name(t)}, which may hold another variant: use if let or match", expr.span)
   if not named
     err("let \{wanted}(...) takes apart a \{wanted}, not \{type_name(t)}", expr.span)
   let d = def ?? ctx.struct_of("?")
@@ -1092,17 +1070,16 @@ fn check_member(expr: Node, env: Env, ctx: Ctx, expected: Type?) -> Type
         for f in v.fields
           names.push(f.name)
         err("\{tpl.short_name}.\{expr.name} carries values: write \{expr.name}(\{names.join(", ")})", expr.span)
-      let concrete = concrete_variant(v, List[Node](), env, ctx, expected)
+      let concrete = concrete_variant(v, [], env, ctx, expected)
       expr.vref = concrete
       variant = concrete
   if let v = variant
     let def = v.def ?? ctx.struct_of(v.name)
-    if let vi = v.variant
-      if vi.fields.len > 0
-        let names = List[string]()
-        for f in vi.fields
-          names.push(f.name)
-        err("\{def.short_name}.\{expr.name} carries values: write \{def.short_name}.\{expr.name}(\{names.join(", ")})", expr.span)
+    if let vi = v.variant and vi.fields.len > 0
+      let names = List[string]()
+      for f in vi.fields
+        names.push(f.name)
+      err("\{def.short_name}.\{expr.name} carries values: write \{def.short_name}.\{expr.name}(\{names.join(", ")})", expr.span)
     expr.member_of = def.short_name
     return enum_type(v.name, ctx)
   let obj = expr.object()
@@ -1114,9 +1091,9 @@ fn check_member(expr: Node, env: Env, ctx: Ctx, expected: Type?) -> Type
         Const(c) => return c.ty
         Var(v) => return v.ty
         Func(f) => return function_value_type(f, "\{m.name}.\{expr.name}", expr.span)
-        _ => hit
+        _ => pass
       err("'\{m.name}.\{expr.name}' is a type, not a value", expr.span)
-  let obj_t = type_of(obj, env, ctx, None)
+  let obj_t = type_of(obj, env, ctx)
   if is_nullable(obj_t)
     err("dereference nullable with if let or ?? first", expr.span)
   if option_arg(obj_t, ctx) != None and expr.name != "len"
@@ -1133,14 +1110,12 @@ fn check_member(expr: Node, env: Env, ctx: Ctx, expected: Type?) -> Type
     Array(_, _), Slice(_, _), Str
       if expr.name == "len"
         return Type.I32
-    _ => obj_t
-  if let Slice(_, _) = obj_t
-    if expr.name == "offset"
-      return Type.I32
+    _ => pass
+  if let Slice(_, _) = obj_t and expr.name == "offset"
+    return Type.I32
   if obj_t == Type.Str
-    if let table = ctx.methods.find("string")
-      if table.has(expr.name)
-        err("'\{expr.name}' is a method; call it with parentheses", expr.span)
+    if let table = ctx.methods.find("string") and table.has(expr.name)
+      err("'\{expr.name}' is a method; call it with parentheses", expr.span)
   let Struct(sname) = obj_t else
     err("\{type_name(obj_t)} has no field '\{expr.name}'\{member_hint(expr.name, obj_t, ctx)}", expr.span)
     return Type.Void
@@ -1151,9 +1126,8 @@ fn check_member(expr: Node, env: Env, ctx: Ctx, expected: Type?) -> Type
     if f.name == expr.name and field == None
       field = f
   if field == None
-    if let table = ctx.methods.find(sname)
-      if table.has(expr.name)
-        err("'\{expr.name}' is a method; call it with parentheses", expr.span)
+    if let table = ctx.methods.find(sname) and table.has(expr.name)
+      err("'\{expr.name}' is a method; call it with parentheses", expr.span)
   if field == None and not library_struct(s, ctx) and private_field(s, expr.name, ctx) and expr.name in field_names(s.fields)
     err(private_message(s, expr.name), expr.span)
   let fi = field else
@@ -1175,27 +1149,24 @@ fn check_index_expr(expr: Node, env: Env, ctx: Ctx, expected: Type?) -> Type
   if obj.kind == K.Ident and obj.type_args == None
     if let as_type = type_from_expr(expr.index())
       # largest[Point]: a type given to a generic function, not an index.
-      if let Func(f) = lookup_name(obj.name, env, ctx)
-        if f.generic
-          index_to_type_args(expr, as_type)
-          return type_of(expr, env, ctx, expected)
-  let obj_t = type_of(obj, env, ctx, None)
+      if let Func(f) = lookup_name(obj.name, env, ctx) and f.generic
+        index_to_type_args(expr, as_type)
+        return type_of(expr, env, ctx, expected)
+  let obj_t = type_of(obj, env, ctx)
   if is_nullable(obj_t) or option_arg(obj_t, ctx) != None
     err("index through nullable requires if let or ??. Unwrap it or provide a fallback before indexing.", expr.span)
-  mut is_struct = false
-  if let Struct(_) = obj_t
-    is_struct = true
+  let is_struct = if let Struct(_) = obj_t then true else false
   if not is_struct
     check_index(expr.index(), env, ctx)
   match obj_t
     View(storage, _) => return storage_value_type(storage)
     Slice(storage, _) => return storage_value_type(storage)
     Str => return Type.I32
-    _ => obj_t
+    _ => pass
   if is_struct and enum_of(obj_t, ctx) == None
     if index_method(obj_t, "get", ctx) == None
       err("\{type_name(obj_t)} has no get method, so it cannot be indexed", expr.span)
-    become_method_call(expr, obj, "get", [expr.index()].to_list())
+    become_method_call(expr, obj, "get", [expr.index()])
     return type_of(expr, env, ctx, expected)
   let Array(element, _) = obj_t else
     err("index requires an array or memory view", expr.span)
@@ -1207,7 +1178,7 @@ fn check_closure_call(expr: Node, ft: Type, env: Env, ctx: Ctx) -> Type
   if expr.list.len != params.len
     err("this \{type_name(ft)} takes \{params.len} value\{plural(params.len)}, got \{expr.list.len}", expr.span)
   for i, a in expr.list
-    if a.kind == K.MutArg or a.kind == K.LabeledArg
+    if a.kind in [K.MutArg, K.LabeledArg]
       err("a function value takes plain values", a.span)
     let at = type_of(a, env, ctx, params[i])
     if not is_assignable(at, params[i])
@@ -1241,7 +1212,7 @@ fn check_func_call(expr: Node, template: FuncInfo, receiver: Node?, env: Env, ct
   let name = f.name
   let args = expr.list
   if ctx.notes != null and f.params.all(fn(p) => p.ty != None)
-    let receiver_type = if let r = receiver then type_name(type_of(r, env, ctx, None)) else ""
+    let receiver_type = if let r = receiver then type_name(type_of(r, env, ctx)) else ""
     let callee = expr.callee()
     ctx.note(Note(span_or(callee.span, expr.span), callee.name, signature: called_signature(f, receiver_type), owner: receiver_type))
   for arg in args
@@ -1258,9 +1229,8 @@ fn check_func_call(expr: Node, template: FuncInfo, receiver: Node?, env: Env, ct
     let hint: Type? = if literal_arg(args[0]) then (if is_int(convert) then convert else Type.I64) else None
     let from = type_of(args[0], env, ctx, hint)
     # i32(color): a plain enum's variant number.
-    if let Enum(_) = from
-      if is_int(convert)
-        return convert
+    if let Enum(_) = from and is_int(convert)
+      return convert
     if not is_numeric(from)
       err("\{name}(...) converts a number, not \{type_name(from)}", args[0].span)
     return convert
@@ -1272,31 +1242,30 @@ fn check_func_call(expr: Node, template: FuncInfo, receiver: Node?, env: Env, ct
     if ((f.arena.len > 0 and not f.named) or (loads and ctx.memories.len == 0)) and ctx.main_memory == None
       err("\{name} requires a top-level `memory N` declaration", expr.span)
     if f.arena.len > 0 and not f.named
-      if let m = ctx.main_memory
-        if m.wide
-          err("\{name}: the arena and slices hold 32-bit offsets, so a memory64 main memory has neither; use load_* and store_* with i64 addresses", expr.span)
+      if let m = ctx.main_memory and m.wide
+        err("\{name}: the arena and slices hold 32-bit offsets, so a memory64 main memory has neither; use load_* and store_* with i64 addresses", expr.span)
   elif kind == "hash"
     if args.len != 1
       err("hash takes one value", expr.span)
-    let t = type_of(args[0], env, ctx, None)
+    let t = type_of(args[0], env, ctx)
     if key_methods(t, ctx)
       # A struct with hash(self) -> i32 hashes itself.
       ctx.calls.remove(expr.id)
-      become_method_call(expr, args[0], "hash", List[Node]())
-      return type_of(expr, env, ctx, None)
+      become_method_call(expr, args[0], "hash", [])
+      return type_of(expr, env, ctx)
     if not hashable(t, ctx)
       err("hash works on numbers, bool, string, plain enums, structs with hash and eq methods, and tuples of those, not \{type_name(t)}", args[0].span)
     if let Tuple(elements) = t
       if elements.len > TUPLE_MOST
         err("hash works on tuples of at most \{TUPLE_MOST} values", expr.span)
       ctx.calls.remove(expr.id)
-      become_call(expr, ident("$std.__tuple_hash\{elements.len}", expr.span), [args[0]].to_list())
-      return type_of(expr, env, ctx, None)
+      become_call(expr, ident("$std.__tuple_hash\{elements.len}", expr.span), [args[0]])
+      return type_of(expr, env, ctx)
     return Type.I32
   elif kind == "keeps_hash"
     # __keeps_hash(key): whether comparing two keys costs more than comparing
     # their hashes, so that a Map keeps the hashes.
-    let kept = match type_of(args[0], env, ctx, None)
+    let kept = match type_of(args[0], env, ctx)
       Str, Struct(_), Tuple(_) => true
       _ => false
     ctx.calls.remove(expr.id)
@@ -1308,24 +1277,24 @@ fn check_func_call(expr: Node, template: FuncInfo, receiver: Node?, env: Env, ct
     # NaN is the same key as NaN, or each one would be a new entry.
     let a = args[0]
     let b = args[1]
-    let t = type_of(a, env, ctx, None)
+    let t = type_of(a, env, ctx)
     ctx.calls.remove(expr.id)
     if key_methods(t, ctx)
-      become_method_call(expr, a, "eq", [b].to_list())
+      become_method_call(expr, a, "eq", [b])
     elif is_float(t)
-      become_call(expr, ident("$std.__same_\{kind_name(t)}", expr.span), [a, b].to_list())
+      become_call(expr, ident("$std.__same_\{kind_name(t)}", expr.span), [a, b])
     elif let Tuple(elements) = t
-      become_call(expr, ident("$std.__tuple_same\{elements.len}", expr.span), [a, b].to_list())
+      become_call(expr, ident("$std.__tuple_same\{elements.len}", expr.span), [a, b])
     else
       become_equals(expr, a, b)
-    return type_of(expr, env, ctx, None)
+    return type_of(expr, env, ctx)
   elif kind == "identical"
     if args.len != 2
       err("same takes two values", expr.span)
-    let t = type_of(args[0], env, ctx, None)
+    let t = type_of(args[0], env, ctx)
     let other = type_of(args[1], env, ctx, t)
     let what = kind_name(t)
-    if not (what == "struct" or what == "array" or what == "func" or what == "Extern") or enum_of(t, ctx) != None
+    if not what in ["struct", "array", "func", "Extern"] or enum_of(t, ctx) != None
       err("same asks whether two names hold one struct, array or function value; compare \{type_name(t)} values with ==", expr.span)
     if not type_equals(t, other)
       err("same compares two values of one type, got \{type_name(t)} and \{type_name(other)}", expr.span)
@@ -1346,7 +1315,7 @@ fn check_func_call(expr: Node, template: FuncInfo, receiver: Node?, env: Env, ct
   elif kind == "try_call"
     if args.len != 2
       err("__try_call takes a function to run and one to call on a panic", expr.span)
-    let want: Type? = if let e = expected then Type.Func(List[Type](), e) else None
+    let want: Type? = if let e = expected then Type.Func([], e) else None
     let run = type_of(args[0], env, ctx, want)
     mut ret = Type.Void
     mut ok = false
@@ -1355,7 +1324,7 @@ fn check_func_call(expr: Node, template: FuncInfo, receiver: Node?, env: Env, ct
       ok = ps.len == 0 and r != Type.Void
     if not ok
       err("__try_call runs a function with no parameters that gives a value, got \{type_name(run)}", args[0].span)
-    let handler = Type.Func([Type.Str].to_list(), ret)
+    let handler = Type.Func([Type.Str], ret)
     let on_panic = type_of(args[1], env, ctx, handler)
     if not type_equals(on_panic, handler)
       err("the panic handler must be \{type_name(handler)}, got \{type_name(on_panic)}", args[1].span)
@@ -1363,7 +1332,7 @@ fn check_func_call(expr: Node, template: FuncInfo, receiver: Node?, env: Env, ct
   elif kind == "assert_eq"
     if args.len != 2
       err("assert_eq takes the actual value and the expected one", expr.span)
-    mut t = type_of(args[0], env, ctx, None)
+    mut t = type_of(args[0], env, ctx)
     let other = type_of(args[1], env, ctx, t)
     if t == Type.I32 and is_int(other) and args[0].kind == K.IntLit
       t = other
@@ -1373,7 +1342,7 @@ fn check_func_call(expr: Node, template: FuncInfo, receiver: Node?, env: Env, ct
   elif kind == "assert"
     if args.len < 1 or args.len > 2
       err("assert takes a condition and an optional message", expr.span)
-    let given = type_of(args[0], env, ctx, None)
+    let given = type_of(args[0], env, ctx)
     if given != Type.Bool
       err("assert expects a bool condition, got \{type_name(given)}", args[0].span)
     if args.len > 1
@@ -1384,9 +1353,8 @@ fn check_func_call(expr: Node, template: FuncInfo, receiver: Node?, env: Env, ct
     if kind == "memory"
       if ctx.main_memory == None and not f.named
         err("\{name} requires a top-level `memory N` declaration", expr.span)
-      if let m = ctx.main_memory
-        if m.wide and not f.named and name.starts_with("view_")
-          err("\{name}: views hold 32-bit offsets, so a memory64 main memory has none; use load_* and store_* with i64 addresses", expr.span)
+      if let m = ctx.main_memory and m.wide and not f.named and name.starts_with("view_")
+        err("\{name}: views hold 32-bit offsets, so a memory64 main memory has none; use load_* and store_* with i64 addresses", expr.span)
       if args.len != f.params.len
         err("\{name} expects \{f.params.len} args", expr.span)
       for i, a in args
@@ -1401,11 +1369,11 @@ fn check_func_call(expr: Node, template: FuncInfo, receiver: Node?, env: Env, ct
       return f.ret ?? Type.Void
     if args.len != 1
       err("\{name} takes 1 argument", expr.span)
-    let at = type_of(args[0], env, ctx, None)
+    let at = type_of(args[0], env, ctx)
     if name == "print"
       return Type.Void
     if name == "str"
-      if not can_stringify(at, ctx, Set[string]())
+      if not can_stringify(at, ctx, Set())
         err(no_text_error(at, ctx), args[0].span)
       return Type.Str
   let offset = if receiver != None then 1 else 0
@@ -1446,9 +1414,8 @@ fn is_slice(t: Type) -> bool
 fn fits_simd(f: FuncInfo, at: Type, i: i32) -> bool
   let spec = f.simd else return false
   if i == 0 and spec.slices.len > 0
-    if let Slice(storage, _) = at
-      if storage in spec.slices
-        return true
+    if let Slice(storage, _) = at and storage in spec.slices
+      return true
   spec.any_vector and is_vector(at)
 
 # store_u32(p, -1): a u32 or u64 slot takes a signed value too, except a
@@ -1464,7 +1431,7 @@ pub fn store_value_type(arg: Node, t: Type) -> Type
 
 fn check_unary(expr: Node, env: Env, ctx: Ctx, expected: Type?) -> Type
   let wanted = option_arg(expected, ctx) ?? expected
-  let inner_expected: Type? = if (expr.op == "-" or expr.op == "~") and (int_type(wanted) or is_f32(wanted)) then wanted else None
+  let inner_expected: Type? = if expr.op in ["-", "~"] and (int_type(wanted) or is_f32(wanted)) then wanted else None
   let t = type_of(expr.expr(), env, ctx, inner_expected)
   if expr.op == "not"
     if not type_equals(t, Type.Bool)
@@ -1472,7 +1439,7 @@ fn check_unary(expr: Node, env: Env, ctx: Ctx, expected: Type?) -> Type
     return Type.Bool
   if expr.op == "-"
     if own_operator(t, "-", 1, ctx).len > 0
-      become_method_call(expr, expr.expr(), "neg", List[Node]())
+      become_method_call(expr, expr.expr(), "neg", [])
       ctx.expr_types.remove(expr.id)
       return type_of(expr, env, ctx, expected)
     if not is_numeric(t)
@@ -1495,33 +1462,32 @@ fn one_char(e: Node) -> bool
 fn check_binary(expr: Node, env: Env, ctx: Ctx, expected: Type?) -> Type
   let op = expr.op
   if op == "??"
-    let left_type = type_of(expr.left(), env, ctx, None)
+    let left_type = type_of(expr.left(), env, ctx)
     let of_result = result_arg(left_type, ctx)
     let tag = if of_result != None then "Ok" else "Some"
     if let inner = of_result.or_else(fn() => option_arg(left_type, ctx))
       # a ?? b: the value in a, or else b, evaluated only then. When b is
-      # itself a T? (or, after a Result, a Result), so is the result. The hidden name is the one the
-      # JavaScript checker makes, the size of a WeakMap it has none of.
+      # itself a T? (or, after a Result, a Result), so is the result.
       let name = "$orundefined"
       let span = expr.span
       let whole = expected != None and (if of_result != None then result_arg(expected, ctx) else option_arg(expected, ctx)) != None
       let right_hint: Type? = if whole then expected else inner
       let right_type = type_of(expr.right(), env, ctx, right_hint)
       let keep_some = (if of_result != None then result_arg(right_type, ctx) else option_arg(right_type, ctx)) != None
-      let keep = if keep_some then call(ident(tag, span), [ident(name, span)].to_list(), span) else ident(name, span)
+      let keep = if keep_some then call(ident(tag, span), [ident(name, span)], span) else ident(name, span)
       let some = make(K.PVariant, span)
       some.name = tag
-      some.names = [name].to_list()
+      some.names = [name]
       let first = make(K.Arm, span)
-      first.list = [some].to_list()
+      first.list = [some]
       first.b = keep
       let second = make(K.Arm, span)
-      second.list = [make(K.PWildcard, 0)].to_list()
+      second.list = [make(K.PWildcard, 0)]
       second.b = expr.right()
       let subject = expr.left()
       become(expr, K.MatchExpr, span)
       expr.a = subject
-      expr.list = [first, second].to_list()
+      expr.list = [first, second]
       return check_expression(expr, env, ctx, if keep_some then left_type else expected ?? inner)
     let lt = type_of(expr.left(), env, ctx, expected)
     if not is_ref_type(lt)
@@ -1531,12 +1497,12 @@ fn check_binary(expr: Node, env: Env, ctx: Ctx, expected: Type?) -> Type
     if not is_assignable(rt, left_t)
       err("?? default expects \{type_name(unwrap_nullable(left_t))}, got \{type_name(rt)}", expr.span)
     return if is_nullable(lt) then rt else lt
-  if (op == "==" or op == "!=") and (expr.left().kind == K.NullLit or expr.right().kind == K.NullLit)
+  if op in ["==", "!="] and (expr.left().kind == K.NullLit or expr.right().kind == K.NullLit)
     let other = if expr.left().kind == K.NullLit then expr.right() else expr.left()
-    let ot = type_of(other, env, ctx, None)
+    let ot = type_of(other, env, ctx)
     # x == null on a T? asks whether it is None.
     if option_arg(ot, ctx) != None
-      become_method_call(expr, other, if op == "==" then "is_none" else "is_some", List[Node]())
+      become_method_call(expr, other, if op == "==" then "is_none" else "is_some", [])
       ctx.expr_types.remove(expr.id)
       return check_expression(expr, env, ctx, expected)
     if not is_nullable(ot) and not can_be_nullable(ot)
@@ -1555,18 +1521,18 @@ fn check_binary(expr: Node, env: Env, ctx: Ctx, expected: Type?) -> Type
         err("the power after ** is an i32 for \{type_name(bt)}, got \{type_name(pt)}\{conversion_hint(pt, Type.I32)}", span_or(right.span, expr.span))
       # A literal base keeps the type it took here: 3 ** 30 as an i64 is
       # i64(3).pow(30).
-      let base = if bt == Type.I32 then left else call(ident(kind_name(bt), expr.span), [left].to_list(), span_or(left.span, expr.span))
-      become_method_call(expr, base, "pow", [right].to_list())
+      let base = if bt == Type.I32 then left else call(ident(kind_name(bt), expr.span), [left], span_or(left.span, expr.span))
+      become_method_call(expr, base, "pow", [right])
     elif is_float(bt)
       let pt = type_of(right, env, ctx, bt)
       if not type_equals(pt, bt)
         err("the power after ** on \{type_name(bt)} is \{type_name(bt)} too, got \{type_name(pt)}\{conversion_hint(pt, bt)}", span_or(right.span, expr.span))
-      become_call(expr, ident("pow", expr.span), [left, right].to_list())
+      become_call(expr, ident("pow", expr.span), [left, right])
     else
       err("** raises a number to a power, not \{type_name(bt)}", expr.span)
     ctx.expr_types.remove(expr.id)
     return type_of(expr, env, ctx, expected)
-  if (op == "and" or op == "or") and narrow_logic(expr, env, ctx)
+  if op in ["and", "or"] and narrow_logic(expr, env, ctx)
     ctx.expr_types.remove(expr.id)
     return check_expression(expr, env, ctx, expected)
   let sides = binary_types(expr, env, ctx, expected)
@@ -1589,12 +1555,12 @@ fn check_binary(expr: Node, env: Env, ctx: Ctx, expected: Type?) -> Type
     return Type.Str
   if op == "+" and type_equals(lt, rt) and std_list(lt, ctx)
     # xs + ys on two Lists of one type: xs.concat(ys), a new List.
-    become_method_call(expr, expr.left(), "concat", [expr.right()].to_list())
+    become_method_call(expr, expr.left(), "concat", [expr.right()])
     return type_of(expr, env, ctx, expected)
   if op in ["+", "-", "*", "/", "%"]
     let own = own_operator(lt, op, 2, ctx)
     if own.len > 0
-      become_method_call(expr, expr.left(), own, [expr.right()].to_list())
+      become_method_call(expr, expr.left(), own, [expr.right()])
       ctx.expr_types.remove(expr.id)
       return type_of(expr, env, ctx, expected)
     if not type_equals(lt, rt) or not is_numeric(lt)
@@ -1602,7 +1568,7 @@ fn check_binary(expr: Node, env: Env, ctx: Ctx, expected: Type?) -> Type
     return lt
   if comparison(op)
     return check_comparison(expr, lt, rt, env, ctx, expected)
-  if op == "and" or op == "or"
+  if op in ["and", "or"]
     if not type_equals(lt, Type.Bool) or not type_equals(rt, Type.Bool)
       err("\{op} expects bool", expr.span)
     return Type.Bool
@@ -1625,7 +1591,7 @@ fn vector_inside(t: Type, ctx: Ctx, seen: Set[string]) -> string?
       for f in def.fields
         if let shape = vector_inside(f.ty, ctx, seen)
           return Some(shape)
-      for v in def.variants ?? List[VariantInfo]()
+      for v in def.variants ?? []
         for f in v.fields
           if let shape = vector_inside(f.ty, ctx, seen)
             return Some(shape)
@@ -1659,8 +1625,8 @@ fn check_comparison(expr: Node, lt: Type, rt: Type, env: Env, ctx: Ctx, expected
     err("use \{shape} comparison functions for vectors, such as \{shape}_eq and \{shape}_lt", expr.span)
   let loose = (is_nullable(lt) and type_equals(unwrap_nullable(lt), rt)) or (is_nullable(rt) and type_equals(unwrap_nullable(rt), lt))
   # x == maybe: a T is Some of itself here, as it is wherever a T? is wanted.
-  if op == "==" or op == "!="
-    let some = fn(e: Node) => call(ident("Some", e.span), [e].to_list(), e.span)
+  if op in ["==", "!="]
+    let some = fn(e: Node) => call(ident("Some", e.span), [e], e.span)
     if option_arg(rt, ctx) == Some(lt)
       expr.a = some(expr.left())
       ctx.expr_types.remove(expr.id)
@@ -1692,18 +1658,18 @@ fn check_comparison(expr: Node, lt: Type, rt: Type, env: Env, ctx: Ctx, expected
     let span = expr.span
     let left = expr.left()
     let right = expr.right()
-    let tuple_call = fn(name: string) => call(ident("$std.__tuple_\{name}\{n}", span), [left, right].to_list(), span)
-    if op == "==" or op == "!="
+    let tuple_call = fn(name: string) => call(ident("$std.__tuple_\{name}\{n}", span), [left, right], span)
+    if op in ["==", "!="]
       let eq = tuple_call("eq")
       replace_node(expr, if op == "==" then eq else unary("not", eq, span))
     else
       if let bad = unordered(lt, ctx)
         err("\{type_name(lt)} has no order for \{op}: \{type_name(bad)} has none", span)
       # a <= b is not (a > b), and a >= b is not (a < b): each as cmp gives it.
-      let test = tuple_call(if op == "<" or op == ">=" then "lt" else "gt")
-      replace_node(expr, if op == "<" or op == ">" then test else unary("not", test, span))
+      let test = tuple_call(if op in ["<", ">="] then "lt" else "gt")
+      replace_node(expr, if op in ["<", ">"] then test else unary("not", test, span))
     return type_of(expr, env, ctx, expected)
-  if lt == Type.Bool and op != "==" and op != "!="
+  if lt == Type.Bool and op not in ["==", "!="]
     err("bool values support only == and !=", expr.span)
   let ordered = operator_method(lt, rt, op, ctx)
   if ordered.len > 0
@@ -1711,25 +1677,22 @@ fn check_comparison(expr: Node, lt: Type, rt: Type, env: Env, ctx: Ctx, expected
     if ordered == "cmp"
       compare_by_cmp(expr)
     elif op == "=="
-      become_method_call(expr, expr.left(), "eq", [expr.right()].to_list())
+      become_method_call(expr, expr.left(), "eq", [expr.right()])
     else
       become_not_eq(expr)
     return type_of(expr, env, ctx, expected)
-  let equality = op == "==" or op == "!="
-  if let Struct(sname) = lt
-    if enum_of(lt, ctx) != None and not equality
-      err("\{type_name(lt)} values support only == and !=; use match to look inside", expr.span)
+  let equality = op in ["==", "!="]
+  if let Struct(sname) = lt and enum_of(lt, ctx) != None and not equality
+    err("\{type_name(lt)} values support only == and !=; use match to look inside", expr.span)
   if equality
-    if let Struct(sname) = lt
-      if ctx.struct_of(sname).interface
-        err("two \{type_name(lt)} values do not compare: each may hold a value of a type of its own", expr.span)
-    if let shape = vector_inside(lt, ctx, Set[string]())
+    if let Struct(sname) = lt and ctx.struct_of(sname).interface
+      err("two \{type_name(lt)} values do not compare: each may hold a value of a type of its own", expr.span)
+    if let shape = vector_inside(lt, ctx, Set())
       err("\{type_name(lt)} values do not compare with \{op}: they hold \{shape}, which compares lane by lane", expr.span)
   if is_ref_type(lt) and not equality and not (lt == Type.Str and rt == Type.Str)
     if let Struct(lname) = lt
-      if let d = ctx.structs.find(lname)
-        if d.placeholder
-          err("\{d.short_name} has no order for \{op}: \{d.promise}. Ord gives one.", expr.span)
+      if let d = ctx.structs.find(lname) and d.placeholder
+        err("\{d.short_name} has no order for \{op}: \{d.promise}. Ord gives one.", expr.span)
       err("\{type_name(lt)} has no order for \{op}; give it a cmp(self, other: \{type_name(lt)}) -> i32 method (see Ord)", expr.span)
     err("reference values support only == and !=", expr.span)
   Type.Bool

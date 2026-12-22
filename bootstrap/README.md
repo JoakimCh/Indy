@@ -28,4 +28,4 @@ A binary cannot be reviewed, but it can be made again:
 node scripts/seed.mjs verify --all
 ```
 
-This builds the seed from the commit it names and compares the bytes, then does the same for the seed in that commit, and so on back to the first. That one was built by the JavaScript compiler Indy began with, whose last commit has the tag `js-compiler`.
+This builds the seed from the commit it names and compares the bytes, then does the same for the seed in that commit, and so on back to the first. That one was built by the JavaScript compiler Indy began with, which is last found in commit `b7aeba5`.

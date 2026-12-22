@@ -1,5 +1,4 @@
-# Each generic function checked once on its own: checkGenericBodies in
-# src/compiler/compile.js. The type parameters get stand-in types: a
+# Each generic function checked once on its own. The type parameters get stand-in types: a
 # stand-in for `T: Shape` has only Shape's methods, so the body must keep
 # to what its interfaces promise. A `T` without interfaces may be
 # anything, so an error about it counts only if it comes for every type
@@ -16,7 +15,7 @@ from link import Program
 from lower_module import check_copies
 
 fn is_user(f: FnDef) -> bool
-  f.module_name != "$std" and f.module_name != "$arena"
+  f.module_name not in ["$std", "$arena"]
 
 fn is_generic(f: FnDef) -> bool
   f.type_params != null or f.owner_params != null
@@ -25,9 +24,8 @@ fn is_generic(f: FnDef) -> bool
 # module first.
 fn interface_def(b: ast.Type, f: FnDef, ctx: Ctx) -> StructInfo?
   let Named(name, _, _) = b else return None
-  if let d = ctx.interface_named(name, f.module_name)
-    if d.interface
-      return d
+  if let d = ctx.interface_named(name, f.module_name) and d.interface
+    return d
   None
 
 fn bound_types(bounds: List[ast.Bound]?, name: string, out: List[ast.Type])
@@ -64,7 +62,7 @@ fn placeholder_type(p: string, bounds: List[ast.Type], f: FnDef, ctx: Ctx) -> Ty
     let Some(def) = interface_def(b, f, ctx) else continue
     for m in def.methods
       let params = List[ast.Param]()
-      params.push(ast.Param("self", ast.Type.Named("Self", List[ast.Type](), 0), span: m.span))
+      params.push(ast.Param("self", ast.Type.Named("Self", [], 0), span: m.span))
       params.extend(m.params)
       let span = if m.span != 0 then m.span else f.span
       let node = FnNode("\{name}.\{m.name}", m.name, f.module_name, name, param_nodes(params), m.result, make(K.Block, span), span, None, is_pub: true)
@@ -98,7 +96,7 @@ fn key_of(e: CheckError) -> string
 fn bounds_of(p: string, f: FnDef, owner: StructInfo?) -> List[ast.Type]
   let out = List[ast.Type]()
   if let o = owner
-    let own = f.owner_params ?? List[string]()
+    let own = f.owner_params ?? []
     let i = own.index_of(p)
     if i >= 0 and i < o.type_params.len
       bound_types(o.bounds, o.type_params[i], out)
@@ -110,14 +108,13 @@ fn bounds_of(p: string, f: FnDef, owner: StructInfo?) -> List[ast.Type]
 fn try_copy(f: FnDef, params: List[string], open: Set[string], tried: Type?, owner: StructInfo?, program: Program, ctx: Ctx, errors: List[CheckError]) -> bool
   let bindings = Map[string, Type]()
   for p in params
-    if let t = tried
-      if open.has(p)
-        bindings[p] = t
-        continue
+    if let t = tried and open.has(p)
+      bindings[p] = t
+      continue
     bindings[p] = placeholder_type(p, bounds_of(p, f, owner), f, ctx)
   if let o = owner
     let args = List[Type]()
-    for p in f.owner_params ?? List[string]()
+    for p in f.owner_params ?? []
       args.push(bindings[p])
     ctx.instantiate(o, args, f.span)
   let Some(template) = template_of(f, ctx) else return false
@@ -139,8 +136,8 @@ pub fn check_generic_bodies(program: Program, ctx: Ctx) -> List[CheckError]
       continue
     let owner = if f.owner_params != null then ctx.structs.find(f.method_of ?? "") else None
     let params = List[string]()
-    params.extend(f.owner_params ?? List[string]())
-    params.extend(f.type_params ?? List[string]())
+    params.extend(f.owner_params ?? [])
+    params.extend(f.type_params ?? [])
     # A Key may be a number, which has no methods: such a T may be many
     # things too.
     let open = Set[string]()
@@ -148,9 +145,8 @@ pub fn check_generic_bodies(program: Program, ctx: Ctx) -> List[CheckError]
       let bounds = bounds_of(p, f, owner)
       mut is_open = bounds.len == 0
       for b in bounds
-        if let d = interface_def(b, f, ctx)
-          if d.name == "$std.Key"
-            is_open = true
+        if let d = interface_def(b, f, ctx) and d.name == "$std.Key"
+          is_open = true
       if is_open
         open.add(p)
     # An error counts only if it comes for every type tried for the open

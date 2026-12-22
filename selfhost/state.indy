@@ -1,7 +1,6 @@
-# The state of lowering one function (lowerFunctionOnce's closures in
-# src/compiler/lower.js, and the `state` and `fnState` objects the emitters
-# share): its locals, the names in scope, the code made so far, the labels
-# branches count, and what is known about its locals.
+# The state of lowering one function: its locals, the names in scope, the
+# code made so far, the labels branches count, and what is known about its
+# locals; and what the functions of a module share.
 from ast import Span
 from types import Type, wasm_kind
 from ir import Ins, Func, Local, Import, Literal
@@ -12,26 +11,25 @@ from memories import TABLES_MEMORY
 from heaps import Heaps
 from builtins import FuncInfo
 
-# What the whole module's lowering shares with each function: tools in the
-# JavaScript compiler.
+# What the whole module's lowering shares with each function.
 pub struct Tools
   ctx: Ctx
   heaps: Heaps
   optimize: bool
   small: bool
   # The functions made so far, the helpers among them.
-  functions: List[Func] = List[Func]()
+  functions: List[Func] = []
   # The helpers the compiler writes itself, by name.
-  generated: Set[string] = Set[string]()
-  imports: List[Import] = List[Import]()
+  generated: Set[string] = Set()
+  imports: List[Import] = []
   # Helpers JavaScript calls: the invokers of closures that went out.
-  extra_exports: List[string] = List[string]()
+  extra_exports: List[string] = []
   # Const tables read at a run-time index live in memory: "main" after the
   # program's own pages, "own" in a memory of their own, or "" where they
   # stay arrays. Each table's place, by its global, and the bytes so far.
   table_home: string = ""
   table_base: i32 = 0
-  table_layouts: Map[string, TableLayout] = Map[string, TableLayout]()
+  table_layouts: Map[string, TableLayout] = Map()
   table_bytes: Bytes = Bytes()
 
 # How a const table's numbers are stored in the tables' memory: integers in
@@ -47,7 +45,7 @@ pub struct TableLayout
 
 pub fn table_layout(table: ConstTable) -> TableLayout
   let kind = wasm_kind(table.element)
-  if kind == "f32" or kind == "f64"
+  if kind in ["f32", "f64"]
     let size = if kind == "f64" then 8 else 4
     return TableLayout(kind, size, if size == 8 then 3 else 2, "\{kind}.load")
   let wide = kind == "i64"
@@ -57,7 +55,7 @@ pub fn table_layout(table: ConstTable) -> TableLayout
       LI32(n) => values.push(i64(i32(n)))
       LI64(n) => values.push(n)
       _ => values.push(0)
-  let sizes = if wide then [1, 2, 4].to_list() else [1, 2].to_list()
+  let sizes = if wide then [1, 2, 4] else [1, 2]
   for size in sizes
     for signed in [false, true]
       if fits_all(values, size * 8, signed)
@@ -100,7 +98,7 @@ pub fn Tools.helper(self, name: string, params: List[Type], ret: Type, sig_key: 
   if self.generated.has(name)
     return name
   self.generated.add(name)
-  let h = St(self.ctx, self, Env(None, Map[string, Type](), no_declaration))
+  let h = St(self.ctx, self, Env(None, Map(), no_declaration))
   for i, t in params
     h.locals.push(LocalInfo("p\{i}", t, false, 0))
   let f = Func(name, params, ret, sig_key: sig_key, opaque: opaque)
@@ -198,7 +196,7 @@ pub struct TailPlan
   wasm_op: string
   acc: i32 = -1
   label_idx: i32 = 0
-  params: List[Type] = List[Type]()
+  params: List[Type] = []
 
 pub struct Range
   min: i64
@@ -208,39 +206,39 @@ pub struct St
   ctx: Ctx
   tools: Tools
   env: Env
-  locals: List[LocalInfo] = List[LocalInfo]()
-  local_index: Map[string, i32] = Map[string, i32]()
-  mutable_locals: Map[string, bool] = Map[string, bool]()
-  body: List[Ins] = List[Ins]()
-  label_stack: List[string] = List[string]()
-  loops: List[LoopInfo] = List[LoopInfo]()
+  locals: List[LocalInfo] = []
+  local_index: Map[string, i32] = Map()
+  mutable_locals: Map[string, bool] = Map()
+  body: List[Ins] = []
+  label_stack: List[string] = []
+  loops: List[LoopInfo] = []
   # Expressions already in a local, by node id.
-  hoisted: Map[i32, i32] = Map[i32, i32]()
+  hoisted: Map[i32, i32] = Map()
   # fnState:
   inline_return: InlineReturn? = None
-  inlining: List[string] = List[string]()
+  inlining: List[string] = []
   # Locals whose value is known at compile time, that are never negative,
   # and that stay in a known range.
-  const_locals: Map[i32, i64] = Map[i32, i64]()
-  non_neg_locals: Set[i32] = Set[i32]()
-  range_locals: Map[i32, Range] = Map[i32, Range]()
+  const_locals: Map[i32, i64] = Map()
+  non_neg_locals: Set[i32] = Set()
+  range_locals: Map[i32, Range] = Map()
   self_name: string = ""
   # The names of for loops' own variables, which cannot be assigned.
-  loop_vars: Set[string] = Set[string]()
+  loop_vars: Set[string] = Set()
   # A lambda's body: a break in it cannot reach a loop around the lambda.
   in_lambda: bool = false
   in_loop: bool = false
-  mut_results: List[i32] = List[i32]()
+  mut_results: List[i32] = []
   # mut variables a lambda uses: by name, then by local once declared.
-  boxed_names: Set[string] = Set[string]()
-  boxed_locals: Set[i32] = Set[i32]()
+  boxed_names: Set[string] = Set()
+  boxed_locals: Set[i32] = Set()
   # The boxed names a closure made here holds on to.
-  captured_boxes: Set[string] = Set[string]()
-  inline_lambdas: Map[i32, InlineLambda] = Map[i32, InlineLambda]()
+  captured_boxes: Set[string] = Set()
+  inline_lambdas: Map[i32, InlineLambda] = Map()
   tail: TailPlan? = None
   # The locals unbox_tuple set, with the tuple's type: a box just taken
   # apart is the tuple itself (see box_tuple).
-  unboxed: Map[i32, i32] = Map[i32, i32]()
+  unboxed: Map[i32, i32] = Map()
 
 pub fn St.local_list(self) -> List[Local]
   let out = List[Local]()

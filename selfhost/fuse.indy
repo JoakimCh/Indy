@@ -1,4 +1,4 @@
-# List pipelines in one loop: src/compiler/fuse.js in Indy.
+# List pipelines in one loop.
 # xs.filter(p).map(f).count(t) would make two Lists on the way; when the
 # lambdas only compute, it becomes one loop over xs that tests, maps and
 # counts each item in turn, and makes no List.
@@ -28,14 +28,14 @@ struct Sink
 fn sink_of(name: string) -> Sink?
   let none = List[string]()
   match name
-    "each" => Sink(["g"].to_list(), none, ["g(v)"].to_list(), none)
-    "map" => Sink(["g"].to_list(), ["let out = List[PipeOut]()"].to_list(), ["out.push(g(v))"].to_list(), ["out"].to_list())
-    "filter" => Sink(["g"].to_list(), ["let out = List[PipeOut]()"].to_list(), ["if g(v)", "  out.push(v)"].to_list(), ["out"].to_list())
-    "reduce" => Sink(["start", "g"].to_list(), ["mut acc = start"].to_list(), ["acc = g(acc, v)"].to_list(), ["acc"].to_list())
-    "count" => Sink(["g"].to_list(), ["mut n = 0"].to_list(), ["if g(v)", "  n += 1"].to_list(), ["n"].to_list())
-    "any" => Sink(["g"].to_list(), none, ["if g(v)", "  return true"].to_list(), ["false"].to_list())
-    "all" => Sink(["g"].to_list(), none, ["if not g(v)", "  return false"].to_list(), ["true"].to_list())
-    "find" => Sink(["g"].to_list(), none, ["if g(v)", "  return Some(v)"].to_list(), ["None"].to_list())
+    "each" => Sink(["g"], none, ["g(v)"], none)
+    "map" => Sink(["g"], ["let out = List[PipeOut]()"], ["out.push(g(v))"], ["out"])
+    "filter" => Sink(["g"], ["let out = List[PipeOut]()"], ["if g(v)", "  out.push(v)"], ["out"])
+    "reduce" => Sink(["start", "g"], ["mut acc = start"], ["acc = g(acc, v)"], ["acc"])
+    "count" => Sink(["g"], ["mut n = 0"], ["if g(v)", "  n += 1"], ["n"])
+    "any" => Sink(["g"], none, ["if g(v)", "  return true"], ["false"])
+    "all" => Sink(["g"], none, ["if not g(v)", "  return false"], ["true"])
+    "find" => Sink(["g"], none, ["if g(v)", "  return Some(v)"], ["None"])
     _ => None
 
 # "map" for List[i32].map[string], or "" when f is not a List method.
@@ -84,15 +84,12 @@ fn only_computes(n: Node, ctx: Ctx) -> bool
   if n.kind == K.Call
     let Some(t) = target_of(n, ctx) else return false
     if let Func(f, _) = t
-      let plain = not f.is_extern and (f.builtin.len > 0 or f.convert != None or from_std(f)) and not takes_function(f) and f.name != "print" and f.name != "panic"
+      let plain = not f.is_extern and (f.builtin.len > 0 or f.convert != None or from_std(f)) and not takes_function(f) and f.name not in ["print", "panic"]
       if not plain
         return false
     elif let Closure(_) = t
       return false
-  for y in children(n)
-    if not only_computes(y, ctx)
-      return false
-  true
+  children(n).all(fn(y) => only_computes(y, ctx))
 
 # A lambda that only computes: one value after =>, reading no variable
 # that can change, and calling only the library's plain functions.
@@ -117,9 +114,9 @@ fn computes_only(lambda: Node, env: Env, st: St) -> bool
 # literal, or a call that is not a conversion or a builtin that cannot
 # fail.
 fn may_panic(n: Node, ctx: Ctx) -> bool
-  if n.kind == K.Index or n.kind == K.SliceRange
+  if n.kind in [K.Index, K.SliceRange]
     return true
-  if n.kind == K.Binary and (n.op == "/" or n.op == "%")
+  if n.kind == K.Binary and n.op in ["/", "%"]
     let k = n.right()
     if not (k.kind == K.FloatLit or (k.kind == K.IntLit and k.raw != 0))
       return true
@@ -129,10 +126,7 @@ fn may_panic(n: Node, ctx: Ctx) -> bool
       let safe = f.convert != None or f.builtin == "convert" or (f.builtin.len > 0 and not touches)
       if not safe
         return true
-  for y in children(n)
-    if may_panic(y, ctx)
-      return true
-  false
+  children(n).any(fn(y) => may_panic(y, ctx))
 
 struct Stage
   name: string
@@ -156,7 +150,7 @@ pub fn fuse_pipeline(f: FuncInfo, call: Node, receiver: Node?, env: Env, st: St)
   while source.kind == K.Call and source.callee().kind == K.Member
     let Some(Func(sf, sr)) = target_of(source, ctx) else break
     let name = list_method(sf, ctx)
-    if name != "map" and name != "filter"
+    if name not in ["map", "filter"]
       break
     let Some(r) = sr else break
     if source.list.len == 0
@@ -184,7 +178,7 @@ pub fn fuse_pipeline(f: FuncInfo, call: Node, receiver: Node?, env: Env, st: St)
         before_last = true
   if panicking > 1
     return false
-  if (sink_name == "any" or sink_name == "all" or sink_name == "find") and before_last
+  if sink_name in ["any", "all", "find"] and before_last
     return false
 
   # for i in 0..self.len, then each stage on v0, v1, ... and the end on the
@@ -217,9 +211,8 @@ pub fn fuse_pipeline(f: FuncInfo, call: Node, receiver: Node?, env: Env, st: St)
   def.module_name = STD
 
   let scope = Map[string, Type]()
-  if let Some(Struct(out)) = f.ret
-    if sink.pre.len > 0 and sink.pre[0].contains("PipeOut")
-      scope["PipeOut"] = ctx.struct_of(out).type_args[0]
+  if let Some(Struct(out)) = f.ret and sink.pre.len > 0 and sink.pre[0].contains("PipeOut")
+    scope["PipeOut"] = ctx.struct_of(out).type_args[0]
   let params = List[ParamInfo]()
   params.push(ParamInfo("self", stages[0].f.params[0].ty))
   for k, stage in stages

@@ -1,6 +1,6 @@
-# The checker's helpers (the first half of src/compiler/check-expressions.js):
-# Option types, struct literals, filled-in arguments, operators that call
-# methods, interface bounds, lambdas' types, text, variants and calls.
+# The checker's helpers: Option types, struct literals, filled-in arguments,
+# operators that call methods, interface bounds, lambdas' types, text,
+# variants and calls.
 import ast
 from ast import Span, FieldDef
 from types import Type, type_name, type_equals, unwrap_nullable, is_nullable, as_nullable, is_numeric, is_int, is_float, is_vector, conversion_hint, kind_name
@@ -17,18 +17,16 @@ from check_expr import type_of, check_variant_args
 pub fn option_arg(t: Type?, ctx: Ctx) -> Type?
   if let Struct(name) = t ?? Type.Void
     if let def = ctx.structs.find(name)
-      if let tpl = def.template
-        if tpl.name == "$std.Option"
-          return def.type_args[0]
+      if let tpl = def.template and tpl.name == "$std.Option"
+        return def.type_args[0]
   None
 
 # The T of a Result[T, E].
 pub fn result_arg(t: Type?, ctx: Ctx) -> Type?
   if let Struct(name) = t ?? Type.Void
     if let def = ctx.structs.find(name)
-      if let tpl = def.template
-        if tpl.name == "$std.Result"
-          return def.type_args[0]
+      if let tpl = def.template and tpl.name == "$std.Result"
+        return def.type_args[0]
   None
 
 pub fn is_option(t: Type?, ctx: Ctx) -> bool
@@ -59,12 +57,10 @@ pub fn is_builtin_type_name(name: string) -> bool
 pub fn Ctx.is_type_name(self, name: string) -> bool
   if self.structs.has(name) or self.tables.aliases.has(name)
     return true
-  if let s = self.scope
-    if s.has(name)
-      return true
-  if let m = self.current_mod()
-    if m.structs.has(name) or m.aliases.has(name)
-      return true
+  if let s = self.scope and s.has(name)
+    return true
+  if let m = self.current_mod() and (m.structs.has(name) or m.aliases.has(name))
+    return true
   false
 
 # P(1, 2, z: 3): values given in order and then by name. The ones in order
@@ -109,7 +105,7 @@ pub fn written_field_names(fields: List[FieldDef]) -> List[string]
 pub fn subscript_as_index(expr: Node, env: Env, ctx: Ctx)
   if expr.kind != K.ArrayNew
     return
-  let Named(name, args, tspan) = expr.ty ?? ast.Type.Tuple(List[ast.Type](), 0) else return
+  let Named(name, args, tspan) = expr.ty ?? ast.Type.Tuple([], 0) else return
   if is_builtin_type_name(name) or ctx.is_type_name(name)
     return
   let is_value = match lookup_name(name, env, ctx)
@@ -140,7 +136,7 @@ pub fn called_signature(f: FuncInfo, receiver: Type?) -> string
   "fn \{owner}\{shown}(\{params.join(", ")})\{ret}"
 
 pub fn is_plain_literal(a: Node) -> bool
-  if a.kind == K.IntLit or a.kind == K.FloatLit
+  if a.kind in [K.IntLit, K.FloatLit]
     return true
   a.kind == K.Unary and a.op == "-" and (a.expr().kind == K.IntLit or a.expr().kind == K.FloatLit)
 
@@ -149,9 +145,8 @@ pub fn struct_instance(def: StructInfo, expr: Node, env: Env, ctx: Ctx, expected
   if expr.type_args == None
     if let Struct(want) = expected ?? Type.Void
       if let w = ctx.structs.find(want)
-        if let tpl = w.template
-          if tpl.name == def.name
-            return Type.Struct(want)
+        if let tpl = w.template and tpl.name == def.name
+          return Type.Struct(want)
   let fields = if let d = def.def then d.fields else List[FieldDef]()
   mut labeled = expr.list.len > 0
   for a in expr.list
@@ -193,10 +188,7 @@ pub fn fill_args(expr: Node, f: FuncInfo?, receiver: bool, ctx: Ctx)
   for i, p in node.params
     if not receiver or i > 0
       params.push(p)
-  mut named = false
-  for a in expr.list
-    if a.kind == K.LabeledArg
-      named = true
+  let named = expr.list.any(fn(a) => a.kind == K.LabeledArg)
   if not named and expr.list.len >= params.len
     return
   let label = if info.short_name.len > 0 then info.short_name else info.name
@@ -246,7 +238,7 @@ pub fn in_struct_scope[T](def: StructInfo, ctx: Ctx, f: fn(Env) -> T) -> T
   let saved_module = ctx.current_module
   ctx.scope = def.scope
   ctx.current_module = if def.module_name.len > 0 then def.module_name else ctx.entry_module
-  let result = attempt(fn() => f(Env(None, Map[string, Type](), fn(name: string) => 0)))
+  let result = attempt(fn() => f(Env(None, Map(), fn(name: string) => 0)))
   ctx.scope = saved_scope
   ctx.current_module = saved_module
   if let Err(e) = result
@@ -254,7 +246,7 @@ pub fn in_struct_scope[T](def: StructInfo, ctx: Ctx, f: fn(Env) -> T) -> T
   let Ok(v) = result else panic("unreachable")
   v
 
-# The most values a tuple has for ==, < and hash: see tupleHelpers in std.js.
+# The most values a tuple has for ==, < and hash: see tupleHelpers in src/compiler/std.js.
 pub const TUPLE_MOST = 8
 
 # The first value of tuple t, or t itself, that has no order for <; None if all do.
@@ -266,18 +258,14 @@ pub fn unordered(t: Type, ctx: Ctx) -> Type?
     return None
   if is_numeric(t) or t == Type.Str
     return None
-  if let Struct(_) = t
-    if operator_method(t, t, "<", ctx) == "cmp"
-      return None
+  if let Struct(_) = t and operator_method(t, t, "<", ctx) == "cmp"
+    return None
   t
 
 # Whether hash() and Map keys accept a value of type t.
 pub fn hashable(t: Type, ctx: Ctx) -> bool
   if let Tuple(elements) = t
-    for e in elements
-      if not hashable(e, ctx)
-        return false
-    return true
+    return elements.all(fn(e) => hashable(e, ctx))
   match t
     Bool, Str, Enum(_) => true
     _ => is_numeric(t) or key_methods(t, ctx)
@@ -287,9 +275,8 @@ pub fn enum_of(t: Type?, ctx: Ctx) -> StructInfo?
     Enum(n) => n
     Struct(n) => n
     _ => ""
-  if let def = ctx.structs.find(name)
-    if def.variants != None
-      return def
+  if let def = ctx.structs.find(name) and def.variants != None
+    return def
   None
 
 pub fn enum_type(name: string, ctx: Ctx) -> Type
@@ -302,7 +289,7 @@ pub fn operator_method(lt: Type, rt: Type, op: string, ctx: Ctx) -> string
   let Struct(_) = lt else return ""
   if not type_equals(lt, rt) or enum_of(lt, ctx) != None
     return ""
-  let name = if op == "==" or op == "!=" then "eq" else "cmp"
+  let name = if op in ["==", "!="] then "eq" else "cmp"
   let m = find_method(lt, name, ctx, 0) else return ""
   let ret = if name == "eq" then Type.Bool else Type.I32
   if m.generic or m.params.len != 2 or not type_equals(m.params[1].ty ?? Type.Void, lt) or not type_equals(m.ret ?? Type.Void, ret)
@@ -326,7 +313,7 @@ pub fn key_methods(t: Type, ctx: Ctx) -> bool
     return false
   let hash = find_method(t, "hash", ctx, 0)
   let eq = find_method(t, "eq", ctx, 0)
-  if not (fits_method(hash, List[Type](), Type.I32) and fits_method(eq, [t].to_list(), Type.Bool))
+  if not (fits_method(hash, [], Type.I32) and fits_method(eq, [t], Type.Bool))
     return false
   if let h = hash
     ctx.interface_methods.add(h.name)
@@ -376,7 +363,7 @@ pub fn check_bounds(bounds: List[ast.Bound]?, params: List[string], args: List[T
           let types = List[Type]()
           let names = List[string]()
           for p in m.params
-            types.push(ctx.resolve_in(p.ty ?? ast.Type.Tuple(List[ast.Type](), 0), scope))
+            types.push(ctx.resolve_in(p.ty ?? ast.Type.Tuple([], 0), scope))
             names.push(p.name)
           let ret = if let r = m.result then ctx.resolve_in(r, scope) else Type.Void
           let have = find_method(t, m.name, ctx, span)
@@ -389,15 +376,14 @@ pub fn check_bounds(bounds: List[ast.Bound]?, params: List[string], args: List[T
                   fits = false
           if not fits
             mut has = ", which \{type_name(t)} does not have"
-            if let h = have
-              if not h.generic
-                let hn = List[string]()
-                let ht = List[Type]()
-                for j, p in h.params
-                  if j > 0
-                    hn.push(p.name)
-                    ht.push(p.ty ?? Type.Void)
-                has = ", but \{type_name(t)} has \{method_text(m.name, hn, ht, h.ret ?? Type.Void)}"
+            if let h = have and not h.generic
+              let hn = List[string]()
+              let ht = List[Type]()
+              for j, p in h.params
+                if j > 0
+                  hn.push(p.name)
+                  ht.push(p.ty ?? Type.Void)
+              has = ", but \{type_name(t)} has \{method_text(m.name, hn, ht, h.ret ?? Type.Void)}"
             let role = if label.starts_with("$as_") then "used as a \{def.short_name}" elif label == "Map" and param == "K" then (if via.len > 0 then "a key of \{via}" else "a Map key") else "the \{param} in \{if via.len > 0 then via else label}"
             # The library's methods on this type would fail too: one error says it.
             ctx.failed_bounds.add(type_name(t))
@@ -439,14 +425,14 @@ pub fn function_value_type(f: FuncInfo, name: string, span: Span) -> Type
 # Point or List[Point], read as an expression, as the type it names.
 pub fn type_from_expr(e: Node) -> ast.Type?
   if e.kind == K.Ident
-    return ast.Type.Named(e.name, List[ast.Type](), e.span)
+    return ast.Type.Named(e.name, [], e.span)
   if e.kind == K.Index and e.object().kind == K.Ident
     let arg = type_from_expr(e.index()) else return None
-    return ast.Type.Named(e.object().name, [arg].to_list(), e.span)
+    return ast.Type.Named(e.object().name, [arg], e.span)
   if e.kind == K.ArrayNew
-    if let Named(name, _, s) = e.ty ?? ast.Type.Tuple(List[ast.Type](), 0)
+    if let Named(name, _, s) = e.ty ?? ast.Type.Tuple([], 0)
       let arg = type_from_expr(e.length()) else return None
-      return ast.Type.Named(name, [arg].to_list(), s)
+      return ast.Type.Named(name, [arg], s)
   None
 
 # The template a generic function is, as inference reads it.
@@ -455,7 +441,7 @@ pub fn Ctx.template_of(self, f: FuncInfo) -> Template
   let types = List[ast.Type]()
   if let n = node
     for p in n.params
-      types.push(p.ty ?? ast.Type.Tuple(List[ast.Type](), 0))
+      types.push(p.ty ?? ast.Type.Tuple([], 0))
   let ret = if let n = node then n.ret else None
   Template(f.type_params, f.short_name, types, ret, f.module_name, owner_bindings: f.owner_bindings)
 
@@ -466,10 +452,10 @@ pub fn generic_function_value(template: FuncInfo, expr: Node, ctx: Ctx, expected
   let Func(want_params, want_ret) = want else
     if expr.type_args == None
       err("'\{expr.name}' is generic; give its types, as in \{expr.name}[\{template.type_params.join(", ")}], or use it where a function type is expected", expr.span)
-    let bindings = infer_type_args(ctx.template_of(template), List[Node](), expr.type_args, None, expr.span, ctx, fn(i: i32, hint: Type?) => Type.Void, is_plain_literal, None)
+    let bindings = infer_type_args(ctx.template_of(template), [], expr.type_args, None, expr.span, ctx, fn(i: i32, hint: Type?) => Type.Void, is_plain_literal, None)
     return instantiate_function(template, bindings, ctx, expr.span)
   if let _ = expr.type_args
-    let bindings = infer_type_args(ctx.template_of(template), List[Node](), expr.type_args, None, expr.span, ctx, fn(i: i32, hint: Type?) => Type.Void, is_plain_literal, None)
+    let bindings = infer_type_args(ctx.template_of(template), [], expr.type_args, None, expr.span, ctx, fn(i: i32, hint: Type?) => Type.Void, is_plain_literal, None)
     return instantiate_function(template, bindings, ctx, expr.span)
   let n = template.params.len
   if want_params.len != n
@@ -510,9 +496,8 @@ pub fn shown_fields(t: Type, ctx: Ctx) -> List[FieldInfo]?
 fn library_args(t: Type, ctx: Ctx) -> List[Type]
   if let Struct(name) = t
     if let def = ctx.structs.find(name)
-      if let tpl = def.template
-        if tpl.module_name == "$std"
-          return def.type_args
+      if let tpl = def.template and tpl.module_name == "$std"
+        return def.type_args
   List[Type]()
 
 # The error for a type print cannot show, naming the part that has no text.
@@ -527,23 +512,22 @@ pub fn no_text_error(t: Type, ctx: Ctx) -> string
     if let Tuple(elements) = part
       parts = elements
     if let Array(element, _) = part
-      parts = [element].to_list()
+      parts = [element]
     if let fields = shown_fields(part, ctx)
       parts = fields.map(fn(f) => f.ty)
-      if parts.any(fn(p) => not can_stringify(p, ctx, Set[string]()))
+      if parts.any(fn(p) => not can_stringify(p, ctx, Set()))
         holder = type_name(part)
     mut inner: Type? = None
     for p in parts
-      if not can_stringify(p, ctx, Set[string]())
+      if not can_stringify(p, ctx, Set())
         inner = p
         break
     let next = inner else break
     part = next
   let where = if type_equals(part, t) then "" else " in \{type_name(t)}"
   mut fix = ""
-  if let Struct(_) = part
-    if enum_of(part, ctx) == None
-      holder = type_name(part)
+  if let Struct(_) = part and enum_of(part, ctx) == None
+    holder = type_name(part)
   if holder.len > 0
     fix = "; give \{holder} a to_str(self) -> string method"
   "cannot turn \{type_name(part)}\{where} into text\{fix}"
@@ -553,10 +537,7 @@ pub fn can_stringify(t: Type, ctx: Ctx, seen: Set[string]) -> bool
   if is_numeric(t) or t == Type.Bool or t == Type.Str
     return true
   if let Tuple(elements) = t
-    for e in elements
-      if not can_stringify(e, ctx, seen)
-        return false
-    return true
+    return elements.all(fn(e) => can_stringify(e, ctx, seen))
   if let Array(element, _) = t
     return can_stringify(element, ctx, seen)
   # A library List or Map prints its values, so they must print too.
@@ -571,7 +552,7 @@ pub fn can_stringify(t: Type, ctx: Ctx, seen: Set[string]) -> bool
   let info = enum_of(t, ctx) else return false
   if not seen.add(info.name)
     return true
-  for v in info.variants ?? List[VariantInfo]()
+  for v in info.variants ?? []
     for f in v.fields
       if not can_stringify(f.ty, ctx, seen)
         return false
@@ -598,14 +579,14 @@ pub fn find_method(t: Type, name: string, ctx: Ctx, span: Span) -> FuncInfo?
 
 pub fn variant_names(def: StructInfo) -> List[string]
   let out = List[string]()
-  for v in def.variants ?? List[VariantInfo]()
+  for v in def.variants ?? []
     out.push(v.name)
   out
 
 fn written_variant_names(def: StructInfo) -> List[string]
   let out = List[string]()
   if let d = def.def
-    for v in d.variants ?? List[ast.Variant]()
+    for v in d.variants ?? []
       out.push(v.name)
   out
 
@@ -613,10 +594,7 @@ fn no_variant(def: StructInfo, name: string, names: List[string], span: Span)
   err("\{def.short_name} has no variant '\{name}'. It has \{names.join(", ")}.\{did_you_mean(name, names).replace("; did", " Did")}", span)
 
 pub fn find_variant(def: StructInfo, name: string) -> VariantInfo?
-  for v in def.variants ?? List[VariantInfo]()
-    if v.name == name
-      return v
-  None
+  (def.variants ?? []).find(fn(v) => v.name == name)
 
 # Color.Red or geo.Shape.Circle: the enum and variant a member names, or None.
 pub fn variant_ref(expr: Node, env: Env, ctx: Ctx) -> VariantRef?
@@ -633,9 +611,8 @@ pub fn variant_ref(expr: Node, env: Env, ctx: Ctx) -> VariantRef?
     # Option and Result come with Indy.
     if hit == Hit.NoHit and module_record(obj.name, env, ctx) == None
       if let std = ctx.structs.find("$std." + obj.name)
-        if let d = std.def
-          if d.variants != None
-            hit = Hit.Struct("$std." + obj.name)
+        if let d = std.def and d.variants != None
+          hit = Hit.Struct("$std." + obj.name)
   elif obj.kind == K.Member and obj.object().kind == K.Ident and not env.types.has(obj.object().name)
     if let mod = module_record(obj.object().name, env, ctx)
       hit = visible_member(mod, obj.name, ctx, obj.span)
@@ -644,7 +621,7 @@ pub fn variant_ref(expr: Node, env: Env, ctx: Ctx) -> VariantRef?
   let written = if let d = def.def then d.variants else None
   if def.generic and written != None and obj.type_args == None
     # Option.None: which Option is found from its use.
-    for v in written ?? List[ast.Variant]()
+    for v in written ?? []
       if v.name == expr.name
         return VariantRef("", None, None, template: def, variant_name: expr.name, fields: v.fields, span: expr.span)
     no_variant(def, expr.name, written_variant_names(def), expr.span)
@@ -694,10 +671,9 @@ pub fn concrete_variant(r: VariantRef, args: List[Node], env: Env, ctx: Ctx, exp
   mut found = false
   if let Struct(want) = unwrap_nullable(expected ?? Type.Void)
     if let w = ctx.structs.find(want)
-      if let tpl = w.template
-        if tpl.name == template.name
-          t = Type.Struct(want)
-          found = true
+      if let tpl = w.template and tpl.name == template.name
+        t = Type.Struct(want)
+        found = true
   if not found
     mut labeled = args.len > 0
     for a in args

@@ -1,5 +1,5 @@
 # Wasm for loops: while, for over ranges, arrays, slices, strings, Lists,
-# Maps and Sets, with hoisting and unrolling (src/compiler/emit-loops.js).
+# Maps and Sets, with hoisting and unrolling.
 from ast import Span
 from types import Type, type_name, conversion_hint, is_linear_view, storage_stride, storage_value_type
 import ins
@@ -20,7 +20,7 @@ pub const UNROLL_WHILE = false
 # literals and fixed offsets, as in Clang's output for the same loops.
 pub const UNROLL_MAX_TRIPS = 64
 pub const UNROLL_BUDGET = 8000
-# What a build that favors small code allows (SMALL in optimize.js).
+# What a build that favors small code allows.
 const SMALL_UNROLL_BUDGET = 0
 
 # ---- Walking the tree
@@ -45,21 +45,21 @@ fn collect_mut_args(n: Node?, out: Set[string])
 
 # The statements of a block, or of the one statement an else holds.
 fn stmts_of(n: Node?) -> List[Node]
-  let Some(x) = n else return List[Node]()
+  let Some(x) = n else return []
   if x.kind == K.Block
     return x.list
-  [x].to_list()
+  [x]
 
 # A statement's then block, else block or body, as JavaScript's keys name
 # them: thenBlock and elseBlock of an if, body of a loop.
 fn then_block(s: Node) -> Node?
-  if s.kind == K.If or s.kind == K.IfLet then s.b else None
+  if s.kind in [K.If, K.IfLet] then s.b else None
 
 fn else_block(s: Node) -> Node?
-  if s.kind == K.If or s.kind == K.IfLet then s.c else None
+  if s.kind in [K.If, K.IfLet] then s.c else None
 
 fn loop_body(s: Node) -> Node?
-  if s.kind == K.While or s.kind == K.For then s.b else None
+  if s.kind in [K.While, K.For] then s.b else None
 
 pub fn collect_assigned(stmts: List[Node], out: Set[string])
   for s in stmts
@@ -70,7 +70,7 @@ fn collect_assigned_here(stmts: List[Node], out: Set[string])
   for s in stmts
     if s.kind == K.Let and s.name.len > 0
       out.add(s.name)
-    if (s.kind == K.Assign or s.kind == K.Update) and s.target().kind == K.Ident
+    if s.kind in [K.Assign, K.Update] and s.target().kind == K.Ident
       out.add(s.target().name)
     if let b = loop_body(s)
       collect_assigned_here(b.list, out)
@@ -83,7 +83,7 @@ fn collect_assigned_here(stmts: List[Node], out: Set[string])
         collect_assigned_here(stmts_of(arm.c), out)
 
 fn expr_is_invariant(e: Node, assigned: Set[string], env: Env, ctx: Ctx) -> bool
-  if e.kind == K.IntLit or e.kind == K.FloatLit
+  if e.kind in [K.IntLit, K.FloatLit]
     return true
   if e.kind != K.Ident or assigned.has(e.name)
     return false
@@ -94,8 +94,8 @@ fn expr_is_invariant(e: Node, assigned: Set[string], env: Env, ctx: Ctx) -> bool
 
 struct Hoisting
   assigned: Set[string]
-  temps: Map[string, i32] = Map[string, i32]()
-  hoisted: List[i32] = List[i32]()
+  temps: Map[string, i32] = Map()
+  hoisted: List[i32] = []
 
 # The parts of an expression JavaScript's hoisting looks into: left, right,
 # expr, object, index, cond, init, value and length.
@@ -109,7 +109,7 @@ fn hoist_parts(e: Node) -> List[Node]
       add(e.a)
       add(e.b)
     Unary, Try, Member, SliceRange, FieldAt, IfExpr, ArrayNew, In, LabeledArg, SpreadArg, Lambda => add(e.a)
-    _ => 0
+    _ => pass
   out
 
 fn hoist_expr(e: Node?, h: Hoisting, st: St)
@@ -119,12 +119,9 @@ fn hoist_expr(e: Node?, h: Hoisting, st: St)
   if expr.kind == K.Call and expr.callee().kind == K.Ident and not h.assigned.has(expr.callee().name)
     if let Func(f) = lookup_name(expr.callee().name, env, ctx)
       let args = expr.args()
-      mut all = true
-      for a in args
-        if not expr_is_invariant(a, h.assigned, env, ctx)
-          all = false
+      let all = args.all(fn(a) => expr_is_invariant(a, h.assigned, env, ctx))
       if f.convert != None and args.len == 1 and all
-        let t = type_of(expr, env, ctx, None)
+        let t = type_of(expr, env, ctx)
         let arg = args[0]
         let key = "\{f.name}:\{arg.kind}:\{arg.name}:\{arg.raw}:\{arg.num}"
         # The same expression may be emitted again, in a loop copied out by
@@ -143,10 +140,10 @@ fn hoist_expr(e: Node?, h: Hoisting, st: St)
         return
   for part in hoist_parts(expr)
     hoist_expr(part, h, st)
-  if expr.kind == K.Call or expr.kind == K.StructNew
+  if expr.kind in [K.Call, K.StructNew]
     for a in expr.list
       hoist_expr(if a.kind == K.LabeledArg then a.a else Some(a), h, st)
-  if expr.kind == K.ArrayLit or expr.kind == K.TupleLit
+  if expr.kind in [K.ArrayLit, K.TupleLit]
     for x in expr.list
       hoist_expr(x, h, st)
 
@@ -160,7 +157,7 @@ fn stmt_parts(s: Node) -> List[Node]
     Assign, Update
       if let x = s.b
         out.push(x)
-    _ => 0
+    _ => pass
   out
 
 # Gives the ids of the expressions hoisted, to forget once the loop is
@@ -172,7 +169,7 @@ pub fn hoist_while_invariants(stmt: Node, st: St) -> List[i32]
   let h = Hoisting(assigned)
   hoist_expr(stmt.cond(), h, st)
   for s in block.list
-    if s.kind == K.While or s.kind == K.For
+    if s.kind in [K.While, K.For]
       continue
     for part in stmt_parts(s)
       hoist_expr(part, h, st)
@@ -189,10 +186,10 @@ pub fn emit_plain_while(stmt: Node, st: St, cx: Cx) -> LoopInfo
   st.push_label("continue")
   let l = LoopInfo(stmt.text, st.label_stack.len - 2, st.label_stack.len - 1)
   st.loops.push(l)
-  emit_expr(stmt.cond(), st.env, st, None)
+  emit_expr(stmt.cond(), st.env, st)
   body.push(ins.op("i32.eqz"))
   body.push(ins.br_if(1))
-  st.check_block(stmt.b ?? stmt, cx.expected_return, List[string](), false)
+  st.check_block(stmt.b ?? stmt, cx.expected_return, [], false)
   body.push(ins.br(0))
   body.push(ins.end())
   body.push(ins.end())
@@ -208,7 +205,7 @@ pub fn emit_rotated_while(stmt: Node, st: St, cx: Cx) -> LoopInfo
   let body = st.body
   body.push(ins.block(None))
   st.push_label("break")
-  emit_expr(stmt.cond(), st.env, st, None)
+  emit_expr(stmt.cond(), st.env, st)
   body.push(ins.op("i32.eqz"))
   body.push(ins.br_if(0))
   body.push(ins.loop())
@@ -217,11 +214,11 @@ pub fn emit_rotated_while(stmt: Node, st: St, cx: Cx) -> LoopInfo
   st.push_label("continue")
   let l = LoopInfo(stmt.text, st.label_stack.len - 3, st.label_stack.len - 1)
   st.loops.push(l)
-  st.check_block(stmt.b ?? stmt, cx.expected_return, List[string](), false)
+  st.check_block(stmt.b ?? stmt, cx.expected_return, [], false)
   st.loops.pop()
   st.pop_label()
   body.push(ins.end())
-  emit_expr(stmt.cond(), st.env, st, None)
+  emit_expr(stmt.cond(), st.env, st)
   body.push(ins.br_if(0))
   body.push(ins.end())
   body.push(ins.end())
@@ -271,7 +268,7 @@ fn slice_range_of(stmt: Node, st: St) -> SliceFacts?
   let end = h.b ?? h
   if not st.tools.optimize or non_negative_literal(h.a) == None
     return None
-  let adjusts = end.kind == K.Binary and (end.op == "-" or end.op == "/")
+  let adjusts = end.kind == K.Binary and end.op in ["-", "/"]
   let adjustment = if adjusts then non_negative_literal(end.b) else Some(i64(0))
   let Some(adj) = adjustment else return None
   if adjusts and end.op == "/" and adj == 0
@@ -296,22 +293,20 @@ fn ast_size(n: Node?, st: St, seen: Set[string]) -> i64
   let Some(x) = n else return 0
   mut size: i64 = 1
   if x.kind == K.Call and x.callee().kind == K.Ident
-    if let f = st.ctx.funcs.find(x.callee().name)
-      if (f.inline or f.has_mut) and not seen.has(f.name)
-        if let def = f.node
-          seen.add(f.name)
-          size += ast_size(st.ctx.node_of_def(def).body, st, seen)
-          seen.remove(f.name)
+    if let f = st.ctx.funcs.find(x.callee().name) and ((f.inline or f.has_mut) and not seen.has(f.name))
+      if let def = f.node
+        seen.add(f.name)
+        size += ast_size(st.ctx.node_of_def(def).body, st, seen)
+        seen.remove(f.name)
   mut factor: i64 = 1
   if x.kind == K.For and header(x).kind == K.RangeHeader
     let a = const_value(header(x).a ?? x, st.env, st)
     let b = const_value(header(x).b ?? x, st.env, st)
     if let lo = a
-      if let hi = b
-        if hi > lo
-          factor = hi - lo
+      if let hi = b and hi > lo
+        factor = hi - lo
   size += ast_size(x.a, st, seen)
-  size += (if x.kind == K.For or x.kind == K.While then factor else 1) * ast_size(x.b, st, seen)
+  size += (if x.kind in [K.For, K.While] then factor else 1) * ast_size(x.b, st, seen)
   size += ast_size(x.c, st, seen)
   for y in x.list
     size += ast_size(y, st, seen)
@@ -324,7 +319,7 @@ fn ast_size(n: Node?, st: St, seen: Set[string]) -> i64
 # break or continue naming another loop leaves this one.
 fn exits_loop(stmts: List[Node], inner: Set[string]?) -> bool
   for s in stmts
-    if s.kind == K.Break or s.kind == K.Continue
+    if s.kind in [K.Break, K.Continue]
       if s.text.len > 0
         if let labels = inner
           if not labels.has(s.text)
@@ -334,7 +329,7 @@ fn exits_loop(stmts: List[Node], inner: Set[string]?) -> bool
       elif inner == None
         return true
       continue
-    if s.kind == K.While or s.kind == K.For
+    if s.kind in [K.While, K.For]
       let labels = Set[string]()
       if let outer = inner
         for l in outer
@@ -357,10 +352,7 @@ fn mentions(n: Node?, names: Set[string]) -> bool
   let Some(x) = n else return false
   if x.kind == K.Ident and names.has(x.name)
     return true
-  for y in children(x)
-    if mentions(y, names)
-      return true
-  false
+  children(x).any(fn(y) => mentions(y, names))
 
 fn is_address_builtin(name: string) -> bool
   name.starts_with("load_") or name.starts_with("store_")
@@ -386,10 +378,7 @@ fn selects(n: Node?, names: Set[string], is_view: fn(string) -> bool, st: St) ->
       return true
   if x.kind == K.Call and x.callee().kind == K.Ident and is_address_builtin(x.callee().name) and x.list.len > 0 and mentions(x.list[0], names)
     return true
-  for y in children(x)
-    if selects(y, names, is_view, st)
-      return true
-  false
+  children(x).any(fn(y) => selects(y, names, is_view, st))
 
 fn visit_stmts(stmts: List[Node], views: Set[string], visit_expr: fn(Node?) -> bool) -> bool
   for s in stmts
@@ -403,7 +392,7 @@ fn visit_stmts(stmts: List[Node], views: Set[string], visit_expr: fn(Node?) -> b
       Assign, Update
         parts.push(s.a)
         parts.push(s.b)
-      _ => 0
+      _ => pass
     for p in parts
       if visit_expr(p)
         return true
@@ -456,7 +445,7 @@ fn try_unroll_range(stmt: Node, st: St, cx: Cx) -> bool
   if assigned.has(stmt.name)
     return false
   let budget = if st.tools.small then SMALL_UNROLL_BUDGET else UNROLL_BUDGET
-  if ast_size(block, st, Set[string]()) * i64(trips) > i64(budget)
+  if ast_size(block, st, Set()) * i64(trips) > i64(budget)
     return false
   if not indexes_with(block.list, counter_names(block.list, stmt.name), st)
     return false
@@ -467,7 +456,7 @@ fn try_unroll_range(stmt: Node, st: St, cx: Cx) -> bool
     st.body.push(ins.i32c(i32(v)))
     st.body.push(ins.set(idx))
     st.const_locals[idx] = v
-    st.check_block(block, cx.expected_return, [stmt.name].to_list(), false)
+    st.check_block(block, cx.expected_return, [stmt.name], false)
   st.const_locals.remove(idx)
   restore_binding(st, stmt.name, saved)
   true
@@ -479,7 +468,7 @@ pub fn emit_for_range(stmt: Node, st: St, cx: Cx)
   let start = h.a ?? h
   let end = h.b ?? h
   for bound in [start, end]
-    let t = st.ty(bound, None)
+    let t = st.ty(bound)
     if t != Type.I32
       err("a for range counts in i32, got \{type_name(t)}\{conversion_hint(t, Type.I32)}", if bound.span != 0 then bound.span else stmt.span)
   let step = range_step(stmt, st)
@@ -494,8 +483,8 @@ pub fn emit_for_range(stmt: Node, st: St, cx: Cx)
   let slice_range = slice_range_of(stmt, st)
   let saved = save_binding(st, stmt.name)
   let end_local = st.add_local("$end\{st.locals.len}", Type.I32, false, 0)
-  st.emit(start, None)
-  st.emit(end, None)
+  st.emit(start)
+  st.emit(end)
   body.push(ins.set(end_local))
   let idx = st.add_local(stmt.name, Type.I32, true, stmt.span)
   st.mark_loop_var(stmt.name)
@@ -511,9 +500,8 @@ pub fn emit_for_range(stmt: Node, st: St, cx: Cx)
       st.non_neg_locals.add(idx)
   # A counter between two constants stays between them: K[i] needs no check.
   if let first = const_value(start, env, st)
-    if let last = const_value(end, env, st)
-      if first < last
-        st.range_locals[idx] = Range(first, last - 1)
+    if let last = const_value(end, env, st) and first < last
+      st.range_locals[idx] = Range(first, last - 1)
   body.push(ins.block(None))
   st.push_label("break")
   if rotate
@@ -553,7 +541,7 @@ pub fn emit_for_range(stmt: Node, st: St, cx: Cx)
 # step is known only at run time.
 fn range_step(stmt: Node, st: St) -> i64?
   let Some(step) = header(stmt).c else return Some(i64(1))
-  if st.ty(step, None) != Type.I32
+  if st.ty(step) != Type.I32
     err("the step after by must be an i32", step.span)
   let value = const_value(step, st.env, st)
   if value == Some(i64(0))
@@ -573,11 +561,11 @@ fn emit_runtime_step_range(stmt: Node, st: St, cx: Cx)
   let step_local = st.add_local("$step\{st.locals.len}", Type.I32, false, 0)
   let up_local = st.add_local("$up\{st.locals.len}", Type.I32, false, 0)
   let size_local = st.add_local("$size\{st.locals.len}", Type.I32, false, 0)
-  st.emit(h.a ?? h, None)
-  st.emit(h.b ?? h, None)
+  st.emit(h.a ?? h)
+  st.emit(h.b ?? h)
   body.push(ins.set(end_local))
   # The step is read before the counter is bound, so it sees the outer names.
-  st.emit(h.c ?? h, None)
+  st.emit(h.c ?? h)
   body.push(ins.tee(step_local))
   body.push(ins.op("i32.eqz"))
   body.push(ins.if_(None))
@@ -654,8 +642,8 @@ fn emit_stepped_range(stmt: Node, st: St, cx: Cx, step: i64)
   let size = if step < 0 then 0 - step else step
   let saved = save_binding(st, stmt.name)
   let end_local = st.add_local("$end\{st.locals.len}", Type.I32, false, 0)
-  st.emit(start, None)
-  st.emit(end, None)
+  st.emit(start)
+  st.emit(end)
   body.push(ins.set(end_local))
   let idx = st.add_local(stmt.name, Type.I32, true, stmt.span)
   st.mark_loop_var(stmt.name)
@@ -736,7 +724,7 @@ fn emit_for_each_map(stmt: Node, iter: Node, iter_t: Type, st: St, cx: Cx)
       first.over_map = true
   let m = named(st, "$map", iter_t, false, span)
   let i = named(st, "$i", Type.I32, true, span)
-  st.emit(iter, None)
+  st.emit(iter)
   body.push(ins.set(m.index))
   body.push(ins.i32c(0))
   body.push(ins.set(i.index))
@@ -750,8 +738,8 @@ fn emit_for_each_map(stmt: Node, iter: Node, iter_t: Type, st: St, cx: Cx)
     n.b = i.ident()
     n
   let emit = fn(e: Node)
-    type_of(e, env, ctx, None)
-    emit_expr(e, env, st, None)
+    type_of(e, env, ctx)
+    emit_expr(e, env, st)
   # With two names the first is the key: for k, v in m.
   let value_name = index_name(stmt)
   let key_name = value_name ?? stmt.name
@@ -814,8 +802,8 @@ fn emit_for_next(stmt: Node, iter: Node, iter_t: Type, st: St, cx: Cx) -> bool
     # Once: an iter that gives a value with an iter of its own is no end.
     if m.params.len != 1 or header(stmt).internal
       return false
-    source = become_method_call(make(K.Call, span), iter, "iter", List[Node]())
-    t = type_of(source, st.env, ctx, None)
+    source = become_method_call(make(K.Call, span), iter, "iter", [])
+    t = type_of(source, st.env, ctx)
     if index_method(t, "next", ctx) == None
       # It gives a List, or anything else for walks.
       header(stmt).a = source
@@ -826,13 +814,13 @@ fn emit_for_next(stmt: Node, iter: Node, iter_t: Type, st: St, cx: Cx) -> bool
   if next.params.len != 1 or option_arg(next.ret, ctx) == None
     return false
   let it = named(st, "$it", t, false, span)
-  emit_expr(source, st.env, st, None)
+  emit_expr(source, st.env, st)
   st.body.push(ins.set(it.index))
   let stop = make(K.Block, span)
   stop.list.push(make(K.Break, span))
   let step = make(K.IfLet, stmt.span)
   step.name = stmt.name
-  step.a = become_method_call(make(K.Call, span), it.ident(), "next", List[Node]())
+  step.a = become_method_call(make(K.Call, span), it.ident(), "next", [])
   step.b = stmt.right()
   step.c = stop
   if let index = index_name(stmt)
@@ -848,7 +836,7 @@ fn emit_for_next(stmt: Node, iter: Node, iter_t: Type, st: St, cx: Cx) -> bool
     raise.a = count.ident()
     raise.op = "++"
     let inner = make(K.Block, stmt.right().span)
-    inner.list = [take, raise].to_list()
+    inner.list = [take, raise]
     inner.list.extend(stmt.right().list)
     step.b = inner
   let block = make(K.Block, stmt.span)
@@ -883,10 +871,7 @@ fn emit_for_each_struct(stmt: Node, iter_t: Type, st: St, cx: Cx)
           return
   if emit_for_next(stmt, iter, iter_t, st, cx)
     return
-  mut has_len = false
-  for f in def.fields
-    if f.name == "len" and f.ty == Type.I32
-      has_len = true
+  let has_len = def.fields.any(fn(f) => f.name == "len" and f.ty == Type.I32)
   let get = index_method(iter_t, "get", ctx)
   let get_ok = if let g = get then g.params.len == 2 else false
   if not has_len or not get_ok
@@ -894,7 +879,7 @@ fn emit_for_each_struct(stmt: Node, iter_t: Type, st: St, cx: Cx)
   let span = iter.span
   let list = named(st, "$list", iter_t, false, span)
   let i = named(st, "$i", Type.I32, true, span)
-  st.emit(iter, None)
+  st.emit(iter)
   body.push(ins.set(list.index))
   body.push(ins.i32c(0))
   body.push(ins.set(i.index))
@@ -913,15 +898,15 @@ fn emit_for_each_struct(stmt: Node, iter_t: Type, st: St, cx: Cx)
   body.push(ins.loop())
   st.push_label("loop")
   body.push(ins.get(i.index))
-  emit_expr(member(list.ident(), "len", span), env, st, None)
+  emit_expr(member(list.ident(), "len", span), env, st)
   body.push(ins.op("i32.ge_s"))
   body.push(ins.br_if(1))
   if index_local >= 0
     body.push(ins.get(i.index))
     body.push(ins.set(index_local))
-  let call = become_method_call(make(K.Call, span), list.ident(), "get", [i.ident()].to_list())
-  type_of(call, env, ctx, None)
-  emit_expr(call, env, st, None)
+  let call = become_method_call(make(K.Call, span), list.ident(), "get", [i.ident()])
+  type_of(call, env, ctx)
+  emit_expr(call, env, st)
   set_value_local(val_local, element, body)
   # The loop's own names are visible only in its body.
   env.types[stmt.name] = element
@@ -944,7 +929,7 @@ fn emit_for_each_struct(stmt: Node, iter_t: Type, st: St, cx: Cx)
 
 # for c in s gives units: c == '😀' is never true.
 fn warn_of_wide_chars(n: Node, name: string, ctx: Ctx)
-  if n.kind == K.Binary and (n.op == "==" or n.op == "!=")
+  if n.kind == K.Binary and n.op in ["==", "!="]
     let l = n.left()
     let r = n.right()
     if l.kind == K.Ident and l.name == name and is_wide_char(r)
@@ -961,11 +946,10 @@ pub fn emit_for_each(stmt: Node, st: St, cx: Cx)
   let env = st.env
   let body = st.body
   let iter = header(stmt).a ?? stmt
-  let iter_t = st.ty(iter, None)
-  if let Struct(_) = iter_t
-    if enum_of(iter_t, st.ctx) == None
-      emit_for_each_struct(stmt, iter_t, st, cx)
-      return
+  let iter_t = st.ty(iter)
+  if let Struct(_) = iter_t and enum_of(iter_t, st.ctx) == None
+    emit_for_each_struct(stmt, iter_t, st, cx)
+    return
   mut storage = ""
   mut element = Type.I32
   mut is_text = false
@@ -990,7 +974,7 @@ pub fn emit_for_each(stmt: Node, st: St, cx: Cx)
   if table_gid.len > 0
     body.push(ins.global_get(table_gid))
   else
-    st.emit(iter, None)
+    st.emit(iter)
   body.push(ins.set(arr_local))
   body.push(ins.i32c(0))
   body.push(ins.set(i_local))

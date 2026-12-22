@@ -188,7 +188,8 @@ warns("a slice from the round before", arena(`  let a = arena_i32(4)
 const ALLOWED = ["tests/lang/function_results.indy", "tests/lang/match_table.indy"];
 const list = execFileSync("git", ["ls-files", "--cached", "--others", "--exclude-standard", "examples/*.indy", "tests/lang/*.indy", "tests/modules/*.indy", "lib/*.indy"], { cwd: root, encoding: "utf8" });
 const found = [];
-for (const file of list.trim().split("\n")) {
+// The compiler itself: its main file brings in all the others.
+for (const file of [...list.trim().split("\n"), "selfhost/compile_main.indy"]) {
   if (ALLOWED.includes(file)) continue;
   let warnings;
   try {
@@ -196,7 +197,7 @@ for (const file of list.trim().split("\n")) {
   } catch (e) {
     warnings = e.warnings ?? [];
   }
-  for (const w of warnings) found.push(`${file}:${w.line}: ${w.message}`);
+  for (const w of warnings) found.push(`${w.file ?? file}:${w.line}: ${w.message}`);
 }
 assert.deepEqual(found, [], found.join("\n"));
 console.log("the warnings are as expected");

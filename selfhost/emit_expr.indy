@@ -1,5 +1,5 @@
 # Wasm for expressions: values, operators, calls, lambdas, and the labels
-# that branches count (src/compiler/emit-expr.js).
+# that branches count.
 from ast import Span
 from types import Type, type_name, type_equals, flat_types, is_linear_view, is_numeric, is_vector, is_int, is_unsigned, is_wide, literal_misfit, wasm_kind, kind_name, is_nullable, unwrap_nullable, as_nullable, ref_needs_init, is_ref_type, repr_type
 from ir import Ins, Literal
@@ -45,7 +45,7 @@ pub fn struct_name(t: Type) -> string
 pub fn func_params(t: Type) -> List[Type]
   match unwrap_nullable(t)
     Func(params, _) => params
-    _ => List[Type]()
+    _ => []
 
 pub fn func_ret(t: Type) -> Type
   match unwrap_nullable(t)
@@ -76,7 +76,7 @@ pub fn target_of(expr: Node, ctx: Ctx) -> Target
   err("no target for this call", expr.span)
   Target.Closure(Type.Void)
 
-pub fn emit_expr(expr: Node, env: Env, st: St, expected: Type?) -> Type
+pub fn emit_expr(expr: Node, env: Env, st: St, expected: Type? = null) -> Type
   let body = st.body
   let ctx = st.ctx
   let tools = st.tools
@@ -104,10 +104,10 @@ pub fn emit_expr(expr: Node, env: Env, st: St, expected: Type?) -> Type
       if el == Type.Str
         # Text slots start as "" rather than null.
         body.push(ins.str(tools.heaps.intern("")))
-        emit_expr(expr.length(), env, st, None)
+        emit_expr(expr.length(), env, st)
         body.push(ins.typed("array.new", type_idx))
       else
-        emit_expr(expr.length(), env, st, None)
+        emit_expr(expr.length(), env, st)
         body.push(ins.typed("array.new_default", type_idx))
     Lambda => emit_lambda(expr, t, env, st)
     Try => emit_try(expr, env, st)
@@ -127,9 +127,9 @@ pub fn emit_expr(expr: Node, env: Env, st: St, expected: Type?) -> Type
         emit_boxed(e, es[i], env, st)
     SliceRange
       if t == Type.Str
-        emit_expr(expr.object(), env, st, None)
-        emit_expr(expr.b ?? expr, env, st, None)
-        emit_expr(expr.c ?? expr, env, st, None)
+        emit_expr(expr.object(), env, st)
+        emit_expr(expr.b ?? expr, env, st)
+        emit_expr(expr.c ?? expr, env, st)
         body.push(std_call("slice"))
       elif kind_name(t) == "array"
         emit_array_slice(expr, t, env, st)
@@ -182,9 +182,8 @@ fn emit_ident(expr: Node, t: Type, env: Env, st: St)
   body.push(ins.get(index))
   if index >= 0 and index < st.locals.len
     let storage = st.locals[index].ty
-    if let env_t = env.types.find(expr.name)
-      if is_nullable(storage) and not is_nullable(env_t) and ref_needs_init(env_t)
-        body.push(ins.op("ref.as_non_null"))
+    if let env_t = env.types.find(expr.name) and is_nullable(storage) and not is_nullable(env_t) and ref_needs_init(env_t)
+      body.push(ins.op("ref.as_non_null"))
 
 fn emit_array_lit(expr: Node, t: Type, env: Env, st: St)
   let body = st.body
@@ -234,7 +233,7 @@ fn emit_struct_new(expr: Node, t: Type, env: Env, st: St)
   # P(..p, x: 5): p first, then each field from the new values or from p.
   mut base = -1
   if let b = expr.a
-    emit_expr(b, env, st, None)
+    emit_expr(b, env, st)
     base = st.add_local("$base\{st.locals.len}", t, false, 0)
     body.push(ins.set(base))
   for i, f in s.fields
@@ -277,23 +276,22 @@ fn emit_member(expr: Node, t: Type, env: Env, st: St)
           push_global_get(body, v)
           unbox_tuple(t, st)
         Func(f) => emit_function_value(f, t, st)
-        _ => 0
+        _ => pass
       return
-  let obj_t = type_of(object, env, ctx, None)
+  let obj_t = type_of(object, env, ctx)
   if let Tuple(es) = obj_t
     let i = expr.name.parse_i32().unwrap_or(0)
     if object.kind == K.Ident
-      if let base = st.local_index.find(object.name)
-        if not st.boxed_locals.has(base)
-          if boxed_tuple_local(base, obj_t, st)
-            body.push(ins.get(base))
-            body.push(ins.field("struct.get", tools.heaps.ensure_tuple(obj_t), i))
-          else
-            body.push(ins.get(base + i))
-          unbox_tuple(es[i], st)
-          return
+      if let base = st.local_index.find(object.name) and not st.boxed_locals.has(base)
+        if boxed_tuple_local(base, obj_t, st)
+          body.push(ins.get(base))
+          body.push(ins.field("struct.get", tools.heaps.ensure_tuple(obj_t), i))
+        else
+          body.push(ins.get(base + i))
+        unbox_tuple(es[i], st)
+        return
     # Keep value i, drop the others.
-    emit_expr(object, env, st, None)
+    emit_expr(object, env, st)
     let keep = st.add_local("$tuple\{st.locals.len}", es[i], true, 0)
     mut j = es.len - 1
     while j >= 0
@@ -304,23 +302,23 @@ fn emit_member(expr: Node, t: Type, env: Env, st: St)
     return
   let kind = kind_name(obj_t)
   if expr.name == "len" and kind == "string"
-    emit_expr(object, env, st, None)
+    emit_expr(object, env, st)
     body.push(ins.call_import("wasm:js-string.length"))
     return
   if expr.name == "len" and kind == "array"
     if let table = const_table_of(object, env, ctx)
       body.push(ins.i32c(table.values.len))
       return
-    emit_expr(object, env, st, None)
+    emit_expr(object, env, st)
     body.push(ins.op("array.len"))
     return
   if expr.name == "len" and kind == "memslice"
-    emit_expr(object, env, st, None)
+    emit_expr(object, env, st)
     emit_slice_length(st)
     return
   # The byte offset is the low half; an empty slice is all zero.
   if expr.name == "offset" and kind == "memslice"
-    emit_expr(object, env, st, None)
+    emit_expr(object, env, st)
     body.push(ins.op("i32.wrap_i64"))
     return
   let name = struct_name(obj_t)
@@ -331,7 +329,7 @@ fn emit_member(expr: Node, t: Type, env: Env, st: St)
       field_idx = i
       break
   let type_idx = tools.heaps.ensure_struct(name)
-  emit_expr(object, env, st, None)
+  emit_expr(object, env, st)
   body.push(ins.field("struct.get", type_idx, field_idx))
   unbox_tuple(s.fields[field_idx].ty, st)
 
@@ -340,38 +338,36 @@ fn emit_index(expr: Node, env: Env, st: St)
   let ctx = st.ctx
   let tools = st.tools
   let object = expr.object()
-  let obj_t = type_of(object, env, ctx, None)
+  let obj_t = type_of(object, env, ctx)
   if is_linear_view(obj_t)
     emit_mem_view_load(obj_t, object, expr.index(), env, st)
     return
   if obj_t == Type.Str
     # The UTF-16 code unit; out of range traps.
-    emit_expr(object, env, st, None)
-    emit_expr(expr.index(), env, st, None)
+    emit_expr(object, env, st)
+    emit_expr(expr.index(), env, st)
     body.push(ins.call_import("wasm:js-string.charCodeAt"))
     return
   if tools.optimize
     # A const table read at a known index is the literal itself.
     if let table = const_table_of(object, env, ctx)
-      if let i = const_value(expr.index(), env, st)
-        if i >= 0 and i < i64(table.values.len)
-          body.push(literal_ins(table.element, table.values[i32(i)]))
-          return
-  if let c = const_of(object, env, ctx)
-    if c.table_gid.len > 0
-      if st.tools.table_address(c) != None
-        emit_table_read(expr, c, env, st)
+      if let i = const_value(expr.index(), env, st) and i >= 0 and i < i64(table.values.len)
+        body.push(literal_ins(table.element, table.values[i32(i)]))
         return
-      # Where the tables cannot live in memory 0: the array, which is read-only.
-      let ti = tools.heaps.ensure_array(element_of(obj_t), true)
-      body.push(ins.global_get(c.table_gid))
-      emit_expr(expr.index(), env, st, None)
-      body.push(ins.typed("array.get", ti))
+  if let c = const_of(object, env, ctx) and c.table_gid.len > 0
+    if st.tools.table_address(c) != None
+      emit_table_read(expr, c, env, st)
       return
+    # Where the tables cannot live in memory 0: the array, which is read-only.
+    let ti = tools.heaps.ensure_array(element_of(obj_t), true)
+    body.push(ins.global_get(c.table_gid))
+    emit_expr(expr.index(), env, st)
+    body.push(ins.typed("array.get", ti))
+    return
   let el = element_of(obj_t)
   let type_idx = tools.heaps.ensure_array(el, false)
-  emit_expr(object, env, st, None)
-  emit_expr(expr.index(), env, st, None)
+  emit_expr(object, env, st)
+  emit_expr(expr.index(), env, st)
   body.push(ins.typed("array.get", type_idx))
   unbox_tuple(el, st)
 
@@ -399,7 +395,7 @@ fn emit_call(expr: Node, t: Type, env: Env, st: St, expected: Type?)
       body.push(ins.get(held))
       body.push(ins.field("struct.get", c.base, 0))
       body.push(ins.typed("call_ref", c.sig))
-    Construct(n) => emit_expr(n, env, st, None)
+    Construct(n) => emit_expr(n, env, st)
     Variant(r) => emit_variant(r, env, st)
     Func(f, receiver) => emit_func_call(expr, f, receiver, t, env, st, expected)
 
@@ -426,7 +422,7 @@ fn emit_func_call(expr: Node, f: FuncInfo, receiver: Node?, t: Type, env: Env, s
       body.push(x)
     return
   if kind == "hash"
-    let at = type_of(args[0], env, ctx, None)
+    let at = type_of(args[0], env, ctx)
     emit_expr(args[0], env, st, at)
     if at == Type.Str
       body.push(std_call("hash_string"))
@@ -441,7 +437,7 @@ fn emit_func_call(expr: Node, f: FuncInfo, receiver: Node?, t: Type, env: Env, s
     return
   if kind == "identical"
     # same(a, b): one struct, array or JavaScript value, or two.
-    let at = type_of(args[0], env, ctx, None)
+    let at = type_of(args[0], env, ctx)
     emit_expr(args[0], env, st, at)
     emit_expr(args[1], env, st, at)
     if unwrap_nullable(at) == Type.Extern
@@ -459,7 +455,7 @@ fn emit_func_call(expr: Node, f: FuncInfo, receiver: Node?, t: Type, env: Env, s
     emit_assert_eq_call(expr, env, st)
     return
   if kind == "assert"
-    emit_expr(args[0], env, st, None)
+    emit_expr(args[0], env, st)
     body.push(ins.op("i32.eqz"))
     body.push(ins.if_(None))
     if args.len > 1
@@ -494,13 +490,13 @@ fn emit_func_call(expr: Node, f: FuncInfo, receiver: Node?, t: Type, env: Env, s
     let width = int_op_types(expr, f, env, ctx, expected).width
     emit_expr(args[1], env, st, width)
     emit_expr(args[2], env, st, width)
-    emit_expr(args[0], env, st, None)
+    emit_expr(args[0], env, st)
     body.push(ins.select(width))
     return
   if let to = f.convert
     let parser = parse_call(expr, f, env, ctx)
     if parser.len > 0
-      emit_expr(args[0], env, st, None)
+      emit_expr(args[0], env, st)
       if args.len > 1
         emit_expr(args[1], env, st, to)
       body.push(std_call(parser))
@@ -517,9 +513,8 @@ fn emit_func_call(expr: Node, f: FuncInfo, receiver: Node?, t: Type, env: Env, s
     return
   for arg in args
     if arg.kind == K.MutArg and arg.target().kind == K.Ident
-      if let local = st.local_index.find(arg.target().name)
-        if st.boxed_locals.has(local)
-          err("'\{arg.target().name}' is used by a lambda, so it cannot be passed as mut; copy it into another local first", arg.span)
+      if let local = st.local_index.find(arg.target().name) and st.boxed_locals.has(local)
+        err("'\{arg.target().name}' is used by a lambda, so it cannot be passed as mut; copy it into another local first", arg.span)
   if expands_at_call(f, st)
     st.expand_inline(f, expr, receiver, None)
     return
@@ -602,8 +597,8 @@ fn emit_resize(expr: Node, env: Env, st: St, expected: Type?)
   body.push(ins.op("ref.as_non_null"))
 
 fn emit_try_call(expr: Node, t: Type, env: Env, st: St)
-  let run_t = Type.Func(List[Type](), t)
-  let panic_t = Type.Func([Type.Str].to_list(), t)
+  let run_t = Type.Func([], t)
+  let panic_t = Type.Func([Type.Str], t)
   emit_expr(expr.list[0], env, st, run_t)
   emit_expr(expr.list[1], env, st, panic_t)
   let params = [run_t, panic_t].to_list()
@@ -621,11 +616,11 @@ fn emit_try_call(expr: Node, t: Type, env: Env, st: St)
 fn build_attempt(h: St, run_t: Type, panic_t: Type)
   let code = h.body
   let heaps = h.tools.heaps
-  let plain = Type.Func(List[Type](), Type.Extern)
+  let plain = Type.Func([], Type.Extern)
   let on_panic = heaps.ensure_closure(panic_t)
   let result = heaps.ensure_struct(struct_name(func_ret(run_t)))
-  let caller = heaps.ensure_lambda("$attempt:\{type_name(run_t)}", plain, [run_t].to_list(), false)
-  let call_it = h.tools.helper("$attempt.code:\{type_name(run_t)}", [plain].to_list(), Type.Extern, "sig:\{type_name(plain)}", false, fn(g) => build_attempt_code(g, caller, run_t))
+  let caller = heaps.ensure_lambda("$attempt:\{type_name(run_t)}", plain, [run_t], false)
+  let call_it = h.tools.helper("$attempt.code:\{type_name(run_t)}", [plain], Type.Extern, "sig:\{type_name(plain)}", false, fn(g) => build_attempt_code(g, caller, run_t))
   let given = h.add_local("$given", Type.Externref, true, 0)
   # The code to call, then the closure to call it with.
   code.push(ins.ref_func(call_it))
@@ -671,7 +666,7 @@ fn build_try(h: St, run_t: Type, panic_t: Type)
   let on_panic = h.tools.heaps.ensure_closure(panic_t)
   let message = h.add_local("$message", Type.Str, true, 0)
   code.push(ins.block(Type.Extern))
-  code.push(ins.try_table(["indy:panic.tag"].to_list(), [0].to_list()))
+  code.push(ins.try_table(["indy:panic.tag"], [0]))
   code.push(ins.get(0))
   code.push(ins.op("ref.as_non_null"))
   code.push(ins.get(0))
@@ -733,7 +728,7 @@ fn emit_assert_eq_call(expr: Node, env: Env, st: St)
 fn emit_unary(expr: Node, t: Type, env: Env, st: St)
   let body = st.body
   let op = expr.op
-  let inner_expected: Type? = if (op == "-" or op == "~") and is_numeric(t) then t else None
+  let inner_expected: Type? = if op in ["-", "~"] and is_numeric(t) then t else None
   if op == "-" and is_int(t)
     let inner = expr.expr()
     if inner.kind == K.IntLit
@@ -766,27 +761,27 @@ fn emit_binary(expr: Node, t: Type, env: Env, st: St, expected: Type?)
   if op == "??"
     emit_null_coalesce(expr, env, st, t)
     return
-  if (op == "==" or op == "!=") and (left.kind == K.NullLit or right.kind == K.NullLit)
+  if op in ["==", "!="] and (left.kind == K.NullLit or right.kind == K.NullLit)
     let other = if left.kind == K.NullLit then right else left
-    emit_expr(other, env, st, None)
+    emit_expr(other, env, st)
     body.push(ins.op("ref.is_null"))
     if op == "!="
       body.push(ins.op("i32.eqz"))
     return
-  if op == "and" or op == "or"
+  if op in ["and", "or"]
     if tools.optimize and emit_range_check(expr, env, st)
       return
     if tools.optimize and cheap_test(right, env, ctx, Budget(4))
       # Both sides cost less than a branch, and neither can trap.
-      emit_expr(left, env, st, None)
-      emit_expr(right, env, st, None)
+      emit_expr(left, env, st)
+      emit_expr(right, env, st)
       body.push(ins.op(if op == "and" then "i32.and" else "i32.or"))
       return
-    emit_expr(left, env, st, None)
+    emit_expr(left, env, st)
     if op == "or"
       body.push(ins.op("i32.eqz"))
     body.push(ins.if_(Type.I32))
-    emit_expr(right, env, st, None)
+    emit_expr(right, env, st)
     body.push(ins.op("i32.eqz"))
     body.push(ins.op("i32.eqz"))
     body.push(ins.else_())
@@ -813,23 +808,22 @@ fn emit_binary(expr: Node, t: Type, env: Env, st: St, expected: Type?)
   if is_vector(t)
     body.push(ins.op(vector_operator(op, t)))
     return
-  if lt == Type.Str and rt == Type.Str and op != "==" and op != "!="
+  if lt == Type.Str and rt == Type.Str and op not in ["==", "!="]
     # compare gives -1, 0, or 1 in UTF-16 code unit order.
     body.push(ins.call_import("wasm:js-string.compare"))
     body.push(ins.i32c(0))
     body.push(ins.op(number_op(op, Type.I32)))
     return
   if let Struct(name) = lt
-    if let s = ctx.structs.find(name)
-      if s.is_enum()
-        # Enums with values are equal when they are the same variant with equal values.
-        emit_value_eq(lt, st)
-        if op == "!="
-          body.push(ins.op("i32.eqz"))
-        return
+    if let s = ctx.structs.find(name) and s.is_enum()
+      # Enums with values are equal when they are the same variant with equal values.
+      emit_value_eq(lt, st)
+      if op == "!="
+        body.push(ins.op("i32.eqz"))
+      return
   if is_ref_type(lt)
     let kind = kind_name(unwrap_nullable(lt))
-    if kind == "struct" or kind == "array"
+    if kind in ["struct", "array"]
       emit_value_eq(if is_nullable(lt) then lt else rt, st)
     elif kind == "func"
       body.push(ins.op("ref.eq"))
@@ -859,10 +853,10 @@ fn emit_if_expr(expr: Node, t: Type, env: Env, st: St)
         # Both sides are cheap and cannot trap: compute both, pick one.
         emit_expr(yes, env, st, t)
         emit_expr(no, env, st, t)
-        emit_expr(expr.cond(), env, st, None)
+        emit_expr(expr.cond(), env, st)
         body.push(ins.select(t))
         return
-  emit_expr(expr.cond(), env, st, None)
+  emit_expr(expr.cond(), env, st)
   body.push(ins.if_(result))
   st.push_label("if")
   emit_expr(yes, env, st, result)
@@ -877,12 +871,12 @@ fn emit_match_expr(expr: Node, t: Type, env: Env, st: St)
   let subject = expr.rtype ?? Type.Void
   let result: Type? = if t == Type.Void then None else t
   let tmp = add_value_local(st, "$match\{st.locals.len}", subject, true, 0)
-  emit_expr(expr.subject(), env, st, None)
+  emit_expr(expr.subject(), env, st)
   set_value_local(tmp, subject, body)
   if expr.membership
     # x in [...] on a value read once: the first arm's guard is the answer.
     let arm = expr.list[0]
-    with_arm(arm, tmp, subject, env, st, fn(e) => emit_expr(arm.a ?? arm, e, st, None))
+    with_arm(arm, tmp, subject, env, st, fn(e) => emit_expr(arm.a ?? arm, e, st))
     return
   if let plan = jump_table(expr.list, subject, st.ctx)
     emit_jump_match(plan, tmp, subject, result, st, fn(arm) => with_arm(arm, tmp, subject, env, st, fn(e) => emit_expr(arm.b ?? arm, e, st, result)))
@@ -907,10 +901,7 @@ fn emit_match_expr(expr: Node, t: Type, env: Env, st: St)
     st.pop_label()
 
 pub fn any_catch_all(patterns: List[Node]) -> bool
-  for p in patterns
-    if is_catch_all(p)
-      return true
-  false
+  patterns.any(fn(p) => is_catch_all(p))
 
 fn flip_compare(op: string) -> string
   match op
@@ -946,7 +937,7 @@ fn emit_range_check(expr: Node, env: Env, st: St) -> bool
     if x.kind != K.Ident or (has_name and x.name != name)
       return false
     if not has_name
-      let t = type_of(x, env, st.ctx, None)
+      let t = type_of(x, env, st.ctx)
       if t != Type.I32 and t != Type.U32
         return false
       unsigned = t == Type.U32
@@ -993,7 +984,7 @@ fn emit_range_check(expr: Node, env: Env, st: St) -> bool
     body.push(ins.i32c(if inside then 0 else 1))
     return true
   let first = expr.left()
-  emit_expr(if first.left().kind == K.Ident then first.left() else first.right(), env, st, None)
+  emit_expr(if first.left().kind == K.Ident then first.left() else first.right(), env, st)
   if lo != 0
     body.push(ins.i32c(i32(lo)))
     body.push(ins.op("i32.sub"))
@@ -1008,7 +999,7 @@ struct Budget
 # literal, or up to four of those joined by and/or: cheaper to compute than
 # to branch around.
 fn cheap_test(expr: Node, env: Env, ctx: Ctx, budget: Budget) -> bool
-  if expr.kind == K.Binary and (expr.op == "and" or expr.op == "or")
+  if expr.kind == K.Binary and expr.op in ["and", "or"]
     return cheap_test(expr.left(), env, ctx, budget) and cheap_test(expr.right(), env, ctx, budget)
   budget.left -= 1
   if budget.left < 0
@@ -1016,24 +1007,24 @@ fn cheap_test(expr: Node, env: Env, ctx: Ctx, budget: Budget) -> bool
   if expr.kind == K.BoolLit
     return true
   if expr.kind == K.Ident
-    return type_of(expr, env, ctx, None) == Type.Bool
+    return type_of(expr, env, ctx) == Type.Bool
   if expr.kind != K.Binary
     return false
   if not (expr.op in ["==", "!=", "<", "<=", ">", ">="])
     return false
-  cheap_leaf(expr.left(), env, ctx) and cheap_leaf(expr.right(), env, ctx) and type_of(expr.left(), env, ctx, None) != Type.Bool
+  cheap_leaf(expr.left(), env, ctx) and cheap_leaf(expr.right(), env, ctx) and type_of(expr.left(), env, ctx) != Type.Bool
 
 fn cheap_leaf(e: Node, env: Env, ctx: Ctx) -> bool
-  if e.kind == K.IntLit or e.kind == K.FloatLit
+  if e.kind in [K.IntLit, K.FloatLit]
     return true
   if e.kind == K.Unary and e.op == "-"
     return e.expr().kind == K.IntLit or e.expr().kind == K.FloatLit
   # Color.Red, a plain enum's variant, is its number.
   if e.kind == K.Member
-    return kind_name(type_of(e, env, ctx, None)) == "enum" and variant_ref(e, env, ctx) != null
+    return kind_name(type_of(e, env, ctx)) == "enum" and variant_ref(e, env, ctx) != null
   if e.kind != K.Ident
     return false
-  let t = type_of(e, env, ctx, None)
+  let t = type_of(e, env, ctx)
   (is_numeric(t) and not is_nullable(t) and not is_vector(t)) or t == Type.Bool or kind_name(t) == "enum"
 
 # Literals, names, and arithmetic that cannot trap: safe to compute even
@@ -1098,10 +1089,10 @@ pub fn conversion_op(from: Type, to: Type) -> string
     return "f64.promote_f32"
   if dst == "f32" and src == "f64"
     return "f32.demote_f64"
-  if dst == "f32" or dst == "f64"
+  if dst in ["f32", "f64"]
     return "\{dst}.convert_\{src}_\{sign}"
   let to_sign = if to == Type.U32 or to == Type.U64 then "u" else "s"
-  if src == "f32" or src == "f64"
+  if src in ["f32", "f64"]
     return "\{dst}.trunc_sat_\{src}_\{to_sign}"
   if src == dst
     return "nop"
@@ -1149,7 +1140,7 @@ pub fn emit_int_op(op: string, width: Type, st: St)
     body.push(ins.op("i64.rotl"))
     return
   let sign = if is_unsigned(width) then "u" else "s"
-  if op == "min" or op == "max"
+  if op in ["min", "max"]
     # Keep both operands, then pick one with a comparison.
     let a = st.add_local("$minmax_a\{st.locals.len}", kt, true, 0)
     let b = st.add_local("$minmax_b\{st.locals.len}", kt, true, 0)
@@ -1213,13 +1204,12 @@ fn float_of_literal(arg: Node, t: Type) -> f64?
 
 # A const's value. c is the const whose table it is, if any.
 pub fn emit_const_value(init: ast.Expr, t: Type, c: ConstInfo?, tools: Tools, body: List[Ins])
-  if let k = c
-    if k.table_gid.len > 0
-      # Nothing writes into a const table, so the table used whole, passed
-      # to a function or kept in a variable, is a copy of its own.
-      body.push(ins.global_get(k.table_gid))
-      body.push(ins.call(table_copy(element_of(k.ty), tools)))
-      return
+  if let k = c and k.table_gid.len > 0
+    # Nothing writes into a const table, so the table used whole, passed
+    # to a function or kept in a variable, is a copy of its own.
+    body.push(ins.global_get(k.table_gid))
+    body.push(ins.call(table_copy(element_of(k.ty), tools)))
+    return
   match init
     Int(value, written, s) => body.push(int_ins(t, const_bits(value, written, t, false, s)))
     Float(text, _) => body.push(float_ins(t, float_text(text)))
@@ -1446,20 +1436,19 @@ pub fn box_tuple(t: Type, tools: Tools, body: List[Ins], st: St?)
   # so the box itself is the same tuple and nothing new is made. Its
   # values were read from it, so a null box traps as before.
   let start = body.len - 1 - 2 * es.len
-  if let s = st
-    if start >= 0 and body[start].op == OP_LOCAL_SET and s.unboxed.find(body[start].a) == type_idx
-      let held = body[start].a
-      mut same = true
-      for i in 0..es.len
-        let g = body[start + 1 + 2 * i]
-        let f = body[start + 2 + 2 * i]
-        if g.op != OP_LOCAL_GET or g.a != held or g.b != 0 or f.op != OP_STRUCT_GET or f.a != type_idx or f.b != i
-          same = false
-          break
-      if same
-        body.truncate(start)
-        body.push(ins.op("ref.as_non_null"))
-        return
+  if let s = st and start >= 0 and body[start].op == OP_LOCAL_SET and s.unboxed.find(body[start].a) == type_idx
+    let held = body[start].a
+    mut same = true
+    for i in 0..es.len
+      let g = body[start + 1 + 2 * i]
+      let f = body[start + 2 + 2 * i]
+      if g.op != OP_LOCAL_GET or g.a != held or g.b != 0 or f.op != OP_STRUCT_GET or f.a != type_idx or f.b != i
+        same = false
+        break
+    if same
+      body.truncate(start)
+      body.push(ins.op("ref.as_non_null"))
+      return
   body.push(ins.typed("struct.new", type_idx))
 
 # The values of the box on the stack, for a tuple; nothing for another type.

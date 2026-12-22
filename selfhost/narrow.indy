@@ -34,7 +34,7 @@ fn null_test(e: Node, env: Env, ctx: Ctx) -> NullTest?
   if e.kind == K.Unary and e.op == "not"
     let t = null_test(e.expr(), env, ctx)?
     return NullTest(t.name, not t.there)
-  if e.kind == K.Binary and (e.op == "==" or e.op == "!=")
+  if e.kind == K.Binary and e.op in ["==", "!="]
     let l = e.left()
     let r = e.right()
     if is_null(r) and optional(l, env, ctx)
@@ -43,7 +43,7 @@ fn null_test(e: Node, env: Env, ctx: Ctx) -> NullTest?
       return NullTest(r.name, e.op == "!=")
   if e.kind == K.Call and e.list.len == 0 and e.callee().kind == K.Member
     let m = e.callee()
-    if (m.name == "is_some" or m.name == "is_none") and optional(m.object(), env, ctx)
+    if m.name in ["is_some", "is_none"] and optional(m.object(), env, ctx)
       return NullTest(m.object().name, m.name == "is_some")
   None
 
@@ -77,7 +77,7 @@ fn wants_option(n: Node, p: Node, inner: Set[string]) -> bool
     Binary
       if n.op == "??"
         return first
-      (n.op == "==" or n.op == "!=") and optional_side(if first then n.b else n.a)
+      n.op in ["==", "!="] and optional_side(if first then n.b else n.a)
     Try, Match, MatchExpr, IfLet, Assign, Update, MutArg => first
     _ => false
 
@@ -127,7 +127,7 @@ fn holds_apart(n: Node, name: string) -> bool
     return true
   if n.kind == K.EachHeader and n.text == name
     return true
-  if (n.names ?? List[string]()).contains(name)
+  if (n.names ?? []).contains(name)
     return true
   parts(n).any(fn(p) => holds_apart(p, name))
 
@@ -151,9 +151,8 @@ fn follow(stmts: List[Node], name: string, out: List[Node]) -> bool
     match s.kind
       Assign
         # n = n.next: the new value is made before n changes.
-        if let value = s.b
-          if not changes(value, name)
-            out.push(value)
+        if let value = s.b and not changes(value, name)
+          out.push(value)
         return false
       If
         if changes(s.cond(), name)
@@ -164,18 +163,16 @@ fn follow(stmts: List[Node], name: string, out: List[Node]) -> bool
         if not (yes and no)
           return false
       Match
-        if let subject = s.a
-          if changes(subject, name)
-            return false
+        if let subject = s.a and changes(subject, name)
+          return false
         mut whole = true
         for arm in s.list
           if let guard = arm.a
             if changes(guard, name)
               return false
             out.push(guard)
-          if let body = arm.c
-            if not follow_branch(body, name, out)
-              whole = false
+          if let body = arm.c and not follow_branch(body, name, out)
+            whole = false
         if not whole
           return false
       Block
@@ -215,7 +212,7 @@ fn inside_name(stmts: List[Node], guard: Node?, name: string, env: Env, ctx: Ctx
   if names_it(holder, inside) then inside else ""
 
 fn stmts_of(n: Node) -> List[Node]
-  if n.kind == K.Block then n.list else [n].to_list()
+  if n.kind == K.Block then n.list else [n]
 
 # The tests of a chain of `op`, in order. not (a or b) is not a and not b.
 fn split(e: Node, op: string, out: List[Node])
@@ -249,7 +246,7 @@ fn join(tests: List[Node], op: string, span: Span) -> Node
 fn arms(kind: K, name: string, guard: Node?, there: Node, gone: Node, span: Span) -> List[Node]
   let some = make(K.PVariant, span)
   some.name = "Some"
-  some.names = [name].to_list()
+  some.names = [name]
   let first = make(kind, span)
   first.list.push(some)
   first.a = guard
@@ -261,7 +258,7 @@ fn arms(kind: K, name: string, guard: Node?, there: Node, gone: Node, span: Span
   else
     first.c = there
     second.c = gone
-  [first, second].to_list()
+  [first, second]
 
 fn into_match(n: Node, kind: K, name: string, inside: string, guard: Node?, there: Node, gone: Node)
   let span = n.span
@@ -276,9 +273,8 @@ fn into_match(n: Node, kind: K, name: string, inside: string, guard: Node?, ther
 # chain, that it is not): its place, or -1.
 fn first_test(tests: List[Node], there: bool, env: Env, ctx: Ctx) -> i32
   for i, t in tests
-    if let found = null_test(t, env, ctx)
-      if found.there == there
-        return i
+    if let found = null_test(t, env, ctx) and found.there == there
+      return i
   -1
 
 fn without(tests: List[Node], i: i32) -> List[Node]
@@ -334,7 +330,7 @@ fn narrow_branches(n: Node, kind: K, yes: Node, no: Node, env: Env, ctx: Ctx) ->
     inner.a = rest
     inner.b = yes
     let block = make(K.Block, n.span)
-    block.list = [inner].to_list()
+    block.list = [inner]
     into_match(n, kind, name, by, None, block, no)
   else
     into_match(n, kind, name, by, Some(rest), yes, no)
@@ -353,7 +349,7 @@ pub fn narrow_stmt(stmts: List[Node], i: i32, env: Env, ctx: Ctx)
   if stmt.kind != K.If
     return
   if let no = stmt.c
-    let block = if no.kind == K.Block then no else block_of([no].to_list(), no.span)
+    let block = if no.kind == K.Block then no else block_of([no], no.span)
     if narrow_branches(stmt, K.Match, stmt.then_node(), block, env, ctx)
       return
     return
@@ -409,7 +405,7 @@ fn narrow_while(loop: Node, env: Env, ctx: Ctx)
   stop.list.push(make(K.Break, loop.span))
   into_match(step, K.Match, found.name, by, guard, body, stop)
   loop.a = bool_lit(true, loop.span)
-  loop.b = block_of([step].to_list(), body.span)
+  loop.b = block_of([step], body.span)
 
 # if n != null with no else.
 fn narrow_branches_open(stmt: Node, env: Env, ctx: Ctx) -> bool
@@ -417,7 +413,7 @@ fn narrow_branches_open(stmt: Node, env: Env, ctx: Ctx) -> bool
   split(stmt.cond(), "and", tests)
   if first_test(tests, true, env, ctx) != 0
     return false
-  narrow_branches(stmt, K.Match, stmt.then_node(), block_of(List[Node](), stmt.span), env, ctx)
+  narrow_branches(stmt, K.Match, stmt.then_node(), block_of([], stmt.span), env, ctx)
 
 fn block_of(stmts: List[Node], span: Span) -> Node
   let b = make(K.Block, span)

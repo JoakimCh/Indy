@@ -23,7 +23,7 @@ struct Names
   stale: Set[string]
 
 fn Names.copy(self) -> Names
-  let out = Names(Set[string](), Set[string]())
+  let out = Names(Set(), Set())
   for n in self.fresh
     out.fresh.add(n)
   for n in self.stale
@@ -36,7 +36,7 @@ fn Names.forget(self, name: string)
 
 pub fn warn_stale(body: Node, ctx: Ctx)
   if resets(body)
-    walk_block(body, Names(Set[string](), Set[string]()), ctx)
+    walk_block(body, Names(Set(), Set()), ctx)
 
 fn calls(n: Node, name: string) -> bool
   n.kind == K.Call and n.callee().kind == K.Ident and n.callee().name == name
@@ -102,7 +102,7 @@ fn look(n: Node, names: Names, ctx: Ctx)
     return
   let inside = own_names(n, names)
   for p in parts(n)
-    if p.kind == K.Block and (n.kind == K.For or n.kind == K.While)
+    if p.kind == K.Block and n.kind in [K.For, K.While]
       look_loop(p, inside.copy(), ctx)
     else
       look(p, inside, ctx)
@@ -131,17 +131,17 @@ fn own_names(n: Node, names: Names) -> Names
 fn binds(n: Node, name: string) -> bool
   if n.kind in [K.For, K.IfLet, K.PBind, K.Param] and n.name == name
     return true
-  if (n.kind == K.For or n.kind == K.EachHeader) and n.text == name
+  if n.kind in [K.For, K.EachHeader] and n.text == name
     return true
-  if (n.names ?? List[string]()).contains(name)
+  if (n.names ?? []).contains(name)
     return true
   parts(n).any(fn(p) => p.kind != K.Block and binds(p, name))
 
 # After an if or a loop that gives a name a new value, it may be either.
 fn forget_changed(n: Node, names: Names)
-  if n.kind == K.Assign or n.kind == K.MutArg
+  if n.kind in [K.Assign, K.MutArg]
     if let target = n.a
-      for t in if target.kind == K.TupleLit then target.list else [target].to_list()
+      for t in if target.kind == K.TupleLit then target.list else [target]
         if t.kind == K.Ident
           names.forget(t.name)
   if let bound = n.names

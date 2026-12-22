@@ -22,21 +22,18 @@ extern fn read_file(path: string) -> string?
 extern fn library_source(name: string) -> string
 
 fn has_user_generics(program: Program) -> bool
-  for f in program.funcs
-    if (f.type_params != null or f.owner_params != null) and f.module_name != "$std" and f.module_name != "$arena"
-      return true
-  false
+  program.funcs.any(fn(f) => (f.type_params != null or f.owner_params != null) and f.module_name not in ["$std", "$arena"])
 
 # The errors in generic functions' bodies, each checked on its own in a
 # fresh link and analysis of the program, so that the check's types never
 # reach the module.
 fn generic_errors(source: string, options: LinkOptions) -> List[CheckError]
   let parsed = parse(source)
-  let Some(items) = parsed.items else return List[CheckError]()
-  let Some(program) = link(items, options).program else return List[CheckError]()
+  let Some(items) = parsed.items else return []
+  let Some(program) = link(items, options).program else return []
   let a = analyze(program)
   if a.failed()
-    return List[CheckError]()
+    return []
   check_generic_bodies(program, make_ctx(a))
 
 fn at(e: CheckError) -> string
@@ -57,22 +54,22 @@ fn before(a: CheckError, b: CheckError, files: List[i32]) -> bool
 # its imports from env, its exports and its tests; or its errors, in the
 # order they are reported.
 mut out: Bytes = Bytes()
-mut errors: List[CheckError] = List[CheckError]()
-mut files: List[string] = List[string]()
-mut marks: List[LineMark] = List[LineMark]()
+mut errors: List[CheckError] = []
+mut files: List[string] = []
+mut marks: List[LineMark] = []
 # The files the marks name, numbered as mark_file meets them.
-mut mark_files: List[string] = List[string]()
-mut mark_index: Map[string, i32] = Map[string, i32]()
-mut env: List[string] = List[string]()
-mut exported: List[string] = List[string]()
-mut tests: List[FnDef] = List[FnDef]()
+mut mark_files: List[string] = []
+mut mark_index: Map[string, i32] = Map()
+mut env: List[string] = []
+mut exported: List[string] = []
+mut tests: List[FnDef] = []
 mut made: Module? = None
 # What the next compile is asked for besides: the main memory shared, for
 # threads, and notes of what each name is, for an editor.
 mut want_shared: bool = false
 mut want_notes: bool = false
-mut notes: List[Note] = List[Note]()
-mut warnings: List[CheckError] = List[CheckError]()
+mut notes: List[Note] = []
+mut warnings: List[CheckError] = []
 
 # Says which structs can never be made, because each needs another of its
 # own kind first. Of a ring of them, the first one says it.
@@ -82,7 +79,7 @@ fn warn_of_endless_structs(ctx: Ctx)
     if s.generic or s.interface or s.variants != None
       continue
     let path = List[StructInfo]()
-    if needs(s, name, path, ctx, Set[string]()) and not path.any(fn(p) => told.has(p.name))
+    if needs(s, name, path, ctx, Set()) and not path.any(fn(p) => told.has(p.name))
       told.add(name)
       for p in path
         told.add(p.name)
@@ -97,7 +94,7 @@ fn chain(s: StructInfo, path: List[StructInfo]) -> string
 
 fn a_name(s: StructInfo) -> string
   let first = s.short_name[0]
-  (if first == 'A' or first == 'E' or first == 'I' or first == 'O' then "an " else "a ") + s.short_name
+  (if first in ['A', 'E', 'I', 'O'] then "an " else "a ") + s.short_name
 
 fn field_needing(s: StructInfo, name: string) -> string
   for f in s.fields
@@ -131,7 +128,7 @@ fn needs(s: StructInfo, goal: string, path: List[StructInfo], ctx: Ctx, seen: Se
   false
 
 fn fail(e: CheckError, paths: List[string]) -> i32
-  errors = [e].to_list()
+  errors = [e]
   files = paths
   1
 
@@ -146,17 +143,17 @@ export fn ask(shared_memory: bool, with_notes: bool)
 export fn compile_program(source: string, file: string, with_tests: bool, lib_dir: string, optimize: i32, debug: bool, map_url: string) -> i32
   reset_types()
   out = Bytes()
-  errors = List[CheckError]()
-  files = [file].to_list()
-  marks = List[LineMark]()
-  env = List[string]()
-  exported = List[string]()
-  tests = List[FnDef]()
+  errors = []
+  files = [file]
+  marks = []
+  env = []
+  exported = []
+  tests = []
   made = None
-  mark_files = List[string]()
-  mark_index = Map[string, i32]()
-  notes = List[Note]()
-  warnings = List[CheckError]()
+  mark_files = []
+  mark_index = Map()
+  notes = []
+  warnings = []
   let sharing = want_shared
   let noting = want_notes
   ask(false, false)
@@ -221,9 +218,9 @@ export fn compile_program(source: string, file: string, with_tests: bool, lib_di
         tests.push(f)
     return 0
   out = Bytes()
-  marks = List[LineMark]()
-  env = List[string]()
-  exported = List[string]()
+  marks = []
+  env = []
+  exported = []
   made = None
   # The same mistake found twice, in two copies of a generic function, is
   # kept once; the first in source order is the one reported.
@@ -253,7 +250,7 @@ export fn notes_json() -> string
       text += ",\"signature\":" + json_string(n.signature)
     if n.owner.len > 0
       text += ",\"owner\":" + json_string(n.owner)
-    if n.role == "field" or n.role == "variant"
+    if n.role in ["field", "variant"]
       text += ",\"\{n.role}\":true"
     elif n.role.len > 0
       text += ",\"decl\":" + json_string(n.role)
@@ -293,7 +290,7 @@ export fn parameter_ranges(signature: string) -> string
 export fn format_text(source: string) -> string?
   let f = format_source(source)
   if f.error.len > 0
-    fail(CheckError(f.error, span_of(f.line, f.col, f.col + 1)), [""].to_list())
+    fail(CheckError(f.error, span_of(f.line, f.col, f.col + 1)), [""])
     return null
   f.text
 

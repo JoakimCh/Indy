@@ -72,6 +72,7 @@ A compiler written in Indy, built by the JavaScript one and then by itself. The 
 - [x] **Self-build:** `indy.wasm` builds itself, and the builds are identical: the JavaScript compiler's build of the Indy compiler, that build's build of itself, and the next (`scripts/test_selfhost_build.mjs`). Built to Wasm, it builds itself in about a second, twice as fast as the JavaScript compiler ([SELF_HOSTING.md](SELF_HOSTING.md#the-self-build)).
 - [x] **The Wasm compiler as the default.** The JavaScript compiler was archived, and only built the first Indy one.
 - [x] **A seed instead of the JavaScript compiler.** An earlier build of the Indy compiler, in [`bootstrap/`](../bootstrap/README.md), builds today's. So the compiler's own source can use new features, a rebuild takes 2 s, not 3.6, and 19,500 lines of JavaScript are gone.
+- [x] **The compiler uses the newer features itself**, and compiles without warnings.
   - [x] **The CLI** compiles and formats with it.
   - [x] **The playground and the example pages** compile with it. The website is served with it built; a plain checkout builds it in the page.
   - [x] **The language server** takes errors, types, outlines, names and formatting from it.

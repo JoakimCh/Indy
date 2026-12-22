@@ -1,5 +1,4 @@
-# The module's bytes from the back end's instructions: src/wasm/assemble.js
-# in Indy, which it matches byte for byte.
+# The module's bytes from the back end's instructions.
 from types import Type, repr_type, is_nullable, heap_type_key, type_name
 from ops import Imm, op_imm, OP_PREFIX, OP_CODE, OP_IF, OP_REF_FUNC
 from ir import Pos, X, Ins, Field, HeapKind, HeapType, Import, Tag, Memory, Export, Literal, Global, Data, Local, Func, Module, LineMark
@@ -22,7 +21,7 @@ const SHARED_NAME = "memory"
 pub struct Assembled
   bytes: Bytes
   # Where each source line's code starts, as offsets in the module.
-  lines: List[LineMark] = List[LineMark]()
+  lines: List[LineMark] = []
 
 pub struct AssembleOptions
   # Add the name section: function and local names.
@@ -115,7 +114,7 @@ pub fn referenced_types(ht: HeapType) -> List[Type]
       out.extend(ht.params)
       out.extend(ht.results)
       out
-    ARRAY => [ht.element].to_list()
+    ARRAY => [ht.element]
 
 pub fn heap_type_indices(types: List[HeapType]) -> Map[string, i32]
   let out = Map[string, i32]()
@@ -180,8 +179,8 @@ fn kind_of(t: Type) -> string
 # The function types after the heap types, made as they are first needed.
 struct FuncTypes
   first: i32
-  index: Map[string, i32] = Map[string, i32]()
-  entries: List[Bytes] = List[Bytes]()
+  index: Map[string, i32] = Map()
+  entries: List[Bytes] = []
 
 fn FuncTypes.add(self, params: List[Type], results: List[Type], heap: Map[string, i32]) -> i32
   mut key = ""
@@ -231,7 +230,7 @@ pub fn assemble(ir: Module, options: AssembleOptions) -> Assembled
   for im in ir.imports
     im.type_idx = types.add(im.params, im.results, heap)
   for tag in ir.tags
-    tag.type_idx = types.add(tag.params, List[Type](), heap)
+    tag.type_idx = types.add(tag.params, [], heap)
   for f in ir.functions
     let results = List[Type]()
     if let Tuple(elements) = f.return_type
@@ -248,7 +247,7 @@ pub fn assemble(ir: Module, options: AssembleOptions) -> Assembled
       if ins.op == OP_IF
         if let Ty(t) = ins.x
           if let Tuple(elements) = t
-            f.body[i] = ins.with_a(types.add(List[Type](), elements, heap))
+            f.body[i] = ins.with_a(types.add([], elements, heap))
 
   # --- types
   let type_section = Bytes()
@@ -285,14 +284,13 @@ pub fn assemble(ir: Module, options: AssembleOptions) -> Assembled
     import_section.push(0x00)
     import_section.push_uleb(tag.type_idx)
   # A shared memory is the same for every thread, so the module imports it.
-  if let m = ir.main_memory
-    if m.shared
-      push_name(import_section, SHARED_MODULE)
-      push_name(import_section, SHARED_NAME)
-      import_section.push(0x02)
-      import_section.push(0x03)
-      import_section.push_uleb64(m.initial)
-      import_section.push_uleb64(m.max)
+  if let m = ir.main_memory and m.shared
+    push_name(import_section, SHARED_MODULE)
+    push_name(import_section, SHARED_NAME)
+    import_section.push(0x02)
+    import_section.push(0x03)
+    import_section.push_uleb64(m.initial)
+    import_section.push_uleb64(m.max)
   # A shared named memory is imported as "memory.<name>", after the main one.
   for m in shared
     push_name(import_section, SHARED_MODULE)
@@ -313,9 +311,8 @@ pub fn assemble(ir: Module, options: AssembleOptions) -> Assembled
 
   # --- memories defined here
   let defined = List[Memory]()
-  if let m = ir.main_memory
-    if not m.shared
-      defined.push(m)
+  if let m = ir.main_memory and not m.shared
+    defined.push(m)
   for m in ir.memories
     if not m.shared
       defined.push(m)
@@ -334,11 +331,11 @@ pub fn assemble(ir: Module, options: AssembleOptions) -> Assembled
 
   let spaces = Spaces(
     heap: heap,
-    string_global: Map[string, i32](),
-    global_index: Map[string, i32](),
-    import_index: Map[string, i32](),
-    func_index: Map[string, i32](),
-    tag_index: Map[string, i32](),
+    string_global: Map(),
+    global_index: Map(),
+    import_index: Map(),
+    func_index: Map(),
+    tag_index: Map(),
   )
   for i, text in ir.string_consts
     spaces.string_global[text] = i
@@ -390,9 +387,8 @@ pub fn assemble(ir: Module, options: AssembleOptions) -> Assembled
   for f in ir.functions
     for ins in f.body
       if ins.op == OP_REF_FUNC
-        if let Name(name) = ins.x
-          if seen.add(name)
-            referenced.push(name)
+        if let Name(name) = ins.x and seen.add(name)
+          referenced.push(name)
   if referenced.len > 0
     let seg = Bytes()
     seg.push_uleb(1)
@@ -479,7 +475,7 @@ fn global_init(out: Bytes, g: Global, stored: Type, spaces: Spaces)
       else
         out.push_sleb(heap_index(spaces.heap, key))
     LArray(element, ints, floats, type_idx)
-      let count = if element == "i32" or element == "i64" then ints.len else floats.len
+      let count = if element in ["i32", "i64"] then ints.len else floats.len
       for i in 0..count
         match element
           "i32"
@@ -514,7 +510,7 @@ pub fn json_string(s: string) -> string
       i += 1
     elif c >= 0xD800 and c <= 0xDFFF
       out += "\\u" + hex4(c)
-    elif c == '"' or c == '\\'
+    elif c in ['"', '\\']
       out += "\\" + chr(c)
     elif c == 8
       out += "\\b"
@@ -572,13 +568,11 @@ fn name_section(out: Bytes, ir: Module, func_import_count: i32)
     locals.push_uleb(func_import_count + i)
     let names = List[(i32, string)]()
     for j in 0..min(f.params.len, f.all_locals.len)
-      if let n = f.all_locals[j].name
-        if n.len > 0
-          names.push((j, n))
+      if let n = f.all_locals[j].name and n.len > 0
+        names.push((j, n))
     for j, l in f.locals
-      if let n = l.name
-        if n.len > 0
-          names.push((f.params.len + j, n))
+      if let n = l.name and n.len > 0
+        names.push((f.params.len + j, n))
     locals.push_uleb(names.len)
     for (j, n) in names
       locals.push_uleb(j)
@@ -728,10 +722,9 @@ fn encode_ins(out: Bytes, ins: Ins, spaces: Spaces)
       out.push_sleb(ins.a)
     REF_NULL
       head(out, op)
-      if let Name(heap) = ins.x
-        if heap == "extern"
-          out.push(HEAP_EXTERN)
-          return
+      if let Name(heap) = ins.x and heap == "extern"
+        out.push(HEAP_EXTERN)
+        return
       out.push_sleb(ins.a)
     MEMARG, MEMARG_EXACT
       head(out, op)
@@ -753,12 +746,11 @@ fn encode_ins(out: Bytes, ins: Ins, spaces: Spaces)
         for lane in lanes
           out.push(lane)
     SELECT
-      if let Ty(t) = ins.x
-        if not select_plain(t)
-          out.push(0x1c)
-          out.push(0x01)
-          val_type(out, t, spaces.heap)
-          return
+      if let Ty(t) = ins.x and not select_plain(t)
+        out.push(0x1c)
+        out.push(0x01)
+        val_type(out, t, spaces.heap)
+        return
       head(out, op)
     BLOCK
       head(out, op)

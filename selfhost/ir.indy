@@ -1,5 +1,4 @@
-# The back end's instructions and the module they make, as the JS
-# compiler has them (src/compiler/ins.js, and the result of lower.js).
+# The back end's instructions, and the module they make.
 from types import Type
 from ops import Imm, op_imm
 
@@ -9,7 +8,7 @@ pub struct Pos
   col: i32
   file: string?
 
-# The immediate an instruction keeps outside a and b (see ins.js):
+# The immediate an instruction keeps outside a and b:
 pub enum X
   NoX
   # i32.const and i64.const
@@ -67,12 +66,12 @@ pub enum HeapKind
 pub struct HeapType
   kind: HeapKind
   name: string
-  fields: List[Field] = List[Field]()
+  fields: List[Field] = []
   # The index of the struct it extends, or -1.
   supertype: i32 = -1
   final: bool = false
-  params: List[Type] = List[Type]()
-  results: List[Type] = List[Type]()
+  params: List[Type] = []
+  results: List[Type] = []
   element: Type = Type.I32
   mutable: bool = true
 
@@ -137,32 +136,32 @@ pub struct Func
   name: string
   params: List[Type]
   return_type: Type
-  extra_results: List[Type] = List[Type]()
+  extra_results: List[Type] = []
   # A lambda's code has the signature type its closures name.
   sig_key: string? = null
-  body: List[Ins] = List[Ins]()
+  body: List[Ins] = []
   # The locals after the parameters, which the assembler reads.
-  locals: List[Local] = List[Local]()
+  locals: List[Local] = []
   type_idx: i32 = -1
   # Every local, the parameters first: what the passes read and change.
-  all_locals: List[Local] = List[Local]()
+  all_locals: List[Local] = []
   # A helper with a try_table, which no pass rewrites or inlines.
   opaque: bool = false
 
 pub struct Module
-  heap_types: List[HeapType] = List[HeapType]()
-  imports: List[Import] = List[Import]()
+  heap_types: List[HeapType] = []
+  imports: List[Import] = []
   async_imports: List[(string, string)] = List[(string, string)]()
-  async_exports: List[string] = List[string]()
-  string_consts: List[string] = List[string]()
-  functions: List[Func] = List[Func]()
-  tags: List[Tag] = List[Tag]()
-  exports: List[Export] = List[Export]()
+  async_exports: List[string] = []
+  string_consts: List[string] = []
+  functions: List[Func] = []
+  tags: List[Tag] = []
+  exports: List[Export] = []
   start: string? = null
   main_memory: Memory? = null
-  memories: List[Memory] = List[Memory]()
-  data: List[Data] = List[Data]()
-  globals: List[Global] = List[Global]()
+  memories: List[Memory] = []
+  data: List[Data] = []
+  globals: List[Global] = []
 
 # Where a source line's code starts in the module: for the source map and
 # for the line a panic reports.

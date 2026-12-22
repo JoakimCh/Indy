@@ -1,6 +1,5 @@
-# The program's names and types before any code is made
-# (src/compiler/analyze.js): structs, enums, aliases, consts, globals,
-# memories, and every function's signature.
+# The program's names and types before any code is made: structs, enums,
+# aliases, consts, globals, memories, and every function's signature.
 from ast import Span, Expr, Stmt, Block, FnDef, StructDef, ConstDef, VarDef, MemoryDef, Bound, Param
 import ast
 from types import Type, type_name, type_equals, is_int, is_numeric, is_wide, literal_misfit, is_vector, wasm_kind, unwrap_nullable, as_nullable, is_ref_type, repr_type, null_rep_inner, conversion_hint
@@ -55,31 +54,31 @@ pub struct MemInfo
 
 pub struct ModuleInfo
   name: string
-  funcs: Map[string, FuncInfo] = Map[string, FuncInfo]()
-  consts: Map[string, ConstInfo] = Map[string, ConstInfo]()
-  vars: Map[string, VarInfo] = Map[string, VarInfo]()
-  structs: Map[string, string] = Map[string, string]()
-  aliases: Map[string, string] = Map[string, string]()
+  funcs: Map[string, FuncInfo] = Map()
+  consts: Map[string, ConstInfo] = Map()
+  vars: Map[string, VarInfo] = Map()
+  structs: Map[string, string] = Map()
+  aliases: Map[string, string] = Map()
 
 # What global.name finds.
 pub struct GlobalNames
-  consts: Map[string, ConstInfo] = Map[string, ConstInfo]()
-  vars: Map[string, VarInfo] = Map[string, VarInfo]()
-  funcs: Map[string, FuncInfo] = Map[string, FuncInfo]()
+  consts: Map[string, ConstInfo] = Map()
+  vars: Map[string, VarInfo] = Map()
+  funcs: Map[string, FuncInfo] = Map()
 
 pub struct Analysis
   tables: Tables
-  funcs: Map[string, FuncInfo] = Map[string, FuncInfo]()
-  consts: Map[string, ConstInfo] = Map[string, ConstInfo]()
+  funcs: Map[string, FuncInfo] = Map()
+  consts: Map[string, ConstInfo] = Map()
   main_memory: MemInfo? = None
-  memories: Map[string, MemInfo] = Map[string, MemInfo]()
-  modules: Map[string, ModuleInfo] = Map[string, ModuleInfo]()
+  memories: Map[string, MemInfo] = Map()
+  modules: Map[string, ModuleInfo] = Map()
   global_names: GlobalNames = GlobalNames()
   methods: Map[string, Map[string, FuncInfo]] = Map[string, Map[string, FuncInfo]]()
   generic_methods: Map[string, Map[string, FuncInfo]] = Map[string, Map[string, FuncInfo]]()
-  var_list: List[VarInfo] = List[VarInfo]()
+  var_list: List[VarInfo] = []
   entry_module: string = "main"
-  arena_builtins: Set[string] = Set[string]()
+  arena_builtins: Set[string] = Set()
 
 pub fn Analysis.fail(self, message: string, span: Span)
   self.tables.fail(message, span)
@@ -158,9 +157,8 @@ fn Analysis.add_structs(self, program: Program)
       structs[s.name] = info
       continue
     if let params = s.type_params
-      if let vs = s.variants
-        if vs.len == 0
-          self.fail("enum \{short} needs at least one variant", s.span)
+      if let vs = s.variants and vs.len == 0
+        self.fail("enum \{short} needs at least one variant", s.span)
       info.generic = true
       info.type_params = params
       info.bounds = s.bounds
@@ -225,8 +223,8 @@ fn Analysis.resolve_fields(self)
     if s.template != null or not s.is_enum()
       continue
     if let d = s.def
-      let variants = s.variants ?? List[VariantInfo]()
-      let written = d.variants ?? List[ast.Variant]()
+      let variants = s.variants ?? []
+      let written = d.variants ?? []
       for vi, v in variants
         for fi, f in v.fields
           f.ty = self.resolve(written[vi].fields[fi].ty, s.module_name)
@@ -239,14 +237,11 @@ struct ConstFolding
   a: Analysis
   list: List[ConstDef]
   folder: Folder = Folder(fn(e) => None)
-  done: Map[i32, Folded] = Map[i32, Folded]()
-  active: Set[i32] = Set[i32]()
+  done: Map[i32, Folded] = Map()
+  active: Set[i32] = Set()
 
 fn ConstFolding.index_of(self, c: ConstDef) -> i32
-  for i, x in self.list
-    if x.name == c.name and x.module_name == c.module_name and x.span == c.span
-      return i
-  -1
+  self.list.find_index(fn(x) => x.name == c.name and x.module_name == c.module_name and x.span == c.span)
 
 fn ConstFolding.fold_const(self, i: i32) -> Folded?
   if let d = self.done.find(i)
@@ -265,10 +260,9 @@ fn ConstFolding.fold_const(self, i: i32) -> Folded?
   self.folder.lookup = saved
   if self.folder.failed()
     return None
-  if let t = annotated
-    if not is_assignable(folded.ty, t)
-      self.folder.fail("const type \{type_name(t)} != init \{type_name(folded.ty)}", c.span)
-      return None
+  if let t = annotated and not is_assignable(folded.ty, t)
+    self.folder.fail("const type \{type_name(t)} != init \{type_name(folded.ty)}", c.span)
+    return None
   let result = Folded(annotated ?? folded.ty, folded.value, folded.literal)
   self.active.remove(i)
   self.done[i] = result
@@ -294,15 +288,13 @@ fn ConstFolding.lookup(self, expr: Expr, mod_name: string) -> Folded?
           if x.module_name == m and x.short_name == name and (x.module_name == mod_name or x.is_pub)
             found = i
             break
+    _ => pass
   if found < 0
     return None
   self.fold_const(found)
 
 fn ConstFolding.global_const(self, name: string) -> i32
-  for i, x in self.list
-    if x.global_ns and x.short_name == name
-      return i
-  -1
+  self.list.find_index(fn(x) => x.global_ns and x.short_name == name)
 
 # Folds expr for a global of module mod_name: the folder's mistake, if
 # any, is left in it.
@@ -379,7 +371,7 @@ fn Analysis.const_table(self, init: Expr, annotated: Type?, span: Span) -> Const
   if not found
     if elements.len == 0
       self.fail("empty const array needs a type", span)
-      return ConstTable(Type.I32, Type.I32, List[Literal]())
+      return ConstTable(Type.I32, Type.I32, [])
     element = self.type_of_const_init(elements[0], None)
   if not is_numeric(element)
     self.fail("const arrays hold number literals, not \{type_name(element)}", span)
@@ -450,6 +442,7 @@ fn Analysis.literal_init(self, expr: Expr, t: Type, span: Span) -> Literal
           return int_init(self.integer_literal(v, written, t, true, s), t)
         if let Float(text, _) = inner
           return float_init(-float_value(text), t)
+    _ => pass
   self.fail("global and module variables must start as a literal", span)
   Literal.LNull
 
@@ -471,7 +464,7 @@ fn is_non_null_ref(t: Type) -> bool
     _ => false
 
 pub fn is_reserved_global(name: string) -> bool
-  name == "print" or name == "str" or name.starts_with("memory_") or name.starts_with("load_") or name.starts_with("store_") or name.starts_with("view_") or name.starts_with("atomic_")
+  name in ["print", "str"] or name.starts_with("memory_") or name.starts_with("load_") or name.starts_with("store_") or name.starts_with("view_") or name.starts_with("atomic_")
 
 # True when a global's initializer is not a const expression: it calls a
 # function, builds a struct or array, or is null. Mistakes in a const
@@ -503,7 +496,7 @@ fn tuple_of_consts(v: VarDef, folding: ConstFolding) -> Type?
 
 struct Runtime
   inferred: List[Type?] = List[Type?]()
-  init: List[bool] = List[bool]()
+  init: List[bool] = []
 
 # A global that does not start from a const expression starts at zero or
 # null and gets its value from an init function, run in declaration order
@@ -531,8 +524,8 @@ fn Analysis.runtime_inits(self, program: Program, folding: ConstFolding) -> Runt
     let target = if v.global_ns then Expr.GlobalRef(v.short_name, v.span) else Expr.Ident(short_of(v.short_name, v.name), None, v.span)
     let name = "$init.\{count}"
     count += 1
-    let body = Block([Stmt.Assign(target, v.init, v.span)].to_list(), v.span)
-    let f = FnDef(name, name, None, List[Param](), None, body, v.span, module_name: v.module_name, global_init: true)
+    let body = Block([Stmt.Assign(target, v.init, v.span)], v.span)
+    let f = FnDef(name, name, None, [], None, body, v.span, module_name: v.module_name, global_init: true)
     r.init[i] = true
     program.funcs.push(f)
   r
@@ -558,11 +551,10 @@ fn Analysis.add_memories(self, program: Program)
   let named = program.memories
   for d in named
     if d.shared
-      if let m = self.main_memory
-        if not m.shared
-          let max = if m.max >= 0 then m.max else m.initial
-          self.fail("memory '\{d.name ?? ""}' is shared, so the main memory must be too: memory \{m.initial}..\{max} shared", d.span)
-          return
+      if let m = self.main_memory and not m.shared
+        let max = if m.max >= 0 then m.max else m.initial
+        self.fail("memory '\{d.name ?? ""}' is shared, so the main memory must be too: memory \{m.initial}..\{max} shared", d.span)
+        return
       break
   let ordered = List[MemoryDef]()
   for d in named
@@ -605,21 +597,19 @@ fn Analysis.check_type_names(self, t: ast.Type)
     self.check_named(name, span)
 
 fn Analysis.check_named(self, name: string, span: Span)
-  if let m = self.main_memory
-    if m.wide
-      for prefix in ["view_", "slice_"]
-        if name.starts_with(prefix) and is_storage(name[prefix.len..])
-          self.fail("\{name}: views and slices hold 32-bit offsets, so a memory64 main memory has none", span)
-  if let Some((mem, _, storage)) = named_view(name)
-    if is_storage(storage)
-      if let target = self.memories.find(mem)
-        if target.wide
-          self.fail("\{name}: a memory64 memory has no views or slices", span)
-      else
-        let names = List[string]()
-        for n, _ in self.memories
-          names.push(n)
-        self.fail("there is no memory '\{mem}' for \{name}\{did_you_mean(mem, names)}", span)
+  if let m = self.main_memory and m.wide
+    for prefix in ["view_", "slice_"]
+      if name.starts_with(prefix) and is_storage(name[prefix.len..])
+        self.fail("\{name}: views and slices hold 32-bit offsets, so a memory64 main memory has none", span)
+  if let Some((mem, _, storage)) = named_view(name) and is_storage(storage)
+    if let target = self.memories.find(mem)
+      if target.wide
+        self.fail("\{name}: a memory64 memory has no views or slices", span)
+    else
+      let names = List[string]()
+      for n, _ in self.memories
+        names.push(n)
+      self.fail("there is no memory '\{mem}' for \{name}\{did_you_mean(mem, names)}", span)
 
 # Every type written in a function, a struct, an expression or a type.
 pub fn each_type(t: ast.Type, visit: fn(ast.Type))
@@ -720,6 +710,7 @@ fn each_stmt_type(st: Stmt, visit: fn(ast.Type))
       each_expr_type(e, visit)
       each_arms_type(arms, visit)
     Body(b) => each_block_type(b, visit)
+    _ => pass
 
 fn each_arms_type(arms: List[ast.Arm], visit: fn(ast.Type))
   for arm in arms
@@ -801,6 +792,7 @@ pub fn each_expr_type(e: Expr, visit: fn(ast.Type))
     SpreadArg(v, _) => each_expr_type(v, visit)
     MutArg(t, _) => each_expr_type(t, visit)
     FieldAt(o, _, _, _, _) => each_expr_type(o, visit)
+    _ => pass
 
 # fn largest[T](...) and fn Stack[T].push(...) are templates: each use with
 # new types makes a function of its own when it is checked.
@@ -813,12 +805,11 @@ fn Analysis.add_generics(self, program: Program)
     let label = short_of(f.short_name, f.name)
     if f.exported
       self.fail("'\{label}' is called from JavaScript, so it cannot be generic", f.span)
-    if let existing = self.funcs.find(f.name)
-      if existing.builtin.len == 0
-        self.fail("duplicate function '\{f.name}'", f.span)
+    if let existing = self.funcs.find(f.name) and existing.builtin.len == 0
+      self.fail("duplicate function '\{f.name}'", f.span)
     let params = List[string]()
-    params.extend(f.owner_params ?? List[string]())
-    params.extend(f.type_params ?? List[string]())
+    params.extend(f.owner_params ?? [])
+    params.extend(f.type_params ?? [])
     let ps = List[ParamInfo]()
     for p in f.params
       ps.push(ParamInfo(p.name, None, p.mutable, p.ty))
@@ -842,7 +833,7 @@ fn Analysis.add_generics(self, program: Program)
           if n != own.len
             self.fail("\{o.short_name} takes \{n} type parameter\{if n == 1 then "" else "s"}", f.span)
       if not self.generic_methods.has(owner_name)
-        self.generic_methods[owner_name] = Map[string, FuncInfo]()
+        self.generic_methods[owner_name] = Map()
       let table = self.generic_methods[owner_name]
       if table.has(label)
         self.fail("duplicate method '\{owner_name}.\{label}'", f.span)
@@ -858,11 +849,10 @@ fn Analysis.add_function(self, f: FnDef)
   let name = if f.global_ns then f.short_name else f.name
   if self.arena_builtins.has(name) or SIMD_BUILTINS.has(name)
     self.fail("'\{f.short_name}' is a built-in function", f.span)
-  if let existing = self.funcs.find(f.name)
-    if existing.builtin.len == 0
-      self.fail("duplicate function '\{f.name}'", f.span)
+  if let existing = self.funcs.find(f.name) and existing.builtin.len == 0
+    self.fail("duplicate function '\{f.name}'", f.span)
   let label = short_of(f.short_name, f.name)
-  # An extern's types are as written: link.js does not rename them.
+  # An extern's types are as written, not named for its module.
   let mod_name = if f.is_extern then "" else f.module_name
   let names = Set[string]()
   let params = List[ParamInfo]()
@@ -874,10 +864,7 @@ fn Analysis.add_function(self, f: FnDef)
       if let Tuple(_) = t
         self.fail("a mut parameter cannot be a tuple; return the new tuple instead", p.span)
     params.push(ParamInfo(p.name, t, p.mutable))
-  mut has_mut = false
-  for p in params
-    if p.mutable
-      has_mut = true
+  let has_mut = params.any(fn(p) => p.mutable)
   let ret = if let r = f.result then self.tables.resolve(r, mod_name, None) else Type.Void
   let exported = f.exported or f.short_name == "main" or f.name == "main"
   if has_mut and (exported or f.is_extern)
@@ -905,10 +892,9 @@ fn Analysis.add_function(self, f: FnDef)
     # A missing number has no JavaScript form: a T? crosses only as a
     # reference that may be null.
     for t in all
-      if let Struct(n) = t
-        if n.starts_with("$std.Option[") and null_rep_inner(t) == null
-          self.fail("\{type_name(t)} cannot cross the JavaScript boundary; only a string, struct, array, function value, or Extern can be missing there", f.span)
-          break
+      if let Struct(n) = t and n.starts_with("$std.Option[") and null_rep_inner(t) == null
+        self.fail("\{type_name(t)} cannot cross the JavaScript boundary; only a string, struct, array, function value, or Extern can be missing there", f.span)
+        break
   if f.is_extern
     for p in params
       self.assert_host_type(unwrap_nullable(repr_type(p.ty ?? Type.Void)), p.name, f.span)

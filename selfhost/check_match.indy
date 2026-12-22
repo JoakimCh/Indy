@@ -1,8 +1,7 @@
-# The checker's matches, branches and lambdas (the second half of
-# src/compiler/check-expressions.js): match subjects and patterns, whether
-# a match covers every value, the common type of if and match branches,
-# a lambda's type and the names it captures, and the small checks calls
-# share (number builtins, parsing, mut arguments, indexes).
+# The checker's matches, branches and lambdas: match subjects and patterns,
+# whether a match covers every value, the common type of if and match
+# branches, a lambda's type and the names it captures, and the small checks
+# calls share (number builtins, parsing, mut arguments, indexes).
 from ast import Span, span_of, span_line, span_col, span_file
 from types import Type, type_name, type_equals, unwrap_nullable, is_nullable, as_nullable, can_be_nullable, is_numeric, is_int, is_float, conversion_hint
 from tables import StructInfo, VariantInfo
@@ -28,11 +27,9 @@ fn matchable(t: Type) -> bool
 # Checks the subject, patterns, and guards of a match; gives the subject type.
 pub fn check_match(node: Node, env: Env, ctx: Ctx) -> Type
   let subject_expr = node.subject()
-  let subject = type_of(subject_expr, env, ctx, None)
+  let subject = type_of(subject_expr, env, ctx)
   let is_enum = enum_of(subject, ctx) != None
-  mut is_tuple = false
-  if let Tuple(_) = subject
-    is_tuple = true
+  let is_tuple = if let Tuple(_) = subject then true else false
   if not matchable(subject) and not is_enum and not is_tuple
     let arms = node.arms()
     if arms.len > 0 and arms[0].patterns().len > 0 and arms[0].patterns()[0].kind == K.PVariant and arms[0].patterns()[0].flag2
@@ -114,13 +111,13 @@ pub fn left_out(arms: List[Node], subject: Type, ctx: Ctx) -> List[string]
       if bare(p)
         return out
       named.add(split_last(p.name).1)
-  for v in def.variants ?? List[VariantInfo]()
+  for v in def.variants ?? []
     if not named.has(v.name)
       out.push(v.name)
   out
 
 fn check_guard(guard: Node, env: Env, ctx: Ctx) -> bool
-  if type_of(guard, env, ctx, None) != Type.Bool
+  if type_of(guard, env, ctx) != Type.Bool
     err("a match guard must be bool", guard.span)
   true
 
@@ -154,9 +151,8 @@ fn check_pattern(p: Node, subject: Type, ctx: Ctx, span: Span)
       if let Tuple(elements) = subject
         fits = elements.len == n
       if not fits
-        if let Tuple(inner) = option_arg(subject, ctx) ?? Type.Void
-          if inner.len == n
-            err("\{type_name(subject)} may be missing: match the tuple inside with Some((...))", span_or(p.span, span))
+        if let Tuple(inner) = option_arg(subject, ctx) ?? Type.Void and inner.len == n
+          err("\{type_name(subject)} may be missing: match the tuple inside with Some((...))", span_or(p.span, span))
         err("a tuple pattern of \{n} values cannot match \{type_name(subject)}", span_or(p.span, span))
       let Tuple(elements) = subject else return
       for i, q in p.list
@@ -174,7 +170,7 @@ fn check_variant_pattern(p: Node, subject: Type, ctx: Ctx, span: Span)
   let info = enum_of(subject, ctx) else
     if p.flag2
       err("if let expects an Option or a nullable value, got \{type_name(subject)}", at)
-    if p.name == "Some" or p.name == "None"
+    if p.name in ["Some", "None"]
       err("\{p.name} matches an Option or a nullable value; this is \{type_name(subject)}", at)
     err("'\{p.name}' is not a pattern here; match \{type_name(subject)} against literals or _", at)
     return
@@ -185,7 +181,7 @@ fn check_variant_pattern(p: Node, subject: Type, ctx: Ctx, span: Span)
     err("'\{p.name}' is not a \{def.short_name}", at)
   mut found: VariantInfo? = None
   let names = List[string]()
-  for v in info.variants ?? List[VariantInfo]()
+  for v in info.variants ?? []
     names.push(v.name)
     if v.name == name and found == None
       found = v
@@ -228,12 +224,12 @@ fn add_pattern_names(p: Node, out: List[string])
       for q in p.list
         add_pattern_names(q, out)
     PVariant
-      for name in p.names ?? List[string]()
+      for name in p.names ?? []
         if name != "_"
           out.push(name)
       for q in p.list2
         add_pattern_names(q, out)
-    _ => out.len
+    _ => pass
 
 # The names a pattern binds with their types: bindVariantTypes' collect.
 fn typed_names(q: Node, t: Type, out: List[(string, Type)])
@@ -246,7 +242,7 @@ fn typed_names(q: Node, t: Type, out: List[(string, Type)])
   if q.kind != K.PVariant
     return
   let variant = q.pvariant else return
-  for i, name in q.names ?? List[string]()
+  for i, name in q.names ?? []
     if name != "_"
       out.push((name, variant.fields[i].ty))
   for i, sub in q.list2
@@ -275,22 +271,19 @@ pub fn with_arm[T](arm: Node, subject: Type, env: Env, ctx: Ctx, f: fn(Env) -> T
     return f(env)
   let only = arm.list[0]
   if only.kind == K.PBind
-    return with_names([(only.name, subject)].to_list(), env, f)
-  if (only.kind == K.PVariant or only.kind == K.PTuple) and pattern_names(only).len > 0
+    return with_names([(only.name, subject)], env, f)
+  if only.kind in [K.PVariant, K.PTuple] and pattern_names(only).len > 0
     let typed = List[(string, Type)]()
     typed_names(only, subject, typed)
     return with_names(typed, env, f)
   f(env)
 
 pub fn is_catch_all(p: Node) -> bool
-  if p.kind == K.PWildcard or p.kind == K.PBind
+  if p.kind in [K.PWildcard, K.PBind]
     return true
   if p.kind != K.PTuple
     return false
-  for q in p.list
-    if not is_catch_all(q)
-      return false
-  true
+  p.list.all(fn(q) => is_catch_all(q))
 
 pub fn match_is_exhaustive(arms: List[Node], subject: Type, ctx: Ctx) -> bool
   let rows = List[List[Node]]()
@@ -298,13 +291,13 @@ pub fn match_is_exhaustive(arms: List[Node], subject: Type, ctx: Ctx) -> bool
     if arm.a != None
       continue
     for p in arm.list
-      rows.push([p].to_list())
-  covers(rows, [subject].to_list(), ctx)
+      rows.push([p])
+  covers(rows, [subject], ctx)
 
 mut WILD: Node = make(K.PWildcard, 0)
 
 fn bare(p: Node) -> bool
-  p.kind == K.PWildcard or p.kind == K.PBind or p.kind == K.Missing
+  p.kind in [K.PWildcard, K.PBind, K.Missing]
 
 fn rest_of(row: List[Node]) -> List[Node]
   row[1..]
@@ -340,10 +333,7 @@ fn covers(rows: List[List[Node]], types: List[Type], ctx: Ctx) -> bool
     all.extend(elements)
     all.extend(rest)
     return covers(spread, all, ctx)
-  mut named = false
-  for row in rows
-    if row[0].kind == K.PVariant or row[0].kind == K.PBool
-      named = true
+  let named = rows.any(fn(row) => row[0].kind == K.PVariant or row[0].kind == K.PBool)
   if not named
     return covers(catch_all_rows(rows), rest, ctx)
   if t == Type.Bool
@@ -356,7 +346,7 @@ fn covers(rows: List[List[Node]], types: List[Type], ctx: Ctx) -> bool
         return false
     return true
   let info = enum_of(t, ctx) else return covers(catch_all_rows(rows), rest, ctx)
-  for v in info.variants ?? List[VariantInfo]()
+  for v in info.variants ?? []
     let fields = List[Type]()
     for f in v.fields
       fields.push(f.ty)
@@ -413,7 +403,7 @@ pub fn unify_branches(all: List[Node], env: Env, ctx: Ctx, expected: Type?, span
   mut every = true
   for i, e in all
     if panics[i]
-      scoped(i, fn(s: Env) => type_of(e, s, ctx, None))
+      scoped(i, fn(s: Env) => type_of(e, s, ctx))
     else
       every = false
   if every
@@ -428,9 +418,8 @@ pub fn unify_branches(all: List[Node], env: Env, ctx: Ctx, expected: Type?, span
   let type_at = fn(i: i32, hint: Type?) -> Type
     scoped(kept[i], fn(e: Env) => type_of(exprs[i], e, ctx, hint))
   mut hint: Type? = None
-  if let e = expected
-    if e != Type.Void
-      hint = e
+  if let e = expected and e != Type.Void
+    hint = e
   if hint == None
     # A branch that cannot be typed alone (a bare None or Err) takes its
     # type from the others.
@@ -480,7 +469,7 @@ pub fn unify_branches(all: List[Node], env: Env, ctx: Ctx, expected: Type?, span
     # A null branch makes the others' T a T?, as T? is written: an Option[T].
     if any_null and not is_nullable(pick) and option_arg(pick, ctx) == None
       if let option = ctx.structs.find("$std.Option")
-        pick = ctx.instantiate(option, [pick].to_list(), span)
+        pick = ctx.instantiate(option, [pick], span)
       elif can_be_nullable(pick)
         pick = as_nullable(pick)
     hint = pick
@@ -489,19 +478,17 @@ pub fn unify_branches(all: List[Node], env: Env, ctx: Ctx, expected: Type?, span
     let t = type_at(i, hint)
     if type_equals(t, result)
       continue
-    if let Nullable(inner) = t
-      if type_equals(inner, result)
-        result = t
-        continue
+    if let Nullable(inner) = t and type_equals(inner, result)
+      result = t
+      continue
     if not is_assignable(t, result)
       err("branches give different types: \{type_name(result)} and \{type_name(t)}\{conversion_hint(t, result)}", span_or(e.span, span))
   result
 
 # Bool if the call's panic is the builtin panic, as lookupName finds it.
 fn panic_type(e: Node, env: Env, ctx: Ctx) -> Type
-  if let Func(f) = lookup_name(e.callee().name, env, ctx)
-    if f.name == "panic"
-      return Type.Bool
+  if let Func(f) = lookup_name(e.callee().name, env, ctx) and f.name == "panic"
+    return Type.Bool
   Type.Void
 
 # if c then Err("bad") else Ok(n): neither branch says the whole Result, but
@@ -529,7 +516,7 @@ fn join_std_variants(exprs: List[Node], type_at: fn(i32, Type?) -> Type, env: En
       return None
     let param = if name == "Err" then "E" else "T"
     if not found.has(param)
-      found[param] = type_of(e.list[0], env, ctx, None)
+      found[param] = type_of(e.list[0], env, ctx)
   let template = ctx.structs.find("$std.\{owner}") else return None
   let args = List[Type]()
   for p in template.type_params
@@ -540,13 +527,13 @@ fn join_std_variants(exprs: List[Node], type_at: fn(i32, Type?) -> Type, env: En
 # How ? turns an error of type from into one of type to: into text, or into
 # the one variant of the enum to that holds just a from. None if neither.
 pub fn error_conversion(from: Type, to: Type, ctx: Ctx) -> ErrorConversion?
-  if to == Type.Str and can_stringify(from, ctx, Set[string]())
+  if to == Type.Str and can_stringify(from, ctx, Set())
     return ErrorConversion(true, None)
   let info = enum_of(to, ctx) else return None
   let Struct(_) = to else return None
   mut fit: VariantInfo? = None
   mut count = 0
-  for v in info.variants ?? List[VariantInfo]()
+  for v in info.variants ?? []
     if v.fields.len == 1 and type_equals(v.fields[0].ty, from)
       fit = v
       count += 1
@@ -584,7 +571,7 @@ pub fn int_op_types(expr: Node, f: FuncInfo, env: Env, ctx: Ctx, expected: Type?
       err("argument labels are only for struct constructors", arg.span)
   let values = if select then expr.list[1..] else expr.list
   if select
-    if type_of(expr.list[0], env, ctx, None) != Type.Bool
+    if type_of(expr.list[0], env, ctx) != Type.Bool
       err("select condition must be bool", expr.list[0].span)
   mut what = "integers"
   if select
@@ -592,9 +579,8 @@ pub fn int_op_types(expr: Node, f: FuncInfo, env: Env, ctx: Ctx, expected: Type?
   elif let op = f.int_op
     what = if op.float then "f32 or f64" elif op.numeric then "numbers" else "integers"
   mut context: Type? = None
-  if let e = expected
-    if accepts(f, e)
-      context = e
+  if let e = expected and accepts(f, e)
+    context = e
   mut width = type_of(values[0], env, ctx, context)
   if not accepts(f, width)
     err("\{name} expects \{what}, got \{type_name(width)}", values[0].span)
@@ -622,7 +608,7 @@ pub fn parse_call(expr: Node, f: FuncInfo, env: Env, ctx: Ctx) -> string
   let arg = expr.list[0]
   if arg.kind == K.MutArg
     return ""
-  if type_of(arg, env, ctx, None) != Type.Str
+  if type_of(arg, env, ctx) != Type.Str
     return ""
   let parser = parser_of(f.convert ?? Type.Void)
   if parser.len == 0
@@ -634,7 +620,7 @@ pub fn parse_target(expr: Node, f: FuncInfo, env: Env, ctx: Ctx) -> Type?
   let convert = f.convert ?? Type.Void
   if parser.len == 0
     if expr.list.len == 2
-      err("\{f.name}(text, fallback) needs text, not \{type_name(type_of(expr.list[0], env, ctx, None))}", expr.list[0].span)
+      err("\{f.name}(text, fallback) needs text, not \{type_name(type_of(expr.list[0], env, ctx))}", expr.list[0].span)
     return None
   if expr.list.len == 2
     let fallback = type_of(expr.list[1], env, ctx, convert)
@@ -657,7 +643,7 @@ pub fn check_mut_arg(arg: Node, param: ParamInfo, f: FuncInfo, env: Env, ctx: Ct
     err("mut \{param.name} expects \{type_name(want)}, got \{type_name(t)}", arg.span)
 
 pub fn check_index(index: Node, env: Env, ctx: Ctx)
-  let t = type_of(index, env, ctx, None)
+  let t = type_of(index, env, ctx)
   if t != Type.I32 and t != Type.U32
     err("index must be i32 or u32, got \{type_name(t)}", index.span)
 
@@ -675,16 +661,14 @@ pub fn lambda_type(expr: Node, env: Env, ctx: Ctx, expected: Type?) -> Type
       want_ret = r
       want_type = unwrap_nullable(e)
   let params = expr.list
-  if let w = want
-    if w.len != params.len
-      err("this lambda takes \{params.len} value\{if params.len == 1 then "" else "s"}, but \{type_name(want_type)} is expected here", expr.span)
+  if let w = want and w.len != params.len
+    err("this lambda takes \{params.len} value\{if params.len == 1 then "" else "s"}, but \{type_name(want_type)} is expected here", expr.span)
   let types = List[Type]()
   for i, p in params
     if let written = p.ty
       let t = ctx.resolve(written)
-      if let w = want
-        if not type_equals(t, w[i])
-          err("'\{p.name}' is \{type_name(t)}, but \{type_name(want_type)} is expected here", p.span)
+      if let w = want and not type_equals(t, w[i])
+        err("'\{p.name}' is \{type_name(t)}, but \{type_name(want_type)} is expected here", p.span)
       types.push(t)
     elif let w = want
       types.push(w[i])
@@ -695,9 +679,8 @@ pub fn lambda_type(expr: Node, env: Env, ctx: Ctx, expected: Type?) -> Type
     ret = ctx.resolve(r)
   elif want != None and want_ret != Type.Infer
     ret = want_ret
-  if let r = ret
-    if want != None and want_ret != Type.Infer and not type_equals(r, want_ret)
-      err("this lambda gives \{type_name(r)}, but \{type_name(want_type)} is expected here", expr.span)
+  if let r = ret and want != None and want_ret != Type.Infer and not type_equals(r, want_ret)
+    err("this lambda gives \{type_name(r)}, but \{type_name(want_type)} is expected here", expr.span)
   let scope = Map[string, Type]()
   for k, v in env.types
     scope[k] = v
@@ -739,7 +722,7 @@ fn block_gives(stmts: List[Node], tail: bool, env: Env, ctx: Ctx) -> Type?
   None
 
 fn known_type(e: Node, env: Env, ctx: Ctx) -> Type?
-  match attempt(fn() => type_of(e, env, ctx, None))
+  match attempt(fn() => type_of(e, env, ctx))
     Ok(t) => if t == Type.Void or t == Type.Infer then None else Some(t)
     Err(error)
       # A bare null or None: another return may say what is missing.
@@ -790,13 +773,13 @@ fn stmt_gives(s: Node, last: bool, env: Env, ctx: Ctx) -> Type?
   None
 
 fn stmts_in(n: Node) -> List[Node]
-  if n.kind == K.Block then n.list else [n].to_list()
+  if n.kind == K.Block then n.list else [n]
 
 # The names a lambda reads from around it, in the order the JavaScript
 # checker meets them (its objects' key order).
 pub fn free_names(lambda: Node) -> List[string]
-  let w = FreeWalk(List[string](), Set[string]())
-  w.walk(lambda, Set[string]())
+  let w = FreeWalk([], Set())
+  w.walk(lambda, Set())
   w.order
 
 struct FreeWalk

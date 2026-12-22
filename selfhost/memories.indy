@@ -1,4 +1,4 @@
-# Named memories (src/compiler/memories.js): `memory scratch 1..N` and
+# Named memories: `memory scratch 1..N` and
 # `memory64 big 1..N` declare memories beside the main one. Code reaches
 # them through methods on the name, as scratch.load_i32(p). A memory64
 # memory takes and gives i64 addresses and sizes.
@@ -42,9 +42,8 @@ fn is_slice_storage(s: string) -> bool
 # The named memory a name refers to, unless a local of that name hides it.
 pub fn named_memory(name: string, env: Env?, ctx: Ctx) -> MemInfo?
   let m = ctx.memories.find(name) else return None
-  if let e = env
-    if e.types.has(name)
-      return None
+  if let e = env and e.types.has(name)
+    return None
   Some(m)
 
 fn record(mem_info: MemInfo, method: string, params: List[ParamInfo], ret: Type) -> FuncInfo
@@ -57,44 +56,43 @@ fn p(name: string, t: Type) -> ParamInfo
 pub fn named_memory_method(mem_info: MemInfo, method: string, ctx: Ctx, span: Span) -> FuncInfo
   let addr = if mem_info.wide then Type.I64 else Type.I32
   let (head, rest) = method.split_once("_") ?? (method, "")
-  if head == "load" or head == "store"
+  if head in ["load", "store"]
     if let a = named_access(rest)
       if head == "load"
-        return record(mem_info, method, [p("ptr", addr)].to_list(), a.ty)
-      return record(mem_info, method, [p("ptr", addr), p("v", a.ty)].to_list(), Type.Void)
+        return record(mem_info, method, [p("ptr", addr)], a.ty)
+      return record(mem_info, method, [p("ptr", addr), p("v", a.ty)], Type.Void)
   # scratch.view_f32(p) and scratch.slice_f32(offset, length): like the main
   # memory's, but every access goes to this memory.
-  if (head == "view" or head == "slice") and is_slice_storage(rest)
+  if head in ["view", "slice"] and is_slice_storage(rest)
     if mem_info.wide
       err("\{mem_info.name}.\{method}: views and slices hold 32-bit offsets, so a memory64 memory has none; use \{mem_info.name}.load_* and store_*", span)
     if head == "view"
-      return record(mem_info, method, [p("ptr", Type.I32)].to_list(), Type.View(rest, mem_info.name))
-    let f = record(mem_info, method, [p("offset", Type.I32), p("length", Type.I32)].to_list(), Type.Slice(rest, mem_info.name))
+      return record(mem_info, method, [p("ptr", Type.I32)], Type.View(rest, mem_info.name))
+    let f = record(mem_info, method, [p("offset", Type.I32), p("length", Type.I32)], Type.Slice(rest, mem_info.name))
     f.builtin = "arena"
     f.arena = "\{memory_module_name(mem_info.name)}.at_\{rest}"
     return f
   # scratch.atomic_add_i32(p, v): the main memory's atomics, on this memory.
   if head == "atomic" and method != "atomic_fence"
-    if let main = ctx.funcs.find(method)
-      if main.builtin == "memory"
-        let params = [p("ptr", addr)].to_list()
-        params.extend(main.params[1..])
-        return record(mem_info, method, params, main.ret ?? Type.Void)
+    if let main = ctx.funcs.find(method) and main.builtin == "memory"
+      let params = [p("ptr", addr)].to_list()
+      params.extend(main.params[1..])
+      return record(mem_info, method, params, main.ret ?? Type.Void)
   let main_addr = if let m = ctx.main_memory then (if m.wide then Type.I64 else Type.I32) else Type.I32
   match method
-    "size" => return record(mem_info, method, List[ParamInfo](), addr)
-    "grow" => return record(mem_info, method, [p("pages", addr)].to_list(), addr)
-    "fill" => return record(mem_info, method, [p("dst", addr), p("byte", Type.I32), p("n", addr)].to_list(), Type.Void)
-    "copy" => return record(mem_info, method, [p("dst", addr), p("src", addr), p("n", addr)].to_list(), Type.Void)
-  if method == "copy_in" or method == "copy_out"
+    "size" => return record(mem_info, method, [], addr)
+    "grow" => return record(mem_info, method, [p("pages", addr)], addr)
+    "fill" => return record(mem_info, method, [p("dst", addr), p("byte", Type.I32), p("n", addr)], Type.Void)
+    "copy" => return record(mem_info, method, [p("dst", addr), p("src", addr), p("n", addr)], Type.Void)
+  if method in ["copy_in", "copy_out"]
     if ctx.main_memory == None
       err("\{mem_info.name}.\{method} copies to or from the main memory, so it needs a `memory N` line too", span)
     # Between two memories the count has the narrower address type.
     let wide_main = if let m = ctx.main_memory then m.wide else false
     let n = if mem_info.wide and wide_main then Type.I64 else Type.I32
     if method == "copy_in"
-      return record(mem_info, method, [p("dst", addr), p("src", main_addr), p("n", n)].to_list(), Type.Void)
-    return record(mem_info, method, [p("dst", main_addr), p("src", addr), p("n", n)].to_list(), Type.Void)
+      return record(mem_info, method, [p("dst", addr), p("src", main_addr), p("n", n)], Type.Void)
+    return record(mem_info, method, [p("dst", main_addr), p("src", addr), p("n", n)], Type.Void)
   let has = "load_*, store_*, size, grow, fill, copy, copy_in, copy_out, atomic_*\{if mem_info.wide then "" else ", view_* and slice_*"}"
   if method.starts_with("arena_")
     err("\{mem_info.name}.\{method}: the arena works on the main memory; a named memory has \{has}", span)
@@ -102,4 +100,4 @@ pub fn named_memory_method(mem_info: MemInfo, method: string, ctx: Ctx, span: Sp
     err("atomic_fence orders every memory: call it as atomic_fence()", span)
   else
     err("memory '\{mem_info.name}' has no method '\{method}'; it has \{has}", span)
-  record(mem_info, method, List[ParamInfo](), Type.Void)
+  record(mem_info, method, [], Type.Void)

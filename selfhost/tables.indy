@@ -1,10 +1,8 @@
 # What analysis learns about a program's types and functions, and the
-# resolver that turns a type as written into a Type (src/compiler/types.js
-# resolveAstType, instantiateStruct and layoutEnum).
+# resolver that turns a type as written into a Type.
 #
 # The linker leaves the tree as written, so a name is resolved through the
-# map of names its module knows (link.indy), where types.js finds the name
-# link.js already rewrote.
+# map of names its module knows (link.indy).
 from ast import Span, Expr, FnDef, StructDef, InterfaceMethod, Bound
 import ast
 from types import Type, type_name, type_key, type_equals, set_null_rep, has_null_rep, is_ref_type, as_nullable, can_be_nullable, is_numeric
@@ -32,25 +30,25 @@ pub struct StructInfo
   module_name: string
   is_pub: bool
   span: Span
-  fields: List[FieldInfo] = List[FieldInfo]()
+  fields: List[FieldInfo] = []
   # The definition as written: its field types are resolved once every
   # struct is known.
   def: StructDef? = null
   interface: bool = false
-  methods: List[InterfaceMethod] = List[InterfaceMethod]()
+  methods: List[InterfaceMethod] = []
   # A generic template, made into an instance for each use.
   generic: bool = false
-  type_params: List[string] = List[string]()
+  type_params: List[string] = []
   bounds: List[Bound]? = null
   # An enum with values: its variants, the shared values' fields, and
   # whether each variant has a struct of its own.
   variants: List[VariantInfo]? = null
   unit_enum: bool = false
-  shared: Map[string, i32] = Map[string, i32]()
+  shared: Map[string, i32] = Map()
   split: bool = false
   # An instance: its template, type arguments, and their names.
   template: StructInfo? = null
-  type_args: List[Type] = List[Type]()
+  type_args: List[Type] = []
   scope: Map[string, Type]? = null
   # The stand-in for a type parameter while a generic function's body is
   # checked, and what its interfaces promise.
@@ -75,14 +73,13 @@ struct Origin
   span: Span
   name: string
 
-# The program's types: what checking also reads. The first mistake is kept,
-# as a thrown error ends analyze.js.
+# The program's types: what checking also reads. The first mistake is kept.
 pub struct Tables
-  structs: Map[string, StructInfo] = Map[string, StructInfo]()
-  aliases: Map[string, Type] = Map[string, Type]()
+  structs: Map[string, StructInfo] = Map()
+  aliases: Map[string, Type] = Map()
   # For each module, what a name written in it means (link.indy).
   known: Map[string, Map[string, string]] = Map[string, Map[string, string]]()
-  bound_checks: List[BoundCheck] = List[BoundCheck]()
+  bound_checks: List[BoundCheck] = []
   origin: Origin? = null
   error: string = ""
   span: Span = 0
@@ -111,7 +108,7 @@ pub fn Tables.full_name(self, name: string, mod_name: string) -> string
   name
 
 fn builtin_type_names() -> List[string]
-  ["i32", "i64", "u32", "u64", "f32", "f64", "bool", "string", "Extern", "List", "Map", "Set", "Option", "Result"].to_list()
+  ["i32", "i64", "u32", "u64", "f32", "f64", "bool", "string", "Extern", "List", "Map", "Set", "Option", "Result"]
 
 pub fn is_storage(s: string) -> bool
   s in ["i8", "u8", "i16", "u16", "i32", "u32", "i64", "u64", "f32", "f64"]
@@ -137,7 +134,7 @@ pub fn named_view(name: string) -> (string, string, string)?
     return None
   let kind = rest[0..under]
   let storage = rest[under + 1..]
-  if kind != "view" and kind != "slice" or not is_word(storage) or storage.len == 0
+  if kind not in ["view", "slice"] or not is_word(storage) or storage.len == 0
     return None
   (mem, kind, storage)
 
@@ -157,7 +154,7 @@ pub fn Tables.resolve(self, node: ast.Type, mod_name: string, scope: Map[string,
       # Extern, that is stored as a reference that may be null.
       let t = self.resolve(inner, mod_name, scope)
       if let option = self.structs.find("$std.Option")
-        return self.instantiate(option, [t].to_list(), span)
+        return self.instantiate(option, [t], span)
       if not can_be_nullable(t)
         return self.bad("type \{type_name(t)} cannot be nullable", span)
       Type.Nullable(t)
@@ -198,9 +195,8 @@ fn Tables.resolve_named(self, name: string, args: List[ast.Type], span: Span, mo
   if name in ["f32x4", "f64x2", "i32x4", "i64x2", "i16x8", "i8x16", "mask64x2", "mask32x4", "mask16x8", "mask8x16"]
     return Type.Vector(name)
   # scratch.view_f32, scratch.slice_u8: a view or slice of a named memory.
-  if let Some((mem, kind, storage)) = named_view(name)
-    if is_storage(storage)
-      return if kind == "view" then Type.View(storage, mem) else Type.Slice(storage, mem)
+  if let Some((mem, kind, storage)) = named_view(name) and is_storage(storage)
+    return if kind == "view" then Type.View(storage, mem) else Type.Slice(storage, mem)
   # List and Map come from the std module.
   let found = self.structs.find(name) ?? self.structs.find("$std." + name)
   if let def = found
@@ -239,10 +235,7 @@ fn Tables.can_key(self, k: Type) -> bool
     Bool, Str, Enum(_) => true
     Struct(name) => not self.is_enum_struct(name)
     Tuple(elements)
-      for e in elements
-        if not self.can_key(e)
-          return false
-      true
+      elements.all(fn(e) => self.can_key(e))
     _ => is_numeric(k)
 
 fn Tables.is_enum_struct(self, name: string) -> bool
@@ -283,10 +276,9 @@ pub fn Tables.instantiate(self, def: StructInfo, args: List[Type], at: Span) -> 
   if let bounds = def.bounds
     self.bound_checks.push(BoundCheck(bounds, def.type_params, args, span, def.short_name, via))
   if def.name == "$std.Map"
-    if let Struct(key_name) = key
-      if not self.is_enum_struct(key_name)
-        let key_bound = Bound("K", [ast.Type.Named("$std.Key", List[ast.Type](), 0)].to_list())
-        self.bound_checks.push(BoundCheck([key_bound].to_list(), def.type_params, args, span, "Map", via))
+    if let Struct(key_name) = key and not self.is_enum_struct(key_name)
+      let key_bound = Bound("K", [ast.Type.Named("$std.Key", [], 0)])
+      self.bound_checks.push(BoundCheck([key_bound], def.type_params, args, span, "Map", via))
   let saved = self.origin
   if from_library and origin == null
     self.origin = Origin(span, "\{def.short_name}[\{label}]")
@@ -312,7 +304,7 @@ fn Tables.fill_instance(self, def: StructInfo, args: List[Type], name: string, l
   let written = def.def
   if written == null
     return
-  let sd = written ?? StructDef("", List[ast.FieldDef](), 0)
+  let sd = written ?? StructDef("", [], 0)
   if let variants = sd.variants
     # Option[i32]: a tag, then each variant's values, as for any enum with values.
     let vs = List[VariantInfo]()
@@ -341,17 +333,14 @@ pub fn layout_enum(def: StructInfo)
     return
   if def.variants == null
     return
-  let variants = def.variants ?? List[VariantInfo]()
+  let variants = def.variants ?? []
   let fields = [FieldInfo("$tag", Type.I32)].to_list()
   # Every variant sets a shared value, so its slot holds the type itself.
   let shared = Map[string, i32]()
   for f in variants[0].fields
     mut everywhere = true
     for v in variants
-      mut has = false
-      for g in v.fields
-        if g.name == f.name and type_equals(g.ty, f.ty)
-          has = true
+      let has = v.fields.any(fn(g) => g.name == f.name and type_equals(g.ty, f.ty))
       if not has
         everywhere = false
         break

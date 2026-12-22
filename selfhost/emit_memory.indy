@@ -1,6 +1,6 @@
 # Wasm for linear memory: views and slices, loads and stores, SIMD, const
 # tables in memory, and the arithmetic idioms that address them; and what is
-# known about integer values (src/compiler/emit-memory.js).
+# known about integer values.
 import ast
 from types import Type, wasm_kind, is_int, is_wide, is_unsigned, as_nullable, storage_stride, storage_value_type, type_name
 from ir import Ins, Literal
@@ -147,11 +147,11 @@ pub fn emit_slice_range(expr: Node, t: Type, env: Env, st: St)
   let slice = st.add_local("$rangeSlice\{st.locals.len}", t, true, 0)
   let start = st.add_local("$rangeStart\{st.locals.len}", Type.I32, true, 0)
   let end = st.add_local("$rangeEnd\{st.locals.len}", Type.I32, true, 0)
-  emit_expr(expr.object(), env, st, None)
+  emit_expr(expr.object(), env, st)
   body.push(ins.set(slice))
-  emit_expr(expr.b ?? expr, env, st, None)
+  emit_expr(expr.b ?? expr, env, st)
   body.push(ins.set(start))
-  emit_expr(expr.c ?? expr, env, st, None)
+  emit_expr(expr.c ?? expr, env, st)
   body.push(ins.set(end))
   body.push(ins.get(start))
   body.push(ins.get(end))
@@ -368,7 +368,7 @@ pub fn emit_idiom(expr: Node, t: Type, env: Env, st: St) -> bool
       st.body.push(ins.int_const("\{kind}.const", rotate.constant))
     st.body.push(ins.op("\{kind}.\{rotate.op}"))
     return true
-  if (expr.op == "/" or expr.op == "%") and not is_unsigned(t)
+  if expr.op in ["/", "%"] and not is_unsigned(t)
     let Some(d) = int_constant(expr.right(), t, env, st) else return false
     if d <= 0 or not non_negative(expr.left(), env, st)
       return false
@@ -400,12 +400,12 @@ pub fn emit_scaled_field(index: Node, s: i32, env: Env, st: St) -> bool
     mask = index.left()
     m = int_constant(mask, Type.I32, env, st)
   let Some(mv) = m else return false
-  if mv < 0 or field.kind != K.Binary or (field.op != ">>" and field.op != ">>>")
+  if mv < 0 or field.kind != K.Binary or field.op not in [">>", ">>>"]
     return false
   let Some(k) = int_constant(field.right(), Type.I32, env, st) else return false
   if k < i64(s) or k > 31
     return false
-  let t = type_of(field.left(), env, st.ctx, None)
+  let t = type_of(field.left(), env, st.ctx)
   if t != Type.I32 and t != Type.U32
     return false
   # Bits the shift leaves. An arithmetic shift copies the sign into the
@@ -441,10 +441,7 @@ pub fn is_pure(expr: Node, env: Env, ctx: Ctx) -> bool
       let Func(f) = lookup_name(expr.callee().name, env, ctx) else return false
       if f.int_op == None and f.convert == None
         return false
-      for a in expr.args()
-        if not is_pure(a, env, ctx)
-          return false
-      true
+      expr.args().all(fn(a) => is_pure(a, env, ctx))
     _ => false
 
 # Structural equality of two expressions, ignoring source positions.
@@ -484,7 +481,7 @@ fn logical_right(e: Node, t: Type) -> bool
 # combining operator can be |, ^, or +. With a variable amount it must be
 # |, because for a shift of 0 both halves are x.
 fn rotate_idiom(expr: Node, t: Type, env: Env, st: St) -> Rotate?
-  if expr.op != "|" and expr.op != "^" and expr.op != "+"
+  if expr.op not in ["|", "^", "+"]
     return None
   let width: i64 = if is_wide(t) then 64 else 32
   mut shl = expr.left()
@@ -530,19 +527,18 @@ pub fn non_negative(expr: Node, env: Env, st: St) -> bool
   let ctx = st.ctx
   # const_value folds as i32, which says nothing about an i64: there,
   # (-1) * 65536 * 65536 folds to 0. An i64 takes only literals.
-  let wide = expr.kind == K.Binary and is_wide(type_of(expr, env, ctx, None))
+  let wide = expr.kind == K.Binary and is_wide(type_of(expr, env, ctx))
   match expr.kind
     IntLit => return u64(expr.raw) < u64(TWO_31)
     Ident
-      if let idx = st.local_index.find(expr.name)
-        if lookup_name(expr.name, env, ctx) == Hit.Local and st.non_neg_locals.has(idx)
-          return true
+      if let idx = st.local_index.find(expr.name) and lookup_name(expr.name, env, ctx) == Hit.Local and st.non_neg_locals.has(idx)
+        return true
       let Some(v) = const_value(expr, env, st) else return false
       return v >= 0
     Member
       if expr.name != "len"
         return false
-      match type_of(expr.object(), env, ctx, None)
+      match type_of(expr.object(), env, ctx)
         Array(_, _), Slice(_, _) => return true
         _ => return false
     Binary
@@ -568,18 +564,16 @@ pub fn non_negative(expr: Node, env: Env, st: St) -> bool
       if expr.callee().kind != K.Ident
         return false
       let Func(f) = lookup_name(expr.callee().name, env, ctx) else return false
-      if let op = f.int_op
-        if op.op == "clz" or op.op == "ctz" or op.op == "popcnt"
-          return true
+      if let op = f.int_op and op.op in ["clz", "ctz", "popcnt"]
+        return true
       # i64(x) of a u32, or of an i32 or i64 that is never negative. Not
       # i32(x) of an i64: keeping the low 32 bits of 2^31 gives -2^31.
-      if let to = f.convert
-        if expr.args().len == 1 and (to == Type.I64 or to == Type.I32)
-          let from = type_of(expr.args()[0], env, ctx, None)
-          if to == Type.I64 and from == Type.U32
-            return true
-          if from == Type.I32 or (from == Type.I64 and to == Type.I64)
-            return non_negative(expr.args()[0], env, st)
+      if let to = f.convert and (expr.args().len == 1 and (to == Type.I64 or to == Type.I32))
+        let from = type_of(expr.args()[0], env, ctx)
+        if to == Type.I64 and from == Type.U32
+          return true
+        if from == Type.I32 or (from == Type.I64 and to == Type.I64)
+          return non_negative(expr.args()[0], env, st)
       return false
     _ => return false
 
@@ -645,9 +639,8 @@ pub fn index_range(expr: Node, env: Env, st: St) -> Range?
       # A mask that is not negative bounds the result, whatever the other side.
       mut max: i64 = -1
       for r in [a, b]
-        if let x = r
-          if x.min >= 0 and (max < 0 or x.max < max)
-            max = x.max
+        if let x = r and (x.min >= 0 and (max < 0 or x.max < max))
+          max = x.max
       return if max >= 0 then Some(Range(0, max)) else None
   let Some(x) = a else return None
   let Some(y) = b else return None
@@ -692,19 +685,16 @@ struct Split
 # Only nonnegative constants move, the way Clang folds pointer offsets: an
 # address whose arithmetic wraps past 4 GiB traps instead of wrapping.
 fn split_address(expr: Node, env: Env, st: St) -> Split
-  if let whole = const_value(expr, env, st)
-    if whole >= 0
-      return Split(None, whole)
+  if let whole = const_value(expr, env, st) and whole >= 0
+    return Split(None, whole)
   if expr.kind == K.Binary and expr.op == "+"
     for (constant, rest) in [(expr.right(), expr.left()), (expr.left(), expr.right())]
-      if let k = const_value(constant, env, st)
-        if k >= 0
-          let inner = split_address(rest, env, st)
-          return Split(inner.dyn, inner.off + k)
+      if let k = const_value(constant, env, st) and k >= 0
+        let inner = split_address(rest, env, st)
+        return Split(inner.dyn, inner.off + k)
   if expr.kind == K.Call and expr.callee().kind == K.Ident and expr.args().len == 1
-    if let Func(f) = lookup_name(expr.callee().name, env, st.ctx)
-      if f.builtin == "memory" and f.name.starts_with("view_")
-        return split_address(expr.args()[0], env, st)
+    if let Func(f) = lookup_name(expr.callee().name, env, st.ctx) and f.builtin == "memory" and f.name.starts_with("view_")
+      return split_address(expr.args()[0], env, st)
   Split(expr, 0)
 
 const MAX_OFFSET: i64 = 4294967295
@@ -719,7 +709,7 @@ fn emit_address(expr: Node, env: Env, st: St) -> i32
       else
         st.body.push(ins.i32c(0))
       return i32(s.off)
-  emit_expr(expr, env, st, None)
+  emit_expr(expr, env, st)
   0
 
 pub fn emit_mem_view_addr(view_t: Type, view_expr: Node, index_expr: Node, env: Env, st: St) -> i32
@@ -734,7 +724,7 @@ fn emit_mem_view_addr_w(view_t: Type, view_expr: Node, index_expr: Node, env: En
     let off = base.off + index.off * i64(element_size)
     if off <= MAX_OFFSET
       if let d = base.dyn
-        emit_expr(d, env, st, None)
+        emit_expr(d, env, st)
       if let d = index.dyn
         if not emit_scaled_field(d, log2(element_size), env, st)
           emit_expr(d, env, st, Type.I32)
@@ -746,20 +736,20 @@ fn emit_mem_view_addr_w(view_t: Type, view_expr: Node, index_expr: Node, env: En
         body.push(ins.i32c(0))
       return i32(off)
   let access = if is_slice(view_t) then proven_slice_access(view_expr, index_expr, st, width) else None
-  emit_expr(view_expr, env, st, None)
+  emit_expr(view_expr, env, st)
   mut stride: i64 = 1
   mut offset: i64 = 0
   if let a = access
     stride = a.stride
     offset = a.offset
     body.push(ins.op("i32.wrap_i64"))
-    emit_expr(a.counter, env, st, None)
+    emit_expr(a.counter, env, st)
   elif is_slice(view_t)
     let slice = st.add_local("$slice\{st.locals.len}", view_t, true, 0)
     let index = st.add_local("$sliceIndex\{st.locals.len}", Type.I32, true, 0)
     body.push(ins.tee(slice))
     body.push(ins.op("i32.wrap_i64"))
-    emit_expr(index_expr, env, st, None)
+    emit_expr(index_expr, env, st)
     body.push(ins.tee(index))
     if width == 1
       body.push(ins.get(slice))
@@ -786,7 +776,7 @@ fn emit_mem_view_addr_w(view_t: Type, view_expr: Node, index_expr: Node, env: En
     body.push(ins.end())
     body.push(ins.get(index))
   else
-    emit_expr(index_expr, env, st, None)
+    emit_expr(index_expr, env, st)
   body.push(ins.i32c(element_size * i32(stride)))
   body.push(ins.op("i32.mul"))
   body.push(ins.op("i32.add"))
@@ -797,7 +787,7 @@ pub fn emit_simd_call(spec: SimdSpec, args: List[Node], env: Env, st: St)
   let params = spec.params
   if spec.loads
     # The slice may be signed or unsigned; its element size sets the address.
-    let slice = type_of(args[0], env, st.ctx, None)
+    let slice = type_of(args[0], env, st.ctx)
     let offset = emit_mem_view_addr_w(slice, args[0], args[1], env, st, spec.lanes)
     if op == "v128.store"
       emit_expr(args[2], env, st, params[2])
@@ -819,7 +809,7 @@ pub fn emit_simd_call(spec: SimdSpec, args: List[Node], env: Env, st: St)
     return
   if spec.any_vector
     # Only the reading changes: the bits stay where they are.
-    emit_expr(args[0], env, st, None)
+    emit_expr(args[0], env, st)
     return
   for i, a in args
     emit_expr(a, env, st, params[i])
@@ -891,7 +881,7 @@ fn atomic_builtin(name: string) -> (string, i32)
     return ("", 0)
   let rest = name[7..]
   let Some((op, w)) = rest.split_once("_") else return ("", 0)
-  if w != "i32" and w != "i64"
+  if w not in ["i32", "i64"]
     return ("", 0)
   let align = if w == "i32" then 2 else 3
   match op
@@ -928,7 +918,7 @@ fn emit_named_memory(f: FuncInfo, expr: Node, env: Env, st: St)
     body.push(ins.mem(atomic, offset, atomic_align, m))
     return
   let (head, rest) = method.split_once("_") ?? (method, "")
-  if head == "load" or head == "store"
+  if head in ["load", "store"]
     if let a = named_access(rest)
       # A 64-bit address goes as it is; a 32-bit one can fold a constant into the offset.
       mut offset = 0
@@ -991,7 +981,7 @@ pub fn emit_memory_builtin(name: string, expr: Node, env: Env, st: St, f: FuncIn
     return
   if name.starts_with("view_")
     # Views are typed i32 byte bases.
-    emit_expr(args[0], env, st, None)
+    emit_expr(args[0], env, st)
     return
   match name
     "memory_size" => body.push(ins.memory_op("memory.size", Mem.First))

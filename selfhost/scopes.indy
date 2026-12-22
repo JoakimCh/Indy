@@ -49,7 +49,7 @@ struct Binding
   name: string
   kind: string
   until: i32
-  at: List[i64] = List[i64]()
+  at: List[i64] = []
 
 # A parameter of a function, and an argument with a label: f(size: 3)
 # writes the name of f's size. of is the function's name, or .m for a call
@@ -65,16 +65,16 @@ struct Owned
 
 struct Scopes
   names: List[Written]
-  bindings: List[Binding] = List[Binding]()
+  bindings: List[Binding] = []
   # The bindings in scope, the innermost last.
-  live: List[Binding] = List[Binding]()
+  live: List[Binding] = []
   # The last line of the block being read.
   end: i32 = 0
   # Names that are neither local nor top level: fields, variants, methods
   # of an interface, and the labels of arguments.
-  members: List[i64] = List[i64]()
-  labels: List[Labeled] = List[Labeled]()
-  params_of: List[Owned] = List[Owned]()
+  members: List[i64] = []
+  labels: List[Labeled] = []
+  params_of: List[Owned] = []
 
 fn place(line: i32, col: i32) -> i64
   i64(line) << 32 | i64(col)
@@ -249,9 +249,8 @@ fn Scopes.join_labels(self)
       if p.binding.name == l.name and (p.of == l.of or (l.of.starts_with(".") and p.of.ends_with(l.of)))
         found = p.binding
         count += 1
-    if let b = found
-      if count == 1
-        b.at.push(l.at)
+    if let b = found and count == 1
+      b.at.push(l.at)
 
 fn Scopes.params(self, params: List[Param])
   for p in params
@@ -275,9 +274,8 @@ fn Scopes.pattern(self, p: Pattern, mark: i32)
       if let names = bindings
         for i in 0..names.len
           mut inner: Pattern? = null
-          if let subs = sub
-            if i < subs.len
-              inner = subs[i]
+          if let subs = sub and i < subs.len
+            inner = subs[i]
           if let q = inner
             self.pattern(q, mark)
           else
@@ -337,7 +335,7 @@ fn Scopes.stmt(self, st: Stmt, end: i32)
       self.expr(init)
       if let n = name
         self.bind(n, "local", name_span)
-      for n in names ?? List[string]()
+      for n in names ?? []
         self.bind(n, "local", s)
     Assign(target, value, _)
       self.expr(target)
@@ -412,11 +410,11 @@ fn Scopes.label(self, name: string, at: Span, end: i32)
 # ---- Items
 
 fn Scopes.type_params(self, names: List[string]?, from: Span)
-  for n in names ?? List[string]()
+  for n in names ?? []
     self.bind(n, "type", from)
 
 fn Scopes.bounds(self, bounds: List[ast.Bound]?)
-  for b in bounds ?? List[ast.Bound]()
+  for b in bounds ?? []
     self.types(b.types)
 
 fn Scopes.function(self, f: FnDef)
@@ -449,7 +447,7 @@ fn Scopes.structure(self, s: StructDef)
       self.member(f.name, f.span)
       self.type_here(f.ty)
       self.maybe(f.value)
-  for v in s.variants ?? List[ast.Variant]()
+  for v in s.variants ?? []
     self.member(v.name, v.span)
     for f in v.fields
       if not (f.name.len > 0 and f.name[0].is_digit())
@@ -641,7 +639,7 @@ pub fn params_json(signature: string) -> string
   mut i = from
   while open >= 0 and i < signature.len
     let c = signature[i]
-    if c == '(' or c == '['
+    if c in ['(', '[']
       depth += 1
     elif c == ']' or (c == ')' and depth > 0)
       depth -= 1

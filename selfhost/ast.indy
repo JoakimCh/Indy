@@ -1,11 +1,8 @@
-# The syntax tree of Indy, written in Indy: what parser.indy makes, as
-# src/compiler/ast.js describes the tree parser.js makes. The names follow
-# the JavaScript ones where they can; parse_main.indy prints a tree in the
-# form scripts/test_selfhost.mjs compares.
+# The syntax tree of Indy: what parser.indy makes.
 
 # Where a node starts and ends: file << 56 | line << 36 | col << 18 |
 # end_col, the column after its first token. file tells the files of one
-# program apart (0 is the entry file), as a JavaScript span's file does.
+# program apart (0 is the entry file).
 pub type Span = i64
 
 pub fn span_of(line: i32, col: i32, end_col: i32, file: i32 = 0) -> Span
@@ -248,16 +245,16 @@ pub struct Import
 
 # The items of a file or a module block.
 pub struct Items
-  structs: List[StructDef] = List[StructDef]()
-  funcs: List[FnDef] = List[FnDef]()
-  aliases: List[TypeAlias] = List[TypeAlias]()
-  consts: List[ConstDef] = List[ConstDef]()
-  vars: List[VarDef] = List[VarDef]()
-  imports: List[Import] = List[Import]()
-  modules: List[Module] = List[Module]()
-  tests: List[FnDef] = List[FnDef]()
+  structs: List[StructDef] = []
+  funcs: List[FnDef] = []
+  aliases: List[TypeAlias] = []
+  consts: List[ConstDef] = []
+  vars: List[VarDef] = []
+  imports: List[Import] = []
+  modules: List[Module] = []
+  tests: List[FnDef] = []
   main_memory: MemoryDef? = null
-  memories: List[MemoryDef] = List[MemoryDef]()
+  memories: List[MemoryDef] = []
 
 pub struct Module
   name: string

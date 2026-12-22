@@ -1,6 +1,6 @@
 # Plan: a faster intermediate representation
 
-This plan is about the JavaScript compiler, which the tag `js-compiler` still has, in `bootstrap/`; its paths are from before.
+This plan is about the JavaScript compiler, which commit `b7aeba5` still has, in `bootstrap/`; its paths are from before.
 
 The back end of the compiler works on a list of Wasm instructions per function. This plan replaces how those instructions are stored, in stages that each ship alone and leave the output byte for byte the same.
 

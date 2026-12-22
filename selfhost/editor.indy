@@ -36,7 +36,7 @@ fn type_params_text(params: List[string]?, bounds: List[Bound]?) -> string
   let parts = List[string]()
   for p in ps
     mut part = p
-    for b in bounds ?? List[Bound]()
+    for b in bounds ?? []
       if b.name == p and b.types.len > 0
         part = "\{p}: \{b.types.map(fn(t) => type_text(t)).join(" + ")}"
     parts.push(part)
@@ -85,7 +85,7 @@ fn struct_signature(s: StructDef) -> string
 
 struct Outline
   lines: List[string]
-  out: List[string] = List[string]()
+  out: List[string] = []
 
 # The comment lines right above a line, as text.
 fn Outline.comment(self, span: Span) -> string
@@ -119,7 +119,7 @@ fn Outline.items(self, items: Items, pre: string)
       for f in s.fields
         if not f.name.starts_with("_")
           self.add(f.name, "field", short, "\{short}.\{f.name}: \{type_text(f.ty)}", "", f.span, s.is_pub, true)
-    for v in s.variants ?? List[ast.Variant]()
+    for v in s.variants ?? []
       let types = v.fields.map(fn(f) => type_text(f.ty)).join(", ")
       self.add(v.name, "variant", short, "\{short}.\{v.name}\{if v.fields.len > 0 then "(\{types})" else ""}", "", v.span, s.is_pub, true)
   for a in items.aliases
@@ -140,7 +140,7 @@ pub fn outline(source: string) -> string
   for m in items.modules
     o.add(m.name, "module", None, "module \{m.name}", "", m.span, true, false)
     o.items(m.items, m.name + ".")
-  let imports = items.imports.map(fn(i) => "{\"name\":\{json_string(i.name)},\"alias\":\{json_string(i.alias)},\"names\":[\{(i.names ?? List[string]()).map(fn(n) => json_string(n)).join(",")}]}")
+  let imports = items.imports.map(fn(i) => "{\"name\":\{json_string(i.name)},\"alias\":\{json_string(i.alias)},\"names\":[\{(i.names ?? []).map(fn(n) => json_string(n)).join(",")}]}")
   "{\"complete\":\{parsed.items != null},\"symbols\":[\{o.out.join(",")}],\"imports\":[\{imports.join(",")}]}"
 
 # Every name written in a source: [{ name, line, col, afterDot, qualifier }].

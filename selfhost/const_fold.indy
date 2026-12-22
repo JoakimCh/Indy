@@ -1,8 +1,7 @@
-# Evaluates a const or global initializer at compile time
-# (src/compiler/const-fold.js): literals, other consts, arithmetic, bit
-# operations, comparisons, and/or/not, string +, and the number
-# conversions such as f64(N). The result is a literal node, so every later
-# pass sees a const exactly as if its value had been written out.
+# Evaluates a const or global initializer at compile time: literals, other
+# consts, arithmetic, bit operations, comparisons, and/or/not, string +, and
+# the number conversions such as f64(N). The result is a literal node, so
+# every later pass sees a const exactly as if its value had been written out.
 from ast import Span, Expr, Part
 from types import Type, type_name, type_equals, is_int, is_unsigned, is_wide, is_float, literal_misfit
 
@@ -23,8 +22,7 @@ pub struct Folded
   literal: bool = false
 
 # One folding: lookup gives the folded value of a const an expression
-# names, or None. The first mistake stops it, as a thrown error does in
-# const-fold.js.
+# names, or None. The first mistake stops it.
 pub struct Folder
   lookup: fn(Expr) -> Folded?
   error: string = ""
@@ -101,9 +99,8 @@ fn Folder.evaluate(self, expr: Expr, want: Type?, tuples: bool) -> Folded
       if self.failed()
         return nothing()
       if let h = hit
-        if let Tuple(_) = h.ty
-          if not tuples
-            return self.fail("a const can only use literals and other consts", span)
+        if let Tuple(_) = h.ty and not tuples
+          return self.fail("a const can only use literals and other consts", span)
         return Folded(h.ty, h.value)
       self.fail("a const can only use literals and other consts", span)
     Unary(op, inner, span) => self.unary(op, inner, span, want)
@@ -114,9 +111,8 @@ fn Folder.evaluate(self, expr: Expr, want: Type?, tuples: bool) -> Folded
 
 fn want_part(want: Type?, i: i32) -> Type?
   if let w = want
-    if let Tuple(wanted) = w
-      if i < wanted.len
-        return wanted[i]
+    if let Tuple(wanted) = w and i < wanted.len
+      return wanted[i]
   None
 
 fn Folder.cannot(self, span: Span, tuples: bool) -> Folded
@@ -162,7 +158,7 @@ fn adopts(t: Type) -> bool
   is_int(t) or t == Type.F32
 
 fn Folder.binary(self, op: string, left: Expr, right: Expr, span: Span, want: Type?) -> Folded
-  if op == "and" or op == "or"
+  if op in ["and", "or"]
     let a = self.evaluate(left, want, false)
     if self.failed()
       return nothing()
@@ -191,13 +187,13 @@ fn Folder.binary(self, op: string, left: Expr, right: Expr, span: Span, want: Ty
     b = self.evaluate(right, a.ty, false)
   if self.failed()
     return nothing()
-  let shift = op == "<<" or op == ">>" or op == ">>>"
+  let shift = op in ["<<", ">>", ">>>"]
   if not shift and not type_equals(a.ty, b.ty)
     return self.fail("\{op} needs both sides of one type, not \{type_name(a.ty)} and \{type_name(b.ty)}", span)
   let t = a.ty
   let literal = a.literal and b.literal
   if compare
-    if t == Type.Bool and op != "==" and op != "!="
+    if t == Type.Bool and op not in ["==", "!="]
       return self.fail("\{op} does not compare bools", span)
     return Folded(Type.Bool, Value.Bool(compare_values(op, a, b)))
   if t == Type.Str
@@ -231,7 +227,7 @@ fn Folder.binary(self, op: string, left: Expr, right: Expr, span: Span, want: Ty
   let n = y & (bits - 1)
   if op not in ["+", "-", "*", "/", "%", "&", "|", "^", "<<", ">>", ">>>"]
     return self.fail("\{op} does not work in a const", span)
-  if op == "/" or op == "%"
+  if op in ["/", "%"]
     if y == 0
       return self.fail("division by zero in a const", span)
     if not is_unsigned(t) and y == -1 and op == "/" and x == 0 - (1 << (bits - 1))
@@ -346,7 +342,7 @@ fn Folder.conversion(self, callee: Expr, args: List[Expr], span: Span) -> Folded
   if is_float(t)
     if not is_int(a.ty) and not is_float(a.ty)
       return self.fail("\{name} cannot convert \{type_name(a.ty)}", span)
-    # JavaScript's Number(n) first, then f32 rounding: as const-fold.js does.
+    # JavaScript's Number(n) first, then f32 rounding.
     let v = match a.value
       Int(x) => if a.ty == Type.U64 then f64(u64(x)) else f64(x)
       Float(x) => x
@@ -382,7 +378,7 @@ pub fn literal_node(f: Folded, span: Span) -> Expr
         return Expr.Unary("-", Expr.Float(str(-v), span), span)
       Expr.Float(str(v), span)
     Bool(v) => Expr.Bool(v, span)
-    Str(v) => Expr.Str([Part.Text(v)].to_list(), span)
+    Str(v) => Expr.Str([Part.Text(v)], span)
 
 # Folds expr for a const or global of type annotated (or None): the folded
 # value and its literal node. A plain literal comes back as itself.

@@ -1,7 +1,5 @@
-# The module's Wasm heap types, made as the code first needs them (the
-# ensure functions of src/compiler/lower.js), and the strings it interns.
-# The order types are made in is their index in the module, so it follows
-# the JavaScript compiler's exactly.
+# The module's Wasm heap types, made as the code first needs them, and the
+# strings it interns. The order types are made in is their index in the module.
 from types import Type, type_name, unwrap_nullable, repr_type, tuple_box_name, closure_name, flat_types
 from tables import StructInfo, FieldInfo, VariantInfo
 from ir import HeapType, HeapKind, Field
@@ -9,10 +7,10 @@ from ctx import Ctx
 
 pub struct Heaps
   ctx: Ctx
-  types: List[HeapType] = List[HeapType]()
-  index: Map[string, i32] = Map[string, i32]()
+  types: List[HeapType] = []
+  index: Map[string, i32] = Map()
   # The string constants, by text, in the order they were first used.
-  strings: Map[string, string] = Map[string, string]()
+  strings: Map[string, string] = Map()
 
 pub struct Closure
   base: i32
@@ -49,7 +47,7 @@ pub fn Heaps.ensure_struct(self, name: string) -> i32
   # A split enum: each variant with values extends the struct of the tag.
   let variants = List[VariantInfo]()
   if s.split
-    for v in s.variants ?? List[VariantInfo]()
+    for v in s.variants ?? []
       if v.fields.len > 0
         variants.push(v)
   for v in variants
@@ -119,8 +117,8 @@ pub fn Heaps.ensure_closure(self, func_type: Type) -> Closure
   let Func(params, ret) = func_type else return Closure(-1, -1)
   let sig_params = [func_type].to_list()
   sig_params.extend(flat_types(params))
-  let sig = self.add("sig:\{key}", HeapType(HeapKind.FUNC, "sig:\{key}", params: sig_params, results: flat_types([ret].to_list())))
-  let b = self.add(base, HeapType(HeapKind.STRUCT, closure_name(func_type), [Field("code", Type.SigRef(key), false)].to_list()))
+  let sig = self.add("sig:\{key}", HeapType(HeapKind.FUNC, "sig:\{key}", params: sig_params, results: flat_types([ret])))
+  let b = self.add(base, HeapType(HeapKind.STRUCT, closure_name(func_type), [Field("code", Type.SigRef(key), false)]))
   for t in params
     self.ensure_type(t)
   self.ensure_type(ret)
@@ -150,7 +148,7 @@ pub fn Heaps.ensure_box(self, t: Type) -> i32
   let name = box_name(t)
   if let idx = self.index.find("struct:\{name}")
     return idx
-  let idx = self.add("struct:\{name}", HeapType(HeapKind.STRUCT, name, [Field("value", t, true)].to_list()))
+  let idx = self.add("struct:\{name}", HeapType(HeapKind.STRUCT, name, [Field("value", t, true)]))
   self.ensure_type(t)
   idx
 

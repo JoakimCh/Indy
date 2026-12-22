@@ -1,5 +1,5 @@
 # Wasm that turns values into text: print, str, interpolation, and its
-# formats (src/compiler/emit-text.js).
+# formats.
 from ast import Format
 from types import Type, type_name, is_numeric, as_nullable, kind_name
 import ins
@@ -15,11 +15,11 @@ from tables import StructInfo, VariantInfo
 
 pub fn emit_str(expr: Node, env: Env, st: St)
   let ctx = st.ctx
-  let t = type_of(expr, env, ctx, None)
+  let t = type_of(expr, env, ctx)
   if t == Type.Str
-    emit_expr(expr, env, st, None)
+    emit_expr(expr, env, st)
     return
-  if not can_stringify(t, ctx, Set[string]())
+  if not can_stringify(t, ctx, Set())
     # The library's own messages name a value they cannot show by its
     # type, as in "key (a Point) is not in the map", so a Map of Point keys
     # works whether or not Point has to_str. The program's own text must
@@ -28,14 +28,14 @@ pub fn emit_str(expr: Node, env: Env, st: St)
       st.body.push(ins.str(st.tools.heaps.intern("(a \{type_name(t)})")))
       return
     err(no_text_error(t, ctx), expr.span)
-  emit_expr(expr, env, st, None)
+  emit_expr(expr, env, st)
   emit_str_of_top(t, st)
 
 # Replaces the value of type t on the stack with its text.
 pub fn emit_str_of_top(t: Type, st: St)
   let body = st.body
   match t
-    Str => 0
+    Str => pass
     I32 => body.push(ins.call_import("env.str_i32"))
     I64 => body.push(ins.call_import("env.str_i64"))
     U32
@@ -52,7 +52,7 @@ pub fn emit_str_of_top(t: Type, st: St)
       if let m = to_str_method(t, st.ctx)
         body.push(ins.call(m.name))
       elif shown_fields(t, st.ctx) != None
-        let name = st.tools.helper("$str.\{struct_name(t)}", [t].to_list(), Type.Str, None, false, fn(h) => build_struct_str(h, t))
+        let name = st.tools.helper("$str.\{struct_name(t)}", [t], Type.Str, None, false, fn(h) => build_struct_str(h, t))
         body.push(ins.call(name))
       else
         emit_enum_str(t, st)
@@ -85,7 +85,7 @@ fn build_struct_str(h: St, t: Type)
 
 # `[1, 2, 3]`: a call to a generated function.
 pub fn emit_array_str(t: Type, st: St)
-  let name = st.tools.helper("$str.\{type_name(t)}", [t].to_list(), Type.Str, None, false, fn(h) => build_array_str(h, t))
+  let name = st.tools.helper("$str.\{type_name(t)}", [t], Type.Str, None, false, fn(h) => build_array_str(h, t))
   st.body.push(ins.call(name))
 
 fn build_array_str(h: St, t: Type)
@@ -156,7 +156,7 @@ pub fn emit_tuple_str(t: Type, st: St)
 # `Red`, or `Circle(2.5)` for a variant with values: a call to a generated
 # function.
 pub fn emit_enum_str(t: Type, st: St)
-  let name = st.tools.helper("$str.\{struct_name(t)}", [t].to_list(), Type.Str, None, false, fn(h) => build_enum_str(h, t))
+  let name = st.tools.helper("$str.\{struct_name(t)}", [t], Type.Str, None, false, fn(h) => build_enum_str(h, t))
   st.body.push(ins.call(name))
 
 fn build_enum_str(h: St, t: Type)
@@ -167,7 +167,7 @@ fn build_enum_str(h: St, t: Type)
 pub fn emit_enum_str_body(t: Type, st: St)
   let body = st.body
   let def = st.ctx.struct_of(struct_name(t))
-  let variants = def.variants ?? List[VariantInfo]()
+  let variants = def.variants ?? []
   let tmp = st.add_local("$enumstr\{st.locals.len}", if def.unit_enum then t else as_nullable(t), true, 0)
   let type_idx = enum_heap(def, st.tools)
   body.push(ins.set(tmp))
@@ -252,7 +252,7 @@ pub fn emit_string(expr: Node, env: Env, st: St)
 # "\{x:>8.2}": the text of x, in a base or with fixed decimals, then padded.
 pub fn emit_formatted(value: Node, format: Format, env: Env, st: St)
   let body = st.body
-  let t = type_of(value, env, st.ctx, None)
+  let t = type_of(value, env, st.ctx)
   if format.radix.len > 0
     # The size as a u64, and whether there is a minus sign.
     let wide = st.add_local("$fmt\{st.locals.len}", Type.I64, true, 0)

@@ -1,4 +1,4 @@
-# indy fmt (src/compiler/format.js) in Indy: two spaces per block, one
+# indy fmt: two spaces per block, one
 # space around binary operators and after commas and colons, none inside
 # brackets or around a dot or a range, at most one blank line in a row, and
 # no spaces at the end of a line.
@@ -57,12 +57,12 @@ pub fn format_source(source: string) -> Formatted
   # Per line: the depth of the block a statement starts there in (-1: none
   # does), whether a string over several lines starts there or goes on
   # there, and the first and last tokens of a statement all on that line.
-  let block_start = [-1].to_list().repeat(count)
-  let string_start = [false].to_list().repeat(count)
-  let string_more = [false].to_list().repeat(count)
-  let first_token = [-1].to_list().repeat(count)
-  let last_token = [-1].to_list().repeat(count)
-  let line_end = [0].to_list().repeat(count)
+  let block_start = [-1].repeat(count)
+  let string_start = [false].repeat(count)
+  let string_more = [false].repeat(count)
+  let first_token = [-1].repeat(count)
+  let last_token = [-1].repeat(count)
+  let line_end = [0].repeat(count)
   mut depth = 0
   # The current statement's first and last tokens, and whether they are on one line.
   mut first = -1

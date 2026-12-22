@@ -1,4 +1,4 @@
-# Tail calls: src/compiler/tail-calls.js in Indy. A call whose result is
+# Tail calls: a call whose result is
 # the function's own result, with nothing left to do after it, becomes
 # return_call (or return_call_ref through a function value): the caller's
 # frame is dropped before the callee runs, so mutual recursion and
@@ -10,7 +10,7 @@ from ir import Ins, HeapKind, HeapType, Func
 from cleanup import opens
 
 # The Wasm value type of a type, as a key to compare: "?" when it has none
-# the back end can name (src/compiler/lower.js wasmValType throws).
+# the back end can name.
 fn val_key(t0: Type) -> string
   let t = repr_type(t0)
   if let Nullable(inner) = t
@@ -40,13 +40,13 @@ fn result_key(types: List[Type]) -> string
 
 fn return_key(t: Type) -> string
   match t
-    Void => result_key(List[Type]())
+    Void => result_key([])
     Tuple(elements) => result_key(elements)
     _ => result_key([t])
 
 struct Frame
   op: i32
-  waiting: List[i32] = List[i32]()
+  waiting: List[i32] = []
 
 # Where control goes from each instruction that leaves a construct: for an
 # else, the end of its if; for a br, the end of the block it leaves (-1 for
@@ -141,9 +141,8 @@ pub fn use_tail_calls(functions: List[Func], heap_types: List[HeapType])
     for i in 0..body.len
       let ins = body[i]
       if ins.op == OP_CALL
-        if let Name(callee) = ins.x
-          if returns.get_or(callee, "?") == own and in_tail(body, i, own, target, exits)
-            body[i] = Ins(OP_RETURN_CALL, ins.a, ins.b, ins.x, ins.pos)
+        if let Name(callee) = ins.x and returns.get_or(callee, "?") == own and in_tail(body, i, own, target, exits)
+          body[i] = Ins(OP_RETURN_CALL, ins.a, ins.b, ins.x, ins.pos)
       elif ins.op == OP_CALL_REF
         if ins.a >= 0 and ins.a < heap_types.len
           let sig = heap_types[ins.a]

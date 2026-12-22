@@ -1,6 +1,5 @@
 # "Did you mean ...?" for names the compiler does not know: the closest
-# name that is there, when one is close enough to be a typo
-# (src/compiler/suggest.js).
+# name that is there, when one is close enough to be a typo.
 
 # Edits between two names: insertions, deletions, changes, and swaps of
 # neighbors.
@@ -41,7 +40,7 @@ fn familiar() -> List[(string, string)]
     ("add", "push"),
     ("toString", "str"),
     ("to_string", "str"),
-  ].to_list()
+  ]
 
 # The candidate closest to name, or None when none is close enough to be
 # a typo.

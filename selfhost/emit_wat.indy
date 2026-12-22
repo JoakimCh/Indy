@@ -1,5 +1,5 @@
-# A module's IR as WebAssembly text, as src/compiler/emit_wat.js prints
-# it: for reading what the compiler made, not for assembling again.
+# A module's IR as WebAssembly text: for reading what the compiler made, not
+# for assembling again.
 from types import Type, type_name, repr_type, tuple_box_name, closure_name
 from ir import Module, Func, Ins, X, HeapKind, HeapType, Literal
 from ops import Imm, op_name, op_imm, op_id, OP_PREFIX
@@ -124,7 +124,7 @@ pub fn emit_wat(m: Module) -> string
         let arr = "$" + array_name(m.heap_types[type_idx])
         ty = "(ref \{arr})"
         let values = List[string]()
-        if element == "f32" or element == "f64"
+        if element in ["f32", "f64"]
           for v in floats
             values.push("(\{element}.const \{v})")
         else
@@ -173,10 +173,9 @@ pub fn emit_wat(m: Module) -> string
   for f in m.functions
     for ins in f.body
       if ins.op == ref_func
-        if let Name(name) = ins.x
-          if not seen.has(name)
-            seen.add(name)
-            referenced.push(name)
+        if let Name(name) = ins.x and not seen.has(name)
+          seen.add(name)
+          referenced.push(name)
   if referenced.len > 0
     lines.push("  (elem declare func \{referenced.map(fn(r) => "$" + r).join(" ")})")
 
@@ -253,7 +252,7 @@ fn emit_func(f: Func, m: Module, lines: List[string])
       text = text[..text.len - " offset=0".len]
     lines.push("    " + "  ".repeat(depth) + text)
     let name = op_name(ins.op)
-    if name == "block" or name == "loop" or name == "if" or name == "else" or name == "try_table"
+    if name in ["block", "loop", "if", "else", "try_table"]
       depth += 1
   lines.push("  )")
 
@@ -276,9 +275,8 @@ fn format_ins(ins: Ins, m: Module) -> string
     ARRAY_COPY => "\{name} \{type_ref(m, ins.a)} \{type_ref(m, ins.b)}"
     CAST => "\{name} (ref \{if ins.b != 0 then "null " else ""}\{type_ref(m, ins.a)})"
     REF_NULL
-      if let Name(heap) = ins.x
-        if heap == "extern"
-          return "ref.null extern"
+      if let Name(heap) = ins.x and heap == "extern"
+        return "ref.null extern"
       "ref.null \{type_ref(m, ins.a)}"
     MEMARG => "\{name} offset=\{ins.a}"
     MEMARG_EXACT
@@ -292,9 +290,8 @@ fn format_ins(ins: Ins, m: Module) -> string
     SELECT
       # References need the typed form, numbers the plain one, as the
       # assembler writes them.
-      if let Ty(t) = ins.x
-        if not plain_select(t)
-          return "\{name} (result \{val_type_wat(t)})"
+      if let Ty(t) = ins.x and not plain_select(t)
+        return "\{name} (result \{val_type_wat(t)})"
       name
     BLOCK
       if let Ty(t) = ins.x

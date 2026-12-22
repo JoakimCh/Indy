@@ -808,7 +808,7 @@ pub fn op_name(op: i32) -> string
 pub fn op_imm(op: i32) -> Imm
   Imm(OP_IMM[op])
 
-mut op_ids: Map[string, i32] = Map[string, i32]()
+mut op_ids: Map[string, i32] = Map()
 
 # The op's number, from its name; -1 for none.
 pub fn op_id(name: string) -> i32

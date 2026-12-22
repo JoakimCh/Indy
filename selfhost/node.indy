@@ -1,12 +1,12 @@
 # The checker's tree: one mutable node type for every expression,
-# statement, pattern and block, as the JavaScript checker's objects are.
+# statement, pattern and block.
 # Checking rewrites nodes in place (x where a T? is wanted becomes
 # Some(x), x in [..] becomes comparisons) and keeps what it learns per
 # node, by its id. The parser's tree (ast.indy) is turned into these
 # nodes when a function is first checked.
 #
 # A node keeps its children in slots a to c and its lists in list and
-# list2; the accessors below name them as the JavaScript keys do.
+# list2; the accessors below name them.
 from ast import Span, Expr, Stmt, Block, Pattern, Part, Arm, Param, Format, ForHeader, FnDef
 import ast
 from types import Type
@@ -103,8 +103,8 @@ pub struct Node
   a: Node? = None
   b: Node? = None
   c: Node? = None
-  list: List[Node] = List[Node]()
-  list2: List[Node] = List[Node]()
+  list: List[Node] = []
+  list2: List[Node] = []
   # A let's names, a variant pattern's bindings.
   names: List[string]? = None
   # nameSpan, baseSpan, labelSpan.
@@ -116,7 +116,7 @@ pub struct Node
   format: Format? = None
   # In: whether items were written (x in [..]) rather than a collection.
   has_items: bool = false
-  # What checking learns, as the JavaScript checker keeps it on the node:
+  # What checking learns, kept on the node:
   # a generic function used as a value (fnInstance),
   fn_instance: FuncInfo? = None
   # the variant a member names ($variant), and a pattern's (variant),
@@ -152,10 +152,10 @@ pub struct VariantRef
   variant: VariantInfo?
   template: StructInfo? = None
   variant_name: string = ""
-  fields: List[ast.FieldDef] = List[ast.FieldDef]()
+  fields: List[ast.FieldDef] = []
   span: Span = 0
   # The values, in field order, once checked.
-  args: List[Node] = List[Node]()
+  args: List[Node] = []
 
 # How ? turns one error into another: into text, or into the variant of an
 # enum that holds one.
@@ -528,7 +528,7 @@ pub fn pattern_node(p: Pattern) -> Node
       # flag2: an if let's name, for the message when the value is no Option.
       let n = make(K.PVariant, s)
       n.name = "Some"
-      n.names = [name].to_list()
+      n.names = [name]
       n.flag2 = true
       return n
 

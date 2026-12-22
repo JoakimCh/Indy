@@ -1,5 +1,4 @@
-# The optimizer's passes over a module's functions:
-# src/compiler/optimize.js in Indy. Small functions are copied into their
+# The optimizer's passes over a module's functions. Small functions are copied into their
 # callers, structs that never leave a function become locals, multiplying
 # by a constant becomes shifts, and a function that returns a small struct
 # it has just made returns the numbers instead.
@@ -39,8 +38,8 @@ fn x_name(ins: Ins) -> string
 
 # How often each function is called, and which are taken as values.
 struct CallSites
-  calls: Map[string, i32] = Map[string, i32]()
-  taken: Set[string] = Set[string]()
+  calls: Map[string, i32] = Map()
+  taken: Set[string] = Set()
 
 fn call_sites(functions: List[Func]) -> CallSites
   let out = CallSites()
@@ -53,7 +52,7 @@ fn call_sites(functions: List[Func]) -> CallSites
   out
 
 # The Wasm number kind of a type: "i32", "i64", "f32", "f64", or another
-# kind's name (src/compiler/types.js wasmKind).
+# kind's name.
 fn wasm_kind(t: Type) -> string
   match t
     I32, U32, Bool, Enum(_) => "i32"
@@ -122,16 +121,10 @@ fn callee_of(f: Func) -> Callee
   Callee(f.name, f.params.len, f.body, f.all_locals[0..f.all_locals.len], f.return_type)
 
 fn calls_itself(f: Func) -> bool
-  for ins in f.body
-    if ins.op == OP_CALL and x_name(ins) == f.name
-      return true
-  false
+  f.body.any(fn(ins) => ins.op == OP_CALL and x_name(ins) == f.name)
 
 fn has_loop(body: List[Ins]) -> bool
-  for ins in body
-    if ins.op == OP_LOOP
-      return true
-  false
+  body.any(fn(ins) => ins.op == OP_LOOP)
 
 fn inlinable(f: Func) -> bool
   if f.body.len == 0 or f.opaque or f.extra_results.len > 0
@@ -220,9 +213,8 @@ fn small_enough(f: Func, sites: CallSites, roots: Set[string]) -> bool
 fn waits_for_callees(f: Func, candidates: Map[string, Callee]) -> bool
   for ins in f.body
     if ins.op == OP_CALL
-      if let c = candidates.find(x_name(ins))
-        if not c.single
-          return true
+      if let c = candidates.find(x_name(ins)) and not c.single
+        return true
   false
 
 fn expand_inline(caller: Func, callee: Callee) -> List[Ins]
@@ -239,7 +231,7 @@ fn expand_inline(caller: Func, callee: Callee) -> List[Ins]
   while i >= 0
     seq.push(Ins(OP_LOCAL_SET, map[i]))
     i -= 1
-  seq.extend(zero_inits(callee.body, callee.params, callee.all_locals, map) ?? List[Ins]())
+  seq.extend(zero_inits(callee.body, callee.params, callee.all_locals, map) ?? [])
   seq.push(Ins(OP_BLOCK))
   mut depth = 1
   for ins in callee.body
@@ -438,7 +430,7 @@ fn is_struct_local(t: Type) -> bool
 struct Info
   type_idx: i32 = -1
   bad: bool = false
-  copies: Set[i32] = Set[i32]()
+  copies: Set[i32] = Set()
 
 struct FieldLocal
   index: i32
@@ -594,10 +586,7 @@ fn get_field(out: List[Ins], fl: FieldLocal)
 
 # Whether some struct extends the one at idx.
 fn extended(heap_types: List[HeapType], idx: i32) -> bool
-  for h in heap_types
-    if h.supertype == idx
-      return true
-  false
+  heap_types.any(fn(h) => h.supertype == idx)
 
 # ---- Returning fields
 #
@@ -630,10 +619,7 @@ fn exits_of(body: List[Ins]) -> List[Exit]
   out
 
 fn struct_index(heap_types: List[HeapType], name: string) -> i32
-  for i, h in heap_types
-    if h.kind == HeapKind.STRUCT and h.name == name
-      return i
-  -1
+  heap_types.find_index(fn(h) => h.kind == HeapKind.STRUCT and h.name == name)
 
 fn numbers(t: Type) -> bool
   if is_ref_type(t)
@@ -696,10 +682,7 @@ fn qualifies(f: Func, returning: Map[string, i32]) -> bool
   true
 
 fn calls_returning(f: Func, returning: Map[string, i32]) -> bool
-  for ins in f.body
-    if ins.op == OP_CALL and returning.has(x_name(ins))
-      return true
-  false
+  f.body.any(fn(ins) => ins.op == OP_CALL and returning.has(x_name(ins)))
 
 fn return_fields(functions: List[Func], heap_types: List[HeapType], roots: Set[string]) -> List[Func]
   let taken = Set[string]()

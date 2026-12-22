@@ -1,5 +1,5 @@
 # Tidies a function's instructions after inlining and unrolling have had
-# their way with it: src/compiler/cleanup.js in Indy. It folds constants,
+# their way with it. It folds constants,
 # forwards locals that are set once, drops values nobody reads, removes
 # code that cannot run, unwraps blocks nothing branches to, and drops
 # locals nothing uses.
@@ -38,7 +38,7 @@ fn const_i32(ins: Ins) -> i32
 pub fn x_ints(ins: Ins) -> List[i32]
   match ins.x
     Ints(values) => values
-    _ => List[i32]()
+    _ => []
 
 pub fn int_ins(op: i32, value: i64, pos: Pos?) -> Ins
   Ins(op, 0, 0, X.Int(value), pos)
@@ -322,6 +322,7 @@ fn pure_effect(ins: Ins) -> (i32, i32)
   if ins.op == OP_SELECT
     match ins.x
       NoX, Name(_) => return (3, 1)
+      _ => pass
   (-1, 0)
 
 # Drops the value on top of the stack: removes the code that made it when
@@ -370,11 +371,10 @@ fn peephole(body: List[Ins], dead: i32[]) -> List[Ins]?
             out.push(int_ins(OP_I32_CONST, i64(value), ins.pos))
             changed = true
             continue
-        if let Some(id) = identity_i32(op)
-          if id == const_i32(b)
-            cut(out, n - 1)
-            changed = true
-            continue
+        if let Some(id) = identity_i32(op) and id == const_i32(b)
+          cut(out, n - 1)
+          changed = true
+          continue
         if op == OP_I32_EQ or op == OP_I32_NE
           # x == 1 for an x that is 0 or 1 is x itself; x == 0 is eqz x.
           let c = const_i32(b)
@@ -404,11 +404,10 @@ fn peephole(body: List[Ins], dead: i32[]) -> List[Ins]?
             out.push(int_ins(OP_I32_CONST, i64(bit(compare_i64(op, x_int(a), x_int(b)))), ins.pos))
             changed = true
             continue
-        if let Some(id) = identity_i64(op)
-          if id == x_int(b)
-            cut(out, n - 1)
-            changed = true
-            continue
+        if let Some(id) = identity_i64(op) and id == x_int(b)
+          cut(out, n - 1)
+          changed = true
+          continue
     elif rule == P_UN32
       if b_op == OP_I32_CONST
         cut(out, n - 1)
@@ -481,7 +480,7 @@ struct Node
   # Its number in the function: == asks whether two are one construct.
   id: i32
   head: Ins?
-  arm: List[Item] = List[Item]()
+  arm: List[Item] = []
   alt: List[Item]? = null
   else_ins: Ins? = null
   end_ins: Ins? = null
@@ -621,6 +620,7 @@ fn forget(items: List[Item], start: i32)
         forget(node.arm, 0)
         if let alt = node.alt
           forget(alt, 0)
+      _ => pass
 
 # How many branches in items go to node.
 fn branches_to(items: List[Item], node: Node) -> i32
@@ -638,6 +638,7 @@ fn branches_to(items: List[Item], node: Node) -> i32
         n += branches_to(inner.arm, node)
         if let alt = inner.alt
           n += branches_to(alt, node)
+      _ => pass
   n
 
 struct Count
@@ -670,10 +671,9 @@ fn clean_arm(items: List[Item], owner: Node, edits: Count) -> List[Item]
         out.pop()
         owner.targets -= 1
         edits.n += 1
-    elif let Plain(ins) = last
-      if owner.head == null and ins.op == OP_RETURN
-        out.pop()
-        edits.n += 1
+    elif let Plain(ins) = last and owner.head == null and ins.op == OP_RETURN
+      out.pop()
+      edits.n += 1
   out
 
 fn has_x(ins: Ins) -> bool
@@ -698,32 +698,30 @@ fn clean_construct(item: Item, node: Node, out: List[Item], edits: Count)
     return
   # if
   if out.len > 0
-    if let Plain(cond) = out[out.len - 1]
-      if cond.op == OP_I32_CONST
-        let taken = const_i32(cond) != 0
-        let none = List[Item]()
-        let arm = if taken then node.arm else node.alt ?? none
-        let other = if taken then node.alt ?? none else node.arm
-        edits.n += 1
-        if node.targets == branches_to(other, node)
-          forget(other, 0)
-          out.pop()
-          out.extend(arm)
-          return
-        if not valued
-          forget(other, 0)
-          out.pop()
-          node.head = Ins(OP_BLOCK, pos: head.pos)
-          node.arm = arm
-          node.alt = null
-          node.else_ins = null
-          out.push(item)
-          return
-  if not valued
-    if let alt = node.alt
-      if alt.len == 0
+    if let Plain(cond) = out[out.len - 1] and cond.op == OP_I32_CONST
+      let taken = const_i32(cond) != 0
+      let none = List[Item]()
+      let arm = if taken then node.arm else node.alt ?? none
+      let other = if taken then node.alt ?? none else node.arm
+      edits.n += 1
+      if node.targets == branches_to(other, node)
+        forget(other, 0)
+        out.pop()
+        out.extend(arm)
+        return
+      if not valued
+        forget(other, 0)
+        out.pop()
+        node.head = Ins(OP_BLOCK, pos: head.pos)
+        node.arm = arm
         node.alt = null
-        edits.n += 1
+        node.else_ins = null
+        out.push(item)
+        return
+  if not valued
+    if let alt = node.alt and alt.len == 0
+      node.alt = null
+      edits.n += 1
     if node.arm.len == 0
       if let alt = node.alt
         edits.n += 1
@@ -908,10 +906,9 @@ fn forward_locals(f: Func) -> bool
       mut carried = false
       mut a = arm_of[g]
       while a != home and a > 0
-        if let writes = arms[a].loop_writes
-          if writes.has(local)
-            carried = true
-            break
+        if let writes = arms[a].loop_writes and writes.has(local)
+          carried = true
+          break
         a = arms[a].parent
       if carried
         break
@@ -1008,7 +1005,7 @@ fn drop_zero_inits(f: Func)
   f.body = out
 
 # The Wasm number type locals of a type are kept in, which locals of the
-# same one may share; "" for any other (src/compiler/lower.js wasmValType).
+# same one may share; "" for any other.
 pub fn slot_type(t: Type) -> string
   match repr_type(t)
     I32, U32, Bool, View(_, _), Enum(_) => "i32"
@@ -1069,7 +1066,7 @@ fn coalesce_locals(f: Func)
   let stack = List[i32]()
   let occurrences = List[List[i32]]()
   for _ in 0..n
-    occurrences.push(List[i32]())
+    occurrences.push([])
   # Accesses between two changes of the stack share one copy of it.
   mut shared = none
   mut is_shared = false
@@ -1136,14 +1133,13 @@ fn coalesce_locals(f: Func)
       if busy[k].end < r.start
         let done = busy.remove(k)
         if not free.has(done.key)
-          free[done.key] = List[i32]()
+          free[done.key] = []
         free[done.key].push(done.slot)
       k -= 1
     mut slot = r.local
     if r.start >= 0
-      if let slots = free.find(r.key)
-        if slots.len > 0
-          slot = slots.remove(0)
+      if let slots = free.find(r.key) and slots.len > 0
+        slot = slots.remove(0)
     slot_of[r.local] = slot
     busy.push(Busy(r.end, slot, r.key))
   mut moved = false

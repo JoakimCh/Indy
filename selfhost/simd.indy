@@ -1,6 +1,5 @@
-# The SIMD builtins, as src/compiler/simd.js has them: 128-bit vectors in
-# six shapes, and masks, which hold the result of comparing two vectors
-# lane by lane.
+# The SIMD builtins: 128-bit vectors in six shapes, and masks, which hold the
+# result of comparing two vectors lane by lane.
 from types import Type
 
 pub struct SimdSpec
@@ -11,7 +10,7 @@ pub struct SimdSpec
   # Loads and stores: the lanes, and the slices they take.
   loads: bool = false
   lanes: i32 = 0
-  slices: List[string] = List[string]()
+  slices: List[string] = []
   # extract_lane and replace_lane: the lane is a literal.
   lane: bool = false
   any_vector: bool = false
@@ -34,7 +33,7 @@ pub fn shapes() -> List[Shape]
     Shape("i64x2", 2, Type.I64, "mask64x2", false, ["i64", "u64"]),
     Shape("i16x8", 8, Type.I32, "mask16x8", false, ["i16", "u16"]),
     Shape("i8x16", 16, Type.I32, "mask8x16", false, ["i8", "u8"]),
-  ].to_list()
+  ]
 
 pub fn shape_mask(shape: string) -> string
   for s in shapes()
@@ -66,21 +65,21 @@ fn shape_builtins(table: Map[string, SimdSpec], info: Shape)
   let mask = vec(info.mask)
   let scalar = info.scalar
   let int = not info.float
-  let unary = fn(name: string, op: string) => add(table, "\{shape}_\{name}", op, [v].to_list(), v)
-  let binary = fn(name: string, op: string, result: Type) => add(table, "\{shape}_\{name}", op, [v, v].to_list(), result)
-  table["\{shape}_load"] = SimdSpec("v128.load", [Type.Slice(info.slices[0], ""), Type.I32].to_list(), v, loads: true, lanes: info.lanes, slices: info.slices)
-  table["\{shape}_store"] = SimdSpec("v128.store", [Type.Slice(info.slices[0], ""), Type.I32, v].to_list(), Type.Void, loads: true, lanes: info.lanes, slices: info.slices)
-  add(table, "\{shape}_splat", "\{shape}.splat", [scalar].to_list(), v)
+  let unary = fn(name: string, op: string) => add(table, "\{shape}_\{name}", op, [v], v)
+  let binary = fn(name: string, op: string, result: Type) => add(table, "\{shape}_\{name}", op, [v, v], result)
+  table["\{shape}_load"] = SimdSpec("v128.load", [Type.Slice(info.slices[0], ""), Type.I32], v, loads: true, lanes: info.lanes, slices: info.slices)
+  table["\{shape}_store"] = SimdSpec("v128.store", [Type.Slice(info.slices[0], ""), Type.I32, v], Type.Void, loads: true, lanes: info.lanes, slices: info.slices)
+  add(table, "\{shape}_splat", "\{shape}.splat", [scalar], v)
   # i8x16 and i16x8 lanes are narrower than an i32: extract sign-extends,
   # or with _u does not.
-  let narrow = shape == "i8x16" or shape == "i16x8"
-  table["\{shape}_extract_lane"] = SimdSpec("\{shape}.extract_lane" + (if narrow then "_s" else ""), [v, Type.I32].to_list(), scalar, lane: true, lanes: info.lanes)
+  let narrow = shape in ["i8x16", "i16x8"]
+  table["\{shape}_extract_lane"] = SimdSpec("\{shape}.extract_lane" + (if narrow then "_s" else ""), [v, Type.I32], scalar, lane: true, lanes: info.lanes)
   if narrow
-    table["\{shape}_extract_lane_u"] = SimdSpec("\{shape}.extract_lane_u", [v, Type.I32].to_list(), scalar, lane: true, lanes: info.lanes)
-  table["\{shape}_replace_lane"] = SimdSpec("\{shape}.replace_lane", [v, Type.I32, scalar].to_list(), v, lane: true, lanes: info.lanes)
-  add(table, "\{shape}_select", "v128.bitselect", [v, v, mask].to_list(), v)
+    table["\{shape}_extract_lane_u"] = SimdSpec("\{shape}.extract_lane_u", [v, Type.I32], scalar, lane: true, lanes: info.lanes)
+  table["\{shape}_replace_lane"] = SimdSpec("\{shape}.replace_lane", [v, Type.I32, scalar], v, lane: true, lanes: info.lanes)
+  add(table, "\{shape}_select", "v128.bitselect", [v, v, mask], v)
   # The same 128 bits, read as this shape.
-  table["\{shape}_bits"] = SimdSpec("", [v].to_list(), v, any_vector: true)
+  table["\{shape}_bits"] = SimdSpec("", [v], v, any_vector: true)
   binary("add", "\{shape}.add", v)
   binary("sub", "\{shape}.sub", v)
   if shape != "i8x16"
@@ -105,7 +104,7 @@ fn shape_builtins(table: Map[string, SimdSpec], info: Shape)
     binary("and_not", "v128.andnot", v)
     unary("not", "v128.not")
     for (name, op) in [("shl", "shl"), ("shr", "shr_s"), ("shr_u", "shr_u")]
-      add(table, "\{shape}_\{name}", "\{shape}.\{op}", [v, Type.I32].to_list(), v)
+      add(table, "\{shape}_\{name}", "\{shape}.\{op}", [v, Type.I32], v)
     for op in ["lt", "le", "gt", "ge"]
       binary(op, "\{shape}.\{op}_s", mask)
       if shape != "i64x2"
@@ -115,8 +114,8 @@ fn shape_builtins(table: Map[string, SimdSpec], info: Shape)
         binary(op, "\{shape}.\{op}_s", v)
         binary("\{op}_u", "\{shape}.\{op}_u", v)
     # Every lane at once: are all non-zero, and the sign bit of each.
-    add(table, "\{shape}_all_true", "\{shape}.all_true", [v].to_list(), Type.Bool)
-    add(table, "\{shape}_bitmask", "\{shape}.bitmask", [v].to_list(), Type.I32)
+    add(table, "\{shape}_all_true", "\{shape}.all_true", [v], Type.Bool)
+    add(table, "\{shape}_bitmask", "\{shape}.bitmask", [v], Type.I32)
   if narrow
     # Saturating arithmetic stops at the ends of the lane's range.
     binary("add_sat", "\{shape}.add_sat_s", v)
@@ -126,7 +125,7 @@ fn shape_builtins(table: Map[string, SimdSpec], info: Shape)
     binary("avgr_u", "\{shape}.avgr_u", v)
 
 fn widenings() -> List[(string, string)]
-  [("i16x8", "i8x16"), ("i32x4", "i16x8"), ("i64x2", "i32x4")].to_list()
+  [("i16x8", "i8x16"), ("i32x4", "i16x8"), ("i64x2", "i32x4")]
 
 fn simd_builtins() -> Map[string, SimdSpec]
   let table = Map[string, SimdSpec]()
@@ -136,80 +135,80 @@ fn simd_builtins() -> Map[string, SimdSpec]
   # lanes from two vectors of wider ones, saturating.
   for (wide, narrow) in widenings()
     for half in ["low", "high"]
-      add(table, "\{wide}_extend_\{half}", "\{wide}.extend_\{half}_\{narrow}_s", [vec(narrow)].to_list(), vec(wide))
-      add(table, "\{wide}_extend_\{half}_u", "\{wide}.extend_\{half}_\{narrow}_u", [vec(narrow)].to_list(), vec(wide))
+      add(table, "\{wide}_extend_\{half}", "\{wide}.extend_\{half}_\{narrow}_s", [vec(narrow)], vec(wide))
+      add(table, "\{wide}_extend_\{half}_u", "\{wide}.extend_\{half}_\{narrow}_u", [vec(narrow)], vec(wide))
     if wide != "i64x2"
-      add(table, "\{narrow}_narrow", "\{narrow}.narrow_\{wide}_s", [vec(wide), vec(wide)].to_list(), vec(narrow))
-      add(table, "\{narrow}_narrow_u", "\{narrow}.narrow_\{wide}_u", [vec(wide), vec(wide)].to_list(), vec(narrow))
+      add(table, "\{narrow}_narrow", "\{narrow}.narrow_\{wide}_s", [vec(wide), vec(wide)], vec(narrow))
+      add(table, "\{narrow}_narrow_u", "\{narrow}.narrow_\{wide}_u", [vec(wide), vec(wide)], vec(narrow))
   let b8 = vec("i8x16")
   let h8 = vec("i16x8")
   let w4 = vec("i32x4")
   let f4 = vec("f32x4")
   let d2 = vec("f64x2")
-  add(table, "i8x16_popcnt", "i8x16.popcnt", [b8].to_list(), b8)
+  add(table, "i8x16_popcnt", "i8x16.popcnt", [b8], b8)
   # Multiplies 16-bit lanes and adds each pair: four 32-bit sums.
-  add(table, "i32x4_dot_i16x8", "i32x4.dot_i16x8_s", [h8, h8].to_list(), w4)
+  add(table, "i32x4_dot_i16x8", "i32x4.dot_i16x8_s", [h8, h8], w4)
   # A byte from a, or from b for 16 to 31, for each of the 16 lanes.
   let shuffle_params = [b8, b8].to_list()
   for _ in 0..16
     shuffle_params.push(Type.I32)
   table["i8x16_shuffle"] = SimdSpec("i8x16.shuffle", shuffle_params, b8, shuffle: true)
-  add(table, "i8x16_swizzle", "i8x16.swizzle", [b8, b8].to_list(), b8)
+  add(table, "i8x16_swizzle", "i8x16.swizzle", [b8, b8], b8)
   # Between float and integer lanes, and between the two float shapes.
-  add(table, "f32x4_convert_i32x4", "f32x4.convert_i32x4_s", [w4].to_list(), f4)
-  add(table, "f32x4_convert_i32x4_u", "f32x4.convert_i32x4_u", [w4].to_list(), f4)
-  add(table, "i32x4_trunc_sat_f32x4", "i32x4.trunc_sat_f32x4_s", [f4].to_list(), w4)
-  add(table, "i32x4_trunc_sat_f32x4_u", "i32x4.trunc_sat_f32x4_u", [f4].to_list(), w4)
-  add(table, "f64x2_convert_low_i32x4", "f64x2.convert_low_i32x4_s", [w4].to_list(), d2)
-  add(table, "f64x2_promote_low_f32x4", "f64x2.promote_low_f32x4", [f4].to_list(), d2)
-  add(table, "f32x4_demote_f64x2", "f32x4.demote_f64x2_zero", [d2].to_list(), f4)
+  add(table, "f32x4_convert_i32x4", "f32x4.convert_i32x4_s", [w4], f4)
+  add(table, "f32x4_convert_i32x4_u", "f32x4.convert_i32x4_u", [w4], f4)
+  add(table, "i32x4_trunc_sat_f32x4", "i32x4.trunc_sat_f32x4_s", [f4], w4)
+  add(table, "i32x4_trunc_sat_f32x4_u", "i32x4.trunc_sat_f32x4_u", [f4], w4)
+  add(table, "f64x2_convert_low_i32x4", "f64x2.convert_low_i32x4_s", [w4], d2)
+  add(table, "f64x2_promote_low_f32x4", "f64x2.promote_low_f32x4", [f4], d2)
+  add(table, "f32x4_demote_f64x2", "f32x4.demote_f64x2_zero", [d2], f4)
   # Products of the low or high half of two narrower vectors, and the sums
   # of neighboring lanes, at the wider width.
   for (wide, narrow) in widenings()
     for half in ["low", "high"]
-      add(table, "\{wide}_extmul_\{half}", "\{wide}.extmul_\{half}_\{narrow}_s", [vec(narrow), vec(narrow)].to_list(), vec(wide))
-      add(table, "\{wide}_extmul_\{half}_u", "\{wide}.extmul_\{half}_\{narrow}_u", [vec(narrow), vec(narrow)].to_list(), vec(wide))
+      add(table, "\{wide}_extmul_\{half}", "\{wide}.extmul_\{half}_\{narrow}_s", [vec(narrow), vec(narrow)], vec(wide))
+      add(table, "\{wide}_extmul_\{half}_u", "\{wide}.extmul_\{half}_\{narrow}_u", [vec(narrow), vec(narrow)], vec(wide))
     if wide != "i64x2"
-      add(table, "\{wide}_extadd_pairwise", "\{wide}.extadd_pairwise_\{narrow}_s", [vec(narrow)].to_list(), vec(wide))
-      add(table, "\{wide}_extadd_pairwise_u", "\{wide}.extadd_pairwise_\{narrow}_u", [vec(narrow)].to_list(), vec(wide))
+      add(table, "\{wide}_extadd_pairwise", "\{wide}.extadd_pairwise_\{narrow}_s", [vec(narrow)], vec(wide))
+      add(table, "\{wide}_extadd_pairwise_u", "\{wide}.extadd_pairwise_\{narrow}_u", [vec(narrow)], vec(wide))
   # Fixed-point multiply of Q15 numbers, rounding and saturating.
-  add(table, "i16x8_q15mulr_sat", "i16x8.q15mulr_sat_s", [h8, h8].to_list(), h8)
-  add(table, "i32x4_trunc_sat_f64x2", "i32x4.trunc_sat_f64x2_s_zero", [d2].to_list(), w4)
-  add(table, "i32x4_trunc_sat_f64x2_u", "i32x4.trunc_sat_f64x2_u_zero", [d2].to_list(), w4)
-  add(table, "f64x2_convert_low_i32x4_u", "f64x2.convert_low_i32x4_u", [w4].to_list(), d2)
+  add(table, "i16x8_q15mulr_sat", "i16x8.q15mulr_sat_s", [h8, h8], h8)
+  add(table, "i32x4_trunc_sat_f64x2", "i32x4.trunc_sat_f64x2_s_zero", [d2], w4)
+  add(table, "i32x4_trunc_sat_f64x2_u", "i32x4.trunc_sat_f64x2_u_zero", [d2], w4)
+  add(table, "f64x2_convert_low_i32x4_u", "f64x2.convert_low_i32x4_u", [w4], d2)
   # b < a ? b : a, the way C and JavaScript code often writes min.
   for shape in ["f32x4", "f64x2"]
-    add(table, "\{shape}_pmin", "\{shape}.pmin", [vec(shape), vec(shape)].to_list(), vec(shape))
-    add(table, "\{shape}_pmax", "\{shape}.pmax", [vec(shape), vec(shape)].to_list(), vec(shape))
+    add(table, "\{shape}_pmin", "\{shape}.pmin", [vec(shape), vec(shape)], vec(shape))
+    add(table, "\{shape}_pmax", "\{shape}.pmax", [vec(shape), vec(shape)], vec(shape))
   # Relaxed SIMD: each is faster than its exact twin on some machine, and
   # its result for some inputs depends on the machine.
   for shape in ["f32x4", "f64x2"]
     let v = vec(shape)
-    relaxed(table, "\{shape}_relaxed_fma", "\{shape}.relaxed_madd", [v, v, v].to_list(), v)
-    relaxed(table, "\{shape}_relaxed_fnma", "\{shape}.relaxed_nmadd", [v, v, v].to_list(), v)
-    relaxed(table, "\{shape}_relaxed_min", "\{shape}.relaxed_min", [v, v].to_list(), v)
-    relaxed(table, "\{shape}_relaxed_max", "\{shape}.relaxed_max", [v, v].to_list(), v)
+    relaxed(table, "\{shape}_relaxed_fma", "\{shape}.relaxed_madd", [v, v, v], v)
+    relaxed(table, "\{shape}_relaxed_fnma", "\{shape}.relaxed_nmadd", [v, v, v], v)
+    relaxed(table, "\{shape}_relaxed_min", "\{shape}.relaxed_min", [v, v], v)
+    relaxed(table, "\{shape}_relaxed_max", "\{shape}.relaxed_max", [v, v], v)
   # Lanes of a mask are all ones or all zeros, so these select exactly like _select.
   for (shape, op) in [("i8x16", "i8x16"), ("i16x8", "i16x8"), ("i32x4", "i32x4"), ("i64x2", "i64x2"), ("f32x4", "i32x4"), ("f64x2", "i64x2")]
-    relaxed(table, "\{shape}_relaxed_select", "\{op}.relaxed_laneselect", [vec(shape), vec(shape), vec(shape_mask(shape))].to_list(), vec(shape))
-  relaxed(table, "i8x16_relaxed_swizzle", "i8x16.relaxed_swizzle", [b8, b8].to_list(), b8)
-  relaxed(table, "i32x4_relaxed_trunc_f32x4", "i32x4.relaxed_trunc_f32x4_s", [f4].to_list(), w4)
-  relaxed(table, "i32x4_relaxed_trunc_f32x4_u", "i32x4.relaxed_trunc_f32x4_u", [f4].to_list(), w4)
-  relaxed(table, "i32x4_relaxed_trunc_f64x2", "i32x4.relaxed_trunc_f64x2_s_zero", [d2].to_list(), w4)
-  relaxed(table, "i32x4_relaxed_trunc_f64x2_u", "i32x4.relaxed_trunc_f64x2_u_zero", [d2].to_list(), w4)
-  relaxed(table, "i16x8_relaxed_q15mulr", "i16x8.relaxed_q15mulr_s", [h8, h8].to_list(), h8)
-  relaxed(table, "i16x8_relaxed_dot_i8x16", "i16x8.relaxed_dot_i8x16_i7x16_s", [b8, b8].to_list(), h8)
-  relaxed(table, "i32x4_relaxed_dot_i8x16_add", "i32x4.relaxed_dot_i8x16_i7x16_add_s", [b8, b8, w4].to_list(), w4)
+    relaxed(table, "\{shape}_relaxed_select", "\{op}.relaxed_laneselect", [vec(shape), vec(shape), vec(shape_mask(shape))], vec(shape))
+  relaxed(table, "i8x16_relaxed_swizzle", "i8x16.relaxed_swizzle", [b8, b8], b8)
+  relaxed(table, "i32x4_relaxed_trunc_f32x4", "i32x4.relaxed_trunc_f32x4_s", [f4], w4)
+  relaxed(table, "i32x4_relaxed_trunc_f32x4_u", "i32x4.relaxed_trunc_f32x4_u", [f4], w4)
+  relaxed(table, "i32x4_relaxed_trunc_f64x2", "i32x4.relaxed_trunc_f64x2_s_zero", [d2], w4)
+  relaxed(table, "i32x4_relaxed_trunc_f64x2_u", "i32x4.relaxed_trunc_f64x2_u_zero", [d2], w4)
+  relaxed(table, "i16x8_relaxed_q15mulr", "i16x8.relaxed_q15mulr_s", [h8, h8], h8)
+  relaxed(table, "i16x8_relaxed_dot_i8x16", "i16x8.relaxed_dot_i8x16_i7x16_s", [b8, b8], h8)
+  relaxed(table, "i32x4_relaxed_dot_i8x16_add", "i32x4.relaxed_dot_i8x16_i7x16_add_s", [b8, b8, w4], w4)
   # Masks combine lane by lane; any and all ask about every lane together.
   for name in ["mask64x2", "mask32x4", "mask16x8", "mask8x16"]
     let mask = vec(name)
     let (all_true, bitmask) = mask_ops(name)
-    add(table, "\{name}_and", "v128.and", [mask, mask].to_list(), mask)
-    add(table, "\{name}_or", "v128.or", [mask, mask].to_list(), mask)
-    add(table, "\{name}_not", "v128.not", [mask].to_list(), mask)
-    add(table, "\{name}_any", "v128.any_true", [mask].to_list(), Type.Bool)
-    add(table, "\{name}_all", all_true, [mask].to_list(), Type.Bool)
-    add(table, "\{name}_bitmask", bitmask, [mask].to_list(), Type.I32)
+    add(table, "\{name}_and", "v128.and", [mask, mask], mask)
+    add(table, "\{name}_or", "v128.or", [mask, mask], mask)
+    add(table, "\{name}_not", "v128.not", [mask], mask)
+    add(table, "\{name}_any", "v128.any_true", [mask], Type.Bool)
+    add(table, "\{name}_all", all_true, [mask], Type.Bool)
+    add(table, "\{name}_bitmask", bitmask, [mask], Type.I32)
   table
 
 pub mut SIMD_BUILTINS: Map[string, SimdSpec] = simd_builtins()
@@ -227,9 +226,8 @@ pub fn vector_operator(op: string, t: Type) -> string
     _ => ""
   if name.len == 0
     return ""
-  if let builtin = SIMD_BUILTINS.find("\{kind_of(t)}_\{name}")
-    if builtin.params.len == 2
-      return builtin.op
+  if let builtin = SIMD_BUILTINS.find("\{kind_of(t)}_\{name}") and builtin.params.len == 2
+    return builtin.op
   ""
 
 fn kind_of(t: Type) -> string
