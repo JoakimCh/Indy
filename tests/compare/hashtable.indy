@@ -1,0 +1,64 @@
+# A hash table with open addressing, in linear memory. Twin of hashtable.c.
+memory 34
+
+const KEY: i32 = 0
+const OUTPUT: i32 = 64
+const INPUT: i32 = 4096
+const KEYS: i32 = 1056768
+const COUNTS: i32 = 1581056
+const BITS = 17
+const SLOTS = 1 << BITS
+const MASK: u32 = 131071
+
+export fn key_ptr() -> i32 => KEY
+
+export fn output_ptr() -> i32 => OUTPUT
+
+export fn input_ptr() -> i32 => INPUT
+
+fn home(key: u32) -> u32 => key * 0x9E37_79B1 >> u32(32 - BITS)
+
+# The slot that has the key, or the empty one where it would go. A count of 0
+# is an empty slot.
+fn find(key: u32) -> i32
+  let keys = view_u32(KEYS), counts = view_u32(COUNTS)
+  mut at = home(key)
+  while counts[i32(at)] != 0 and keys[i32(at)] != key
+    at = at + 1 & MASK
+  i32(at)
+
+# Empties a slot, and moves back those after it that it kept from home.
+fn take_out(at: i32)
+  let keys = view_u32(KEYS), counts = view_u32(COUNTS)
+  mut hole = u32(at), next = u32(at)
+  while true
+    next = next + 1 & MASK
+    if counts[i32(next)] == 0
+      break
+    let from_home = next - home(keys[i32(next)]) & MASK
+    if from_home >= (next - hole & MASK)
+      keys[i32(hole)] = keys[i32(next)]
+      counts[i32(hole)] = counts[i32(next)]
+      hole = next
+  counts[i32(hole)] = 0
+
+export fn run(n: i32)
+  let input = view_u32(INPUT), keys = view_u32(KEYS), counts = view_u32(COUNTS)
+  mut used = 0
+  mut sum: u32 = 0
+  memory_fill(COUNTS, 0, SLOTS * 4)
+  for i in 0..n
+    let key = input[i], at = find(key)
+    if counts[at] == 0
+      keys[at] = key
+      used += 1
+    counts[at] += 1
+  for i in 0..n by 3
+    let at = find(input[i])
+    if counts[at] != 0
+      take_out(at)
+      used -= 1
+  for i in 0..n
+    sum = sum * 31 + counts[find(input[i])]
+  store_i32(OUTPUT, used)
+  store_u32(OUTPUT + 4, sum)

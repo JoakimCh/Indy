@@ -140,6 +140,23 @@ fn joined(a, b: List[Ins], op: Ins) -> List[Ins]
   out.push(op)
   out
 
+# Whether code ends by multiplying its value by a constant.
+fn is_scaled(code: List[Ins]) -> bool
+  code.len > 2 and code[code.len - 1].op in [OP_I32_MUL, OP_I32_SHL] and code[code.len - 2].op == OP_I32_CONST
+
+# The value of some code times a constant, as one multiplication.
+fn scaled(code: List[Ins], by: i32) -> List[Ins]
+  if code.len == 0
+    return code
+  let out = code.copy()
+  mut times = by
+  if is_scaled(code)
+    let last = out.pop(), k = i32(x_int(out.pop()))
+    times *= if last.op == OP_I32_MUL then k else 1 << k
+  out.push(int_ins(OP_I32_CONST, i64(times), null))
+  out.push(Ins(OP_I32_MUL))
+  out
+
 fn is_const(v: Val) -> bool => v.still.len == 0 and v.moving.len == 0
 
 fn Hoister.get(self, i: i32) -> Val
@@ -180,25 +197,28 @@ fn Hoister.binary(self, a, b: Val, ins: Ins, end: i32) -> Val
     return Val(a.start, end, joined(a.still, b.still, ins), level, a.cost + b.cost + (if both then CHEAP else 0), joined(a.moving, b.moving, ins), a.k + b.k, a.changed or b.changed)
   if op == OP_I32_SUB and is_const(b)
     return Val(..a, end: end, k: a.k - b.k)
+  if op == OP_I32_MUL and is_const(a) and not is_const(b)
+    return Val(..self.binary(b, a, ins, end), start: a.start, end: end, changed: true)
   if (op == OP_I32_MUL or op == OP_I32_SHL) and is_const(b)
     # Each part times the constant.
-    let by = fn(code: List[Ins]) -> List[Ins]
-      if code.len == 0
-        return code
-      let out = code.copy()
-      out.push(int_ins(OP_I32_CONST, i64(b.k), null))
-      out.push(ins)
-      out
-    return Val(a.start, end, by (a.still), a.level, a.cost + (if a.still.len > 0 then CHEAP else 0), by (a.moving), if op == OP_I32_MUL then a.k * b.k else a.k << b.k, a.changed)
+    let by = if op == OP_I32_MUL then b.k else 1 << b.k
+    let merged = a.k != 0 or is_scaled(a.still) or is_scaled(a.moving)
+    return Val(a.start, end, scaled(a.still, by), a.level, a.cost + (if a.still.len > 0 then CHEAP else 0), scaled(a.moving, by), a.k * by, a.changed or merged and not is_const(a))
   if a.moving.len == 0 and b.moving.len == 0
     let code = whole(a)
     code.extend(whole(b))
     code.push(ins)
     return Val(a.start, end, code, level, a.cost + b.cost + cost_of(op))
-  let code = self.settle(a)
+  # x * 2 * y is x * y * 2, to be joined with what that is multiplied by.
+  let factor = if op == OP_I32_MUL and a.still.len == 0 and a.k == 0 and is_scaled(a.moving) then a.moving[a.moving.len - 2] else null
+  let code = if factor != null then a.moving[0..a.moving.len - 2] else self.settle(a)
+  let times = if factor != null then a.moving[a.moving.len - 1] else null
   code.extend(self.settle(b))
   code.push(ins)
-  Val(a.start, end, moving: code, changed: a.changed or b.changed)
+  if factor != null and times != null
+    code.push(factor)
+    code.push(times)
+  Val(a.start, end, moving: code, changed: a.changed or b.changed or factor != null)
 
 fn Hoister.unary(self, a: Val, ins: Ins, end: i32) -> Val
   if a.moving.len == 0

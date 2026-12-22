@@ -16,7 +16,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import zlib from "node:zlib";
 import { compile, instantiateIndy } from "../../src/indy.js";
-import { compressLz4, editDistance, matmul, nbody, randomMatrices, randomNumbers, sampleText, similarTexts } from "./programs.mjs";
+import { blocks, compressLz4, countKeys, editDistance, fft, idct, matmul, nbody, queens, randomKeys, randomMatrices, randomNumbers, sampleText, similarTexts, waves } from "./programs.mjs";
 
 export const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
 export const compareDir = join(root, "tests/compare");
@@ -218,6 +218,28 @@ export const PROGRAMS = [
       return { input, arg: n, want: u32le(editDistance(input)) };
     },
   },
+  {
+    name: "hashtable", title: "Hash table, 100,000 keys", digest: 8, bench: 100000, sizes: [0, 1, 2, 3, 100, 5000, 100000],
+    job(n) {
+      const input = randomKeys(n);
+      return { input: bytesOf(input), arg: n, want: bytesOf(countKeys(input)) };
+    },
+  },
+  {
+    name: "fft", title: "FFT, 16,384 points", sized: true, bench: 16384, sizes: [1, 2, 4, 8, 256, 16384],
+    job(n) {
+      const input = waves(n);
+      return { input: bytesOf(input), arg: n, want: bytesOf(fft(input, n)) };
+    },
+  },
+  {
+    name: "idct", title: "JPEG blocks (IDCT), 512 × 512 pixels", sized: true, bench: 4096, sizes: [0, 1, 2, 50, 4096],
+    job(n) {
+      const input = blocks(n);
+      return { input: bytesOf(input), arg: n, want: idct(input) };
+    },
+  },
+  { name: "queens", title: "10 queens", digest: 4, bench: 10, sizes: [1, 2, 3, 4, 6, 8, 10], job: (n) => ({ input: new Uint8Array(0), arg: n, want: u32le(queens(n)) }) },
 ];
 
 /** The input for a case at a size, what to call run with, and the right result. */

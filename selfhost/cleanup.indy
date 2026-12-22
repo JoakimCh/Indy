@@ -442,6 +442,9 @@ fn peephole(body: List[Ins], dead: i32[]) -> List[Ins]?
         # Not zero is all it asks.
         cut(out, n - 2)
         changed = true
+      elif b_op == OP_I32_NE and a_op == OP_I32_CONST and const_i32(a) == 0
+        cut(out, n - 2)
+        changed = true
     elif rule == P_BR_IF
       if b_op == OP_I32_CONST
         cut(out, n - 1)
@@ -661,6 +664,8 @@ fn clean_arm(items: List[Item], owner: Node, edits: Count) -> List[Item]
     k += 1
     if let Construct(node) = item
       clean_construct(item, node, out, edits)
+    elif let Branch(br, target) = item and br.op == OP_BR_IF
+      jump_if(out, true, br, target, edits)
     else
       out.push(item)
       if ends_flow(item_op(item))
@@ -682,6 +687,56 @@ fn clean_arm(items: List[Item], owner: Node, edits: Count) -> List[Item]
       out.pop()
       edits.n += 1
   out
+
+# `if a then b else false`, a pair that both must hold (true), or
+# `if a then true else b`, of which one is enough (false).
+fn pair_of(node: Node) -> bool?
+  let head = node.head?, alt = node.alt?
+  if head.op != OP_IF or not has_x(head) or node.targets != 0
+    return null
+  if alt.len == 1 and let Plain(ins) = alt[0] and ins.op == OP_I32_CONST and const_i32(ins) == 0
+    return Some(true)
+  if node.arm.len == 1 and let Plain(ins) = node.arm[0] and ins.op == OP_I32_CONST and const_i32(ins) == 1
+    return Some(false)
+  null
+
+# Puts br in out, to jump if the value that out leaves is true, or false if
+# `on` is. Each half of an `and` or `or` jumps by itself, instead of the two
+# making a value to test.
+fn jump_if(out: List[Item], on: bool, br: Ins, target: Node, edits: Count)
+  mut when = on
+  mut n = out.len
+  while n > 0 and let Plain(ins) = out[n - 1] and ins.op == OP_I32_EQZ
+    when = not when
+    n -= 1
+  let to_value = if let h = target.head then has_x(h) else true
+  if n > 0 and let Construct(node) = out[n - 1] and let both = pair_of(node) and (both != when or not to_value)
+    edits.n += 1
+    while out.len >= n
+      out.pop()
+    let second = if both then node.arm else node.alt ?? node.arm
+    if both != when
+      # One half settles it: a and b is false if a is.
+      target.targets += 1
+      jump_if(out, when, br, target, edits)
+      join_arm(out, second)
+      jump_if(out, when, br, target, edits)
+      return
+    # Only if a goes the other way does b matter.
+    if not both
+      out.push(Item.Plain(Ins(OP_I32_EQZ)))
+    node.head = Ins(OP_IF, -1)
+    node.arm = second
+    node.alt = null
+    node.else_ins = null
+    jump_if(second, when, br, target, edits)
+    out.push(Item.Construct(node))
+    return
+  while out.len > n
+    out.pop()
+  if not when
+    out.push(Item.Plain(Ins(OP_I32_EQZ, pos: br.pos)))
+  out.push(Item.Branch(br, target))
 
 fn has_x(ins: Ins) -> bool => ins.x is not NoX
 
@@ -813,8 +868,9 @@ fn may_restructure(body: List[Ins]) -> bool
         return true
       if next == OP_BR and op_after(body, i + 2) == OP_END
         return true
+      # One that makes a value of `a or b`, for a jump, is told by its start.
       targets.push(0)
-      kinds.push(OP_IF)
+      kinds.push(if has_x(ins) and next == OP_I32_CONST and x_int(body[i + 1]) == 1 and op_after(body, i + 2) == OP_ELSE then -2 else OP_IF)
     elif op == OP_ELSE
       if kinds.len == 0 or next == OP_END
         return true
@@ -823,7 +879,9 @@ fn may_restructure(body: List[Ins]) -> bool
         return true
       let count = targets.pop()
       let kind = kinds.pop()
-      if count == 0 and kind != OP_IF
+      if count == 0 and kind != OP_IF and kind != -2
+        return true
+      if (next == OP_BR_IF or next == OP_I32_EQZ and op_after(body, i + 2) == OP_BR_IF) and (kind == -2 or kind == OP_IF and i > 1 and body[i - 1].op == OP_I32_CONST and x_int(body[i - 1]) == 0 and body[i - 2].op == OP_ELSE)
         return true
     elif op == OP_BR_TABLE
       for d in x_ints(ins)

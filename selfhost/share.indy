@@ -1,0 +1,391 @@
+# Addresses that differ by a constant are worked out once, and what has just
+# been read from memory is not read again.
+#
+# The address of each load and store is taken as a sum: locals times factors,
+# and a constant. The first of those with the same sum goes in a local, and
+# the others add to that what their constants differ by. Where memory has
+# already been used at the shared address, the difference goes into the
+# instruction, which costs nothing.
+#
+# What is known at some place holds from there to the end of the innermost
+# construct around it: a jump goes to the end of a construct, or back to the
+# start of a loop, where nothing is known.
+from types import Type
+from ops import *
+from ir import Ins, Local, Func
+from cleanup import x_int, int_ins
+from sink import Tree, operands_of, tree_of, stretch_ends
+
+# Sums of more parts than this are left alone.
+const MAX_PARTS = 6
+
+const NEVER = 1000000
+
+# An i32 as a sum. Each part has a name, such as "4" for local 4, or
+# "(100 4 7)" for the operation 100 on the locals 4 and 7.
+struct Sum
+  parts: Map[string, i32]
+  k: i32
+  # The locals that it depends on.
+  locals: List[i32] = []
+
+struct Use
+  tree: Tree
+  k: i32
+  # Whether memory was used at the shared address before this.
+  safe: bool = false
+
+struct Group
+  uses: List[Use]
+  # The locals that the sum depends on.
+  locals: List[i32]
+  # The local that has the shared address: the sum itself if that is one
+  # local, or else -1 until one is made.
+  base: i32
+  # The constant in the shared address.
+  k: i32
+  depth: i32
+  # How deep memory was first used at the shared address, or NEVER.
+  used: i32 = NEVER
+
+# What a local was set to.
+struct Def
+  sum: Sum
+  depth: i32
+
+# A load whose value is still what memory has.
+struct Loaded
+  tree: Tree
+  # The parts of its address, and the bytes from there that it read.
+  key: string
+  start, size: i32
+  locals: List[i32]
+  depth: i32
+
+struct Sharer
+  func: Func
+  # How many constructs are open.
+  depth: i32 = 0
+  # The sums that still have the value they had when they were first seen.
+  live: Map[string, Group] = Map()
+  # What locals were set to, for as long as that still has the same value.
+  defs: Map[i32, Def] = Map()
+  loads: Map[string, Loaded] = Map()
+  # Whether anything above depends on each local.
+  watched: i32[]
+  shared: bool = false
+
+fn times(s: Sum, by: i32) -> Sum
+  let parts = Map[string, i32]()
+  for name, factor in s.parts
+    if factor * by != 0
+      parts[name] = factor * by
+  Sum(parts, s.k * by, s.locals)
+
+fn joined(a, b: Sum) -> List[i32]
+  let out = a.locals.copy()
+  for x in b.locals
+    if not out.contains(x)
+      out.push(x)
+  out
+
+fn plus(a, b: Sum) -> Sum
+  let parts = a.parts.copy()
+  for name, factor in b.parts
+    let both = parts.get_or(name, 0) + factor
+    if both == 0
+      parts.remove(name)
+    else
+      parts[name] = both
+  Sum(parts, a.k + b.k, joined(a, b))
+
+fn key_of(s: Sum) -> string
+  let names = s.parts.keys()
+  names.sort()
+  mut key = ""
+  for name in names
+    key += "\{name}*\{s.parts[name]} "
+  key
+
+fn Sharer.sum_of(self, t: Tree) -> Sum?
+  let ins = t.ins, op = ins.op
+  if op == OP_I32_CONST
+    return Some(Sum(Map(), i32(x_int(ins))))
+  if op in [OP_LOCAL_GET, OP_LOCAL_TEE]
+    if let def = self.defs.find(ins.a)
+      return Some(def.sum)
+    let parts = Map[string, i32]()
+    parts["\{ins.a}"] = 1
+    return Some(Sum(parts, 0, [ins.a]))
+  if op not in [OP_I32_ADD, OP_I32_SUB, OP_I32_MUL, OP_I32_SHL, OP_I32_AND, OP_I32_SHR_U, OP_I32_SHR_S]
+    return null
+  let a = self.sum_of(t.kids[0])?, b = self.sum_of(t.kids[1])?
+  if a.parts.len + b.parts.len > MAX_PARTS
+    return null
+  if op == OP_I32_ADD
+    return Some(plus(a, b))
+  if op == OP_I32_SUB
+    return Some(plus(a, times(b, -1)))
+  if op == OP_I32_MUL and b.parts.len == 0
+    return Some(times(a, b.k))
+  if op == OP_I32_MUL and a.parts.len == 0
+    return Some(times(b, a.k))
+  if op == OP_I32_SHL and b.parts.len == 0
+    return Some(times(a, 1 << b.k))
+  let parts = Map[string, i32]()
+  parts["(\{op} \{key_of(a)}\{a.k} \{key_of(b)}\{b.k})"] = 1
+  Some(Sum(parts, 0, joined(a, b)))
+
+fn is_memory(op: i32) -> bool => op in OP_I32_LOAD..=OP_I32_STORE16
+
+fn plus_const(t: Tree, k: i32) -> Tree
+  if k == 0
+    return t
+  tree_of(Ins(OP_I32_ADD), [t, tree_of(int_ins(OP_I32_CONST, i64(k), null), [])])
+
+# The sum of an address, if it can be told.
+fn Sharer.address_sum(self, t: Tree) -> Sum?
+  # (x + (x = 5) reads two values of x.)
+  if t.writes.len > 1 or t.writes.any(fn(x) => t.reads.contains(x))
+    return null
+  self.sum_of(t)
+
+# The use of an address by t, noted when the address has been worked out.
+fn Sharer.note(self, t: Tree, sum: Sum, key: string) -> (Group, Use)?
+  let address = t.kids[0], use = Use(t, sum.k)
+  if let group = self.live.find(key)
+    # An address that also sets a local stays as it is, but for x = E.
+    if address.writes.len > (if address.ins.op == OP_LOCAL_TEE then 1 else 0)
+      return null
+    group.uses.push(use)
+    return Some((group, use))
+  let locals = sum.locals.copy()
+  mut base = locals.find(fn(x) => key == "\{x}*1 ") ?? -1, k = 0
+  if base < 0
+    k = sum.k
+    if address.ins.op == OP_LOCAL_GET or address.ins.op == OP_LOCAL_TEE
+      base = address.ins.a
+      locals.push(base)
+  let group = Group([use], locals, base, k, self.depth)
+  self.live[key] = group
+  self.watch(locals)
+  Some((group, use))
+
+fn Sharer.watch(self, locals: List[i32])
+  for x in locals
+    self.watched[x] = 1
+
+# Forgets what depends on local x, which is about to change.
+fn Sharer.forget(self, x: i32)
+  if self.watched[x] == 0
+    return
+  self.watched[x] = 0
+  for key in self.live.keys()
+    if self.live[key].locals.contains(x)
+      self.share(self.live[key])
+      self.live.remove(key)
+  for y in self.defs.keys()
+    if y == x or self.defs[y].sum.locals.contains(x)
+      self.defs.remove(y)
+  for key in self.loads.keys()
+    if self.loads[key].locals.contains(x)
+      self.loads.remove(key)
+
+# Forgets what was learned deeper than this.
+fn Sharer.leave(self, depth: i32)
+  for key in self.live.keys()
+    let group = self.live[key]
+    if group.depth > depth
+      self.share(group)
+      self.live.remove(key)
+    elif group.used > depth
+      group.used = NEVER
+  for y in self.defs.keys()
+    if self.defs[y].depth > depth
+      self.defs.remove(y)
+  for key in self.loads.keys()
+    if self.loads[key].depth > depth
+      self.loads.remove(key)
+
+# How many bytes a load or store is about.
+fn size_of(op: i32) -> i32
+  if op in [OP_I64_LOAD, OP_F64_LOAD, OP_I64_STORE, OP_F64_STORE]
+    return 8
+  if op in [OP_I32_LOAD8_S, OP_I32_LOAD8_U, OP_I64_LOAD8_S, OP_I64_LOAD8_U, OP_I32_STORE8]
+    return 1
+  if op in [OP_I32_LOAD16_S, OP_I32_LOAD16_U, OP_I64_LOAD16_S, OP_I64_LOAD16_U, OP_I32_STORE16]
+    return 2
+  4
+
+fn type_of(op: i32) -> Type
+  if op == OP_F32_LOAD
+    return Type.F32
+  if op == OP_F64_LOAD
+    return Type.F64
+  if op == OP_I64_LOAD or op in OP_I64_LOAD8_S..=OP_I64_LOAD32_U
+    return Type.I64
+  Type.I32
+
+fn is_load(op: i32) -> bool => op in OP_I32_LOAD..=OP_I64_LOAD32_U
+
+# If t loads what another load has just read, it becomes a read of a local.
+fn Sharer.loaded(self, t: Tree, sum: Sum, key: string) -> bool
+  let ins = t.ins, name = "\{key}\{sum.k + ins.a} \{ins.op} \{memory_of(ins)}"
+  if let had = self.loads.find(name)
+    let address = t.kids[0]
+    if had.tree.keep < 0
+      had.tree.keep = self.func.all_locals.len
+      self.func.all_locals.push(Local("$read\{had.tree.keep}", type_of(ins.op)))
+    if address.writes.len > 0
+      # What it sets is still set.
+      t.ins = Ins(OP_DROP, pos: ins.pos)
+      t.keep = had.tree.keep
+    else
+      t.ins = Ins(OP_LOCAL_GET, had.tree.keep, pos: ins.pos)
+      t.kids = []
+    self.shared = true
+    return true
+  self.loads[name] = Loaded(t, key, sum.k + ins.a, size_of(ins.op), sum.locals, self.depth)
+  self.watch(sum.locals)
+  false
+
+fn memory_of(ins: Ins) -> string
+  match ins.x
+    Name(text) => text
+    Int(index) => "\{index}"
+    _ => ""
+
+# Forgets the loads of bytes that t, a store, may change.
+fn Sharer.stored(self, t: Tree, sum: Sum?)
+  if self.loads.len == 0
+    return
+  let Some(s) = sum else
+    self.loads.clear()
+    return
+  let key = key_of(s), start = s.k + t.ins.a, size = size_of(t.ins.op)
+  for name in self.loads.keys()
+    let l = self.loads[name], ahead = l.start - start
+    # Apart if neither begins inside the other. (Addresses wrap.)
+    if l.key != key or (ahead >= 0 and ahead < size) or (ahead <= 0 and 0 - ahead < l.size)
+      self.loads.remove(name)
+
+# Goes through t in the order it runs in.
+fn Sharer.visit(self, t: Tree)
+  let op = t.ins.op
+  if is_memory(op)
+    self.visit(t.kids[0])
+    let sum = self.address_sum(t.kids[0])
+    mut noted: (Group, Use)? = null
+    if let s = sum
+      let key = key_of(s)
+      if is_load(op) and self.loaded(t, s, key)
+        return
+      if s.parts.len > 0
+        noted = self.note(t, s, key)
+    for i in 1..t.kids.len
+      self.visit(t.kids[i])
+    if let Some((group, use)) = noted
+      use.safe = group.used != NEVER
+      if use.k == group.k and not use.safe
+        group.used = self.depth
+    if not is_load(op)
+      self.stored(t, sum)
+    return
+  for k in t.kids
+    self.visit(k)
+  if op == OP_LOCAL_SET or op == OP_LOCAL_TEE
+    let x = t.ins.a
+    self.forget(x)
+    if self.func.all_locals[x].ty in [Type.I32, Type.U32] and let sum = self.address_sum(t.kids[0]) and not sum.locals.contains(x)
+      self.defs[x] = Def(sum, self.depth)
+      self.watch([x])
+      self.watch(sum.locals)
+
+# Changes the uses of a sum to use the shared address.
+fn Sharer.share(self, group: Group)
+  mut base = group.base
+  if base < 0
+    if group.uses.len < 2
+      return
+    base = self.func.all_locals.len
+    self.func.all_locals.push(Local("$at\{base}", Type.I32))
+    let first = group.uses[0].tree
+    first.kids[0] = tree_of(Ins(OP_LOCAL_TEE, base), [first.kids[0]])
+    self.shared = true
+  for i, use in group.uses
+    let t = use.tree, more = use.k - group.k
+    let set = t.kids[0].ins.op == OP_LOCAL_TEE
+    if i == 0
+      continue
+    let folds = use.safe and more > 0 and t.ins.a >= 0 and t.ins.a + more > 0
+    # A read of a local is as short as it gets.
+    if not folds and (t.kids[0].ins.op == OP_LOCAL_GET or more != 0 and t.kids[0].kids.all(fn(k) => k.kids.len == 0))
+      continue
+    self.shared = true
+    let get = tree_of(Ins(OP_LOCAL_GET, base), [])
+    if set and not folds
+      t.kids[0].kids[0] = plus_const(get, more)
+    elif folds
+      t.ins = t.ins.with_a(t.ins.a + more)
+      if set
+        # The local is set first, in case something else reads it.
+        get.kids = [tree_of(Ins(OP_LOCAL_SET, t.kids[0].ins.a), [plus_const(tree_of(Ins(OP_LOCAL_GET, base), []), more)])]
+      t.kids[0] = get
+    else
+      t.kids[0] = plus_const(get, more)
+
+fn write(t: Tree, out: List[Ins])
+  for k in t.kids
+    write(k, out)
+  out.push(t.ins)
+  if t.keep >= 0
+    out.push(Ins(if t.ins.op == OP_DROP then OP_LOCAL_GET else OP_LOCAL_TEE, t.keep))
+
+# An instruction that is no part of a tree: control flow, a call, or one
+# that takes a value from before that.
+fn Sharer.pass(self, ins: Ins)
+  let op = ins.op
+  if op in [OP_BLOCK, OP_IF, OP_TRY_TABLE]
+    self.depth += 1
+  elif op == OP_LOOP
+    self.leave(-1)
+    self.depth += 1
+  elif op == OP_ELSE
+    self.leave(self.depth - 1)
+  elif op == OP_END
+    self.depth -= 1
+    self.leave(self.depth)
+  elif op == OP_LOCAL_SET or op == OP_LOCAL_TEE
+    self.forget(ins.a)
+  elif op not in [OP_BR, OP_BR_IF, OP_BR_TABLE, OP_RETURN, OP_DROP, OP_SELECT] and operands_of(op) < 0 or is_memory(op)
+    self.loads.clear()
+
+pub fn share_addresses(f: Func)
+  if not f.body.any(fn(ins) => is_memory(ins.op))
+    return
+  let ends = stretch_ends(f.body)
+  let s = Sharer(f, watched: i32[f.all_locals.len + f.body.len])
+  let all = List[Tree]()
+  let items = List[Tree]()
+  for i, ins in f.body
+    if ends[i] != 0
+      for t in items
+        s.visit(t)
+      all.extend(items)
+      items.clear()
+      s.pass(ins)
+      all.push(Tree(ins, [], [], [], false, false))
+      continue
+    let kids = items[items.len - operands_of(ins.op)..]
+    for _ in kids
+      items.pop()
+    items.push(tree_of(ins, kids))
+  for t in items
+    s.visit(t)
+  all.extend(items)
+  s.leave(-1)
+  if s.shared
+    let out = List[Ins]()
+    for t in all
+      write(t, out)
+    f.body = out

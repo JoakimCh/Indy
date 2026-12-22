@@ -172,3 +172,112 @@ export function editDistance(input) {
   }
   return row[n];
 }
+
+/** Keys of which about half come more than once. */
+export function randomKeys(n) {
+  const next = random(5150);
+  return Uint32Array.from({ length: n }, () => Math.imul(next(Math.max(n, 4)) + 1, 0x01000193));
+}
+
+/** What is left after every third key is taken out, and a sum over the counts of all. */
+export function countKeys(input) {
+  const counts = new Map();
+  for (const key of input) counts.set(key, (counts.get(key) ?? 0) + 1);
+  for (let i = 0; i < input.length; i += 3) counts.delete(input[i]);
+  let sum = 0;
+  for (const key of input) sum = (Math.imul(sum, 31) + (counts.get(key) ?? 0)) >>> 0;
+  return Uint32Array.of(counts.size, sum);
+}
+
+/** n complex numbers, and the n / 2 turns that their transform takes. */
+export function waves(n) {
+  const next = random(31337);
+  const out = Array.from({ length: 2 * n }, () => next(20001) / 10000 - 1);
+  for (let k = 0; k < n >> 1; k++) out.push(Math.cos((-2 * Math.PI * k) / n), Math.sin((-2 * Math.PI * k) / n));
+  return Float64Array.from(out);
+}
+
+/** The transform by halves: the even numbers, the odd ones, and the two joined. */
+export function fft(input, n) {
+  const part = (first, step, count) => {
+    if (count === 1) return [input[2 * first], input[2 * first + 1]];
+    const even = part(first, step * 2, count / 2);
+    const odd = part(first + step, step * 2, count / 2);
+    const out = new Array(count * 2);
+    for (let k = 0; k < count / 2; k++) {
+      const wr = input[2 * n + 2 * k * step], wi = input[2 * n + 2 * k * step + 1];
+      const re = odd[2 * k] * wr - odd[2 * k + 1] * wi, im = odd[2 * k] * wi + odd[2 * k + 1] * wr;
+      out[2 * k] = even[2 * k] + re;
+      out[2 * k + 1] = even[2 * k + 1] + im;
+      out[count + 2 * k] = even[2 * k] - re;
+      out[count + 2 * k + 1] = even[2 * k + 1] - im;
+    }
+    return out;
+  };
+  return Float64Array.from(part(0, 1, n));
+}
+
+const QUANT = [
+  16, 11, 10, 16, 24, 40, 51, 61, 12, 12, 14, 19, 26, 58, 60, 55, 14, 13, 16, 24, 40, 57, 69, 56, 14, 17, 22, 29, 51, 87, 80, 62, 18, 22, 37, 56, 68,
+  109, 103, 77, 24, 35, 55, 64, 81, 104, 113, 92, 49, 64, 78, 87, 103, 121, 120, 101, 72, 92, 95, 98, 112, 100, 103, 99,
+];
+
+/** Coefficients as in a photo: a mean for each block, and the finer the detail the less there is of it. */
+export function blocks(n) {
+  const next = random(8088);
+  const out = new Int16Array(64 * n);
+  for (let b = 0; b < n; b++) {
+    out[64 * b] = next(120) - 60;
+    for (let i = 1; i < 64; i++) {
+      const fine = (i >> 3) + (i & 7);
+      if (next(fine * fine) < 3) out[64 * b + i] = Math.trunc((next(41) - 20) / fine);
+    }
+  }
+  return out;
+}
+
+/** libjpeg's jidctint, in the order of its own steps. */
+export function idct(input) {
+  const out = new Uint8Array(input.length);
+  const pass = (d, at, step, shift) => {
+    const v = (k) => d[at + k * step];
+    let t0 = v(7), t1 = v(5), t2 = v(3), t3 = v(1);
+    const z = (v(2) + v(6)) * 4433;
+    const low = z - v(6) * 15137, high = z + v(2) * 6270;
+    const sum = (v(0) + v(4)) * 8192, difference = (v(0) - v(4)) * 8192;
+    const even = [sum + high, difference + low, difference - low, sum - high];
+    const z5 = (t0 + t2 + t1 + t3) * 9633;
+    const z1 = (t0 + t3) * -7373, z2 = (t1 + t2) * -20995, z3 = (t0 + t2) * -16069 + z5, z4 = (t1 + t3) * -3196 + z5;
+    t0 = t0 * 2446 + z1 + z3;
+    t1 = t1 * 16819 + z2 + z4;
+    t2 = t2 * 25172 + z2 + z3;
+    t3 = t3 * 12299 + z1 + z4;
+    [t3, t2, t1, t0].forEach((odd, k) => {
+      d[at + k * step] = Math.floor((even[k] + odd) / 2 ** shift + 0.5);
+      d[at + (7 - k) * step] = Math.floor((even[k] - odd) / 2 ** shift + 0.5);
+    });
+  };
+  for (let b = 0; b < input.length; b += 64) {
+    const d = Array.from({ length: 64 }, (_, i) => input[b + i] * QUANT[i]);
+    for (let i = 0; i < 8; i++) pass(d, i, 8, 11);
+    for (let i = 0; i < 8; i++) pass(d, 8 * i, 1, 18);
+    d.forEach((x, i) => (out[b + i] = Math.min(255, Math.max(0, x + 128))));
+  }
+  return out;
+}
+
+/** Placed row by row, with each earlier queen looked at. */
+export function queens(n) {
+  const at = [];
+  const from = (row) => {
+    if (row === n) return 1;
+    let ways = 0;
+    for (let c = 0; c < n; c++) {
+      if (at.slice(0, row).some((x, r) => x === c || Math.abs(x - c) === row - r)) continue;
+      at[row] = c;
+      ways += from(row + 1);
+    }
+    return ways;
+  };
+  return from(0);
+}

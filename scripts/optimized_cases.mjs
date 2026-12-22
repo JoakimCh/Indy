@@ -271,6 +271,39 @@ export fn run(p: i32) -> i32
     times: { br_if: 1 },
   },
   {
+    name: "neighbors in memory share an address",
+    source: `memory 1
+
+export fn run(p, q: i32) -> i32
+  let a = view_i32(1024)
+  a[p + q * 3] + a[p + q * 3 + 1]`,
+    gone: [],
+    times: { "i32.shl": 2 },
+  },
+  {
+    name: "memory read twice",
+    source: `memory 1
+
+export fn run(p: i32)
+  let a = view_i32(1024), b = view_i32(2048)
+  if a[p] == 0
+    b[p] = 1
+  a[p] += 1`,
+    gone: [],
+    times: { "i32.load": 1 },
+  },
+  {
+    name: "a jump on both of two tests",
+    source: `memory 1
+
+export fn run(p: i32) -> i32
+  mut at = p
+  while load_u8(at) != 0 and load_u8(at + 1) != 9
+    at += 1
+  at`,
+    gone: ["if (result i32)", "else"],
+  },
+  {
     name: "a value that nothing reads",
     source: `export fn run(n: i32) -> i32
   let waste = n * n

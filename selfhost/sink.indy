@@ -12,7 +12,7 @@ from ir import Ins, Func
 const MAX_DISTANCE = 200
 const MAX_DEPTH = 400
 
-struct Tree
+pub struct Tree
   ins: Ins
   kids: List[Tree]
   # The locals read and written anywhere in it.
@@ -21,6 +21,8 @@ struct Tree
   # anything other than locals.
   looks, acts: bool
   gone: bool = false
+  # Another local that keeps its value, or -1.
+  keep: i32 = -1
 
 struct Sinker
   # For each local, whether what it holds at the end of the stretch, and
@@ -39,7 +41,7 @@ struct Sinker
   moved: bool = false
 
 # How many operands an instruction takes, or -1 for one that ends a stretch.
-fn operands_of(op: i32) -> i32
+pub fn operands_of(op: i32) -> i32
   if op in [OP_LOCAL_GET, OP_I32_CONST, OP_I64_CONST, OP_F32_CONST, OP_F64_CONST, OP_GLOBAL_GET]
     return 0
   if op in OP_I32_LOAD..=OP_I64_LOAD32_U or op in OP_I32_EQZ..=OP_F64_REINTERPRET_I64 or op in OP_I32_TRUNC_SAT_F32_S..=OP_I64_TRUNC_SAT_F64_U
@@ -59,7 +61,7 @@ fn acts(op: i32) -> bool => op in OP_I32_STORE..=OP_I32_STORE16 or op == OP_GLOB
 fn looks(op: i32) -> bool
   op in OP_I32_LOAD..=OP_I64_LOAD32_U or op in OP_I32_DIV_S..=OP_I32_REM_U or op in OP_I64_DIV_S..=OP_I64_REM_U or op in [OP_GLOBAL_GET, OP_STRUCT_GET, OP_ARRAY_GET, OP_ARRAY_LEN]
 
-fn tree_of(ins: Ins, kids: List[Tree]) -> Tree
+pub fn tree_of(ins: Ins, kids: List[Tree]) -> Tree
   let t = Tree(ins, kids, [], [], looks(ins.op), acts(ins.op))
   for k in kids
     t.reads.extend(k.reads)
@@ -151,7 +153,7 @@ fn Sinker.flush(self, code: List[Ins])
 
 # Which instructions end a stretch: those that are not understood, or whose
 # operands are not all right before them.
-fn stretch_ends(body: List[Ins]) -> i32[]
+pub fn stretch_ends(body: List[Ins]) -> i32[]
   let ends = i32[body.len]
   # For each tree of the stretch, whether it leaves a value.
   let values = List[bool]()

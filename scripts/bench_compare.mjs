@@ -192,7 +192,7 @@ ${line("fast")}${line("small")}`;
   md += `
 ### Programs against C
 
-The same four builds of programs of other kinds: copying bytes, reading bits, arithmetic with \`f64\`, comparing and swapping. Milliseconds per run, lower is better.
+The same four builds of programs of other kinds: copying bytes, reading bits, arithmetic with \`f64\` and with whole numbers, comparing and swapping, looking up keys, calling itself. Milliseconds per run, lower is better.
 
 ${table(programs, "ms", (ms) => ms.toFixed(ms < 1 ? 3 : 2), 0.01)}${sizes(programs)}${averages(programs)}
 N-body is there twice. The first keeps the bodies in linear memory, as the C does; the second has an Indy struct for each, against the same C.
@@ -204,13 +204,14 @@ Each Indy kernel is written in plain Indy, and the C twin in plain portable C. N
 
 - **Integer builtins.** \`rotl\`, \`rotr\`, \`bswap\`, \`>>>\`, and the unsigned operations are single instructions or short sequences, not calls.
 - **Wide memory access.** \`load_i64\`, \`store_i64\`, \`view_u16\`, and \`view_i64\` read a whole word at once.
-- **\`const\` arrays.** Round constants and S-boxes are immutable tables, stored in linear memory in the narrowest width that holds every entry, as C stores them. When the index is known, the entry is folded into a literal. When the compiler can prove the index in range, as with a loop counter a masked value, or a test such as \`if i >= 30\` that has returned, the read is a single load; otherwise one compare guards it.
+- **\`const\` arrays.** Round constants and S-boxes are immutable tables, stored in linear memory in the narrowest width that holds every entry, as C stores them. When the index is known, the entry is folded into a literal. When the compiler can prove the index in range, as with a loop counter, a masked value, or a test such as \`if i >= 30\` that has returned, the read is a single load; otherwise one compare guards it.
 - **\`mut\` parameters.** A quarter round or mixing step can update the caller's locals directly. An optimized build copies a small one into the call site, so 16 cipher words stay in Wasm locals instead of an array.
 - **Full unrolling.** A \`for\` loop with constant bounds is copied once per step when the counter selects a table entry, a view slot, or an address. Then table reads become literals and addresses become fixed instruction offsets.
 - **Unrolling as far as the variables rotate.** The rounds of a hash hand their variables on: \`h = g\`, \`g = f\` and so on. After as many rounds as there are variables, each is back in its place, so the body is copied that many times, the moves go away, and the loop stays. SHA-256 is as fast this way as unrolled in full, at half the size.
 - **Two passes at a time.** A loop with bounds known only at run time does two passes per turn when they do not wait for each other, as in the inner loop of a matrix multiply. A last one over is done after it.
 - **Moving work out of loops.** In \`c[i * n + j]\`, a loop over \`j\` never changes \`i * n * 8\`, so that goes in a local before the loop. It took a quarter off the matrix multiply.
 - **Working values out where they are used.** \`let d = c ^ rotl(e, 1)\` runs right before the first use of \`d\`, not where it is written, when nothing in between can tell. Fewer values wait at one time, so more of them stay in registers. It made SHA-3 a third faster and BLAKE2s a fifth smaller.
+- **Neighbors share an address.** \`a[q]\`, \`a[q + 1]\` and \`a[p + half]\`, where that is \`q\`, work their address out once, and the rest is in the instructions. What was just read and cannot have changed is not read again. It made the FFT a tenth faster and N-body a sixth smaller.
 - **Address folding.** A constant part of an address, such as \`base + 16\`, moves into the load or store instruction's offset. An index cut from a word, \`te[(x >> 16) & 255]\`, takes the entry size into its shift and mask, \`(x >> 14) & 1020\`, as Clang does.
 - **Bit algebra.** \`(a & b) ^ (a & c)\` reads \`a\` once, as \`a & (b ^ c)\`, which takes an operation out of every SHA-2 round and SHA-1's middle twenty.
 - **Rotated loops.** \`while\` and \`for\` test the condition at the bottom, which saves a branch per iteration.

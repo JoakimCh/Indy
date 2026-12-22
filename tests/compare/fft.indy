@@ -1,0 +1,42 @@
+# The Fourier transform of n complex numbers, n a power of two: radix 2, in
+# place. Twin of fft.c.
+memory 26
+
+const KEY: i32 = 0
+const OUTPUT: i32 = 1056768
+const INPUT: i32 = 4096
+
+export fn key_ptr() -> i32 => KEY
+
+export fn output_ptr() -> i32 => OUTPUT
+
+export fn input_ptr() -> i32 => INPUT
+
+export fn run(n: i32)
+  let input = view_f64(INPUT), turns = view_f64(INPUT + n * 16), a = view_f64(OUTPUT + 16)
+  # Each number to the place whose bits are its own reversed.
+  mut j = 0
+  for i in 0..n
+    a[2 * j] = input[2 * i]
+    a[2 * j + 1] = input[2 * i + 1]
+    mut bit = n >> 1
+    while j & bit != 0
+      j ^= bit
+      bit >>= 1
+    j |= bit
+  mut half = 1
+  while half < n
+    let stride = n / (2 * half)
+    mut start = 0
+    while start < n
+      for k in 0..half
+        let wr = turns[2 * k * stride], wi = turns[2 * k * stride + 1]
+        let p = 2 * (start + k), q = p + 2 * half
+        let re = a[q] * wr - a[q + 1] * wi, im = a[q] * wi + a[q + 1] * wr
+        a[q] = a[p] - re
+        a[q + 1] = a[p + 1] - im
+        a[p] += re
+        a[p + 1] += im
+      start += 2 * half
+    half *= 2
+  store_i32(OUTPUT, n * 16)

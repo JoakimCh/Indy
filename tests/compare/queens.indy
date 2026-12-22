@@ -1,0 +1,27 @@
+# In how many ways n queens fit on an n by n board. Twin of queens.c.
+memory 1
+
+const KEY: i32 = 0
+const OUTPUT: i32 = 64
+const INPUT: i32 = 4096
+
+export fn key_ptr() -> i32 => KEY
+
+export fn output_ptr() -> i32 => OUTPUT
+
+export fn input_ptr() -> i32 => INPUT
+
+# Bits for the columns that are taken, and those the two diagonals reach.
+fn place(all, columns, left, right: u32) -> i32
+  if columns == all
+    return 1
+  mut ways = 0
+  mut open = all & ~(columns | left | right)
+  while open != 0
+    let spot = open & 0 - open
+    open ^= spot
+    ways += place(all, columns | spot, (left | spot) << 1, (right | spot) >> 1)
+  ways
+
+export fn run(n: i32)
+  store_i32(OUTPUT, place(u32((1 << n) - 1), 0, 0, 0))

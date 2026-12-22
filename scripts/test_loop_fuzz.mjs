@@ -107,6 +107,49 @@ function program(seed) {
     if (out.length === 0) out.push(`${pad}ints[${place(inside)}] = ${int(inside, 1)}`);
     return out;
   };
+  // Reads and writes close to a few names that may be below zero, all in one
+  // small region, so that most meet another at the same or a near address.
+  const VIEWS = ["B", "B", "S", "W", "W", "L"];
+  const NUMBER = { B: "u32", S: "u32", W: "i32", L: "i64" };
+  const near = () => pick(["p", "p", "q", "p + 1", "p + 1", "p - 1", "p + 2", "p - 3", "q + 1", "p + q", "p * 2", "p * 2 + 1", "(p + 1) * 2", "p - q", "q - p + 1", "p & 7", "2"]);
+  const cell = () => {
+    if (next(6) === 0) return [`load_i32(${pick(["p * 4 + 512", "512 + (p + 1) * 4", "q * 4 + 516", "520", "at", "at + 4", "at - 4"])})`, "i32"];
+    const v = pick(VIEWS);
+    // Now and then a part of the i32 at p, or the i64 that has it.
+    if (next(3) === 0) return pick([[`B[p * 4 + ${next(5)}]`, "u32"], [`S[p * 2 + ${next(3)}]`, "u32"], [`W[p + ${next(2)}]`, "i32"], [`load_i64(512 + p * 4 - ${pick([0, 4])})`, "i64"]]);
+    return [`${v}[${near()}]`, NUMBER[v]];
+  };
+  const read = () => {
+    const [text, type] = cell();
+    return type === "i32" ? text : `i32(${text})`;
+  };
+  const test = () => {
+    const one = () => pick([`${read()} & 1 == 0`, "p > q", "p != 0", "sum & 2 != 0", `${read()} > ${read()}`]);
+    return pick([one(), one(), `${one()} and ${one()}`, `${one()} or ${one()}`, `not (${one()} and ${one()})`, `(${one()} or ${one()}) and ${one()}`]);
+  };
+  const close = (indent, depth) => {
+    const pad = "  ".repeat(indent);
+    const out = [];
+    for (let n = 2 + next(5); n > 0; n--) {
+      const what = next(16);
+      if (next(12) === 0) out.push(`${pad}if p >= 0`, `${pad}  sum += i32(load_u8(p))`, `${pad}sum += ${pick(["i32(B[p])", "i32(B[p + 1])", "W[p]"])}`);
+      else if (what < 5) out.push(`${pad}sum = sum * 31 + ${read()}`);
+      else if (what < 8) {
+        const [text, type] = cell();
+        const by = pick(["sum", `${read()}`, `${next(300)}`]);
+        if (text.startsWith("load")) out.push(`${pad}store${text.slice(4, -1)}, ${type === "i32" ? by : `i64(${by})`})`);
+        else out.push(`${pad}${text} ${pick(["=", "+="])} ${type === "i32" ? by : `${type}(${by})`}`);
+      } else if (what === 8) out.push(`${pad}p = ${pick(["(p + 1) % 9", "q - 1", "(p * 3 + q) % 7", `${read()} % 6`])}`);
+      else if (what === 9) out.push(`${pad}q = ${pick(["p", "p + 1", "-q", "(q + 2) % 5"])}`);
+      else if (what === 10) out.push(`${pad}at = ${pick(["512 + p * 4", "at", "516 + q * 4"])}`);
+      else if (what === 11) out.push(`${pad}sum += ${pick(["touch(p)", "touch(q)", "touch(p + 1)"])}`);
+      else if (depth === 0) continue;
+      else if (what < 14) out.push(`${pad}if ${test()}`, ...close(indent + 1, depth - 1), ...(next(2) ? [`${pad}else`, ...close(indent + 1, depth - 1)] : []));
+      else if (what === 14) out.push(`${pad}for _ in 0..${1 + next(4)}`, ...close(indent + 1, depth - 1), ...(next(2) ? [`${pad}  if ${test()}`, `${pad}    ${pick(["break", "continue"])}`] : []));
+      else out.push(`${pad}while ${test()}`, ...close(indent + 1, depth - 1), `${pad}  turns += 1`, `${pad}  if turns > 9`, `${pad}    break`);
+    }
+    return out.length ? out : [`${pad}sum += ${read()}`];
+  };
   return `memory 1
 
 # In front of K, so that a read before K finds something.
@@ -152,12 +195,29 @@ export fn edges(from, to: i32) -> i32
   for i in to..=from by -1000000007
     seen = seen * 31 + i
   passes + seen
+
+# Changes memory, and is too long to be copied into its caller every time.
+fn touch(x: i32) -> i32
+  let W = view_i32(512)
+  mut sum = 0
+  for i in -2..3
+    W[x + i] ^= (x + 3) * 77 + i
+    sum = sum * 3 + W[i]
+  sum
+
+export fn close(from, to, start: i32) -> i32
+  let B = view_u8(512), S = view_u16(512), W = view_i32(512), L = view_i64(512)
+  mut p = from, q = to, sum = start, turns = 0, at = 512
+${close(1, 3).join("\n")}
+  sum = sum * 31 + p * 5 + q
+  sum + turns
 `;
 }
 
 const RUNS = [[0, 0, 0], [1, 2, 1], [5, 4, 2], [8, 7, 3], [-3, 11, 0]];
 const LOW = -2147483648;
 const HIGH = 2147483647;
+const CLOSE = [[0, 0, 0], [1, 2, 1], [-3, 4, 2], [5, -4, 7], [-6, -5, 3]];
 const EDGES = [[HIGH, LOW], [HIGH - 1, HIGH], [HIGH - 2, HIGH], [HIGH - 5, HIGH], [LOW, LOW], [LOW, LOW + 1], [LOW, LOW + 4], [LOW, LOW + 7]];
 
 async function results(source, options) {
@@ -179,6 +239,7 @@ async function results(source, options) {
     seen.push(`${name}(${args}) ${got} ${sum}`);
   };
   for (const args of RUNS) note("run", args);
+  for (const args of CLOSE) note("close", args);
   for (const args of EDGES) note("edges", args);
   return seen;
 }

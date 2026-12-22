@@ -7,6 +7,7 @@ from ops import *
 from ir import X, Ins, HeapKind, HeapType, Local, Func, Import
 from cleanup import opens, is_local, x_int, x_ints, int_ins, cleanup_function
 from hoist import hoist_still_values
+from share import share_addresses
 from unpack import unpack_structs
 
 fn non_null() -> Ins => Ins(OP_REF_AS_NON_NULL)
@@ -816,8 +817,8 @@ pub fn optimize_functions(functions: List[Func], heap_types: List[HeapType], imp
   for f in open
     scalar_replace(f, heap_types)
   for f in open
-    if not small
-      hoist_still_values(f)
+    hoist_still_values(f)
+    share_addresses(f)
     strength_reduce(f)
   for f in open
     cleanup_function(f, true, true)

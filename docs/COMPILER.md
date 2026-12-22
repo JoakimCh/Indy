@@ -56,10 +56,11 @@ An `Ins` is never changed once made. An inlined function shares its instructions
 3. Drop the functions nothing calls any more.
 4. Take small structs of numbers that never change apart ([`unpack.indy`](../selfhost/unpack.indy)): locals hold their fields, and functions that only read one take the fields as parameters. A struct is made only where it is kept whole, as in a list. (`--small` leaves this out.)
 5. Keep other structs that never leave a function in locals.
-6. Work out what a loop never changes once, before the loop ([`hoist.indy`](../selfhost/hoist.indy)). Of an address, that is the part it keeps. (`--small` leaves this out.)
+6. Work out what a loop never changes once, before the loop ([`hoist.indy`](../selfhost/hoist.indy)). Of an address, that is the part it keeps.
 7. Turn multiplication by a constant into shifts and additions.
-8. Clean again, work each value out where it is first used ([`sink.indy`](../selfhost/sink.indy)), and let locals that are never in use at the same time share a slot.
-9. Let a function that returns a small struct of numbers, such as an `i32?`, return the numbers.
+8. Work out once what addresses share, and do not read memory again that cannot have changed ([`share.indy`](../selfhost/share.indy)).
+9. Clean again, work each value out where it is first used ([`sink.indy`](../selfhost/sink.indy)), and let locals that are never in use at the same time share a slot.
+10. Let a function that returns a small struct of numbers, such as an `i32?`, return the numbers.
 
 [`tail_calls.indy`](../selfhost/tail_calls.indy) then makes `return_call`s, and [`unused_types.indy`](../selfhost/unused_types.indy) drops the types nothing names.
 
@@ -94,7 +95,7 @@ Seven fuzzers run a few seeds with every test. After a change to the part each o
 
 - [`test_fuzz.mjs`](../scripts/test_fuzz.mjs) writes random programs in Indy and in JavaScript. The plain, optimized and small builds must all print what the JavaScript does. `--focus match,tuples` gives more of those.
 - [`test_struct_fuzz.mjs`](../scripts/test_struct_fuzz.mjs) writes programs that pass small structs around, which the optimizer takes apart. All three builds must print the same.
-- [`test_loop_fuzz.mjs`](../scripts/test_loop_fuzz.mjs) writes loops over memory with addresses of several parts and regions that overlap. All three builds must leave the same bytes.
+- [`test_loop_fuzz.mjs`](../scripts/test_loop_fuzz.mjs) writes loops over memory with addresses of several parts and regions that overlap, and code that reads and writes close to a few names. All three builds must leave the same bytes.
 - [`test_wrap_fuzz.mjs`](../scripts/test_wrap_fuzz.mjs) puts a value through constructs that must give it back: `[v][0]`, a field, a map, a lambda, a loop, nested at random, for every kind of type. It finds what does not work in some place, where the others find wrong results. A new expression or statement gets a form here.
 - [`test_const_fuzz.mjs`](../scripts/test_const_fuzz.mjs) writes an expression as a `const` and over variables. What the compiler works out must be what the program computes.
 - [`test_crash_fuzz.mjs`](../scripts/test_crash_fuzz.mjs) breaks real programs in small ways. Each must give an error with a line and column, or a module that works.
