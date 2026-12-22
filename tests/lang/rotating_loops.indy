@@ -1,0 +1,95 @@
+# Loops that hand variables on from one to the next. An optimized build
+# copies the body once for each of them.
+memory 1
+
+const K: i32[] = [3, 1, 4, 1, 5, 9, 2, 6, 5, 3, 5, 8]
+
+fn up(n: i32) -> string
+  mut a = n, b = 2, c = 3
+  for i in 0..12
+    let t = a * 31 + K[i] + i
+    a = b
+    b = c
+    c = t
+  "\{a} \{b} \{c}"
+
+fn edges() -> string
+  mut a = 1, b = 2, c = 3
+  for i in 2147483624..=2147483647
+    let t = a + i
+    a = b
+    b = c
+    c = t
+  for i in 11..-1 by -1
+    (a, b, c) = (b, c, a ^ i)
+  for i in -40..8 by 4
+    let t = a * 7 + i
+    a = b
+    b = c
+    c = t
+  "\{a} \{b} \{c}"
+
+# An address that is only sometimes below the start of the memory.
+fn addresses(v: view_i32) -> i32
+  mut a = 0, b = 0, c = 0
+  for i in -2..22
+    let t = a + v[i] + load_i32(i * 4 + 8)
+    a = b
+    b = c
+    c = t
+  a ^ b ^ c
+
+fn kinds() -> string
+  mut a = "a", b = "b", c = "c"
+  let seen = List[fn() -> string]()
+  for i in 0..12
+    let t = "\{i % 3}\{a}"
+    a = b
+    b = c
+    c = t
+    if i % 5 == 0
+      seen.push(fn() => "\{i}\{c}")
+  "\{a} \{b} \{c} \{seen.map(fn(f) => f())}"
+
+fn leaves(stop: i32) -> i32
+  mut a = 1, b = 1, c = 1
+  for i in 0..12
+    if i == stop
+      return a * 100 + i
+    let t = a + b
+    a = b
+    b = c
+    c = t
+  for i in 0..12
+    if i == 7
+      break
+    let t = a + b
+    a = b
+    b = c
+    c = t
+  a
+
+# Fewer than half are handed on, or the rounds do not divide: a plain loop.
+fn others() -> string
+  mut a = 1, b = 2, c = 3, d = 4
+  for i in 0..13
+    let t = a + i
+    a = b
+    b = c
+    c = t
+  for i in 0..16
+    a = b * 3
+    b = c + i
+    c = d
+    d = a - i
+  "\{a} \{b} \{c} \{d}"
+
+fn main()
+  print(up(7))
+  print(edges())
+  for i in 0..24
+    store_i32(i * 4, i * i)
+  print(addresses(view_i32(8)))
+  print(kinds())
+  print("\{leaves(5)} \{leaves(20)}")
+  print(others())

@@ -1701,6 +1701,40 @@ export class Program {
       this.indy.pop();
       return;
     }
+    if (choice < 18 && nest && this.chance(0.35)) {
+      // Rounds, as of a hash: each variable gets the next one's value, and
+      // the last a new one. The optimizer copies such a body.
+      const vars = Array.from({ length: 3 + this.below(3) }, () => this.fresh("r"));
+      for (const v of vars) {
+        const e = this.int(scope, 1);
+        this.line(depth, `mut ${v} = ${e.i}`, `let ${v} = ${e.j};`);
+      }
+      const i = this.fresh("i");
+      const step = this.pick([1, 1, 1, 2, -1, -3]);
+      const start = this.pick([0, 0, -5, 7, 2147483500]);
+      const trips = this.pick([4, 4, 4, 5]) * vars.length + this.pick([0, 0, 0, 1]);
+      const end = start + trips * step;
+      this.line(depth, `for ${i} in ${start}..${end}${step !== 1 ? ` by ${step}` : ""}`, `for (let ${i} = ${start}; ${i} ${step > 0 ? "<" : ">"} ${end}; ${i} += ${step}) {`);
+      const inner = { ...scope, ints: [...scope.ints, { name: i, mut: false }, ...vars.map((name) => ({ name, mut: false }))] };
+      if (this.chance(0.4)) this.block(inner, depth + 1, 1, { ...flags, inLoop: false, labels: [] });
+      const e = this.int(inner, 2);
+      const t = this.fresh("t");
+      this.line(depth + 1, `let ${t} = ${e.i} + ${vars[0]}`, `const ${t} = (${e.j} + ${vars[0]}) | 0;`);
+      if (this.chance(0.25)) {
+        this.line(depth + 1, `(${vars.join(", ")}) = (${[...vars.slice(1), t].join(", ")})`, `[${vars.join(", ")}] = [${[...vars.slice(1), t].join(", ")}];`);
+      } else {
+        const changed = this.chance(0.4) ? this.below(vars.length - 1) : -1;
+        const from = [...vars.slice(1), t];
+        vars.forEach((v, k) => {
+          const x = k === changed ? { i: `rotl(${from[k]}, 7) ^ ${i}`, j: `((${from[k]} << 7 | ${from[k]} >>> 25) ^ ${i})` } : { i: from[k], j: from[k] };
+          this.line(depth + 1, `${v} = ${x.i}`, `${v} = ${x.j};`);
+        });
+      }
+      this.line(depth, "", "}");
+      this.indy.pop();
+      for (const v of vars) scope.ints.push({ name: v, mut: true });
+      return;
+    }
     if (choice < 18 && nest) {
       // for over a range, in one of its forms.
       const i = this.fresh("i");

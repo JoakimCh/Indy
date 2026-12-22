@@ -19,8 +19,6 @@ pub const UNROLL_MAX_TRIPS = 64
 # `for x in [a, b, c]` over up to this many values makes no array.
 const LOOSE_VALUES = 4
 pub const UNROLL_BUDGET = 8000
-# What a build that favors small code allows.
-const SMALL_UNROLL_BUDGET = 0
 
 # ---- Walking the tree
 
@@ -268,6 +266,70 @@ fn add_counter_names(stmts: List[Node], names: Set[string])
       if b != null
         add_counter_names(stmts_of(b), names)
 
+# How many variables a loop hands on from one to the next, as the rounds of
+# a hash do with h = g, g = f and so on: after that many rounds each is back
+# where it was. 0 if it does no such thing.
+fn rotation(block: Node, st: St) -> i32
+  let set = Set[string]()
+  let pairs = List[(string, Node)]()
+  for s in block.list
+    if s.kind != K.Assign
+      continue
+    let target = s.target(), value = s.b.unwrap()
+    let tuple = target.kind == K.TupleLit and value.kind == K.TupleLit and target.list.len == value.list.len
+    let targets = if tuple then target.list else [target].to_list()
+    let values = if tuple then value.list else [value].to_list()
+    for i, t in targets
+      if t.kind == K.Ident and (st.mutable_locals.find(t.name) ?? false)
+        set.add(t.name)
+        pairs.push((t.name, values[i]))
+  let handed = pairs.count(fn((name, v)) => v.kind == K.Ident and v.name != name and set.has(v.name))
+  if set.len >= 3 and handed * 2 >= set.len then set.len else 0
+
+# Copies the body of a loop that rotates its variables once for each of
+# them, and keeps the loop around that. The moves between the variables go
+# away, as if it was unrolled in full, for a part of the size.
+fn unroll_rotation(stmt: Node, first, step, trips: i64, st: St, cx: Cx) -> bool
+  let block = stmt.b.unwrap()
+  let n = i64(rotation(block, st))
+  if n == 0 or trips % n != 0 or trips < n * 4 or ast_size(block, st, Set()) * n > i64(UNROLL_BUDGET)
+    return false
+  let body = st.body
+  let saved = save_binding(st, stmt.name)
+  let base = st.add_local("$base\{st.locals.len}", Type.I32, true, 0)
+  body.i32(i32(first))
+  body.set(base)
+  body.loop()
+  st.push_label()
+  for k in 0..i32(n)
+    # A local for each copy, since what is known of one is not true of the next.
+    let idx = st.add_local(stmt.name, Type.I32, false, stmt.span)
+    st.mark_loop_var(stmt.name)
+    st.env.types[stmt.name] = Type.I32
+    let from = first + i64(k) * step
+    let to = from + (trips - n) * step
+    let range = if step > 0 then Range(from, to) else Range(to, from)
+    st.range_locals[idx] = range
+    if range.min >= 0
+      st.non_neg_locals.add(idx)
+    body.get(base)
+    body.i32(i32(i64(k) * step))
+    body.op("i32.add")
+    body.set(idx)
+    st.check_block(block, cx.expected_return, [stmt.name], false)
+  body.get(base)
+  body.i32(i32(n * step))
+  body.op("i32.add")
+  body.tee(base)
+  # The end may wrap, so this asks for that value and no more.
+  body.i32(i32(first + trips * step))
+  body.op("i32.ne")
+  body.br_if(0)
+  body.end()
+  st.pop_label()
+  restore_binding(st, stmt.name, saved)
+  true
+
 fn try_unroll_range(stmt: Node, st: St, cx: Cx) -> bool
   let env = st.env
   let h = header(stmt)
@@ -279,21 +341,15 @@ fn try_unroll_range(stmt: Node, st: St, cx: Cx) -> bool
     step = v
   if step == 0
     return false
-  let values = List[i64]()
-  mut k = first
-  while (if step > 0 then k < last else k > last) or (h.flag and k == last)
-    values.push(k)
-    if values.len > UNROLL_MAX_TRIPS
-      return false
-    k += step
-  let trips = values.len
-  if trips < 1
-    return false
+  let way = if step > 0 then last - first else first - last
+  let size = if step > 0 then step else -step
+  let trips = if way < 0 then 0 elif h.flag then way / size + 1 else (way + size - 1) / size
   let block = stmt.b.unwrap()
-  if exits_loop(block, null)
+  if trips < 1 or st.tools.small or exits_loop(block, null)
     return false
-  let budget = if st.tools.small then SMALL_UNROLL_BUDGET else UNROLL_BUDGET
-  if ast_size(block, st, Set()) * i64(trips) > i64(budget)
+  if unroll_rotation(stmt, first, step, trips, st, cx)
+    return true
+  if trips > i64(UNROLL_MAX_TRIPS) or ast_size(block, st, Set()) * trips > i64(UNROLL_BUDGET)
     return false
   if not indexes_with(block.list, counter_names(block.list, stmt.name), st)
     return false
@@ -302,7 +358,8 @@ fn try_unroll_range(stmt: Node, st: St, cx: Cx) -> bool
   st.loop_vars.add(stmt.name)
   env.types[stmt.name] = Type.I32
   let placed = List[i32]()
-  for v in values
+  for k in 0..i32(trips)
+    let v = first + i64(k) * step
     st.body.i32(i32(v))
     st.body.set(idx)
     st.const_locals[idx] = v

@@ -1,7 +1,8 @@
 /**
  * What the optimizer must do, not only leave right: small programs, each with
  * instructions that the plain build has and the optimized one must not (gone),
- * or that no build may have (never). A part
+ * or that it may not have at all (never), or must have so many times (times).
+ * A part
  * of the optimizer that stops working still gives right answers, so nothing
  * else notices.
  */
@@ -160,6 +161,20 @@ export fn run(n: i32) -> i32
     never: ["select", "i32.lt_u"],
   },
   {
+    name: "a loop that rotates three variables",
+    source: `export fn run(n: i32) -> i32
+  mut a = n, b = 1, c = 2
+  for i in 0..99
+    let t = a * 1000003 + i
+    a = b
+    b = c
+    c = t
+  a ^ b ^ c`,
+    gone: ["i32.ge_s"],
+    never: ["i32.lt_s"],
+    times: { "i32.mul": 3 },
+  },
+  {
     name: "a short loop over a table",
     source: `const T: i32[] = [3, 1, 4, 1]
 
@@ -201,13 +216,14 @@ export fn run(p: i32) -> i32
 
 /** The first way that compile falls short of a case, or null. */
 export function shortfall(compile, only) {
-  for (const { name, source, gone, never = [] } of only ? [only] : CASES) {
+  for (const { name, source, gone, never = [], times = {} } of only ? [only] : CASES) {
     const [plain, best] = [false, true].map((optimize) => compile(`${source}\n`, { optimize }).wat.split("\n").map((l) => l.trim()));
     for (const op of gone) {
       const has = (lines) => lines.some((l) => l.startsWith(op) || l.includes(`(${op}`));
       if (!has(plain)) return `${name}: the plain build has no ${op.trim()}, so this checks nothing`;
       if (has(best)) return `${name}: the optimized build still has ${op.trim()}`;
     }
+    for (const [op, n] of Object.entries(times)) if (best.filter((l) => l.startsWith(op)).length !== n) return `${name}: the optimized build has not ${op} ${n} times`;
     for (const op of never) if (best.some((l) => l.startsWith(op))) return `${name}: the optimized build has ${op}`;
   }
   return null;

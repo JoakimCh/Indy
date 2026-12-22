@@ -673,14 +673,29 @@ fn has_x(ins: Ins) -> bool => ins.x is not NoX
 
 # Puts the arm of a construct that goes away in out. Values of an expression
 # around it may be on the stack there, where its arm began with none.
-fn join_arm(out, arm: List[Item], in_expression: bool)
-  if in_expression and out.len > 0 and arm.len > 0
-    let i = arm.len - 1
-    arm[i] = match arm[i]
-      Branch(ins, target) if ins.op == OP_BR => Item.Branch(over_values(ins), target)
-      Plain(ins) if ins.op == OP_RETURN => Item.Plain(over_values(ins))
-      _ => arm[i]
+fn join_arm(out, arm: List[Item])
+  if out.len > 0
+    mark_over_values(arm, List())
   out.extend(arm)
+
+# Marks every jump out of items, also those in a construct that may go away
+# later. inside holds the constructs around items that are part of them.
+fn mark_over_values(items: List[Item], inside: List[Node])
+  for i in 0..items.len
+    match items[i]
+      Branch(ins, target)
+        if not (target in inside)
+          items[i] = Item.Branch(over_values(ins), target)
+      Plain(ins)
+        if ins.op == OP_RETURN
+          items[i] = Item.Plain(over_values(ins))
+      Construct(node)
+        inside.push(node)
+        mark_over_values(node.arm, inside)
+        if let alt = node.alt
+          mark_over_values(alt, inside)
+        inside.pop()
+      _ => pass
 
 pub fn over_values(ins: Ins) -> Ins => Ins(ins.op, ins.a, 1, ins.x, ins.pos)
 
@@ -694,7 +709,7 @@ fn clean_construct(item: Item, node: Node, out: List[Item], edits: Count)
   let valued = op == OP_IF and (has_x(head) or head.a != -1)
   if op == OP_BLOCK or op == OP_LOOP
     if node.targets == 0
-      join_arm(out, node.arm, has_x(head) or head.a != -1)
+      join_arm(out, node.arm)
       edits.n += 1
     else
       out.push(item)
@@ -709,7 +724,7 @@ fn clean_construct(item: Item, node: Node, out: List[Item], edits: Count)
     if node.targets == branches_to(other, node)
       forget(other, 0)
       out.pop()
-      join_arm(out, arm, true)
+      join_arm(out, arm)
       return
     if not valued
       forget(other, 0)
