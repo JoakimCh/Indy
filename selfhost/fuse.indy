@@ -171,7 +171,7 @@ pub fn fuse_pipeline(f: FuncInfo, call: Node, receiver: Node?, env: Env, st: St)
   mut panicking = 0
   mut before_last = false
   for i, l in lambdas
-    if may_panic(l.a ?? l, ctx)
+    if may_panic(l.a.unwrap(), ctx)
       panicking += 1
       if i < lambdas.len - 1
         before_last = true

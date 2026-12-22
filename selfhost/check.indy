@@ -557,6 +557,7 @@ pub fn can_stringify(t: Type, ctx: Ctx, seen: Set[string]) -> bool
 pub fn method_key(t: Type) -> string
   match t
     Struct(name) => name
+    Enum(name) => name
     I32, I64, U32, U64, F32, F64, Bool => kind_name(t)
     Str => "string"
     Array(element, _) => if element == Type.Str then "string[]" else ""
@@ -567,9 +568,7 @@ pub fn method_key(t: Type) -> string
 pub fn find_method(t: Type, name: string, ctx: Ctx, span: Span) -> FuncInfo?
   if let table = ctx.methods.find(method_key(t)) and let own = table.find(name)
     return own
-  if t is Struct
-    return generic_method(t, name, ctx, span)
-  None
+  generic_method(method_key(t), name, ctx, span)
 
 pub fn variant_names(def: StructInfo) -> List[string]
   let out = List[string]()

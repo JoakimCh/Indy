@@ -569,6 +569,9 @@ async function mainThread() {
         main(`  let xs = [${Array.from({ length: 12000 }, (_, k) => `"s${k}"`).join(", ")}]\n  print(xs[11999])`),
         // References built a pattern from a 50000-character name, too big for a regular expression.
         main(`  let ${"x".repeat(50000)} = 1\n  print(${"x".repeat(50000)})`),
+        // A generic method of a type that does not exist, and of string.
+        `fn Stk.first[U](self, a: U) -> U\n  a\n`,
+        main(`  print("k".pair(1))`) + `\nfn string.pair[T](self, a: T) -> T\n  a\n`,
         // The formatter took quadratic time on trailing spaces.
         main(`${" ".repeat(150000)}print(1)`),
         main(`  print(1)${" ".repeat(150000)}`),

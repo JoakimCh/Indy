@@ -712,7 +712,7 @@ fn check_expression(expr: Node, env: Env, ctx: Ctx, expected: Type?) -> Type
       let is_array = object is Array
       if expr.c == None and not is_array
         err("this slice needs an end: s[a..b]", expr.span)
-      mut bad = type_of(expr.b ?? expr, env, ctx) != Type.I32
+      mut bad = type_of(expr.b.unwrap(), env, ctx) != Type.I32
       if let end = expr.c and not bad
         bad = type_of(end, env, ctx) != Type.I32
       if bad
@@ -756,7 +756,7 @@ fn check_expression(expr: Node, env: Env, ctx: Ctx, expected: Type?) -> Type
       let subject = check_match(expr, env, ctx)
       let values = List[Node]()
       for arm in expr.list
-        values.push(arm.b ?? arm)
+        values.push(arm.b.unwrap())
       let t = unify_branches(values, env, ctx, expected, expr.span, expr.list, subject)
       if t == Type.Void
         covers_or_warns(expr, subject, ctx)

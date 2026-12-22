@@ -137,8 +137,8 @@ pub fn emit_expr(expr: Node, env: Env, st: St, expected: Type? = null) -> Type
     SliceRange
       if t == Type.Str
         emit_expr(expr.object(), env, st)
-        emit_expr(expr.b ?? expr, env, st)
-        emit_expr(expr.c ?? expr, env, st)
+        emit_expr(expr.b.unwrap(), env, st)
+        emit_expr(expr.c.unwrap(), env, st)
         body.push(std_call("slice"))
       elif kind_name(t) == "array"
         emit_array_slice(expr, t, env, st)
@@ -893,16 +893,16 @@ fn emit_match_expr(expr: Node, t: Type, env: Env, st: St)
   if expr.membership
     # x in [...] on a value read once: the first arm's guard is the answer.
     let arm = expr.list[0]
-    with_arm(arm, tmp, subject, env, st, fn(e) => emit_expr(arm.a ?? arm, e, st))
+    with_arm(arm, tmp, subject, env, st, fn(e) => emit_expr(arm.a.unwrap(), e, st))
     return
   if let plan = jump_table(expr.list, subject, st.ctx)
-    emit_jump_match(plan, tmp, subject, result, st, fn(arm) => with_arm(arm, tmp, subject, env, st, fn(e) => emit_expr(arm.b ?? arm, e, st, result)))
+    emit_jump_match(plan, tmp, subject, result, st, fn(arm) => with_arm(arm, tmp, subject, env, st, fn(e) => emit_expr(arm.b.unwrap(), e, st, result)))
     return
   mut opened = 0
   mut closed = false
   for arm in expr.list
     if arm.a == null and any_catch_all(arm.list)
-      with_arm(arm, tmp, subject, env, st, fn(e) => emit_expr(arm.b ?? arm, e, st, result))
+      with_arm(arm, tmp, subject, env, st, fn(e) => emit_expr(arm.b.unwrap(), e, st, result))
       closed = true
       break
     opened += 1
@@ -912,7 +912,7 @@ fn emit_match_expr(expr: Node, t: Type, env: Env, st: St)
       st.push_label("match")
       body.block(None)
       st.push_label("arm")
-      with_tested_arm(arm, tmp, subject, st.label_stack.len - 1, env, st, fn(e) => emit_expr(arm.b ?? arm, e, st, result))
+      with_tested_arm(arm, tmp, subject, st.label_stack.len - 1, env, st, fn(e) => emit_expr(arm.b.unwrap(), e, st, result))
       body.br(1)
       body.end()
       st.pop_label()
@@ -920,7 +920,7 @@ fn emit_match_expr(expr: Node, t: Type, env: Env, st: St)
     emit_arm_test(arm, tmp, subject, st)
     body.if_(result)
     st.push_label("if")
-    with_arm(arm, tmp, subject, env, st, fn(e) => emit_expr(arm.b ?? arm, e, st, result))
+    with_arm(arm, tmp, subject, env, st, fn(e) => emit_expr(arm.b.unwrap(), e, st, result))
     body.else_()
   if not closed and result != null
     body.op("unreachable")
@@ -1401,7 +1401,7 @@ pub fn emit_lambda(expr: Node, ft: Type, env: Env, st: St)
 pub fn lambda_block(lambda: Node) -> Node
   if let b = lambda.b
     return b
-  let value = lambda.a ?? lambda
+  let value = lambda.a.unwrap()
   let stmt = make(K.ExprStmt, value.span)
   stmt.a = value
   let block = make(K.Block, lambda.span)

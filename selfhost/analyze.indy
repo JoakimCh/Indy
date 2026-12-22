@@ -827,6 +827,10 @@ fn Analysis.add_generics(self, program: Program)
       # with type parameters of its own.
       let owner_name = f.method_of ?? ""
       let owner = self.tables.structs.find(owner_name)
+      if owner == null
+        self.resolve(f.params.first().ty ?? ast.Type.Named(owner_name, [], f.span), f.module_name)
+        if self.failed()
+          return
       let owner_generic = if let o = owner then o.generic else false
       if let own = f.owner_params
         if not owner_generic

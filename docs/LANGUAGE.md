@@ -1583,6 +1583,24 @@ fn main()
 
 `e.move` without parentheses is an error. Call it.
 
+Enums, numbers and `string` can have methods of yours too:
+
+```text
+enum Turn
+  Left
+  Right
+
+fn Turn.back(self) -> Turn
+  if self == Turn.Left then Turn.Right else Turn.Left
+
+fn i32.double(self) -> i32
+  self * 2
+
+fn main()
+  print(Turn.Left.back())   # Right
+  print(21.double())        # 42
+```
+
 Mutating `self.x` changes the struct value the caller holds, because a struct is a reference. Replacing `self` itself (`self = Enemy(0.0, 0.0)`) only changes the parameter.
 
 `print`, `str`, and `"\{p}"` show a struct as it is made, `Point(x: 1, y: 2)`. Give it a `to_str` method to show it another way:

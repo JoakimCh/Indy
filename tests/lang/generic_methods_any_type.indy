@@ -1,0 +1,33 @@
+enum Color
+  Red
+  Green
+enum E
+  A
+  B(x: i32)
+fn E.pair[T](self, x: T) -> T
+  x
+fn Color.next(self) -> Color
+  match self
+    Red => Color.Green
+    Green => Color.Red
+fn Color.pick[T](self, a: T, b: T) -> T
+  if self == Color.Red then a else b
+fn i32.pair[T](self, x: T) -> (i32, T)
+  (self, x)
+fn string.pair[T](self, x: T) -> (string, T)
+  (self, x)
+fn Color.shout(self) -> string
+  self.pick("RED", "GREEN")
+fn main()
+  print(3.pair("a"))
+  print("k".pair(2.5))
+  print(Color.Red.next())
+  let c = Color.Green
+  print(c.pick(1, 2))
+  print([c, c.next()].map(.next()))
+  print(c)
+  print(Color.Red.shout())
+  let names = Map[Color, i32]()
+  names[c] = 4
+  print(names[Color.Green])
+  print(E.B(3).pair(4))

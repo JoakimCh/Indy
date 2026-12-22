@@ -1,0 +1,4 @@
+fn Stk.first[U](self, fallback: U) -> U
+  fallback
+fn main()
+  print(1)

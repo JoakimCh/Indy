@@ -832,7 +832,7 @@ fn FreeWalk.stmt(self, s: Node, scope: Set[string])
       else
         scope.add(s.name)
     For
-      let h = s.a ?? s
+      let h = s.a.unwrap()
       self.opt(h.a, scope)
       self.opt(h.b, scope)
       self.opt(h.c, scope)

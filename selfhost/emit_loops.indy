@@ -164,7 +164,7 @@ fn stmt_parts(s: Node) -> List[Node]
 # emitted.
 pub fn hoist_while_invariants(stmt: Node, st: St) -> List[i32]
   let assigned = Set[string]()
-  let block = stmt.b ?? stmt
+  let block = stmt.b.unwrap()
   collect_assigned(block.list, assigned)
   let h = Hoisting(assigned)
   hoist_expr(stmt.cond(), h, st)
@@ -189,7 +189,7 @@ pub fn emit_plain_while(stmt: Node, st: St, cx: Cx) -> LoopInfo
   emit_expr(stmt.cond(), st.env, st)
   body.op("i32.eqz")
   body.br_if(1)
-  st.check_block(stmt.b ?? stmt, cx.expected_return, [], false)
+  st.check_block(stmt.b.unwrap(), cx.expected_return, [], false)
   body.br(0)
   body.end()
   body.end()
@@ -214,7 +214,7 @@ pub fn emit_rotated_while(stmt: Node, st: St, cx: Cx) -> LoopInfo
   st.push_label("continue")
   let l = LoopInfo(stmt.text, st.label_stack.len - 3, st.label_stack.len - 1)
   st.loops.push(l)
-  st.check_block(stmt.b ?? stmt, cx.expected_return, [], false)
+  st.check_block(stmt.b.unwrap(), cx.expected_return, [], false)
   st.loops.pop()
   st.pop_label()
   body.end()
@@ -227,7 +227,7 @@ pub fn emit_rotated_while(stmt: Node, st: St, cx: Cx) -> LoopInfo
   l
 
 fn header(stmt: Node) -> Node
-  stmt.a ?? stmt
+  stmt.a.unwrap()
 
 fn index_name(stmt: Node) -> string?
   let h = header(stmt)
@@ -243,7 +243,7 @@ fn emit_for_body(stmt: Node, st: St, cx: Cx, slice_range: SliceFacts?, extra: i3
   let bindings = [stmt.name].to_list()
   if let n = index_name(stmt)
     bindings.push(n)
-  st.check_block(stmt.b ?? stmt, cx.expected_return, bindings, false)
+  st.check_block(stmt.b.unwrap(), cx.expected_return, bindings, false)
   st.loops.pop()
   st.pop_label()
   body.end()
@@ -265,7 +265,7 @@ fn is_slice(t: Type?) -> bool
 # all fields in a complete record: i * stride + offset, offset < stride.
 fn slice_range_of(stmt: Node, st: St) -> SliceFacts?
   let h = header(stmt)
-  let end = h.b ?? h
+  let end = h.b.unwrap()
   if not st.tools.optimize or non_negative_literal(h.a) == None
     return None
   let adjusts = end.kind == K.Binary and end.op in ["-", "/"]
@@ -280,7 +280,7 @@ fn slice_range_of(stmt: Node, st: St) -> SliceFacts?
   if name == stmt.name or not is_slice(st.env.types.find(name)) or (st.mutable_locals.find(name) ?? false)
     return None
   let assigned = Set[string]()
-  collect_assigned((stmt.b ?? stmt).list, assigned)
+  collect_assigned(stmt.b.unwrap().list, assigned)
   if assigned.has(stmt.name)
     return None
   let stride = if adjusts and end.op == "/" then adj else 1
@@ -404,8 +404,8 @@ fn add_counter_names(stmts: List[Node], names: Set[string])
 fn try_unroll_range(stmt: Node, st: St, cx: Cx) -> bool
   let env = st.env
   let h = header(stmt)
-  let Some(first) = const_value(h.a ?? h, env, st) else return false
-  let Some(last) = const_value(h.b ?? h, env, st) else return false
+  let Some(first) = const_value(h.a.unwrap(), env, st) else return false
+  let Some(last) = const_value(h.b.unwrap(), env, st) else return false
   mut step: i64 = 1
   if let s = h.c
     let Some(v) = const_value(s, env, st) else return false
@@ -422,7 +422,7 @@ fn try_unroll_range(stmt: Node, st: St, cx: Cx) -> bool
   let trips = values.len
   if trips < 1
     return false
-  let block = stmt.b ?? stmt
+  let block = stmt.b.unwrap()
   if exits_loop(block, None)
     return false
   let assigned = Set[string]()
@@ -450,8 +450,8 @@ pub fn emit_for_range(stmt: Node, st: St, cx: Cx)
   let env = st.env
   let body = st.body
   let h = header(stmt)
-  let start = h.a ?? h
-  let end = h.b ?? h
+  let start = h.a.unwrap()
+  let end = h.b.unwrap()
   for bound in [start, end]
     let t = st.ty(bound)
     if t != Type.I32
@@ -480,7 +480,7 @@ pub fn emit_for_range(stmt: Node, st: St, cx: Cx)
     # The counter runs from start up to end, so it stays non-negative
     # unless the body assigns it.
     let assigned = Set[string]()
-    collect_assigned((stmt.b ?? stmt).list, assigned)
+    collect_assigned(stmt.b.unwrap().list, assigned)
     if not assigned.has(stmt.name)
       st.non_neg_locals.add(idx)
   # A counter between two constants stays between them: K[i] needs no check.
@@ -545,11 +545,11 @@ fn emit_runtime_step_range(stmt: Node, st: St, cx: Cx)
   let step_local = st.add_local("$step\{st.locals.len}", Type.I32, false, 0)
   let up_local = st.add_local("$up\{st.locals.len}", Type.I32, false, 0)
   let size_local = st.add_local("$size\{st.locals.len}", Type.I32, false, 0)
-  st.emit(h.a ?? h)
-  st.emit(h.b ?? h)
+  st.emit(h.a.unwrap())
+  st.emit(h.b.unwrap())
   body.set(end_local)
   # The step is read before the counter is bound, so it sees the outer names.
-  st.emit(h.c ?? h)
+  st.emit(h.c.unwrap())
   body.tee(step_local)
   body.op("i32.eqz")
   body.if_(None)
@@ -619,8 +619,8 @@ fn emit_stepped_range(stmt: Node, st: St, cx: Cx, step: i64)
   let env = st.env
   let body = st.body
   let h = header(stmt)
-  let start = h.a ?? h
-  let end = h.b ?? h
+  let start = h.a.unwrap()
+  let end = h.b.unwrap()
   let inclusive = h.flag
   let up = step > 0
   let size = if step < 0 then 0 - step else step
@@ -635,7 +635,7 @@ fn emit_stepped_range(stmt: Node, st: St, cx: Cx, step: i64)
   body.set(idx)
   if st.tools.optimize
     let assigned = Set[string]()
-    collect_assigned((stmt.b ?? stmt).list, assigned)
+    collect_assigned(stmt.b.unwrap().list, assigned)
     let bound = if up then start else end
     if not assigned.has(stmt.name) and non_negative(bound, env, st)
       st.non_neg_locals.add(idx)
@@ -701,7 +701,7 @@ fn emit_for_each_map(stmt: Node, iter: Node, iter_t: Type, st: St, cx: Cx)
   let value_t = def.type_args[1]
   let span = iter.span
   # for (k, v) in m: the loop gives keys, so say how to get both.
-  let block = stmt.b ?? stmt
+  let block = stmt.b.unwrap()
   if block.list.len > 0
     let first = block.list[0]
     if first.kind == K.Let and first.flag2 and first.init().name == stmt.name
@@ -837,7 +837,7 @@ fn emit_for_each_struct(stmt: Node, iter_t: Type, st: St, cx: Cx)
   let env = st.env
   let ctx = st.ctx
   let body = st.body
-  let iter = header(stmt).a ?? stmt
+  let iter = header(stmt).a.unwrap()
   let def = ctx.struct_of(struct_name(iter_t))
   if let template = def.template
     if template.name == "$std.Map"
@@ -928,7 +928,7 @@ fn warn_of_wide_chars(n: Node, name: string, ctx: Ctx)
 pub fn emit_for_each(stmt: Node, st: St, cx: Cx)
   let env = st.env
   let body = st.body
-  let iter = header(stmt).a ?? stmt
+  let iter = header(stmt).a.unwrap()
   let iter_t = st.ty(iter)
   if iter_t is Struct and enum_of(iter_t, st.ctx) == None
     emit_for_each_struct(stmt, iter_t, st, cx)

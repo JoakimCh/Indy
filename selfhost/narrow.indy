@@ -433,7 +433,7 @@ fn narrow_while(loop: Node, env: Env, ctx: Ctx)
     return
   let found = null_test(tests[0], env, ctx) else return
   let guard = if tests.len > 1 then Some(join(without(tests, 0), "and", loop.span)) else None
-  let body = loop.b ?? loop
+  let body = loop.b.unwrap()
   let by = inside_name(body.list, guard, found.name, env, ctx)
   if by .len == 0
     return

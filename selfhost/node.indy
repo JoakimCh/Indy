@@ -174,53 +174,52 @@ pub fn make(kind: K, span: Span) -> Node
   next_id += 1
   Node(kind, span, next_id)
 
+# Where a pattern leaves out one of a variant's fields.
 fn missing_node() -> Node
   Node(K.Missing, 0, 0)
 
-mut MISSING: Node = missing_node()
-
 # The slots, as the JavaScript keys name them.
 pub fn Node.left(self) -> Node
-  self.a ?? MISSING
+  self.a.unwrap()
 
 pub fn Node.right(self) -> Node
-  self.b ?? MISSING
+  self.b.unwrap()
 
 pub fn Node.expr(self) -> Node
-  self.a ?? MISSING
+  self.a.unwrap()
 
 pub fn Node.object(self) -> Node
-  self.a ?? MISSING
+  self.a.unwrap()
 
 pub fn Node.index(self) -> Node
-  self.b ?? MISSING
+  self.b.unwrap()
 
 pub fn Node.callee(self) -> Node
-  self.a ?? MISSING
+  self.a.unwrap()
 
 pub fn Node.cond(self) -> Node
-  self.a ?? MISSING
+  self.a.unwrap()
 
 pub fn Node.then_node(self) -> Node
-  self.b ?? MISSING
+  self.b.unwrap()
 
 pub fn Node.else_node(self) -> Node?
   self.c
 
 pub fn Node.init(self) -> Node
-  self.a ?? MISSING
+  self.a.unwrap()
 
 pub fn Node.value(self) -> Node
-  self.a ?? MISSING
+  self.a.unwrap()
 
 pub fn Node.target(self) -> Node
-  self.a ?? MISSING
+  self.a.unwrap()
 
 pub fn Node.subject(self) -> Node
-  self.a ?? MISSING
+  self.a.unwrap()
 
 pub fn Node.length(self) -> Node
-  self.a ?? MISSING
+  self.a.unwrap()
 
 pub fn Node.base(self) -> Node?
   self.a

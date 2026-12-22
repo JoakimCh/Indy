@@ -304,7 +304,7 @@ pub fn emit_index_update(stmt: Node, obj_t: Type, env: Env, st: St)
   let key = hold(target.index(), kt, env, st)
   let current = become_method_call(make(K.Call, stmt.span), object, "get", [key])
   let op = if stmt.op == "++" then "+" elif stmt.op == "--" then "-" else stmt.op[0..stmt.op.len - 1]
-  let value = if stmt.op in ["++", "--"] then int_lit(1, stmt.span) else stmt.b ?? stmt
+  let value = if stmt.op in ["++", "--"] then int_lit(1, stmt.span) else stmt.b.unwrap()
   let update = make(K.Binary, stmt.span)
   update.op = op
   update.a = current
@@ -368,8 +368,9 @@ pub fn emit_update(stmt: Node, env: Env, st: St)
   let place = bind_place(target, env, st)
   place.capture(env, st)
   let pt = place.ty
-  let value = stmt.b ?? stmt
-  if stmt.op in ["++", "--"]
+  let steps = stmt.op in ["++", "--"]
+  let value = if steps then int_lit(1, stmt.span) else stmt.b.unwrap()
+  if steps
     if not is_numeric(pt)
       err("\{stmt.op} expects a number", stmt.span)
   elif stmt.op == "+=" and pt == Type.Str
@@ -389,7 +390,7 @@ pub fn emit_update(stmt: Node, env: Env, st: St)
     if not type_equals(rt, pt)
       err("\{stmt.op} type mismatch: \{type_name(pt)} and \{type_name(rt)}\{conversion_hint(rt, pt)}", stmt.span)
   place.load(st)
-  if stmt.op in ["++", "--"]
+  if steps
     if is_wide(pt)
       body.i64(1)
     elif pt == Type.F64 or pt == Type.F32
@@ -521,7 +522,7 @@ fn emit_stmt_code(stmt: Node, st: St, cx: Cx) -> bool
       return stmt.cond().kind == K.BoolLit and stmt.cond().flag and not l.has_break
     For
       check_label(stmt, st)
-      if (stmt.a ?? stmt).kind == K.RangeHeader
+      if stmt.a.unwrap().kind == K.RangeHeader
         emit_for_range(stmt, st, cx)
       else
         emit_for_each(stmt, st, cx)
@@ -665,7 +666,7 @@ fn emit_assign(stmt: Node, st: St, cx: Cx)
   let tools = st.tools
   let body = st.body
   let target = stmt.target()
-  let value = stmt.b ?? stmt
+  let value = stmt.b.unwrap()
   if target.kind == K.TupleLit
     emit_tuple_assign(stmt, st, cx)
     return
@@ -1017,7 +1018,7 @@ fn emit_tuple_assign(stmt: Node, st: St, cx: Cx)
   let env = st.env
   let body = st.body
   let targets = stmt.target().list
-  let value = stmt.b ?? stmt
+  let value = stmt.b.unwrap()
   mut all_idents = true
   for tg in targets
     if tg.kind != K.Ident
@@ -1357,7 +1358,7 @@ pub fn emit_tail_return(expr: Node, st: St, cx: Cx) -> bool
     st.push_label("if")
     tail_side(expr.then_node(), st, cx)
     body.else_()
-    tail_side(expr.c ?? expr, st, cx)
+    tail_side(expr.c.unwrap(), st, cx)
     body.end()
     st.pop_label()
     body.op("unreachable")
@@ -1408,7 +1409,7 @@ pub fn emit_branched_return(expr: Node, st: St, cx: Cx) -> bool
   st.push_label("if")
   branched_side(expr.then_node(), st, cx)
   body.else_()
-  branched_side(expr.c ?? expr, st, cx)
+  branched_side(expr.c.unwrap(), st, cx)
   body.end()
   st.pop_label()
   body.op("unreachable")

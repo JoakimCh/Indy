@@ -243,9 +243,9 @@ pub fn emit_string(expr: Node, env: Env, st: St)
     if p.kind == K.Text
       body.str(st.tools.heaps.intern(p.text))
     elif let format = p.format
-      emit_formatted(p.a ?? p, format, env, st)
+      emit_formatted(p.a.unwrap(), format, env, st)
     else
-      emit_str(p.a ?? p, env, st)
+      emit_str(p.a.unwrap(), env, st)
     if i > 0
       body.call_import("wasm:js-string.concat")
 
