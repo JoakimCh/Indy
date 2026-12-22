@@ -11,9 +11,8 @@ from node import Node, K, make, expr_node
 from ctx import *
 from analyze import ConstInfo, VarInfo
 from builtins import FuncInfo
-from check import variant_ref, in_struct_scope
-from check_expr import type_of, binary_types
-from check_match import int_op_types, is_catch_all, free_names, parse_call
+from check import in_struct_scope
+from check_match import is_catch_all, free_names
 from simd import vector_operator
 from heaps import box_name
 from node import VariantRef
@@ -24,10 +23,7 @@ from emit_enums import (
 )
 from emit_stmt import Cx, emit_stmt
 from emit_memory import *
-from emit_stmt import (
-  assert_eq_type, plain_assert_type, expands_at_call, inlinable_lambdas, mut_arg_local,
-  std_call,
-)
+from emit_stmt import plain_assert_type, expands_at_call, inlinable_lambdas, mut_arg_local, std_call
 from emit_text import emit_print, emit_str, emit_str_of_top, emit_string
 from fuse import fuse_pipeline
 from lower import adapter
@@ -94,8 +90,8 @@ pub fn emit_expr(expr: Node, env: Env, st: St, expected: Type? = null) -> Type
     # A name the compiler made for a value it holds has no type of its own.
     if expr.kind == K.Ident and expr.name.starts_with("$")
       return expected ?? Type.Void
-    return type_of(expr, env, ctx, expected)
-  let t = type_of(expr, env, ctx, expected)
+    return env.type_of(expr, expected)
+  let t = env.type_of(expr, expected)
   match expr.kind
     IntLit => body.push(int_ins(t, literal_bits(expr, t, false)))
     FloatLit => body.push(float_ins(t, expr.num))
@@ -164,7 +160,7 @@ fn emit_ident(expr: Node, t: Type, env: Env, st: St)
   let body = st.body
   let ctx = st.ctx
   let tools = st.tools
-  let hit = lookup_name(expr.name, env, ctx)
+  let hit = env.lookup(expr.name)
   if let Const(c) = hit
     emit_const_value(c.init, c.ty, c, tools, body)
     return
@@ -278,11 +274,11 @@ fn emit_member(expr: Node, t: Type, env: Env, st: St)
   let body = st.body
   let ctx = st.ctx
   let tools = st.tools
-  if let r = variant_ref(expr, env, ctx)
+  if let r = env.variant_ref(expr)
     emit_variant(VariantRef(r.name, r.def, r.variant, template: r.template, variant_name: r.variant_name, fields: r.fields, span: r.span), env, st)
     return
   let object = expr.object()
-  if object.kind == K.Ident and let m = module_record(object.name, env, ctx)
+  if object.kind == K.Ident and let m = env.module_named(object.name)
     match visible_member(m, expr.name, ctx, expr.span)
       Const(c) => emit_const_value(c.init, c.ty, c, tools, body)
       Var(v)
@@ -291,7 +287,7 @@ fn emit_member(expr: Node, t: Type, env: Env, st: St)
       Func(f) => emit_function_value(f, t, st)
       _ => pass
     return
-  let obj_t = type_of(object, env, ctx)
+  let obj_t = env.type_of(object)
   if let Tuple(es) = obj_t
     let i = expr.name.parse_i32().unwrap_or(0)
     if object.kind == K.Ident and let base = st.local_index.find(object.name) and not st.boxed_locals.has(base)
@@ -318,7 +314,7 @@ fn emit_member(expr: Node, t: Type, env: Env, st: St)
     body.call_import("wasm:js-string.length")
     return
   if expr.name == "len" and kind == "array"
-    if let table = const_table_of(object, env, ctx)
+    if let table = env.const_table_of(object)
       body.i32(table.values.len)
       return
     emit_expr(object, env, st)
@@ -350,7 +346,7 @@ fn emit_index(expr: Node, env: Env, st: St)
   let ctx = st.ctx
   let tools = st.tools
   let object = expr.object()
-  let obj_t = type_of(object, env, ctx)
+  let obj_t = env.type_of(object)
   if is_linear_view(obj_t)
     emit_mem_view_load(obj_t, object, expr.index(), env, st)
     return
@@ -362,11 +358,11 @@ fn emit_index(expr: Node, env: Env, st: St)
     return
   if tools.optimize
     # A const table read at a known index is the literal itself.
-    if let table = const_table_of(object, env, ctx)
+    if let table = env.const_table_of(object)
       if let i = const_value(expr.index(), env, st) and i >= 0 and i < i64(table.values.len)
         body.push(literal_ins(table.element, table.values[i32(i)]))
         return
-  if let c = const_of(object, env, ctx) and c.table_gid.len > 0
+  if let c = env.const_of(object) and c.table_gid.len > 0
     if st.tools.table_address(c) != None
       emit_table_read(expr, c, env, st)
       return
@@ -433,7 +429,7 @@ fn emit_func_call(expr: Node, f: FuncInfo, receiver: Node?, t: Type, env: Env, s
       body.push(x)
     return
   if kind == "hash"
-    let at = type_of(args[0], env, ctx)
+    let at = env.type_of(args[0])
     emit_expr(args[0], env, st, at)
     if at == Type.Str
       body.push(std_call("hash_string"))
@@ -448,7 +444,7 @@ fn emit_func_call(expr: Node, f: FuncInfo, receiver: Node?, t: Type, env: Env, s
     return
   if kind == "identical"
     # same(a, b): one struct, array or JavaScript value, or two.
-    let at = type_of(args[0], env, ctx)
+    let at = env.type_of(args[0])
     emit_expr(args[0], env, st, at)
     emit_expr(args[1], env, st, at)
     if unwrap_nullable(at) == Type.Extern
@@ -481,7 +477,7 @@ fn emit_func_call(expr: Node, f: FuncInfo, receiver: Node?, t: Type, env: Env, s
     emit_simd_call(spec, args, env, st)
     return
   if let op = f.int_op
-    let width = int_op_types(expr, f, env, ctx, expected).width
+    let width = env.int_op_types(expr, f, expected).width
     if op.op.starts_with("js:")
       # Math.sin and the rest work on f64: an f32 widens and narrows back.
       let narrow = width == Type.F32
@@ -498,21 +494,21 @@ fn emit_func_call(expr: Node, f: FuncInfo, receiver: Node?, t: Type, env: Env, s
     emit_int_op(op.op, width, st)
     return
   if kind == "select"
-    let width = int_op_types(expr, f, env, ctx, expected).width
+    let width = env.int_op_types(expr, f, expected).width
     emit_expr(args[1], env, st, width)
     emit_expr(args[2], env, st, width)
     emit_expr(args[0], env, st)
     body.select(width)
     return
   if let to = f.convert
-    let parser = parse_call(expr, f, env, ctx)
+    let parser = env.parse_call(expr, f)
     if parser.len > 0
       emit_expr(args[0], env, st)
       if args.len > 1
         emit_expr(args[1], env, st, to)
       body.push(std_call(parser))
       return
-    let from = convert_source(expr, f, env, ctx)
+    let from = env.convert_source(expr, f)
     if let folded = float_of_literal(args[0], to)
       # f32(2.5) and f64(3) are constants: no conversion at run time.
       body.push(float_ins(to, folded))
@@ -578,7 +574,7 @@ fn typed_ops(name: string) -> Code
 fn emit_resize(expr: Node, env: Env, st: St, expected: Type?)
   let body = st.body
   let args = expr.list
-  let at = type_of(args[0], env, st.ctx, expected)
+  let at = env.type_of(args[0], expected)
   let type_idx = st.tools.heaps.ensure_array(element_of(at), false)
   let src = st.add_local("$resize\{st.locals.len}", as_nullable(at), true, 0)
   emit_expr(args[0], env, st, at)
@@ -700,7 +696,7 @@ fn build_try(h: St, run_t: Type, panic_t: Type)
 fn emit_assert_eq_call(expr: Node, env: Env, st: St)
   # assert_eq(actual, expected): on a mismatch, say both.
   let body = st.body
-  let vt = assert_eq_type(expr, env, st.ctx)
+  let vt = env.assert_eq_type(expr)
   if not plain_assert_type(vt)
     err("assert_eq on \{type_name(vt)} is a statement of its own", expr.span)
   let held = List[i32]()
@@ -782,7 +778,7 @@ fn emit_binary(expr: Node, t: Type, env: Env, st: St, expected: Type?)
   if op in ["and", "or"]
     if tools.optimize and emit_range_check(expr, env, st)
       return
-    if tools.optimize and cheap_test(right, env, ctx, Budget(4))
+    if tools.optimize and env.cheap_test(right, Budget(4))
       # Both sides cost less than a branch, and neither can trap.
       emit_expr(left, env, st)
       emit_expr(right, env, st)
@@ -804,7 +800,7 @@ fn emit_binary(expr: Node, t: Type, env: Env, st: St, expected: Type?)
     emit_str(right, env, st)
     body.call_import("wasm:js-string.concat")
     return
-  let sides = binary_types(expr, env, ctx, expected)
+  let sides = env.binary_types(expr, expected)
   let lt = sides.left
   let rt = sides.right
   if tools.optimize and is_int(lt) and emit_idiom(expr, lt, env, st)
@@ -973,7 +969,7 @@ fn emit_range_check(expr: Node, env: Env, st: St) -> bool
     if x.kind != K.Ident or (has_name and x.name != name)
       return false
     if not has_name
-      let t = type_of(x, env, st.ctx)
+      let t = env.type_of(x)
       if t != Type.I32 and t != Type.U32
         return false
       unsigned = t == Type.U32
@@ -1034,33 +1030,33 @@ struct Budget
 # A comparison of number or plain enum names and literals, a bool name or
 # literal, or up to four of those joined by and/or: cheaper to compute than
 # to branch around.
-fn cheap_test(expr: Node, env: Env, ctx: Ctx, budget: Budget) -> bool
+fn Env.cheap_test(self, expr: Node, budget: Budget) -> bool
   if expr.kind == K.Binary and expr.op in ["and", "or"]
-    return cheap_test(expr.left(), env, ctx, budget) and cheap_test(expr.right(), env, ctx, budget)
+    return self.cheap_test(expr.left(), budget) and self.cheap_test(expr.right(), budget)
   budget.left -= 1
   if budget.left < 0
     return false
   if expr.kind == K.BoolLit
     return true
   if expr.kind == K.Ident
-    return type_of(expr, env, ctx) == Type.Bool
+    return self.type_of(expr) == Type.Bool
   if expr.kind != K.Binary
     return false
   if not (expr.op in ["==", "!=", "<", "<=", ">", ">="])
     return false
-  cheap_leaf(expr.left(), env, ctx) and cheap_leaf(expr.right(), env, ctx) and type_of(expr.left(), env, ctx) != Type.Bool
+  self.cheap_leaf(expr.left()) and self.cheap_leaf(expr.right()) and self.type_of(expr.left()) != Type.Bool
 
-fn cheap_leaf(e: Node, env: Env, ctx: Ctx) -> bool
+fn Env.cheap_leaf(self, e: Node) -> bool
   if e.kind in [K.IntLit, K.FloatLit]
     return true
   if e.kind == K.Unary and e.op == "-"
     return e.expr().kind == K.IntLit or e.expr().kind == K.FloatLit
   # Color.Red, a plain enum's variant, is its number.
   if e.kind == K.Member
-    return kind_name(type_of(e, env, ctx)) == "enum" and variant_ref(e, env, ctx) != null
+    return kind_name(self.type_of(e)) == "enum" and self.variant_ref(e) != null
   if e.kind != K.Ident
     return false
-  let t = type_of(e, env, ctx)
+  let t = self.type_of(e)
   (is_numeric(t) and not is_nullable(t) and not is_vector(t)) or t == Type.Bool or kind_name(t) == "enum"
 
 # Literals, names, and arithmetic that cannot trap: safe to compute even
@@ -1137,7 +1133,7 @@ pub fn conversion_op(from: Type, to: Type) -> string
 # The type a conversion reads its argument as. An integer literal is read
 # at the target width (or as i64 for f64), so `u64(0x1_0000_0000)` keeps
 # every bit.
-pub fn convert_source(expr: Node, f: FuncInfo, env: Env, ctx: Ctx) -> Type
+pub fn Env.convert_source(self, expr: Node, f: FuncInfo) -> Type
   let arg = expr.list[0]
   let literal = arg.kind == K.IntLit or (arg.kind == K.Unary and arg.op == "-" and arg.expr().kind == K.IntLit)
   let to = f.convert ?? Type.I32
@@ -1145,7 +1141,7 @@ pub fn convert_source(expr: Node, f: FuncInfo, env: Env, ctx: Ctx) -> Type
   # u32(-1) asks for the bits of -1.
   if arg.kind == K.Unary
     arg.conversion = true
-  type_of(arg, env, ctx, hint)
+  self.type_of(arg, hint)
 
 pub fn emit_int_op(op: string, width: Type, st: St)
   let body = st.body
@@ -1294,7 +1290,7 @@ pub fn emit_null(nullable_type: Type, tools: Tools, body: Code)
 
 pub fn emit_null_coalesce(expr: Node, env: Env, st: St, result_t: Type)
   let body = st.body
-  let left_t = type_of(expr.left(), env, st.ctx, as_nullable(result_t))
+  let left_t = env.type_of(expr.left(), as_nullable(result_t))
   let null_t = as_nullable(left_t)
   # Non-nullable ref locals are non-defaultable; keep temps nullable.
   let tmp = st.add_local("$qq\{st.locals.len}", null_t, true, 0)

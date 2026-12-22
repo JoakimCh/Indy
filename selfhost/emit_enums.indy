@@ -9,7 +9,6 @@ from ctx import Ctx, Env, err
 from tables import StructInfo, FieldInfo, VariantInfo
 from check import find_method
 from builtins import FuncInfo
-from check_expr import type_of
 from check_match import is_catch_all, lets_of
 from state import St, Tools
 from emit_expr import *
@@ -398,7 +397,7 @@ pub fn emit_try(expr: Node, env: Env, st: St)
   let body = st.body
   let ctx = st.ctx
   let tools = st.tools
-  let inner_t = type_of(expr.expr(), env, ctx)
+  let inner_t = env.type_of(expr.expr())
   let def = ctx.struct_of(struct_name(inner_t))
   let def_idx = enum_heap(def, tools)
   let held = st.add_local("$try\{st.locals.len}", as_nullable(inner_t), true, 0)

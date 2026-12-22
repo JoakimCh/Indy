@@ -4,13 +4,13 @@ from ast import Span
 from types import Type, type_name, conversion_hint, is_linear_view, storage_stride, storage_value_type
 import ins
 from node import Node, K, make
-from ctx import Ctx, Env, Hit, err, lookup_name
+from ctx import Ctx, Env, Hit, err
 from check import enum_of, index_method, option_arg
-from check_expr import type_of, is_wide_char, WIDE_CHAR
+from check_expr import is_wide_char, WIDE_CHAR
 from rewrite import become_method_call, member, bool_lit
 from state import St, LoopInfo, SliceFacts, Range
 from emit_expr import emit_expr, add_value_local, set_value_local, unbox_tuple
-from emit_memory import const_of, const_table_of, const_value, emit_slice_length, non_negative, emit_view_load
+from emit_memory import const_value, emit_slice_length, non_negative, emit_view_load
 from emit_stmt import Cx, emit_stmt, save_binding, restore_binding
 
 pub const UNROLL_WHILE = false
@@ -82,13 +82,13 @@ fn collect_assigned_here(stmts: List[Node], out: Set[string])
       for arm in s.list
         collect_assigned_here(stmts_of(arm.c), out)
 
-fn expr_is_invariant(e: Node, assigned: Set[string], env: Env, ctx: Ctx) -> bool
+fn Env.expr_is_invariant(self, e: Node, assigned: Set[string]) -> bool
   if e.kind in [K.IntLit, K.FloatLit]
     return true
   if e.kind != K.Ident or assigned.has(e.name)
     return false
   # Calls in the loop can change globals. Only locals and constants are safe.
-  match lookup_name(e.name, env, ctx)
+  match self.lookup(e.name)
     Local, Const(_) => true
     _ => false
 
@@ -117,11 +117,11 @@ fn hoist_expr(e: Node?, h: Hoisting, st: St)
   let env = st.env
   let ctx = st.ctx
   if expr.kind == K.Call and expr.callee().kind == K.Ident and not h.assigned.has(expr.callee().name)
-    if let Func(f) = lookup_name(expr.callee().name, env, ctx)
+    if let Func(f) = env.lookup(expr.callee().name)
       let args = expr.args()
-      let all = args.all(fn(a) => expr_is_invariant(a, h.assigned, env, ctx))
+      let all = args.all(fn(a) => env.expr_is_invariant(a, h.assigned))
       if f.convert != None and args.len == 1 and all
-        let t = type_of(expr, env, ctx)
+        let t = env.type_of(expr)
         let arg = args[0]
         let key = "\{f.name}:\{arg.kind}:\{arg.name}:\{arg.raw}:\{arg.num}"
         # The same expression may be emitted again, in a loop copied out by
@@ -359,7 +359,7 @@ fn indexes_with(stmts: List[Node], names: Set[string], st: St) -> bool
 fn selects(n: Node?, names: Set[string], is_view: fn(string) -> bool, st: St) -> bool
   let Some(x) = n else return false
   if x.kind == K.Index and mentions(x.b, names) and x.object().kind == K.Ident
-    if is_view(x.object().name) or const_table_of(x.object(), st.env, st.ctx) != None
+    if is_view(x.object().name) or st.env.const_table_of(x.object()) != None
       return true
   if x.kind == K.Call and x.callee().kind == K.Ident and is_address_builtin(x.callee().name) and x.list.len > 0 and mentions(x.list[0], names)
     return true
@@ -722,7 +722,7 @@ fn emit_for_each_map(stmt: Node, iter: Node, iter_t: Type, st: St, cx: Cx)
     n.b = i.ident()
     n
   let emit = fn(e: Node)
-    type_of(e, env, ctx)
+    env.type_of(e)
     emit_expr(e, env, st)
   # With two names the first is the key: for k, v in m.
   let value_name = index_name(stmt)
@@ -787,7 +787,7 @@ fn emit_for_next(stmt: Node, iter: Node, iter_t: Type, st: St, cx: Cx) -> bool
     if m.params.len != 1 or header(stmt).internal
       return false
     source = become_method_call(make(K.Call, span), iter, "iter", [])
-    t = type_of(source, st.env, ctx)
+    t = st.env.type_of(source)
     if index_method(t, "next", ctx) == None
       # It gives a List, or anything else for walks.
       header(stmt).a = source
@@ -889,7 +889,7 @@ fn emit_for_each_struct(stmt: Node, iter_t: Type, st: St, cx: Cx)
     body.get(i.index)
     body.set(index_local)
   let call = become_method_call(make(K.Call, span), list.ident(), "get", [i.ident()])
-  type_of(call, env, ctx)
+  env.type_of(call)
   emit_expr(call, env, st)
   set_value_local(val_local, element, body)
   # The loop's own names are visible only in its body.
@@ -946,7 +946,7 @@ pub fn emit_for_each(stmt: Node, st: St, cx: Cx)
   let slice = storage.len > 0
   # A loop over a const table reads the table itself, which it cannot change.
   mut table_gid = ""
-  if iter_t is Array and let c = const_of(iter, env, st.ctx)
+  if iter_t is Array and let c = env.const_of(iter)
     table_gid = c.table_gid
   let arr_t = if table_gid.len > 0 then Type.Array(element, true) else iter_t
   if is_text

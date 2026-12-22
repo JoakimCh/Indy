@@ -11,7 +11,6 @@ from node import Node, K, make, shallow_copy, replace_node, clone_tree, VariantR
 from ctx import *
 from suggest import did_you_mean
 from generics import infer_type_args, instantiate_function, generic_method, Template
-from check_expr import type_of, check_variant_args
 
 # T, when t is an Option[T] (which T? also is).
 pub fn option_arg(t: Type?, ctx: Ctx) -> Type?
@@ -98,13 +97,13 @@ pub fn written_field_names(fields: List[FieldDef]) -> List[string]
 
 # K[i] parses as "new array of K" because a capitalized name usually is a
 # type. When K is a value (a const table or a local) it is indexing.
-pub fn subscript_as_index(expr: Node, env: Env, ctx: Ctx)
+pub fn Env.subscript_as_index(self, expr: Node)
   if expr.kind != K.ArrayNew
     return
   let Named(name, args, tspan) = expr.ty ?? ast.Type.Tuple([], 0) else return
-  if is_builtin_type_name(name) or ctx.is_type_name(name)
+  if is_builtin_type_name(name) or self.ctx.is_type_name(name)
     return
-  let is_value = match lookup_name(name, env, ctx)
+  let is_value = match self.lookup(name)
     Local, Const(_), Var(_) => true
     _ => false
   if not is_value
@@ -137,7 +136,8 @@ pub fn is_plain_literal(a: Node) -> bool
   a.kind == K.Unary and a.op == "-" and (a.expr().kind == K.IntLit or a.expr().kind == K.FloatLit)
 
 # Pair(first: 1, second: "x"): the Pair[i32, string] it makes.
-pub fn struct_instance(def: StructInfo, expr: Node, env: Env, ctx: Ctx, expected: Type?) -> Type
+pub fn Env.struct_instance(self, def: StructInfo, expr: Node, expected: Type?) -> Type
+  let ctx = self.ctx
   if expr.type_args == None and let Struct(want) = expected ?? Type.Void and let w = ctx.structs.find(want)
     if let tpl = w.template and tpl.name == def.name
       return Type.Struct(want)
@@ -165,7 +165,7 @@ pub fn struct_instance(def: StructInfo, expr: Node, env: Env, ctx: Ctx, expected
   for v in values
     args.push(v ?? make(K.Missing, expr.span))
   let tpl = Template(def.type_params, def.short_name, types, None, def.module_name)
-  let bindings = infer_type_args(tpl, args, expr.type_args, None, expr.span, ctx, fn(i: i32, hint: Type?) => type_of(values[i] ?? make(K.Missing, 0), env, ctx, hint), is_plain_literal, None)
+  let bindings = infer_type_args(tpl, args, expr.type_args, None, expr.span, ctx, fn(i: i32, hint: Type?) => self.type_of(values[i] ?? make(K.Missing, 0), hint), is_plain_literal, None)
   let targs = List[Type]()
   for p in def.type_params
     targs.push(bindings[p])
@@ -232,7 +232,7 @@ pub fn in_struct_scope[T](def: StructInfo, ctx: Ctx, f: fn(Env) -> T) -> T
   let saved_module = ctx.current_module
   ctx.scope = def.scope
   ctx.current_module = if def.module_name.len > 0 then def.module_name else ctx.entry_module
-  let result = attempt(fn() => f(Env(None, Map(), fn(name: string) => 0)))
+  let result = attempt(fn() => f(Env(ctx, None, Map(), fn(name: string) => 0)))
   ctx.scope = saved_scope
   ctx.current_module = saved_module
   if let Err(e) = result
@@ -590,7 +590,8 @@ pub fn find_variant(def: StructInfo, name: string) -> VariantInfo?
   (def.variants ?? []).find(fn(v) => v.name == name)
 
 # Color.Red or geo.Shape.Circle: the enum and variant a member names, or None.
-pub fn variant_ref(expr: Node, env: Env, ctx: Ctx) -> VariantRef?
+pub fn Env.variant_ref(self, expr: Node) -> VariantRef?
+  let ctx = self.ctx
   if expr.kind != K.Member
     return None
   if let v = expr.vref
@@ -598,15 +599,15 @@ pub fn variant_ref(expr: Node, env: Env, ctx: Ctx) -> VariantRef?
   let obj = expr.object()
   mut hit = Hit.NoHit
   if obj.kind == K.Ident
-    if env.types.has(obj.name)
+    if self.types.has(obj.name)
       return None
-    hit = lookup_name(obj.name, env, ctx)
+    hit = self.lookup(obj.name)
     # Option and Result come with Indy.
-    if hit == Hit.NoHit and module_record(obj.name, env, ctx) == None
+    if hit == Hit.NoHit and self.module_named(obj.name) == None
       if let std = ctx.structs.find("$std." + obj.name) and let d = std.def and d.variants != None
         hit = Hit.Struct("$std." + obj.name)
-  elif obj.kind == K.Member and obj.object().kind == K.Ident and not env.types.has(obj.object().name)
-    if let mod = module_record(obj.object().name, env, ctx)
+  elif obj.kind == K.Member and obj.object().kind == K.Ident and not self.types.has(obj.object().name)
+    if let mod = self.module_named(obj.object().name)
       hit = visible_member(mod, obj.name, ctx, obj.span)
   let Struct(struct_name) = hit else return None
   let def = ctx.structs.find(struct_name) else return None
@@ -657,7 +658,8 @@ pub fn qualify_std_variant(node: Node)
 
 # A variant of a generic enum, made concrete: Option[i32].Some. The types
 # come from where the value goes, or else from the values it carries.
-pub fn concrete_variant(r: VariantRef, args: List[Node], env: Env, ctx: Ctx, expected: Type?) -> VariantRef
+pub fn Env.concrete_variant(self, r: VariantRef, args: List[Node], expected: Type?) -> VariantRef
+  let ctx = self.ctx
   let template = r.template ?? ctx.struct_of("$std.Option")
   mut t = Type.Void
   mut found = false
@@ -683,7 +685,7 @@ pub fn concrete_variant(r: VariantRef, args: List[Node], env: Env, ctx: Ctx, exp
     for f in r.fields
       types.push(f.ty)
     let tpl = Template(template.type_params, "\{template.short_name}.\{r.variant_name}", types, None, template.module_name)
-    let result = attempt(fn() => infer_type_args(tpl, ordered, None, None, r.span, ctx, fn(i: i32, hint: Type?) => type_of(ordered[i], env, ctx, hint), is_plain_literal, None))
+    let result = attempt(fn() => infer_type_args(tpl, ordered, None, None, r.span, ctx, fn(i: i32, hint: Type?) => self.type_of(ordered[i], hint), is_plain_literal, None))
     mut bindings = Map[string, Type]()
     match result
       Ok(b)

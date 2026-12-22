@@ -99,7 +99,7 @@ pub fn Tools.helper(self, name: string, params: List[Type], ret: Type, sig_key: 
   if self.generated.has(name)
     return name
   self.generated.add(name)
-  let h = St(self.ctx, self, Env(None, Map(), no_declaration))
+  let h = St(self.ctx, self, Env(self.ctx, None, Map(), no_declaration))
   for i, t in params
     h.locals.push(LocalInfo("p\{i}", t, false, 0))
   let f = Func(name, params, ret, sig_key: sig_key, opaque: opaque)

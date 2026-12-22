@@ -5,16 +5,13 @@ from types import *
 from ir import Ins, Pos
 import ins
 from node import Node, K, make, shallow_copy, clone_tree
-from ctx import Ctx, Note, Env, Hit, err, lookup_name, module_record, visible_member
+from ctx import Ctx, Note, Env, Hit, err, visible_member
 from analyze import is_assignable, VarInfo
 from builtins import FuncInfo
 from tables import StructInfo
-from check import option_arg, enum_of, subscript_as_index, index_method, NO_VALUE_HINT
-from check_expr import (
-  type_of, no_field, library_struct, private_field, private_message, all_digits,
-  store_value_type,
-)
-from check_match import check_match, covers_or_warns, is_catch_all, free_names, check_index
+from check import option_arg, enum_of, index_method, NO_VALUE_HINT
+from check_expr import no_field, library_struct, private_field, private_message, all_digits, store_value_type
+from check_match import covers_or_warns, is_catch_all, free_names
 from rewrite import become, become_method_call, int_lit
 from suggest import did_you_mean
 from state import St, Tools, LoopInfo, TailPlan
@@ -42,7 +39,7 @@ pub fn Cx.plain(self) -> Cx
   Cx(false, self.declared, self.expected_return)
 
 pub fn St.ty(self, e: Node, expected: Type? = null) -> Type
-  type_of(e, self.env, self.ctx, expected)
+  self.env.type_of(e, expected)
 
 pub fn St.emit(self, e: Node, expected: Type? = null) -> Type
   emit_expr(e, self.env, self, expected)
@@ -80,40 +77,42 @@ pub fn update_bin(op: string) -> string
     ">>>=" => ">>>"
     _ => ""
 
-pub fn reject_const_table_write(target: Node, env: Env, ctx: Ctx)
-  subscript_as_index(target, env, ctx)
+pub fn Env.reject_const_table_write(self, target: Node)
+  let ctx = self.ctx
+  self.subscript_as_index(target)
   let object = target.object()
   mut hit = Hit.NoHit
   if object.kind == K.Ident
-    hit = lookup_name(object.name, env, ctx)
+    hit = self.lookup(object.name)
   elif object.kind == K.GlobalRef
     if let c = ctx.global_ns.consts.find(object.name)
       hit = Hit.Const(c)
   elif object.kind == K.Member and object.object().kind == K.Ident
-    if let m = module_record(object.object().name, env, ctx)
+    if let m = self.module_named(object.object().name)
       hit = visible_member(m, object.name, ctx, object.span)
   if let Const(c) = hit and c.table != null
     err("cannot write into const array '\{c.short_name}'", target.span)
 
 # The global a target names, or None for a local or a place in a value.
-fn global_target(target: Node, env: Env, ctx: Ctx) -> bool
+fn Env.global_target(self, target: Node) -> bool
   if target.kind == K.GlobalRef
     return true
   if target.kind == K.Ident
-    if lookup_name(target.name, env, ctx) is Var
+    if self.lookup(target.name) is Var
       return true
     return false
-  target.kind == K.Member and target.object().kind == K.Ident and module_record(target.object().name, env, ctx) != null
+  target.kind == K.Member and target.object().kind == K.Ident and self.module_named(target.object().name) != null
 
-pub fn assignable_var(target: Node, env: Env, ctx: Ctx) -> VarInfo
+pub fn Env.assignable_var(self, target: Node) -> VarInfo
+  let ctx = self.ctx
   mut rec: VarInfo? = None
   if target.kind == K.GlobalRef
     rec = ctx.global_ns.vars.find(target.name)
   elif target.kind == K.Ident
-    if let Var(v) = lookup_name(target.name, env, ctx)
+    if let Var(v) = self.lookup(target.name)
       rec = v
   elif target.kind == K.Member and target.object().kind == K.Ident
-    if let m = module_record(target.object().name, env, ctx)
+    if let m = self.module_named(target.object().name)
       if let Var(v) = visible_member(m, target.name, ctx, target.span)
         rec = v
   let Some(v) = rec else return no_var(target)
@@ -151,8 +150,8 @@ pub struct Place
 pub fn bind_place(target: Node, env: Env, st: St) -> Place
   let ctx = st.ctx
   let tools = st.tools
-  if global_target(target, env, ctx)
-    let rec = assignable_var(target, env, ctx)
+  if env.global_target(target)
+    let rec = env.assignable_var(target)
     return Place(PlaceKind.Global, rec.ty, var: rec)
   if target.kind == K.Member and all_digits(target.name) and target.object().kind == K.Ident
     if let tuple_t = env.types.find(target.object().name) and let Tuple(es) = tuple_t
@@ -165,7 +164,7 @@ pub fn bind_place(target: Node, env: Env, st: St) -> Place
         err("a \{type_name(tuple_t)} has fields .0 to .\{es.len - 1}", target.span)
       return Place(PlaceKind.Local, es[i], index: (st.local_index.find(name) ?? 0) + i)
   if target.kind == K.Ident
-    if lookup_name(target.name, env, ctx) is Const
+    if env.lookup(target.name) is Const
       err("cannot assign to const '\{target.name}'", target.span)
     let Some(t) = env.types.find(target.name) else return bad_place(undeclared(target.name, env), target.span)
     if not (st.mutable_locals.find(target.name) ?? false)
@@ -175,11 +174,11 @@ pub fn bind_place(target: Node, env: Env, st: St) -> Place
       return Place(PlaceKind.Boxed, t, index: index, type_idx: tools.heaps.ensure_box(t))
     return Place(PlaceKind.Local, t, index: index)
   if target.kind == K.Index
-    reject_const_table_write(target, env, ctx)
-    let obj_t = type_of(target.object(), env, ctx)
+    env.reject_const_table_write(target)
+    let obj_t = env.type_of(target.object())
     if is_nullable(obj_t)
       err("index through nullable requires if let or ??. Unwrap it or provide a fallback before indexing.", target.span)
-    check_index(target.index(), env, ctx)
+    env.check_index(target.index())
     if is_linear_view(obj_t)
       return Place(PlaceKind.View, view_element(obj_t), target: target, view: obj_t)
     if kind_name(obj_t) != "array"
@@ -187,7 +186,7 @@ pub fn bind_place(target: Node, env: Env, st: St) -> Place
     let el = element_of(obj_t)
     return Place(PlaceKind.ArrayItem, el, type_idx: tools.heaps.ensure_array(el, false), target: target, view: obj_t)
   if target.kind == K.Member
-    let obj_t = type_of(target.object(), env, ctx)
+    let obj_t = env.type_of(target.object())
     if is_nullable(obj_t) or kind_name(obj_t) != "struct"
       err("bad field assign", target.span)
     let s = ctx.struct_of(struct_name(obj_t))
@@ -296,9 +295,9 @@ pub fn emit_index_update(stmt: Node, obj_t: Type, env: Env, st: St)
   mut key_type: Type? = None
   if let g = getter and g.params.len > 1
     key_type = g.params[1].ty
-  let kt = key_type ?? type_of(target.index(), env, ctx)
+  let kt = key_type ?? env.type_of(target.index())
   # The key is held in a local first, so check it here, as the get call would.
-  let key_given = type_of(target.index(), env, ctx, kt)
+  let key_given = env.type_of(target.index(), kt)
   if not is_assignable(key_given, kt)
     err("arg 0 expects \{type_name(kt)}, got \{type_name(key_given)}\{conversion_hint(key_given, kt)}", target.index().span)
   let key = hold(target.index(), kt, env, st)
@@ -310,7 +309,7 @@ pub fn emit_index_update(stmt: Node, obj_t: Type, env: Env, st: St)
   update.a = current
   update.b = value
   let call = become_method_call(make(K.Call, stmt.span), shallow_copy(object), "set", [shallow_copy(key), update])
-  let t = type_of(call, env, ctx)
+  let t = env.type_of(call)
   emit_expr(call, env, st)
   if t != Type.Void
     st.body.op("drop")
@@ -331,17 +330,17 @@ fn update_own(stmt: Node, st: St, cx: Cx) -> bool
   let target = stmt.target()
   if stmt.op not in ["+=", "-=", "*=", "/=", "%="] or target.kind not in [K.Ident, K.Member, K.Index, K.GlobalRef]
     return false
-  if target.kind == K.Index and kind_name(type_of(target.object(), env, st.ctx)) == "struct"
+  if target.kind == K.Index and kind_name(env.type_of(target.object())) == "struct"
     return false
-  if kind_name(type_of(target, env, st.ctx)) != "struct"
+  if kind_name(env.type_of(target)) != "struct"
     return false
   let place = shallow_copy(target)
   if target.kind in [K.Member, K.Index]
     # Not a module's variable, mod.x, whose object is no value.
     if target.kind == K.Index or env.types.has(target.object().name) or target.object().kind != K.Ident
-      place.a = hold(target.object(), type_of(target.object(), env, st.ctx), env, st)
+      place.a = hold(target.object(), env.type_of(target.object()), env, st)
   if target.kind == K.Index
-    place.b = hold(target.index(), type_of(target.index(), env, st.ctx, Type.I32), env, st)
+    place.b = hold(target.index(), env.type_of(target.index(), Type.I32), env, st)
   place.id = make(K.Missing, 0).id
   let value = make(K.Binary, stmt.span)
   value.op = stmt.op[0..1]
@@ -361,7 +360,7 @@ pub fn emit_update(stmt: Node, env: Env, st: St)
     err("unknown update \{stmt.op}", stmt.span)
   let target = stmt.target()
   if target.kind == K.Index
-    let obj_t = type_of(target.object(), env, ctx)
+    let obj_t = env.type_of(target.object())
     if kind_name(obj_t) == "struct" and enum_of(obj_t, ctx) == null
       emit_index_update(stmt, obj_t, env, st)
       return
@@ -374,19 +373,19 @@ pub fn emit_update(stmt: Node, env: Env, st: St)
     if not is_numeric(pt)
       err("\{stmt.op} expects a number", stmt.span)
   elif stmt.op == "+=" and pt == Type.Str
-    let rt = type_of(value, env, ctx)
+    let rt = env.type_of(value)
     if not is_numeric(rt) and rt != Type.Str and rt != Type.Bool
       err("+= on string expects a string, number, or bool", stmt.span)
   elif stmt.op in ["&=", "|=", "^=", "<<=", ">>=", ">>>="]
     if not is_int(pt)
       err("\{stmt.op} expects an integer", stmt.span)
-    let rt = type_of(value, env, ctx, pt)
+    let rt = env.type_of(value, pt)
     if not type_equals(rt, pt)
       err("\{stmt.op} type mismatch: \{type_name(pt)} and \{type_name(rt)}\{conversion_hint(rt, pt)}", stmt.span)
   else
     if not is_numeric(pt)
       err("\{stmt.op} expects a number", stmt.span)
-    let rt = type_of(value, env, ctx, pt)
+    let rt = env.type_of(value, pt)
     if not type_equals(rt, pt)
       err("\{stmt.op} type mismatch: \{type_name(pt)} and \{type_name(rt)}\{conversion_hint(rt, pt)}", stmt.span)
   place.load(st)
@@ -437,7 +436,7 @@ fn emit_stmt_code(stmt: Node, st: St, cx: Cx) -> bool
   match stmt.kind
     Let => emit_let(stmt, st, cx)
     Update
-      subscript_as_index(stmt.target(), env, ctx)
+      env.subscript_as_index(stmt.target())
       if not update_own(stmt, st, cx)
         emit_update(stmt, env, st)
     Assign => emit_assign(stmt, st, cx)
@@ -489,7 +488,7 @@ fn emit_stmt_code(stmt: Node, st: St, cx: Cx) -> bool
         body.op("drop")
       # panic(...) does not come back, so nothing after it needs a value.
       if e.kind == K.Call and e.callee().kind == K.Ident
-        if let Func(f) = lookup_name(e.callee().name, env, ctx) and f.name == "panic"
+        if let Func(f) = env.lookup(e.callee().name) and f.name == "panic"
           return true
     If
       let cond = stmt.cond()
@@ -602,7 +601,7 @@ fn emit_let(stmt: Node, st: St, cx: Cx)
   let name = stmt.name
   if declared.has(name)
     err("'\{name}' is already declared in this block; give the new value its own name, or declare the first with mut and assign to it", stmt.span)
-  if init.kind == K.Lambda and not env.types.has(name) and name in free_names(init) and lookup_name(name, env, ctx) == Hit.NoHit
+  if init.kind == K.Lambda and not env.types.has(name) and name in free_names(init) and env.lookup(name) == Hit.NoHit
     err("a lambda cannot call itself by the name it is being given; write a named fn \{name}(...) instead", init.span)
   let annotation: Type? = if let ty = stmt.ty then ctx.resolve(ty) else stmt.rtype
   let init_t = st.ty(init, annotation)
@@ -682,9 +681,9 @@ fn emit_assign(stmt: Node, st: St, cx: Cx)
       box_tuple(ft, tools, body, st)
       body.set((st.local_index.find(name) ?? 0) + target.name.parse_i32().unwrap_or(0))
       return
-  subscript_as_index(target, env, ctx)
-  if global_target(target, env, ctx)
-    let rec = assignable_var(target, env, ctx)
+  env.subscript_as_index(target)
+  if env.global_target(target)
+    let rec = env.assignable_var(target)
     let vt = st.ty(value, rec.ty)
     type_mismatch(vt, rec.ty, stmt.span, "assign")
     st.emit(value, rec.ty)
@@ -693,7 +692,7 @@ fn emit_assign(stmt: Node, st: St, cx: Cx)
     return
   if target.kind == K.Ident
     let name = target.name
-    if lookup_name(name, env, ctx) is Const
+    if env.lookup(name) is Const
       err("cannot assign to const '\{name}'", stmt.span)
     let Some(t) = env.types.find(name) else return err(undeclared(name, env), stmt.span)
     if not (st.mutable_locals.find(name) ?? false)
@@ -716,7 +715,7 @@ fn emit_assign(stmt: Node, st: St, cx: Cx)
     body.set(index)
     return
   if target.kind == K.Index
-    reject_const_table_write(target, env, ctx)
+    env.reject_const_table_write(target)
     let obj_t = st.ty(target.object())
     if is_nullable(obj_t)
       err("index through nullable requires if let or ??. Unwrap it or provide a fallback before indexing.", stmt.span)
@@ -729,7 +728,7 @@ fn emit_assign(stmt: Node, st: St, cx: Cx)
       wrapped.a = call
       emit_stmt(wrapped, st, cx.plain())
       return
-    check_index(target.index(), env, ctx)
+    env.check_index(target.index())
     if is_linear_view(obj_t)
       let el = view_element(obj_t)
       # v[i] = n takes an i32 into a u8 view, as store_u8 does: the bits stored are the same.
@@ -829,7 +828,7 @@ fn emit_match(stmt: Node, st: St, cx: Cx) -> bool
   let env = st.env
   let ctx = st.ctx
   let body = st.body
-  let subject = check_match(stmt, env, ctx)
+  let subject = env.check_match(stmt)
   let tmp = add_value_local(st, "$match\{st.locals.len}", subject, true, 0)
   st.emit(stmt.subject())
   set_value_local(tmp, subject, body)
@@ -1110,11 +1109,11 @@ fn emit_tuple_assign(stmt: Node, st: St, cx: Cx)
     i -= 1
 
 # The type both sides of assert_eq share.
-pub fn assert_eq_type(expr: Node, env: Env, ctx: Ctx) -> Type
+pub fn Env.assert_eq_type(self, expr: Node) -> Type
   if expr.list.len != 2
     err("assert_eq takes the actual value and the expected one", expr.span)
-  mut t = type_of(expr.list[0], env, ctx)
-  let other = type_of(expr.list[1], env, ctx, t)
+  mut t = self.type_of(expr.list[0])
+  let other = self.type_of(expr.list[1], t)
   if t == Type.I32 and is_int(other) and expr.list[0].kind == K.IntLit
     t = other
   if not type_equals(t, other)
@@ -1134,7 +1133,7 @@ fn emit_wide_assert_eq(stmt: Node, st: St, cx: Cx) -> bool
     return false
   if st.env.types.has("assert_eq")
     return false
-  let t = assert_eq_type(call, st.env, st.ctx)
+  let t = st.env.assert_eq_type(call)
   if plain_assert_type(t)
     return false
   if kind_name(t) == "func"
@@ -1229,7 +1228,7 @@ pub fn self_call_of(expr: Node?, self_info: FuncInfo, ctx: Ctx) -> Node?
   let Some(e) = expr else return None
   if e.kind != K.Call or e.callee().kind != K.Ident
     return None
-  let Func(f) = lookup_name(e.callee().name, None, ctx) else return None
+  let Func(f) = ctx.lookup(e.callee().name) else return None
   if f.name != self_info.name
     return None
   for a in e.list

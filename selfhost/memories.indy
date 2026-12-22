@@ -40,11 +40,8 @@ fn is_slice_storage(s: string) -> bool
   s in ["i8", "u8", "i16", "u16", "i32", "u32", "i64", "u64", "f32", "f64"]
 
 # The named memory a name refers to, unless a local of that name hides it.
-pub fn named_memory(name: string, env: Env?, ctx: Ctx) -> MemInfo?
-  let m = ctx.memories.find(name) else return None
-  if let e = env and e.types.has(name)
-    return None
-  Some(m)
+pub fn Env.memory_named(self, name: string) -> MemInfo?
+  if self.types.has(name) then None else self.ctx.memories.find(name)
 
 fn record(mem_info: MemInfo, method: string, params: List[ParamInfo], ret: Type) -> FuncInfo
   FuncInfo("\{mem_info.name}.\{method}", params, ret, builtin: "memory", named: true)

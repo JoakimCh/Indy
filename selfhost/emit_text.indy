@@ -6,7 +6,6 @@ import ins
 from node import Node, K
 from ctx import Ctx, Env, err
 from check import can_stringify, no_text_error, to_str_method, shown_fields
-from check_expr import type_of
 from state import St, Tools
 from emit_expr import emit_expr, unbox_tuple, elements_of, element_of, struct_name
 from emit_enums import emit_enum_tag, enum_heap, load_variant_field
@@ -15,7 +14,7 @@ from tables import StructInfo, VariantInfo
 
 pub fn emit_str(expr: Node, env: Env, st: St)
   let ctx = st.ctx
-  let t = type_of(expr, env, ctx)
+  let t = env.type_of(expr)
   if t == Type.Str
     emit_expr(expr, env, st)
     return
@@ -252,7 +251,7 @@ pub fn emit_string(expr: Node, env: Env, st: St)
 # "\{x:>8.2}": the text of x, in a base or with fixed decimals, then padded.
 pub fn emit_formatted(value: Node, format: Format, env: Env, st: St)
   let body = st.body
-  let t = type_of(value, env, st.ctx)
+  let t = env.type_of(value)
   if format.radix.len > 0
     # The size as a u64, and whether there is a minus sign.
     let wide = st.add_local("$fmt\{st.locals.len}", Type.I64, true, 0)

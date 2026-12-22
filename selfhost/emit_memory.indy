@@ -7,13 +7,13 @@ from ir import Ins, Literal
 import ins
 from ins import Code, Mem
 from node import Node, K
-from ctx import Ctx, Env, Hit, err, lookup_name, module_record, visible_member
+from ctx import Ctx, Env, Hit, err, visible_member
 from analyze import ConstInfo, ConstTable
 from builtins import FuncInfo
 from simd import SimdSpec
 from memories import named_access
 from state import St, Range, TableLayout, SliceFacts
-from check_expr import type_of, store_value_type
+from check_expr import store_value_type
 from emit_expr import emit_expr
 from emit_text import emit_str_of_top
 from emit_stmt import std_call
@@ -247,7 +247,7 @@ pub fn const_value(expr: Node, env: Env, st: St) -> i64?
     Ident, Member, GlobalRef
       mut c: ConstInfo? = None
       if expr.kind == K.Ident
-        match lookup_name(expr.name, env, ctx)
+        match env.lookup(expr.name)
           Local
             let Some(idx) = st.local_index.find(expr.name) else return None
             return st.const_locals.find(idx)
@@ -255,7 +255,7 @@ pub fn const_value(expr: Node, env: Env, st: St) -> i64?
           _ => return None
       elif expr.kind == K.GlobalRef
         c = ctx.global_ns.consts.find(expr.name)
-      elif expr.object().kind == K.Ident and let m = module_record(expr.object().name, env, ctx)
+      elif expr.object().kind == K.Ident and let m = env.module_named(expr.object().name)
         c = m.consts.find(expr.name)
       let Some(k) = c else return None
       if k.ty != Type.I32
@@ -284,7 +284,7 @@ pub fn const_value(expr: Node, env: Env, st: St) -> i64?
         "^" => return i64(x ^ y)
         _ => return None
     Index
-      let Some(table) = const_table_of(expr.object(), env, ctx) else return None
+      let Some(table) = env.const_table_of(expr.object()) else return None
       if table.element != Type.I32
         return None
       let Some(i) = const_value(expr.index(), env, st) else return None
@@ -295,7 +295,7 @@ pub fn const_value(expr: Node, env: Env, st: St) -> i64?
       let callee = expr.callee()
       if callee.kind != K.Ident or expr.args().len != 1
         return None
-      let Func(f) = lookup_name(callee.name, env, ctx) else return None
+      let Func(f) = env.lookup(callee.name) else return None
       if f.builtin != "memory" or not f.name.starts_with("view_")
         return None
       return const_value(expr.args()[0], env, st)
@@ -324,7 +324,7 @@ struct Shared
 # the other two, so x is read once; op joins x to the rest. x must be pure,
 # since one read of it goes. y and z keep their order, so a panic in y
 # still comes before one in z.
-fn shared_operand(expr: Node, env: Env, ctx: Ctx) -> Shared?
+fn Env.shared_operand(self, expr: Node) -> Shared?
   let inner = distributes(expr.op)
   if inner.len == 0
     return None
@@ -334,7 +334,7 @@ fn shared_operand(expr: Node, env: Env, ctx: Ctx) -> Shared?
     return None
   for (x, y) in [(left.left(), left.right()), (left.right(), left.left())]
     for (x2, z) in [(right.left(), right.right()), (right.right(), right.left())]
-      if same_expr(x, x2) and is_pure(x, env, ctx)
+      if same_expr(x, x2) and self.is_pure(x)
         return Shared(x, y, z, inner)
   None
 
@@ -348,7 +348,7 @@ fn shared_operand(expr: Node, env: Env, ctx: Ctx) -> Shared?
 #   `(x | y) & (x | z)` becomes `x | (y & z)`.
 pub fn emit_idiom(expr: Node, t: Type, env: Env, st: St) -> bool
   let kind = wasm_kind(t)
-  if let shared = shared_operand(expr, env, st.ctx)
+  if let shared = env.shared_operand(expr)
     emit_expr(shared.x, env, st, t)
     emit_expr(shared.y, env, st, t)
     emit_expr(shared.z, env, st, t)
@@ -400,7 +400,7 @@ pub fn emit_scaled_field(index: Node, s: i32, env: Env, st: St) -> bool
   let Some(k) = int_constant(field.right(), Type.I32, env, st) else return false
   if k < i64(s) or k > 31
     return false
-  let t = type_of(field.left(), env, st.ctx)
+  let t = env.type_of(field.left())
   if t != Type.I32 and t != Type.U32
     return false
   # Bits the shift leaves. An arithmetic shift copies the sign into the
@@ -423,20 +423,20 @@ pub fn int_constant(expr: Node, t: Type, env: Env, st: St) -> i64?
   if is_wide(t) then None else const_value(expr, env, st)
 
 # Reading expr twice gives the same value and has no other effect.
-pub fn is_pure(expr: Node, env: Env, ctx: Ctx) -> bool
+pub fn Env.is_pure(self, expr: Node) -> bool
   match expr.kind
     IntLit, Ident, GlobalRef => true
-    Member => is_pure(expr.object(), env, ctx)
-    Index => is_pure(expr.object(), env, ctx) and is_pure(expr.index(), env, ctx)
-    Unary => is_pure(expr.expr(), env, ctx)
-    Binary => is_pure(expr.left(), env, ctx) and is_pure(expr.right(), env, ctx)
+    Member => self.is_pure(expr.object())
+    Index => self.is_pure(expr.object()) and self.is_pure(expr.index())
+    Unary => self.is_pure(expr.expr())
+    Binary => self.is_pure(expr.left()) and self.is_pure(expr.right())
     Call
       if expr.callee().kind != K.Ident
         return false
-      let Func(f) = lookup_name(expr.callee().name, env, ctx) else return false
+      let Func(f) = self.lookup(expr.callee().name) else return false
       if f.int_op == None and f.convert == None
         return false
-      expr.args().all(fn(a) => is_pure(a, env, ctx))
+      expr.args().all(fn(a) => self.is_pure(a))
     _ => false
 
 # Structural equality of two expressions, ignoring source positions.
@@ -486,7 +486,7 @@ fn rotate_idiom(expr: Node, t: Type, env: Env, st: St) -> Rotate?
     shr = expr.left()
   if shl.kind != K.Binary or shl.op != "<<" or not logical_right(shr, t)
     return None
-  if not same_expr(shl.left(), shr.left()) or not is_pure(shl.left(), env, st.ctx)
+  if not same_expr(shl.left(), shr.left()) or not env.is_pure(shl.left())
     return None
   let a = int_constant(shl.right(), t, env, st)
   let b = int_constant(shr.right(), t, env, st)
@@ -504,7 +504,7 @@ fn rotate_idiom(expr: Node, t: Type, env: Env, st: St) -> Rotate?
 
 # `width - n`, or `-n & (width - 1)`.
 fn complement(e: Node, n: Node, width: i64, t: Type, env: Env, st: St) -> bool
-  if not is_pure(n, env, st.ctx) or e.kind != K.Binary
+  if not env.is_pure(n) or e.kind != K.Binary
     return false
   if e.op == "-"
     return int_constant(e.left(), t, env, st) == Some(width) and same_expr(e.right(), n)
@@ -521,18 +521,18 @@ pub fn non_negative(expr: Node, env: Env, st: St) -> bool
   let ctx = st.ctx
   # const_value folds as i32, which says nothing about an i64: there,
   # (-1) * 65536 * 65536 folds to 0. An i64 takes only literals.
-  let wide = expr.kind == K.Binary and is_wide(type_of(expr, env, ctx))
+  let wide = expr.kind == K.Binary and is_wide(env.type_of(expr))
   match expr.kind
     IntLit => return u64(expr.raw) < u64(TWO_31)
     Ident
-      if let idx = st.local_index.find(expr.name) and lookup_name(expr.name, env, ctx) == Hit.Local and st.non_neg_locals.has(idx)
+      if let idx = st.local_index.find(expr.name) and env.lookup(expr.name) == Hit.Local and st.non_neg_locals.has(idx)
         return true
       let Some(v) = const_value(expr, env, st) else return false
       return v >= 0
     Member
       if expr.name != "len"
         return false
-      match type_of(expr.object(), env, ctx)
+      match env.type_of(expr.object())
         Array(_, _), Slice(_, _) => return true
         _ => return false
     Binary
@@ -557,13 +557,13 @@ pub fn non_negative(expr: Node, env: Env, st: St) -> bool
     Call
       if expr.callee().kind != K.Ident
         return false
-      let Func(f) = lookup_name(expr.callee().name, env, ctx) else return false
+      let Func(f) = env.lookup(expr.callee().name) else return false
       if let op = f.int_op and op.op in ["clz", "ctz", "popcnt"]
         return true
       # i64(x) of a u32, or of an i32 or i64 that is never negative. Not
       # i32(x) of an i64: keeping the low 32 bits of 2^31 gives -2^31.
       if let to = f.convert and (expr.args().len == 1 and (to == Type.I64 or to == Type.I32))
-        let from = type_of(expr.args()[0], env, ctx)
+        let from = env.type_of(expr.args()[0])
         if to == Type.I64 and from == Type.U32
           return true
         if from == Type.I32 or (from == Type.I64 and to == Type.I64)
@@ -621,7 +621,7 @@ pub fn index_range(expr: Node, env: Env, st: St) -> Range?
     return Range(k, k)
   if expr.kind == K.Ident
     let Some(idx) = st.local_index.find(expr.name) else return None
-    if lookup_name(expr.name, env, st.ctx) != Hit.Local
+    if env.lookup(expr.name) != Hit.Local
       return None
     return st.range_locals.find(idx)
   if expr.kind != K.Binary
@@ -653,20 +653,20 @@ pub fn index_range(expr: Node, env: Env, st: St) -> Range?
     _ => None
 
 # The table of a top-level const array named by expr, or None.
-pub fn const_table_of(expr: Node, env: Env, ctx: Ctx) -> ConstTable?
-  if let c = const_of(expr, env, ctx)
+pub fn Env.const_table_of(self, expr: Node) -> ConstTable?
+  if let c = self.const_of(expr)
     return c.table
   None
 
 # The top-level const named by expr, or None.
-pub fn const_of(expr: Node, env: Env, ctx: Ctx) -> ConstInfo?
+pub fn Env.const_of(self, expr: Node) -> ConstInfo?
   if expr.kind == K.Ident
-    if let Const(c) = lookup_name(expr.name, env, ctx)
+    if let Const(c) = self.lookup(expr.name)
       return c
   elif expr.kind == K.GlobalRef
-    return ctx.global_ns.consts.find(expr.name)
+    return self.ctx.global_ns.consts.find(expr.name)
   elif expr.kind == K.Member and expr.object().kind == K.Ident
-    if let m = module_record(expr.object().name, env, ctx)
+    if let m = self.module_named(expr.object().name)
       return m.consts.find(expr.name)
   None
 
@@ -687,7 +687,7 @@ fn split_address(expr: Node, env: Env, st: St) -> Split
         let inner = split_address(rest, env, st)
         return Split(inner.dyn, inner.off + k)
   if expr.kind == K.Call and expr.callee().kind == K.Ident and expr.args().len == 1
-    if let Func(f) = lookup_name(expr.callee().name, env, st.ctx) and f.builtin == "memory" and f.name.starts_with("view_")
+    if let Func(f) = env.lookup(expr.callee().name) and f.builtin == "memory" and f.name.starts_with("view_")
       return split_address(expr.args()[0], env, st)
   Split(expr, 0)
 
@@ -781,7 +781,7 @@ pub fn emit_simd_call(spec: SimdSpec, args: List[Node], env: Env, st: St)
   let params = spec.params
   if spec.loads
     # The slice may be signed or unsigned; its element size sets the address.
-    let slice = type_of(args[0], env, st.ctx)
+    let slice = env.type_of(args[0])
     let offset = emit_mem_view_addr_w(slice, args[0], args[1], env, st, spec.lanes)
     if op == "v128.store"
       emit_expr(args[2], env, st, params[2])

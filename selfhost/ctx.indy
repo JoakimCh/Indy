@@ -125,15 +125,17 @@ pub fn FnNode.clone(self) -> FnNode
     params.push(clone_tree(p))
   FnNode(self.name, self.short_name, self.module_name, self.method_of, params, self.ret, clone_tree(self.body), self.span, self.def, is_inline: self.is_inline, is_extern: self.is_extern, is_pub: self.is_pub, global_init: self.global_init, type_params: self.type_params, owner_params: self.owner_params, bounds: self.bounds, made_for: self.made_for, lambda: self.lambda, sig_key: self.sig_key)
 
-# What the names in a function's scope are.
+# What the names in a function's scope are. The checker is its methods:
+# env.type_of(e) is e's type there.
 pub struct Env
+  ctx: Ctx
   return_type: Type?
   types: Map[string, Type]
   # Where a local was declared, or 0.
   declaration_of: fn(string) -> Span
 
 pub fn Env.with_types(self, return_type: Type?, types: Map[string, Type]) -> Env
-  Env(return_type, types, self.declaration_of)
+  Env(self.ctx, return_type, types, self.declaration_of)
 
 pub fn no_declaration(name: string) -> Span
   0
@@ -289,10 +291,12 @@ pub fn Ctx.current_mod(self) -> ModuleInfo?
 pub fn Ctx.clash(self, name: string) -> string
   self.tables.clash(name, self.current_module)
 
-pub fn lookup_name(name: string, env: Env?, ctx: Ctx) -> Hit
-  if let e = env and e.types.has(name)
-    return Hit.Local
-  let mod = ctx.current_mod()
+pub fn Env.lookup(self, name: string) -> Hit
+  if self.types.has(name) then Hit.Local else self.ctx.lookup(name)
+
+# The same outside every function.
+pub fn Ctx.lookup(self, name: string) -> Hit
+  let mod = self.current_mod()
   if let m = mod
     if let c = m.consts.find(name)
       return Hit.Const(c)
@@ -302,29 +306,25 @@ pub fn lookup_name(name: string, env: Env?, ctx: Ctx) -> Hit
       return Hit.Func(f)
     if let s = m.structs.find(name)
       return Hit.Struct(s)
-  let g = ctx.global_ns
+  let g = self.global_ns
   if let c = g.consts.find(name)
     return Hit.Const(c)
   if let v = g.vars.find(name)
     return Hit.Var(v)
   if let f = g.funcs.find(name)
     return Hit.Func(f)
-  if let c = ctx.consts.find(name)
+  if let c = self.consts.find(name)
     return Hit.Const(c)
-  if let f = ctx.funcs.find(name)
+  if let f = self.funcs.find(name)
     # $std.name: a library function the compiler calls for a program; no
     # program can write the name. mod.$as_Shape is one too.
     if f.builtin.len > 0 or f.is_extern or mod == None or name.starts_with("$std.") or name.contains("$as_")
       return Hit.Func(f)
   Hit.NoHit
 
-pub fn module_record(name: string, env: Env?, ctx: Ctx) -> ModuleInfo?
-  let m = ctx.modules.find(name)
-  if m == None
-    return None
-  if let e = env and e.types.has(name)
-    return None
-  m
+# The module called name, unless a local hides it.
+pub fn Env.module_named(self, name: string) -> ModuleInfo?
+  if self.types.has(name) then None else self.ctx.modules.find(name)
 
 pub fn visible_member(mod: ModuleInfo, name: string, ctx: Ctx, span: Span) -> Hit
   let own = mod.name == ctx.current_module

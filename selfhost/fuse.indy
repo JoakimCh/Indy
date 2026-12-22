@@ -8,7 +8,7 @@
 # each lambda's body is put where it is called.
 from types import Type
 from node import Node, K, make
-from ctx import Env, Ctx, Hit, Target, lookup_name, fn_node_of
+from ctx import Env, Ctx, Hit, Target, fn_node_of
 from builtins import FuncInfo, ParamInfo
 from state import St
 from parser import parse
@@ -105,7 +105,7 @@ fn computes_only(lambda: Node, env: Env, st: St) -> bool
       if st.boxed_locals.has(index)
         return false
     else
-      if lookup_name(name, env, st.ctx) is Var
+      if env.lookup(name) is Var
         return false
   only_computes(value, st.ctx)
 
