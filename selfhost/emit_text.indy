@@ -25,7 +25,7 @@ pub fn emit_str(expr: Node, env: Env, st: St)
     # works whether or not Point has to_str. The program's own text must
     # show it.
     if ctx.current_module == "$std"
-      st.body.push(ins.str(st.tools.heaps.intern("(a \{type_name(t)})")))
+      st.body.str(st.tools.heaps.intern("(a \{type_name(t)})"))
       return
     err(no_text_error(t, ctx), expr.span)
   emit_expr(expr, env, st)
@@ -36,24 +36,24 @@ pub fn emit_str_of_top(t: Type, st: St)
   let body = st.body
   match t
     Str => pass
-    I32 => body.push(ins.call_import("env.str_i32"))
-    I64 => body.push(ins.call_import("env.str_i64"))
+    I32 => body.call_import("env.str_i32")
+    I64 => body.call_import("env.str_i64")
     U32
       # Every u32 is exact as an f64, and str_f64 prints it without a fraction.
-      body.push(ins.op("f64.convert_i32_u"))
-      body.push(ins.call_import("env.str_f64"))
+      body.op("f64.convert_i32_u")
+      body.call_import("env.str_f64")
     U64 => emit_str_u64(st)
-    F64 => body.push(ins.call_import("env.str_f64"))
-    F32 => body.push(ins.call_import("env.str_f32"))
-    Bool => body.push(ins.call_import("env.str_bool"))
+    F64 => body.call_import("env.str_f64")
+    F32 => body.call_import("env.str_f32")
+    Bool => body.call_import("env.str_bool")
     Tuple(_) => emit_tuple_str(t, st)
     Array(_, _) => emit_array_str(t, st)
     _
       if let m = to_str_method(t, st.ctx)
-        body.push(ins.call(m.name))
+        body.call(m.name)
       elif shown_fields(t, st.ctx) != None
         let name = st.tools.helper("$str.\{struct_name(t)}", [t], Type.Str, None, false, fn(h) => build_struct_str(h, t))
-        body.push(ins.call(name))
+        body.call(name)
       else
         emit_enum_str(t, st)
 
@@ -66,27 +66,27 @@ fn build_struct_str(h: St, t: Type)
   for i, f in def.fields
     if f.name.starts_with("_")
       continue
-    body.push(ins.str(h.tools.heaps.intern("\{before}\{f.name}: ")))
+    body.str(h.tools.heaps.intern("\{before}\{f.name}: "))
     if before != ", "
       before = ", "
     else
-      body.push(ins.call_import("wasm:js-string.concat"))
-    body.push(ins.get(0))
-    body.push(ins.field("struct.get", type_idx, i))
+      body.call_import("wasm:js-string.concat")
+    body.get(0)
+    body.field("struct.get", type_idx, i)
     unbox_tuple(f.ty, h)
     emit_str_of_top(f.ty, h)
-    body.push(ins.call_import("wasm:js-string.concat"))
+    body.call_import("wasm:js-string.concat")
   if before == ", "
-    body.push(ins.str(h.tools.heaps.intern(")")))
-    body.push(ins.call_import("wasm:js-string.concat"))
+    body.str(h.tools.heaps.intern(")"))
+    body.call_import("wasm:js-string.concat")
   else
-    body.push(ins.str(h.tools.heaps.intern("\{before})")))
-  body.push(ins.op("return"))
+    body.str(h.tools.heaps.intern("\{before})"))
+  body.op("return")
 
 # `[1, 2, 3]`: a call to a generated function.
 pub fn emit_array_str(t: Type, st: St)
   let name = st.tools.helper("$str.\{type_name(t)}", [t], Type.Str, None, false, fn(h) => build_array_str(h, t))
-  st.body.push(ins.call(name))
+  st.body.call(name)
 
 fn build_array_str(h: St, t: Type)
   let body = h.body
@@ -94,41 +94,41 @@ fn build_array_str(h: St, t: Type)
   let type_idx = h.tools.heaps.ensure_array(el, false)
   let i = h.add_local("i", Type.I32, false, 0)
   let text = h.add_local("text", Type.Str, false, 0)
-  body.push(ins.str(h.tools.heaps.intern("[")))
-  body.push(ins.set(text))
-  body.push(ins.block(None))
-  body.push(ins.loop())
-  body.push(ins.get(i))
-  body.push(ins.get(0))
-  body.push(ins.op("array.len"))
-  body.push(ins.op("i32.ge_s"))
-  body.push(ins.br_if(1))
-  body.push(ins.get(i))
-  body.push(ins.if_(None))
-  body.push(ins.get(text))
-  body.push(ins.str(h.tools.heaps.intern(", ")))
-  body.push(ins.call_import("wasm:js-string.concat"))
-  body.push(ins.set(text))
-  body.push(ins.end())
-  body.push(ins.get(text))
-  body.push(ins.get(0))
-  body.push(ins.get(i))
-  body.push(ins.typed("array.get", type_idx))
+  body.str(h.tools.heaps.intern("["))
+  body.set(text)
+  body.block(None)
+  body.loop()
+  body.get(i)
+  body.get(0)
+  body.op("array.len")
+  body.op("i32.ge_s")
+  body.br_if(1)
+  body.get(i)
+  body.if_(None)
+  body.get(text)
+  body.str(h.tools.heaps.intern(", "))
+  body.call_import("wasm:js-string.concat")
+  body.set(text)
+  body.end()
+  body.get(text)
+  body.get(0)
+  body.get(i)
+  body.typed("array.get", type_idx)
   unbox_tuple(el, h)
   emit_str_of_top(el, h)
-  body.push(ins.call_import("wasm:js-string.concat"))
-  body.push(ins.set(text))
-  body.push(ins.get(i))
-  body.push(ins.i32c(1))
-  body.push(ins.op("i32.add"))
-  body.push(ins.set(i))
-  body.push(ins.br(0))
-  body.push(ins.end())
-  body.push(ins.end())
-  body.push(ins.get(text))
-  body.push(ins.str(h.tools.heaps.intern("]")))
-  body.push(ins.call_import("wasm:js-string.concat"))
-  body.push(ins.op("return"))
+  body.call_import("wasm:js-string.concat")
+  body.set(text)
+  body.get(i)
+  body.i32(1)
+  body.op("i32.add")
+  body.set(i)
+  body.br(0)
+  body.end()
+  body.end()
+  body.get(text)
+  body.str(h.tools.heaps.intern("]"))
+  body.call_import("wasm:js-string.concat")
+  body.op("return")
 
 # `(1, 2)`
 pub fn emit_tuple_str(t: Type, st: St)
@@ -139,30 +139,30 @@ pub fn emit_tuple_str(t: Type, st: St)
     temps.push(st.add_local("$tuplestr\{st.locals.len}", e, true, 0))
   mut k = temps.len - 1
   while k >= 0
-    body.push(ins.set(temps[k]))
+    body.set(temps[k])
     k -= 1
-  body.push(ins.str(st.tools.heaps.intern("(")))
+  body.str(st.tools.heaps.intern("("))
   for i, e in es
     if i > 0
-      body.push(ins.str(st.tools.heaps.intern(", ")))
-      body.push(ins.call_import("wasm:js-string.concat"))
-    body.push(ins.get(temps[i]))
+      body.str(st.tools.heaps.intern(", "))
+      body.call_import("wasm:js-string.concat")
+    body.get(temps[i])
     unbox_tuple(e, st)
     emit_str_of_top(e, st)
-    body.push(ins.call_import("wasm:js-string.concat"))
-  body.push(ins.str(st.tools.heaps.intern(")")))
-  body.push(ins.call_import("wasm:js-string.concat"))
+    body.call_import("wasm:js-string.concat")
+  body.str(st.tools.heaps.intern(")"))
+  body.call_import("wasm:js-string.concat")
 
 # `Red`, or `Circle(2.5)` for a variant with values: a call to a generated
 # function.
 pub fn emit_enum_str(t: Type, st: St)
   let name = st.tools.helper("$str.\{struct_name(t)}", [t], Type.Str, None, false, fn(h) => build_enum_str(h, t))
-  st.body.push(ins.call(name))
+  st.body.call(name)
 
 fn build_enum_str(h: St, t: Type)
-  h.body.push(ins.get(0))
+  h.body.get(0)
   emit_enum_str_body(t, h)
-  h.body.push(ins.op("return"))
+  h.body.op("return")
 
 pub fn emit_enum_str_body(t: Type, st: St)
   let body = st.body
@@ -170,36 +170,36 @@ pub fn emit_enum_str_body(t: Type, st: St)
   let variants = def.variants ?? []
   let tmp = st.add_local("$enumstr\{st.locals.len}", if def.unit_enum then t else as_nullable(t), true, 0)
   let type_idx = enum_heap(def, st.tools)
-  body.push(ins.set(tmp))
+  body.set(tmp)
   for i, v in variants
     if i == variants.len - 1
       variant_text(v, tmp, def, st)
       break
     emit_enum_tag(tmp, def, type_idx, body)
-    body.push(ins.i32c(v.tag))
-    body.push(ins.op("i32.eq"))
-    body.push(ins.if_(Type.Externref))
+    body.i32(v.tag)
+    body.op("i32.eq")
+    body.if_(Type.Externref)
     variant_text(v, tmp, def, st)
-    body.push(ins.else_())
+    body.else_()
   for _ in 1..variants.len
-    body.push(ins.end())
+    body.end()
 
 fn variant_text(v: VariantInfo, tmp: i32, def: StructInfo, st: St)
   let body = st.body
   if v.fields.len == 0
-    body.push(ins.str(st.tools.heaps.intern(v.name)))
+    body.str(st.tools.heaps.intern(v.name))
     return
-  body.push(ins.str(st.tools.heaps.intern("\{v.name}(")))
+  body.str(st.tools.heaps.intern("\{v.name}("))
   for i, f in v.fields
     if i > 0
-      body.push(ins.str(st.tools.heaps.intern(", ")))
-      body.push(ins.call_import("wasm:js-string.concat"))
+      body.str(st.tools.heaps.intern(", "))
+      body.call_import("wasm:js-string.concat")
     load_variant_field(tmp, def, f, st.tools, body)
     unbox_tuple(f.ty, st)
     emit_str_of_top(f.ty, st)
-    body.push(ins.call_import("wasm:js-string.concat"))
-  body.push(ins.str(st.tools.heaps.intern(")")))
-  body.push(ins.call_import("wasm:js-string.concat"))
+    body.call_import("wasm:js-string.concat")
+  body.str(st.tools.heaps.intern(")"))
+  body.call_import("wasm:js-string.concat")
 
 # Text for the u64 on the stack. Below 2^63 it prints like an i64. Above,
 # print x / 10 as an i64 (now below 2^63, and never 0) and then the last
@@ -207,28 +207,28 @@ fn variant_text(v: VariantInfo, tmp: i32, def: StructInfo, st: St)
 pub fn emit_str_u64(st: St)
   let body = st.body
   let x = st.add_local("$stru64_\{st.locals.len}", Type.U64, true, 0)
-  body.push(ins.tee(x))
-  body.push(ins.i64c(0))
-  body.push(ins.op("i64.ge_s"))
-  body.push(ins.if_(Type.RefExtern))
-  body.push(ins.get(x))
-  body.push(ins.call_import("env.str_i64"))
-  body.push(ins.else_())
-  body.push(ins.get(x))
-  body.push(ins.i64c(10))
-  body.push(ins.op("i64.div_u"))
-  body.push(ins.call_import("env.str_i64"))
-  body.push(ins.get(x))
-  body.push(ins.i64c(10))
-  body.push(ins.op("i64.rem_u"))
-  body.push(ins.op("i32.wrap_i64"))
-  body.push(ins.call_import("env.str_i32"))
-  body.push(ins.call_import("wasm:js-string.concat"))
-  body.push(ins.end())
+  body.tee(x)
+  body.i64(0)
+  body.op("i64.ge_s")
+  body.if_(Type.RefExtern)
+  body.get(x)
+  body.call_import("env.str_i64")
+  body.else_()
+  body.get(x)
+  body.i64(10)
+  body.op("i64.div_u")
+  body.call_import("env.str_i64")
+  body.get(x)
+  body.i64(10)
+  body.op("i64.rem_u")
+  body.op("i32.wrap_i64")
+  body.call_import("env.str_i32")
+  body.call_import("wasm:js-string.concat")
+  body.end()
 
 pub fn emit_print(expr: Node, env: Env, st: St)
   emit_str(expr, env, st)
-  st.body.push(ins.call_import("env.print_str"))
+  st.body.call_import("env.print_str")
 
 pub fn emit_string(expr: Node, env: Env, st: St)
   let body = st.body
@@ -237,17 +237,17 @@ pub fn emit_string(expr: Node, env: Env, st: St)
     if not (p.kind == K.Text and p.text.len == 0)
       parts.push(p)
   if parts.len == 0
-    body.push(ins.str(st.tools.heaps.intern("")))
+    body.str(st.tools.heaps.intern(""))
     return
   for i, p in parts
     if p.kind == K.Text
-      body.push(ins.str(st.tools.heaps.intern(p.text)))
+      body.str(st.tools.heaps.intern(p.text))
     elif let format = p.format
       emit_formatted(p.a ?? p, format, env, st)
     else
       emit_str(p.a ?? p, env, st)
     if i > 0
-      body.push(ins.call_import("wasm:js-string.concat"))
+      body.call_import("wasm:js-string.concat")
 
 # "\{x:>8.2}": the text of x, in a base or with fixed decimals, then padded.
 pub fn emit_formatted(value: Node, format: Format, env: Env, st: St)
@@ -258,31 +258,31 @@ pub fn emit_formatted(value: Node, format: Format, env: Env, st: St)
     let wide = st.add_local("$fmt\{st.locals.len}", Type.I64, true, 0)
     emit_expr(value, env, st, t)
     if t == Type.I32
-      body.push(ins.op("i64.extend_i32_s"))
+      body.op("i64.extend_i32_s")
     if t == Type.U32
-      body.push(ins.op("i64.extend_i32_u"))
-    body.push(ins.set(wide))
+      body.op("i64.extend_i32_u")
+    body.set(wide)
     if t == Type.I32 or t == Type.I64
-      body.push(ins.i64c(0))
-      body.push(ins.get(wide))
-      body.push(ins.op("i64.sub"))
-      body.push(ins.get(wide))
-      body.push(ins.get(wide))
-      body.push(ins.i64c(0))
-      body.push(ins.op("i64.lt_s"))
-      body.push(ins.select(None))
-      body.push(ins.get(wide))
-      body.push(ins.i64c(0))
-      body.push(ins.op("i64.lt_s"))
+      body.i64(0)
+      body.get(wide)
+      body.op("i64.sub")
+      body.get(wide)
+      body.get(wide)
+      body.i64(0)
+      body.op("i64.lt_s")
+      body.select(None)
+      body.get(wide)
+      body.i64(0)
+      body.op("i64.lt_s")
     else
-      body.push(ins.get(wide))
-      body.push(ins.i32c(0))
+      body.get(wide)
+      body.i32(0)
     let base = match format.radix
       "x", "X" => 16
       "b" => 2
       _ => 8
-    body.push(ins.i32c(base))
-    body.push(ins.i32c(if format.radix == "X" then 1 else 0))
+    body.i32(base)
+    body.i32(if format.radix == "X" then 1 else 0)
     body.push(std_call("fmt_radix"))
   elif format.precision >= 0
     emit_expr(value, env, st, t)
@@ -294,15 +294,15 @@ pub fn emit_formatted(value: Node, format: Format, env: Env, st: St)
       F32 => "f64.promote_f32"
       _ => ""
     if to_f64.len > 0
-      body.push(ins.op(to_f64))
-    body.push(ins.i32c(format.precision))
+      body.op(to_f64)
+    body.i32(format.precision)
     body.push(std_call("fmt_fixed"))
   else
     emit_str(value, env, st)
   if format.width > 0
     # Numbers line up on the right unless told otherwise; text on the left.
     let align = if format.align != 0 then format.align elif is_numeric(t) then 2 else 1
-    body.push(ins.i32c(format.width))
-    body.push(ins.i32c(align))
-    body.push(ins.i32c(if format.zero then 1 else 0))
+    body.i32(format.width)
+    body.i32(align)
+    body.i32(if format.zero then 1 else 0)
     body.push(std_call("fmt_pad"))

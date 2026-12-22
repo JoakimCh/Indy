@@ -4,6 +4,7 @@ from ast import Span
 from types import *
 from ir import Ins, Literal
 import ins
+from ins import Code
 from ops import OP_BR, OP_RETURN, OP_LOCAL_SET, OP_LOCAL_GET, OP_STRUCT_GET
 from cleanup import over_values
 from node import Node, K, make, expr_node
@@ -89,7 +90,7 @@ pub fn emit_expr(expr: Node, env: Env, st: St, expected: Type? = null) -> Type
   let ctx = st.ctx
   let tools = st.tools
   if let hoisted_index = st.hoisted.find(expr.id)
-    body.push(ins.get(hoisted_index))
+    body.get(hoisted_index)
     # A name the compiler made for a value it holds has no type of its own.
     if expr.kind == K.Ident and expr.name.starts_with("$")
       return expected ?? Type.Void
@@ -98,7 +99,7 @@ pub fn emit_expr(expr: Node, env: Env, st: St, expected: Type? = null) -> Type
   match expr.kind
     IntLit => body.push(int_ins(t, literal_bits(expr, t, false)))
     FloatLit => body.push(float_ins(t, expr.num))
-    BoolLit => body.push(ins.i32c(if expr.flag then 1 else 0))
+    BoolLit => body.i32(if expr.flag then 1 else 0)
     NullLit
       let n = if let e = expected then (if is_nullable(e) then e else t) else t
       emit_null(n, tools, body)
@@ -111,12 +112,12 @@ pub fn emit_expr(expr: Node, env: Env, st: St, expected: Type? = null) -> Type
       let type_idx = tools.heaps.ensure_array(el, false)
       if el == Type.Str
         # Text slots start as "" rather than null.
-        body.push(ins.str(tools.heaps.intern("")))
+        body.str(tools.heaps.intern(""))
         emit_expr(expr.length(), env, st)
-        body.push(ins.typed("array.new", type_idx))
+        body.typed("array.new", type_idx)
       else
         emit_expr(expr.length(), env, st)
-        body.push(ins.typed("array.new_default", type_idx))
+        body.typed("array.new_default", type_idx)
     Lambda => emit_lambda(expr, t, env, st)
     Try => emit_try(expr, env, st)
     ArrayLit => emit_array_lit(expr, t, env, st)
@@ -153,9 +154,9 @@ pub fn emit_expr(expr: Node, env: Env, st: St, expected: Type? = null) -> Type
     MatchExpr => emit_match_expr(expr, t, env, st)
     Return, Break, Continue
       emit_stmt(expr, st, Cx(false, Set(), env.return_type ?? Type.Void))
-      let last = body.last()
+      let last = body.list.last()
       if last.op in [OP_BR, OP_RETURN]
-        body[body.len - 1] = over_values(last)
+        body.list[body.list.len - 1] = over_values(last)
     _ => err("cannot emit \{expr.kind}", expr.span)
   t
 
@@ -176,8 +177,8 @@ fn emit_ident(expr: Node, t: Type, env: Env, st: St)
       st.materialize_lambda(inlined)
       return
     if st.boxed_locals.has(index)
-      body.push(ins.get(index))
-      body.push(ins.field("struct.get", tools.heaps.ensure_box(t), 0))
+      body.get(index)
+      body.field("struct.get", tools.heaps.ensure_box(t), 0)
       return
   if let Var(v) = hit
     push_global_get(body, v)
@@ -186,17 +187,17 @@ fn emit_ident(expr: Node, t: Type, env: Env, st: St)
   if let Tuple(es) = t
     # A tuple lives in one local per value, or in one local as its box.
     if boxed_tuple_local(index, t, st)
-      body.push(ins.get(index))
+      body.get(index)
       unbox_tuple(t, st)
     else
       for i in 0..es.len
-        body.push(ins.get(index + i))
+        body.get(index + i)
     return
-  body.push(ins.get(index))
+  body.get(index)
   if index >= 0 and index < st.locals.len
     let storage = st.locals[index].ty
     if let env_t = env.types.find(expr.name) and is_nullable(storage) and not is_nullable(env_t) and ref_needs_init(env_t)
-      body.push(ins.op("ref.as_non_null"))
+      body.op("ref.as_non_null")
 
 fn emit_array_lit(expr: Node, t: Type, env: Env, st: St)
   let body = st.body
@@ -206,7 +207,7 @@ fn emit_array_lit(expr: Node, t: Type, env: Env, st: St)
   if n <= MAX_NEW_FIXED
     for e in expr.list
       emit_boxed(e, el, env, st)
-    body.push(ins.array_new_fixed(type_idx, n))
+    body.array_new_fixed(type_idx, n)
     return
   # array.new_fixed takes at most 10000 values: a longer literal is made
   # in pieces, in order, each copied into an array filled with the first value.
@@ -217,24 +218,24 @@ fn emit_array_lit(expr: Node, t: Type, env: Env, st: St)
     let stop = if start + MAX_NEW_FIXED < n then start + MAX_NEW_FIXED else n
     for i in start..stop
       emit_boxed(expr.list[i], el, env, st)
-    body.push(ins.array_new_fixed(type_idx, stop - start))
-    body.push(ins.set(piece))
+    body.array_new_fixed(type_idx, stop - start)
+    body.set(piece)
     if start == 0
-      body.push(ins.get(piece))
-      body.push(ins.i32c(0))
-      body.push(ins.typed("array.get", type_idx))
-      body.push(ins.i32c(n))
-      body.push(ins.typed("array.new", type_idx))
-      body.push(ins.set(all))
-    body.push(ins.get(all))
-    body.push(ins.i32c(start))
-    body.push(ins.get(piece))
-    body.push(ins.i32c(0))
-    body.push(ins.i32c(stop - start))
-    body.push(ins.array_copy(type_idx, type_idx))
+      body.get(piece)
+      body.i32(0)
+      body.typed("array.get", type_idx)
+      body.i32(n)
+      body.typed("array.new", type_idx)
+      body.set(all)
+    body.get(all)
+    body.i32(start)
+    body.get(piece)
+    body.i32(0)
+    body.i32(stop - start)
+    body.array_copy(type_idx, type_idx)
     start += MAX_NEW_FIXED
-  body.push(ins.get(all))
-  body.push(ins.op("ref.as_non_null"))
+  body.get(all)
+  body.op("ref.as_non_null")
 
 fn emit_struct_new(expr: Node, t: Type, env: Env, st: St)
   let body = st.body
@@ -248,7 +249,7 @@ fn emit_struct_new(expr: Node, t: Type, env: Env, st: St)
   if let b = expr.a
     emit_expr(b, env, st)
     base = st.add_local("$base\{st.locals.len}", t, false, 0)
-    body.push(ins.set(base))
+    body.set(base)
   for i, f in s.fields
     mut arg: Node? = None
     if labeled
@@ -261,13 +262,13 @@ fn emit_struct_new(expr: Node, t: Type, env: Env, st: St)
     if let x = arg
       emit_boxed(x, f.ty, env, st)
     elif base >= 0
-      body.push(ins.get(base))
-      body.push(ins.field("struct.get", type_idx, i))
+      body.get(base)
+      body.field("struct.get", type_idx, i)
     elif let d = f.value
       let fty = f.ty
       let default = expr_node(d)
       in_struct_scope[bool](s, ctx, fn(scope_env) => emit_default(default, fty, scope_env, st))
-  body.push(ins.typed("struct.new", type_idx))
+  body.typed("struct.new", type_idx)
 
 fn emit_default(value: Node, t: Type, env: Env, st: St) -> bool
   emit_boxed(value, t, env, st)
@@ -295,10 +296,10 @@ fn emit_member(expr: Node, t: Type, env: Env, st: St)
     let i = expr.name.parse_i32().unwrap_or(0)
     if object.kind == K.Ident and let base = st.local_index.find(object.name) and not st.boxed_locals.has(base)
       if boxed_tuple_local(base, obj_t, st)
-        body.push(ins.get(base))
-        body.push(ins.field("struct.get", tools.heaps.ensure_tuple(obj_t), i))
+        body.get(base)
+        body.field("struct.get", tools.heaps.ensure_tuple(obj_t), i)
       else
-        body.push(ins.get(base + i))
+        body.get(base + i)
       unbox_tuple(es[i], st)
       return
     # Keep value i, drop the others.
@@ -308,20 +309,20 @@ fn emit_member(expr: Node, t: Type, env: Env, st: St)
     while j >= 0
       body.push(if j == i then ins.set(keep) else ins.op("drop"))
       j -= 1
-    body.push(ins.get(keep))
+    body.get(keep)
     unbox_tuple(es[i], st)
     return
   let kind = kind_name(obj_t)
   if expr.name == "len" and kind == "string"
     emit_expr(object, env, st)
-    body.push(ins.call_import("wasm:js-string.length"))
+    body.call_import("wasm:js-string.length")
     return
   if expr.name == "len" and kind == "array"
     if let table = const_table_of(object, env, ctx)
-      body.push(ins.i32c(table.values.len))
+      body.i32(table.values.len)
       return
     emit_expr(object, env, st)
-    body.push(ins.op("array.len"))
+    body.op("array.len")
     return
   if expr.name == "len" and kind == "memslice"
     emit_expr(object, env, st)
@@ -330,7 +331,7 @@ fn emit_member(expr: Node, t: Type, env: Env, st: St)
   # The byte offset is the low half; an empty slice is all zero.
   if expr.name == "offset" and kind == "memslice"
     emit_expr(object, env, st)
-    body.push(ins.op("i32.wrap_i64"))
+    body.op("i32.wrap_i64")
     return
   let name = struct_name(obj_t)
   let s = ctx.struct_of(name)
@@ -341,7 +342,7 @@ fn emit_member(expr: Node, t: Type, env: Env, st: St)
       break
   let type_idx = tools.heaps.ensure_struct(name)
   emit_expr(object, env, st)
-  body.push(ins.field("struct.get", type_idx, field_idx))
+  body.field("struct.get", type_idx, field_idx)
   unbox_tuple(s.fields[field_idx].ty, st)
 
 fn emit_index(expr: Node, env: Env, st: St)
@@ -357,7 +358,7 @@ fn emit_index(expr: Node, env: Env, st: St)
     # The UTF-16 code unit; out of range traps.
     emit_expr(object, env, st)
     emit_expr(expr.index(), env, st)
-    body.push(ins.call_import("wasm:js-string.charCodeAt"))
+    body.call_import("wasm:js-string.charCodeAt")
     return
   if tools.optimize
     # A const table read at a known index is the literal itself.
@@ -371,15 +372,15 @@ fn emit_index(expr: Node, env: Env, st: St)
       return
     # Where the tables cannot live in memory 0: the array, which is read-only.
     let ti = tools.heaps.ensure_array(element_of(obj_t), true)
-    body.push(ins.global_get(c.table_gid))
+    body.global_get(c.table_gid)
     emit_expr(expr.index(), env, st)
-    body.push(ins.typed("array.get", ti))
+    body.typed("array.get", ti)
     return
   let el = element_of(obj_t)
   let type_idx = tools.heaps.ensure_array(el, false)
   emit_expr(object, env, st)
   emit_expr(expr.index(), env, st)
-  body.push(ins.typed("array.get", type_idx))
+  body.typed("array.get", type_idx)
   unbox_tuple(el, st)
 
 fn emit_call(expr: Node, t: Type, env: Env, st: St, expected: Type?)
@@ -397,14 +398,14 @@ fn emit_call(expr: Node, t: Type, env: Env, st: St, expected: Type?)
       let c = tools.heaps.ensure_closure(closure)
       let held = st.add_local("$fn\{st.locals.len}", as_nullable(closure), true, 0)
       emit_expr(callee, env, st, closure)
-      body.push(ins.tee(held))
-      body.push(ins.op("ref.as_non_null"))
+      body.tee(held)
+      body.op("ref.as_non_null")
       let params = func_params(closure)
       for i, arg in expr.list
         emit_expr(arg, env, st, params[i])
-      body.push(ins.get(held))
-      body.push(ins.field("struct.get", c.base, 0))
-      body.push(ins.typed("call_ref", c.sig))
+      body.get(held)
+      body.field("struct.get", c.base, 0)
+      body.typed("call_ref", c.sig)
     Construct(n) => emit_expr(n, env, st)
     Variant(r) => emit_variant(r, env, st)
     Func(f, receiver) => emit_func_call(expr, f, receiver, t, env, st, expected)
@@ -428,7 +429,7 @@ fn emit_func_call(expr: Node, f: FuncInfo, receiver: Node?, t: Type, env: Env, s
   if kind == "typed"
     for i, arg in args
       emit_expr(arg, env, st, f.params[i].ty)
-    for x in typed_ops(name)
+    for x in typed_ops(name).list
       body.push(x)
     return
   if kind == "hash"
@@ -438,7 +439,7 @@ fn emit_func_call(expr: Node, f: FuncInfo, receiver: Node?, t: Type, env: Env, s
       body.push(std_call("hash_string"))
     elif at == Type.F64 or at == Type.F32
       if at == Type.F32
-        body.push(ins.op("f64.promote_f32"))
+        body.op("f64.promote_f32")
       body.push(std_call("hash_f64"))
     elif at == Type.I64 or at == Type.U64
       body.push(std_call("hash_u64"))
@@ -451,9 +452,9 @@ fn emit_func_call(expr: Node, f: FuncInfo, receiver: Node?, t: Type, env: Env, s
     emit_expr(args[0], env, st, at)
     emit_expr(args[1], env, st, at)
     if unwrap_nullable(at) == Type.Extern
-      body.push(ins.call_import("env.__indy_ref_eq"))
+      body.call_import("env.__indy_ref_eq")
     else
-      body.push(ins.op("ref.eq"))
+      body.op("ref.eq")
     return
   if kind == "resize"
     emit_resize(expr, env, st, expected)
@@ -466,15 +467,15 @@ fn emit_func_call(expr: Node, f: FuncInfo, receiver: Node?, t: Type, env: Env, s
     return
   if kind == "assert"
     emit_expr(args[0], env, st)
-    body.push(ins.op("i32.eqz"))
-    body.push(ins.if_(None))
+    body.op("i32.eqz")
+    body.if_(None)
     if args.len > 1
       emit_expr(args[1], env, st, Type.Str)
     else
-      body.push(ins.str(tools.heaps.intern("assertion failed")))
-    body.push(ins.call_import("env.__indy_panic"))
-    body.push(ins.op("unreachable"))
-    body.push(ins.end())
+      body.str(tools.heaps.intern("assertion failed"))
+    body.call_import("env.__indy_panic")
+    body.op("unreachable")
+    body.end()
     return
   if let spec = f.simd
     emit_simd_call(spec, args, env, st)
@@ -487,10 +488,10 @@ fn emit_func_call(expr: Node, f: FuncInfo, receiver: Node?, t: Type, env: Env, s
       for arg in args
         emit_expr(arg, env, st, width)
         if narrow
-          body.push(ins.op("f64.promote_f32"))
-      body.push(ins.call_import("indy:math.\{op.op[3..op.op.len]}"))
+          body.op("f64.promote_f32")
+      body.call_import("indy:math.\{op.op[3..op.op.len]}")
       if narrow
-        body.push(ins.op("f32.demote_f64"))
+        body.op("f32.demote_f64")
       return
     for arg in args
       emit_expr(arg, env, st, width)
@@ -501,7 +502,7 @@ fn emit_func_call(expr: Node, f: FuncInfo, receiver: Node?, t: Type, env: Env, s
     emit_expr(args[1], env, st, width)
     emit_expr(args[2], env, st, width)
     emit_expr(args[0], env, st)
-    body.push(ins.select(width))
+    body.select(width)
     return
   if let to = f.convert
     let parser = parse_call(expr, f, env, ctx)
@@ -519,7 +520,7 @@ fn emit_func_call(expr: Node, f: FuncInfo, receiver: Node?, t: Type, env: Env, s
     emit_expr(args[0], env, st, from)
     let op = conversion_op(if kind_name(from) == "enum" then Type.I32 else from, to)
     if op.len > 0 and op != "nop"
-      body.push(ins.op(op))
+      body.op(op)
     return
   for arg in args
     if arg.kind == K.MutArg and arg.target().kind == K.Ident
@@ -542,35 +543,35 @@ fn emit_func_call(expr: Node, f: FuncInfo, receiver: Node?, t: Type, env: Env, s
     let param = f.params[i + offset]
     if param.mutable
       let index = mut_arg_local(arg, f, copy_back, st)
-      body.push(ins.get(index))
+      body.get(index)
       copy_back.push(index)
       continue
     emit_expr(arg, env, st, param.ty)
   if f.is_extern and f.crosses_fn
-    body.push(ins.call(adapter(tools, f, "extern")))
+    body.call(adapter(tools, f, "extern"))
   elif f.is_extern
-    body.push(ins.call_import("\{f.import_module}.\{name}"))
+    body.call_import("\{f.import_module}.\{name}")
   else
-    body.push(ins.call(if f.arena.len > 0 then f.arena else name))
+    body.call(if f.arena.len > 0 then f.arena else name)
   mut k = copy_back.len - 1
   while k >= 0
-    body.push(ins.set(copy_back[k]))
+    body.set(copy_back[k])
     k -= 1
 
 # The code of the builtins whose code is a fixed sequence.
-fn typed_ops(name: string) -> List[Ins]
-  let out = List[Ins]()
+fn typed_ops(name: string) -> Code
+  let out = Code()
   match name
-    "chr" => out.push(ins.call_import("wasm:js-string.fromCodePoint"))
-    "random" => out.push(ins.call_import("indy:math.random"))
+    "chr" => out.call_import("wasm:js-string.fromCodePoint")
+    "random" => out.call_import("indy:math.random")
     "panic"
-      out.push(ins.call_import("env.__indy_panic"))
-      out.push(ins.op("unreachable"))
-    "__substring" => out.push(ins.call_import("wasm:js-string.substring"))
-    "__f64_to_bits" => out.push(ins.op("i64.reinterpret_f64"))
-    "__f32_to_bits" => out.push(ins.op("i32.reinterpret_f32"))
-    "f64_from_bits" => out.push(ins.op("f64.reinterpret_i64"))
-    "f32_from_bits" => out.push(ins.op("f32.reinterpret_i32"))
+      out.call_import("env.__indy_panic")
+      out.op("unreachable")
+    "__substring" => out.call_import("wasm:js-string.substring")
+    "__f64_to_bits" => out.op("i64.reinterpret_f64")
+    "__f32_to_bits" => out.op("i32.reinterpret_f32")
+    "f64_from_bits" => out.op("f64.reinterpret_i64")
+    "f32_from_bits" => out.op("f32.reinterpret_i32")
     _ => err("no code for '\{name}'", 0)
   out
 
@@ -581,30 +582,30 @@ fn emit_resize(expr: Node, env: Env, st: St, expected: Type?)
   let type_idx = st.tools.heaps.ensure_array(element_of(at), false)
   let src = st.add_local("$resize\{st.locals.len}", as_nullable(at), true, 0)
   emit_expr(args[0], env, st, at)
-  body.push(ins.set(src))
+  body.set(src)
   let n = st.add_local("$resize\{st.locals.len}", Type.I32, true, 0)
   emit_expr(args[1], env, st, Type.I32)
-  body.push(ins.set(n))
+  body.set(n)
   let dst = st.add_local("$resize\{st.locals.len}", as_nullable(at), true, 0)
   emit_boxed(args[2], element_of(at), env, st)
-  body.push(ins.get(n))
-  body.push(ins.typed("array.new", type_idx))
-  body.push(ins.tee(dst))
+  body.get(n)
+  body.typed("array.new", type_idx)
+  body.tee(dst)
   # array.copy dst 0 src 0 min(n, src.len)
-  body.push(ins.i32c(0))
-  body.push(ins.get(src))
-  body.push(ins.i32c(0))
-  body.push(ins.get(n))
-  body.push(ins.get(src))
-  body.push(ins.op("array.len"))
-  body.push(ins.get(n))
-  body.push(ins.get(src))
-  body.push(ins.op("array.len"))
-  body.push(ins.op("i32.lt_s"))
-  body.push(ins.select(None))
-  body.push(ins.array_copy(type_idx, type_idx))
-  body.push(ins.get(dst))
-  body.push(ins.op("ref.as_non_null"))
+  body.i32(0)
+  body.get(src)
+  body.i32(0)
+  body.get(n)
+  body.get(src)
+  body.op("array.len")
+  body.get(n)
+  body.get(src)
+  body.op("array.len")
+  body.op("i32.lt_s")
+  body.select(None)
+  body.array_copy(type_idx, type_idx)
+  body.get(dst)
+  body.op("ref.as_non_null")
 
 fn emit_try_call(expr: Node, t: Type, env: Env, st: St)
   let run_t = Type.Func([], t)
@@ -618,7 +619,7 @@ fn emit_try_call(expr: Node, t: Type, env: Env, st: St)
   # needs to know a call can jump to it.
   let can_wait = st.tools.imports.any(.waits)
   let build = if can_wait then fn(h: St) => build_try(h, run_t, panic_t) else fn(h: St) => build_attempt(h, run_t, panic_t)
-  st.body.push(ins.call(st.tools.helper("$try:\{type_name(t)}", params, t, None, can_wait, build)))
+  st.body.call(st.tools.helper("$try:\{type_name(t)}", params, t, None, can_wait, build))
 
 # JavaScript makes the call and catches what stops it, a trap as well as a
 # panic. It is handed a closure that gives any value as an externref, so one
@@ -633,68 +634,68 @@ fn build_attempt(h: St, run_t: Type, panic_t: Type)
   let call_it = h.tools.helper("$attempt.code:\{type_name(run_t)}", [plain], Type.Extern, "sig:\{type_name(plain)}", false, fn(g) => build_attempt_code(g, caller, run_t))
   let given = h.add_local("$given", Type.Externref, true, 0)
   # The code to call, then the closure to call it with.
-  code.push(ins.ref_func(call_it))
-  code.push(ins.ref_func(call_it))
-  code.push(ins.get(0))
-  code.push(ins.op("ref.as_non_null"))
-  code.push(ins.typed("struct.new", caller))
-  code.push(ins.op("extern.convert_any"))
-  code.push(ins.call_import("indy:panic.attempt"))
-  code.push(ins.tee(given))
-  code.push(ins.op("ref.is_null"))
-  code.push(ins.if_(None))
-  code.push(ins.get(1))
-  code.push(ins.op("ref.as_non_null"))
-  code.push(ins.call_import("indy:panic.caught"))
-  code.push(ins.get(1))
-  code.push(ins.field("struct.get", on_panic.base, 0))
-  code.push(ins.typed("call_ref", on_panic.sig))
-  code.push(ins.op("return"))
-  code.push(ins.end())
-  code.push(ins.get(given))
-  code.push(ins.op("any.convert_extern"))
-  code.push(ins.cast("ref.cast", result, false))
-  code.push(ins.op("return"))
+  code.ref_func(call_it)
+  code.ref_func(call_it)
+  code.get(0)
+  code.op("ref.as_non_null")
+  code.typed("struct.new", caller)
+  code.op("extern.convert_any")
+  code.call_import("indy:panic.attempt")
+  code.tee(given)
+  code.op("ref.is_null")
+  code.if_(None)
+  code.get(1)
+  code.op("ref.as_non_null")
+  code.call_import("indy:panic.caught")
+  code.get(1)
+  code.field("struct.get", on_panic.base, 0)
+  code.typed("call_ref", on_panic.sig)
+  code.op("return")
+  code.end()
+  code.get(given)
+  code.op("any.convert_extern")
+  code.cast("ref.cast", result, false)
+  code.op("return")
 
 fn build_attempt_code(g: St, caller: i32, run_t: Type)
   let run = g.tools.heaps.ensure_closure(run_t)
   let held = g.add_local("$run", as_nullable(run_t), true, 0)
-  g.body.push(ins.get(0))
-  g.body.push(ins.cast("ref.cast", caller, false))
-  g.body.push(ins.field("struct.get", caller, 1))
-  g.body.push(ins.tee(held))
-  g.body.push(ins.op("ref.as_non_null"))
-  g.body.push(ins.get(held))
-  g.body.push(ins.field("struct.get", run.base, 0))
-  g.body.push(ins.typed("call_ref", run.sig))
-  g.body.push(ins.op("extern.convert_any"))
-  g.body.push(ins.op("return"))
+  g.body.get(0)
+  g.body.cast("ref.cast", caller, false)
+  g.body.field("struct.get", caller, 1)
+  g.body.tee(held)
+  g.body.op("ref.as_non_null")
+  g.body.get(held)
+  g.body.field("struct.get", run.base, 0)
+  g.body.typed("call_ref", run.sig)
+  g.body.op("extern.convert_any")
+  g.body.op("return")
 
 fn build_try(h: St, run_t: Type, panic_t: Type)
   let code = h.body
   let run = h.tools.heaps.ensure_closure(run_t)
   let on_panic = h.tools.heaps.ensure_closure(panic_t)
   let message = h.add_local("$message", Type.Str, true, 0)
-  code.push(ins.block(Type.Extern))
-  code.push(ins.try_table(["indy:panic.tag"], [0]))
-  code.push(ins.get(0))
-  code.push(ins.op("ref.as_non_null"))
-  code.push(ins.get(0))
-  code.push(ins.field("struct.get", run.base, 0))
-  code.push(ins.typed("call_ref", run.sig))
-  code.push(ins.op("return"))
-  code.push(ins.end())
-  code.push(ins.op("unreachable"))
-  code.push(ins.end())
+  code.block(Type.Extern)
+  code.try_table(["indy:panic.tag"], [0])
+  code.get(0)
+  code.op("ref.as_non_null")
+  code.get(0)
+  code.field("struct.get", run.base, 0)
+  code.typed("call_ref", run.sig)
+  code.op("return")
+  code.end()
+  code.op("unreachable")
+  code.end()
   # The thrown JavaScript value: an IndyPanic, or an error from JavaScript code.
-  code.push(ins.call_import("indy:panic.message"))
-  code.push(ins.set(message))
-  code.push(ins.get(1))
-  code.push(ins.op("ref.as_non_null"))
-  code.push(ins.get(message))
-  code.push(ins.get(1))
-  code.push(ins.field("struct.get", on_panic.base, 0))
-  code.push(ins.typed("call_ref", on_panic.sig))
+  code.call_import("indy:panic.message")
+  code.set(message)
+  code.get(1)
+  code.op("ref.as_non_null")
+  code.get(message)
+  code.get(1)
+  code.field("struct.get", on_panic.base, 0)
+  code.typed("call_ref", on_panic.sig)
 
 fn emit_assert_eq_call(expr: Node, env: Env, st: St)
   # assert_eq(actual, expected): on a mismatch, say both.
@@ -706,34 +707,34 @@ fn emit_assert_eq_call(expr: Node, env: Env, st: St)
   for arg in expr.list
     let index = st.add_local("$assert\{st.locals.len}", vt, true, 0)
     emit_expr(arg, env, st, vt)
-    body.push(ins.set(index))
+    body.set(index)
     held.push(index)
   let actual = held[0]
   let wanted = held[1]
-  body.push(ins.get(actual))
-  body.push(ins.get(wanted))
+  body.get(actual)
+  body.get(wanted)
   if vt == Type.Str
-    body.push(ins.call_import("wasm:js-string.equals"))
+    body.call_import("wasm:js-string.equals")
   elif vt == Type.F64
-    body.push(ins.op("f64.eq"))
+    body.op("f64.eq")
   elif vt == Type.Bool
-    body.push(ins.op("i32.eq"))
+    body.op("i32.eq")
   else
-    body.push(ins.op("\{wasm_kind(vt)}.eq"))
-  body.push(ins.op("i32.eqz"))
-  body.push(ins.if_(None))
-  body.push(ins.str(st.tools.heaps.intern("expected ")))
-  body.push(ins.get(wanted))
+    body.op("\{wasm_kind(vt)}.eq")
+  body.op("i32.eqz")
+  body.if_(None)
+  body.str(st.tools.heaps.intern("expected "))
+  body.get(wanted)
   emit_str_of_top(vt, st)
-  body.push(ins.call_import("wasm:js-string.concat"))
-  body.push(ins.str(st.tools.heaps.intern(", got ")))
-  body.push(ins.call_import("wasm:js-string.concat"))
-  body.push(ins.get(actual))
+  body.call_import("wasm:js-string.concat")
+  body.str(st.tools.heaps.intern(", got "))
+  body.call_import("wasm:js-string.concat")
+  body.get(actual)
   emit_str_of_top(vt, st)
-  body.push(ins.call_import("wasm:js-string.concat"))
-  body.push(ins.call_import("env.__indy_panic"))
-  body.push(ins.op("unreachable"))
-  body.push(ins.end())
+  body.call_import("wasm:js-string.concat")
+  body.call_import("env.__indy_panic")
+  body.op("unreachable")
+  body.end()
 
 fn emit_unary(expr: Node, t: Type, env: Env, st: St)
   let body = st.body
@@ -746,20 +747,20 @@ fn emit_unary(expr: Node, t: Type, env: Env, st: St)
     else
       body.push(int_ins(t, 0))
       emit_expr(inner, env, st, inner_expected)
-      body.push(ins.op("\{wasm_kind(t)}.sub"))
+      body.op("\{wasm_kind(t)}.sub")
     return
   emit_expr(expr.expr(), env, st, inner_expected)
   if op == "not"
-    body.push(ins.op("i32.eqz"))
+    body.op("i32.eqz")
   elif op == "-"
-    body.push(ins.op("\{kind_name(t)}.neg"))
+    body.op("\{kind_name(t)}.neg")
   elif op == "~"
     if is_wide(t)
-      body.push(ins.i64c(-1))
-      body.push(ins.op("i64.xor"))
+      body.i64(-1)
+      body.op("i64.xor")
     else
-      body.push(ins.i32c(-1))
-      body.push(ins.op("i32.xor"))
+      body.i32(-1)
+      body.op("i32.xor")
 
 fn emit_binary(expr: Node, t: Type, env: Env, st: St, expected: Type?)
   let body = st.body
@@ -774,9 +775,9 @@ fn emit_binary(expr: Node, t: Type, env: Env, st: St, expected: Type?)
   if op in ["==", "!="] and (left.kind == K.NullLit or right.kind == K.NullLit)
     let other = if left.kind == K.NullLit then right else left
     emit_expr(other, env, st)
-    body.push(ins.op("ref.is_null"))
+    body.op("ref.is_null")
     if op == "!="
-      body.push(ins.op("i32.eqz"))
+      body.op("i32.eqz")
     return
   if op in ["and", "or"]
     if tools.optimize and emit_range_check(expr, env, st)
@@ -785,23 +786,23 @@ fn emit_binary(expr: Node, t: Type, env: Env, st: St, expected: Type?)
       # Both sides cost less than a branch, and neither can trap.
       emit_expr(left, env, st)
       emit_expr(right, env, st)
-      body.push(ins.op(if op == "and" then "i32.and" else "i32.or"))
+      body.op(if op == "and" then "i32.and" else "i32.or")
       return
     emit_expr(left, env, st)
     if op == "or"
-      body.push(ins.op("i32.eqz"))
-    body.push(ins.if_(Type.I32))
+      body.op("i32.eqz")
+    body.if_(Type.I32)
     emit_expr(right, env, st)
-    body.push(ins.op("i32.eqz"))
-    body.push(ins.op("i32.eqz"))
-    body.push(ins.else_())
-    body.push(ins.i32c(if op == "or" then 1 else 0))
-    body.push(ins.end())
+    body.op("i32.eqz")
+    body.op("i32.eqz")
+    body.else_()
+    body.i32(if op == "or" then 1 else 0)
+    body.end()
     return
   if op == "+" and t == Type.Str
     emit_str(left, env, st)
     emit_str(right, env, st)
-    body.push(ins.call_import("wasm:js-string.concat"))
+    body.call_import("wasm:js-string.concat")
     return
   let sides = binary_types(expr, env, ctx, expected)
   let lt = sides.left
@@ -816,36 +817,36 @@ fn emit_binary(expr: Node, t: Type, env: Env, st: St, expected: Type?)
   emit_expr(left, env, st, hinted(lt))
   emit_expr(right, env, st, hinted(rt))
   if is_vector(t)
-    body.push(ins.op(vector_operator(op, t)))
+    body.op(vector_operator(op, t))
     return
   if lt == Type.Str and rt == Type.Str and op not in ["==", "!="]
     # compare gives -1, 0, or 1 in UTF-16 code unit order.
-    body.push(ins.call_import("wasm:js-string.compare"))
-    body.push(ins.i32c(0))
-    body.push(ins.op(number_op(op, Type.I32)))
+    body.call_import("wasm:js-string.compare")
+    body.i32(0)
+    body.op(number_op(op, Type.I32))
     return
   if let Struct(name) = lt and let s = ctx.structs.find(name) and s.is_enum()
     # Enums with values are equal when they are the same variant with equal values.
     emit_value_eq(lt, st)
     if op == "!="
-      body.push(ins.op("i32.eqz"))
+      body.op("i32.eqz")
     return
   if is_ref_type(lt)
     let kind = kind_name(unwrap_nullable(lt))
     if kind in ["struct", "array"]
       emit_value_eq(if is_nullable(lt) then lt else rt, st)
     elif kind == "func"
-      body.push(ins.op("ref.eq"))
+      body.op("ref.eq")
     elif kind == "string"
       # Strings go through the builtin the engine inlines; any other host
       # value through JavaScript's ===.
-      body.push(ins.call_import("wasm:js-string.equals"))
+      body.call_import("wasm:js-string.equals")
     else
-      body.push(ins.call_import("env.__indy_ref_eq"))
+      body.call_import("env.__indy_ref_eq")
     if op == "!="
-      body.push(ins.op("i32.eqz"))
+      body.op("i32.eqz")
     return
-  body.push(ins.op(number_op(op, lt)))
+  body.op(number_op(op, lt))
 
 fn hinted(x: Type) -> Type?
   if is_numeric(x) or kind_name(x) == "struct"
@@ -862,16 +863,16 @@ fn emit_if_expr(expr: Node, t: Type, env: Env, st: St)
       emit_expr(yes, env, st, t)
       emit_expr(no, env, st, t)
       emit_expr(expr.cond(), env, st)
-      body.push(ins.select(t))
+      body.select(t)
       return
   emit_expr(expr.cond(), env, st)
-  body.push(ins.if_(result))
+  body.if_(result)
   st.push_label("if")
   emit_expr(yes, env, st, result)
   if let no = expr.else_node()
-    body.push(ins.else_())
+    body.else_()
     emit_expr(no, env, st, result)
-  body.push(ins.end())
+  body.end()
   st.pop_label()
 
 fn emit_match_expr(expr: Node, t: Type, env: Env, st: St)
@@ -887,7 +888,7 @@ fn emit_match_expr(expr: Node, t: Type, env: Env, st: St)
       # Whether the value fits: the test of the first arm.
       emit_arm_test(expr.list[0], tmp, subject, st)
       if not yes
-        body.push(ins.op("i32.eqz"))
+        body.op("i32.eqz")
       return
   if expr.membership
     # x in [...] on a value read once: the first arm's guard is the answer.
@@ -907,24 +908,24 @@ fn emit_match_expr(expr: Node, t: Type, env: Env, st: St)
     opened += 1
     if arm.a != null
       # block: value, unless a test leaves for what follows the inner block.
-      body.push(ins.block(result))
+      body.block(result)
       st.push_label("match")
-      body.push(ins.block(None))
+      body.block(None)
       st.push_label("arm")
       with_tested_arm(arm, tmp, subject, st.label_stack.len - 1, env, st, fn(e) => emit_expr(arm.b ?? arm, e, st, result))
-      body.push(ins.br(1))
-      body.push(ins.end())
+      body.br(1)
+      body.end()
       st.pop_label()
       continue
     emit_arm_test(arm, tmp, subject, st)
-    body.push(ins.if_(result))
+    body.if_(result)
     st.push_label("if")
     with_arm(arm, tmp, subject, env, st, fn(e) => emit_expr(arm.b ?? arm, e, st, result))
-    body.push(ins.else_())
+    body.else_()
   if not closed and result != null
-    body.push(ins.op("unreachable"))
+    body.op("unreachable")
   for _ in 0..opened
-    body.push(ins.end())
+    body.end()
     st.pop_label()
 
 fn is_wildcard(arm: Node) -> bool
@@ -1016,15 +1017,15 @@ fn emit_range_check(expr: Node, env: Env, st: St) -> bool
   let body = st.body
   if lo > hi
     # Nothing is inside: the test is a constant (x is a name, so reading it does nothing).
-    body.push(ins.i32c(if inside then 0 else 1))
+    body.i32(if inside then 0 else 1)
     return true
   let first = expr.left()
   emit_expr(if first.left().kind == K.Ident then first.left() else first.right(), env, st)
   if lo != 0
-    body.push(ins.i32c(i32(lo)))
-    body.push(ins.op("i32.sub"))
-  body.push(ins.i32c(i32(hi - lo)))
-  body.push(ins.op(if inside then "i32.le_u" else "i32.gt_u"))
+    body.i32(i32(lo))
+    body.op("i32.sub")
+  body.i32(i32(hi - lo))
+  body.op(if inside then "i32.le_u" else "i32.gt_u")
   true
 
 struct Budget
@@ -1150,73 +1151,73 @@ pub fn emit_int_op(op: string, width: Type, st: St)
   let body = st.body
   let kind = wasm_kind(width)
   if width == Type.F64 or width == Type.F32
-    body.push(ins.op("\{kind_name(width)}.\{op}"))
+    body.op("\{kind_name(width)}.\{op}")
     return
   let kt = if kind == "i64" then Type.I64 else Type.I32
   if op == "bswap"
     # Wasm has no byte swap. Swap byte pairs with masks and rotates.
     let x = st.add_local("$bswap\{st.locals.len}", kt, true, 0)
     if kind == "i32"
-      body.push(ins.tee(x))
-      body.push(ins.i32c(i32(0xff00ff00)))
-      body.push(ins.op("i32.and"))
-      body.push(ins.i32c(8))
-      body.push(ins.op("i32.rotl"))
-      body.push(ins.get(x))
-      body.push(ins.i32c(0x00ff00ff))
-      body.push(ins.op("i32.and"))
-      body.push(ins.i32c(8))
-      body.push(ins.op("i32.rotr"))
-      body.push(ins.op("i32.or"))
+      body.tee(x)
+      body.i32(i32(0xff00ff00))
+      body.op("i32.and")
+      body.i32(8)
+      body.op("i32.rotl")
+      body.get(x)
+      body.i32(0x00ff00ff)
+      body.op("i32.and")
+      body.i32(8)
+      body.op("i32.rotr")
+      body.op("i32.or")
       return
     swap64(body, x, 0x00ff00ff00ff00ff, 8)
     swap64(body, x, 0x0000ffff0000ffff, 16)
-    body.push(ins.i64c(32))
-    body.push(ins.op("i64.rotl"))
+    body.i64(32)
+    body.op("i64.rotl")
     return
   let sign = if is_unsigned(width) then "u" else "s"
   if op in ["min", "max"]
     # Keep both operands, then pick one with a comparison.
     let a = st.add_local("$minmax_a\{st.locals.len}", kt, true, 0)
     let b = st.add_local("$minmax_b\{st.locals.len}", kt, true, 0)
-    body.push(ins.set(b))
-    body.push(ins.set(a))
-    body.push(ins.get(a))
-    body.push(ins.get(b))
-    body.push(ins.get(a))
-    body.push(ins.get(b))
-    body.push(ins.op("\{kind}.\{if op == "min" then "lt" else "gt"}_\{sign}"))
-    body.push(ins.select(kt))
+    body.set(b)
+    body.set(a)
+    body.get(a)
+    body.get(b)
+    body.get(a)
+    body.get(b)
+    body.op("\{kind}.\{if op == "min" then "lt" else "gt"}_\{sign}")
+    body.select(kt)
     return
   if op == "abs"
     if sign == "u"
       return
     let x = st.add_local("$abs\{st.locals.len}", kt, true, 0)
-    body.push(ins.set(x))
-    body.push(ins.int_const("\{kind}.const", 0))
-    body.push(ins.get(x))
-    body.push(ins.op("\{kind}.sub"))
-    body.push(ins.get(x))
-    body.push(ins.get(x))
-    body.push(ins.int_const("\{kind}.const", 0))
-    body.push(ins.op("\{kind}.lt_s"))
-    body.push(ins.select(kt))
+    body.set(x)
+    body.int_const("\{kind}.const", 0)
+    body.get(x)
+    body.op("\{kind}.sub")
+    body.get(x)
+    body.get(x)
+    body.int_const("\{kind}.const", 0)
+    body.op("\{kind}.lt_s")
+    body.select(kt)
     return
-  body.push(ins.op("\{kind}.\{op}"))
+  body.op("\{kind}.\{op}")
 
-fn swap64(body: List[Ins], x: i32, mask: i64, shift: i64)
-  body.push(ins.set(x))
-  body.push(ins.get(x))
-  body.push(ins.i64c(shift))
-  body.push(ins.op("i64.shr_u"))
-  body.push(ins.i64c(mask))
-  body.push(ins.op("i64.and"))
-  body.push(ins.get(x))
-  body.push(ins.i64c(mask))
-  body.push(ins.op("i64.and"))
-  body.push(ins.i64c(shift))
-  body.push(ins.op("i64.shl"))
-  body.push(ins.op("i64.or"))
+fn swap64(body: Code, x: i32, mask: i64, shift: i64)
+  body.set(x)
+  body.get(x)
+  body.i64(shift)
+  body.op("i64.shr_u")
+  body.i64(mask)
+  body.op("i64.and")
+  body.get(x)
+  body.i64(mask)
+  body.op("i64.and")
+  body.i64(shift)
+  body.op("i64.shl")
+  body.op("i64.or")
 
 # The value of a literal converted to a float type t, or None. An integer
 # literal folds only when an f64 holds it exactly, so it is rounded once,
@@ -1238,23 +1239,23 @@ fn float_of_literal(arg: Node, t: Type) -> f64?
   if negative then 0.0 - v else v
 
 # A const's value. c is the const whose table it is, if any.
-pub fn emit_const_value(init: ast.Expr, t: Type, c: ConstInfo?, tools: Tools, body: List[Ins])
+pub fn emit_const_value(init: ast.Expr, t: Type, c: ConstInfo?, tools: Tools, body: Code)
   if let k = c and k.table_gid.len > 0
     # Nothing writes into a const table, so the table used whole, passed
     # to a function or kept in a variable, is a copy of its own.
-    body.push(ins.global_get(k.table_gid))
-    body.push(ins.call(table_copy(element_of(k.ty), tools)))
+    body.global_get(k.table_gid)
+    body.call(table_copy(element_of(k.ty), tools))
     return
   match init
     Int(value, written, s) => body.push(int_ins(t, const_bits(value, written, t, false, s)))
     Float(text, _) => body.push(float_ins(t, float_text(text)))
-    Bool(value, _) => body.push(ins.i32c(if value then 1 else 0))
+    Bool(value, _) => body.i32(if value then 1 else 0)
     Str(parts, _)
       mut text = ""
       for p in parts
         if let Text(v) = p
           text += v
-      body.push(ins.str(tools.heaps.intern(text)))
+      body.str(tools.heaps.intern(text))
     Unary(op, inner, s)
       if op != "-"
         err("bad const", s)
@@ -1282,14 +1283,14 @@ fn const_bits(magnitude: i64, written: string, t: Type, negative: bool, span: Sp
 fn float_text(text: string) -> f64
   text.replace("_", "").parse_f64().unwrap_or(0.0)
 
-pub fn emit_null(nullable_type: Type, tools: Tools, body: List[Ins])
+pub fn emit_null(nullable_type: Type, tools: Tools, body: Code)
   let inner = unwrap_nullable(repr_type(nullable_type))
   match inner
-    Struct(name) => body.push(ins.ref_null(tools.heaps.ensure_struct(name), "struct"))
-    Array(e, _) => body.push(ins.ref_null(tools.heaps.ensure_array(e, false), "array"))
-    Func(_, _) => body.push(ins.ref_null(tools.heaps.ensure_closure(inner).base, "struct"))
-    Tuple(_) => body.push(ins.ref_null(tools.heaps.ensure_tuple(inner), "struct"))
-    _ => body.push(ins.ref_null(0, "extern"))
+    Struct(name) => body.ref_null(tools.heaps.ensure_struct(name), "struct")
+    Array(e, _) => body.ref_null(tools.heaps.ensure_array(e, false), "array")
+    Func(_, _) => body.ref_null(tools.heaps.ensure_closure(inner).base, "struct")
+    Tuple(_) => body.ref_null(tools.heaps.ensure_tuple(inner), "struct")
+    _ => body.ref_null(0, "extern")
 
 pub fn emit_null_coalesce(expr: Node, env: Env, st: St, result_t: Type)
   let body = st.body
@@ -1300,19 +1301,19 @@ pub fn emit_null_coalesce(expr: Node, env: Env, st: St, result_t: Type)
   let out_t = if ref_needs_init(result_t) then as_nullable(result_t) else result_t
   let out = st.add_local("$qqo\{st.locals.len}", out_t, true, 0)
   emit_expr(expr.left(), env, st, null_t)
-  body.push(ins.set(tmp))
-  body.push(ins.get(tmp))
-  body.push(ins.op("ref.is_null"))
-  body.push(ins.if_(None))
+  body.set(tmp)
+  body.get(tmp)
+  body.op("ref.is_null")
+  body.if_(None)
   emit_expr(expr.right(), env, st, null_t)
-  body.push(ins.set(out))
-  body.push(ins.else_())
-  body.push(ins.get(tmp))
-  body.push(ins.set(out))
-  body.push(ins.end())
-  body.push(ins.get(out))
+  body.set(out)
+  body.else_()
+  body.get(tmp)
+  body.set(out)
+  body.end()
+  body.get(out)
   if ref_needs_init(result_t)
-    body.push(ins.op("ref.as_non_null"))
+    body.op("ref.as_non_null")
 
 # The names of mut variables that a lambda in this body uses.
 pub fn captured_mut_names(block: Node) -> Set[string]
@@ -1386,15 +1387,15 @@ pub fn emit_lambda(expr: Node, ft: Type, env: Env, st: St)
   let ret = func_ret(ft)
   let code = FnNode(name, "lambda", ctx.current_module, None, params, None, lambda_block(expr), expr.span, None, lambda: LambdaInfo(closure_idx, captures), sig_key: "sig:\{type_name(ft)}", type_scope: ctx.scope, ret_type: if ret == Type.Void then None else ret)
   ctx.pending.push(code)
-  body.push(ins.ref_func(name))
+  body.ref_func(name)
   for i, c in captures
     if c.boxed
-      body.push(ins.get(indices[i]))
+      body.get(indices[i])
     else
       let id = make(K.Ident, expr.span)
       id.name = c.name
       emit_boxed(id, c.ty, env, st)
-  body.push(ins.typed("struct.new", closure_idx))
+  body.typed("struct.new", closure_idx)
 
 # A lambda's body as a block: `fn(x) => e` is a block of e.
 pub fn lambda_block(lambda: Node) -> Node
@@ -1418,25 +1419,25 @@ pub fn emit_function_value(f: FuncInfo, ft: Type, st: St)
   for p in params
     all.push(p)
   let name = tools.helper("$fnref.\{f.name}", all, func_ret(ft), "sig:\{type_name(ft)}", false, fn(h) => build_fn_ref(h, f, params.len))
-  st.body.push(ins.ref_func(name))
-  st.body.push(ins.typed("struct.new", c.base))
+  st.body.ref_func(name)
+  st.body.typed("struct.new", c.base)
 
 fn build_fn_ref(h: St, f: FuncInfo, n: i32)
   for i in 0..n
-    h.body.push(ins.get(i + 1))
+    h.body.get(i + 1)
   if f.is_extern and f.crosses_fn
-    h.body.push(ins.call(adapter(h.tools, f, "extern")))
+    h.body.call(adapter(h.tools, f, "extern"))
   elif f.is_extern
-    h.body.push(ins.call_import("\{f.import_module}.\{f.name}"))
+    h.body.call_import("\{f.import_module}.\{f.name}")
   else
-    h.body.push(ins.call(if f.arena.len > 0 then f.arena else f.name))
+    h.body.call(if f.arena.len > 0 then f.arena else f.name)
 
 # Reads a global. One that starts from a computed value is held as a
 # nullable reference until its init runs, so a non-null read checks it.
-pub fn push_global_get(body: List[Ins], v: VarInfo)
-  body.push(ins.global_get(v.gid))
+pub fn push_global_get(body: Code, v: VarInfo)
+  body.global_get(v.gid)
   if v.non_null_read
-    body.push(ins.op("ref.as_non_null"))
+    body.op("ref.as_non_null")
 
 # The helper that copies a const table into an array the copy's user may change.
 fn table_copy(element: Type, tools: Tools) -> string
@@ -1448,43 +1449,43 @@ fn table_copy(element: Type, tools: Tools) -> string
 fn build_table_copy(h: St, element: Type, from: i32, to: i32)
   let copy = h.add_local("copy", Type.Array(element, false), false, 0)
   let b = h.body
-  b.push(ins.get(0))
-  b.push(ins.op("array.len"))
-  b.push(ins.typed("array.new_default", to))
-  b.push(ins.tee(copy))
-  b.push(ins.i32c(0))
-  b.push(ins.get(0))
-  b.push(ins.i32c(0))
-  b.push(ins.get(0))
-  b.push(ins.op("array.len"))
-  b.push(ins.array_copy(to, from))
-  b.push(ins.get(copy))
+  b.get(0)
+  b.op("array.len")
+  b.typed("array.new_default", to)
+  b.tee(copy)
+  b.i32(0)
+  b.get(0)
+  b.i32(0)
+  b.get(0)
+  b.op("array.len")
+  b.array_copy(to, from)
+  b.get(copy)
 
 # A tuple is its values on the stack, and one value, a box, where Wasm holds
 # one: a field, an array element, a global, a capture, a value of a tuple.
 # This makes the box from the values on the stack. st, if given, knows which
 # locals hold a box just taken apart.
-pub fn box_tuple(t: Type, tools: Tools, body: List[Ins], st: St?)
+pub fn box_tuple(t: Type, tools: Tools, body: Code, st: St?)
   let Tuple(es) = t else return
   let type_idx = tools.heaps.ensure_tuple(t)
   # A box just taken apart, as in dst[k] = src[i]: a tuple cannot change,
   # so the box itself is the same tuple and nothing new is made. Its
   # values were read from it, so a null box traps as before.
-  let start = body.len - 1 - 2 * es.len
-  if let s = st and start >= 0 and body[start].op == OP_LOCAL_SET and s.unboxed.find(body[start].a) == type_idx
-    let held = body[start].a
+  let start = body.list.len - 1 - 2 * es.len
+  if let s = st and start >= 0 and body.list[start].op == OP_LOCAL_SET and s.unboxed.find(body.list[start].a) == type_idx
+    let held = body.list[start].a
     mut same = true
     for i in 0..es.len
-      let g = body[start + 1 + 2 * i]
-      let f = body[start + 2 + 2 * i]
+      let g = body.list[start + 1 + 2 * i]
+      let f = body.list[start + 2 + 2 * i]
       if g.op != OP_LOCAL_GET or g.a != held or g.b != 0 or f.op != OP_STRUCT_GET or f.a != type_idx or f.b != i
         same = false
         break
     if same
-      body.truncate(start)
-      body.push(ins.op("ref.as_non_null"))
+      body.list.truncate(start)
+      body.op("ref.as_non_null")
       return
-  body.push(ins.typed("struct.new", type_idx))
+  body.typed("struct.new", type_idx)
 
 # The values of the box on the stack, for a tuple; nothing for another type.
 pub fn unbox_tuple(t: Type, st: St)
@@ -1492,10 +1493,10 @@ pub fn unbox_tuple(t: Type, st: St)
   let type_idx = st.tools.heaps.ensure_tuple(t)
   let held = st.add_local("$box\{st.locals.len}", as_nullable(t), true, 0)
   st.unboxed[held] = type_idx
-  st.body.push(ins.set(held))
+  st.body.set(held)
   for i in 0..es.len
-    st.body.push(ins.get(held))
-    st.body.push(ins.field("struct.get", type_idx, i))
+    st.body.get(held)
+    st.body.field("struct.get", type_idx, i)
 
 # An expression's value as one Wasm value: a tuple is boxed.
 pub fn emit_boxed(expr: Node, t: Type, env: Env, st: St)
@@ -1520,9 +1521,9 @@ pub fn add_value_local(st: St, name: string, t: Type, mutable: bool, span: Span)
   base
 
 # Stores the value of type t on the stack in the locals add_value_local made.
-pub fn set_value_local(index: i32, t: Type, body: List[Ins])
+pub fn set_value_local(index: i32, t: Type, body: Code)
   let n = if let Tuple(es) = t then es.len else 1
   mut i = n - 1
   while i >= 0
-    body.push(ins.set(index + i))
+    body.set(index + i)
     i -= 1

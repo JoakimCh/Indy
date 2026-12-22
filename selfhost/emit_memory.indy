@@ -5,7 +5,7 @@ import ast
 from types import *
 from ir import Ins, Literal
 import ins
-from ins import Mem
+from ins import Code, Mem
 from node import Node, K
 from ctx import Ctx, Env, Hit, err, lookup_name, module_record, visible_member
 from analyze import ConstInfo, ConstTable
@@ -56,10 +56,10 @@ fn log2(n: i32) -> i32
 pub fn emit_slice_length(st: St)
   emit_slice_length_to(st.body)
 
-fn emit_slice_length_to(body: List[Ins])
-  body.push(ins.i64c(32))
-  body.push(ins.op("i64.shr_s"))
-  body.push(ins.op("i32.wrap_i64"))
+fn emit_slice_length_to(body: Code)
+  body.i64(32)
+  body.op("i64.shr_s")
+  body.op("i32.wrap_i64")
 
 # xs[a..b] on an array: a new array with a copy of those values.
 pub fn emit_array_slice(expr: Node, t: Type, env: Env, st: St)
@@ -73,29 +73,29 @@ pub fn emit_array_slice(expr: Node, t: Type, env: Env, st: St)
   let start = st.add_local("$arrStart\{st.locals.len}", Type.I32, true, 0)
   let end = st.add_local("$arrEnd\{st.locals.len}", Type.I32, true, 0)
   emit_expr(expr.object(), env, st, t)
-  body.push(ins.set(src))
+  body.set(src)
   emit_expr(expr.b ?? expr, env, st, Type.I32)
-  body.push(ins.set(start))
+  body.set(start)
   if let e = expr.c
     emit_expr(e, env, st, Type.I32)
   else
-    body.push(ins.get(src))
-    body.push(ins.op("array.len"))
-  body.push(ins.set(end))
+    body.get(src)
+    body.op("array.len")
+  body.set(end)
   # 0 <= start <= end <= len, or stop with a message.
-  body.push(ins.get(start))
-  body.push(ins.get(end))
-  body.push(ins.op("i32.gt_u"))
-  body.push(ins.get(end))
-  body.push(ins.get(src))
-  body.push(ins.op("array.len"))
-  body.push(ins.op("i32.gt_u"))
-  body.push(ins.op("i32.or"))
-  body.push(ins.if_(None))
-  let text = fn(value: string) => body.push(ins.str(tools.heaps.intern(value)))
-  let concat = fn() => body.push(ins.call_import("wasm:js-string.concat"))
+  body.get(start)
+  body.get(end)
+  body.op("i32.gt_u")
+  body.get(end)
+  body.get(src)
+  body.op("array.len")
+  body.op("i32.gt_u")
+  body.op("i32.or")
+  body.if_(None)
+  let text = fn(value: string) => body.str(tools.heaps.intern(value))
+  let concat = fn() => body.call_import("wasm:js-string.concat")
   let num = fn(index: i32)
-    body.push(ins.get(index))
+    body.get(index)
     emit_str_of_top(Type.I32, st)
     concat()
   text("array slice ")
@@ -105,39 +105,39 @@ pub fn emit_array_slice(expr: Node, t: Type, env: Env, st: St)
   num(end)
   text(" is outside 0..")
   concat()
-  body.push(ins.get(src))
-  body.push(ins.op("array.len"))
+  body.get(src)
+  body.op("array.len")
   emit_str_of_top(Type.I32, st)
   concat()
-  body.push(ins.call_import("env.__indy_panic"))
-  body.push(ins.op("unreachable"))
-  body.push(ins.end())
+  body.call_import("env.__indy_panic")
+  body.op("unreachable")
+  body.end()
   # An empty slice needs no value to fill with; any other starts as copies of the first.
-  body.push(ins.get(start))
-  body.push(ins.get(end))
-  body.push(ins.op("i32.eq"))
-  body.push(ins.if_(t))
-  body.push(ins.array_new_fixed(type_idx, 0))
-  body.push(ins.else_())
+  body.get(start)
+  body.get(end)
+  body.op("i32.eq")
+  body.if_(t)
+  body.array_new_fixed(type_idx, 0)
+  body.else_()
   let dst = st.add_local("$arrDst\{st.locals.len}", as_nullable(t), true, 0)
-  body.push(ins.get(src))
-  body.push(ins.get(start))
-  body.push(ins.typed("array.get", type_idx))
-  body.push(ins.get(end))
-  body.push(ins.get(start))
-  body.push(ins.op("i32.sub"))
-  body.push(ins.typed("array.new", type_idx))
-  body.push(ins.tee(dst))
-  body.push(ins.i32c(0))
-  body.push(ins.get(src))
-  body.push(ins.get(start))
-  body.push(ins.get(end))
-  body.push(ins.get(start))
-  body.push(ins.op("i32.sub"))
-  body.push(ins.array_copy(type_idx, type_idx))
-  body.push(ins.get(dst))
-  body.push(ins.op("ref.as_non_null"))
-  body.push(ins.end())
+  body.get(src)
+  body.get(start)
+  body.typed("array.get", type_idx)
+  body.get(end)
+  body.get(start)
+  body.op("i32.sub")
+  body.typed("array.new", type_idx)
+  body.tee(dst)
+  body.i32(0)
+  body.get(src)
+  body.get(start)
+  body.get(end)
+  body.get(start)
+  body.op("i32.sub")
+  body.array_copy(type_idx, type_idx)
+  body.get(dst)
+  body.op("ref.as_non_null")
+  body.end()
 
 # s[a..b] on a memory slice: a slice of those elements, checked.
 pub fn emit_slice_range(expr: Node, t: Type, env: Env, st: St)
@@ -146,49 +146,49 @@ pub fn emit_slice_range(expr: Node, t: Type, env: Env, st: St)
   let start = st.add_local("$rangeStart\{st.locals.len}", Type.I32, true, 0)
   let end = st.add_local("$rangeEnd\{st.locals.len}", Type.I32, true, 0)
   emit_expr(expr.object(), env, st)
-  body.push(ins.set(slice))
+  body.set(slice)
   emit_expr(expr.b ?? expr, env, st)
-  body.push(ins.set(start))
+  body.set(start)
   emit_expr(expr.c ?? expr, env, st)
-  body.push(ins.set(end))
-  body.push(ins.get(start))
-  body.push(ins.get(end))
-  body.push(ins.op("i32.gt_u"))
-  body.push(ins.get(end))
-  body.push(ins.get(slice))
+  body.set(end)
+  body.get(start)
+  body.get(end)
+  body.op("i32.gt_u")
+  body.get(end)
+  body.get(slice)
   emit_slice_length_to(body)
-  body.push(ins.op("i32.gt_u"))
-  body.push(ins.op("i32.or"))
-  body.push(ins.if_(None))
-  body.push(ins.get(start))
-  body.push(ins.get(end))
-  body.push(ins.get(slice))
+  body.op("i32.gt_u")
+  body.op("i32.or")
+  body.if_(None)
+  body.get(start)
+  body.get(end)
+  body.get(slice)
   emit_slice_length_to(body)
   body.push(std_call("__slice_range_failed"))
-  body.push(ins.op("unreachable"))
-  body.push(ins.end())
+  body.op("unreachable")
+  body.end()
   # An empty range has no address, including at the end of a 4 GiB memory.
-  body.push(ins.get(start))
-  body.push(ins.get(end))
-  body.push(ins.op("i32.eq"))
-  body.push(ins.if_(Type.I64))
-  body.push(ins.i64c(0))
-  body.push(ins.else_())
-  body.push(ins.get(end))
-  body.push(ins.get(start))
-  body.push(ins.op("i32.sub"))
-  body.push(ins.op("i64.extend_i32_u"))
-  body.push(ins.i64c(32))
-  body.push(ins.op("i64.shl"))
-  body.push(ins.get(slice))
-  body.push(ins.op("i32.wrap_i64"))
-  body.push(ins.get(start))
-  body.push(ins.i32c(stride_of(t)))
-  body.push(ins.op("i32.mul"))
-  body.push(ins.op("i32.add"))
-  body.push(ins.op("i64.extend_i32_u"))
-  body.push(ins.op("i64.or"))
-  body.push(ins.end())
+  body.get(start)
+  body.get(end)
+  body.op("i32.eq")
+  body.if_(Type.I64)
+  body.i64(0)
+  body.else_()
+  body.get(end)
+  body.get(start)
+  body.op("i32.sub")
+  body.op("i64.extend_i32_u")
+  body.i64(32)
+  body.op("i64.shl")
+  body.get(slice)
+  body.op("i32.wrap_i64")
+  body.get(start)
+  body.i32(stride_of(t))
+  body.op("i32.mul")
+  body.op("i32.add")
+  body.op("i64.extend_i32_u")
+  body.op("i64.or")
+  body.end()
 
 fn non_negative_literal(expr: Node?) -> i64?
   let Some(e) = expr else return None
@@ -352,16 +352,16 @@ pub fn emit_idiom(expr: Node, t: Type, env: Env, st: St) -> bool
     emit_expr(shared.x, env, st, t)
     emit_expr(shared.y, env, st, t)
     emit_expr(shared.z, env, st, t)
-    st.body.push(ins.op("\{kind}.\{bit_op(expr.op)}"))
-    st.body.push(ins.op("\{kind}.\{bit_op(shared.op)}"))
+    st.body.op("\{kind}.\{bit_op(expr.op)}")
+    st.body.op("\{kind}.\{bit_op(shared.op)}")
     return true
   if let rotate = rotate_idiom(expr, t, env, st)
     emit_expr(rotate.value, env, st, t)
     if let amount = rotate.amount
       emit_expr(amount, env, st, t)
     else
-      st.body.push(ins.int_const("\{kind}.const", rotate.constant))
-    st.body.push(ins.op("\{kind}.\{rotate.op}"))
+      st.body.int_const("\{kind}.const", rotate.constant)
+    st.body.op("\{kind}.\{rotate.op}")
     return true
   if expr.op in ["/", "%"] and not is_unsigned(t)
     let Some(d) = int_constant(expr.right(), t, env, st) else return false
@@ -370,14 +370,14 @@ pub fn emit_idiom(expr: Node, t: Type, env: Env, st: St) -> bool
     emit_expr(expr.left(), env, st, t)
     if d & (d - 1) == 0
       if expr.op == "/"
-        st.body.push(ins.int_const("\{kind}.const", i64(log2(i32(d)))))
-        st.body.push(ins.op("\{kind}.shr_u"))
+        st.body.int_const("\{kind}.const", i64(log2(i32(d))))
+        st.body.op("\{kind}.shr_u")
       else
-        st.body.push(ins.int_const("\{kind}.const", d - 1))
-        st.body.push(ins.op("\{kind}.and"))
+        st.body.int_const("\{kind}.const", d - 1)
+        st.body.op("\{kind}.and")
     else
-      st.body.push(ins.int_const("\{kind}.const", d))
-      st.body.push(ins.op("\{kind}.\{if expr.op == "/" then "div_u" else "rem_u"}"))
+      st.body.int_const("\{kind}.const", d)
+      st.body.op("\{kind}.\{if expr.op == "/" then "div_u" else "rem_u"}")
     return true
   false
 
@@ -410,10 +410,10 @@ pub fn emit_scaled_field(index: Node, s: i32, env: Env, st: St) -> bool
     return false
   emit_expr(field.left(), env, st, t)
   if k > i64(s)
-    st.body.push(ins.i32c(i32(k) - s))
-    st.body.push(ins.op("i32.shr_u"))
-  st.body.push(ins.i32c(i32((mv & live) << i64(s))))
-  st.body.push(ins.op("i32.and"))
+    st.body.i32(i32(k) - s)
+    st.body.op("i32.shr_u")
+  st.body.i32(i32((mv & live) << i64(s)))
+  st.body.op("i32.and")
   true
 
 # A small integer constant (below 2^31), or None.
@@ -590,25 +590,25 @@ pub fn emit_table_read(expr: Node, c: ConstInfo, env: Env, st: St)
   let m = if layout.mem.len > 0 then Mem.Named(layout.mem) else Mem.First
   let proven = if let r = index_range(expr.index(), env, st) then r.min >= 0 and r.max < length else false
   if proven and emit_scaled_field(expr.index(), layout.shift, env, st)
-    body.push(ins.mem(layout.load, layout.offset, layout.shift, m))
+    body.mem(layout.load, layout.offset, layout.shift, m)
     return
   emit_expr(expr.index(), env, st, Type.I32)
   let scale = fn()
     if layout.shift > 0
-      body.push(ins.i32c(layout.shift))
-      body.push(ins.op("i32.shl"))
+      body.i32(layout.shift)
+      body.op("i32.shl")
   if proven
     scale()
   else
     let at = st.add_local("$at\{st.locals.len}", Type.I32, true, 0)
-    body.push(ins.tee(at))
+    body.tee(at)
     scale()
-    body.push(ins.i32c(-1))
-    body.push(ins.get(at))
-    body.push(ins.i32c(i32(length)))
-    body.push(ins.op("i32.lt_u"))
-    body.push(ins.select(None))
-  body.push(ins.mem(layout.load, layout.offset, layout.shift, m))
+    body.i32(-1)
+    body.get(at)
+    body.i32(i32(length))
+    body.op("i32.lt_u")
+    body.select(None)
+  body.mem(layout.load, layout.offset, layout.shift, m)
 
 fn fits(r: Range) -> Range?
   if r.min >= 0 - TWO_31 and r.max < TWO_31 then Some(r) else None
@@ -701,7 +701,7 @@ fn emit_address(expr: Node, env: Env, st: St) -> i32
       if let d = s.dyn
         emit_expr(d, env, st, Type.I32)
       else
-        st.body.push(ins.i32c(0))
+        st.body.i32(0)
       return i32(s.off)
   emit_expr(expr, env, st)
   0
@@ -722,12 +722,12 @@ fn emit_mem_view_addr_w(view_t: Type, view_expr: Node, index_expr: Node, env: En
       if let d = index.dyn
         if not emit_scaled_field(d, log2(element_size), env, st)
           emit_expr(d, env, st, Type.I32)
-          body.push(ins.i32c(element_size))
-          body.push(ins.op("i32.mul"))
+          body.i32(element_size)
+          body.op("i32.mul")
         if base.dyn != None
-          body.push(ins.op("i32.add"))
+          body.op("i32.add")
       if base.dyn == None and index.dyn == None
-        body.push(ins.i32c(0))
+        body.i32(0)
       return i32(off)
   let access = if is_slice(view_t) then proven_slice_access(view_expr, index_expr, st, width) else None
   emit_expr(view_expr, env, st)
@@ -736,44 +736,44 @@ fn emit_mem_view_addr_w(view_t: Type, view_expr: Node, index_expr: Node, env: En
   if let a = access
     stride = a.stride
     offset = a.offset
-    body.push(ins.op("i32.wrap_i64"))
+    body.op("i32.wrap_i64")
     emit_expr(a.counter, env, st)
   elif is_slice(view_t)
     let slice = st.add_local("$slice\{st.locals.len}", view_t, true, 0)
     let index = st.add_local("$sliceIndex\{st.locals.len}", Type.I32, true, 0)
-    body.push(ins.tee(slice))
-    body.push(ins.op("i32.wrap_i64"))
+    body.tee(slice)
+    body.op("i32.wrap_i64")
     emit_expr(index_expr, env, st)
-    body.push(ins.tee(index))
+    body.tee(index)
     if width == 1
-      body.push(ins.get(slice))
+      body.get(slice)
       emit_slice_length_to(body)
       # The unsigned comparison also rejects negative indices.
-      body.push(ins.op("i32.ge_u"))
+      body.op("i32.ge_u")
     else
       # Widen before adding the width so even i32 boundary indices cannot wrap.
-      body.push(ins.op("i64.extend_i32_u"))
-      body.push(ins.i64c(i64(width)))
-      body.push(ins.op("i64.add"))
-      body.push(ins.get(slice))
-      body.push(ins.i64c(32))
-      body.push(ins.op("i64.shr_s"))
-      body.push(ins.op("i64.gt_u"))
+      body.op("i64.extend_i32_u")
+      body.i64(i64(width))
+      body.op("i64.add")
+      body.get(slice)
+      body.i64(32)
+      body.op("i64.shr_s")
+      body.op("i64.gt_u")
     # Outside the slice: a panic that says which index, then the trap.
-    body.push(ins.if_(None))
-    body.push(ins.get(index))
-    body.push(ins.get(slice))
+    body.if_(None)
+    body.get(index)
+    body.get(slice)
     emit_slice_length_to(body)
-    body.push(ins.i32c(width))
+    body.i32(width)
     body.push(std_call("__slice_index_failed"))
-    body.push(ins.op("unreachable"))
-    body.push(ins.end())
-    body.push(ins.get(index))
+    body.op("unreachable")
+    body.end()
+    body.get(index)
   else
     emit_expr(index_expr, env, st)
-  body.push(ins.i32c(element_size * i32(stride)))
-  body.push(ins.op("i32.mul"))
-  body.push(ins.op("i32.add"))
+  body.i32(element_size * i32(stride))
+  body.op("i32.mul")
+  body.op("i32.add")
   element_size * i32(offset)
 
 pub fn emit_simd_call(spec: SimdSpec, args: List[Node], env: Env, st: St)
@@ -785,13 +785,13 @@ pub fn emit_simd_call(spec: SimdSpec, args: List[Node], env: Env, st: St)
     let offset = emit_mem_view_addr_w(slice, args[0], args[1], env, st, spec.lanes)
     if op == "v128.store"
       emit_expr(args[2], env, st, params[2])
-    st.body.push(ins.mem(op, offset, log2(stride_of(slice)), memory_of(slice)))
+    st.body.mem(op, offset, log2(stride_of(slice)), memory_of(slice))
     return
   if spec.lane
     emit_expr(args[0], env, st, params[0])
     if params.len == 3
       emit_expr(args[2], env, st, params[2])
-    st.body.push(ins.lane(op, i32(args[1].raw)))
+    st.body.lane(op, i32(args[1].raw))
     return
   if spec.shuffle
     emit_expr(args[0], env, st, params[0])
@@ -799,7 +799,7 @@ pub fn emit_simd_call(spec: SimdSpec, args: List[Node], env: Env, st: St)
     let lanes = List[i32]()
     for lane in args[2..]
       lanes.push(i32(lane.raw))
-    st.body.push(ins.shuffle(lanes))
+    st.body.shuffle(lanes)
     return
   if spec.any_vector
     # Only the reading changes: the bits stay where they are.
@@ -807,14 +807,14 @@ pub fn emit_simd_call(spec: SimdSpec, args: List[Node], env: Env, st: St)
     return
   for i, a in args
     emit_expr(a, env, st, params[i])
-  st.body.push(ins.op(op))
+  st.body.op(op)
 
 pub fn emit_mem_view_load(view_t: Type, view_expr: Node, index_expr: Node, env: Env, st: St)
   let offset = emit_mem_view_addr(view_t, view_expr, index_expr, env, st)
   emit_view_load(view_t, st.body, offset)
 
-pub fn emit_view_load_at(view_t: Type, addr: i32, body: List[Ins], offset: i32)
-  body.push(ins.get(addr))
+pub fn emit_view_load_at(view_t: Type, addr: i32, body: Code, offset: i32)
+  body.get(addr)
   emit_view_load(view_t, body, offset)
 
 fn load_op(storage: string) -> (string, i32)
@@ -840,19 +840,19 @@ fn store_op(storage: string) -> (string, i32)
     "f64" => ("f64.store", 3)
     _ => ("", 0)
 
-pub fn emit_view_load(view_t: Type, body: List[Ins], offset: i32)
+pub fn emit_view_load(view_t: Type, body: Code, offset: i32)
   let (op, align) = load_op(storage_of(view_t))
   if op.len == 0
     err("bad memory view \{type_name(view_t)}", 0)
-  body.push(ins.mem(op, offset, align, memory_of(view_t)))
+  body.mem(op, offset, align, memory_of(view_t))
 
-pub fn emit_view_store_at(view_t: Type, addr: i32, value: i32, body: List[Ins], offset: i32)
-  body.push(ins.get(addr))
-  body.push(ins.get(value))
+pub fn emit_view_store_at(view_t: Type, addr: i32, value: i32, body: Code, offset: i32)
+  body.get(addr)
+  body.get(value)
   let (op, align) = store_op(storage_of(view_t))
   if op.len == 0
     err("bad memory view \{type_name(view_t)}", 0)
-  body.push(ins.mem(op, offset, align, memory_of(view_t)))
+  body.mem(op, offset, align, memory_of(view_t))
 
 pub fn emit_mem_view_store(view_t: Type, view_expr: Node, index_expr: Node, value: Node, env: Env, st: St)
   let el = storage_value_type(storage_of(view_t))
@@ -861,7 +861,7 @@ pub fn emit_mem_view_store(view_t: Type, view_expr: Node, index_expr: Node, valu
   let (op, align) = store_op(storage_of(view_t))
   if op.len == 0
     err("bad memory view \{type_name(view_t)}", view_expr.span)
-  st.body.push(ins.mem(op, offset, align, memory_of(view_t)))
+  st.body.mem(op, offset, align, memory_of(view_t))
 
 # Each atomic builtin's instruction and its alignment, which atomics
 # require exactly; ("", 0) for none.
@@ -909,7 +909,7 @@ fn emit_named_memory(f: FuncInfo, expr: Node, env: Env, st: St)
       offset = emit_address(args[0], env, st)
     for i in 1..args.len
       emit_expr(args[i], env, st, value_hint(f.params[i].ty ?? Type.I32))
-    body.push(ins.mem(atomic, offset, atomic_align, m))
+    body.mem(atomic, offset, atomic_align, m)
     return
   let (head, rest) = method.split_once("_") ?? (method, "")
   if head in ["load", "store"] and let a = named_access(rest)
@@ -921,17 +921,17 @@ fn emit_named_memory(f: FuncInfo, expr: Node, env: Env, st: St)
       offset = emit_address(args[0], env, st)
     if head == "store"
       emit_expr(args[1], env, st, value_hint(store_value_type(args[1], f.params[1].ty ?? Type.I32)))
-    body.push(ins.mem(if head == "load" then a.load else a.store, offset, a.align, m))
+    body.mem(if head == "load" then a.load else a.store, offset, a.align, m)
     return
   for i, a in args
     emit_expr(a, env, st, value_hint(f.params[i].ty ?? Type.I32))
   match method
-    "size" => body.push(ins.memory_op("memory.size", m))
-    "grow" => body.push(ins.memory_op("memory.grow", m))
-    "fill" => body.push(ins.memory_op("memory.fill", m))
-    "copy" => body.push(ins.memory_copy(m, info.index))
-    "copy_in" => body.push(ins.memory_copy(m, 0))
-    "copy_out" => body.push(ins.memory_copy(Mem.Index(0), info.index))
+    "size" => body.memory_op("memory.size", m)
+    "grow" => body.memory_op("memory.grow", m)
+    "fill" => body.memory_op("memory.fill", m)
+    "copy" => body.memory_copy(m, info.index)
+    "copy_in" => body.memory_copy(m, 0)
+    "copy_out" => body.memory_copy(Mem.Index(0), info.index)
     _ => err("unknown memory method \{method}", expr.span)
 
 fn main_access(name: string) -> (string, i32)
@@ -960,9 +960,9 @@ pub fn emit_memory_builtin(name: string, expr: Node, env: Env, st: St, f: FuncIn
     for i in 1..args.len
       emit_expr(args[i], env, st, f.params[i].ty)
     if atomic == "atomic.fence"
-      body.push(ins.op(atomic))
+      body.op(atomic)
     else
-      body.push(ins.mem(atomic, offset, atomic_align, Mem.First))
+      body.mem(atomic, offset, atomic_align, Mem.First)
     return
   let (op, align) = main_access(name)
   if op.len > 0
@@ -970,16 +970,16 @@ pub fn emit_memory_builtin(name: string, expr: Node, env: Env, st: St, f: FuncIn
     if name.starts_with("store_")
       let value_type = store_value_type(args[1], f.params[1].ty ?? Type.I32)
       emit_expr(args[1], env, st, value_hint(value_type))
-    body.push(ins.mem(op, offset, align, Mem.First))
+    body.mem(op, offset, align, Mem.First)
     return
   if name.starts_with("view_")
     # Views are typed i32 byte bases.
     emit_expr(args[0], env, st)
     return
   match name
-    "memory_size" => body.push(ins.memory_op("memory.size", Mem.First))
+    "memory_size" => body.memory_op("memory.size", Mem.First)
     "memory_grow", "memory_fill", "memory_copy"
       for i, a in args
         emit_expr(a, env, st, if wide then f.params[i].ty else None)
-      body.push(ins.op(name.replace("_", ".")))
+      body.op(name.replace("_", "."))
     _ => err("unknown memory builtin \{name}", expr.span)

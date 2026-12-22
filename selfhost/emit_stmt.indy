@@ -223,20 +223,20 @@ pub fn Place.capture(self, env: Env, st: St)
       self.obj = st.add_local("$addr\{st.locals.len}", Type.I32, true, 0)
       let target = self.target ?? make(K.Missing, 0)
       self.offset = emit_mem_view_addr(self.view, target.object(), target.index(), env, st)
-      body.push(ins.set(self.obj))
+      body.set(self.obj)
     ArrayItem
       let target = self.target ?? make(K.Missing, 0)
       self.obj = st.add_local("$obj\{st.locals.len}", self.view, true, 0)
       emit_expr(target.object(), env, st)
-      body.push(ins.set(self.obj))
+      body.set(self.obj)
       self.idx = st.add_local("$idx\{st.locals.len}", Type.I32, true, 0)
       emit_expr(target.index(), env, st)
-      body.push(ins.set(self.idx))
+      body.set(self.idx)
     Field
       let target = self.target ?? make(K.Missing, 0)
       self.obj = st.add_local("$obj\{st.locals.len}", self.view, true, 0)
       emit_expr(target.object(), env, st)
-      body.push(ins.set(self.obj))
+      body.set(self.obj)
     _ => pass
 
 pub fn Place.load(self, st: St)
@@ -245,43 +245,43 @@ pub fn Place.load(self, st: St)
     Global
       if let v = self.var
         push_global_get(body, v)
-    Local => body.push(ins.get(self.index))
+    Local => body.get(self.index)
     Boxed
-      body.push(ins.get(self.index))
-      body.push(ins.field("struct.get", self.type_idx, 0))
+      body.get(self.index)
+      body.field("struct.get", self.type_idx, 0)
     View => emit_view_load_at(self.view, self.obj, body, self.offset)
     ArrayItem
-      body.push(ins.get(self.obj))
-      body.push(ins.get(self.idx))
-      body.push(ins.typed("array.get", self.type_idx))
+      body.get(self.obj)
+      body.get(self.idx)
+      body.typed("array.get", self.type_idx)
     Field
-      body.push(ins.get(self.obj))
-      body.push(ins.field("struct.get", self.type_idx, self.field))
+      body.get(self.obj)
+      body.field("struct.get", self.type_idx, self.field)
 
 pub fn Place.store(self, val: i32, st: St)
   let body = st.body
   match self.kind
     Global
-      body.push(ins.get(val))
+      body.get(val)
       if let v = self.var
-        body.push(ins.global_set(v.gid))
+        body.global_set(v.gid)
     Local
-      body.push(ins.get(val))
-      body.push(ins.set(self.index))
+      body.get(val)
+      body.set(self.index)
     Boxed
-      body.push(ins.get(self.index))
-      body.push(ins.get(val))
-      body.push(ins.field("struct.set", self.type_idx, 0))
+      body.get(self.index)
+      body.get(val)
+      body.field("struct.set", self.type_idx, 0)
     View => emit_view_store_at(self.view, self.obj, val, body, self.offset)
     ArrayItem
-      body.push(ins.get(self.obj))
-      body.push(ins.get(self.idx))
-      body.push(ins.get(val))
-      body.push(ins.typed("array.set", self.type_idx))
+      body.get(self.obj)
+      body.get(self.idx)
+      body.get(val)
+      body.typed("array.set", self.type_idx)
     Field
-      body.push(ins.get(self.obj))
-      body.push(ins.get(val))
-      body.push(ins.field("struct.set", self.type_idx, self.field))
+      body.get(self.obj)
+      body.get(val)
+      body.field("struct.set", self.type_idx, self.field)
 
 # m[k] += v on a struct is m.set(k, m.get(k) + v), with m and k worked out
 # once and kept in locals.
@@ -313,14 +313,14 @@ pub fn emit_index_update(stmt: Node, obj_t: Type, env: Env, st: St)
   let t = type_of(call, env, ctx)
   emit_expr(call, env, st)
   if t != Type.Void
-    st.body.push(ins.op("drop"))
+    st.body.op("drop")
 
 fn hold(expr: Node, t: Type, env: Env, st: St) -> Node
   let name = "$at\{st.locals.len}"
   let index = st.add_local(name, t, false, 0)
   env.types[name] = t
   emit_expr(expr, env, st, t)
-  st.body.push(ins.set(index))
+  st.body.set(index)
   let n = make(K.Ident, expr.span)
   n.name = name
   n
@@ -391,23 +391,23 @@ pub fn emit_update(stmt: Node, env: Env, st: St)
   place.load(st)
   if stmt.op in ["++", "--"]
     if is_wide(pt)
-      body.push(ins.i64c(1))
+      body.i64(1)
     elif pt == Type.F64 or pt == Type.F32
-      body.push(ins.float_const("\{kind_name(pt)}.const", 1.0))
+      body.float_const("\{kind_name(pt)}.const", 1.0)
     else
-      body.push(ins.i32c(1))
+      body.i32(1)
   elif stmt.op == "+=" and pt == Type.Str
     emit_str(value, env, st)
   else
     emit_expr(value, env, st, if is_numeric(pt) then pt else None)
   if pt == Type.Str
-    body.push(ins.call_import("wasm:js-string.concat"))
+    body.call_import("wasm:js-string.concat")
   elif bin == "%" and (pt == Type.F64 or pt == Type.F32)
     body.push(float_remainder(pt))
   else
-    body.push(ins.op(number_op(bin, pt)))
+    body.op(number_op(bin, pt))
   let val = st.add_local("$upd\{st.locals.len}", pt, true, 0)
-  body.push(ins.set(val))
+  body.set(val)
   place.store(val, st)
 
 # Emits a statement, and marks its instructions with its line, so a panic
@@ -415,7 +415,7 @@ pub fn emit_update(stmt: Node, env: Env, st: St)
 # marked: its instructions count as the line that called it.
 pub fn emit_stmt(stmt: Node, st: St, cx: Cx) -> bool
   let body = st.body
-  let start = body.len
+  let start = body.list.len
   let result = emit_stmt_code(stmt, st, cx)
   let line = span_line(stmt.span)
   let m = st.ctx.current_module
@@ -423,9 +423,9 @@ pub fn emit_stmt(stmt: Node, st: St, cx: Cx) -> bool
     return result
   # Only the file's name: a module should not carry the path it was built in.
   let pos = Pos(line, span_col(stmt.span), st.ctx.file_of(stmt.span))
-  for i in start..body.len
-    if body[i].pos == null
-      body[i].pos = pos
+  for i in start..body.list.len
+    if body.list[i].pos == null
+      body.list[i].pos = pos
   result
 
 fn emit_stmt_code(stmt: Node, st: St, cx: Cx) -> bool
@@ -457,10 +457,10 @@ fn emit_stmt_code(stmt: Node, st: St, cx: Cx) -> bool
     Break
       let l = target_loop(stmt, st, "break")
       l.has_break = true
-      body.push(ins.br(st.branch_depth(l.break_idx)))
+      body.br(st.branch_depth(l.break_idx))
     Continue
       let l = target_loop(stmt, st, "continue")
-      body.push(ins.br(st.branch_depth(l.continue_idx)))
+      body.br(st.branch_depth(l.continue_idx))
     ExprStmt
       if emit_wide_assert_eq(stmt, st, cx)
         return false
@@ -483,9 +483,9 @@ fn emit_stmt_code(stmt: Node, st: St, cx: Cx) -> bool
       st.emit(e, if cx.implicit_result then cx.expected_return else None)
       if let Tuple(es) = t
         for _ in 0..es.len
-          body.push(ins.op("drop"))
+          body.op("drop")
       elif t != Type.Void
-        body.push(ins.op("drop"))
+        body.op("drop")
       # panic(...) does not come back, so nothing after it needs a value.
       if e.kind == K.Call and e.callee().kind == K.Ident
         if let Func(f) = lookup_name(e.callee().name, env, ctx) and f.name == "panic"
@@ -495,14 +495,14 @@ fn emit_stmt_code(stmt: Node, st: St, cx: Cx) -> bool
       if st.ty(cond) != Type.Bool
         err("if condition must be bool", cond.span)
       st.emit(cond)
-      body.push(ins.if_(None))
+      body.if_(None)
       st.push_label("if")
       # The last statement of a function can be an indented if: each
       # branch's last line then gives the function's result.
       let then_returns = st.check_block(stmt.then_node(), cx.expected_return, [], cx.implicit_result)
-      body.push(ins.else_())
+      body.else_()
       let else_returns = emit_else(stmt.else_node(), st, cx)
-      body.push(ins.end())
+      body.end()
       st.pop_label()
       if cond.kind == K.BoolLit
         return if cond.flag then then_returns else else_returns
@@ -584,14 +584,14 @@ fn emit_let(stmt: Node, st: St, cx: Cx)
       let t = es[i]
       if let Tuple(parts) = t
         # A tuple in the tuple: one local per value, as for let t = ...
-        body.push(ins.get(indices[i]))
+        body.get(indices[i])
         unbox_tuple(t, st)
         let base = st.locals.len
         for j, e in parts
           st.add_local("\{name}.\{j}", e, stmt.flag, stmt.span)
         mut j = parts.len - 1
         while j >= 0
-          body.push(ins.set(base + j))
+          body.set(base + j)
           j -= 1
         st.local_index[name] = base
         st.mutable_locals[name] = stmt.flag
@@ -621,12 +621,12 @@ fn emit_let(stmt: Node, st: St, cx: Cx)
   st.emit(init, t)
   if stmt.flag and st.boxed_names.has(name) and kind_name(t) != "tuple"
     # A lambda uses this variable: keep it in a box both can reach.
-    body.push(ins.typed("struct.new", tools.heaps.ensure_box(t)))
+    body.typed("struct.new", tools.heaps.ensure_box(t))
     let idx = st.add_local(name, as_nullable(box_type(t)), true, stmt.span)
     st.boxed_locals.add(idx)
     env.types[name] = t
     declared.add(name)
-    body.push(ins.set(idx))
+    body.set(idx)
     return
   if let Tuple(es) = t
     let base = st.locals.len
@@ -634,7 +634,7 @@ fn emit_let(stmt: Node, st: St, cx: Cx)
       st.add_local("\{name}.\{i}", e, stmt.flag, stmt.span)
     mut k = es.len - 1
     while k >= 0
-      body.push(ins.set(base + k))
+      body.set(base + k)
       k -= 1
     st.local_index[name] = base
     st.mutable_locals[name] = stmt.flag
@@ -653,7 +653,7 @@ fn emit_let(stmt: Node, st: St, cx: Cx)
     st.range_locals[idx] = range
   env.types[name] = t
   declared.add(name)
-  body.push(ins.set(idx))
+  body.set(idx)
 
 fn type_mismatch(vt: Type, t: Type, span: Span, what: string)
   if not is_assignable(vt, t)
@@ -679,7 +679,7 @@ fn emit_assign(stmt: Node, st: St, cx: Cx)
       type_mismatch(vt, ft, stmt.span, "assign")
       st.emit(value, ft)
       box_tuple(ft, tools, body, st)
-      body.push(ins.set((st.local_index.find(name) ?? 0) + target.name.parse_i32().unwrap_or(0)))
+      body.set((st.local_index.find(name) ?? 0) + target.name.parse_i32().unwrap_or(0))
       return
   subscript_as_index(target, env, ctx)
   if global_target(target, env, ctx)
@@ -688,7 +688,7 @@ fn emit_assign(stmt: Node, st: St, cx: Cx)
     type_mismatch(vt, rec.ty, stmt.span, "assign")
     st.emit(value, rec.ty)
     box_tuple(rec.ty, tools, body, st)
-    body.push(ins.global_set(rec.gid))
+    body.global_set(rec.gid)
     return
   if target.kind == K.Ident
     let name = target.name
@@ -701,18 +701,18 @@ fn emit_assign(stmt: Node, st: St, cx: Cx)
     type_mismatch(vt, t, stmt.span, "assign")
     let index = st.local_index.find(name) ?? -1
     if st.boxed_locals.has(index)
-      body.push(ins.get(index))
+      body.get(index)
       st.emit(value, t)
-      body.push(ins.field("struct.set", tools.heaps.ensure_box(t), 0))
+      body.field("struct.set", tools.heaps.ensure_box(t), 0)
       return
     st.emit(value, t)
     if let Tuple(es) = t
       mut k = es.len - 1
       while k >= 0
-        body.push(ins.set(index + k))
+        body.set(index + k)
         k -= 1
       return
-    body.push(ins.set(index))
+    body.set(index)
     return
   if target.kind == K.Index
     reject_const_table_write(target, env, ctx)
@@ -748,7 +748,7 @@ fn emit_assign(stmt: Node, st: St, cx: Cx)
     st.emit(target.index())
     st.emit(value, el)
     box_tuple(el, tools, body, st)
-    body.push(ins.typed("array.set", type_idx))
+    body.typed("array.set", type_idx)
     return
   if target.kind == K.Member
     let obj_t = st.ty(target.object())
@@ -773,7 +773,7 @@ fn emit_assign(stmt: Node, st: St, cx: Cx)
     st.emit(target.object())
     st.emit(value, ft)
     box_tuple(ft, tools, body, st)
-    body.push(ins.field("struct.set", tools.heaps.ensure_struct(struct_name(obj_t)), field_idx))
+    body.field("struct.set", tools.heaps.ensure_struct(struct_name(obj_t)), field_idx)
     return
   err("invalid assignment target", stmt.span)
 
@@ -804,23 +804,23 @@ fn emit_if_let(stmt: Node, st: St, cx: Cx) -> bool
   let inner = unwrap_nullable(init_t)
   let tmp = st.add_local("$iflet\{st.locals.len}", init_t, true, 0)
   st.emit(init, init_t)
-  body.push(ins.set(tmp))
-  body.push(ins.get(tmp))
-  body.push(ins.op("ref.is_null"))
-  body.push(ins.op("i32.eqz"))
-  body.push(ins.if_(None))
+  body.set(tmp)
+  body.get(tmp)
+  body.op("ref.is_null")
+  body.op("i32.eqz")
+  body.if_(None)
   st.push_label("if")
   let saved = save_binding(st, stmt.name)
   let bind_storage = if ref_needs_init(inner) then as_nullable(inner) else inner
   let bind_idx = st.add_local(stmt.name, bind_storage, false, stmt.span)
   env.types[stmt.name] = inner
-  body.push(ins.get(tmp))
-  body.push(ins.set(bind_idx))
+  body.get(tmp)
+  body.set(bind_idx)
   let then_returns = st.check_block(stmt.then_node(), cx.expected_return, [stmt.name], cx.implicit_result)
   restore_binding(st, stmt.name, saved)
-  body.push(ins.else_())
+  body.else_()
   let else_returns = emit_else(stmt.else_node(), st, cx)
-  body.push(ins.end())
+  body.end()
   st.pop_label()
   then_returns and else_returns
 
@@ -837,33 +837,33 @@ fn emit_match(stmt: Node, st: St, cx: Cx) -> bool
     # (Every arm is emitted, whatever the ones before did.)
     emit_jump_match(plan, tmp, subject, None, st, fn(arm) => arm_block(arm, tmp, subject, st, cx, all))
     return covers_or_warns(stmt, subject, ctx) and all.on
-  body.push(ins.block(None))
+  body.block(None)
   st.push_label("match")
   let all = Flag(true)
   for arm in stmt.list
     if arm.a == null and any_catch_all(arm.list)
       arm_block(arm, tmp, subject, st, cx, all)
-      body.push(ins.br(0))
+      body.br(0)
       break
     if arm.a != null
-      body.push(ins.block(None))
+      body.block(None)
       st.push_label("arm")
       let returns = with_tested_arm(arm, tmp, subject, st.label_stack.len - 1, env, st, fn(e) => arm_body(arm, st, cx))
       all.on = all.on and returns
       # exit match
-      body.push(ins.br(1))
-      body.push(ins.end())
+      body.br(1)
+      body.end()
       st.pop_label()
       continue
     emit_arm_test(arm, tmp, subject, st)
-    body.push(ins.if_(None))
+    body.if_(None)
     st.push_label("if")
     arm_block(arm, tmp, subject, st, cx, all)
     # exit match
-    body.push(ins.br(1))
-    body.push(ins.end())
+    body.br(1)
+    body.end()
     st.pop_label()
-  body.push(ins.end())
+  body.end()
   st.pop_label()
   covers_or_warns(stmt, subject, ctx) and all.on
 
@@ -1088,24 +1088,24 @@ fn emit_tuple_assign(stmt: Node, st: St, cx: Cx)
       if st.boxed_locals.has(index)
         # A variable a lambda shares: through its box.
         let held = st.add_local("$val\{st.locals.len}", t, true, 0)
-        body.push(ins.set(held))
-        body.push(ins.get(index))
-        body.push(ins.get(held))
-        body.push(ins.field("struct.set", st.tools.heaps.ensure_box(t), 0))
+        body.set(held)
+        body.get(index)
+        body.get(held)
+        body.field("struct.set", st.tools.heaps.ensure_box(t), 0)
       elif let Tuple(parts) = t
         # A tuple local takes the values in the box, one local each.
         let held = st.add_local("$val\{st.locals.len}", t, true, 0)
-        body.push(ins.set(held))
-        body.push(ins.get(held))
+        body.set(held)
+        body.get(held)
         unbox_tuple(t, st)
         mut j = parts.len - 1
         while j >= 0
-          body.push(ins.set(index + j))
+          body.set(index + j)
           j -= 1
       else
-        body.push(ins.set(index))
+        body.set(index)
     else
-      body.push(ins.op("drop"))
+      body.op("drop")
     i -= 1
 
 # The type both sides of assert_eq share.
@@ -1196,17 +1196,17 @@ pub fn emit_return(st: St)
   if let result = target.result
     mut i = result.len - 1
     while i >= 0
-      st.body.push(ins.set(result[i]))
+      st.body.set(result[i])
       i -= 1
-  st.body.push(ins.br(st.branch_depth(target.label_idx)))
+  st.body.br(st.branch_depth(target.label_idx))
 
 fn real_return(st: St)
   if let tail = st.tail and tail.acc >= 0
-    st.body.push(ins.get(tail.acc))
-    st.body.push(ins.op(tail.wasm_op))
+    st.body.get(tail.acc)
+    st.body.op(tail.wasm_op)
   for index in st.mut_results
-    st.body.push(ins.get(index))
-  st.body.push(ins.op("return"))
+    st.body.get(index)
+  st.body.op("return")
 
 # Associative, commutative integer operators an accumulator can collect.
 pub fn acc_op(op: string) -> string
@@ -1353,14 +1353,14 @@ pub fn emit_tail_return(expr: Node, st: St, cx: Cx) -> bool
       return false
     st.ty(expr, cx.expected_return)
     st.emit(expr.cond())
-    body.push(ins.if_(None))
+    body.if_(None)
     st.push_label("if")
     tail_side(expr.then_node(), st, cx)
-    body.push(ins.else_())
+    body.else_()
     tail_side(expr.c ?? expr, st, cx)
-    body.push(ins.end())
+    body.end()
     st.pop_label()
-    body.push(ins.op("unreachable"))
+    body.op("unreachable")
     return true
   let Some(shape) = tail_shape(expr, tail.self_info, st.ctx) else return false
   if shape.op.len > 0 and shape.op != tail.op
@@ -1368,20 +1368,20 @@ pub fn emit_tail_return(expr: Node, st: St, cx: Cx) -> bool
   st.ty(expr, cx.expected_return)
   if let other = shape.other
     st.emit(other, cx.expected_return)
-    body.push(ins.get(tail.acc))
-    body.push(ins.op(tail.wasm_op))
-    body.push(ins.set(tail.acc))
+    body.get(tail.acc)
+    body.op(tail.wasm_op)
+    body.set(tail.acc)
   let temps = List[i32]()
   for i, arg in shape.call.list
     let t = tail.params[i]
     let index = st.add_local("$tailArg\{st.locals.len}", t, true, 0)
     st.emit(arg, t)
-    body.push(ins.set(index))
+    body.set(index)
     temps.push(index)
   for i, index in temps
-    body.push(ins.get(index))
-    body.push(ins.set(i))
-  body.push(ins.br(st.branch_depth(tail.label_idx)))
+    body.get(index)
+    body.set(i)
+  body.br(st.branch_depth(tail.label_idx))
   true
 
 fn tail_side(value: Node, st: St, cx: Cx)
@@ -1404,14 +1404,14 @@ pub fn emit_branched_return(expr: Node, st: St, cx: Cx) -> bool
     return false
   let body = st.body
   st.emit(expr.cond())
-  body.push(ins.if_(None))
+  body.if_(None)
   st.push_label("if")
   branched_side(expr.then_node(), st, cx)
-  body.push(ins.else_())
+  body.else_()
   branched_side(expr.c ?? expr, st, cx)
-  body.push(ins.end())
+  body.end()
   st.pop_label()
-  body.push(ins.op("unreachable"))
+  body.op("unreachable")
   true
 
 fn branched_side(value: Node, st: St, cx: Cx)

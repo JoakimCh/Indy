@@ -121,15 +121,15 @@ pub fn lower_function_once(f: FnNode, ctx: Ctx, tools: Tools, boxed_names: Set[s
     # into locals of the names the body uses.
     let closure_idx = lambda.closure_idx
     let self_local = st.add_local("$self", as_nullable(Type.Struct("$closure:\{f.name}")), false, 0)
-    body.push(ins.get(0))
-    body.push(ins.cast("ref.cast", closure_idx, false))
-    body.push(ins.set(self_local))
+    body.get(0)
+    body.cast("ref.cast", closure_idx, false)
+    body.set(self_local)
     for i, c in lambda.captures
       # A tuple comes out of its box into one local per value.
       let index = if c.boxed then st.add_local(c.name, c.stored, true, f.span) else add_value_local(st, c.name, c.ty, false, f.span)
       env.types[c.name] = c.ty
-      body.push(ins.get(self_local))
-      body.push(ins.field("struct.get", closure_idx, i + 1))
+      body.get(self_local)
+      body.field("struct.get", closure_idx, i + 1)
       if not c.boxed
         unbox_tuple(c.ty, st)
       set_value_local(index, if c.boxed then c.stored else c.ty, body)
@@ -146,10 +146,10 @@ pub fn lower_function_once(f: FnNode, ctx: Ctx, tools: Tools, boxed_names: Set[s
       # the parameters and jumps back; `x op self(...)` folds x into acc first.
       if tail.op.len > 0
         tail.acc = st.add_local("$acc\{st.locals.len}", return_type, true, 0)
-        body.push(ins.int_const("\{wasm_kind(return_type)}.const", acc_identity(tail.op)))
-        body.push(ins.set(tail.acc))
+        body.int_const("\{wasm_kind(return_type)}.const", acc_identity(tail.op))
+        body.set(tail.acc)
       tail.params = param_types
-      body.push(ins.loop())
+      body.loop()
       st.push_label("tail")
       tail.label_idx = st.label_stack.len - 1
       st.tail = tail
@@ -159,21 +159,21 @@ pub fn lower_function_once(f: FnNode, ctx: Ctx, tools: Tools, boxed_names: Set[s
   let terminates = st.check_block(f.body, return_type, names, true)
   if st.tail != null
     st.pop_label()
-    body.push(ins.end())
+    body.end()
   # Wasm does not treat nested `return` as covering the function; keep the
   # type checker happy when every branch already returned.
   if return_type != Type.Void
     if not terminates
       err("function '\{if f.short_name.len > 0 then f.short_name else f.name}' can exit without returning \{type_name(return_type)}", f.span)
-    body.push(ins.op("unreachable"))
+    body.op("unreachable")
   elif not terminates
     for index in st.mut_results
-      body.push(ins.get(index))
+      body.get(index)
   let all = st.local_list()
   let extra = List[Type]()
   for i in st.mut_results
     extra.push(st.locals[i].ty)
-  Func(f.name, flat_types(param_types), return_type, extra_results: extra, sig_key: f.sig_key, body: body, locals: all.slice(param_count, all.len), all_locals: all)
+  Func(f.name, flat_types(param_types), return_type, extra_results: extra, sig_key: f.sig_key, body: body.list, locals: all.slice(param_count, all.len), all_locals: all)
 
 # Compile-time block scope: Wasm locals stay function-wide, but names
 # declared in this block must not leak to sibling blocks.
@@ -275,7 +275,7 @@ fn St.expand_body(self, name: string, block: Node, bindings: List[Bound], result
     for t in parts
       r.push(self.add_local("$\{name}.result\{self.locals.len}", if ref_needs_init(t) then as_nullable(t) else t, true, 0))
     result = r
-  self.body.push(ins.block(None))
+  self.body.block(None)
   self.push_label("inline")
   self.inline_return = InlineReturn(self.label_stack.len - 1, result)
   let names = List[string]()
@@ -283,7 +283,7 @@ fn St.expand_body(self, name: string, block: Node, bindings: List[Bound], result
     names.push(b.name)
   self.check_block(block, result_type, names, true)
   self.pop_label()
-  self.body.push(ins.end())
+  self.body.end()
   self.env.types.clear()
   self.local_index.clear()
   self.mutable_locals.clear()
@@ -302,9 +302,9 @@ fn St.expand_body(self, name: string, block: Node, bindings: List[Bound], result
   self.in_loop = saved_in_loop
   if let r = result
     for i, index in r
-      self.body.push(ins.get(index))
+      self.body.get(index)
       if ref_needs_init(parts[i])
-        self.body.push(ins.op("ref.as_non_null"))
+        self.body.op("ref.as_non_null")
 
 # An argument's value in new locals, one per value of a tuple: the first.
 fn St.bind_arg(self, name: string, t: Type, arg: Node) -> i32
@@ -315,7 +315,7 @@ fn St.bind_arg(self, name: string, t: Type, arg: Node) -> i32
   emit_expr(arg, self.env, self, t)
   mut i = parts.len - 1
   while i >= 0
-    self.body.push(ins.set(base + i))
+    self.body.set(base + i)
     i -= 1
   base
 
@@ -442,31 +442,31 @@ fn to_js(tools: Tools, ft: Type, h: St)
   # A JS function that came in goes back out as itself.
   let js = js_closure(tools, ft)
   let held = h.add_local("$out\{h.locals.len}", as_nullable(ft), true, 0)
-  h.body.push(ins.tee(held))
-  h.body.push(ins.cast("ref.test", js, false))
-  h.body.push(ins.if_(Type.Externref))
-  h.body.push(ins.get(held))
-  h.body.push(ins.cast("ref.cast", js, false))
-  h.body.push(ins.field("struct.get", js, 1))
-  h.body.push(ins.else_())
-  h.body.push(ins.get(held))
-  h.body.push(ins.op("extern.convert_any"))
-  h.body.push(ins.call_import("indy:fn.wrap:\{key}"))
-  h.body.push(ins.end())
+  h.body.tee(held)
+  h.body.cast("ref.test", js, false)
+  h.body.if_(Type.Externref)
+  h.body.get(held)
+  h.body.cast("ref.cast", js, false)
+  h.body.field("struct.get", js, 1)
+  h.body.else_()
+  h.body.get(held)
+  h.body.op("extern.convert_any")
+  h.body.call_import("indy:fn.wrap:\{key}")
+  h.body.end()
 
 fn build_invoker(g: St, ft: Type)
   let c = g.tools.heaps.ensure_closure(ft)
   let held = g.add_local("c", as_nullable(ft), true, 0)
-  g.body.push(ins.get(0))
-  g.body.push(ins.op("any.convert_extern"))
-  g.body.push(ins.cast("ref.cast", c.base, true))
-  g.body.push(ins.tee(held))
-  g.body.push(ins.op("ref.as_non_null"))
+  g.body.get(0)
+  g.body.op("any.convert_extern")
+  g.body.cast("ref.cast", c.base, true)
+  g.body.tee(held)
+  g.body.op("ref.as_non_null")
   for i, _ in func_params(ft)
-    g.body.push(ins.get(i + 1))
-  g.body.push(ins.get(held))
-  g.body.push(ins.field("struct.get", c.base, 0))
-  g.body.push(ins.typed("call_ref", c.sig))
+    g.body.get(i + 1)
+  g.body.get(held)
+  g.body.field("struct.get", c.base, 0)
+  g.body.typed("call_ref", c.sig)
 
 # The JS function (externref) on the stack, as a closure of type t.
 fn from_js(tools: Tools, t: Type, h: St)
@@ -485,31 +485,31 @@ fn from_js(tools: Tools, t: Type, h: St)
   code_params.extend(func_params(ft))
   let code = tools.helper("$jsfn.code:\{key}", code_params, ret, "sig:\{key}", false, fn(g) => build_js_code(g, ft, js, key))
   let held = h.add_local("$in\{h.locals.len}", Type.Extern, true, 0)
-  h.body.push(ins.set(held))
+  h.body.set(held)
   if not is_nullable(repr_type(t))
     make_js_closure(h, code, held, js)
     return
   let c = tools.heaps.ensure_closure(ft)
-  h.body.push(ins.get(held))
-  h.body.push(ins.op("ref.is_null"))
-  h.body.push(ins.if_(t))
-  h.body.push(ins.ref_null(c.base, "struct"))
-  h.body.push(ins.else_())
+  h.body.get(held)
+  h.body.op("ref.is_null")
+  h.body.if_(t)
+  h.body.ref_null(c.base, "struct")
+  h.body.else_()
   make_js_closure(h, code, held, js)
-  h.body.push(ins.end())
+  h.body.end()
 
 fn make_js_closure(h: St, code: string, held: i32, js: i32)
-  h.body.push(ins.ref_func(code))
-  h.body.push(ins.get(held))
-  h.body.push(ins.typed("struct.new", js))
+  h.body.ref_func(code)
+  h.body.get(held)
+  h.body.typed("struct.new", js)
 
 fn build_js_code(g: St, ft: Type, js: i32, key: string)
-  g.body.push(ins.get(0))
-  g.body.push(ins.cast("ref.cast", js, false))
-  g.body.push(ins.field("struct.get", js, 1))
+  g.body.get(0)
+  g.body.cast("ref.cast", js, false)
+  g.body.field("struct.get", js, 1)
   for i, _ in func_params(ft)
-    g.body.push(ins.get(i + 1))
-  g.body.push(ins.call_import("indy:fn.apply:\{key}"))
+    g.body.get(i + 1)
+  g.body.call_import("indy:fn.apply:\{key}")
 
 # f as JavaScript sees it: function values as JS functions. direction is
 # "export" for an exported function JavaScript calls, "extern" for an
@@ -528,7 +528,7 @@ fn build_adapter(h: St, f: FuncInfo, out: bool)
   let tools = h.tools
   for i, p in f.params
     let t = p.ty ?? Type.Void
-    h.body.push(ins.get(i))
+    h.body.get(i)
     if not is_func(t)
       continue
     if out
@@ -536,9 +536,9 @@ fn build_adapter(h: St, f: FuncInfo, out: bool)
     else
       to_js(tools, unwrap_nullable(repr_type(t)), h)
   if out
-    h.body.push(ins.call(f.name))
+    h.body.call(f.name)
   else
-    h.body.push(ins.call_import("\{f.import_module}.\{f.name}"))
+    h.body.call_import("\{f.import_module}.\{f.name}")
   let ret = f.ret ?? Type.Void
   if not is_func(ret)
     return

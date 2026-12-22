@@ -23,20 +23,8 @@ pub fn op(name: string) -> Ins
 fn no_form(name: string) -> Ins
   panic("\{name} needs immediates")
 
-pub fn get(index: i32) -> Ins
-  Ins(OP_LOCAL_GET, index)
-
 pub fn set(index: i32) -> Ins
   Ins(OP_LOCAL_SET, index)
-
-pub fn tee(index: i32) -> Ins
-  Ins(OP_LOCAL_TEE, index)
-
-pub fn global_get(gid: string) -> Ins
-  Ins(OP_GLOBAL_GET, x: X.Name(gid))
-
-pub fn global_set(gid: string) -> Ins
-  Ins(OP_GLOBAL_SET, x: X.Name(gid))
 
 pub fn i32c(value: i32) -> Ins
   Ins(OP_I32_CONST, x: X.Int(i64(value)))
@@ -54,83 +42,22 @@ pub fn f64c(value: f64) -> Ins
 pub fn int_const(name: string, value: i64) -> Ins
   Ins(op_of(name), x: X.Int(value))
 
-# A float constant of the op named: f32.const or f64.const.
-pub fn float_const(name: string, value: f64) -> Ins
-  Ins(op_of(name), x: X.Num(value))
-
-pub fn str(value: string) -> Ins
-  Ins(OP_STRING_CONST, x: X.Name(value))
-
 pub fn call(func: string) -> Ins
   Ins(OP_CALL, x: X.Name(func))
 
 pub fn call_import(key: string) -> Ins
   Ins(OP_CALL_IMPORT, x: X.Name(key))
 
-pub fn ref_func(func: string) -> Ins
-  Ins(OP_REF_FUNC, x: X.Name(func))
-
-pub fn br(depth: i32) -> Ins
-  Ins(OP_BR, depth)
-
-pub fn br_if(depth: i32) -> Ins
-  Ins(OP_BR_IF, depth)
-
-# A branch by the i32 on the stack: depths[i], or the last depth when i is
-# past the others.
-pub fn br_table(depths: List[i32]) -> Ins
-  Ins(OP_BR_TABLE, x: X.Ints(depths))
-
 fn result_x(result: Type?) -> X
   if let t = result
     return X.Ty(t)
   X.NoX
-
-pub fn block(result: Type?) -> Ins
-  Ins(OP_BLOCK, -1, x: result_x(result))
-
-pub fn loop() -> Ins
-  Ins(OP_LOOP)
-
-pub fn if_(result: Type?) -> Ins
-  Ins(OP_IF, -1, x: result_x(result))
-
-pub fn else_() -> Ins
-  Ins(OP_ELSE)
-
-pub fn end() -> Ins
-  Ins(OP_END)
-
-pub fn select(t: Type?) -> Ins
-  Ins(OP_SELECT, x: result_x(t))
 
 fn kind_op(name: string, kind: Imm) -> i32
   let id = op_of(name)
   if op_imm(id) != kind
     panic("\{name} does not take that immediate")
   id
-
-# An op whose one immediate is a type: struct.new, array.get, call_ref…
-pub fn typed(name: string, type_idx: i32) -> Ins
-  Ins(kind_op(name, Imm.TYPE), type_idx)
-
-# struct.get or struct.set.
-pub fn field(name: string, type_idx: i32, field_idx: i32) -> Ins
-  Ins(kind_op(name, Imm.TYPE_FIELD), type_idx, field_idx)
-
-pub fn array_new_fixed(type_idx: i32, arity: i32) -> Ins
-  Ins(OP_ARRAY_NEW_FIXED, type_idx, arity)
-
-pub fn array_copy(type_idx: i32, src_type_idx: i32) -> Ins
-  Ins(OP_ARRAY_COPY, type_idx, src_type_idx)
-
-# ref.cast or ref.test.
-pub fn cast(name: string, type_idx: i32, nullable: bool) -> Ins
-  Ins(kind_op(name, Imm.CAST), type_idx, if nullable then 1 else 0)
-
-# ref.null of a type, or of the heap kind named ("extern", "struct"...).
-pub fn ref_null(type_idx: i32, heap: string) -> Ins
-  Ins(OP_REF_NULL, type_idx, x: if heap.len > 0 then X.Name(heap) else X.NoX)
 
 # The memory an instruction names: its index, its name until it has one,
 # or none for the first.
@@ -145,26 +72,134 @@ fn mem_x(m: Mem) -> X
     Index(i) => X.Int(i64(i))
     Named(name) => X.Name(name)
 
+# The code of a function as the emitters write it: a method for each kind of
+# instruction, which puts one at the end.
+pub struct Code
+  list: List[Ins] = []
+
+pub fn Code.push(self, i: Ins)
+  self.list.push(i)
+
+pub fn Code.op(self, name: string)
+  self.list.push(op(name))
+
+pub fn Code.get(self, index: i32)
+  self.list.push(Ins(OP_LOCAL_GET, index))
+
+pub fn Code.set(self, index: i32)
+  self.list.push(set(index))
+
+pub fn Code.tee(self, index: i32)
+  self.list.push(Ins(OP_LOCAL_TEE, index))
+
+pub fn Code.global_get(self, gid: string)
+  self.list.push(Ins(OP_GLOBAL_GET, x: X.Name(gid)))
+
+pub fn Code.global_set(self, gid: string)
+  self.list.push(Ins(OP_GLOBAL_SET, x: X.Name(gid)))
+
+pub fn Code.i32(self, value: i32)
+  self.list.push(i32c(value))
+
+pub fn Code.i64(self, value: i64)
+  self.list.push(i64c(value))
+
+pub fn Code.f32(self, value: f64)
+  self.list.push(f32c(value))
+
+pub fn Code.f64(self, value: f64)
+  self.list.push(f64c(value))
+
+pub fn Code.int_const(self, name: string, value: i64)
+  self.list.push(int_const(name, value))
+
+# A float constant of the op named: f32.const or f64.const.
+pub fn Code.float_const(self, name: string, value: f64)
+  self.list.push(Ins(op_of(name), x: X.Num(value)))
+
+pub fn Code.str(self, value: string)
+  self.list.push(Ins(OP_STRING_CONST, x: X.Name(value)))
+
+pub fn Code.call(self, func: string)
+  self.list.push(call(func))
+
+pub fn Code.call_import(self, key: string)
+  self.list.push(call_import(key))
+
+pub fn Code.ref_func(self, func: string)
+  self.list.push(Ins(OP_REF_FUNC, x: X.Name(func)))
+
+pub fn Code.br(self, depth: i32)
+  self.list.push(Ins(OP_BR, depth))
+
+pub fn Code.br_if(self, depth: i32)
+  self.list.push(Ins(OP_BR_IF, depth))
+
+# A branch by the i32 on the stack: depths[i], or the last depth when i is
+# past the others.
+pub fn Code.br_table(self, depths: List[i32])
+  self.list.push(Ins(OP_BR_TABLE, x: X.Ints(depths)))
+
+pub fn Code.block(self, result: Type?)
+  self.list.push(Ins(OP_BLOCK, -1, x: result_x(result)))
+
+pub fn Code.loop(self)
+  self.list.push(Ins(OP_LOOP))
+
+pub fn Code.if_(self, result: Type?)
+  self.list.push(Ins(OP_IF, -1, x: result_x(result)))
+
+pub fn Code.else_(self)
+  self.list.push(Ins(OP_ELSE))
+
+pub fn Code.end(self)
+  self.list.push(Ins(OP_END))
+
+pub fn Code.select(self, t: Type?)
+  self.list.push(Ins(OP_SELECT, x: result_x(t)))
+
+# An op whose one immediate is a type: struct.new, array.get, call_ref…
+pub fn Code.typed(self, name: string, type_idx: i32)
+  self.list.push(Ins(kind_op(name, Imm.TYPE), type_idx))
+
+# struct.get or struct.set.
+pub fn Code.field(self, name: string, type_idx: i32, field_idx: i32)
+  self.list.push(Ins(kind_op(name, Imm.TYPE_FIELD), type_idx, field_idx))
+
+pub fn Code.array_new_fixed(self, type_idx: i32, arity: i32)
+  self.list.push(Ins(OP_ARRAY_NEW_FIXED, type_idx, arity))
+
+pub fn Code.array_copy(self, type_idx: i32, src_type_idx: i32)
+  self.list.push(Ins(OP_ARRAY_COPY, type_idx, src_type_idx))
+
+# ref.cast or ref.test.
+pub fn Code.cast(self, name: string, type_idx: i32, nullable: bool)
+  self.list.push(Ins(kind_op(name, Imm.CAST), type_idx, if nullable then 1 else 0))
+
+# ref.null of a type, or of the heap kind named ("extern", "struct"...).
+pub fn Code.ref_null(self, type_idx: i32, heap: string)
+  self.list.push(Ins(OP_REF_NULL, type_idx, x: if heap.len > 0 then X.Name(heap) else X.NoX))
+
 # A load, a store or an atomic.
-pub fn mem(name: string, offset: i32, align: i32, m: Mem) -> Ins
+pub fn Code.mem(self, name: string, offset: i32, align: i32, m: Mem)
   let id = op_of(name)
   let kind = op_imm(id)
   if kind != Imm.MEMARG and kind != Imm.MEMARG_EXACT
     panic("\{name} is not a load or store")
-  Ins(id, offset, align, mem_x(m))
+  self.list.push(Ins(id, offset, align, mem_x(m)))
 
 # memory.size, memory.grow or memory.fill.
-pub fn memory_op(name: string, m: Mem) -> Ins
-  Ins(kind_op(name, Imm.MEMORY), x: mem_x(m))
+pub fn Code.memory_op(self, name: string, m: Mem)
+  self.list.push(Ins(kind_op(name, Imm.MEMORY), x: mem_x(m)))
 
-pub fn memory_copy(m: Mem, src: i32) -> Ins
-  Ins(OP_MEMORY_COPY, 0, src, mem_x(m))
+pub fn Code.memory_copy(self, m: Mem, src: i32)
+  self.list.push(Ins(OP_MEMORY_COPY, 0, src, mem_x(m)))
 
-pub fn lane(name: string, at: i32) -> Ins
-  Ins(kind_op(name, Imm.LANE), at)
+pub fn Code.lane(self, name: string, at: i32)
+  self.list.push(Ins(kind_op(name, Imm.LANE), at))
 
-pub fn shuffle(lanes: List[i32]) -> Ins
-  Ins(OP_I8X16_SHUFFLE, x: X.Ints(lanes))
+pub fn Code.shuffle(self, lanes: List[i32])
+  self.list.push(Ins(OP_I8X16_SHUFFLE, x: X.Ints(lanes)))
 
-pub fn try_table(tags: List[string], depths: List[i32]) -> Ins
-  Ins(OP_TRY_TABLE, x: X.Catches(tags, depths))
+pub fn Code.try_table(self, tags: List[string], depths: List[i32])
+  self.list.push(Ins(OP_TRY_TABLE, x: X.Catches(tags, depths)))
