@@ -20,6 +20,7 @@ Indy is a small, experimental language for compute-heavy code that JavaScript ca
 - **`x => x + 1` for lambdas.** `fn(x) => x + 1` is clear, and `.name` covers the shortest ones.
 - **A test for null that narrows a field,** `if n.next != null`. Any call in between may change the field, so it would be wrong, or fail for reasons hard to see. `if let next = n.next` is as short.
 - **`m?.wide`.** `if let` covers it.
+- **Blocks of `fn`, of `import`, or of `pub` things of every kind.** A block is for names that need a line at most. A function has a body, so a block would only indent it once more.
 - **A string builder.** V8 joins strings lazily, so `text += piece` is as fast as in JavaScript.
 
 ## Memory and SIMD

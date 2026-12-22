@@ -32,6 +32,8 @@ export const FEATURE_INDY = [
   "fn part(n: i32) -> (i32, i32?)?", "  if n & 3 == 0 then null elif n & 3 == 1 then (n, null) else (n, n ^ 1)", "",
   "fn divmod(a: i32, b: i32) -> (i32, i32)", "  (a / b, a % b)", "",
   "fn scale(x: i32, k: i32 = 3, c: i32 = 1) -> i32", "  x * k + c", "",
+  // Expanded into its callers, as it takes a lambda: each ? leaves only it.
+  "fn tried(one: fn(i32) -> i32?, n, k: i32) -> i32?", "  mut", "    s = 0, i = 0", "  while i < 3", "    i += 1", "    one(i)?", "    if i > 1 and one(n ^ i)? > k", "      s += (if i == 2 then null else Some(k)) ?? one(s)?", "    s ^= i", "  s + n", "",
   // One generic function for numbers and for V, through Ord's > and V.cmp.
   "fn biggest[T: Ord](xs: List[T], fallback: T) -> T", "  if xs.len == 0", "    return fallback", "  mut best = xs[0]", "  for x in xs", "    if x > best", "      best = x", "  best", "",
 ];
@@ -63,6 +65,23 @@ const helpers = {
     return new Map([...m].map(([k, v]) => [k, showList(v)]));
   },
   divmod: (a, b) => [div(a, b), (a % b) | 0],
+  tried: (one, n, k) => {
+    let s = 0;
+    for (let i = 1; i <= 3; i++) {
+      if (one(i) === null) return null;
+      if (i > 1) {
+        const v = one(n ^ i);
+        if (v === null) return null;
+        if (v > k) {
+          const w = i === 2 ? one(s) : k;
+          if (w === null) return null;
+          s = (s + w) | 0;
+        }
+      }
+      s ^= i;
+    }
+    return (s + n) | 0;
+  },
   scale: (x, k = 3, c = 1) => (Math.imul(x, k) + c) | 0,
   showList: (xs) => "[" + xs.join(", ") + "]",
   showSet: (s) => "{" + [...s].join(", ") + "}",
@@ -401,6 +420,7 @@ export const featureMethods = {
         return { i: `catch_panic(fn() => ${e.i}).unwrap_or(${dflt.i})`, j: `((r, d) => (r.ok ? r.v : d))(catchP(() => ${e.j}), ${dflt.j})` };
       }],
       [this.maybes.length ? W.options * 3 : 0, () => this.optionMore(scope, d)],
+      [W.options * 2, () => this.triedInt(scope, d)],
       [scope.sets.length ? W.sets : 0, () => {
         const s = this.pick(scope.sets);
         if (this.chance(0.5) || scope.sets.length < 2) return { i: `${s}.len`, j: `${s}.size` };
@@ -410,6 +430,14 @@ export const featureMethods = {
       }],
       [W.catch, () => this.panickyInt(scope, d)],
     ]);
+  },
+
+  // A function with ? in it that is expanded here, because it takes a lambda.
+  triedInt(scope, d) {
+    const v = this.fresh("x");
+    const inner = lambdaScope(scope, [v]);
+    const [x, k, dflt, e, c] = [this.int(scope, d), this.int(scope, d), this.int(scope, d), this.int(inner, d), this.bool(inner, 1)];
+    return { i: `tried(fn(${v}) => if ${c.i} then ${e.i} else null, ${x.i}, ${k.i}).unwrap_or(${dflt.i})`, j: `orElse(tried((${v}) => (${c.j} ? ${e.j} : null), ${x.j}, ${k.j}), ${dflt.j})` };
   },
 
   // The Option methods the rest of the fuzzer leaves out.
