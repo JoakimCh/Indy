@@ -21,9 +21,10 @@ export fn run(len: i32)
   for i in 0..n
     mut corner = row[0], left = i + 1
     row[0] = left
+    let letter = a[i]
     for j in 0..n
       let up = row[j + 1]
-      let change = corner + (if a[i] != b[j] then 1 else 0)
+      let change = corner + (if letter != b[j] then 1 else 0)
       let best = min(min(change, up + 1), left + 1)
       row[j + 1] = best
       left = best

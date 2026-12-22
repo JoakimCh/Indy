@@ -275,6 +275,7 @@ const
   P_GET = 8
   P_SET = 9
   P_DROP = 10
+  P_IF = 11
 
 fn rule_of(op: i32) -> i32
   if is_binary_i32(op)
@@ -289,6 +290,8 @@ fn rule_of(op: i32) -> i32
     return P_EXTEND
   if op == OP_BR_IF
     return P_BR_IF
+  if op == OP_IF
+    return P_IF
   if op == OP_SELECT
     return P_SELECT
   if op == OP_LOCAL_GET
@@ -410,6 +413,11 @@ fn peephole(body: List[Ins], dead: i32[]) -> List[Ins]?
         out.push(int_ins(OP_I32_CONST, i64(fold_unary_i32(op, const_i32(b))), ins.pos))
         changed = true
         continue
+      if op == OP_I32_EQZ and b_op == OP_I32_EQZ and gives_bool(a_op) and n >= 2
+        cut(out, n - 1)
+        # What is left is the test itself; eqz of eqz gives it back.
+        changed = true
+        continue
       if op == OP_I32_EQZ and inverse_compare(b_op) >= 0
         cut(out, n - 1)
         out.push(Ins(inverse_compare(b_op), pos: b.pos))
@@ -429,6 +437,11 @@ fn peephole(body: List[Ins], dead: i32[]) -> List[Ins]?
         out.push(int_ins(OP_I64_CONST, if op == OP_I64_EXTEND_I32_S then i64(v) else i64(u32(v)), ins.pos))
         changed = true
         continue
+    elif rule == P_IF or (rule == P_BR_IF and b_op != OP_I32_CONST)
+      if b_op == OP_I32_EQZ and a_op == OP_I32_EQZ
+        # Not zero is all it asks.
+        cut(out, n - 2)
+        changed = true
     elif rule == P_BR_IF
       if b_op == OP_I32_CONST
         cut(out, n - 1)
@@ -709,6 +722,8 @@ fn clean_construct(item: Item, node: Node, out: List[Item], edits: Count)
   let op = head.op
   let valued = op == OP_IF and (has_x(head) or head.a != -1)
   if op == OP_BLOCK or op == OP_LOOP
+    if op == OP_BLOCK and not has_x(head)
+      turn_at_end(node, edits)
     if node.targets == 0
       join_arm(out, node.arm)
       edits.n += 1
@@ -740,6 +755,11 @@ fn clean_construct(item: Item, node: Node, out: List[Item], edits: Count)
     if let alt = node.alt and alt.len == 0
       node.alt = null
       edits.n += 1
+    if node.alt == null and node.arm.len == 1 and let Branch(br, target) = node.arm[0] and br.op == OP_BR
+      # Only a jump: one that asks.
+      out.push(Item.Branch(Ins(OP_BR_IF, br.a, br.b, pos: br.pos), target))
+      edits.n += 1
+      return
     if node.arm.len == 0 and let alt = node.alt
       edits.n += 1
       out.push(Item.Plain(Ins(OP_I32_EQZ, pos: head.pos)))
@@ -750,6 +770,26 @@ fn clean_construct(item: Item, node: Node, out: List[Item], edits: Count)
       out.push(Item.Plain(Ins(OP_DROP, pos: head.pos)))
       return
   out.push(item)
+
+fn op_after(body: List[Ins], i: i32) -> i32 => if i < body.len then body[i].op else -1
+
+# A loop that ends with `leave if c, else go on`, where leaving is only going
+# past its end: it goes on if not c, with one jump instead of two.
+fn turn_at_end(block: Node, edits: Count)
+  if block.arm.len == 0
+    return
+  let Construct(inner) = block.arm[block.arm.len - 1] else return
+  let n = inner.arm.len
+  let is_loop = if let h = inner.head then h.op == OP_LOOP else false
+  if not is_loop or n < 2
+    return
+  if let Branch(again, start) = inner.arm[n - 1] and let Branch(leave, out_of) = inner.arm[n - 2]
+    if again.op != OP_BR or start != inner or leave.op != OP_BR_IF or out_of != block
+      return
+    inner.arm[n - 2] = Item.Plain(Ins(OP_I32_EQZ, pos: leave.pos))
+    inner.arm[n - 1] = Item.Branch(Ins(OP_BR_IF, pos: leave.pos), inner)
+    block.targets -= 1
+    edits.n += 1
 
 # False when clean_arm would find nothing to change: one pass with no tree,
 # looking for what its rules need. A branch that ends the flow with code
@@ -766,9 +806,12 @@ fn may_restructure(body: List[Ins]) -> bool
     let op = ins.op
     if op == OP_BLOCK or op == OP_LOOP
       targets.push(0)
-      kinds.push(op)
+      # A block that leaves a value counts as something else.
+      kinds.push(if op == OP_BLOCK and has_x(ins) then -1 else op)
     elif op == OP_IF
       if (i > 0 and body[i - 1].op == OP_I32_CONST) or next == OP_ELSE or next == OP_END
+        return true
+      if next == OP_BR and op_after(body, i + 2) == OP_END
         return true
       targets.push(0)
       kinds.push(OP_IF)
@@ -801,6 +844,8 @@ fn may_restructure(body: List[Ins]) -> bool
         let innermost_loop = kinds.len > 0 and kinds[kinds.len - 1] == OP_LOOP
         if next == OP_END or next == OP_ELSE
           if ins.a == 0 and ins.b == 0 and not innermost_loop
+            return true
+          if ins.a == 0 and innermost_loop and kinds.len > 1 and kinds[kinds.len - 2] == OP_BLOCK and op_after(body, i + 2) == OP_END and body[i - 1].op == OP_BR_IF and body[i - 1].a == 1
             return true
         else
           return true

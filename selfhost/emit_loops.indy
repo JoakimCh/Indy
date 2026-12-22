@@ -607,8 +607,9 @@ fn emit_runtime_step_range(stmt: Node, st: St, cx: Cx)
   body.loop()
   st.push_label()
   emit_for_body(stmt, st, cx, null, 0)
-  # Stop when the distance left is smaller than one step (or equal, when
-  # the end itself is excluded).
+  # Go on while the distance left is more than one step (or as much, when
+  # the end itself is included). The counter may step past the end, and
+  # wrap, when nothing reads it any more.
   body.get(end_local)
   body.get(idx)
   body.op("i32.sub")
@@ -618,13 +619,12 @@ fn emit_runtime_step_range(stmt: Node, st: St, cx: Cx)
   body.get(up_local)
   body.select(null)
   body.get(size_local)
-  body.op(if inclusive then "i32.lt_u" else "i32.le_u")
-  body.br_if(1)
+  body.op(if inclusive then "i32.ge_u" else "i32.gt_u")
   body.get(idx)
   body.get(step_local)
   body.op("i32.add")
   body.set(idx)
-  body.br(0)
+  body.br_if(0)
   body.end()
   st.pop_label()
   body.end()
@@ -666,19 +666,19 @@ fn emit_stepped_range(stmt: Node, st: St, cx: Cx, step: i64)
   body.loop()
   st.push_label()
   emit_for_body(stmt, st, cx, null, 0)
-  # Stop when the distance left is smaller than one step (or equal, when
-  # the end itself is excluded).
+  # Go on while the distance left is more than one step (or as much, when
+  # the end itself is included). The counter may step past the end, and
+  # wrap, when nothing reads it any more.
   body.get(if up then end_local else idx)
   body.get(if up then idx else end_local)
   body.op("i32.sub")
   body.i32(i32(size))
-  body.op(if inclusive then "i32.lt_u" else "i32.le_u")
-  body.br_if(1)
+  body.op(if inclusive then "i32.ge_u" else "i32.gt_u")
   body.get(idx)
   body.i32(i32(step))
   body.op("i32.add")
   body.set(idx)
-  body.br(0)
+  body.br_if(0)
   body.end()
   st.pop_label()
   body.end()

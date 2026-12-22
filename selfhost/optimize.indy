@@ -187,7 +187,7 @@ fn inline_small_functions(functions: List[Func], roots: Set[string], small: bool
           # module smaller, and a small one in a loop.
           let tiny = callee.body.len <= TINY_CALLEE_INSTRUCTIONS and not has_loop(callee.body)
           let fits = if small then not callee.loop_only or in_loop else tiny or cost <= growth_left[index]
-          if single or fits
+          if (single or fits) and not (runs_seldom(open) and callee.body.len > TINY_CALLEE_INSTRUCTIONS and has_loop(callee.body))
             let expanded = expand_inline(caller, callee)
             if not single
               growth_left[index] -= expanded.len - 1
@@ -198,6 +198,18 @@ fn inline_small_functions(functions: List[Func], roots: Set[string], small: bool
       caller.body = next
     if not changed
       break
+
+# Whether code inside these constructs depends on a condition in the innermost
+# loop, or in the function. A function that itself loops stays a call there:
+# next to its own work the call costs nothing, and its variables would take
+# registers from the code around it.
+fn runs_seldom(open: List[i32]) -> bool
+  mut k = open.len - 1
+  while k >= 0 and open[k] != OP_LOOP
+    if open[k] == OP_IF
+      return true
+    k -= 1
+  false
 
 # A build that favors small code expands a callee no bigger than a call, or
 # one that every call can take, so that it is dropped, when the copies cost

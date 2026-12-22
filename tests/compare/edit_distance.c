@@ -13,9 +13,10 @@ EXPORT(run) void run(int len) {
   for (int i = 0; i < n; i++) {
     i32 corner = row[0], left = i + 1;
     row[0] = left;
+    u8 letter = a[i];
     for (int j = 0; j < n; j++) {
       i32 up = row[j + 1];
-      i32 best = corner + (a[i] != b[j]);
+      i32 best = corner + (letter != b[j]);
       if (up + 1 < best) best = up + 1;
       if (left + 1 < best) best = left + 1;
       row[j + 1] = best;

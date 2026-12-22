@@ -68,7 +68,8 @@ function program(seed) {
         const name = `i${names++}`;
         const from = pick(["0", "0", "0", "1", "n - 3", "m", "-2"]);
         const to = pick(["n", "n", "m", "n - 1", "m + 1", "3", "9"]);
-        out.push(`${pad}for ${name} in ${from}..${to}`, ...(next(2) ? block([...inside, name], vars, indent + 1, depth - 1) : block([...inside, name], [], indent + 1, 0)));
+        const by = pick(["", "", "", " by 3", " by 2", " by -2", " by m"]);
+        out.push(`${pad}for ${name} in ${from}..${to}${by}`, ...(next(2) ? block([...inside, name], vars, indent + 1, depth - 1) : block([...inside, name], [], indent + 1, 0)));
       }
     }
     if (out.length === 0) out.push(`${pad}ints[${place(inside)}] = ${int(inside, 1)}`);
@@ -99,7 +100,12 @@ export fn edges(from, to: i32) -> i32
       break
   for i in from..to
     store_i32(4096 + (i & 7) * 4, load_i32(4096 + ((i + 1) & 7) * 4) + i)
-  passes
+  mut seen = 0
+  for i in from..to by 1000000007
+    seen = seen * 31 + i
+  for i in to..=from by -1000000007
+    seen = seen * 31 + i
+  passes + seen
 `;
 }
 

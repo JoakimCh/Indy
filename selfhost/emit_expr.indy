@@ -1122,7 +1122,14 @@ fn Env.cheap_test(self, expr: Node, budget: Budget) -> bool
     return false
   if not (expr.op in ["==", "!=", "<", "<=", ">", ">="])
     return false
-  self.cheap_leaf(expr.left()) and self.cheap_leaf(expr.right()) and self.type_of(expr.left()) != Type.Bool
+  self.cheap_side(expr.left(), budget) and self.cheap_side(expr.right(), budget) and self.type_of(expr.left()) != Type.Bool
+
+# A leaf, or one step of i32 arithmetic on two of them.
+fn Env.cheap_side(self, e: Node, budget: Budget) -> bool
+  if e.kind == K.Binary and e.op in ["+", "-", "&", "|", "^"]
+    budget.left -= 1
+    return budget.left >= 0 and self.type_of(e) in [Type.I32, Type.U32] and self.cheap_leaf(e.left()) and self.cheap_leaf(e.right())
+  self.cheap_leaf(e)
 
 fn Env.cheap_leaf(self, e: Node) -> bool
   if e.kind in [K.IntLit, K.FloatLit]
