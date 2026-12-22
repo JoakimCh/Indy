@@ -1,0 +1,5 @@
+fn main()
+  let a: i32? = 4
+  let x = 3
+  if x > 1 or x < 0 and let y = a
+    print(y)

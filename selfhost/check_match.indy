@@ -44,7 +44,7 @@ pub fn check_match(node: Node, env: Env, ctx: Ctx) -> Type
         if pattern_names(p).len > 0
           err("a pattern that names the value must be the arm's only pattern", arm.span)
     if let guard = arm.a
-      with_arm(arm, subject, env, ctx, fn(e: Env) => check_guard(guard, e, ctx))
+      with_pattern(arm, subject, env, ctx, fn(e: Env) => check_guard(guard, e, ctx))
   warn_of_dead_arms(node.arms(), subject, ctx)
   subject
 
@@ -140,6 +140,8 @@ fn check_pattern(p: Node, subject: Type, ctx: Ctx, span: Span)
       if subject != Type.Str
         pattern_fail("string", p, subject, span)
     PVariant
+      if p.raw == 1 and enum_of(subject, ctx) == None
+        err("is asks which variant an enum value is, not \{type_name(subject)}", span_or(p.span, span))
       if enum_of(subject, ctx) == None and p.names == None and not p.name.contains(".")
         # A plain name matches anything and names the value.
         p.kind = K.PBind
@@ -252,31 +254,54 @@ fn typed_names(q: Node, t: Type, out: List[(string, Type)])
 # Runs f with names set to their types in env, then puts env back.
 pub fn with_names[T](typed: List[(string, Type)], env: Env, f: fn(Env) -> T) -> T
   let saved = List[(string, Type?)]()
-  for (name, _) in typed
-    saved.push((name, env.types.find(name)))
   for (name, t) in typed
+    saved.push((name, env.types.find(name)))
     env.types[name] = t
   let restore = fn()
-    for (name, before) in saved
+    # Last first: a name given twice hid the first of the two.
+    while saved.len > 0
+      let (name, before) = saved.pop()
       if let b = before
         env.types[name] = b
       else
         env.types.remove(name)
   guarded(fn() => f(env), restore)
 
-# Runs f with the environment an arm's guard and value see: the value a
-# lone name pattern names, or the fields a variant or tuple pattern names.
+# Runs f with the environment an arm's value sees: the names of its
+# pattern, and those of the lets in its guard, which has been checked.
 pub fn with_arm[T](arm: Node, subject: Type, env: Env, ctx: Ctx, f: fn(Env) -> T) -> T
-  if arm.list.len != 1
-    return f(env)
-  let only = arm.list[0]
-  if only.kind == K.PBind
-    return with_names([(only.name, subject)], env, f)
-  if only.kind in [K.PVariant, K.PTuple] and pattern_names(only).len > 0
-    let typed = List[(string, Type)]()
-    typed_names(only, subject, typed)
-    return with_names(typed, env, f)
-  f(env)
+  let typed = arm_names(arm, subject)
+  for l in lets_of(arm.a)
+    if not l.implicit
+      typed.extend(arm_names(l.list[0], l.rtype ?? Type.Void))
+  if typed.len == 0 then f(env) else with_names(typed, env, f)
+
+# Runs f with the environment an arm's guard sees.
+fn with_pattern[T](arm: Node, subject: Type, env: Env, ctx: Ctx, f: fn(Env) -> T) -> T
+  let typed = arm_names(arm, subject)
+  if typed.len == 0 then f(env) else with_names(typed, env, f)
+
+# The value a lone name pattern names, or the fields a variant or tuple
+# pattern names.
+fn arm_names(arm: Node, subject: Type) -> List[(string, Type)]
+  let typed = List[(string, Type)]()
+  if arm.list.len == 1
+    typed_names(arm.list[0], subject, typed)
+  typed
+
+# The lets of a condition, in order: b and c of
+# `a and let b = x and let c = y and d`.
+pub fn lets_of(cond: Node?) -> List[Node]
+  let out = List[Node]()
+  mut at = cond
+  while let c = at
+    at = None
+    if c.kind == K.Binary and c.op == "and"
+      at = c.b
+    elif c.kind == K.MatchExpr and c.flag2
+      out.push(c)
+      at = c.list[0].a
+  out
 
 pub fn is_catch_all(p: Node) -> bool
   if p.kind in [K.PWildcard, K.PBind]
@@ -836,6 +861,9 @@ fn FreeWalk.arm(self, arm: Node, scope: Set[string])
       inner.add(b)
   if let g = arm.a
     self.walk(g, inner)
+    for l in lets_of(g)
+      for b in pattern_names(l.list[0].list[0])
+        inner.add(b)
   if let body = arm.c
     if body.kind == K.Block
       self.block(body.list, inner)

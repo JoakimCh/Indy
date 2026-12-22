@@ -1,6 +1,6 @@
 # The module's bytes from the back end's instructions.
 from types import Type, repr_type, is_nullable, heap_type_key, type_name
-from ops import Imm, op_imm, OP_PREFIX, OP_CODE, OP_IF, OP_REF_FUNC
+from ops import Imm, op_imm, OP_PREFIX, OP_CODE, OP_BLOCK, OP_IF, OP_REF_FUNC
 from ir import Pos, X, Ins, Field, HeapKind, HeapType, Import, Tag, Memory, Export, Literal, Global, Data, Local, Func, Module, LineMark
 
 const TYPE_I32 = 0x7f
@@ -242,9 +242,9 @@ pub fn assemble(ir: Module, options: AssembleOptions) -> Assembled
       f.type_idx = heap_index(heap, key)
     else
       f.type_idx = types.add(f.params, results, heap)
-    # An if that gives a tuple names a function type for its results.
+    # An if or a block that gives a tuple names a function type for its results.
     for i, ins in f.body
-      if ins.op == OP_IF
+      if ins.op in [OP_IF, OP_BLOCK]
         if let Ty(t) = ins.x
           if let Tuple(elements) = t
             f.body[i] = ins.with_a(types.add([], elements, heap))
@@ -752,16 +752,10 @@ fn encode_ins(out: Bytes, ins: Ins, spaces: Spaces)
         val_type(out, t, spaces.heap)
         return
       head(out, op)
-    BLOCK
-      head(out, op)
-      if let Ty(t) = ins.x
-        val_type(out, t, spaces.heap)
-      else
-        out.push(0x40)
     LOOP
       head(out, op)
       out.push(0x40)
-    IF
+    BLOCK, IF
       head(out, op)
       if ins.a != -1
         out.push_sleb(ins.a)

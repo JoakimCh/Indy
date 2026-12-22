@@ -72,6 +72,8 @@ pub enum Pattern
   # `if let x = value`: Some(x), where a value that is no Option is a
   # mistake of its own.
   IfLet(name: string, span: Span)
+  # `value is Circle`: the variant, whatever it holds.
+  Is(name: string, span: Span)
 
 # An expression. Spread is only ever inside a StructNew's arguments while
 # they are read; FieldAt takes a let pattern apart.
@@ -98,6 +100,9 @@ pub enum Expr
   Try(expr: Expr, span: Span)
   IfExpr(cond: Expr, then: Expr, otherwise: Expr?, span: Span)
   MatchExpr(subject: Expr, arms: List[Arm], span: Span)
+  # `let P = value and rest` in a condition: whether value fits P and rest
+  # holds. The names of P are there in rest, and past the condition too.
+  LetCond(pattern: Pattern, value: Expr, rest: Expr?, span: Span)
   Lambda(params: List[Param], result: Type?, value: Expr?, body: Block?, span: Span)
   RangeValue(start: Expr, end: Expr, step: Expr?, inclusive: bool, span: Span)
   In(value: Expr, items: List[Expr]?, collection: Expr?, negate: bool, span: Span)

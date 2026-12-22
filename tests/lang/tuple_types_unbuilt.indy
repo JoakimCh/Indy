@@ -1,0 +1,36 @@
+fn t1()
+  let x: List[(List[(i32, i32)], i32)][] = []
+  print(x)
+
+fn t2()
+  let x: List[(List[(i32, i32)], i32)] = []
+  print(x)
+
+fn t3()
+  let x: List[(List[(i32, i32)], i32)] = [([(1, 2)], 3)]
+  print(x)
+
+fn t4()
+  let x: List[(i32[], i32)][] = []
+  print(x)
+
+fn t5()
+  let x: List[(Map[i32, i32], i32)][] = []
+  print(x)
+
+fn t6()
+  let x: List[(Map[i32, i32], i32)]?[] = []
+  print(x)
+
+fn t7()
+  let x: Map[i32, (List[(Map[i32, i32], i32)]?, i32)]?[] = []
+  print(x)
+
+fn main()
+  t1()
+  t2()
+  t3()
+  t4()
+  t5()
+  t6()
+  t7()

@@ -98,7 +98,8 @@ pub struct Node
   num: f64 = 0.0
   # A bool literal's value, inclusive, negate, mutable.
   flag: bool = false
-  # A let's loopTuple.
+  # A let's loopTuple. On a MatchExpr: it is a `let P = value` of a
+  # condition, whose names are there past it (check_match.indy's lets_of).
   flag2: bool = false
   a: Node? = None
   b: Node? = None
@@ -138,6 +139,7 @@ pub struct Node
   membership: bool = false
   # an argument named for its place (implicit), arguments filled in,
   # a generic function passed as a value,
+  # and a let of a condition whose names end with it,
   implicit: bool = false
   args_filled: bool = false
   generic_value: bool = false
@@ -408,6 +410,7 @@ pub fn expr_node(e: Expr) -> Node
       let n = with_list(make(K.MatchExpr, s), arm_nodes(arms, K.Arm))
       n.a = expr_node(subject)
       return n
+    LetCond(pattern, value, rest, s) => return let_cond(expr_node(value), pattern_node(pattern), opt_expr(rest), s)
     Lambda(params, result, value, body, s)
       let n = with_list(make(K.Lambda, s), param_nodes(params))
       n.ty = result
@@ -449,6 +452,20 @@ pub fn expr_node(e: Expr) -> Node
       n.raw = i64(count)
       n.raw2 = i64(index)
       return n
+
+# `let pattern = value and rest` in a condition: a match that gives true or
+# false.
+pub fn let_cond(value: Node, pattern: Node, rest: Node?, s: Span) -> Node
+  let yes = with_list(make(K.Arm, s), [pattern])
+  yes.a = rest
+  yes.b = make(K.BoolLit, s)
+  yes.b.unwrap().flag = true
+  let no = with_list(make(K.Arm, s), [make(K.PWildcard, 0)])
+  no.b = make(K.BoolLit, s)
+  let n = with_list(make(K.MatchExpr, s), [yes, no])
+  n.a = value
+  n.flag2 = true
+  n
 
 fn two(kind: K, s: Span, x: Expr, y: Expr) -> Node
   let n = make(kind, s)
@@ -530,6 +547,12 @@ pub fn pattern_node(p: Pattern) -> Node
       n.name = "Some"
       n.names = [name]
       n.flag2 = true
+      return n
+    Is(name, s)
+      # raw 1: the variant alone was asked for, by `is`.
+      let n = make(K.PVariant, s)
+      n.name = name
+      n.raw = 1
       return n
 
 fn pattern_nodes(ps: List[Pattern]) -> List[Node]

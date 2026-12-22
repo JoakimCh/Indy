@@ -766,6 +766,10 @@ pub fn each_expr_type(e: Expr, visit: fn(ast.Type))
       each_expr_type(t, visit)
       if let x = o
         each_expr_type(x, visit)
+    LetCond(_, value, rest, _)
+      each_expr_type(value, visit)
+      if let r = rest
+        each_expr_type(r, visit)
     MatchExpr(s, arms, _)
       each_expr_type(s, visit)
       each_arms_type(arms, visit)

@@ -1,0 +1,98 @@
+struct P
+  x: i32
+  next: P?
+enum Sh
+  Circle(r: i32)
+  Sq(a: i32, b: i32)
+  Dot
+fn f(p: P?, k: i32) -> i32
+  if let a = p and let b = a.next and b.x > k and let c = b.next
+    return a.x * 100 + b.x * 10 + c.x
+  elif let a = p and
+      let b = a.next
+    return a.x + b.x
+  elif k > 5 and let a = p
+    return -a.x
+  0
+fn g(p: P?) -> i32
+  if p != null and let q = p.next and q.x > 0 then p.x + q.x else -1
+fn h(p: P?) -> i32
+  let s = if p != null and p.x > 0 and let q = p.next then p.x + q.x elif let r = p then r.x else 7
+  s
+fn w(p: P?) -> i32
+  mut at = p
+  mut sum = 0
+  while let a = at and a.x < 10 and let b = a.next
+    sum += a.x * b.x
+    at = b
+  while at != null and let b = at.next
+    sum += 1
+    at = b
+  sum
+fn area(s: Sh) -> i32
+  match s
+    Circle(r) if let n = pick(r) and n > 2 => n
+    Circle(r) => r
+    _ => 0
+fn pick(n: i32) -> i32?
+  if n > 1 then n * 2 else None
+fn main()
+  let p = P(1, P(2, P(3, null)))
+  print(f(p, 0))
+  print(f(p, 3))
+  print(f(P(9, null), 6))
+  print(f(null, 6))
+  print(g(p))
+  print(g(null))
+  print(h(p))
+  print(h(P(4, null)))
+  print(h(null))
+  print(w(p))
+  print(w(P(20, P(3, null))))
+  print(area(Sh.Circle(3)))
+  print(area(Sh.Circle(1)))
+  two_names()
+  numbers()
+  nested()
+
+struct T
+  t: T?
+  v: i32
+
+fn two_names()
+  let x: T? = T(T(null, 5), 4)
+  if let x = x and let x = x.t
+    print(x.v)
+  if let y = x and let x = y.t and let y = x.t
+    print(1)
+  else
+    print(x.unwrap().v)
+
+fn numbers()
+  let a: i32? = 4
+  let b: i32? = 5
+  if let x = a and let y = b
+    let f = fn(z: i32) => x * y + z
+    print(f(1))
+  for i in 0..3
+    if i > 0 and let x = a and let y = b
+      print(x + y + i)
+  if let y = a and let z = a then print(z) elif a != null and let q = a then print(q)
+  print(if a.is_some() and let y = b then y else 0)
+
+enum Op
+  Lit(v: i32)
+  Two(a: Op, b: Op)
+
+fn first(o: Op) -> (Op, i32)?
+  if let Two(a, _) = o then Some((a, 2)) else None
+
+fn pair(o: Op) -> (Op, i32?)
+  (o, 3)
+
+fn nested()
+  let o = Op.Two(Op.Lit(3), Op.Lit(4))
+  if let Some((a, n)) = first(o) and let Lit(v) = a and let (p, Some(m)) = pair(a) and let Lit(k) = p
+    print(v + n + m + k)
+  if let Some((Lit(v), n)) = first(o) and let Two(Lit(q), b) = o and b is Lit
+    print(v + n + q)

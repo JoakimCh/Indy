@@ -14,7 +14,7 @@ from suggest import did_you_mean, closest, foreign_name
 from check import option_arg, result_arg, subscript_as_index, is_plain_literal, struct_instance, fill_args, in_struct_scope, TUPLE_MOST, unordered, hashable, enum_of, enum_type, operator_method, key_methods, index_method, function_value_type, type_from_expr, generic_function_value, no_text_error, can_stringify, method_key, find_method, variant_ref, std_variant_owner, qualify_std_variant, concrete_variant, name_leading_args, field_names, written_field_names, template_name
 from check_match import check_match, covers_or_warns, left_out, unify_branches, match_is_exhaustive, error_conversion, int_op_types, parse_target, check_mut_arg, check_index, lambda_type
 from generics import infer_type_args, instantiate_function
-from narrow import narrow_if_expr, narrow_logic
+from narrow import narrow_chain, narrow_if_expr, narrow_logic
 from rewrite import become, become_call, become_method_call, become_equals, become_not_eq, compare_by_cmp, array_to_set, array_to_list, array_to_list_call, index_to_type_args, range_to_slice, ident, int_lit, bool_lit, binary, unary, call, member
 from memories import named_memory, named_memory_method
 from simd import vector_operator
@@ -756,6 +756,9 @@ fn check_expression(expr: Node, env: Env, ctx: Ctx, expected: Type?) -> Type
         return t
       return unify_branches([expr.then_node(), other], env, ctx, expected, expr.span, None, Type.Void)
     MatchExpr
+      if narrow_chain(expr, env, ctx)
+        ctx.expr_types.remove(expr.id)
+        return check_expression(expr, env, ctx, expected)
       let subject = check_match(expr, env, ctx)
       let values = List[Node]()
       for arm in expr.list

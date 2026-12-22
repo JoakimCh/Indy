@@ -12,9 +12,10 @@
 # inside n gets a name of its own, n$here, for the code that runs before n
 # changes, and what wants the Option still reads n.
 from ast import Span
-from node import Node, K, make, clone_tree
+from node import Node, K, make, clone_tree, let_cond, replace_node
 from ctx import Env, Ctx
 from check import option_arg, find_method
+from check_match import lets_of
 from rewrite import become, bool_lit
 
 # Whether e names a local that holds a T?.
@@ -296,6 +297,17 @@ pub fn narrow_logic(e: Node, env: Env, ctx: Ctx) -> bool
   let rest = join(without(tests, 0), e.op, e.span)
   if needs_option(rest, name, env, ctx)
     return false
+  if lets_of(rest).len > 0
+    # A let further on gives names to what follows, so this stays a
+    # condition; name is as it was there.
+    let subject = make(K.Ident, e.span)
+    subject.name = name
+    let some = make(K.PVariant, e.span)
+    some.name = "Some"
+    some.names = [name]
+    replace_node(e, let_cond(subject, some, rest, e.span))
+    e.implicit = true
+    return true
   into_match(e, K.MatchExpr, name, name, None, rest, bool_lit(e.op == "or", e.span))
   true
 
@@ -303,6 +315,29 @@ pub fn narrow_logic(e: Node, env: Env, ctx: Ctx) -> bool
 pub fn narrow_if_expr(e: Node, env: Env, ctx: Ctx) -> bool
   let other = e.c else return false
   narrow_branches(e, K.MatchExpr, e.then_node(), other, env, ctx)
+
+# if n != null and let x = n.next: n is there in the rest of the condition
+# and in the branch. The parser made it a match on true with the condition
+# as its guard.
+pub fn narrow_chain(n: Node, env: Env, ctx: Ctx) -> bool
+  if n.subject().kind != K.BoolLit or n.list.len != 2
+    return false
+  let guard = n.list[0].a else return false
+  if guard.kind != K.Binary or lets_of(guard).len == 0
+    return false
+  let tests = List[Node]()
+  split(guard, "and", tests)
+  if first_test(tests, true, env, ctx) != 0
+    return false
+  let found = null_test(tests[0], env, ctx) else return false
+  let rest = join(without(tests, 0), "and", n.span)
+  let yes = n.list[0].b ?? n.list[0].c else return false
+  let no = n.list[1].b ?? n.list[1].c else return false
+  let by = inside_name(stmts_of(yes), Some(rest), found.name, env, ctx)
+  if by.len == 0
+    return false
+  into_match(n, n.kind, found.name, by, Some(rest), yes, no)
+  true
 
 fn narrow_branches(n: Node, kind: K, yes: Node, no: Node, env: Env, ctx: Ctx) -> bool
   let tests = List[Node]()
@@ -345,6 +380,9 @@ pub fn narrow_stmt(stmts: List[Node], i: i32, env: Env, ctx: Ctx)
   let stmt = stmts[i]
   if stmt.kind == K.While
     narrow_while(stmt, env, ctx)
+    return
+  if stmt.kind == K.Match
+    narrow_chain(stmt, env, ctx)
     return
   if stmt.kind != K.If
     return

@@ -243,7 +243,7 @@ try {
     "        continue outer",
     "  let e = E.A(1)",
     "  let f = F.A(\"x\")",
-    "  let m = if let A(got) = e then got else 0",
+    "  let m = if let A(got) = e and let A(more) = e and more == got then got + more else 0",
     "  match f",
     "    A(s) => print(s)",
     "  print(m + P(..P(1, 2), x: 3).x)",
@@ -262,7 +262,8 @@ try {
   assert.match(await hoverText(22, 20), /got: i32/);
   assert.deepEqual(await refLines(12, 8), [[12, 8], [15, 10]]);
   assert.deepEqual(await refLines(14, 7), [[14, 7], [15, 32]]);
-  assert.deepEqual(await refLines(22, 20), [[22, 19], [22, 33]]);
+  assert.deepEqual(await refLines(22, 20), [[22, 19], [22, 60], [22, 69]]);
+  assert.deepEqual(await refLines(22, 76), [[22, 38], [22, 52], [22, 75]]);
   // A loop label: hover shows its loop, and rename changes it and its continue.
   assert.match(await hoverText(19, 18), /outer: for i in 0\.\.3/);
   const outer = await request("textDocument/rename", { textDocument: { uri: patUri }, position: { line: 19, character: 18 }, newName: "rows" });
@@ -270,7 +271,7 @@ try {
   // A variant in a pattern is the one of the enum matched; E.A and F.A stay apart.
   assert.match(await hoverText(22, 17), /E\.A\(i32\)/);
   assert.match(await hoverText(24, 4), /F\.A\(string\)/);
-  assert.deepEqual(await refLines(5, 2), [[5, 2], [20, 12], [22, 17]]);
+  assert.deepEqual(await refLines(5, 2), [[5, 2], [20, 12], [22, 17], [22, 36]]);
   assert.deepEqual(await refLines(24, 4), [[9, 2], [21, 12], [24, 4]]);
   // ..p is no member access; .to_list() on an array is the array's.
   assert.match(await hoverText(25, 16), /struct P/);

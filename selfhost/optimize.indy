@@ -232,7 +232,7 @@ fn expand_inline(caller: Func, callee: Callee) -> List[Ins]
     seq.push(Ins(OP_LOCAL_SET, map[i]))
     i -= 1
   seq.extend(zero_inits(callee.body, callee.params, callee.all_locals, map) ?? [])
-  seq.push(Ins(OP_BLOCK))
+  seq.push(Ins(OP_BLOCK, -1))
   mut depth = 1
   for ins in callee.body
     if opens(ins.op)

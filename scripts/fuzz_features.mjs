@@ -1149,7 +1149,7 @@ export const featureMethods = {
     const m = this.pick(this.maybes);
     const e = this.int(scope, 2);
     const n = this.fresh("mb");
-    const form = this.below(5);
+    const form = this.below(6);
     // A break or continue in these bodies would skip what ends the loop.
     const calm = { ...flags, inLoop: false, labels: [] };
     const withInt = (name) => {
@@ -1170,6 +1170,25 @@ export const featureMethods = {
       this.line(depth, "else", "} else {");
       this.block(copyScopeLite(scope), depth + 1, 1, flags);
       this.line(depth, `let ${t} = if let ${n} = ${m}(${e.i}) and (${c.i}) then ${n} else 7`, `}} const ${t} = ((${n}) => (${n} !== null && (${c.j}) ? ${n} : 7))(${m}(${e.j}));`);
+      scope.ints.push({ name: t, mut: false });
+      return true;
+    }
+    if (form === 5) {
+      // Two lets and a test, in one condition; then the same as a value.
+      const o = this.fresh("mb");
+      const second = this.int(withInt(n), 1);
+      const both = withInt(n);
+      both.ints.push({ name: o, mut: false });
+      const c = this.bool(both, 1);
+      const before = this.bool(scope, 1);
+      const t = this.fresh("t");
+      const head = `(${before.i}) and let ${n} = ${m}(${e.i}) and let ${o} = ${m}(${second.i}) and (${c.i})`;
+      const test = `(${before.j}) && (${n} = ${m}(${e.j})) !== null && (${o} = ${m}(${second.j})) !== null && (${c.j})`;
+      this.line(depth, `if ${head}`, `{ let ${n}, ${o}; if (${test}) {`);
+      this.block(both, depth + 1, 1 + this.below(2), flags);
+      this.line(depth, "else", "} else {");
+      this.block(copyScopeLite(scope), depth + 1, 1, flags);
+      this.line(depth, `let ${t} = if ${head} then ${n} ^ ${o} else 7`, `}} const ${t} = (() => { let ${n}, ${o}; return ${test} ? ${n} ^ ${o} : 7; })();`);
       scope.ints.push({ name: t, mut: false });
       return true;
     }

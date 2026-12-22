@@ -1,0 +1,6 @@
+enum E
+  A(x: i32)
+  B
+fn main()
+  let x = E.B
+  print(x is A(3))

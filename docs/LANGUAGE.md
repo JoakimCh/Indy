@@ -732,7 +732,16 @@ if let u = user and u.age >= 18
   print("\{u.name} may enter")
 ```
 
-It works in `while let` and with `then` too. To test two values at once, match a tuple: `if let (Some(a), Some(b)) = (x, y)`.
+It works in `while let`, with `then`, and in the guard of a `match` arm too. More `let`s can follow, each with the names of those before it, so a value can be taken apart step by step. All must match, and an `else` runs as soon as one does not. A plain condition may come first:
+
+```text
+if let Some(job) = next and let owner = users.find(job.owner) and owner.active
+  start(job, owner)
+
+if ready and let name = names.find(key) then greet(name) else wait()
+```
+
+A line that ends in `and` or `or` goes on in the next, for a condition too long for one.
 
 A block `if` takes `elif let` as well:
 
@@ -1027,7 +1036,7 @@ From tightest (happens first) to loosest:
 | 7 | `&` |
 | 8 | `^` |
 | 9 | `\|` |
-| 10 | `== != < > <= >= in`, `not in` |
+| 10 | `== != < > <= >=`, `in`, `not in`, `is`, `is not` |
 | 11 | `not` |
 | 12 | `and` |
 | 13 | `or` |
@@ -1857,6 +1866,14 @@ if let Circle(r) = shape
   print(r)
 else
   print("not a circle")
+```
+
+To ask only which variant a value is, write `is`. It gives a `bool`, names nothing, and `is not` is its opposite:
+
+```text
+if shape is Circle or shape is Dot
+  draw_round(shape)
+let flat = shapes.filter(fn(s) => s is not Sphere)
 ```
 
 ## Errors: Option and Result

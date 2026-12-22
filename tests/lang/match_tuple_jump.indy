@@ -1,0 +1,28 @@
+enum E
+  A(x: i32)
+  B
+  C
+  D(y: i32)
+fn f(e: E, k: i32?) -> (i32, string)
+  match e
+    A(x) => (x, "a")
+    B => (0, "b")
+    C => (1, "c")
+    D(y) => (y, "d")
+fn g(e: E, k: i32?) -> (i32, string)
+  let r = match e
+    A(x) if x > 3 => (x, "a")
+    B => (0, "b")
+    D(y) if let z = k and z > y => (z, "d")
+    _ => (9, "?")
+  let q = match e
+    A(x) => (x, "a")
+    B => (0, "b")
+    C => (1, "c")
+    D(y) => (y, "d")
+  (r.0 + q.0, r.1 + q.1)
+fn main()
+  for e in [E.A(1), E.A(5), E.B, E.C, E.D(4)]
+    print(f(e, 5))
+    print(g(e, 5))
+    print(g(e, None))

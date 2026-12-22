@@ -1,0 +1,27 @@
+enum Sh
+  Circle(r: i32)
+  Sq(a: i32, b: i32)
+  Dot
+
+fn kind(s: Sh) -> i32
+  if s is not Circle and s is not Dot
+    return 1
+  if s is Sh.Dot then 2 else 3
+
+fn main()
+  let s = Sh.Circle(3)
+  print(s is Circle)
+  print(s is not Circle)
+  print(not (s is Sq) and s is Sh.Circle)
+  if s is Sq or s is Dot
+    print("no")
+  else
+    print("yes")
+  print([s, Sh.Dot, Sh.Sq(1, 2)].to_list().count(fn(x) => x is not Dot))
+  print(kind(s))
+  print(kind(Sh.Dot))
+  print(kind(Sh.Sq(1, 2)))
+  let n: i32? = 3
+  print(n is Some)
+  let is = 4
+  print(is)

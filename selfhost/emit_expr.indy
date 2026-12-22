@@ -16,7 +16,7 @@ from simd import vector_operator
 from heaps import box_name
 from node import VariantRef
 from state import St, Tools
-from emit_enums import emit_try, emit_value_eq, emit_variant, emit_arm_test, emit_jump_match, jump_table, with_arm
+from emit_enums import emit_try, emit_value_eq, emit_variant, emit_arm_test, emit_jump_match, jump_table, with_arm, with_tested_arm
 from emit_memory import const_of, const_table_of, const_value, emit_array_slice, emit_table_read, emit_idiom, emit_mem_view_load, emit_memory_builtin, emit_simd_call, emit_slice_length, emit_slice_range, literal_ins
 from emit_stmt import assert_eq_type, plain_assert_type, expands_at_call, inlinable_lambdas, mut_arg_local, std_call
 from emit_text import emit_print, emit_str, emit_str_of_top, emit_string
@@ -873,6 +873,14 @@ fn emit_match_expr(expr: Node, t: Type, env: Env, st: St)
   let tmp = add_value_local(st, "$match\{st.locals.len}", subject, true, 0)
   emit_expr(expr.subject(), env, st)
   set_value_local(tmp, subject, body)
+  if expr.list.len == 2 and expr.list[0].a == null and gives_bool(expr.list[0], None) and is_wildcard(expr.list[1])
+    let yes = gives_bool(expr.list[0], true)
+    if gives_bool(expr.list[1], not yes)
+      # Whether the value fits: the test of the first arm.
+      emit_arm_test(expr.list[0], tmp, subject, st)
+      if not yes
+        body.push(ins.op("i32.eqz"))
+      return
   if expr.membership
     # x in [...] on a value read once: the first arm's guard is the answer.
     let arm = expr.list[0]
@@ -888,10 +896,21 @@ fn emit_match_expr(expr: Node, t: Type, env: Env, st: St)
       with_arm(arm, tmp, subject, env, st, fn(e) => emit_expr(arm.b ?? arm, e, st, result))
       closed = true
       break
-    emit_arm_test(arm, tmp, subject, env, st)
+    opened += 1
+    if arm.a != null
+      # block: value, unless a test leaves for what follows the inner block.
+      body.push(ins.block(result))
+      st.push_label("match")
+      body.push(ins.block(None))
+      st.push_label("arm")
+      with_tested_arm(arm, tmp, subject, st.label_stack.len - 1, env, st, fn(e) => emit_expr(arm.b ?? arm, e, st, result))
+      body.push(ins.br(1))
+      body.push(ins.end())
+      st.pop_label()
+      continue
+    emit_arm_test(arm, tmp, subject, st)
     body.push(ins.if_(result))
     st.push_label("if")
-    opened += 1
     with_arm(arm, tmp, subject, env, st, fn(e) => emit_expr(arm.b ?? arm, e, st, result))
     body.push(ins.else_())
   if not closed and result != null
@@ -899,6 +918,14 @@ fn emit_match_expr(expr: Node, t: Type, env: Env, st: St)
   for _ in 0..opened
     body.push(ins.end())
     st.pop_label()
+
+fn is_wildcard(arm: Node) -> bool
+  arm.a == null and arm.list.len == 1 and arm.list[0].kind == K.PWildcard
+
+# Whether an arm's value is written true or false, or the one of them asked for.
+fn gives_bool(arm: Node, value: bool?) -> bool
+  let e = arm.b else return false
+  e.kind == K.BoolLit and e.flag == (value ?? e.flag)
 
 pub fn any_catch_all(patterns: List[Node]) -> bool
   patterns.any(fn(p) => is_catch_all(p))

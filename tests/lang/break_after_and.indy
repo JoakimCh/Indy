@@ -1,0 +1,10 @@
+fn main()
+  let a = 3
+  if a > 2 and
+      # A comment between.
+
+      a < 5
+    print("in")
+  let k = a == 1 or
+    a == 3
+  print(k)

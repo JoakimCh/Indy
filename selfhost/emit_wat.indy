@@ -293,19 +293,15 @@ fn format_ins(ins: Ins, m: Module) -> string
       if let Ty(t) = ins.x and not plain_select(t)
         return "\{name} (result \{val_type_wat(t)})"
       name
-    BLOCK
-      if let Ty(t) = ins.x
-        return "block (result \{val_type_wat(t)})"
-      "block"
     LOOP => "loop"
-    IF
+    BLOCK, IF
       match ins.x
         Ty(t)
           if let Tuple(elements) = t
-            return "if (result \{elements.map(fn(e) => val_type_wat(e)).join(" ")})"
-          "if (result \{val_type_wat(t)})"
-        Name(text) => "if (result \{text})"
-        _ => "if"
+            return "\{name} (result \{elements.map(fn(e) => val_type_wat(e)).join(" ")})"
+          "\{name} (result \{val_type_wat(t)})"
+        Name(text) => "\{name} (result \{text})"
+        _ => name
     TRY_TABLE
       let catches = List[string]()
       if let Catches(tags, depths) = ins.x

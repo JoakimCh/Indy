@@ -24,7 +24,7 @@ import { namedMemoryMethods } from "../compiler/memories.js";
 
 const KEYWORDS = [
   "fn", "let", "mut", "const", "struct", "enum", "interface", "type", "if", "elif", "else", "while",
-  "for", "in", "by", "match", "return", "break", "continue", "true", "false", "null", "and", "or",
+  "for", "in", "is", "by", "match", "return", "break", "continue", "true", "false", "null", "and", "or",
   "not", "then", "pass", "import", "module", "pub", "export", "extern", "inline", "test", "memory", "memory64", "global",
 ];
 

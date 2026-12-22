@@ -587,7 +587,7 @@ fn walk(items: List[Item], out: List[Ins], open: List[Node]) -> bool
           depths.push(open.len - 1 - at)
         out.push(if depths == x_ints(branch) then branch else Ins(OP_BR_TABLE, 0, 0, X.Ints(depths), branch.pos))
       Construct(node)
-        out.push(node.head ?? Ins(OP_BLOCK))
+        out.push(node.head ?? Ins(OP_BLOCK, -1))
         open.push(node)
         if not walk(node.arm, out, open)
           return false
@@ -712,7 +712,7 @@ fn clean_construct(item: Item, node: Node, out: List[Item], edits: Count)
       if not valued
         forget(other, 0)
         out.pop()
-        node.head = Ins(OP_BLOCK, pos: head.pos)
+        node.head = Ins(OP_BLOCK, -1, pos: head.pos)
         node.arm = arm
         node.alt = null
         node.else_ins = null

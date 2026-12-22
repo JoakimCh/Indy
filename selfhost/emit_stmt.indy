@@ -16,7 +16,7 @@ from rewrite import become, become_method_call, int_lit
 from suggest import did_you_mean
 from state import St, Tools, LoopInfo, TailPlan
 from emit_expr import emit_expr, emit_boxed, box_tuple, unbox_tuple, push_global_get, add_value_local, set_value_local, box_type, number_op, float_remainder, elements_of, element_of, struct_name, any_catch_all
-from emit_enums import emit_arm_test, emit_jump_match, jump_table, with_arm
+from emit_enums import emit_arm_test, emit_jump_match, jump_table, with_arm, with_tested_arm
 from emit_loops import UNROLL_WHILE, emit_for_each, emit_for_range, emit_plain_while, emit_rotated_while, emit_unrolled_while, hoist_while_invariants
 from emit_memory import const_value, index_range, emit_mem_view_addr, emit_mem_view_store, emit_view_load_at, emit_view_store_at, non_negative
 from emit_text import emit_str
@@ -839,7 +839,17 @@ fn emit_match(stmt: Node, st: St, cx: Cx) -> bool
       arm_block(arm, tmp, subject, st, cx, all)
       body.push(ins.br(0))
       break
-    emit_arm_test(arm, tmp, subject, env, st)
+    if arm.a != null
+      body.push(ins.block(None))
+      st.push_label("arm")
+      let returns = with_tested_arm(arm, tmp, subject, st.label_stack.len - 1, env, st, fn(e) => arm_body(arm, st, cx))
+      all.on = all.on and returns
+      # exit match
+      body.push(ins.br(1))
+      body.push(ins.end())
+      st.pop_label()
+      continue
+    emit_arm_test(arm, tmp, subject, st)
     body.push(ins.if_(None))
     st.push_label("if")
     arm_block(arm, tmp, subject, st, cx, all)
@@ -855,9 +865,11 @@ pub struct Flag
   on: bool
 
 fn arm_block(arm: Node, tmp: i32, subject: Type, st: St, cx: Cx, all: Flag)
-  let block = as_block(arm.c ?? make(K.Block, arm.span))
-  let returns = with_arm(arm, tmp, subject, st.env, st, fn(e) => st.check_block(block, cx.expected_return, [], cx.implicit_result))
+  let returns = with_arm(arm, tmp, subject, st.env, st, fn(e) => arm_body(arm, st, cx))
   all.on = all.on and returns
+
+fn arm_body(arm: Node, st: St, cx: Cx) -> bool
+  st.check_block(as_block(arm.c ?? make(K.Block, arm.span)), cx.expected_return, [], cx.implicit_result)
 
 # Calls to a function with mut parameters are expanded in place when
 # optimizing and the body is small; otherwise they are real calls.

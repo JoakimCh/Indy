@@ -22,6 +22,10 @@ fn Live.mark_type(self, t: Type)
     for e in elements
       self.mark_type(e)
     return
+  self.mark_ref(t)
+
+# A tuple in a field or an array is one reference, to its box.
+fn Live.mark_ref(self, t: Type)
   let key = heap_type_key(t)
   if key.len > 0
     if let idx = self.heap.find(key)
@@ -74,7 +78,8 @@ pub fn drop_unused_types(m: Module)
   while live.work.len > 0
     let h = m.heap_types[live.work.pop()]
     live.mark(h.supertype)
-    live.mark_types(referenced_types(h))
+    for t in referenced_types(h)
+      live.mark_ref(t)
   if live.used.all(fn(u) => u)
     return
   # Each type's new number.

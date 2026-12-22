@@ -9,28 +9,19 @@ from tables import StructInfo, FieldInfo, VariantInfo
 from check import find_method
 from builtins import FuncInfo
 from check_expr import type_of
-from check_match import is_catch_all
+from check_match import is_catch_all, lets_of
 from state import St, Tools
 from emit_expr import add_value_local, boxed_tuple_local, emit_boxed, emit_expr, emit_null, set_value_local, unbox_tuple, struct_name, elements_of, any_catch_all
 from emit_stmt import emit_return, save_binding, restore_binding, Binding
 from emit_text import emit_str_of_top
 
 # Pushes an i32: 1 when one of the arm's patterns matches the subject in
-# local tmp and its guard holds.
-pub fn emit_arm_test(arm: Node, tmp: i32, subject: Type, env: Env, st: St)
-  let body = st.body
+# local tmp. The arm has no guard.
+pub fn emit_arm_test(arm: Node, tmp: i32, subject: Type, st: St)
   for i, p in arm.list
     emit_pattern_test(p, tmp, subject, st)
     if i > 0
-      body.push(ins.op("i32.or"))
-  if let guard = arm.a
-    body.push(ins.if_(Type.I32))
-    st.push_label("if")
-    with_arm(arm, tmp, subject, env, st, fn(e) => emit_expr(guard, e, st))
-    body.push(ins.else_())
-    body.push(ins.i32c(0))
-    body.push(ins.end())
-    st.pop_label()
+      st.body.push(ins.op("i32.or"))
 
 # A match that can jump straight to its arm with br_table: on an enum's
 # tag, or on i32 numbers close together. Each arm without a guard tests
@@ -259,9 +250,8 @@ fn has_bindings(p: Node) -> bool
 
 # name, a new local with the value of type t in local from (a tuple: one
 # local each).
-fn bind_copy(name: string, from: i32, t: Type, env: Env, st: St, restores: List[Restore]?)
-  if let r = restores
-    r.push(Restore(name, save_binding(st, name)))
+fn bind_copy(name: string, from: i32, t: Type, env: Env, st: St, restores: List[Restore])
+  restores.push(Restore(name, save_binding(st, name)))
   let is_tuple = kind_name(t) == "tuple"
   let parts = if is_tuple then tuple_locals(from, t, st) else from
   let idx = add_value_local(st, name, t, false, 0)
@@ -329,29 +319,78 @@ pub fn bind_variant_pattern(p: Node, tmp: i32, subject: Type, env: Env, st: St, 
     if sub.kind == K.PTuple
       bind_tuple_pattern(sub, local, field.ty, env, st, restores)
 
-# Runs f inside the scope of an arm: with the enum fields it binds, if any.
+# Runs f inside the scope of an arm: with the names its pattern binds, if any.
 pub fn with_arm[T](arm: Node, tmp: i32, subject: Type, env: Env, st: St, f: fn(Env) -> T) -> T
-  let p: Node? = if arm.list.len == 1 then arm.list[0] else None
-  let Some(q) = p else return f(env)
-  if q.kind == K.PBind
-    let saved = save_binding(st, q.name)
-    bind_copy(q.name, tmp, subject, env, st, None)
-    let out = f(env)
-    restore_binding(st, q.name, saved)
-    return out
-  if (q.kind == K.PVariant and (has_bindings(q) or q.flag)) or q.kind == K.PTuple
-    let restores = List[Restore]()
-    if q.kind == K.PTuple
-      bind_tuple_pattern(q, tmp, subject, env, st, restores)
-    else
-      bind_variant_pattern(q, tmp, subject, env, st, restores)
-    let out = f(env)
-    mut i = restores.len - 1
-    while i >= 0
-      restore_binding(st, restores[i].name, restores[i].saved)
-      i -= 1
-    return out
-  f(env)
+  let restores = List[Restore]()
+  bind_arm(arm, tmp, subject, env, st, restores)
+  let out = f(env)
+  put_back(restores, st)
+  out
+
+# Runs f where an arm with a guard matched the subject in tmp, and leaves
+# for the block labelled skip where it does not. Its names, and those of the
+# lets in the guard, are bound once, as each test before them holds.
+pub fn with_tested_arm[T](arm: Node, tmp: i32, subject: Type, skip: i32, env: Env, st: St, f: fn(Env) -> T) -> T
+  let restores = List[Restore]()
+  emit_tests(arm, tmp, subject, skip, env, st, restores)
+  let out = f(env)
+  put_back(restores, st)
+  out
+
+fn emit_tests(arm: Node, tmp: i32, subject: Type, skip: i32, env: Env, st: St, restores: List[Restore])
+  if not any_catch_all(arm.list)
+    emit_arm_test(arm, tmp, subject, st)
+    leave_unless(skip, st)
+  bind_arm(arm, tmp, subject, env, st, restores)
+  if let guard = arm.a
+    emit_condition(guard, skip, env, st, restores)
+
+fn leave_unless(skip: i32, st: St)
+  st.body.push(ins.op("i32.eqz"))
+  st.body.push(ins.br_if(st.branch_depth(skip)))
+
+fn emit_condition(cond: Node, skip: i32, env: Env, st: St, restores: List[Restore])
+  if lets_of(cond).len == 0
+    emit_expr(cond, env, st)
+    leave_unless(skip, st)
+    return
+  if cond.kind == K.Binary
+    emit_condition(cond.left(), skip, env, st, restores)
+    emit_condition(cond.right(), skip, env, st, restores)
+    return
+  # let P = value and rest.
+  let t = cond.rtype ?? Type.Void
+  let tmp = add_value_local(st, "$let\{st.locals.len}", t, true, 0)
+  emit_expr(cond.subject(), env, st)
+  set_value_local(tmp, t, st.body)
+  let first = restores.len
+  emit_tests(cond.list[0], tmp, t, skip, env, st, restores)
+  if cond.implicit
+    end_binding(restores, first, st)
+
+# Ends the binding at i before those after it.
+fn end_binding(restores: List[Restore], i: i32, st: St)
+  let ended = restores.remove(i)
+  for j in i..restores.len
+    if restores[j].name == ended.name
+      restores[j] = Restore(ended.name, ended.saved)
+      return
+  restore_binding(st, ended.name, ended.saved)
+
+fn put_back(restores: List[Restore], st: St)
+  while restores.len > 0
+    let last = restores.pop()
+    restore_binding(st, last.name, last.saved)
+
+fn bind_arm(arm: Node, tmp: i32, subject: Type, env: Env, st: St, restores: List[Restore])
+  if arm.list.len != 1
+    return
+  let p = arm.list[0]
+  match p.kind
+    PBind => bind_copy(p.name, tmp, subject, env, st, restores)
+    PTuple => bind_tuple_pattern(p, tmp, subject, env, st, restores)
+    PVariant => bind_variant_pattern(p, tmp, subject, env, st, restores)
+    _ => pass
 
 # x?: if x is an Err (or None), return it from this function as the
 # function's own Result (or Option); otherwise x's value.

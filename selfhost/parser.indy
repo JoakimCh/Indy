@@ -890,11 +890,49 @@ fn Parser.parse_name(self) -> Expr?
     return self.fail_at("\{name} is a function: write \{name}(...)", self.pos)
   Expr.Ident(name, null, s)
 
+# A condition: tests joined by `and`, of which some may be `let P = value`.
+# A let's names are there in the tests after it, and in what the condition
+# guards.
+fn Parser.parse_cond(self) -> Expr?
+  if self.at(Kind.LET)
+    return self.parse_let_cond()
+  let open = self.pos
+  let first = self.parse_expr()?
+  if not self.at_and_let()
+    return first
+  if let Binary(op, _, _, _) = first and op in ["or", "??"] and not self.at_parens(open, self.pos)
+    return self.fail_at("put ( ) around the \{op} before `and let`", self.pos)
+  let op = self.advance()
+  let rest = self.parse_let_cond()?
+  Expr.Binary("and", first, rest, self.span(op))
+
+fn Parser.parse_let_cond(self) -> Expr?
+  let start = self.pos
+  self.deeper(start)?
+  let (pattern, value, rest) = self.if_let_head("")?
+  self.depth -= 1
+  Expr.LetCond(pattern, value, rest, self.span(start))
+
+# Whether a condition has a let, whose names what it guards may use.
+fn holds_let(cond: Expr) -> bool
+  match cond
+    LetCond(_, _, _, _) => true
+    Binary(_, _, right, _) => holds_let(right)
+    _ => false
+
+# The arms of an if whose condition has a let after other tests: a match on
+# true, with the condition as its guard.
+fn cond_arms(cond: Expr, yes: Expr?, no: Expr?, yes_body: Stmt?, no_body: Stmt?, s: Span) -> List[Arm]
+  if_let_arms(Pattern.Bool(true), cond, yes, no, yes_body, no_body, s)
+
+fn cond_match(cond: Expr, yes: Block, no: Stmt?, s: Span) -> Stmt
+  Stmt.Match(Expr.Bool(true, s), cond_arms(cond, null, null, Stmt.Body(yes), as_body(no) ?? Stmt.Body(Block([], s)), s), s)
+
 # `if` already read: `cond then a else b`, with `elif` as a shorthand.
 fn Parser.if_expr_rest(self, start: i32) -> Expr?
   if self.at(Kind.LET)
     return self.if_let_expr(start)
-  let cond = self.parse_expr()?
+  let cond = self.parse_cond()?
   if not self.at_word("then")
     return self.fail_at("an if inside an expression is written `if cond then a else b`", self.pos)
   self.advance()
@@ -906,7 +944,12 @@ fn Parser.if_expr_rest(self, start: i32) -> Expr?
   elif self.at(Kind.ELSE)
     self.advance()
     otherwise = self.parse_expr()?
-  Expr.IfExpr(cond, yes, otherwise, self.span(start))
+  let s = self.span(start)
+  if holds_let(cond)
+    if otherwise == null
+      return self.fail_at("an if let that gives a value needs an else", self.pos)
+    return Expr.MatchExpr(Expr.Bool(true, s), cond_arms(cond, yes, otherwise, null, null, s), s)
+  Expr.IfExpr(cond, yes, otherwise, s)
 
 # `if let` already read: `P = value then a else b`, a match with two arms.
 # A bare name, as in `if let x = value`, is the pattern Some(x).
@@ -950,9 +993,12 @@ fn Parser.guarded_value(self) -> (Expr, Expr?)?
   let open = self.pos
   let e = self.parse_expr()?
   let whole: Expr? = null
-  if self.at_parens(open, self.pos)
-    return (e, whole)
-  split_and(e)
+  let (value, test) = if self.at_parens(open, self.pos) then (e, whole) else split_and(e)
+  if not self.at_and_let()
+    return (value, test)
+  let op = self.advance()
+  let rest = self.parse_let_cond()?
+  (value, if let t = test then Expr.Binary("and", t, rest, self.span(op)) else rest)
 
 # Whether the tokens from start up to end are one pair of parentheses.
 fn Parser.at_parens(self, start: i32, end: i32) -> bool
@@ -1089,7 +1135,7 @@ fn Parser.parse_match_arms(self, expression_only: bool) -> List[Arm]?
       self.advance()
       # A guard ends at =>, so (x) => there is not a lambda written as in JavaScript.
       self.in_guard = true
-      guard = self.parse_expr()?
+      guard = self.parse_cond()?
       self.in_guard = false
     if self.at(Kind.FATARROW)
       let arrow = self.advance()
@@ -1207,9 +1253,15 @@ fn Parser.parse_unary(self) -> Expr?
 # The level of the binary operator here, or 0.
 fn Parser.level_here(self) -> i32
   let kind = self.kind(self.pos)
-  if kind == Kind.IN or (kind == Kind.NOT and self.next_is(Kind.IN))
+  if kind == Kind.IN or (kind == Kind.NOT and self.next_is(Kind.IN)) or self.at_word("is")
     return IN_LEVEL
+  # `a and let b = c` is for parse_cond.
+  if self.at_and_let()
+    return 0
   binary_level(kind)
+
+fn Parser.at_and_let(self) -> bool
+  self.at(Kind.AND) and self.next_is(Kind.LET)
 
 # Binary operators by precedence climbing: one function for every level,
 # so deep brackets take few stack frames. `not` reads looser than a
@@ -1228,6 +1280,8 @@ fn Parser.parse_or(self, min: i32) -> Expr?
       if kind == Kind.NOT
         self.advance()
       left = self.parse_in(left, kind == Kind.NOT, op)?
+    elif kind == Kind.IDENT
+      left = self.parse_is(left, op)?
     else
       let right = self.parse_or(level + 1)?
       left = Expr.Binary(binary_op(kind), left, right, self.span(op))
@@ -1243,6 +1297,25 @@ fn Parser.parse_operand(self, min: i32) -> Expr?
     self.depth -= 1
     return Expr.Unary("not", inner, self.span(op))
   self.parse_unary()
+
+# The right side of x is Circle, or x is not Circle: a match that gives
+# true or false.
+fn Parser.parse_is(self, value: Expr, op: i32) -> Expr?
+  let s = self.span(op)
+  let negate = self.at(Kind.NOT)
+  if negate
+    self.advance()
+  if self.at(Kind.NULL)
+    return self.fail_at("is asks which variant an enum value is; write \{if negate then "!=" else "=="} null", self.pos)
+  let at = self.expect(Kind.IDENT, "expected a variant's name after is")?
+  mut name = self.name(at)
+  while self.at(Kind.DOT)
+    self.advance()
+    name = name + "." + self.name(self.expect(Kind.IDENT, "expected variant name")?)
+  if self.at(Kind.LPAREN)
+    return self.fail_at("is asks for the variant alone; if let \{name}(...) = value looks at what it holds", self.pos)
+  let pattern = Pattern.Is(name, self.span(at))
+  Expr.MatchExpr(value, if_let_arms(pattern, null, Expr.Bool(not negate, s), Expr.Bool(negate, s), null, null, s), s)
 
 # The right side of x in ...: [a, b, lo..=hi] tests x against each, a range
 # tests its bounds, and anything else is a collection with contains.
@@ -1384,6 +1457,8 @@ fn Parser.parse_let_else(self, out: List[Stmt]) -> i32?
   let start = self.pos
   let name = if self.next_is(Kind.IDENT) and self.kind(self.pos + 2) == Kind.EQ then self.name(self.pos + 1) else ""
   let (pattern, subject, guard) = self.if_let_head("")?
+  if guard != null
+    return self.fail_at("let ... else takes one value apart; test the rest with an if after it", start)
   let else_at = self.pos
   self.expect(Kind.ELSE, "expected else")?
   mut else_block = Block([], self.span(start))
@@ -1409,7 +1484,7 @@ fn Parser.parse_else_chain(self) -> Stmt?
     self.pos += if self.at(Kind.ELIF) then 1 else 2
     if self.at(Kind.LET) and not self.then_outside_brackets()
       return Stmt.Body(block_of(self.if_let_stmt(start)?))
-    let cond = self.parse_expr()?
+    let cond = self.parse_cond()?
     self.end_condition("elif")?
     let then_block = self.parse_block()?
     # Each elif is an if inside the else before it.
@@ -1418,6 +1493,8 @@ fn Parser.parse_else_chain(self) -> Stmt?
     if self.failed()
       return null
     self.depth -= 1
+    if holds_let(cond)
+      return Stmt.Body(block_of(cond_match(cond, then_block, else_block, self.span(start))))
     return Stmt.If(cond, then_block, else_block, self.span(start))
   if self.at(Kind.ELSE)
     self.advance()
@@ -1555,7 +1632,7 @@ fn Parser.parse_binding(self, mutable: bool, out: List[Stmt]) -> i32?
 fn Parser.parse_inline_if(self, start: i32) -> Stmt?
   if self.at(Kind.LET)
     return self.inline_if_let(start)
-  let cond = self.parse_expr()?
+  let cond = self.parse_cond()?
   if not self.at_word("then")
     return self.fail_at("expected then", self.pos)
   self.advance()
@@ -1565,9 +1642,14 @@ fn Parser.parse_inline_if(self, start: i32) -> Stmt?
     return null
   if let yes_expr = stmt_expr(yes)
     let no_expr = if let o = otherwise then stmt_expr(o) else null
-    if otherwise == null or no_expr != null
+    if holds_let(cond) and no_expr != null
+      let s = self.span(start)
+      return Stmt.ExprStmt(Expr.MatchExpr(Expr.Bool(true, s), cond_arms(cond, yes_expr, no_expr, null, null, s), s), s)
+    if (otherwise == null or no_expr != null) and not holds_let(cond)
       return Stmt.ExprStmt(Expr.IfExpr(cond, yes_expr, no_expr, self.span(start)), self.span(start))
   let else_block = if let o = otherwise then Stmt.Body(block_of(o)) else null
+  if holds_let(cond)
+    return cond_match(cond, block_of(yes), else_block, self.span(start))
   Stmt.If(cond, block_of(yes), else_block, self.span(start))
 
 # `if let P = value then a else b` on one line, as a statement: a match
@@ -1810,7 +1892,7 @@ fn Parser.parse_if(self, out: List[Stmt]) -> i32?
     self.expect(Kind.NEWLINE, "expected the end of the line after if")?
     out.push(st)
     return 0
-  let cond = self.parse_expr()?
+  let cond = self.parse_cond()?
   self.end_condition("if")?
   let then_block = self.parse_block()?
   # Each elif is an if inside the else before it.
@@ -1819,7 +1901,7 @@ fn Parser.parse_if(self, out: List[Stmt]) -> i32?
   if self.failed()
     return null
   self.depth -= 1
-  out.push(Stmt.If(cond, then_block, else_chain, s))
+  out.push(if holds_let(cond) then cond_match(cond, then_block, else_chain, s) else Stmt.If(cond, then_block, else_chain, s))
   0
 
 fn Parser.parse_while(self, out: List[Stmt]) -> i32?
@@ -1848,8 +1930,12 @@ fn Parser.parse_while(self, out: List[Stmt]) -> i32?
     loop_body.span = s
     out.push(Stmt.While(Expr.Bool(true, s), loop_body, "", 0, s))
     return 0
-  let cond = self.parse_expr()?
+  let cond = self.parse_cond()?
   self.end_condition("while")?
+  if holds_let(cond)
+    let loop_body = block_of(cond_match(cond, self.parse_block()?, Stmt.Body(block_of(Stmt.Break("", 0, s))), s))
+    out.push(Stmt.While(Expr.Bool(true, s), loop_body, "", 0, s))
+    return 0
   out.push(Stmt.While(cond, self.parse_block()?, "", 0, s))
   0
 

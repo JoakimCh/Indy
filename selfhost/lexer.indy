@@ -330,11 +330,15 @@ pub fn lex_from(source: string, first_line: i32, first_col: i32, fragment: bool,
     if ch == '\n'
       if not fragment and not layout(delims) and ends_with_lambda_header(t.kind, line_start)
         delims.push(-indents.last() - 1)
-      if not fragment and layout(delims)
+      # A line that ends in `and` or `or` goes on in the next.
+      let goes_on = t.kind.len > line_start and t.kind.last() in [Kind.AND, Kind.OR]
+      if not fragment and layout(delims) and not goes_on
         t.push(Kind.NEWLINE, line, i - line_at + 1, 0, i, i)
       i += 1
       line += 1
       line_at = i
+      if goes_on
+        continue
       at_line_start = true
       line_start = t.kind.len
       continue

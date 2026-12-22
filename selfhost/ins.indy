@@ -87,7 +87,7 @@ fn result_x(result: Type?) -> X
   X.NoX
 
 pub fn block(result: Type?) -> Ins
-  Ins(OP_BLOCK, x: result_x(result))
+  Ins(OP_BLOCK, -1, x: result_x(result))
 
 pub fn loop() -> Ins
   Ins(OP_LOOP)
