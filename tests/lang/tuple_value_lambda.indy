@@ -1,0 +1,17 @@
+# .1 where a function is wanted is fn(x) => x.1; elsewhere it is a number.
+fn ap(f: fn((i32, f64)) -> f64) -> f64 => f((1, 2.5))
+fn half(x: f64) -> f64 => x * .5
+pub fn main()
+  print(ap(.1))
+  print(half(.5))
+  let ps = [(3, "a"), (1, "b")].to_list()
+  print(ps.map(.1))
+  print(ps.sorted_by_key(.0))
+  ps.sort_by_key(.0)
+  print(ps)
+  print([(1, true), (2, false)].filter(.1))
+  let m: Map[string, i32] = [("a", 1), ("b", 5)]
+  print(m.entries().max_by_key(.1).0)
+  let f: fn((i32, i32)) -> i32 = .1
+  print(f((1, 9)))
+  print([.5, .1].map(fn(x) => x + .1))

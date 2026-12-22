@@ -2665,6 +2665,8 @@ fn Parser.parse_item(self, items: Items, nested: bool) -> i32?
     self.advance()
     items.funcs.push(self.parse_fn(false, is_pub, global_ns, true)?)
     return 0
+  if global_ns and self.at(Kind.IDENT)
+    return self.fail_at("a global is written global mut \{self.name(self.pos)} = ..., or global const for one that never changes", self.pos)
   self.fail_at("expected import, module, struct, type, const, mut, memory, extern, export, or fn, got \{self.written(self.pos)}", self.pos)
 
 fn Parser.parse_program(self) -> Items?

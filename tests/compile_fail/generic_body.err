@@ -1,1 +1,1 @@
-operator * type mismatch: string and i32 (in Box[string].twice, used at line 9:11)
+operator * type mismatch: string and i32; a text n times over is text.repeat(n) (in Box[string].twice, used at line 9:11)

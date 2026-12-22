@@ -54,6 +54,8 @@ pub fn Env.check_match(self, node: Node) -> Type
 
 # if let x = m.get(k): a Map's get is for a key that is there.
 pub fn Env.find_hint(self, e: Node) -> string
+  if type_name(self.type_of(e)).starts_with("Result[")
+    return "; name what a Result holds: let Ok(x) = ... or let Err(e) = ..."
   if e.kind != K.Call or e.callee().kind != K.Member or e.callee().name != "get"
     return ""
   if type_name(self.type_of(e.callee().object())).starts_with("Map[") then "; .find(key) gives one, and .get(key) stops the program when the key is missing" else ""

@@ -95,6 +95,18 @@ pub fn as_it_is(span: Span) -> Node
   out.a = ident("p", span)
   out
 
+# pairs.map(.1): the number .1 where a function is wanted is fn(x) => x.1.
+pub fn dot_number_lambda(n: Node)
+  if n.kind != K.FloatLit or n.op.len == 0
+    return
+  let span = n.span
+  let name = n.op[1..]
+  let param = make(K.Param, span)
+  param.name = "$it"
+  become(n, K.Lambda, span)
+  n.list = [param]
+  n.a = member(ident("$it", span), name, span)
+
 # [1, 2, 3] where a List is wanted: List(_items: [1, 2, 3], len: 3).
 pub fn array_to_list(n: Node, list_name: string) -> Node
   let span = n.span

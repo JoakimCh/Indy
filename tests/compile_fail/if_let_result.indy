@@ -1,0 +1,4 @@
+fn d(a: i32) -> Result[i32, string] => if a == 0 then Err("zero") else Ok(a)
+pub fn main()
+  if let x = d(1)
+    print(x)

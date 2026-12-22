@@ -449,6 +449,8 @@ fn own_operator(t: Type, op: string, params: i32, ctx: Ctx) -> string
 
 # "; give it add(self, other: Vec) -> Vec" for a type of one's own.
 fn operator_hint(t: Type, op: string, ctx: Ctx) -> string
+  if t == Type.Str and op == "*"
+    return "; a text n times over is text.repeat(n)"
   if not own_type(t, ctx)
     return ""
   "; \{op} works on a \{type_name(t)} on its left when it has fn \{type_name(t)}.\{operator_name(op)}(self, other: \{type_name(t)}) -> \{type_name(t)}"
@@ -676,6 +678,9 @@ fn Env.check_expression(self, expr: Node, expected: Type?) -> Type
         return arg
       return Type.I32
     FloatLit
+      if expr.op.len > 0 and let e = expected and unwrap_nullable(e) is Func
+        dot_number_lambda(expr)
+        return self.type_of(expr, expected)
       # A float literal is an f64 unless an f32 (or an f32?) is expected.
       if let e = expected and unwrap_nullable(e) == Type.F32
         return Type.F32
@@ -1719,7 +1724,7 @@ fn Env.check_binary(self, expr: Node, expected: Type?) -> Type
       ctx.expr_types.remove(expr.id)
       return self.type_of(expr, expected)
     if not type_equals(lt, rt) or not is_numeric(lt)
-      err("operator \{op} type mismatch: \{type_name(lt)} and \{type_name(rt)}\{mixed(expr, lt, rt)}\{operator_hint(if own_type(lt, ctx) then lt else rt, op, ctx)}", expr.span)
+      err("operator \{op} type mismatch: \{type_name(lt)} and \{type_name(rt)}\{mixed(expr, lt, rt)}\{operator_hint(if lt == Type.Str or own_type(lt, ctx) then lt else rt, op, ctx)}", expr.span)
     return lt
   if comparison(op)
     return self.check_comparison(expr, lt, rt, expected)

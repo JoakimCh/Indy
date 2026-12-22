@@ -10,6 +10,7 @@ from builtins import FuncInfo, ParamInfo
 from node import Node, K
 from ctx import Ctx, FnNode, err, attempt
 from check import option_arg, check_bounds
+from rewrite import dot_number_lambda
 
 # What inference reads of a generic function, or of a generic struct or
 # variant made from values: its type parameters and its parameters' types
@@ -45,6 +46,9 @@ pub fn infer_type_args(template: Template, args: List[Node], type_args: List[ast
     for k, v in owner
       bindings[k] = v
   let u = Unifier(params, bindings, ctx, span, label, template.module_name)
+  for i, arg in args
+    if arg.kind == K.FloatLit and i + offset < formal.len and formal[i + offset] is Func
+      dot_number_lambda(arg)
   # Plain literals go last: max_of(big, 0) takes T from big.
   for pass in [false, true]
     for i, arg in args

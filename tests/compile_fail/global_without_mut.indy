@@ -1,0 +1,3 @@
+global memo: Map[i32, i64] = Map()
+pub fn main()
+  print(1)

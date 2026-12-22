@@ -388,7 +388,7 @@ people.each(fn(p)
 )
 ```
 
-`.name` is short for `fn(x) => x.name` where a function is wanted. More can follow it: `.name.len`, `.area()`, `.scaled(2)`. An operator cannot, so `p.age >= 18` above keeps its `fn`.
+`.name` is short for `fn(x) => x.name` where a function is wanted. More can follow it: `.name.len`, `.area()`, `.scaled(2)`. For a tuple it is the value's number, `pairs.map(.1)`, and nothing can follow that. An operator cannot, so `p.age >= 18` above keeps its `fn`.
 
 ```text
 let names = people.map(.name)

@@ -1,0 +1,1 @@
+operator * type mismatch: string and i32; a text n times over is text.repeat(n)

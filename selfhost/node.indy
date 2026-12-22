@@ -306,6 +306,9 @@ pub fn expr_node(e: Expr) -> Node
     Float(text, s)
       let n = make(K.FloatLit, s)
       n.num = text.replace("_", "").parse_f64().unwrap_or(0.0)
+      # .1 is also short for fn(x) => x.1, where a function is wanted.
+      if text.starts_with(".") and text.len == 2
+        n.op = text
       return n
     Bool(value, s)
       let n = make(K.BoolLit, s)
