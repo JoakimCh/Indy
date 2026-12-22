@@ -1,0 +1,7 @@
+fn main()
+  mut s: string? = "abc"
+  let drop = fn()
+    s = null
+  if s != null
+    drop()
+    print(s.len)

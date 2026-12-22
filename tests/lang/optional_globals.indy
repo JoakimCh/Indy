@@ -1,0 +1,16 @@
+# A top-level name of type T? can start from a T.
+struct P
+  x: i32
+
+mut
+  last: string? = "abc"
+  count: i32? = 5
+  none: i32? = null
+
+let half: f64? = 1.5, spot: P? = P(3), on: bool? = true, wide: i64? = 6
+
+fn main()
+  print("\{last} \{count} \{none} \{half} \{spot} \{on} \{wide}")
+  last = null
+  if let c = count
+    print("\{last} \{c + 1}")

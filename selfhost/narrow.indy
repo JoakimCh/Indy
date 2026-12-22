@@ -16,14 +16,44 @@ from node import Node, K, make, clone_tree, let_cond, replace_node
 from check import option_arg, find_method
 from check_match import lets_of
 from rewrite import become, bool_lit
-from ctx import Env
+from ctx import Ctx, Env
 
 # Whether e names a local that holds a T?.
 fn Env.optional(self, e: Node) -> bool
-  if e.kind != K.Ident or e.type_args != null
+  if e.kind != K.Ident or e.type_args != null or e.id in self.ctx.shared_reads
     return false
   let t = self.types.find(e.name) else return false
   option_arg(t, self.ctx) != null
+
+# Finds the names in a body that a lambda kept in a variable, a field or a
+# list may change, and puts where they are read in ctx.shared_reads. One
+# written as an argument is taken to be done with once the call returns, and
+# what a lambda does to a name does not count inside that lambda.
+pub fn mark_shared_reads(body: Node, ctx: Ctx)
+  let changers = Map[string, Set[i32]]()
+  find_changers(body, 0, changers)
+  if changers.len > 0
+    mark_reads(body, [], changers, ctx.shared_reads)
+
+fn is_kept(lambda, parent: Node) -> bool
+  lambda.kind == K.Lambda and parent.kind != K.Call and parent.kind != K.LabeledArg
+
+# kept: the id of the innermost lambda around n that is kept, or 0.
+fn find_changers(n: Node, kept: i32, out: Map[string, Set[i32]])
+  if kept != 0 and n.kind in [K.Assign, K.Update, K.MutArg] and let target = n.a
+    for t in (if target.kind == K.TupleLit then target.list else [target])
+      if t.kind == K.Ident
+        if not out.has(t.name)
+          out[t.name] = Set()
+        out[t.name].add(kept)
+  for p in parts(n)
+    find_changers(p, if is_kept(p, n) then p.id else kept, out)
+
+fn mark_reads(n: Node, around: List[i32], changers: Map[string, Set[i32]], out: Set[i32])
+  if n.kind == K.Ident and let ids = changers.find(n.name) and not ids.values().all(fn(id) => id in around)
+    out.add(n.id)
+  for p in parts(n)
+    mark_reads(p, if is_kept(p, n) then around.concat([p.id]) else around, changers, out)
 
 struct NullTest
   name: string

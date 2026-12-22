@@ -859,6 +859,9 @@ fn first_few(names: List[string]) -> string
 
 pub fn no_field(name: string, t: Type, ctx: Ctx) -> string
   mut hint = member_hint(name, t, ctx)
+  if let inner = option_arg(t, ctx)
+    if name in type_field_names(inner, ctx) or name in member_names(inner, ctx)
+      return "\{type_name(t)} might be missing; reach .\{name} with if let or ?? first"
   if hint.len == 0 and let Struct(s) = t
     let names = visible_fields(ctx.structs.find(s), ctx).map(.name).filter(fn(n) => not n.starts_with("_"))
     if names.len > 0

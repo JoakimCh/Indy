@@ -228,10 +228,16 @@ pub struct St
   # A lambda's body: a break in it cannot reach a loop around the lambda.
   in_lambda: bool = false
   in_loop: bool = false
-  mut_results: List[i32] = []
+  # Each mut parameter's local, or the one its box is in, and its type.
+  mut_results: List[(i32, Type)] = []
   # mut variables a lambda uses: by name, then by local once declared.
   boxed_names: Set[string] = Set()
+  # Those a lambda uses, in a box or not.
+  lambda_names: Set[string] = Set()
   boxed_locals: Set[i32] = Set()
+  # Whether functions expanded here add theirs to boxed_names: not when the
+  # function is lowered again, with only the names that need it.
+  finds_boxes: bool = false
   # The boxed names a closure made here holds on to.
   captured_boxes: Set[string] = Set()
   inline_lambdas: Map[i32, InlineLambda] = Map()

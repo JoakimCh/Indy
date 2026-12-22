@@ -1,1 +1,0 @@
-'c' is used by a lambda, so it cannot be passed as mut

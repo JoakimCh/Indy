@@ -13,6 +13,7 @@ from analyze import ConstInfo, VarInfo
 from builtins import FuncInfo
 from check import in_struct_scope
 from check_match import is_catch_all, free_names
+from narrow import parts
 from simd import vector_operator
 from heaps import box_name
 from node import VariantRef
@@ -510,10 +511,7 @@ fn emit_func_call(expr: Node, f: FuncInfo, receiver: Node?, t: Type, env: Env, s
     return
   if kind == "select"
     let width = env.int_op_types(expr, f, expected).width
-    emit_expr(args[1], env, st, width)
-    emit_expr(args[2], env, st, width)
-    emit_expr(args[0], env, st)
-    body.select(width)
+    emit_choice(args[0], args[1], args[2], width, args.all(fn(a) => env.is_pure(a)), env, st)
     return
   if let to = f.convert
     let parser = env.parse_call(expr, f)
@@ -533,10 +531,6 @@ fn emit_func_call(expr: Node, f: FuncInfo, receiver: Node?, t: Type, env: Env, s
     if op.len > 0 and op != "nop"
       body.op(op)
     return
-  for arg in args
-    if arg.kind == K.MutArg and arg.target().kind == K.Ident
-      if let local = st.local_index.find(arg.target().name) and st.boxed_locals.has(local)
-        err("'\{arg.target().name}' is used by a lambda, so it cannot be passed as mut; copy it into another local first", arg.span)
   if expands_at_call(f, st)
     st.expand_inline(f, expr, receiver, null)
     return
@@ -555,6 +549,8 @@ fn emit_func_call(expr: Node, f: FuncInfo, receiver: Node?, t: Type, env: Env, s
     if param.mutable
       let index = mut_arg_local(arg, f, copy_back, st)
       body.get(index)
+      if st.boxed_locals.has(index)
+        body.field("struct.get", tools.heaps.ensure_box(param.ty ?? Type.Void), 0)
       copy_back.push(index)
       continue
     emit_expr(arg, env, st, param.ty)
@@ -566,8 +562,22 @@ fn emit_func_call(expr: Node, f: FuncInfo, receiver: Node?, t: Type, env: Env, s
     body.call(if f.arena.len > 0 then f.arena else name)
   mut k = copy_back.len - 1
   while k >= 0
-    body.set(copy_back[k])
+    st.store_local(copy_back[k])
     k -= 1
+
+# Sets a local to the value on the stack, in its box if it is in one.
+fn St.store_local(self, index: i32)
+  if not self.boxed_locals.has(index)
+    self.body.set(index)
+    return
+  let t = self.env.types[self.locals[index].name]
+  let value = self.add_local("$back\{self.locals.len}", if ref_needs_init(t) then as_nullable(t) else t, true, 0)
+  self.body.set(value)
+  self.body.get(index)
+  self.body.get(value)
+  if ref_needs_init(t)
+    self.body.op("ref.as_non_null")
+  self.body.field("struct.set", self.tools.heaps.ensure_box(t), 0)
 
 # The code of the builtins whose code is a fixed sequence.
 fn typed_ops(name: string) -> Code
@@ -864,6 +874,30 @@ fn hinted(x: Type) -> Type?
     return x
   null
 
+# yes or no, both computed. The condition, which goes last on the stack, is
+# worked out first unless the order cannot be told.
+fn emit_choice(cond, yes, no: Node, t: Type, any_order: bool, env: Env, st: St)
+  let held = if any_order then -1 else st.add_local("$choice\{st.locals.len}", Type.Bool, true, 0)
+  if held >= 0
+    emit_expr(cond, env, st)
+    st.body.set(held)
+  emit_expr(yes, env, st, t)
+  emit_expr(no, env, st, t)
+  if held >= 0
+    st.body.get(held)
+  else
+    emit_expr(cond, env, st)
+  st.body.select(t)
+
+# Whether nothing can change what a cheap expression gives.
+fn St.is_fixed(self, e: Node) -> bool
+  if e.kind == K.Ident
+    return match self.env.lookup(e.name)
+      Local => not (self.mutable_locals.find(e.name) ?? false)
+      Const(_) => true
+      _ => false
+  parts(e).all(fn(p) => self.is_fixed(p))
+
 fn emit_if_expr(expr: Node, t: Type, env: Env, st: St)
   let body = st.body
   let result: Type? = if t == Type.Void then null else t
@@ -871,10 +905,7 @@ fn emit_if_expr(expr: Node, t: Type, env: Env, st: St)
   if result != null and let no = expr.else_node()
     if st.tools.optimize and is_cheap(yes, 0) and is_cheap(no, 0) and (is_numeric(t) or t == Type.Bool)
       # Both sides are cheap and cannot trap: compute both, pick one.
-      emit_expr(yes, env, st, t)
-      emit_expr(no, env, st, t)
-      emit_expr(expr.cond(), env, st)
-      body.select(t)
+      emit_choice(expr.cond(), yes, no, t, env.is_pure(expr.cond()) or (st.is_fixed(yes) and st.is_fixed(no)), env, st)
       return
   emit_expr(expr.cond(), env, st)
   body.if_(result)
@@ -1324,16 +1355,20 @@ pub fn emit_null_coalesce(expr: Node, env: Env, st: St, result_t: Type)
   if ref_needs_init(result_t)
     body.op("ref.as_non_null")
 
-# The names of mut variables that a lambda in this body uses.
-pub fn captured_mut_names(block: Node) -> Set[string]
+# The names of mut variables that a lambda in this body uses, and of the mut
+# parameters.
+pub fn captured_mut_names(block: Node, params: List[string]) -> Set[string]
   let used = Set[string]()
-  let muts = List[string]()
+  let muts = params.copy()
   visit_captures(block, used, muts)
   let out = Set[string]()
   for name in muts
     if used.has(name)
       out.add(name)
   out
+
+# Whether a lambda in this body uses name.
+pub fn uses_in_lambda(block: Node, name: string) -> bool => captured_mut_names(block, [name]).has(name)
 
 fn visit_captures(n: Node, used: Set[string], muts: List[string])
   if n.kind == K.Lambda

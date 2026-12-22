@@ -485,6 +485,9 @@ fn Analysis.needs_runtime_init(self, v: VarDef, folding: ConstFolding) -> bool
   let annotated = if let t = v.ty then self.resolve(t, v.module_name) else null
   if annotated != null and v.init is Null
     return true
+  # mut last: string? = "x": the text is put in the Option.
+  if let Some(Struct(name)) = annotated and name.starts_with("$std.Option[")
+    return true
   folding.fold(v.init, annotated, v.module_name, false)
   let message = folding.folder.error
   if message.len == 0

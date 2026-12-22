@@ -4,16 +4,17 @@ from ast import Span
 from types import *
 from ir import Func, Import
 from node import Node, K
+from narrow import mark_shared_reads
 from ctx import *
 from builtins import FuncInfo
 from check import settle_default
 from state import St, Tools, LoopInfo, InlineReturn, InlineLambda, Scope
 from emit_expr import (
-  emit_expr, captured_mut_names, add_value_local, set_value_local, unbox_tuple,
+  emit_expr, captured_mut_names, uses_in_lambda, box_type, add_value_local, set_value_local, unbox_tuple,
   func_params, func_ret, lambda_block,
 )
 from stale import warn_stale
-from emit_stmt import Cx, emit_stmt, plan_tail_recursion, acc_identity, not_mutable
+from emit_stmt import Cx, emit_stmt, plan_tail_recursion, acc_identity, not_mutable, give_mut_results
 
 # A parameter's type: as written, or as the compiler gave it.
 pub fn param_type(p: Node, ctx: Ctx) -> Type
@@ -47,7 +48,7 @@ pub fn lower_function_body(f: FnNode, ctx: Ctx, tools: Tools) -> Func
   let lambda_count = ctx.lambda_count
   let pending = ctx.pending.len
   let report = Report()
-  let first = lower_function_once(f, ctx, tools, null, report)
+  let first = lower_function_once(f, ctx, tools, null, null, report)
   let boxed = report.boxed_names
   let all_captured = boxed.values().all(fn(name) => report.captured.has(name))
   if not tools.optimize or all_captured
@@ -65,13 +66,15 @@ pub fn lower_function_body(f: FnNode, ctx: Ctx, tools: Tools) -> Func
   for name in boxed
     if report.captured.has(name)
       kept.add(name)
-  lower_function_once(f, ctx, tools, kept, Report())
+  lower_function_once(f, ctx, tools, kept, boxed, Report())
 
 pub struct Report
   boxed_names: Set[string] = Set()
   captured: Set[string] = Set()
 
-pub fn lower_function_once(f: FnNode, ctx: Ctx, tools: Tools, boxed_names: Set[string]?, report: Report) -> Func
+# boxed_names: the mut variables to keep in boxes, and lambda_names: those a
+# lambda uses, expanded or not. null the first time, for both to be found.
+pub fn lower_function_once(f: FnNode, ctx: Ctx, tools: Tools, boxed_names, lambda_names: Set[string]?, report: Report) -> Func
   ctx.current_module = if f.module_name.len > 0 then f.module_name else ctx.entry_module
   ctx.calls = Map()
   ctx.expr_types = Map[i32, Map[string, Type]]()
@@ -108,13 +111,17 @@ pub fn lower_function_once(f: FnNode, ctx: Ctx, tools: Tools, boxed_names: Set[s
     env.types[p.name] = param_types[i]
   st.self_name = f.name
   st.in_lambda = f.lambda != null
-  for p in f.params
-    if p.flag
-      st.mut_results.push(st.local_index[p.name])
-  st.boxed_names = boxed_names ?? captured_mut_names(f.body)
+  st.boxed_names = boxed_names ?? captured_mut_names(f.body, f.params.filter(.flag).map(.name))
+  st.lambda_names = lambda_names ?? st.boxed_names
   report.boxed_names = st.boxed_names
   report.captured = st.captured_boxes
+  st.finds_boxes = boxed_names == null
+  if f.lambda == null
+    mark_shared_reads(f.body, ctx)
   let body = st.body
+  for i, p in f.params
+    if p.flag
+      st.mut_results.push((st.share_param(p.name, st.local_index[p.name], param_types[i]), param_types[i]))
   if let lambda = f.lambda
     # The closure comes in as its general type; read the values it carries
     # into locals of the names the body uses.
@@ -164,13 +171,40 @@ pub fn lower_function_once(f: FnNode, ctx: Ctx, tools: Tools, boxed_names: Set[s
       no_result(if f.short_name.len > 0 then f.short_name else f.name, return_type, f.span)
     body.op("unreachable")
   elif not terminates
-    for index in st.mut_results
-      body.get(index)
+    give_mut_results(st)
   let all = st.local_list()
   let extra = List[Type]()
-  for i in st.mut_results
-    extra.push(st.locals[i].ty)
+  for (_, t) in st.mut_results
+    extra.push(t)
   Func(f.name, flat_types(param_types), return_type, extra_results: extra, sig_key: f.sig_key, body: body.list, locals: all.slice(param_count, all.len), all_locals: all)
+
+# A mut parameter's local: the parameter itself, or a box with its value when
+# a lambda uses it.
+fn St.share_param(self, name: string, index: i32, t: Type) -> i32
+  if not self.boxed_names.has(name) or t is Tuple
+    return index
+  self.read_local(index, t)
+  self.body.typed("struct.new", self.tools.heaps.ensure_box(t))
+  let boxed = self.add_local(name, as_nullable(box_type(t)), true, 0)
+  self.boxed_locals.add(boxed)
+  self.body.set(boxed)
+  boxed
+
+# The value of a local, which may be in a box.
+pub fn St.read_local(self, index: i32, t: Type)
+  self.body.get(index)
+  if self.boxed_locals.has(index)
+    self.body.field("struct.get", self.tools.heaps.ensure_box(t), 0)
+
+# Puts what a mut parameter's local holds into the variable passed to it.
+fn St.hand_back(self, from, to: i32, t: Type)
+  if self.boxed_locals.has(to)
+    self.body.get(to)
+    self.read_local(from, t)
+    self.body.field("struct.set", self.tools.heaps.ensure_box(t), 0)
+  else
+    self.read_local(from, t)
+    self.body.set(to)
 
 # Compile-time block scope: Wasm locals stay function-wide, but names
 # declared in this block must not leak to sibling blocks.
@@ -275,6 +309,10 @@ fn St.expand_body(self, name: string, block: Node, bindings: List[Bound], result
     for t in parts
       r.push(self.add_local("$\{name}.result\{self.locals.len}", if ref_needs_init(t) then as_nullable(t) else t, true, 0))
     result = r
+  if self.finds_boxes
+    for name in captured_mut_names(block, [])
+      self.boxed_names.add(name)
+  mark_shared_reads(block, self.ctx)
   self.body.block(null)
   self.push_label()
   self.inline_return = InlineReturn(self.label_stack.len - 1, result)
@@ -326,9 +364,12 @@ pub fn St.expand_inline(self, info: FuncInfo, call: Node, receiver: Node?, lambd
     err("'\{name}' is an inline fn, so it is copied into each call and cannot call itself", call.span)
   let Some(callee) = self.ctx.node_of(info) else return err("no body for '\{name}'", call.span)
   # Arguments are evaluated in the caller's scope, left to right. A mut
-  # parameter is another name for the caller's local, not a copy.
+  # parameter is another name for the caller's local, not a copy, unless a
+  # lambda could see the difference: one here that uses the local, or one in
+  # the function that uses the parameter.
   let bindings = List[Bound]()
   let aliased = Set[i32]()
+  let copies = List[(i32, i32, Type)]()
   let offset = if receiver != null then 1 else 0
   if let r = receiver
     self.bind_value(info.params[0].name, info.params[0].ty ?? Type.Void, r, name, lambda_params, bindings)
@@ -345,11 +386,24 @@ pub fn St.expand_inline(self, info: FuncInfo, call: Node, receiver: Node?, lambd
     if aliased.has(index)
       err("'\{local}' is passed to two mut parameters of \{name}", arg.span)
     aliased.add(index)
-    bindings.push(Bound(param.name, index, pt, true))
+    mut own = index
+    if self.finds_boxes and uses_in_lambda(callee.body, param.name)
+      self.boxed_names.add(param.name)
+    if self.lambda_names.has(local) and not self.boxed_names.has(param.name)
+      own = self.add_local(param.name, pt, true, 0)
+      self.read_local(index, pt)
+      self.body.set(own)
+    else
+      own = self.share_param(param.name, index, pt)
+    if own != index
+      copies.push((own, index, pt))
+    bindings.push(Bound(param.name, own, pt, true))
   self.inlining.push(info.name)
   let module_name = if callee.module_name.len > 0 then callee.module_name else self.ctx.entry_module
   self.expand_body(name, callee.body, bindings, info.ret ?? Type.Void, null, module_name, info.type_scope)
   self.inlining.pop()
+  for (own, index, t) in copies
+    self.hand_back(own, index, t)
 
 fn St.bind_value(self, pname: string, pt: Type, arg: Node, name: string, lambda_params: Set[string]?, bindings: List[Bound])
   if let lp = lambda_params and lp.has(pname)

@@ -1,0 +1,93 @@
+# A mut parameter that a lambda uses is shared with it, like any mut, and a
+# mut a lambda uses can be passed on as one. The function has its own copy
+# until it returns, whether it was expanded into its caller or not.
+
+struct P
+  x: i32
+
+fn read_later(mut x: i32) -> i32
+  let get = fn() => x
+  x += 1
+  get()
+
+fn with_call(mut x: i32, g: fn(i32) -> i32) -> i32
+  let kept = [fn()
+    x = g(x)
+  ].to_list()
+  kept[0]()
+  if x > 100
+    return 0
+  kept[0]()
+  x * 10
+
+fn several(mut p: P, mut s: string, mut n: i32?)
+  let up = fn(v: i32)
+    p = P(v)
+    s += "!"
+    n = v
+  let kept = [up].to_list()
+  kept[0](3)
+  kept[0](4)
+
+fn count_down(mut acc: i32, n: i32)
+  let add = fn(k: i32)
+    acc += k
+  let kept = [add].to_list()
+  kept[0](n)
+  if n > 0
+    count_down(mut acc, n - 1)
+  kept[0](100)
+
+fn swap_in[T](mut x: T, y: T) -> T
+  let old = x
+  let set = fn()
+    x = y
+  let kept = [set].to_list()
+  kept[0]()
+  old
+
+fn asks(mut x: i32, g: fn() -> i32) -> i32
+  x += 1
+  let a = g()
+  x += 1
+  a * 10 + g()
+
+fn both(mut a, mut b: i32)
+  a += b
+  b += a
+
+fn keep(f: fn()) -> fn() => f
+
+fn own_mut(f: fn(i32) -> i32) -> i32
+  mut n = 1
+  let up = keep(fn()
+    n += 1
+  )
+  up()
+  up()
+  f(n)
+
+fn main()
+  mut k = 1
+  print("\{read_later(mut k)} \{k}")
+  for i in 0..3
+    print(with_call(mut k, fn(a) => a + i))
+  mut z = 200
+  print("\{with_call(mut z, fn(a) => a * 2)} \{z}")
+  mut p = P(1), s = "a", n: i32? = null
+  several(mut p, mut s, mut n)
+  print("\{p} \{s} \{n}")
+  mut total = 0
+  count_down(mut total, 3)
+  print(total)
+  mut a = "p", b = 4
+  print("\{swap_in(mut a, "q")} \{a} \{swap_in(mut b, 5)} \{b}")
+  print("\{asks(mut k, fn() => k)} \{k}")
+  let get = fn() => k
+  print("\{asks(mut k, get)} \{get()}")
+  mut x = 1, y = 2
+  let sum = fn() => x + y
+  for i in 0..3
+    both(mut x, mut y)
+    print(sum())
+  print(own_mut(fn(q) => q + 1))

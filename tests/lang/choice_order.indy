@@ -1,0 +1,24 @@
+# An if that gives a value, and select, work out the condition first: what it
+# changes shows in the value.
+mut g = 1
+
+fn bump() -> i32
+  g += 1
+  g
+
+fn step(mut x: i32) -> bool
+  x += 1
+  x > 2
+
+fn main()
+  mut v = 5
+  let up = fn(k: i32) -> i32
+    v += k
+    v
+  print(if up(1) > 3 then v else 0)
+  print(select(up(1) > 3, v, 0))
+  print(select(v > 7, up(1), up(10)))
+  mut x = 0
+  for i in 0..4
+    print(if step(mut x) then x else -x)
+  print(if bump() > 1 then g else 0)

@@ -990,8 +990,6 @@ fn CallWalk.visit(self, n: Node, call_operand: bool)
 pub fn mut_arg_local(arg: Node, f: FuncInfo, taken: List[i32], st: St) -> i32
   let local = arg.target().name
   let index = st.local_index.find(local) ?? -1
-  if st.boxed_locals.has(index)
-    err("'\{local}' is used by a lambda, so it cannot be passed as mut; copy it into another local first", arg.span)
   if not (st.mutable_locals.find(local) ?? false)
     err(not_mutable(local, st), arg.target().span)
   if index in taken
@@ -1197,9 +1195,16 @@ fn real_return(st: St)
   if let tail = st.tail and tail.acc >= 0
     st.body.get(tail.acc)
     st.body.op(tail.wasm_op)
-  for index in st.mut_results
-    st.body.get(index)
+  give_mut_results(st)
   st.body.op("return")
+
+# The mut parameters' values as they are now, which a function gives after
+# its result.
+pub fn give_mut_results(st: St)
+  for (index, t) in st.mut_results
+    st.body.get(index)
+    if st.boxed_locals.has(index)
+      st.body.field("struct.get", st.tools.heaps.ensure_box(t), 0)
 
 # Associative, commutative integer operators an accumulator can collect.
 pub fn acc_op(op: string) -> string

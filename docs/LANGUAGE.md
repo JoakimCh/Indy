@@ -343,6 +343,7 @@ An optimized build copies a small `mut` function into each call, so its variable
 - It cannot be `export` or `extern`.
 - The same variable cannot be passed to two `mut` parameters of one call.
 - `self` is already shared with the caller, so it cannot be `mut`.
+- A lambda in the function shares the parameter as it would any `mut`. The caller's variable changes when the function returns, not before.
 
 Other parameters of the same function are ordinary values.
 
@@ -2203,7 +2204,7 @@ fn total(first: Node?) -> i32
   sum
 ```
 
-Where code uses `n` as a `T?` anyway, with `n.unwrap()` or `n ?? 0`, it still is one there. `mut m = n` makes `m` a `T?` only if the code after it may take the value away, with `m = null`, a call or a test for `null`. A test on a field, `if a.next != null`, does not narrow, since any call could change the field; use `if let next = a.next`. A `mut` that a lambda also uses is not narrowed either, for the same reason.
+Where code uses `n` as a `T?` anyway, with `n.unwrap()` or `n ?? 0`, it still is one there. `mut m = n` makes `m` a `T?` only if the code after it may take the value away, with `m = null`, a call or a test for `null`. A test on a field, `if a.next != null`, does not narrow, since any call could change the field; use `if let next = a.next`. Nor is a `mut` that a lambda kept in a variable changes, for the same reason.
 
 When one side of an `if` or `match` that gives a value is `null` or a bare `None`, the others' `T` becomes a `T?`: `if found then n else null` and `if found then n else None` are both an `i32?`. The values of an array join the same way: `[null, 4]` is an `i32?[]`.
 

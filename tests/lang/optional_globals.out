@@ -1,0 +1,2 @@
+Some(abc) Some(5) None Some(1.5) Some(P(x: 3)) Some(true) Some(6)
+None 6

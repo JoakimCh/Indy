@@ -177,6 +177,9 @@ pub struct Ctx
   placeholder_count: i32 = 0
   # The program's file paths, by the number spans carry.
   files: List[string] = []
+  # The reads of a mut that a lambda kept elsewhere may change at any call, by
+  # node id: a test for null says nothing of what comes after it.
+  shared_reads: Set[i32] = Set()
   # What names turned out to be, for editors, when they asked.
   notes: List[Note]? = null
   # What compiles but is likely a mistake, each said once.
