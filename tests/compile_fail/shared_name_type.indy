@@ -1,0 +1,9 @@
+enum A
+  B(x: i32)
+  C(x: string)
+  D
+fn main()
+  let a = A.D
+  match a
+    B(x), C(x) => print(x)
+    _ => pass

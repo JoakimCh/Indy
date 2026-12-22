@@ -418,7 +418,7 @@ class Maker {
       () => [[0, `if let ${this.pattern()} = ${e()}`], ...block(), ...(this.chance(0.4) ? [[0, `elif let ${this.pattern()} = ${e()}`], ...block()] : [])],
       () => [[0, `while let ${this.pattern()} = ${e()}`], ...block()],
       () => [[0, `${this.pick(["if", "while", "elif"])} ${this.pick(["", `${e()} and `])}let ${this.pattern()} = ${e()} and ${this.pick(["", `${e()} and `])}let ${this.pattern()} = ${e()}`], ...block()],
-      () => [[0, `match ${e()}`], ...Array.from({ length: this.below(4) }, () => [1, `${this.pattern()}${this.chance(0.2) ? ` if ${e()}` : ""} => ${e()}`])],
+      () => [[0, `match ${e()}`], ...Array.from({ length: this.below(4) }, () => [1, `${this.pattern()}${this.chance(0.3) ? `, ${this.pattern()}` : ""}${this.chance(0.2) ? ` if ${e()}` : ""} => ${e()}`])],
       () => [[0, `let ${this.name()} = fn(x: ${this.type()}) -> ${this.type()}`], ...block()],
       () => [[0, `fn ${this.name()}(${this.chance(0.5) ? `x: ${this.type()}` : `self, y: ${this.type()} = ${e()}`}) -> ${this.type()}`], ...block()],
       () => [[0, `${this.pick(["", "pub "])}fn ${this.pick(["S.", "E.", "", "T."])}${this.name()}[T${this.chance(0.5) ? ": Ord" : ""}](x: T) -> T`], ...block()],

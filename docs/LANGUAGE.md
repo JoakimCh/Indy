@@ -929,6 +929,20 @@ You can match an integer, a `bool`, a `string`, an enum (see [Enums](#enums)), o
 | `n` | anything, and names the value `n` in that arm |
 | `(0, _)`, `(x, 0)`, `((a, b), c)` | a tuple whose values each fit their pattern |
 
+Several patterns in one arm can name values, when each names the same ones with the same types. The first pattern that fits gives them:
+
+```text
+enum Shape
+  Circle(center: Point, r: f64)
+  Square(side: f64, center: Point)
+  Empty
+
+fn center(s: Shape) -> Point?
+  match s
+    Circle(p, _), Square(_, p) => p
+    Empty => null
+```
+
 An arm can add a condition with `if`: `n if n < 0 => "negative"`. The arm only matches when its pattern fits and the condition is `true`.
 
 A tuple pattern holds one pattern per value, and can hold any pattern: a number, a range, a name, `_`, a variant, another tuple. Matching a tuple made on the spot tests two values at once:

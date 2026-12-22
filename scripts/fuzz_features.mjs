@@ -623,6 +623,48 @@ export const featureMethods = {
     return { i: `${kind}(${name(`${path}.a`, true)}, ${name(`${path}.b`, true)})`, test: `${path}.t === "${kind}"` };
   },
 
+  // Two or three patterns over an Op that name the same values, perhaps in
+  // different places and orders. The first that fits gives them.
+  opSharedPatterns(path, binds) {
+    const o = this.fresh("o");
+    const p = this.fresh("o");
+    const n = this.fresh("n");
+    const is = (at, t) => `${at}.t === "${t}"`;
+    const [a, b] = [`${path}.a`, `${path}.b`];
+    const shapes = this.pick([
+      [
+        { i: `Neg(${o})`, test: is(path, "Neg"), js: [a] },
+        { i: `Add(${o}, _)`, test: is(path, "Add"), js: [a] },
+        { i: `Mul(_, ${o})`, test: is(path, "Mul"), js: [b] },
+        { i: `Add(_, Neg(${o}))`, test: `${is(path, "Add")} && ${is(b, "Neg")}`, js: [`${b}.a`] },
+      ],
+      [
+        { i: `Lit(${n})`, test: is(path, "Lit"), js: [`${path}.v`] },
+        { i: `Neg(Lit(${n}))`, test: `${is(path, "Neg")} && ${is(a, "Lit")}`, js: [`${a}.v`] },
+        { i: `Add(Lit(${n}), _)`, test: `${is(path, "Add")} && ${is(a, "Lit")}`, js: [`${a}.v`] },
+        { i: `Add(_, Lit(${n}))`, test: `${is(path, "Add")} && ${is(b, "Lit")}`, js: [`${b}.v`] },
+      ],
+      [
+        { i: `Add(${o}, ${p})`, test: is(path, "Add"), js: [a, b] },
+        { i: `Mul(${p}, ${o})`, test: is(path, "Mul"), js: [b, a] },
+        { i: `Neg(Mul(${o}, ${p}))`, test: `${is(path, "Neg")} && ${is(a, "Mul")}`, js: [`${a}.a`, `${a}.b`] },
+      ],
+      [
+        { i: `Add(${o}, Lit(${n}))`, test: `${is(path, "Add")} && ${is(b, "Lit")}`, js: [a, `${b}.v`] },
+        { i: `Add(Lit(${n}), ${o})`, test: `${is(path, "Add")} && ${is(a, "Lit")}`, js: [b, `${a}.v`] },
+        { i: `Mul(Lit(${n}), ${o})`, test: `${is(path, "Mul")} && ${is(a, "Lit")}`, js: [b, `${a}.v`] },
+      ],
+    ]);
+    const names = [...new Set(shapes[0].i.match(/\b[on]\d+/g))];
+    while (shapes.length > 2 && this.chance(0.6)) shapes.splice(this.below(shapes.length), 1);
+    if (this.chance(0.5)) shapes.reverse();
+    names.forEach((name, k) => {
+      const j = shapes.slice(0, -1).map((s) => `(${s.test}) ? ${s.js[k]} : `).join("") + shapes.at(-1).js[k];
+      binds.push({ name, j, op: name[0] === "o" });
+    });
+    return { i: shapes.map((s) => s.i).join(", "), test: shapes.map((s) => `(${s.test})`).join(" || ") };
+  },
+
   opPattern(path, depth, binds) {
     const r = this.below(10);
     if (depth <= 0 || r < 2) return { i: "_", test: "true" };
@@ -695,7 +737,7 @@ export const featureMethods = {
       const flat = this.chance(0.4);
       for (let n = flat ? 3 + this.below(3) : 1 + this.below(4); n > 0; n--) {
         const binds = [];
-        const p = flat ? this.opFlatPattern(t, binds) : this.opPattern(t, 3, binds);
+        const p = this.chance(0.3) ? this.opSharedPatterns(t, binds) : flat ? this.opFlatPattern(t, binds) : this.opPattern(t, 3, binds);
         arm(p.i, p.test, binds, !flat && this.chance(0.3));
       }
       const e = this.int(scope, 2);

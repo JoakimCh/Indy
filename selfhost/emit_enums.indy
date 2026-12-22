@@ -9,7 +9,7 @@ from ctx import Ctx, Env, err
 from tables import StructInfo, FieldInfo, VariantInfo
 from check import find_method
 from builtins import FuncInfo
-from check_match import is_catch_all, lets_of
+from check_match import is_catch_all, lets_of, typed_names
 from state import St, Tools
 from emit_expr import *
 from emit_stmt import emit_return, save_binding, restore_binding, Binding
@@ -382,9 +382,69 @@ fn put_back(restores: List[Restore], st: St)
     restore_binding(st, last.name, last.saved)
 
 fn bind_arm(arm: Node, tmp: i32, subject: Type, env: Env, st: St, restores: List[Restore])
-  if arm.list.len != 1
+  let last = arm.list.last()
+  let names = typed_names(last, subject)
+  if arm.list.len == 1 or names.len == 0 or same_places(arm.list, subject, st.ctx)
+    bind_pattern(last, tmp, subject, env, st, restores)
     return
-  let p = arm.list[0]
+  # A(x), (0, B(x)): the first pattern that fits leaves its values on the
+  # stack at the end of a block, and the names take them there. One of them
+  # fits, so the last needs no test.
+  let body = st.body
+  let flat = flat_types(names.map(fn(n) => n.1))
+  body.block(if flat.len == 1 then flat[0] else Type.Tuple(flat))
+  st.push_label("block")
+  for p in arm.list
+    let bound = List[Restore]()
+    if p.id != last.id
+      body.block(null)
+      st.push_label("block")
+      emit_pattern_test(p, tmp, subject, st)
+      body.op("i32.eqz")
+      body.br_if(0)
+    bind_pattern(p, tmp, subject, env, st, bound)
+    for (name, t) in names
+      let from = st.local_index[name]
+      for i in 0..flat_types([t]).len
+        body.get(from + i)
+    put_back(bound, st)
+    if p.id != last.id
+      body.br(1)
+      body.end()
+      st.pop_label()
+  body.end()
+  st.pop_label()
+  let locals = List[i32]()
+  for (name, t) in names
+    restores.push(Restore(name, save_binding(st, name)))
+    locals.push(add_value_local(st, name, t, false, 0))
+    env.types[name] = t
+  for i in 0..names.len
+    let k = names.len - 1 - i
+    set_value_local(locals[k], names[k].1, body)
+
+# Whether patterns are all variants whose names are kept in the same places,
+# so that any one of them can read the values of all.
+fn same_places(patterns: List[Node], subject: Type, ctx: Ctx) -> bool
+  let def = ctx.structs.find(struct_name(subject)) else return false
+  let first = Map[string, i32]()
+  for i, p in patterns
+    let v = p.pvariant else return false
+    if p.flag
+      return false
+    for j, name in p.names ?? []
+      if name == "_"
+        continue
+      let slot = v.fields[j].slot
+      if def.split and slot >= def.fields.len
+        return false
+      if i == 0
+        first[name] = slot
+      elif first.find(name) != Some(slot)
+        return false
+  true
+
+fn bind_pattern(p: Node, tmp: i32, subject: Type, env: Env, st: St, restores: List[Restore])
   match p.kind
     PBind => bind_copy(p.name, tmp, subject, env, st, restores)
     PTuple => bind_tuple_pattern(p, tmp, subject, env, st, restores)

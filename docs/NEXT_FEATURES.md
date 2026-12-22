@@ -11,6 +11,7 @@ The compiler is the largest Indy program there is: 26,300 lines in `selfhost/`. 
 - **Spread in a list:** `[first, ..rest]`.
 - **Leaving in place of a value:** `return`, `break` and `continue` in a `match` arm, an `if` that gives a value, and after `??`.
 - **`any`, `all`, `count` on `Set` and `Map`,** and `find` on `Set`.
+- **Patterns that name the same value:** `Struct(name), Enum(name) => name`.
 - **Methods on every type:** enums without values had none, and a generic method worked only on structs and enums with values.
 
 ## In the compiler's code
@@ -19,10 +20,6 @@ The compiler is the largest Indy program there is: 26,300 lines in `selfhost/`. 
 - **The checker as `Env`'s methods:** `env.type_of(e)` where it was `type_of(e, env, ctx)`, 347 times.
 - **`unwrap()`** where a missing node was replaced by another one. It found one place that relied on it.
 - **`null` for values, `None` in patterns.**
-
-## Noticed on the way
-
-- **Patterns that name the same value,** `Struct(name), Enum(name) => name`. An arm that names values can have only one pattern today, so such arms are written twice.
 
 ## Looked at, and not proposed
 

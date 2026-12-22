@@ -1,0 +1,7 @@
+enum A
+  B(x: i32)
+  D
+fn main()
+  let a = A.D
+  match a
+    B(x), D => print(1)

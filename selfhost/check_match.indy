@@ -38,14 +38,36 @@ pub fn Env.check_match(self, node: Node) -> Type
   for arm in node.arms()
     for p in arm.patterns()
       check_pattern(p, subject, ctx, arm.span)
-    if arm.patterns().len > 1
-      for p in arm.patterns()
-        if pattern_names(p).len > 0
-          err("a pattern that names the value must be the arm's only pattern", arm.span)
+    same_names(arm, subject)
     if let guard = arm.a
       self.with_pattern(arm, subject, fn(e: Env) => e.check_guard(guard))
   warn_of_dead_arms(node.arms(), subject, ctx)
   subject
+
+# The patterns of an arm that has several name the same values, of the same
+# types: the arm runs with those of the first that fits.
+fn same_names(arm: Node, subject: Type)
+  if arm.list.len < 2
+    return
+  let first = names_in(arm.list[0], subject)
+  for p in arm.list[1..]
+    let names = names_in(p, subject)
+    for name, t in first
+      let Some(other) = names.find(name) else return missing_name(name, p, arm)
+      if not type_equals(t, other)
+        err("'\{name}' is \{type_name(t)} in one pattern of this arm and \{type_name(other)} in another", span_or(p.span, arm.span))
+    for name, _ in names
+      if not first.has(name)
+        missing_name(name, arm.list[0], arm)
+
+fn names_in(p: Node, subject: Type) -> Map[string, Type]
+  let out = Map[string, Type]()
+  for (name, t) in typed_names(p, subject)
+    out[name] = t
+  out
+
+fn missing_name(name: string, p: Node, arm: Node)
+  err("every pattern of an arm names the same values, and this one has no '\{name}'", span_or(p.span, arm.span))
 
 # An arm whose every pattern an arm before it takes, or after arms that
 # leave nothing.
@@ -232,13 +254,18 @@ fn add_pattern_names(p: Node, out: List[string])
         add_pattern_names(q, out)
     _ => pass
 
-# The names a pattern binds with their types: bindVariantTypes' collect.
-fn typed_names(q: Node, t: Type, out: List[(string, Type)])
+# The names a pattern binds with their types.
+pub fn typed_names(p: Node, t: Type) -> List[(string, Type)]
+  let out = List[(string, Type)]()
+  add_typed_names(p, t, out)
+  out
+
+fn add_typed_names(q: Node, t: Type, out: List[(string, Type)])
   if q.kind == K.PBind
     out.push((q.name, t))
   if q.kind == K.PTuple and let Tuple(elements) = t
     for i, e in q.list
-      typed_names(e, elements[i], out)
+      add_typed_names(e, elements[i], out)
   if q.kind != K.PVariant
     return
   let variant = q.pvariant else return
@@ -247,7 +274,7 @@ fn typed_names(q: Node, t: Type, out: List[(string, Type)])
       out.push((name, variant.fields[i].ty))
   for i, sub in q.list2
     if sub.kind != K.Missing
-      typed_names(sub, variant.fields[i].ty, out)
+      add_typed_names(sub, variant.fields[i].ty, out)
 
 # Runs f with names set to their types in env, then puts env back.
 pub fn with_names[T](typed: List[(string, Type)], env: Env, f: fn(Env) -> T) -> T
@@ -280,12 +307,9 @@ fn Env.with_pattern[T](self, arm: Node, subject: Type, f: fn(Env) -> T) -> T
   if typed.len == 0 then f(self) else with_names(typed, self, f)
 
 # The value a lone name pattern names, or the fields a variant or tuple
-# pattern names.
+# pattern names. Each pattern of an arm names the same.
 fn arm_names(arm: Node, subject: Type) -> List[(string, Type)]
-  let typed = List[(string, Type)]()
-  if arm.list.len == 1
-    typed_names(arm.list[0], subject, typed)
-  typed
+  typed_names(arm.list[0], subject)
 
 # The lets of a condition, in order: b and c of
 # `a and let b = x and let c = y and d`.

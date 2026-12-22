@@ -1,0 +1,53 @@
+struct P
+  v: i32
+enum T
+  Struct(name: string)
+  Enum(name: string)
+  Pair(a: i32, name: string)
+  Two(l: T, r: T)
+  Box(p: P, f: f64)
+  Crate(f: f64, p: P)
+  Tup(t: (i32, string))
+  Tup2(f: f64, t: (i32, string))
+  Nil
+fn name_of(t: T) -> string
+  match t
+    Struct(name), Enum(name), Pair(_, name) => name
+    Two(Struct(n), _), Two(_, Struct(n)) => "two " + n
+    Two(_, _) => "two"
+    Box(p, f), Crate(f, p) => "\{p.v} \{f}"
+    Tup((i, s)), Tup2(_, (i, s)) => "\{i}\{s}"
+    Nil => "nil"
+fn whole(t: T) -> string
+  match t
+    Tup(q), Tup2(_, q) => "\{q} \{q.1}"
+    Struct(n), Enum(n) if n.len > 3 => "long " + n
+    Box(p, _), Crate(_, p) if p.v == 1
+      let f = fn() => p.v + 1
+      "one \{f()}"
+    _ => "?"
+fn zero(p: (i32, i32)) -> i32
+  match p
+    (0, x), (x, 0) => x
+    (x, 5), (5, x) if x > 3 => x * 100
+    _ => -1
+enum S
+  Circle(r: i32)
+  Square(r: i32)
+  Rect(w: i32, h: i32)
+fn stmt(s: S)
+  mut total = 0
+  match s
+    Circle(r), Square(r)
+      total += r
+    Rect(r, _) => total = r * 2
+  print(total)
+fn main()
+  let p = P(1)
+  for t in [T.Struct("s"), T.Enum("enum"), T.Pair(1, "p"), T.Two(T.Nil, T.Struct("x")), T.Two(T.Struct("y"), T.Struct("x")), T.Two(T.Nil, T.Nil), T.Box(p, 1.5), T.Crate(2.5, p), T.Tup((1, "a")), T.Tup2(0.0, (2, "b")), T.Nil]
+    print("\{name_of(t)} | \{whole(t)}")
+  for q in [(0, 4), (4, 0), (0, 0), (5, 5), (5, 9), (2, 5), (1, 1)]
+    print(zero(q))
+  stmt(S.Circle(1))
+  stmt(S.Square(2))
+  stmt(S.Rect(3, 4))
