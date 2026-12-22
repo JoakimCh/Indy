@@ -1,0 +1,23 @@
+# += where the index is a tuple: the index is worked out once.
+struct V
+  x: i32
+fn V.add(self, o: V) -> V => V(self.x + o.x)
+struct Grid
+  cells: List[V]
+fn Grid.get(self, at: (i32, i32)) -> V => self.cells[at.0 + at.1 * 2]
+fn Grid.set(self, at: (i32, i32), v: V)
+  self.cells[at.0 + at.1 * 2] = v
+fn at(n: i32) -> i32
+  print("at \{n}")
+  n
+fn bump(g: Grid)
+  g[(1, 1)] += V(5)
+fn main()
+  let g = Grid([V(1), V(2), V(3), V(4)].to_list())
+  g[(at(1), at(1))] += V(5)
+  bump(g)
+  print(g[(1, 1)])
+  let m = Map[(i32, i32), V]()
+  m[(1, 1)] = V(1)
+  m[(1, at(1))] += V(2)
+  print(m)

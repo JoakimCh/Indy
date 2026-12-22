@@ -449,6 +449,11 @@ pub fn type_from_expr(e: Node) -> ast.Type?
   if e.kind == K.ArrayNew and let Named(name, _, s) = e.ty ?? ast.Type.Tuple([], 0)
     let arg = type_from_expr(e.length()) else return null
     return ast.Type.Named(name, [arg], s)
+  if e.kind == K.TupleLit
+    let parts = List[ast.Type]()
+    for part in e.list
+      parts.push(type_from_expr(part) ?? return null)
+    return ast.Type.Tuple(parts, e.span)
   null
 
 # The template a generic function is, as inference reads it.

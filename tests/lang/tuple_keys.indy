@@ -1,0 +1,28 @@
+# A tuple of plain names in brackets is an index, m[(x, y)], and a type
+# where a generic function takes one, first[(A, B)].
+const W = 1, H = 2
+struct Point
+  x: i32
+fn first[T](a: T, b: T) -> T => a
+fn put(m: Map[(i32, i32), i32], x, y: i32) -> i32
+  m[(x, y)] = 1
+  m[(x, y)] += 1
+  m[(x, y)]++
+  m[(W, H)] += 10
+  m[(x, W)] = 7
+  if (x, y) in m
+    m[(y, x)] = m[(x, y)] * 2
+  m[(x, y)]
+fn at(xs: List[i32], n: Option[i32]) -> Option[i32] => Some(xs[n?])
+fn main()
+  let m = Map[(i32, i32), i32]()
+  print(put(m, 1, 2))
+  print(m)
+  print(at([4, 5].to_list(), Some(1)))
+  let f: fn((Point, i32), (Point, i32)) -> (Point, i32) = first[(Point, i32)]
+  print(f((Point(1), 2), (Point(3), 4)))
+  let g = first[(Point, Point)]
+  print(g((Point(1), Point(5)), (Point(3), Point(4))))
+  let h = first[(i32, string)]
+  print(h((1, "a"), (2, "b")))
+  print(first[(i32, i32)]((1, 2), (3, 4)))

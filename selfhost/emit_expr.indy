@@ -184,6 +184,7 @@ fn emit_ident(expr: Node, t: Type, env: Env, st: St)
     if st.boxed_locals.has(index)
       body.get(index)
       body.field("struct.get", tools.heaps.ensure_box(t), 0)
+      unbox_tuple(t, st)
       return
   if let Var(v) = hit
     push_global_get(body, v)
@@ -299,8 +300,10 @@ fn emit_member(expr: Node, t: Type, env: Env, st: St)
   let obj_t = env.type_of(object)
   if let Tuple(es) = obj_t
     let i = expr.name.parse_i32().unwrap_or(0)
-    if object.kind == K.Ident and let base = st.local_index.find(object.name) and not st.boxed_locals.has(base)
-      if boxed_tuple_local(base, obj_t, st)
+    if object.kind == K.Ident and let base = st.local_index.find(object.name)
+      if st.boxed_locals.has(base)
+        st.read_part(base, obj_t, i)
+      elif boxed_tuple_local(base, obj_t, st)
         body.get(base)
         body.field("struct.get", tools.heaps.ensure_tuple(obj_t), i)
       else
@@ -577,6 +580,24 @@ fn St.store_local(self, index: i32)
   self.body.get(value)
   if ref_needs_init(t)
     self.body.op("ref.as_non_null")
+  self.body.field("struct.set", self.tools.heaps.ensure_box(t), 0)
+
+# Value i of a tuple a lambda shares, as one Wasm value.
+pub fn St.read_part(self, index: i32, t: Type, i: i32)
+  self.body.get(index)
+  self.body.field("struct.get", self.tools.heaps.ensure_box(t), 0)
+  self.body.field("struct.get", self.tools.heaps.ensure_tuple(t), i)
+
+# Sets value i of a tuple a lambda shares to what local val holds. A tuple
+# does not change, so the box gets a new one.
+pub fn St.set_part(self, index: i32, t: Type, i, val: i32)
+  self.body.get(index)
+  for j, _ in elements_of(t)
+    if j == i
+      self.body.get(val)
+    else
+      self.read_part(index, t, j)
+  self.body.typed("struct.new", self.tools.heaps.ensure_tuple(t))
   self.body.field("struct.set", self.tools.heaps.ensure_box(t), 0)
 
 # The code of the builtins whose code is a fixed sequence.
@@ -1377,6 +1398,8 @@ fn visit_captures(n: Node, used: Set[string], muts: List[string])
     return
   if n.kind == K.Let and n.flag and n.name.len > 0 and not (n.name in muts)
     muts.push(n.name)
+  if n.kind == K.Let and n.flag and let names = n.names
+    muts.extend(names)
   for x in [n.a, n.b, n.c]
     if let y = x
       visit_captures(y, used, muts)
@@ -1399,8 +1422,6 @@ pub fn emit_lambda(expr: Node, ft: Type, env: Env, st: St)
   for name in free_names(expr)
     let Some(t) = env.types.find(name) else continue
     let Some(index) = st.local_index.find(name) else continue
-    if kind_name(t) == "tuple" and (st.mutable_locals.find(name) ?? false)
-      err("a lambda cannot use the mut tuple '\{name}'; copy it into a let first", expr.span)
     let boxed = st.boxed_locals.has(index)
     captures.push(Capture(name, t, boxed: boxed, stored: if boxed then as_nullable(box_type(t)) else t))
     indices.push(index)

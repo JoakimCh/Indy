@@ -24,7 +24,7 @@
  *                                               vector shape, slices, panics,
  *                                               modules, features, match, enums,
  *                                               tuples, lists, sets, catch,
- *                                               options)
+ *                                               options, shared, tables)
  *
  * A failure prints the seed and writes the program to fuzz-<seed>.indy.
  */

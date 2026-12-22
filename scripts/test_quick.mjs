@@ -27,6 +27,7 @@ const SUITES = [
   ["syntax_fuzz", "scripts/test_syntax_fuzz.mjs", "--seeds", "60", "--jobs", "1"],
   ["fuzz", "scripts/test_fuzz.mjs", "--seeds", "40", "--jobs", "1"],
   ["struct_fuzz", "scripts/test_struct_fuzz.mjs"],
+  ["wrap_fuzz", "scripts/test_wrap_fuzz.mjs", "--jobs", "1"],
   ["lang", "scripts/test_lang.mjs"],
   ["cli", "scripts/test_cli.mjs"],
   ["compare", "scripts/test_compare.mjs"],

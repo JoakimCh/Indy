@@ -138,6 +138,26 @@ pub fn index_to_type_args(n: Node, ty: ast.Type) -> Node
   n.type_args = [ty]
   n
 
+# The value a type reads as, for f[A] where f turned out to be a value.
+pub fn expr_from_type(t: ast.Type) -> Node?
+  match t
+    Named(name, args, s)
+      let named = ident(name, s)
+      if args.len == 0
+        return named
+      if args.len > 1
+        return null
+      let n = make(K.Index, s)
+      n.a = named
+      n.b = expr_from_type(args[0]) ?? return null
+      Some(n)
+    Tuple(parts, s)
+      let n = make(K.TupleLit, s)
+      for part in parts
+        n.list.push(expr_from_type(part) ?? return null)
+      Some(n)
+    _ => null
+
 # xs[a..b] on a List or string is xs.slice(a, b); xs[a..] is xs.slice_from(a).
 pub fn range_to_slice(n: Node) -> Node
   let object = n.object()

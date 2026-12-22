@@ -1,0 +1,27 @@
+# handlers[i](x) calls what is at i; largest[Point](x) gives a type.
+struct vec
+  x: i32
+struct Box
+  fs: (fn(i32) -> i32)[]
+const LAST = 1
+fn id[T](x: T) -> T => x
+fn pair[A, B](a: A, b: B) -> string => "\{a}\{b}"
+mut table: (fn(i32) -> i32)[] = [fn(n: i32) => n - 1]
+fn main()
+  let fs = [fn(n: i32) => n + 1, fn(n: i32) => n * 2]
+  for i in 0..2
+    let run = fn() => fs[i](5)
+    print(run())
+  print(id[vec](vec(3)).x)
+  print(pair[i32, string](1, "z"))
+  let b = Box(fs), i = 0
+  print("\{b.fs[i](7)} \{b.fs[LAST](7)} \{table[i](7)}")
+  let ops = Map[string, fn(i32) -> i32](), k = "add"
+  ops[k] = fn(n) => n + 3
+  print(ops[k](5))
+  let cells = Map[(i32, i32), fn(i32) -> i32]()
+  cells[(i, i)] = fs[LAST]
+  print(cells[(i, i)](50))
+  let grid = [fs, fs]
+  print(grid[i][LAST](4))
+  print(fs[i](fs[LAST](i + 1)) + fs[i + 1](3))

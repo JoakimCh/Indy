@@ -1,0 +1,69 @@
+# A lambda shares a mut tuple, and the names of mut (a, b), as any mut variable.
+fn names()
+  mut (a, b) = (1, "x")
+  let up = fn(n: i32)
+    a += n
+    b = b + "!"
+  up(4)
+  a *= 2
+  up(1)
+  [1, 2].to_list().each(fn(q)
+    a += q
+  )
+  print("\{a} \{b}")
+
+fn nested()
+  mut (a, b) = (1, (2, "x"))
+  let up = fn(n: i32)
+    a += n
+    b = (b.0 + a, b.1 + "!")
+  up(4)
+  b.0 *= 2
+  up(1)
+  print("\{a} \{b}")
+
+fn stale()
+  mut (a, b) = (1, 2)
+  let read = fn() => a * 10 + b
+  a = 5
+  b = 6
+  print(read())
+
+fn count(f: fn() -> i32) -> i32 => f() + f()
+fn main()
+  mut t = (1, "x"), n = 0
+  let up = fn(k: i32)
+    t = (t.0 + k, t.1 + "!")
+    t.0 += 1
+    n += t.0
+  up(4)
+  t.0 = t.0 * 10
+  t.1 += "?"
+  up(1)
+  print("\{t} \{n} \{t.0}")
+  let (p, q) = t
+  print("\{p}\{q}")
+  (t, n) = ((n, "z"), t.0)
+  let read = fn() => t
+  t = (7, "w")
+  print("\{read()} \{n}")
+  let nx = fn() -> i32
+    t.0 += 1
+    t.0
+  print(count(nx) + t.0)
+  mut u = ((1, 2), "a")
+  let g = fn()
+    u.0 = (u.0.1, 9)
+    u = (u.0, "b")
+  g()
+  print(u)
+  for i in 0..3
+    mut z = (i, i * i)
+    let h = fn()
+      z.1 += 1
+    h()
+    h()
+    print(z)
+  names()
+  nested()
+  stale()

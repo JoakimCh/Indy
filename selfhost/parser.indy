@@ -366,18 +366,24 @@ fn last_part(name: string) -> string
 fn surely_type(t: Type) -> bool
   match t
     Named(name, _, _) => looks_like_type_name(last_part(name))
+    Tuple(parts, _) => parts.all(surely_type)
+    Nullable(inner, _) => surely_type(inner)
     _ => true
 
-# Only capitals (Point, List[Point]) could also be constants (m[SIGMA[s]]):
-# a single one of those stays an index, and the checker decides.
+# Only capitals (Point, List[Point]) could also be constants (m[SIGMA[s]],
+# m[(W, H)]): a single one of those stays an index, and the checker decides.
 fn certain_type(t: Type) -> bool
   match t
     Named(name, args, _) => is_builtin_type_name(name) or args.any(fn(a) => certain_type(a))
+    Tuple(parts, _) => parts.any(certain_type)
+    Nullable(inner, _) => certain_type(inner)
     _ => true
 
 fn sure_type(t: Type) -> bool
   match t
     Named(name, args, _) => looks_like_type_name(last_part(name)) and args.all(fn(a) => sure_type(a))
+    Tuple(parts, _) => parts.all(sure_type)
+    Nullable(inner, _) => sure_type(inner)
     _ => true
 
 fn binary_level(k: Kind) -> i32
@@ -961,7 +967,12 @@ fn Parser.parse_name(self) -> Expr?
   let name = self.name(id)
   let s = self.span(id)
   let type_like = looks_like_type_name(name)
-  if let type_args = self.try_type_args(type_like)
+  let (save, depth) = (self.pos, self.depth)
+  let given = self.try_type_args(type_like)
+  if let args = given and not type_like and not args.all(surely_type)
+    # handlers[i](x): an index, and a call of what is there.
+    self.backtrack(save, depth)
+  elif let type_args = given
     if self.at(Kind.DOT)
       # Tree[i32].Leaf: a variant of a generic enum, with its types given.
       return Expr.Ident(name, type_args, s)

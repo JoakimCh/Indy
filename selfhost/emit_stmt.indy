@@ -130,6 +130,8 @@ pub enum PlaceKind
   Global
   Local
   Boxed
+  # One value of a tuple in a box.
+  Part
   View
   ArrayItem
   Field
@@ -162,7 +164,10 @@ pub fn bind_place(target: Node, env: Env, st: St) -> Place
       let i = target.name.parse_i32().unwrap_or(0)
       if i >= es.len
         err("a \{type_name(tuple_t)} has fields .0 to .\{es.len - 1}", target.span)
-      return Place(PlaceKind.Local, es[i], index: (st.local_index.find(name) ?? 0) + i)
+      let base = st.local_index.find(name) ?? 0
+      if st.boxed_locals.has(base)
+        return Place(PlaceKind.Part, es[i], index: base, field: i, view: tuple_t)
+      return Place(PlaceKind.Local, es[i], index: base + i)
   if target.kind == K.Ident
     if env.lookup(target.name) is Const
       err("cannot assign to const '\{target.name}'", target.span)
@@ -247,6 +252,7 @@ pub fn Place.load(self, st: St)
     Boxed
       body.get(self.index)
       body.field("struct.get", self.type_idx, 0)
+    Part => st.read_part(self.index, self.view, self.field)
     View => emit_view_load_at(self.view, self.obj, body, self.offset)
     ArrayItem
       body.get(self.obj)
@@ -270,6 +276,7 @@ pub fn Place.store(self, val: i32, st: St)
       body.get(self.index)
       body.get(val)
       body.field("struct.set", self.type_idx, 0)
+    Part => st.set_part(self.index, self.view, self.field, val)
     View => emit_view_store_at(self.view, self.obj, val, body, self.offset)
     ArrayItem
       body.get(self.obj)
@@ -313,10 +320,10 @@ pub fn emit_index_update(stmt: Node, obj_t: Type, env: Env, st: St)
 
 fn hold(expr: Node, t: Type, env: Env, st: St) -> Node
   let name = "$at\{st.locals.len}"
-  let index = st.add_local(name, t, false, 0)
+  let index = add_value_local(st, name, t, false, 0)
   env.types[name] = t
   emit_expr(expr, env, st, t)
-  st.body.set(index)
+  set_value_local(index, t, st.body)
   let n = make(K.Ident, expr.span)
   n.name = name
   n
@@ -533,6 +540,14 @@ fn warn_of_lost_value(e: Node, written: K, t: Type, ctx: Ctx)
       ctx.warn(if written == K.Binary and e.op == "==" then "this comparison does nothing; to store a value, write =" else "this value is not used", e.span)
     _ => return
 
+# Declares a mut variable that a lambda uses, with the value on the stack: it
+# is kept in a box both can reach.
+fn St.share_value(self, name: string, t: Type, span: Span)
+  self.body.typed("struct.new", self.tools.heaps.ensure_box(t))
+  let index = self.add_local(name, as_nullable(box_type(t)), true, span)
+  self.boxed_locals.add(index)
+  self.body.set(index)
+
 fn emit_let(stmt: Node, st: St, cx: Cx)
   let env = st.env
   let ctx = st.ctx
@@ -560,7 +575,7 @@ fn emit_let(stmt: Node, st: St, cx: Cx)
       if declared.has(name) or names.index_of(name) != i
         err("redeclaration of '\{name}'", stmt.span)
       let t = es[i]
-      indices.push(st.add_local(if kind_name(t) == "tuple" then "$box\{st.locals.len}" else name, t, stmt.flag, stmt.span))
+      indices.push(st.add_local(if kind_name(t) == "tuple" or (stmt.flag and st.boxed_names.has(name)) then "$box\{st.locals.len}" else name, t, stmt.flag, stmt.span))
     mut k = n - 1
     while k >= 0
       body.push(if indices[k] < 0 then ins.op("drop") else ins.set(indices[k]))
@@ -569,7 +584,10 @@ fn emit_let(stmt: Node, st: St, cx: Cx)
       if name == "_"
         continue
       let t = es[i]
-      if let Tuple(parts) = t
+      if stmt.flag and st.boxed_names.has(name)
+        body.get(indices[i])
+        st.share_value(name, t, stmt.span)
+      elif let Tuple(parts) = t
         # A tuple in the tuple: one local per value, as for let t = ...
         body.get(indices[i])
         unbox_tuple(t, st)
@@ -610,14 +628,11 @@ fn emit_let(stmt: Node, st: St, cx: Cx)
     let fix = if init.kind == K.IntLit and init.op == "" and is_float(t) then ". Write \{str(init.raw)}.0" else conversion_hint(init_t, t)
     err("\{what} is declared \{type_name(t)}, but its value is \{type_name(init_t)}\{fix}\{list_hint}", stmt.span)
   st.emit(init, t)
-  if stmt.flag and st.boxed_names.has(name) and kind_name(t) != "tuple"
-    # A lambda uses this variable: keep it in a box both can reach.
-    body.typed("struct.new", tools.heaps.ensure_box(t))
-    let idx = st.add_local(name, as_nullable(box_type(t)), true, stmt.span)
-    st.boxed_locals.add(idx)
+  if stmt.flag and st.boxed_names.has(name)
+    box_tuple(t, tools, body, st)
+    st.share_value(name, t, stmt.span)
     env.types[name] = t
     declared.add(name)
-    body.set(idx)
     return
   if let Tuple(es) = t
     let base = st.locals.len
@@ -670,7 +685,13 @@ fn emit_assign(stmt: Node, st: St, cx: Cx)
       type_mismatch(vt, ft, stmt.span, "assign")
       st.emit(value, ft)
       box_tuple(ft, tools, body, st)
-      body.set((st.local_index.find(name) ?? 0) + target.name.parse_i32().unwrap_or(0))
+      let (base, i) = (st.local_index.find(name) ?? 0, target.name.parse_i32().unwrap_or(0))
+      if st.boxed_locals.has(base)
+        let held = st.add_local("$part\{st.locals.len}", ft, true, 0)
+        body.set(held)
+        st.set_part(base, st.ty(target.object()), i, held)
+      else
+        body.set(base + i)
       return
   env.subscript_as_index(target)
   if env.global_target(target)
@@ -694,6 +715,7 @@ fn emit_assign(stmt: Node, st: St, cx: Cx)
     if st.boxed_locals.has(index)
       body.get(index)
       st.emit(value, t)
+      box_tuple(t, tools, body, st)
       body.field("struct.set", tools.heaps.ensure_box(t), 0)
       return
     st.emit(value, t)

@@ -231,7 +231,7 @@ export const FEATURE_JS = Object.entries(helpers)
   .join("\n");
 
 // --focus names for these, and what each covers.
-export const FEATURE_AREAS = ["match", "enums", "tuples", "lists", "sets", "catch", "options", "membership", "shared"];
+export const FEATURE_AREAS = ["match", "enums", "tuples", "lists", "sets", "catch", "options", "membership", "shared", "tables"];
 
 // A scope a lambda's body sees: a lambda cannot capture a tuple.
 export const lambdaScope = (scope, names) => ({ ...scope, tuples: [], ints: [...scope.ints, ...names.map((name) => ({ name, mut: false }))] });
@@ -1167,7 +1167,40 @@ export const featureMethods = {
     return true;
   },
 
-  // A statement from the features above.
+  // A Map with tuples of plain names for keys, and functions called through
+  // an index: both are names in brackets, which could also be types.
+  tableStatement(scope, depth) {
+    const [g, fs, x, y, s, n] = ["tg", "tf", "tx", "ty", "ts", "tn"].map((p) => this.fresh(p));
+    const inner = copyScopeLite(scope);
+    inner.ints = [...inner.ints, { name: x, mut: false }];
+    const e = () => this.int(inner, 1);
+    const [one, two] = [0, 1].map(() => this.int(lambdaScope(scope, [n]), 1));
+    const seed = this.int(scope, 1);
+    this.line(depth, `let ${g} = Map[(i32, i32), i32](), ${fs} = [fn(${n}: i32) => ${one.i}, fn(${n}: i32) => ${two.i}]`, `const ${g} = new Map(), ${fs} = [(${n}) => ${one.j}, (${n}) => ${two.j}];`);
+    this.line(depth, `mut ${s} = ${seed.i}`, `let ${s} = ${seed.j};`);
+    this.line(depth, `for ${x} in 0..3`, `for (let ${x} = 0; ${x} < 3; ${x}++) {`);
+    const at = e();
+    inner.ints.push({ name: y, mut: false });
+    this.line(depth + 1, `let ${y} = ${at.i} & 1`, `const ${y} = ${at.j} & 1;`);
+    const first = e();
+    this.line(depth + 1, `${g}[(${x}, ${y})] = ${first.i}`, `${g}.set(${x} + "," + ${y}, ${first.j});`);
+    const own = `${g}[(${x}, ${y})]`;
+    const ownJs = `${g}.get(${x} + "," + ${y})`;
+    for (let i = 1 + this.below(3); i > 0; i--) {
+      const v = e();
+      const form = this.below(6);
+      if (form === 0) this.line(depth + 1, `${own} += ${v.i}`, `${g}.set(${x} + "," + ${y}, (${ownJs} + ${v.j}) | 0);`);
+      else if (form === 1) this.line(depth + 1, `${g}[(${y}, ${x})] = ${own} ^ ${v.i}`, `${g}.set(${y} + "," + ${x}, ${ownJs} ^ ${v.j});`);
+      else if (form === 2) this.line(depth + 1, `${s} += ${fs}[${y}](${v.i})`, `${s} = (${s} + ${fs}[${y}](${v.j})) | 0;`);
+      else if (form === 3) this.line(depth + 1, `${s} ^= [${x}, 7].to_list().map(fn(${n}) => ${fs}[${y}](${n} + ${x})).sum()`, `${s} = ${s} ^ ((${fs}[${y}]((${x} + ${x}) | 0) + ${fs}[${y}]((7 + ${x}) | 0)) | 0);`);
+      else if (form === 4) this.line(depth + 1, `${s} -= if (${y}, ${x}) in ${g} then ${g}[(${y}, ${x})] else ${v.i}`, `${s} = (${s} - (${g}.has(${y} + "," + ${x}) ? ${g}.get(${y} + "," + ${x}) : ${v.j})) | 0;`);
+      else this.line(depth + 1, `${own}++`, `${g}.set(${x} + "," + ${y}, (${ownJs} + 1) | 0);`);
+    }
+    this.line(depth + 1, `${s} = ${s} * 31 + ${own}`, `${s} = (Math.imul(${s}, 31) + ${ownJs}) | 0; }`);
+    this.line(depth, `print("\\{${s}} \\{${g}.len}")`, `print(${s} + " " + ${g}.size);`);
+    return true;
+  },
+
   // Two variables that a loop changes every way there is: in lambdas called
   // or expanded there, in a swap, through a mut parameter, and in the
   // condition of a choice, with what the optimizer likes to move around them.
@@ -1212,6 +1245,7 @@ export const featureMethods = {
     return true;
   },
 
+  // A statement from the features above.
   featureStatement(scope, depth, flags) {
     const W = this.featureWeights;
     const nest = depth < 3;
@@ -1220,6 +1254,7 @@ export const featureMethods = {
       [W.match * 3, () => this.matchLet(scope, depth, flags)],
       [W.match, () => this.ifLet(scope, depth, flags)],
       [nest ? W.shared * 2 : 0, () => this.sharedStatement(scope, depth)],
+      [nest ? W.tables * 2 : 0, () => this.tableStatement(scope, depth)],
       [nest ? W.enums : 0, () => {
         // A statement match over a plain enum; arms may be missing.
         const x = this.int(scope, 2);
