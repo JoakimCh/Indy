@@ -10,6 +10,7 @@
 from types import Type, repr_type
 from ops import *
 from ir import Pos, X, Ins, Local, Func
+from sink import sink_values
 
 pub fn opens(op: i32) -> bool => op == OP_BLOCK or op == OP_LOOP or op == OP_IF
 
@@ -1205,4 +1206,8 @@ pub fn cleanup_function(f: Func, final, slots: bool)
     drop_zero_inits(f)
   drop_unused_locals(f)
   if final and slots
+    if sink_values(f)
+      if let body = peephole(f.body, dead_locals_of(f))
+        f.body = body
+      drop_unused_locals(f)
     coalesce_locals(f)

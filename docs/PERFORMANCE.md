@@ -12,7 +12,7 @@ The first two sections are written by their scripts, between the comments that m
 <!-- begin: bench_compare -->
 ## Hashes and ciphers against C
 
-Node v26.15.1 on linux x64, 2026-12-22. Every module compiles straight to V8's optimizing tier (`--no-liftoff`). Each kernel processes 1,048,576 bytes per call. Four builds of each kernel run in turn, so all see the same machine load, and each keeps the fastest of fifteen samples taken after a warmup:
+Node v26.15.1 on linux x64, 2026-12-22. Every module compiles straight to V8's optimizing tier (`--no-liftoff`). Each kernel processes 262,144 bytes per call. Four builds of each kernel run in turn, so all see the same machine load, and each keeps the fastest of fifteen samples taken after a warmup:
 
 - **Indy fast** is the default optimized build (`indy compile`).
 - **Indy small** is the build for small code (`indy compile --small`, or `optimize: "size"`).
@@ -24,44 +24,79 @@ Throughput in MB/s, higher is better. The fastest build of each kernel is in bol
 
 | Kernel | Indy fast | Indy small | C -O3 | C -Os |
 |---|---:|---:|---:|---:|
-| FNV-1a 32 | **855** | **856** | **855** | **853** |
-| CRC-32 | **1115** | **1124** | 1073 | 1076 |
-| MurmurHash3 x86_32 | **3115** | **3121** | 2359 | 2399 |
-| xxHash32 | **6652** | 6315 | **6653** | **6702** |
-| SipHash-2-4 | **2317** | **2325** | 2182 | 2169 |
-| MD5 | **475** | 461 | 401 | 415 |
-| SHA-1 | **434** | 320 | 293 | 281 |
-| SHA-256 | **260** | 210 | 185 | 182 |
-| SHA-512 | **414** | 334 | 296 | 288 |
-| SHA3-256 | 342 | 335 | **392** | 384 |
-| BLAKE2s-256 | **547** | 478 | 489 | 435 |
-| ChaCha20 | 545 | 544 | **551** | 490 |
-| AES-128-CTR | **286** | 279 | 229 | 229 |
+| FNV-1a 32 | **910** | **909** | **910** | **909** |
+| CRC-32 | **1374** | **1372** | 1302 | 1300 |
+| MurmurHash3 x86_32 | **3369** | **3384** | 2579 | 2584 |
+| xxHash32 | **7854** | **7857** | **7857** | **7829** |
+| SipHash-2-4 | **2722** | **2696** | 2444 | 2456 |
+| MD5 | **531** | **532** | 466 | 474 |
+| SHA-1 | **494** | 358 | 329 | 315 |
+| SHA-256 | **292** | 239 | 208 | 206 |
+| SHA-512 | **488** | 401 | 348 | 341 |
+| SHA3-256 | 459 | 453 | **477** | 467 |
+| BLAKE2s-256 | **637** | 535 | 551 | 489 |
+| ChaCha20 | **669** | 662 | **672** | 621 |
+| AES-128-CTR | **320** | 303 | 247 | 247 |
 
-Module size in bytes, lower is better; the smallest build of each kernel is in bold.
+Module size in bytes, lower is better; the smallest build of each is in bold.
 
 | Kernel | Indy fast | Indy small | C -O3 | C -Os |
 |---|---:|---:|---:|---:|
 | FNV-1a 32 | **169** | **169** | 573 | 405 |
-| CRC-32 | 539 | **506** | 1,076 | 792 |
-| MurmurHash3 x86_32 | **372** | **372** | 624 | 624 |
-| xxHash32 | **541** | **541** | 923 | 835 |
-| SipHash-2-4 | 806 | **779** | 1,166 | 1,045 |
-| MD5 | 1,552 | **966** | 1,785 | 1,598 |
-| SHA-1 | 4,475 | **922** | 2,211 | 1,307 |
-| SHA-256 | 6,723 | **1,325** | 2,747 | 1,677 |
-| SHA-512 | 9,423 | **1,839** | 4,380 | 2,246 |
-| SHA3-256 | 1,972 | **1,647** | 2,616 | 2,128 |
-| BLAKE2s-256 | 8,178 | **1,754** | 2,398 | 2,131 |
-| ChaCha20 | **1,382** | **1,382** | 1,917 | 1,463 |
-| AES-128-CTR | 3,750 | **1,767** | 2,752 | 2,517 |
+| CRC-32 | 531 | **504** | 1,076 | 792 |
+| MurmurHash3 x86_32 | **366** | **366** | 624 | 624 |
+| xxHash32 | **539** | **539** | 923 | 835 |
+| SipHash-2-4 | 706 | **697** | 1,166 | 1,045 |
+| MD5 | 1,528 | **950** | 1,785 | 1,598 |
+| SHA-1 | 4,445 | **902** | 2,211 | 1,307 |
+| SHA-256 | 5,989 | **1,269** | 2,747 | 1,677 |
+| SHA-512 | 8,497 | **1,783** | 4,380 | 2,246 |
+| SHA3-256 | 1,856 | **1,599** | 2,616 | 2,128 |
+| BLAKE2s-256 | 6,350 | **1,536** | 2,398 | 2,131 |
+| ChaCha20 | 1,281 | **1,200** | 1,917 | 1,463 |
+| AES-128-CTR | 3,625 | **1,755** | 2,752 | 2,517 |
 
-Each Indy build against each C build, as the geometric mean over the kernels of Indy's time, or bytes, divided by C's. 1.00× is a tie, and below 1.00× Indy is faster, or smaller.
+Each Indy build against each C build, as the geometric mean of Indy's time, or bytes, divided by C's. 1.00× is a tie, and below 1.00× Indy is faster, or smaller.
 
 | | Time vs C -O3 | Time vs C -Os | Bytes vs C -O3 | Bytes vs C -Os |
 |---|---:|---:|---:|---:|
-| Indy fast | 0.87× | 0.85× | 0.99× | 1.28× |
-| Indy small | 0.94× | 0.92× | 0.54× | 0.70× |
+| Indy fast | 0.86× | 0.84× | 0.93× | 1.20× |
+| Indy small | 0.92× | 0.90× | 0.52× | 0.67× |
+
+### Programs against C
+
+The same four builds of programs of other kinds: copying bytes, reading bits, arithmetic with `f64`, comparing and swapping. Milliseconds per run, lower is better.
+
+| Kernel | Indy fast | Indy small | C -O3 | C -Os |
+|---|---:|---:|---:|---:|
+| LZ4 decompress, 1 MB of text | 0.914 | 0.909 | **0.881** | 0.924 |
+| Inflate, 1 MB of text | 2.14 | 2.08 | 2.46 | **1.94** |
+| N-body, 10,000 steps | **0.427** | 0.539 | 0.468 | 0.463 |
+| N-body with structs | **0.440** | **0.440** | 0.470 | 0.463 |
+| Matrix multiply, 200 × 200 | **3.50** | 5.35 | 3.60 | 4.06 |
+| Quicksort, 100,000 numbers | **5.35** | 5.48 | 5.43 | 5.47 |
+| Edit distance, 2 × 2,000 letters | 4.09 | 4.05 | **3.87** | **3.87** |
+
+Module size in bytes, lower is better; the smallest build of each is in bold.
+
+| Kernel | Indy fast | Indy small | C -O3 | C -Os |
+|---|---:|---:|---:|---:|
+| LZ4 decompress, 1 MB of text | 639 | **587** | 1,258 | 886 |
+| Inflate, 1 MB of text | 4,386 | **2,707** | 5,815 | 2,998 |
+| N-body, 10,000 steps | 4,494 | 1,919 | 2,740 | **1,767** |
+| N-body with structs | **1,630** | **1,630** | 2,748 | 1,775 |
+| Matrix multiply, 200 × 200 | 590 | **364** | 881 | 572 |
+| Quicksort, 100,000 numbers | **719** | **719** | 911 | 902 |
+| Edit distance, 2 × 2,000 letters | **371** | **371** | 778 | 604 |
+
+Each Indy build against each C build, as the geometric mean of Indy's time, or bytes, divided by C's. 1.00× is a tie, and below 1.00× Indy is faster, or smaller.
+
+| | Time vs C -O3 | Time vs C -Os | Bytes vs C -O3 | Bytes vs C -Os |
+|---|---:|---:|---:|---:|
+| Indy fast | 0.96× | 0.98× | 0.71× | 1.03× |
+| Indy small | 1.06× | 1.07× | 0.54× | 0.79× |
+
+N-body is there twice. The first keeps the bodies in linear memory, as the C does; the second has an Indy struct for each, against the same C.
 
 ### What lets Indy keep up
 
@@ -72,11 +107,17 @@ Each Indy kernel is written in plain Indy, and the C twin in plain portable C. N
 - **`const` arrays.** Round constants and S-boxes are immutable tables, stored in linear memory in the narrowest width that holds every entry, as C stores them. When the index is known, the entry is folded into a literal. When the compiler can prove the index in range, as with a loop counter or a masked value, the read is a single load; otherwise one compare guards it.
 - **`mut` parameters.** A quarter round or mixing step can update the caller's locals directly. An optimized build copies a small one into the call site, so 16 cipher words stay in Wasm locals instead of an array.
 - **Full unrolling.** A `for` loop with constant bounds is copied once per step when the counter selects a table entry, a view slot, or an address. Then table reads become literals and addresses become fixed instruction offsets.
+- **Unrolling as far as the variables rotate.** The rounds of a hash hand their variables on: `h = g`, `g = f` and so on. After as many rounds as there are variables, each is back in its place, so the body is copied that many times, the moves go away, and the loop stays. SHA-256 is as fast this way as unrolled in full, at half the size.
+- **Two passes at a time.** A loop with bounds known only at run time does two passes per turn when they do not wait for each other, as in the inner loop of a matrix multiply. A last one over is done after it.
+- **Moving work out of loops.** In `c[i * n + j]`, a loop over `j` never changes `i * n * 8`, so that goes in a local before the loop. It took a quarter off the matrix multiply.
+- **Working values out where they are used.** `let d = c ^ rotl(e, 1)` runs right before the first use of `d`, not where it is written, when nothing in between can tell. Fewer values wait at one time, so more of them stay in registers. It made SHA-3 a third faster and BLAKE2s a fifth smaller.
 - **Address folding.** A constant part of an address, such as `base + 16`, moves into the load or store instruction's offset. An index cut from a word, `te[(x >> 16) & 255]`, takes the entry size into its shift and mask, `(x >> 14) & 1020`, as Clang does.
 - **Bit algebra.** `(a & b) ^ (a & c)` reads `a` once, as `a & (b ^ c)`, which takes an operation out of every SHA-2 round and SHA-1's middle twenty.
 - **Rotated loops.** `while` and `for` test the condition at the bottom, which saves a branch per iteration.
 - **Cleanup after inlining and unrolling.** A counter that unrolling made constant folds into the code around it, so `if i & 3 == 0` in an unrolled loop disappears where it is false. Values nobody reads, code that cannot run, blocks nothing branches to, and unused locals are dropped. Locals whose values are never live at the same time share one slot, so an unrolled SHA-256 needs 14 locals rather than hundreds.
 - **Inlining.** Small functions are copied into their callers. A function called from one place moves there and is dropped, unless it is large and that place is a loop, where V8 runs the call faster.
+
+Clang can prove that two arrays in linear memory never overlap, which Indy cannot, as a view is only an address. Where it matters, read the value into a variable before the loop.
 
 Before these changes, SHA-3 took 3.7× as long as C, BLAKE2s 2.5×, and ChaCha20 4.5×. Where the fast build runs ahead, as on SHA-1, SHA-256 and BLAKE2s, it has unrolled round loops that Clang keeps rolled; the cost is size. The small build unrolls no loops, and copies a function into its callers only where that makes the module smaller, or where the function is small and the call sits in a loop: there a call costs more time than the copy costs bytes. All four builds run on the same V8 backend, so the differences come from the Wasm each compiler hands it.
 

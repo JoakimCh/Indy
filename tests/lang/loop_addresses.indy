@@ -1,0 +1,72 @@
+# Loops over memory: parts of an address that stay the same go before the
+# loop, two passes go together where they can, and values move to where they
+# are used. The results stay those of the code as written.
+memory 1
+
+fn show(from, n: i32)
+  let ints = view_i32(from)
+  let out = List[i32]()
+  for i in 0..n
+    out.push(ints[i])
+  print(out)
+
+# Each row is the one before it, plus its number.
+fn rows(at, n: i32)
+  let a = view_i32(at)
+  for i in 0..n
+    a[i] = i
+  for row in 1..n
+    for i in 0..n
+      a[row * n + i] = a[(row - 1) * n + i] + row
+
+# The variable moves on between the name and its use.
+fn moves_on(at, n, m: i32)
+  let a = view_i32(at)
+  mut b = 1
+  for i in 0..n
+    let was = b + 2
+    b += 3
+    a[was * 2 + m * n] = was
+    a[b * 2 + 1 + m * n] = b
+
+# Each pass reads what the one before it wrote.
+fn runs_on(at, n, m: i32)
+  let a = view_i32(at)
+  for i in 0..n
+    a[m * 2 + i + 1] = a[m * 2 + i] * 2 + 1
+
+# A read stays before the write that changes it.
+fn swaps(at, n: i32)
+  let a = view_i32(at)
+  for i in 0..n
+    let first = a[i * 2]
+    let second = a[i * 2 + 1]
+    a[i * 2] = second
+    a[i * 2 + 1] = first
+
+# Bounds at the ends of the range of an i32, with no pass, one, two and three.
+fn bounds(at: i32, from, to: i32) -> i32
+  let a = view_i32(at)
+  a[0] = 0
+  for i in from..to
+    store_i32(at, load_i32(at) + (i & 7) + 100)
+  a[0]
+
+fn one_or_zero(a, b: i32) -> i32
+  (if a < b then 1 else 0) * 10 + (if a == b or a > 5 then 0 else 1)
+
+export fn main()
+  rows(1024, 4)
+  show(1024, 16)
+  memory_fill(1024, 0, 512)
+  moves_on(1024, 3, 1)
+  show(1024, 28)
+  memory_fill(1024, 0, 512)
+  runs_on(1024, 5, 2)
+  show(1024, 11)
+  swaps(1024, 5)
+  show(1024, 11)
+  let most = 2147483647, least = -2147483648
+  print([bounds(1024, most, least), bounds(1024, most - 1, most), bounds(1024, most - 2, most), bounds(1024, most - 3, most)].to_list())
+  print([bounds(1024, least, least), bounds(1024, least, least + 1), bounds(1024, least, least + 2), bounds(1024, least, least + 3)].to_list())
+  print([one_or_zero(1, 2), one_or_zero(2, 2), one_or_zero(9, 10), one_or_zero(3, 1)].to_list())

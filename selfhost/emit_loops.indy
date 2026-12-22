@@ -19,6 +19,9 @@ pub const UNROLL_MAX_TRIPS = 64
 # `for x in [a, b, c]` over up to this many values makes no array.
 const LOOSE_VALUES = 4
 pub const UNROLL_BUDGET = 8000
+# A loop whose passes do not wait for each other does two at a time if its
+# body is no bigger than this.
+const PAIR_MAX_SIZE: i64 = 60
 
 # ---- Walking the tree
 
@@ -375,6 +378,91 @@ fn try_unroll_range(stmt: Node, st: St, cx: Cx) -> bool
   restore_binding(st, stmt.name, saved)
   true
 
+# Whether an expression only calculates and reads: no call of a function of
+# the program, and nothing with a body of its own.
+fn is_plain_work(n: Node?, st: St) -> bool
+  let Some(x) = n else return true
+  st.env.subscript_as_index(x)
+  match x.kind
+    IntLit, FloatLit, BoolLit, Ident => true
+    Binary, Unary, Index => children(x).all(fn(y) => is_plain_work(y, st))
+    Call
+      if x.callee().kind != K.Ident or st.ctx.funcs.has(x.callee().name) or st.env.types.has(x.callee().name)
+        return false
+      x.list.all(fn(y) => is_plain_work(y, st))
+    _ => false
+
+# Whether each pass of a loop works on memory of its own, from the counter
+# and from what the loop does not change.
+fn passes_stand_alone(stmt: Node, st: St) -> bool
+  let block = stmt.b.unwrap()
+  let own = Set[string]()
+  for s in block.list
+    match s.kind
+      Let
+        if s.name.len == 0 or s.flag or not is_plain_work(s.a, st)
+          return false
+        own.add(s.name)
+      Assign, Update
+        st.env.subscript_as_index(s.target())
+        if s.target().kind != K.Index or not is_plain_work(s.a, st) or not is_plain_work(s.b, st)
+          return false
+      ExprStmt
+        let e = s.a.unwrap()
+        if e.kind != K.Call or not is_plain_work(e, st)
+          return false
+      _ => return false
+  ast_size(block, st, Set()) <= PAIR_MAX_SIZE and indexes_with(block.list, counter_names(block.list, stmt.name), st)
+
+# Does two passes at a time, and the last one alone if there is one over.
+# The counter and the end are known to be in order here.
+fn emit_pairs(stmt: Node, st: St, cx: Cx, slice_range: SliceFacts?, idx, end_local: i32)
+  let body = st.body
+  let last = st.add_local("$last\{st.locals.len}", Type.I32, false, 0)
+  body.get(end_local)
+  body.i32(1)
+  body.op("i32.sub")
+  body.set(last)
+  let pass_with = fn(at: i32)
+    if let r = slice_range
+      r.index_local = at
+    emit_for_body(stmt, st, cx, slice_range, 0)
+  let test = fn(op: string, depth: i32)
+    body.get(idx)
+    body.get(last)
+    body.op(op)
+    body.br_if(depth)
+  body.block(null)
+  st.push_label()
+  test("i32.ge_s", 0)
+  body.loop()
+  st.push_label()
+  pass_with(idx)
+  # A local of its own, since what is known of one is not true of the other.
+  let saved = save_binding(st, stmt.name)
+  let second = st.add_local(stmt.name, Type.I32, false, stmt.span)
+  st.mark_loop_var(stmt.name)
+  st.env.types[stmt.name] = Type.I32
+  if st.non_neg_locals.has(idx)
+    st.non_neg_locals.add(second)
+  body.get(idx)
+  body.i32(1)
+  body.op("i32.add")
+  body.set(second)
+  pass_with(second)
+  restore_binding(st, stmt.name, saved)
+  body.get(idx)
+  body.i32(2)
+  body.op("i32.add")
+  body.set(idx)
+  test("i32.lt_s", 0)
+  body.end()
+  st.pop_label()
+  body.end()
+  st.pop_label()
+  test("i32.gt_s", 0)
+  pass_with(idx)
+
 pub fn emit_for_range(stmt: Node, st: St, cx: Cx)
   let env = st.env
   let body = st.body
@@ -419,6 +507,12 @@ pub fn emit_for_range(stmt: Node, st: St, cx: Cx)
     body.get(end_local)
     body.op("i32.ge_s")
     body.br_if(0)
+    if not st.tools.small and passes_stand_alone(stmt, st)
+      emit_pairs(stmt, st, cx, slice_range, idx, end_local)
+      body.end()
+      st.pop_label()
+      restore_binding(st, stmt.name, saved)
+      return
   body.loop()
   st.push_label()
   if not rotate

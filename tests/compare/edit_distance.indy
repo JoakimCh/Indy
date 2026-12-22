@@ -24,7 +24,7 @@ export fn run(len: i32)
     for j in 0..n
       let up = row[j + 1]
       let change = corner + (if a[i] != b[j] then 1 else 0)
-      let best = min(change, min(up, left) + 1)
+      let best = min(min(change, up + 1), left + 1)
       row[j + 1] = best
       left = best
       corner = up

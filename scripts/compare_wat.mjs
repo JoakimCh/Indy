@@ -17,8 +17,9 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { compile } from "../src/indy.js";
-import { CASES, C_FLAGS, buildC, compareDir, root, toWat } from "./compare/cases.mjs";
+import { CASES as HASHES, PROGRAMS, C_FLAGS, buildC, compareDir, root, toWat } from "./compare/cases.mjs";
 
+const CASES = [...HASHES, ...PROGRAMS];
 const args = process.argv.slice(2);
 const option = (name) => {
   const i = args.indexOf(name);

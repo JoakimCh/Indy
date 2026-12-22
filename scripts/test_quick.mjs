@@ -29,6 +29,7 @@ const SUITES = [
   // What the usual mix has too little of.
   ["fuzz_focus", "scripts/test_fuzz.mjs", "--seeds", "40", "--jobs", "1", "--focus", "panics,slices,shared,tables"],
   ["struct_fuzz", "scripts/test_struct_fuzz.mjs"],
+  ["loop_fuzz", "scripts/test_loop_fuzz.mjs"],
   ["wrap_fuzz", "scripts/test_wrap_fuzz.mjs", "--jobs", "1"],
   ["const_fuzz", "scripts/test_const_fuzz.mjs", "--jobs", "1"],
   ["lang", "scripts/test_lang.mjs"],

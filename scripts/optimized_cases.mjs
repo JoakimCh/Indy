@@ -205,6 +205,47 @@ export fn run(p: i32) -> i32
     gone: ["i32.ge_s", "i32.le_s"],
   },
   {
+    name: "1 or 0 for a comparison",
+    source: `export fn run(n, m: i32) -> i32
+  n + (if n != m then 1 else 0)`,
+    gone: ["if", "else"],
+    never: ["select"],
+  },
+  {
+    name: "the part of an address that a loop never changes",
+    source: `memory 1
+
+export fn run(n, m: i32)
+  let a = view_f64(1024)
+  mut j = 0
+  while j < n
+    a[m * n + j] = sqrt(a[m * n + j + 1])
+    j += 1`,
+    gone: [],
+    times: { "i32.mul": 1 },
+  },
+  {
+    name: "two passes at a time",
+    source: `memory 1
+
+export fn run(n: i32)
+  let a = view_f64(1024)
+  for i in 0..n
+    a[i] = a[i] * 0.5`,
+    gone: [],
+    times: { "f64.mul": 3 },
+  },
+  {
+    name: "values worked out where they are used",
+    source: `export fn run(a, b: i32) -> i32
+  let x = a * 3 + b
+  let y = b * 5 ^ a
+  let z = (a | b) - 7
+  z ^ x & y`,
+    gone: ["local.set"],
+    never: ["local.tee $x", "local.tee $y", "local.tee $z"],
+  },
+  {
     name: "a value that nothing reads",
     source: `export fn run(n: i32) -> i32
   let waste = n * n

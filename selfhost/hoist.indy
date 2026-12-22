@@ -1,0 +1,279 @@
+# Work that a loop would repeat, done once before it.
+#
+# A calculation on locals that the loop never sets has the same result on
+# every pass, so it goes before the outermost loop where that holds. In an
+# address the parts are told apart first: of (i * n + j) * 8 + 4096, a loop
+# over j keeps i * n * 8 in a local and adds j * 8 to it. (Adding and
+# multiplying i32 wraps, so the order makes no difference.)
+from types import Type
+from ops import *
+from ir import Ins, Local, Func
+from cleanup import x_int, int_ins
+
+# What an operation counts for. One i32 operation alone is not worth a local,
+# but a multiplication is.
+const
+  CHEAP = 1
+  MULTIPLY = 3
+  COSTLY = 4
+
+# A value on the stack, worked out by the instructions from start up to end:
+# the sum of a part that some loop never changes, a part that changes, and a
+# constant. Only an i32 has more than one of these.
+struct Val
+  start, end: i32
+  still: List[Ins] = []
+  # Which of the open loops still can go before.
+  level: i32 = 0
+  cost: i32 = 0
+  moving: List[Ins] = []
+  k: i32 = 0
+  # Whether a part of moving has already been put before a loop.
+  changed: bool = false
+
+struct Hoister
+  func: Func
+  body: List[Ins]
+  # Where each local is set, and where each construct ends.
+  sets: Map[i32, List[i32]] = Map()
+  ends: Map[i32, i32] = Map()
+  # Where the loops open here begin, and how many are outside the innermost
+  # if. What is done under a condition does not leave it.
+  loops: List[i32] = []
+  floor: i32 = 0
+  # What goes before each loop, and the local that holds each piece of it.
+  before: Map[i32, List[Ins]] = Map()
+  made: Map[string, i32] = Map()
+  # The code to put in the place of what starts here, and where that ends.
+  edits: Map[i32, (List[Ins], i32)] = Map()
+
+# What a pure operation costs, or 0 for any other.
+fn cost_of(op: i32) -> i32
+  if op in [OP_I32_MUL, OP_I64_MUL]
+    return MULTIPLY
+  if op in OP_I32_DIV_S..=OP_I32_REM_U or op in OP_I64_DIV_S..=OP_I64_REM_U or op == OP_I32_REINTERPRET_F32 or op == OP_I64_REINTERPRET_F64
+    return 0
+  if op in OP_F32_ABS..=OP_F64_SQRT or op in OP_F32_CONVERT_I32_S..=OP_F64_PROMOTE_F32 or op in OP_F32_ADD..=OP_F64_COPYSIGN
+    return COSTLY
+  if op in OP_I32_CLZ..=OP_I64_POPCNT or op in OP_I32_WRAP_I64..=OP_I64_EXTEND_I32_U or op in OP_I32_ADD..=OP_I64_ROTR
+    return CHEAP
+  0
+
+fn is_unary(op: i32) -> bool => op < OP_I32_EQ
+
+# The type of the value that op leaves.
+fn result_of(op: i32) -> Type
+  if op in OP_F32_ABS..=OP_F32_SQRT or op in OP_F32_CONVERT_I32_S..=OP_F32_DEMOTE_F64 or op in OP_F32_ADD..=OP_F32_COPYSIGN
+    return Type.F32
+  if op in OP_F64_ABS..=OP_F64_SQRT or op in OP_F64_CONVERT_I32_S..=OP_F64_PROMOTE_F32 or op in OP_F64_ADD..=OP_F64_COPYSIGN
+    return Type.F64
+  if op in OP_I64_CLZ..=OP_I64_POPCNT or op in [OP_I64_EXTEND_I32_S, OP_I64_EXTEND_I32_U] or op in OP_I64_ADD..=OP_I64_ROTR
+    return Type.I64
+  Type.I32
+
+fn key_of(start: i32, code: List[Ins]) -> string
+  mut key = "\{start}"
+  for ins in code
+    key += match ins.x
+      Int(v) => " \{ins.op}:\{v}"
+      Num(v) => " \{ins.op}:\{v.to_bits()}"
+      _ => " \{ins.op}:\{ins.a}"
+  key
+
+# Puts code before the loop at this level; reading the local gives its value.
+fn Hoister.keep(self, code: List[Ins], level: i32) -> Ins
+  let start = self.loops[level]
+  let key = key_of(start, code)
+  let local = self.made.find(key) ?? self.func.all_locals.len
+  if not self.made.has(key)
+    self.made[key] = local
+    self.func.all_locals.push(Local("$still\{local}", result_of(code[code.len - 1].op)))
+    if not self.before.has(start)
+      self.before[start] = List()
+    self.before[start].extend(code)
+    self.before[start].push(Ins(OP_LOCAL_SET, local))
+  Ins(OP_LOCAL_GET, local)
+
+fn add_const(code: List[Ins], k: i32)
+  if k != 0
+    code.push(int_ins(OP_I32_CONST, i64(k), null))
+    code.push(Ins(OP_I32_ADD))
+
+# The code for a value that goes no further as a sum. v.changed says whether
+# it is other code than was there.
+fn Hoister.settle(self, v: Val) -> List[Ins]
+  let worth = v.cost > 0 and (v.moving.len > 0 or v.cost > CHEAP) and v.level < self.loops.len
+  if not worth and not v.changed
+    return self.body.slice(v.start, v.end)
+  v.changed = true
+  let out = List[Ins]()
+  if worth
+    out.push(self.keep(v.still, v.level))
+  else
+    out.extend(v.still)
+  if v.moving.len > 0
+    out.extend(v.moving)
+    if v.still.len > 0
+      out.push(Ins(OP_I32_ADD))
+  add_const(out, v.k)
+  out
+
+fn Hoister.finish(self, v: Val)
+  let code = self.settle(v)
+  if v.changed
+    self.edits[v.start] = (code, v.end)
+
+# The part that stays the same, with its constant.
+fn whole(v: Val) -> List[Ins]
+  let out = v.still.copy()
+  if out.len == 0
+    out.push(int_ins(OP_I32_CONST, i64(v.k), null))
+  else
+    add_const(out, v.k)
+  out
+
+fn joined(a, b: List[Ins], op: Ins) -> List[Ins]
+  if a.len == 0 or b.len == 0
+    return if a.len == 0 then b else a
+  let out = a.copy()
+  out.extend(b)
+  out.push(op)
+  out
+
+fn is_const(v: Val) -> bool => v.still.len == 0 and v.moving.len == 0
+
+fn Hoister.get(self, i: i32) -> Val
+  let ins = self.body[i]
+  let set_at = self.sets.find(ins.a) ?? List[i32]()
+  for level in self.floor..self.loops.len
+    let start = self.loops[level]
+    if not set_at.any(fn(at) => at > start and at < self.ends[start])
+      return Val(i, i + 1, still: [ins], level: level)
+  mut last = -1
+  for at in set_at
+    if at < i
+      last = at
+  if let Some((of, k)) = self.offset_at(last, i)
+    # (Only used if the sum it is part of gets rid of something.)
+    return Val(i, i + 1, moving: [Ins(OP_LOCAL_GET, of)], k: k)
+  Val(i, i + 1, moving: [ins])
+
+# If what is set at `at` is another local and a constant, which the other
+# local still has at i, those two.
+fn Hoister.offset_at(self, at, i: i32) -> (i32, i32)?
+  if at < 3 or self.body[at].op != OP_LOCAL_SET or self.body[at - 1].op != OP_I32_ADD or self.body[at - 2].op != OP_I32_CONST or self.body[at - 3].op != OP_LOCAL_GET
+    return null
+  # In the same code, with nothing between that opens or closes.
+  for j in at..i
+    if self.body[j].op in [OP_BLOCK, OP_LOOP, OP_IF, OP_ELSE, OP_END, OP_TRY_TABLE]
+      return null
+  let of = self.body[at - 3].a
+  if (self.sets.find(of) ?? List[i32]()).any(fn(s) => s >= at and s < i)
+    return null
+  Some((of, i32(x_int(self.body[at - 2]))))
+
+fn Hoister.binary(self, a, b: Val, ins: Ins, end: i32) -> Val
+  let op = ins.op
+  let level = max(a.level, b.level)
+  if op == OP_I32_ADD
+    let both = a.still.len > 0 and b.still.len > 0
+    return Val(a.start, end, joined(a.still, b.still, ins), level, a.cost + b.cost + (if both then CHEAP else 0), joined(a.moving, b.moving, ins), a.k + b.k, a.changed or b.changed)
+  if op == OP_I32_SUB and is_const(b)
+    return Val(..a, end: end, k: a.k - b.k)
+  if (op == OP_I32_MUL or op == OP_I32_SHL) and is_const(b)
+    # Each part times the constant.
+    let by = fn(code: List[Ins]) -> List[Ins]
+      if code.len == 0
+        return code
+      let out = code.copy()
+      out.push(int_ins(OP_I32_CONST, i64(b.k), null))
+      out.push(ins)
+      out
+    return Val(a.start, end, by (a.still), a.level, a.cost + (if a.still.len > 0 then CHEAP else 0), by (a.moving), if op == OP_I32_MUL then a.k * b.k else a.k << b.k, a.changed)
+  if a.moving.len == 0 and b.moving.len == 0
+    let code = whole(a)
+    code.extend(whole(b))
+    code.push(ins)
+    return Val(a.start, end, code, level, a.cost + b.cost + cost_of(op))
+  let code = self.settle(a)
+  code.extend(self.settle(b))
+  code.push(ins)
+  Val(a.start, end, moving: code, changed: a.changed or b.changed)
+
+fn Hoister.unary(self, a: Val, ins: Ins, end: i32) -> Val
+  if a.moving.len == 0
+    let code = whole(a)
+    code.push(ins)
+    return Val(a.start, end, code, a.level, a.cost + cost_of(ins.op))
+  let code = self.settle(a)
+  code.push(ins)
+  Val(a.start, end, moving: code, changed: a.changed)
+
+pub fn hoist_still_values(f: Func)
+  let body = f.body
+  if not body.any(fn(ins) => ins.op == OP_LOOP)
+    return
+  let h = Hoister(f, body)
+  let open = List[i32]()
+  for i, ins in body
+    if ins.op in [OP_BLOCK, OP_LOOP, OP_IF, OP_TRY_TABLE]
+      open.push(i)
+    elif ins.op == OP_END and open.len > 0
+      h.ends[open.pop()] = i
+    elif ins.op in [OP_LOCAL_SET, OP_LOCAL_TEE]
+      if not h.sets.has(ins.a)
+        h.sets[ins.a] = List()
+      h.sets[ins.a].push(i)
+  # The values on the stack that are known, the last on top. Each begins
+  # where the one before it ends.
+  let stack = List[Val]()
+  # For each open construct, the floor outside it.
+  let floors = List[i32]()
+  open.clear()
+  for i, ins in body
+    let op = ins.op
+    let cost = cost_of(op)
+    if h.loops.len > 0 and op == OP_LOCAL_GET
+      stack.push(h.get(i))
+      continue
+    if op == OP_I32_CONST
+      stack.push(Val(i, i + 1, k: i32(x_int(ins)), level: h.floor))
+      continue
+    if op in [OP_I64_CONST, OP_F32_CONST, OP_F64_CONST]
+      stack.push(Val(i, i + 1, still: [ins], level: h.floor))
+      continue
+    if cost > 0 and h.loops.len > 0 and stack.len >= (if is_unary(op) then 1 else 2)
+      let b = stack.pop()
+      if is_unary(op)
+        stack.push(h.unary(b, ins, i + 1))
+      else
+        stack.push(h.binary(stack.pop(), b, ins, i + 1))
+      continue
+    for v in stack
+      h.finish(v)
+    stack.clear()
+    if op in [OP_BLOCK, OP_LOOP, OP_IF, OP_TRY_TABLE]
+      open.push(i)
+      floors.push(h.floor)
+      if op == OP_LOOP
+        h.loops.push(i)
+      elif op == OP_IF
+        h.floor = h.loops.len
+    elif op == OP_END and open.len > 0
+      if body[open.pop()].op == OP_LOOP
+        h.loops.pop()
+      h.floor = floors.pop()
+  if h.made.len == 0
+    return
+  let out = List[Ins]()
+  mut i = 0
+  while i < body.len
+    if let more = h.before.find(i)
+      out.extend(more)
+    if let Some((code, end)) = h.edits.find(i)
+      out.extend(code)
+      i = end
+      continue
+    out.push(body[i])
+    i += 1
+  f.body = out

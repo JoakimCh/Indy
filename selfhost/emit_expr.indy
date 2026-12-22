@@ -924,6 +924,12 @@ fn emit_if_expr(expr: Node, t: Type, env: Env, st: St)
   let result: Type? = if t == Type.Void then null else t
   let yes = expr.then_node()
   if result != null and let no = expr.else_node()
+    if st.tools.optimize and t in [Type.I32, Type.U32] and is_test(expr.cond()) and let a = const_value(yes, env, st) and let b = const_value(no, env, st) and a + b == 1 and a * b == 0
+      # 1 or 0 for yes or no is the test itself.
+      emit_expr(expr.cond(), env, st)
+      if a == 0
+        body.op("i32.eqz")
+      return
     if st.tools.optimize and is_cheap(yes, 0) and is_cheap(no, 0) and (is_numeric(t) or t == Type.Bool)
       # Both sides are cheap and cannot trap: compute both, pick one.
       emit_choice(expr.cond(), yes, no, t, env.is_pure(expr.cond()) or (st.is_fixed(yes) and st.is_fixed(no)), env, st)
@@ -937,6 +943,12 @@ fn emit_if_expr(expr: Node, t: Type, env: Env, st: St)
     emit_expr(no, env, st, result)
   body.end()
   st.pop_label()
+
+# Whether a bool is worked out here, as 0 or 1. (One from outside may be any number.)
+fn is_test(e: Node) -> bool
+  if e.kind == K.Binary
+    return e.op in ["==", "!=", "<", "<=", ">", ">="] or (e.op in ["and", "or"] and is_test(e.left()) and is_test(e.right()))
+  e.kind == K.Unary and e.op == "not"
 
 fn emit_match_expr(expr: Node, t: Type, env: Env, st: St)
   let body = st.body
