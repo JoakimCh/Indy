@@ -210,7 +210,8 @@ pub struct St
   local_index: Map[string, i32] = Map()
   mutable_locals: Map[string, bool] = Map()
   body: Code = Code()
-  label_stack: List[string] = []
+  # The constructs something branches out of, as how many were open with it.
+  label_stack: List[i32] = []
   loops: List[LoopInfo] = []
   # Expressions already in a local, by node id.
   hoisted: Map[i32, i32] = Map()
@@ -261,11 +262,12 @@ pub fn St.mark_loop_var(self, name: string)
 
 pub fn St.push(self, i: Ins) => self.body.push(i)
 
-pub fn St.push_label(self, kind: string) => self.label_stack.push(kind)
+# Names the construct just opened, so that something may branch out of it.
+pub fn St.push_label(self) => self.label_stack.push(self.body.open)
 
 pub fn St.pop_label(self) => self.label_stack.pop()
 
-pub fn St.branch_depth(self, target_idx: i32) -> i32 => self.label_stack.len - 1 - target_idx
+pub fn St.branch_depth(self, target_idx: i32) -> i32 => self.body.open - self.label_stack[target_idx]
 
 pub fn St.scope_now(self) -> Scope
   Scope(copy_types(self.env.types), copy_ints(self.local_index), copy_bools(self.mutable_locals), self.ctx.current_module, self.ctx.scope)

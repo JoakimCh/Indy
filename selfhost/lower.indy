@@ -147,7 +147,7 @@ pub fn lower_function_once(f: FnNode, ctx: Ctx, tools: Tools, boxed_names: Set[s
         body.set(tail.acc)
       tail.params = param_types
       body.loop()
-      st.push_label("tail")
+      st.push_label()
       tail.label_idx = st.label_stack.len - 1
       st.tail = tail
   let names = List[string]()
@@ -276,7 +276,7 @@ fn St.expand_body(self, name: string, block: Node, bindings: List[Bound], result
       r.push(self.add_local("$\{name}.result\{self.locals.len}", if ref_needs_init(t) then as_nullable(t) else t, true, 0))
     result = r
   self.body.block(null)
-  self.push_label("inline")
+  self.push_label()
   self.inline_return = InlineReturn(self.label_stack.len - 1, result)
   let names = List[string]()
   for b in bindings

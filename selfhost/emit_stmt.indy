@@ -494,7 +494,7 @@ fn emit_stmt_code(stmt: Node, st: St, cx: Cx) -> bool
         err("if condition must be bool", cond.span)
       st.emit(cond)
       body.if_(null)
-      st.push_label("if")
+      st.push_label()
       # The last statement of a function can be an indented if: each
       # branch's last line then gives the function's result.
       let then_returns = st.check_block(stmt.then_node(), cx.expected_return, [], cx.implicit_result)
@@ -807,7 +807,7 @@ fn emit_if_let(stmt: Node, st: St, cx: Cx) -> bool
   body.op("ref.is_null")
   body.op("i32.eqz")
   body.if_(null)
-  st.push_label("if")
+  st.push_label()
   let saved = save_binding(st, stmt.name)
   let bind_storage = if ref_needs_init(inner) then as_nullable(inner) else inner
   let bind_idx = st.add_local(stmt.name, bind_storage, false, stmt.span)
@@ -836,7 +836,7 @@ fn emit_match(stmt: Node, st: St, cx: Cx) -> bool
     emit_jump_match(plan, tmp, subject, null, st, fn(arm) => arm_block(arm, tmp, subject, st, cx, all))
     return covers_or_warns(stmt, subject, ctx) and all.on
   body.block(null)
-  st.push_label("match")
+  st.push_label()
   let all = Flag(true)
   for arm in stmt.list
     if arm.a == null and any_catch_all(arm.list)
@@ -845,7 +845,7 @@ fn emit_match(stmt: Node, st: St, cx: Cx) -> bool
       break
     if arm.a != null
       body.block(null)
-      st.push_label("arm")
+      st.push_label()
       let returns = with_tested_arm(arm, tmp, subject, st.label_stack.len - 1, env, st, fn(e) => arm_body(arm, st, cx))
       all.on = all.on and returns
       # exit match
@@ -855,7 +855,7 @@ fn emit_match(stmt: Node, st: St, cx: Cx) -> bool
       continue
     emit_arm_test(arm, tmp, subject, st)
     body.if_(null)
-    st.push_label("if")
+    st.push_label()
     arm_block(arm, tmp, subject, st, cx, all)
     # exit match
     body.br(1)
@@ -1353,7 +1353,7 @@ pub fn emit_tail_return(expr: Node, st: St, cx: Cx) -> bool
     st.ty(expr, cx.expected_return)
     st.emit(expr.cond())
     body.if_(null)
-    st.push_label("if")
+    st.push_label()
     tail_side(expr.then_node(), st, cx)
     body.else_()
     tail_side(expr.c.unwrap(), st, cx)
@@ -1404,7 +1404,7 @@ pub fn emit_branched_return(expr: Node, st: St, cx: Cx) -> bool
   let body = st.body
   st.emit(expr.cond())
   body.if_(null)
-  st.push_label("if")
+  st.push_label()
   branched_side(expr.then_node(), st, cx)
   body.else_()
   branched_side(expr.c.unwrap(), st, cx)

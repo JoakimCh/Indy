@@ -1,0 +1,43 @@
+# x? leaves the function it is written in, also when the function was expanded
+# into its caller because it takes a lambda, and wherever in an expression it is.
+
+fn alone(one: fn(i32) -> i32?) -> i32?
+  mut n = 0
+  while n < 3
+    n += 1
+    one(n)?
+    print("went on \{n}")
+  n
+
+fn ands(one: fn() -> i32?, c: bool) -> i32?
+  if c and one()? > 1
+    return 5
+  8
+
+fn elses(one: fn() -> i32?, k: i32?) -> i32?
+  let x = k ?? one()?
+  x + 1
+
+fn says(one: fn() -> i32?, c: bool) -> i32?
+  assert(c, "got \{one()?}")
+  8
+
+fn text(one: fn() -> Result[i32, string]) -> Result[string, string]
+  for i in 0..3
+    let s = "\{i} \{one()?}"
+    print(s)
+  Ok("done")
+
+pub fn main()
+  print(alone(fn(k) => if k > 1 then null else k))
+  print(ands(fn() => null, true))
+  print(ands(fn() => 2, true))
+  print(elses(fn() => null, null))
+  print(elses(fn() => null, 3))
+  print(says(fn() => null, false))
+  print(text(fn() => Err("bad")))
+  mut n = 0
+  let step = fn() -> Result[i32, string]
+    n += 1
+    if n > 2 then Err("end") else Ok(n)
+  print(text(step))

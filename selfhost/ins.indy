@@ -67,6 +67,8 @@ fn mem_x(m: Mem) -> X
 # instruction, which puts one at the end.
 pub struct Code
   list: List[Ins] = []
+  # How many blocks, loops and ifs are open at the end of it.
+  open: i32 = 0
 
 pub fn Code.push(self, i: Ins) => self.list.push(i)
 
@@ -113,15 +115,23 @@ pub fn Code.br_if(self, depth: i32) => self.list.push(Ins(OP_BR_IF, depth))
 pub fn Code.br_table(self, depths: List[i32])
   self.list.push(Ins(OP_BR_TABLE, x: X.Ints(depths)))
 
-pub fn Code.block(self, result: Type?) => self.list.push(Ins(OP_BLOCK, -1, x: result_x(result)))
+pub fn Code.block(self, result: Type?)
+  self.open += 1
+  self.list.push(Ins(OP_BLOCK, -1, x: result_x(result)))
 
-pub fn Code.loop(self) => self.list.push(Ins(OP_LOOP))
+pub fn Code.loop(self)
+  self.open += 1
+  self.list.push(Ins(OP_LOOP))
 
-pub fn Code.if_(self, result: Type?) => self.list.push(Ins(OP_IF, -1, x: result_x(result)))
+pub fn Code.if_(self, result: Type?)
+  self.open += 1
+  self.list.push(Ins(OP_IF, -1, x: result_x(result)))
 
 pub fn Code.else_(self) => self.list.push(Ins(OP_ELSE))
 
-pub fn Code.end(self) => self.list.push(Ins(OP_END))
+pub fn Code.end(self)
+  self.open -= 1
+  self.list.push(Ins(OP_END))
 
 pub fn Code.select(self, t: Type?) => self.list.push(Ins(OP_SELECT, x: result_x(t)))
 

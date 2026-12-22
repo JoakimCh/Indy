@@ -107,13 +107,13 @@ pub fn emit_jump_match(plan: JumpPlan, tmp: i32, subject: Type, result: Type?, s
   # result and no catch-all, the checker has made sure there are none.
   let fallback = plan.catch_all != null or result != null
   body.block(result)
-  st.push_label("match")
+  st.push_label()
   if fallback
     body.block(null)
-    st.push_label("block")
+    st.push_label()
   for _ in 0..count
     body.block(null)
-    st.push_label("block")
+    st.push_label()
   if subject == Type.I32
     body.get(tmp)
     if plan.min != 0
@@ -495,12 +495,12 @@ fn bind_arm(arm: Node, tmp: i32, subject: Type, env: Env, st: St, restores: List
   let body = st.body
   let flat = flat_types(names.map(fn(n) => n.1))
   body.block(if flat.len == 1 then flat[0] else Type.Tuple(flat))
-  st.push_label("block")
+  st.push_label()
   for p in arm.list
     let bound = List[Restore]()
     if p.id != last.id
       body.block(null)
-      st.push_label("block")
+      st.push_label()
       emit_pattern_test(p, tmp, subject, st)
       body.op("i32.eqz")
       body.br_if(0)

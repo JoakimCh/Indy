@@ -156,7 +156,7 @@ pub fn emit_expr(expr: Node, env: Env, st: St, expected: Type? = null) -> Type
       # stack, where the block's statements expect none.
       let result: Type? = if t == Type.Void then null else t
       body.block(result)
-      st.push_label("value")
+      st.push_label()
       st.check_block(expr, env.return_type ?? Type.Void, [], false, result)
       body.end()
       st.pop_label()
@@ -878,7 +878,7 @@ fn emit_if_expr(expr: Node, t: Type, env: Env, st: St)
       return
   emit_expr(expr.cond(), env, st)
   body.if_(result)
-  st.push_label("if")
+  st.push_label()
   emit_expr(yes, env, st, result)
   if let no = expr.else_node()
     body.else_()
@@ -920,9 +920,9 @@ fn emit_match_expr(expr: Node, t: Type, env: Env, st: St)
     if arm.a != null
       # block: value, unless a test leaves for what follows the inner block.
       body.block(result)
-      st.push_label("match")
+      st.push_label()
       body.block(null)
-      st.push_label("arm")
+      st.push_label()
       with_tested_arm(arm, tmp, subject, st.label_stack.len - 1, env, st, fn(e) => emit_expr(arm.b.unwrap(), e, st, result))
       body.br(1)
       body.end()
@@ -930,7 +930,7 @@ fn emit_match_expr(expr: Node, t: Type, env: Env, st: St)
       continue
     emit_arm_test(arm, tmp, subject, st)
     body.if_(result)
-    st.push_label("if")
+    st.push_label()
     with_arm(arm, tmp, subject, env, st, fn(e) => emit_expr(arm.b.unwrap(), e, st, result))
     body.else_()
   if not closed and result != null
