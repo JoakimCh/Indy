@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
- * The self-build. The archived JavaScript compiler (bootstrap/) builds the
- * Indy compiler, and that build builds the one everything uses. That one
+ * The self-build. The seed (bootstrap/), an earlier Indy compiler, builds
+ * today's, and that build builds the one everything uses. That one
  * must build itself into the same bytes: it works on the biggest Indy
  * program there is, and nothing it does depends on what built it.
  *

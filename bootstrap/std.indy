@@ -1,10 +1,4 @@
-export const STD_MODULE = "$std";
 
-// Library code the compiler calls for string methods, slicing, and parsing.
-// It is ordinary Indy, so it runs in Wasm; only functions a program uses are
-// kept. `string_x` is the method `s.x(...)`; `strings_x` is `parts.x(...)`
-// on a string[].
-export const STD_SOURCE = `
 extern fn __indy_str_index_of(s: string, part: string, from: i32) -> i32
 extern fn __indy_str_last_index_of(s: string, part: string) -> i32
 extern fn __indy_str_upper(s: string) -> string
@@ -18,7 +12,7 @@ extern fn __indy_fmt_fixed(x: f64, digits: i32) -> string
 
 pub fn slice(s: string, start: i32, end: i32) -> string
   if start < 0 or end < start or end > s.len
-    panic("string slice \\{start}..\\{end} is outside 0..\\{s.len}")
+    panic("string slice \{start}..\{end} is outside 0..\{s.len}")
   __substring(s, start, end)
 
 pub fn string_slice_from(s: string, start: i32) -> string
@@ -68,7 +62,7 @@ pub fn string_replace(s: string, old: string, new: string) -> string
 
 pub fn string_repeat(s: string, count: i32) -> string
   if count < 0
-    panic("repeat count \\{count} is negative")
+    panic("repeat count \{count} is negative")
   mut out = ""
   mut part = s
   mut n = count
@@ -104,11 +98,11 @@ pub fn string_split(s: string, sep: string) -> string[]
 pub fn string_lines(s: string) -> string[]
   if s.len == 0
     return string[0]
-  let text = if string_ends_with(s, "\\n") then __substring(s, 0, s.len - 1) else s
-  let parts = string_split(text, "\\n")
+  let text = if string_ends_with(s, "\n") then __substring(s, 0, s.len - 1) else s
+  let parts = string_split(text, "\n")
   for i in 0..parts.len
     let p = parts[i]
-    if p.len > 0 and p[p.len - 1] == '\\r'
+    if p.len > 0 and p[p.len - 1] == '\r'
       parts[i] = __substring(p, 0, p.len - 1)
   parts
 
@@ -174,7 +168,7 @@ fn parse_int(s: string, min: i64, max: i64, mut ok: bool) -> i64
   i64(value)
 
 fn is_space(c: i32) -> bool
-  c == ' ' or (c >= '\\t' and c <= '\\r')
+  c == ' ' or (c >= '\t' and c <= '\r')
 
 fn digit_value(c: i32) -> i32
   if c >= '0' and c <= '9'
@@ -185,7 +179,7 @@ fn digit_value(c: i32) -> i32
   -1
 
 fn number_error(s: string, what: string) -> string
-  "\\"\\{s}\\" is not \\{what}"
+  "\"\{s}\" is not \{what}"
 
 pub fn parse_i32(s: string) -> i32
   mut ok = false
@@ -394,6 +388,17 @@ pub fn hash_u64(x: u64) -> i32
   h ^= h >> 33
   i32(h)
 
+# Equal numbers hash the same: adding 0.0 makes -0.0 into 0.0, and every NaN
+# is one key.
+pub fn hash_f64(x: f64) -> i32
+  if x != x then 0 else hash_u64(u64((x + 0.0).to_bits()))
+
+fn __same_f64(a: f64, b: f64) -> bool
+  a == b or (a != a and b != b)
+
+fn __same_f32(a: f32, b: f32) -> bool
+  a == b or (a != a and b != b)
+
 pub fn hash_string(s: string) -> i32
   mut h: u32 = 0x811c_9dc5
   for c in s
@@ -409,12 +414,12 @@ pub struct List[T]
 # A slice index outside the slice: width is 1, or a vector's lane count.
 fn __slice_index_failed(index: i32, length: i32, width: i32)
   if width == 1
-    panic("slice index \\{index} is outside 0..\\{length}")
-  panic("slice lanes \\{index}..\\{i64(index) + i64(width)} are outside 0..\\{length}")
+    panic("slice index \{index} is outside 0..\{length}")
+  panic("slice lanes \{index}..\{i64(index) + i64(width)} are outside 0..\{length}")
 
 # A slice range outside the slice.
 fn __slice_range_failed(start: i32, end: i32, length: i32)
-  panic("slice range \\{start}..\\{end} is outside 0..\\{length}")
+  panic("slice range \{start}..\{end} is outside 0..\{length}")
 
 pub fn List[T].push(self, value: T)
   if self.len == self._items.len
@@ -429,6 +434,33 @@ pub fn List[T].__with_array(self, xs: T[]) -> List[T]
     self.len = xs.len
   self
 
+# A List around an array itself, not a copy: xs.map(f) on an array. Nothing
+# keeps it, and the methods reached this way never change its length.
+pub fn List[T].__over(self, xs: T[]) -> List[T]
+  self._items = xs
+  self.len = xs.len
+  self
+
+# What a sort did, into the array: a List's sort may end in another one.
+pub fn List[T].__put_back(self, xs: T[])
+  for i in 0..xs.len
+    xs[i] = self._items[i]
+
+pub fn __sort_array[T](xs: T[])
+  let list = List[T]().__over(xs)
+  list.sort()
+  list.__put_back(xs)
+
+pub fn __sort_by_array[T](xs: T[], less: fn(T, T) -> bool)
+  let list = List[T]().__over(xs)
+  list.sort_by(less)
+  list.__put_back(xs)
+
+pub fn __sort_by_key_array[T, K](xs: T[], key: fn(T) -> K)
+  let list = List[T]().__over(xs)
+  list.sort_by_key(key)
+  list.__put_back(xs)
+
 pub fn List[T].pop(self) -> T
   if self.len == 0
     panic("pop from an empty list")
@@ -437,12 +469,12 @@ pub fn List[T].pop(self) -> T
 
 pub fn List[T].get(self, i: i32) -> T
   if u32(i) >= u32(self.len)
-    panic("list index \\{i} is outside 0..\\{self.len}")
+    panic("list index \{i} is outside 0..\{self.len}")
   self._items[i]
 
 pub fn List[T].set(self, i: i32, value: T)
   if u32(i) >= u32(self.len)
-    panic("list index \\{i} is outside 0..\\{self.len}")
+    panic("list index \{i} is outside 0..\{self.len}")
   self._items[i] = value
 
 pub fn List[T].first(self) -> T
@@ -461,12 +493,12 @@ pub fn List[T].clear(self)
 # Keeps the first n values and drops the rest.
 pub fn List[T].truncate(self, n: i32)
   if u32(n) > u32(self.len)
-    panic("truncate to \\{n} is outside 0..=\\{self.len}")
+    panic("truncate to \{n} is outside 0..=\{self.len}")
   self.len = n
 
 pub fn List[T].insert(self, i: i32, value: T)
   if u32(i) > u32(self.len)
-    panic("insert at \\{i} is outside 0..=\\{self.len}")
+    panic("insert at \{i} is outside 0..=\{self.len}")
   self.push(value)
   mut j = self.len - 1
   while j > i
@@ -633,7 +665,10 @@ pub fn List[T].to_str(self) -> string
 
 # A hash map that keeps keys in the order they were first set. Entries sit
 # in arrays in that order; _slots is an open-addressing table (linear
-# probing) of entry numbers + 1, with 0 for an empty slot.
+# probing) of entry numbers + 1, with 0 for an empty slot. Where keys take
+# time to compare (strings, structs, tuples), _hashes holds each entry's hash:
+# keys are compared only where the hashes are equal, and a table that grows
+# hashes nothing again.
 # m[key] calls get, m[key] = v calls set.
 
 pub struct Map[K, V]
@@ -642,6 +677,7 @@ pub struct Map[K, V]
   _alive: bool[] = []
   _count: i32 = 0
   _slots: i32[] = []
+  _hashes: i32[] = []
   len: i32 = 0
 
 # What a struct needs to be a Map key. A number, bool, string, or plain
@@ -653,8 +689,14 @@ pub interface Key
 # The slot holding key, or the empty slot where it would go.
 fn Map[K, V]._find(self, key: K) -> i32
   let mask = self._slots.len - 1
-  mut i = __hash(key) & mask
+  let h = __hash(key)
+  mut i = h & mask
   mut e = self._slots[i]
+  if __keeps_hash(key)
+    while e != 0 and not (self._hashes[e - 1] == h and __same(self._keys[e - 1], key))
+      i = (i + 1) & mask
+      e = self._slots[i]
+    return i
   while e != 0 and not __same(self._keys[e - 1], key)
     i = (i + 1) & mask
     e = self._slots[i]
@@ -666,15 +708,23 @@ fn Map[K, V]._entry(self, key: K) -> i32
     return -1
   self._slots[self._find(key)] - 1
 
+# The hash of entry e's key.
+fn Map[K, V]._hash_of(self, e: i32) -> i32
+  let key = self._keys[e]
+  if __keeps_hash(key) then self._hashes[e] else __hash(key)
+
 # Makes room for more entries, dropping removed ones.
 fn Map[K, V]._rebuild(self, key: K, value: V)
   let room = max(8, (self.len + 1) * 2)
   let keys = __resize(self._keys, room, key)
   let values = __resize(self._values, room, value)
   let alive = bool[room]
+  let hashes = i32[if __keeps_hash(key) then room else 0]
   mut n = 0
   for i in 0..self._count
     if self._alive[i]
+      if __keeps_hash(key)
+        hashes[n] = self._hashes[i]
       keys[n] = self._keys[i]
       values[n] = self._values[i]
       alive[n] = true
@@ -682,22 +732,33 @@ fn Map[K, V]._rebuild(self, key: K, value: V)
   self._keys = keys
   self._values = values
   self._alive = alive
+  self._hashes = hashes
   self._count = n
   mut size = 8
   while size * 3 < room * 4
     size *= 2
   self._slots = i32[size]
+  let mask = size - 1
   for e in 0..n
-    self._slots[self._find(keys[e])] = e + 1
+    # The keys all differ, so any empty slot will do.
+    mut i = self._hash_of(e) & mask
+    while self._slots[i] != 0
+      i = (i + 1) & mask
+    self._slots[i] = e + 1
 
 pub fn Map[K, V].set(self, key: K, value: V)
-  let e = self._entry(key)
-  if e >= 0
-    self._values[e] = value
-    return
+  mut slot = 0
+  if self._slots.len > 0
+    slot = self._find(key)
+    let e = self._slots[slot]
+    if e != 0
+      self._values[e - 1] = value
+      return
   if self._count == self._keys.len
     self._rebuild(key, value)
-  let slot = self._find(key)
+    slot = self._find(key)
+  if __keeps_hash(key)
+    self._hashes[self._count] = __hash(key)
   self._keys[self._count] = key
   self._values[self._count] = value
   self._alive[self._count] = true
@@ -715,7 +776,7 @@ pub fn Map[K, V].has(self, key: K) -> bool
 pub fn Map[K, V].get(self, key: K) -> V
   let e = self._entry(key)
   if e < 0
-    panic("key \\{key} is not in the map; m.find(key) and m.get_or(key, fallback) allow for a missing key")
+    panic("key \{key} is not in the map; m.find(key) and m.get_or(key, fallback) allow for a missing key")
   self._values[e]
 
 # a == b: the same keys, each with an equal value, in any order.
@@ -753,7 +814,7 @@ pub fn Map[K, V].remove(self, key: K) -> bool
     let f = self._slots[j]
     if f == 0
       break
-    let home = __hash(self._keys[f - 1]) & mask
+    let home = self._hash_of(f - 1) & mask
     if ((j - home) & mask) >= ((j - i) & mask)
       self._slots[i] = f
       i = j
@@ -924,11 +985,25 @@ pub fn Set[T].to_str(self) -> string
 # xs[a..b]: a new List of the values from a up to b.
 pub fn List[T].slice(self, start: i32, end: i32) -> List[T]
   if start < 0 or end < start or end > self.len
-    panic("list slice \\{start}..\\{end} is outside 0..\\{self.len}")
+    panic("list slice \{start}..\{end} is outside 0..\{self.len}")
   let out = List[T]()
   for i in start..end
     out.push(self._items[i])
   out
+
+# A new List of the same values.
+pub fn List[T].copy(self) -> List[T]
+  self.slice(0, self.len)
+
+pub fn Map[K, V].copy(self) -> Map[K, V]
+  let out = Map[K, V]()
+  for i in 0..self._count
+    if self._alive[i]
+      out.set(self._keys[i], self._values[i])
+  out
+
+pub fn Set[T].copy(self) -> Set[T]
+  Set[T](self._m.copy())
 
 pub fn List[T].slice_from(self, start: i32) -> List[T]
   self.slice(start, self.len)
@@ -1057,7 +1132,7 @@ pub fn List[T].skip(self, n: i32) -> List[T]
 # A new List of the values n times over.
 pub fn List[T].repeat(self, n: i32) -> List[T]
   if n < 0
-    panic("repeat count \\{n} is negative")
+    panic("repeat count \{n} is negative")
   let out = List[T]()
   for k in 0..n
     out.extend(self)
@@ -1101,6 +1176,28 @@ pub fn List[T].enumerate(self) -> List[(i32, T)]
   let out = List[(i32, T)]()
   for i in 0..self.len
     out.push((i, self._items[i]))
+  out
+
+# A Map with the key and value f gives for each value, in order; a later
+# value with the same key takes the place of an earlier one.
+pub fn List[T].to_map[K, V](self, f: fn(T) -> (K, V)) -> Map[K, V]
+  let out = Map[K, V]()
+  for i in 0..self.len
+    let (k, v) = f(self._items[i])
+    out.set(k, v)
+  out
+
+# The values with the same key, in a List for each key, in the order the
+# keys first come.
+pub fn List[T].group_by[K](self, key: fn(T) -> K) -> Map[K, List[T]]
+  let out = Map[K, List[T]]()
+  for i in 0..self.len
+    let item = self._items[i]
+    let k = key(item)
+    if let there = out.find(k)
+      there.push(item)
+    else
+      out.set(k, [item])
   out
 
 # m.update(k, fallback, f): sets the value for k to f of the value there,
@@ -1238,12 +1335,12 @@ pub fn Bytes.push(self, byte: i32)
 
 pub fn Bytes.get(self, i: i32) -> i32
   if u32(i) >= u32(self.len)
-    panic("bytes index \\{i} is outside 0..\\{self.len}")
+    panic("bytes index \{i} is outside 0..\{self.len}")
   (self._words[i >> 2] >> ((i & 3) * 8)) & 0xFF
 
 pub fn Bytes.set(self, i: i32, byte: i32)
   if u32(i) >= u32(self.len)
-    panic("bytes index \\{i} is outside 0..\\{self.len}")
+    panic("bytes index \{i} is outside 0..\{self.len}")
   let shift = (i & 3) * 8
   self._words[i >> 2] = (self._words[i >> 2] & ~(0xFF << shift)) | ((byte & 0xFF) << shift)
 
@@ -1353,7 +1450,7 @@ pub fn Bytes.to_list(self) -> List[i32]
 # Copies the bytes into linear memory, for JavaScript to read there.
 pub fn Bytes.copy_to(self, dest: slice_u8)
   if dest.len < self.len
-    panic("copy_to needs \\{self.len} bytes, the slice has \\{dest.len}")
+    panic("copy_to needs \{self.len} bytes, the slice has \{dest.len}")
   for i in 0..self.len
     dest[i] = (self._words[i >> 2] >> ((i & 3) * 8)) & 0xFF
 
@@ -1371,7 +1468,7 @@ pub fn Bytes.to_str(self) -> string
   for i in 0..self.len
     if i > 0
       text = text + " "
-    text = text + "\\{self.get(i):02x}"
+    text = text + "\{self.get(i):02x}"
   text + ")"
 
 # Names: each distinct string gets a number, from 0 in the order first seen,
@@ -1413,7 +1510,7 @@ pub fn Names.intern(self, s: string) -> i32
 
 pub fn Names.intern_part(self, s: string, start: i32, end: i32) -> i32
   if start < 0 or end < start or end > s.len
-    panic("name \\{start}..\\{end} is outside 0..\\{s.len}")
+    panic("name \{start}..\{end} is outside 0..\{s.len}")
   # Room for one more at most 3/4 full, so a search ends soon.
   if (self.len + 1) * 4 > self._slots.len * 3
     self._slots = i32[max(16, self._slots.len * 2)]
@@ -1446,7 +1543,7 @@ pub fn Names.find(self, s: string) -> i32?
 # The name with number id: names[id].
 pub fn Names.get(self, id: i32) -> string
   if u32(id) >= u32(self.len)
-    panic("name number \\{id} is outside 0..\\{self.len}")
+    panic("name number \{id} is outside 0..\{self.len}")
   self._names[id]
 
 # Character classes, for the number of a character such as s[i] or 'a'.
@@ -1473,7 +1570,7 @@ pub fn i32_is_space(c: i32) -> bool
 # n.pow(e): n multiplied by itself e times, wrapping as * does.
 pub fn i32_pow(base: i32, exp: i32) -> i32
   if exp < 0
-    panic("pow exponent \\{exp} is negative")
+    panic("pow exponent \{exp} is negative")
   mut result = 1
   mut b = base
   mut e = exp
@@ -1486,7 +1583,7 @@ pub fn i32_pow(base: i32, exp: i32) -> i32
 
 pub fn i64_pow(base: i64, exp: i32) -> i64
   if exp < 0
-    panic("pow exponent \\{exp} is negative")
+    panic("pow exponent \{exp} is negative")
   mut result: i64 = 1
   mut b = base
   mut e = exp
@@ -1513,7 +1610,7 @@ pub struct Range
 # Color(n): the variant numbered n, checked.
 fn __enum_check(n: i32, count: i32, name: string) -> i32
   if u32(n) >= u32(count)
-    panic("\\{name}(\\{n}): \\{name} has variants 0..\\{count}")
+    panic("\{name}(\{n}): \{name} has variants 0..\{count}")
   n
 
 fn __range(start: i32, end: i32, step: i32, inclusive: bool) -> Range
@@ -1525,12 +1622,12 @@ fn __range(start: i32, end: i32, step: i32, inclusive: bool) -> Range
   if distance > 0 or (distance == 0 and inclusive)
     n = if inclusive then distance / size + 1 else (distance - 1) / size + 1
   if n > 2147483647
-    panic("range \\{start}..\\{end} has more than 2147483647 numbers")
+    panic("range \{start}..\{end} has more than 2147483647 numbers")
   Range(start, step, i32(n))
 
 pub fn Range.get(self, i: i32) -> i32
   if u32(i) >= u32(self.len)
-    panic("range index \\{i} is outside 0..\\{self.len}")
+    panic("range index \{i} is outside 0..\{self.len}")
   self.start + i * self.step
 
 pub fn Range.contains(self, x: i32) -> bool
@@ -1591,10 +1688,10 @@ pub fn Range.eq(self, other: Range) -> bool
 
 pub fn Range.to_str(self) -> string
   let end = i64(self.start) + i64(self.len) * i64(self.step)
-  let by = if self.step == 1 then "" else " by \\{self.step}"
-  "\\{self.start}..\\{end}\\{by}"
+  let by = if self.step == 1 then "" else " by \{self.step}"
+  "\{self.start}..\{end}\{by}"
 
-# Formatting for "\\{x:...}": fixed decimals, a base, and padding.
+# Formatting for "\{x:...}": fixed decimals, a base, and padding.
 
 pub fn fmt_fixed(x: f64, digits: i32) -> string
   __indy_fmt_fixed(x, digits)
@@ -1627,35 +1724,306 @@ pub fn fmt_pad(s: string, width: i32, align: i32, zero: bool) -> string
     let left = n / 2
     return " ".repeat(left) + s + " ".repeat(n - left)
   " ".repeat(n) + s
-` + tupleHelpers(8);
 
-/**
- * a == b, a < b and hash(a) on tuples: one function each per size, with
- * each value compared or hashed as a value of its own type would be.
- */
-function tupleHelpers(most) {
-  let text = "\n# Tuples: a == b, a < b (each value in turn) and hash(a).\n";
-  for (let n = 2; n <= most; n++) {
-    const names = "ABCDEFGH".slice(0, n).split("");
-    const params = `[${names.join(", ")}]`;
-    const type = `(${names.join(", ")})`;
-    const at = (i) => [...Array(n).keys()].map(i);
-    text += `\nfn __tuple_eq${n}${params}(a: ${type}, b: ${type}) -> bool\n  ${at((i) => `a.${i} == b.${i}`).join(" and ")}\n`;
-    text += `\nfn __tuple_cmp${n}${params}(a: ${type}, b: ${type}) -> i32\n`;
-    for (const i of at((i) => i)) text += `  if a.${i} < b.${i}\n    return -1\n  if b.${i} < a.${i}\n    return 1\n`;
-    text += "  0\n";
-    // a < b and a > b as cmp(a, b) < 0 and > 0 give them, with the same
-    // comparisons in the same order, but as a bool: no -1, 0 or 1 to test.
-    const order = (x, y) => {
-      let e = `${x}.${n - 1} < ${y}.${n - 1}`;
-      for (let i = n - 2; i >= 0; i--) e = `${x}.${i} < ${y}.${i} or (not (${y}.${i} < ${x}.${i}) and (${e}))`;
-      return e;
-    };
-    text += `\nfn __tuple_lt${n}${params}(a: ${type}, b: ${type}) -> bool\n  ${order("a", "b")}\n`;
-    text += `\nfn __tuple_gt${n}${params}(a: ${type}, b: ${type}) -> bool\n  ${order("b", "a")}\n`;
-    text += `\nfn __tuple_hash${n}${params}(a: ${type}) -> i32\n  mut h = hash(a.0)\n`;
-    for (const i of at((i) => i).slice(1)) text += `  h = hash_u32(u32(h) * 31 + u32(hash(a.${i})))\n`;
-    text += "  h\n";
-  }
-  return text;
-}
+# Tuples: a == b, a < b (each value in turn) and hash(a).
+
+fn __tuple_eq2[A, B](a: (A, B), b: (A, B)) -> bool
+  a.0 == b.0 and a.1 == b.1
+
+fn __tuple_same2[A, B](a: (A, B), b: (A, B)) -> bool
+  __same(a.0, b.0) and __same(a.1, b.1)
+
+fn __tuple_cmp2[A, B](a: (A, B), b: (A, B)) -> i32
+  if a.0 < b.0
+    return -1
+  if b.0 < a.0
+    return 1
+  if a.1 < b.1
+    return -1
+  if b.1 < a.1
+    return 1
+  0
+
+fn __tuple_lt2[A, B](a: (A, B), b: (A, B)) -> bool
+  a.0 < b.0 or (not (b.0 < a.0) and (a.1 < b.1))
+
+fn __tuple_gt2[A, B](a: (A, B), b: (A, B)) -> bool
+  b.0 < a.0 or (not (a.0 < b.0) and (b.1 < a.1))
+
+fn __tuple_hash2[A, B](a: (A, B)) -> i32
+  mut h = hash(a.0)
+  h = hash_u32(u32(h) * 31 + u32(hash(a.1)))
+  h
+
+fn __tuple_eq3[A, B, C](a: (A, B, C), b: (A, B, C)) -> bool
+  a.0 == b.0 and a.1 == b.1 and a.2 == b.2
+
+fn __tuple_same3[A, B, C](a: (A, B, C), b: (A, B, C)) -> bool
+  __same(a.0, b.0) and __same(a.1, b.1) and __same(a.2, b.2)
+
+fn __tuple_cmp3[A, B, C](a: (A, B, C), b: (A, B, C)) -> i32
+  if a.0 < b.0
+    return -1
+  if b.0 < a.0
+    return 1
+  if a.1 < b.1
+    return -1
+  if b.1 < a.1
+    return 1
+  if a.2 < b.2
+    return -1
+  if b.2 < a.2
+    return 1
+  0
+
+fn __tuple_lt3[A, B, C](a: (A, B, C), b: (A, B, C)) -> bool
+  a.0 < b.0 or (not (b.0 < a.0) and (a.1 < b.1 or (not (b.1 < a.1) and (a.2 < b.2))))
+
+fn __tuple_gt3[A, B, C](a: (A, B, C), b: (A, B, C)) -> bool
+  b.0 < a.0 or (not (a.0 < b.0) and (b.1 < a.1 or (not (a.1 < b.1) and (b.2 < a.2))))
+
+fn __tuple_hash3[A, B, C](a: (A, B, C)) -> i32
+  mut h = hash(a.0)
+  h = hash_u32(u32(h) * 31 + u32(hash(a.1)))
+  h = hash_u32(u32(h) * 31 + u32(hash(a.2)))
+  h
+
+fn __tuple_eq4[A, B, C, D](a: (A, B, C, D), b: (A, B, C, D)) -> bool
+  a.0 == b.0 and a.1 == b.1 and a.2 == b.2 and a.3 == b.3
+
+fn __tuple_same4[A, B, C, D](a: (A, B, C, D), b: (A, B, C, D)) -> bool
+  __same(a.0, b.0) and __same(a.1, b.1) and __same(a.2, b.2) and __same(a.3, b.3)
+
+fn __tuple_cmp4[A, B, C, D](a: (A, B, C, D), b: (A, B, C, D)) -> i32
+  if a.0 < b.0
+    return -1
+  if b.0 < a.0
+    return 1
+  if a.1 < b.1
+    return -1
+  if b.1 < a.1
+    return 1
+  if a.2 < b.2
+    return -1
+  if b.2 < a.2
+    return 1
+  if a.3 < b.3
+    return -1
+  if b.3 < a.3
+    return 1
+  0
+
+fn __tuple_lt4[A, B, C, D](a: (A, B, C, D), b: (A, B, C, D)) -> bool
+  a.0 < b.0 or (not (b.0 < a.0) and (a.1 < b.1 or (not (b.1 < a.1) and (a.2 < b.2 or (not (b.2 < a.2) and (a.3 < b.3))))))
+
+fn __tuple_gt4[A, B, C, D](a: (A, B, C, D), b: (A, B, C, D)) -> bool
+  b.0 < a.0 or (not (a.0 < b.0) and (b.1 < a.1 or (not (a.1 < b.1) and (b.2 < a.2 or (not (a.2 < b.2) and (b.3 < a.3))))))
+
+fn __tuple_hash4[A, B, C, D](a: (A, B, C, D)) -> i32
+  mut h = hash(a.0)
+  h = hash_u32(u32(h) * 31 + u32(hash(a.1)))
+  h = hash_u32(u32(h) * 31 + u32(hash(a.2)))
+  h = hash_u32(u32(h) * 31 + u32(hash(a.3)))
+  h
+
+fn __tuple_eq5[A, B, C, D, E](a: (A, B, C, D, E), b: (A, B, C, D, E)) -> bool
+  a.0 == b.0 and a.1 == b.1 and a.2 == b.2 and a.3 == b.3 and a.4 == b.4
+
+fn __tuple_same5[A, B, C, D, E](a: (A, B, C, D, E), b: (A, B, C, D, E)) -> bool
+  __same(a.0, b.0) and __same(a.1, b.1) and __same(a.2, b.2) and __same(a.3, b.3) and __same(a.4, b.4)
+
+fn __tuple_cmp5[A, B, C, D, E](a: (A, B, C, D, E), b: (A, B, C, D, E)) -> i32
+  if a.0 < b.0
+    return -1
+  if b.0 < a.0
+    return 1
+  if a.1 < b.1
+    return -1
+  if b.1 < a.1
+    return 1
+  if a.2 < b.2
+    return -1
+  if b.2 < a.2
+    return 1
+  if a.3 < b.3
+    return -1
+  if b.3 < a.3
+    return 1
+  if a.4 < b.4
+    return -1
+  if b.4 < a.4
+    return 1
+  0
+
+fn __tuple_lt5[A, B, C, D, E](a: (A, B, C, D, E), b: (A, B, C, D, E)) -> bool
+  a.0 < b.0 or (not (b.0 < a.0) and (a.1 < b.1 or (not (b.1 < a.1) and (a.2 < b.2 or (not (b.2 < a.2) and (a.3 < b.3 or (not (b.3 < a.3) and (a.4 < b.4))))))))
+
+fn __tuple_gt5[A, B, C, D, E](a: (A, B, C, D, E), b: (A, B, C, D, E)) -> bool
+  b.0 < a.0 or (not (a.0 < b.0) and (b.1 < a.1 or (not (a.1 < b.1) and (b.2 < a.2 or (not (a.2 < b.2) and (b.3 < a.3 or (not (a.3 < b.3) and (b.4 < a.4))))))))
+
+fn __tuple_hash5[A, B, C, D, E](a: (A, B, C, D, E)) -> i32
+  mut h = hash(a.0)
+  h = hash_u32(u32(h) * 31 + u32(hash(a.1)))
+  h = hash_u32(u32(h) * 31 + u32(hash(a.2)))
+  h = hash_u32(u32(h) * 31 + u32(hash(a.3)))
+  h = hash_u32(u32(h) * 31 + u32(hash(a.4)))
+  h
+
+fn __tuple_eq6[A, B, C, D, E, F](a: (A, B, C, D, E, F), b: (A, B, C, D, E, F)) -> bool
+  a.0 == b.0 and a.1 == b.1 and a.2 == b.2 and a.3 == b.3 and a.4 == b.4 and a.5 == b.5
+
+fn __tuple_same6[A, B, C, D, E, F](a: (A, B, C, D, E, F), b: (A, B, C, D, E, F)) -> bool
+  __same(a.0, b.0) and __same(a.1, b.1) and __same(a.2, b.2) and __same(a.3, b.3) and __same(a.4, b.4) and __same(a.5, b.5)
+
+fn __tuple_cmp6[A, B, C, D, E, F](a: (A, B, C, D, E, F), b: (A, B, C, D, E, F)) -> i32
+  if a.0 < b.0
+    return -1
+  if b.0 < a.0
+    return 1
+  if a.1 < b.1
+    return -1
+  if b.1 < a.1
+    return 1
+  if a.2 < b.2
+    return -1
+  if b.2 < a.2
+    return 1
+  if a.3 < b.3
+    return -1
+  if b.3 < a.3
+    return 1
+  if a.4 < b.4
+    return -1
+  if b.4 < a.4
+    return 1
+  if a.5 < b.5
+    return -1
+  if b.5 < a.5
+    return 1
+  0
+
+fn __tuple_lt6[A, B, C, D, E, F](a: (A, B, C, D, E, F), b: (A, B, C, D, E, F)) -> bool
+  a.0 < b.0 or (not (b.0 < a.0) and (a.1 < b.1 or (not (b.1 < a.1) and (a.2 < b.2 or (not (b.2 < a.2) and (a.3 < b.3 or (not (b.3 < a.3) and (a.4 < b.4 or (not (b.4 < a.4) and (a.5 < b.5))))))))))
+
+fn __tuple_gt6[A, B, C, D, E, F](a: (A, B, C, D, E, F), b: (A, B, C, D, E, F)) -> bool
+  b.0 < a.0 or (not (a.0 < b.0) and (b.1 < a.1 or (not (a.1 < b.1) and (b.2 < a.2 or (not (a.2 < b.2) and (b.3 < a.3 or (not (a.3 < b.3) and (b.4 < a.4 or (not (a.4 < b.4) and (b.5 < a.5))))))))))
+
+fn __tuple_hash6[A, B, C, D, E, F](a: (A, B, C, D, E, F)) -> i32
+  mut h = hash(a.0)
+  h = hash_u32(u32(h) * 31 + u32(hash(a.1)))
+  h = hash_u32(u32(h) * 31 + u32(hash(a.2)))
+  h = hash_u32(u32(h) * 31 + u32(hash(a.3)))
+  h = hash_u32(u32(h) * 31 + u32(hash(a.4)))
+  h = hash_u32(u32(h) * 31 + u32(hash(a.5)))
+  h
+
+fn __tuple_eq7[A, B, C, D, E, F, G](a: (A, B, C, D, E, F, G), b: (A, B, C, D, E, F, G)) -> bool
+  a.0 == b.0 and a.1 == b.1 and a.2 == b.2 and a.3 == b.3 and a.4 == b.4 and a.5 == b.5 and a.6 == b.6
+
+fn __tuple_same7[A, B, C, D, E, F, G](a: (A, B, C, D, E, F, G), b: (A, B, C, D, E, F, G)) -> bool
+  __same(a.0, b.0) and __same(a.1, b.1) and __same(a.2, b.2) and __same(a.3, b.3) and __same(a.4, b.4) and __same(a.5, b.5) and __same(a.6, b.6)
+
+fn __tuple_cmp7[A, B, C, D, E, F, G](a: (A, B, C, D, E, F, G), b: (A, B, C, D, E, F, G)) -> i32
+  if a.0 < b.0
+    return -1
+  if b.0 < a.0
+    return 1
+  if a.1 < b.1
+    return -1
+  if b.1 < a.1
+    return 1
+  if a.2 < b.2
+    return -1
+  if b.2 < a.2
+    return 1
+  if a.3 < b.3
+    return -1
+  if b.3 < a.3
+    return 1
+  if a.4 < b.4
+    return -1
+  if b.4 < a.4
+    return 1
+  if a.5 < b.5
+    return -1
+  if b.5 < a.5
+    return 1
+  if a.6 < b.6
+    return -1
+  if b.6 < a.6
+    return 1
+  0
+
+fn __tuple_lt7[A, B, C, D, E, F, G](a: (A, B, C, D, E, F, G), b: (A, B, C, D, E, F, G)) -> bool
+  a.0 < b.0 or (not (b.0 < a.0) and (a.1 < b.1 or (not (b.1 < a.1) and (a.2 < b.2 or (not (b.2 < a.2) and (a.3 < b.3 or (not (b.3 < a.3) and (a.4 < b.4 or (not (b.4 < a.4) and (a.5 < b.5 or (not (b.5 < a.5) and (a.6 < b.6))))))))))))
+
+fn __tuple_gt7[A, B, C, D, E, F, G](a: (A, B, C, D, E, F, G), b: (A, B, C, D, E, F, G)) -> bool
+  b.0 < a.0 or (not (a.0 < b.0) and (b.1 < a.1 or (not (a.1 < b.1) and (b.2 < a.2 or (not (a.2 < b.2) and (b.3 < a.3 or (not (a.3 < b.3) and (b.4 < a.4 or (not (a.4 < b.4) and (b.5 < a.5 or (not (a.5 < b.5) and (b.6 < a.6))))))))))))
+
+fn __tuple_hash7[A, B, C, D, E, F, G](a: (A, B, C, D, E, F, G)) -> i32
+  mut h = hash(a.0)
+  h = hash_u32(u32(h) * 31 + u32(hash(a.1)))
+  h = hash_u32(u32(h) * 31 + u32(hash(a.2)))
+  h = hash_u32(u32(h) * 31 + u32(hash(a.3)))
+  h = hash_u32(u32(h) * 31 + u32(hash(a.4)))
+  h = hash_u32(u32(h) * 31 + u32(hash(a.5)))
+  h = hash_u32(u32(h) * 31 + u32(hash(a.6)))
+  h
+
+fn __tuple_eq8[A, B, C, D, E, F, G, H](a: (A, B, C, D, E, F, G, H), b: (A, B, C, D, E, F, G, H)) -> bool
+  a.0 == b.0 and a.1 == b.1 and a.2 == b.2 and a.3 == b.3 and a.4 == b.4 and a.5 == b.5 and a.6 == b.6 and a.7 == b.7
+
+fn __tuple_same8[A, B, C, D, E, F, G, H](a: (A, B, C, D, E, F, G, H), b: (A, B, C, D, E, F, G, H)) -> bool
+  __same(a.0, b.0) and __same(a.1, b.1) and __same(a.2, b.2) and __same(a.3, b.3) and __same(a.4, b.4) and __same(a.5, b.5) and __same(a.6, b.6) and __same(a.7, b.7)
+
+fn __tuple_cmp8[A, B, C, D, E, F, G, H](a: (A, B, C, D, E, F, G, H), b: (A, B, C, D, E, F, G, H)) -> i32
+  if a.0 < b.0
+    return -1
+  if b.0 < a.0
+    return 1
+  if a.1 < b.1
+    return -1
+  if b.1 < a.1
+    return 1
+  if a.2 < b.2
+    return -1
+  if b.2 < a.2
+    return 1
+  if a.3 < b.3
+    return -1
+  if b.3 < a.3
+    return 1
+  if a.4 < b.4
+    return -1
+  if b.4 < a.4
+    return 1
+  if a.5 < b.5
+    return -1
+  if b.5 < a.5
+    return 1
+  if a.6 < b.6
+    return -1
+  if b.6 < a.6
+    return 1
+  if a.7 < b.7
+    return -1
+  if b.7 < a.7
+    return 1
+  0
+
+fn __tuple_lt8[A, B, C, D, E, F, G, H](a: (A, B, C, D, E, F, G, H), b: (A, B, C, D, E, F, G, H)) -> bool
+  a.0 < b.0 or (not (b.0 < a.0) and (a.1 < b.1 or (not (b.1 < a.1) and (a.2 < b.2 or (not (b.2 < a.2) and (a.3 < b.3 or (not (b.3 < a.3) and (a.4 < b.4 or (not (b.4 < a.4) and (a.5 < b.5 or (not (b.5 < a.5) and (a.6 < b.6 or (not (b.6 < a.6) and (a.7 < b.7))))))))))))))
+
+fn __tuple_gt8[A, B, C, D, E, F, G, H](a: (A, B, C, D, E, F, G, H), b: (A, B, C, D, E, F, G, H)) -> bool
+  b.0 < a.0 or (not (a.0 < b.0) and (b.1 < a.1 or (not (a.1 < b.1) and (b.2 < a.2 or (not (a.2 < b.2) and (b.3 < a.3 or (not (a.3 < b.3) and (b.4 < a.4 or (not (a.4 < b.4) and (b.5 < a.5 or (not (a.5 < b.5) and (b.6 < a.6 or (not (a.6 < b.6) and (b.7 < a.7))))))))))))))
+
+fn __tuple_hash8[A, B, C, D, E, F, G, H](a: (A, B, C, D, E, F, G, H)) -> i32
+  mut h = hash(a.0)
+  h = hash_u32(u32(h) * 31 + u32(hash(a.1)))
+  h = hash_u32(u32(h) * 31 + u32(hash(a.2)))
+  h = hash_u32(u32(h) * 31 + u32(hash(a.3)))
+  h = hash_u32(u32(h) * 31 + u32(hash(a.4)))
+  h = hash_u32(u32(h) * 31 + u32(hash(a.5)))
+  h = hash_u32(u32(h) * 31 + u32(hash(a.6)))
+  h = hash_u32(u32(h) * 31 + u32(hash(a.7)))
+  h

@@ -38,7 +38,7 @@ Const arrays were first Wasm GC arrays, and a small build of SHA-256, whose roun
 
 ## How the compiler is laid out
 
-The compiler is written in Indy, in [`selfhost/`](../selfhost); [SELF_HOSTING.md](SELF_HOSTING.md) says how it is built. This section was written about the JavaScript compiler it is a port of, which is archived in [`bootstrap/`](../bootstrap/README.md). The passes are the same, file for file: `check-expressions.js` is `check_expr.indy` and `check_match.indy`, `emit-stmt.js` is `emit_stmt.indy`, and so on. The library, `std.js`, and `arena.js` are in `src/compiler`.
+The compiler is written in Indy, in [`selfhost/`](../selfhost); [SELF_HOSTING.md](SELF_HOSTING.md) says how it is built. This section was written about the JavaScript compiler it is a port of, which the tag `js-compiler` still has, in `bootstrap/`. The passes are the same, file for file: `check-expressions.js` is `check_expr.indy` and `check_match.indy`, `emit-stmt.js` is `emit_stmt.indy`, and so on. The library, `std.js`, and `arena.js` are in `src/compiler`.
 
 Source goes through it in this order. `lexer.js` and `parser.js` make the tree, and `link.js` joins the modules, the imports, the library in `std.js`, and, for a program with a `memory` line, the arena allocator in `arena.js`. `analyze.js` reads every declaration before any code is made. `check-expressions.js` gives each expression its type; where a type decides what the code means, it rewrites the node in place through the rules in `rewrite.js`.
 

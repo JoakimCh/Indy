@@ -184,8 +184,7 @@ warns("a slice from the round before", arena(`  let a = arena_i32(4)
     break
 `), [[7, /'a' is from before/]]);
 
-// They do on purpose what a warning is about, or, in selfhost/, cannot use
-// pass, which the compiler in bootstrap/ does not know.
+// They do on purpose what a warning is about.
 const ALLOWED = ["tests/lang/function_results.indy", "tests/lang/match_table.indy"];
 const list = execFileSync("git", ["ls-files", "--cached", "--others", "--exclude-standard", "examples/*.indy", "tests/lang/*.indy", "tests/modules/*.indy", "lib/*.indy"], { cwd: root, encoding: "utf8" });
 const found = [];

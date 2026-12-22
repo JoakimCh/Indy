@@ -40,13 +40,13 @@ function fileUrlToPath(url) {
 
 const LIB_DIR = fileUrlToPath(new URL("../../lib", import.meta.url));
 
-const librarySource = (name) =>
-  name === "$std" ? STD_SOURCE : name === "$arena" ? ARENA_SOURCE : memoryModuleSource(name.slice("$mem_".length));
+const librarySource = (name, std) =>
+  name === "$std" ? std : name === "$arena" ? ARENA_SOURCE : memoryModuleSource(name.slice("$mem_".length));
 
 const baseName = (path) => String(path).split(/[\\/]/).pop();
 
-/** The compiler in a module's bytes, ready to compile. */
-export async function loadCompiler(bytes) {
+/** The compiler in a module's bytes, ready to compile; `std` is the library it gives programs. */
+export async function loadCompiler(bytes, std = STD_SOURCE) {
   // The file reader of the compile under way.
   let read = null;
   const env = {
@@ -58,7 +58,7 @@ export async function loadCompiler(bytes) {
         return null;
       }
     },
-    library_source: librarySource,
+    library_source: (name) => librarySource(name, std),
   };
   const { exports: indy } = await instantiateIndy(bytes, () => {}, undefined, env);
   // The compiler keeps only its last module: a result's WAT is printed

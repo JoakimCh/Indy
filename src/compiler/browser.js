@@ -17,14 +17,16 @@ export async function loadBrowserCompiler() {
 async function builtHere() {
   const main = `${root}selfhost/compile_main.indy`;
   const sources = await sourcesFrom(main);
-  // What it is built from besides: the library, which it takes in.
-  const own = await Promise.all(["std", "arena", "memories", "compiler"].map((name) => text(`${root}src/compiler/${name}.js`)));
+  // What it is built from besides: the library, which it takes in, and the
+  // seed, which seed.json holds a hash of.
+  const own = await Promise.all(["src/compiler/std.js", "src/compiler/arena.js", "src/compiler/memories.js", "src/compiler/compiler.js", "bootstrap/seed.json"].map((path) => text(root + path)));
   const key = `${root}indy-compiler-${await digest([...sources.entries(), ...own].flat().join("\0"))}.wasm`;
   // Only a secure page has a cache.
   const cache = await globalThis.caches?.open("indy-compiler").catch(() => null);
   const kept = await cache?.match(key);
   if (kept) return new Uint8Array(await kept.arrayBuffer());
-  const bytes = await buildCompiler(main, (path) => sources.get(path));
+  const [wasm, library] = await Promise.all([get(`${root}bootstrap/indy.wasm`).then((r) => r.arrayBuffer()), text(`${root}bootstrap/std.indy`)]);
+  const bytes = await buildCompiler(main, (path) => sources.get(path), { wasm: new Uint8Array(wasm), library });
   if (cache) {
     for (const old of await cache.keys()) await cache.delete(old);
     await cache.put(key, new Response(bytes));
@@ -46,10 +48,12 @@ async function sourcesFrom(main) {
   return new Map([...sources].sort(([a], [b]) => (a < b ? -1 : 1)));
 }
 
-async function text(url) {
+const text = async (url) => (await get(url)).text();
+
+async function get(url) {
   const response = await fetch(url);
   if (!response.ok) throw new Error(`cannot load ${url} to build the compiler (${response.status})`);
-  return response.text();
+  return response;
 }
 
 async function digest(source) {

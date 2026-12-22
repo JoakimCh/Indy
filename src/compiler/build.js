@@ -16,9 +16,9 @@ const main = join(root, "selfhost", "compile_main.indy");
 /** A hash of everything the built compiler depends on. */
 function sourceHash() {
   const hash = createHash("sha256");
-  for (const dir of ["selfhost", "src/compiler", "bootstrap/compiler", "bootstrap/wasm"]) {
+  for (const dir of ["selfhost", "src/compiler", "bootstrap"]) {
     for (const name of readdirSync(join(root, dir)).sort()) {
-      if (!/\.(indy|js)$/.test(name)) continue;
+      if (!/\.(indy|js|wasm)$/.test(name)) continue;
       hash.update(`${dir}/${name}\0`);
       hash.update(readFileSync(join(root, dir, name)));
     }
@@ -32,7 +32,8 @@ export async function compilerBytes() {
   const file = `indy-compiler-${sourceHash()}.wasm`;
   const path = join(cacheDir, file);
   if (existsSync(path)) return readFileSync(path);
-  const bytes = await buildCompiler(main, (p) => readFileSync(p, "utf8"));
+  const seed = { wasm: readFileSync(join(root, "bootstrap/indy.wasm")), library: readFileSync(join(root, "bootstrap/std.indy"), "utf8") };
+  const bytes = await buildCompiler(main, (p) => readFileSync(p, "utf8"), seed);
   try {
     mkdirSync(cacheDir, { recursive: true });
     for (const old of readdirSync(cacheDir)) if (old !== file && /^indy-compiler-.*\.wasm$/.test(old)) rmSync(join(cacheDir, old), { force: true });

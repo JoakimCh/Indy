@@ -1,11 +1,42 @@
 // Every SIMD builtin, checked lane by lane against a JavaScript model.
-// The test reads the builtin table itself, so a new builtin without a
+// The test reads the compiler's own table, so a new builtin without a
 // model here fails instead of going untested. Each builtin gets one
 // exported function: its vector arguments come from memory that the test
 // fills with edge values, and its result goes back to memory or is returned.
 import assert from "node:assert/strict";
 import { compile, instantiateIndy } from "../src/indy.js";
-import { SHAPES, MASKS, SIMD_BUILTINS } from "../bootstrap/compiler/simd.js";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+
+// The table in selfhost/simd.indy, printed by a program that imports it.
+const printed = [];
+const printer = compile(`
+from simd import SIMD_BUILTINS, shapes
+from types import Type, type_name
+
+fn main()
+  for name, b in SIMD_BUILTINS
+    let params = b.params.map(fn(t) => type_name(t)).join(",")
+    print("\\{name} \\{b.op} \\{params} \\{type_name(b.ret)} \\{b.loads} \\{b.lanes} \\{b.slices.join(",")} \\{b.lane} \\{b.any_vector} \\{b.shuffle}")
+  for s in shapes()
+    print("shape \\{s.name} \\{s.mask}")
+`, { file: fileURLToPath(new URL("../selfhost/print_simd.indy", import.meta.url)), readFile: (path) => readFileSync(path, "utf8") });
+(await instantiateIndy(printer.bytes, (line) => printed.push(line.split(" ")))).exports.main();
+const SIMD_BUILTINS = new Map();
+const SHAPES = [];
+const MASKS = [];
+const list = (text) => (text ? text.split(",") : []);
+for (const [name, op, params, ret, loads, lanes, slices, lane, anyVector, shuffle] of printed) {
+  if (name === "shape") {
+    SHAPES.push(op);
+    MASKS.push(params);
+  } else {
+    SIMD_BUILTINS.set(name, {
+      op: op || null, params: list(params).map((kind) => ({ kind })), returnType: { kind: ret },
+      memory: loads === "true", lanes: Number(lanes), slices: list(slices), lane: lane === "true", anyVector: anyVector === "true", shuffle: shuffle === "true",
+    });
+  }
+}
 
 const LANE_ARRAYS = {
   i8x16: [Int8Array, Uint8Array, 8],
@@ -462,7 +493,8 @@ for (const optimize of [false, true]) {
 }
 
 // Masks and every shape are covered: no builtin is left without a function.
+assert.ok(SIMD_BUILTINS.size >= 296 && SHAPES.length === 6, `the table read from the compiler has ${SIMD_BUILTINS.size} builtins`);
 assert.equal(plans.size, SIMD_BUILTINS.size);
-for (const shape of Object.keys(SHAPES)) assert.ok([...SIMD_BUILTINS.keys()].some((n) => n.startsWith(`${shape}_`)));
-for (const mask of Object.keys(MASKS)) assert.ok(SIMD_BUILTINS.has(`${mask}_any`));
+for (const shape of SHAPES) assert.ok([...SIMD_BUILTINS.keys()].some((n) => n.startsWith(`${shape}_`)));
+for (const mask of new Set(MASKS)) assert.ok(SIMD_BUILTINS.has(`${mask}_any`));
 console.log(`all ${SIMD_BUILTINS.size} SIMD builtins agree with the JavaScript model, ${TRIALS} inputs each, plain and optimized`);

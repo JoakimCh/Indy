@@ -1,6 +1,7 @@
 dist/
 *.wasm
 !examples/**/*.wasm
+!bootstrap/indy.wasm
 .DS_Store
 node_modules/
 .cache/

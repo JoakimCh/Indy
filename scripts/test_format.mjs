@@ -13,7 +13,8 @@ import { fileURLToPath } from "node:url";
 import { format } from "../src/compiler/index.js";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
-const skip = new Set(["node_modules", ".git", "compile_fail", "dist"]);
+// bootstrap/ holds a library kept as it was.
+const skip = new Set(["node_modules", ".git", "compile_fail", "dist", "bootstrap"]);
 
 function* indyFiles(dir) {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
