@@ -9,7 +9,7 @@
   ],
   "surroundingPairs": [["(", ")"], ["[", "]"], ["\"", "\""]],
   "indentationRules": {
-    "increaseIndentPattern": "^\\s*((pub|export|inline|global)\\s+)*(fn|if|elif|else|while|for|match|struct|enum|interface|module|test)\\b(?!.*(\\bthen\\b|=>)).*$|^.*\\bfn\\([^)]*\\)(\\s*->\\s*[^=]+)?\\s*$",
+    "increaseIndentPattern": "^\\s*((pub|global)\\s+)*(const|let|mut)\\s*(#.*)?$|^\\s*((pub|export)\\s+)?extern\\b.*\\bfn\\s*(#.*)?$|^\\s*((pub|export|inline|global)\\s+)*(fn|if|elif|else|while|for|match|struct|enum|interface|module|test)\\b(?!.*(\\bthen\\b|=>)).*$|^.*\\bfn\\([^)]*\\)(\\s*->\\s*[^=]+)?\\s*$",
     "decreaseIndentPattern": "^\\s*(elif|else)\\b"
   },
   "onEnterRules": [

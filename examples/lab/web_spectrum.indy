@@ -8,14 +8,15 @@
 
 memory 16..32
 
-const N: i32 = 256
-const LOG2N: i32 = 8
-const EPS: f64 = 0.0000001
-const SAMPLE_BYTES: i32 = N * 4
-const PIXEL_OFF: i32 = SAMPLE_BYTES
+const
+  N: i32 = 256
+  LOG2N: i32 = 8
+  EPS: f64 = 0.0000001
+  SAMPLE_BYTES: i32 = N * 4
+  PIXEL_OFF: i32 = SAMPLE_BYTES
 
 # x with its low `bits` bits in reverse order: the FFT's input order.
-fn brev(x: i32, bits: i32) -> i32
+fn brev(x, bits: i32) -> i32
   mut v = x
   mut r = 0
   for i in 0..bits
@@ -27,10 +28,10 @@ fn clamp01(x: f64) -> f64
   min(1.0, max(0.0, x))
 
 # A heat map: blue, then green, then red as t goes from 0 to 1.
-fn heat(t: f64, center: f64) -> u32
+fn heat(t, center: f64) -> u32
   u32(floor(clamp01(1.5 - abs(t - center) * 4.0) * 255.0))
 
-fn fft(re: f64[], im: f64[])
+fn fft(re, im: f64[])
   for i in 0..N
     let j = brev(i, LOG2N)
     if i < j
@@ -65,7 +66,7 @@ fn fft(re: f64[], im: f64[])
     len *= 2
 
 # Scroll image down one row (overlap-safe). New spectrum is written at the top.
-export fn scroll_down(width: i32, height: i32)
+export fn scroll_down(width, height: i32)
   if height < 2
     return
   let row = width * 4

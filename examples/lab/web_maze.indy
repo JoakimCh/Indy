@@ -4,14 +4,14 @@
 
 memory 1..64
 
-const SIZE = 21            # cells each way; the maze digs the odd ones
-const GEMS = 8
-const REACH = 0.25         # how close to a wall you can stand
-const VIEW = 0.66          # half the width of what you see, one step ahead
+const
+  SIZE = 21            # cells each way; the maze digs the odd ones
+  GEMS = 8
+  REACH = 0.25         # how close to a wall you can stand
+  VIEW = 0.66          # half the width of what you see, one step ahead
 
 struct Spot
-  x: f64
-  y: f64
+  x, y: f64
 
 fn Spot.add(self, b: Spot) -> Spot => Spot(self.x + b.x, self.y + b.y)
 fn Spot.sub(self, b: Spot) -> Spot => Spot(self.x - b.x, self.y - b.y)
@@ -30,14 +30,15 @@ struct Sight
   along: f64
   dark: bool
 
-mut width: i32 = 0
-mut height: i32 = 0
-mut cells: List[Cell] = List()
-mut gems: List[Spot] = List()
-mut me: Spot = Spot(1.5, 1.5)
-mut angle: f64 = 0.0
-mut time: f64 = 0.0
-mut seed: u32 = 1
+mut
+  width: i32 = 0
+  height: i32 = 0
+  cells: List[Cell] = List()
+  gems: List[Spot] = List()
+  me: Spot = Spot(1.5, 1.5)
+  angle: f64 = 0.0
+  time: f64 = 0.0
+  seed: u32 = 1
 
 fn random(n: i32) -> i32
   seed ^= seed << 13
@@ -45,7 +46,7 @@ fn random(n: i32) -> i32
   seed ^= seed << 5
   i32(seed % u32(n))
 
-fn cell(x: i32, y: i32) -> Cell
+fn cell(x, y: i32) -> Cell
   if x < 0 or y < 0 or x >= SIZE or y >= SIZE then Cell.Wall(0) else cells[y * SIZE + x]
 
 export fn new_maze(with: u32)
@@ -79,27 +80,27 @@ export fn new_maze(with: u32)
   me = Spot(1.5, 1.5)
   angle = if cell(2, 1) is Open then 0.0 else PI / 2.0
 
-fn can_dig(x: i32, y: i32) -> bool
+fn can_dig(x, y: i32) -> bool
   x > 0 and y > 0 and x < SIZE and y < SIZE and cell(x, y) is Wall
 
 export fn gems_left() -> i32 => gems.len
 export fn image_offset() -> i32 => width * 8
 
-export fn resize(w: i32, h: i32)
+export fn resize(w, h: i32)
   width = w
   height = h
   let pages = (image_offset() + w * h * 4 + 65535) / 65536
   if pages > memory_size()
     memory_grow(pages - memory_size())
 
-fn blocked(x: f64, y: f64) -> bool
+fn blocked(x, y: f64) -> bool
   for (dx, dy) in [(-REACH, -REACH), (REACH, -REACH), (-REACH, REACH), (REACH, REACH)]
     if cell(i32(floor(x + dx)), i32(floor(y + dy))) is Wall
       return true
   false
 
 # Moves and turns: ahead and right are from -1 to 1.
-export fn walk(ahead: f64, right: f64, turn: f64, seconds: f64)
+export fn walk(ahead, right, turn, seconds: f64)
   time += seconds
   angle += turn
   let way = Spot(cos(angle), sin(angle))
@@ -132,7 +133,7 @@ fn look(way: Spot) -> Sight
       return Sight(far, kind, hit - floor(hit), sideways)
 
 # The brightness of a wall's stones at a point on it, from 0 to 1.
-fn stone(kind: i32, u: f64, v: f64) -> f64
+fn stone(kind: i32, u, v: f64) -> f64
   let (across, down) = match kind
     0 => (4.0, 8.0)
     1 => (2.0, 4.0)
@@ -192,7 +193,7 @@ export fn draw()
 
 # A gem turns and floats in its cell. It is behind a wall in the columns
 # where the wall is nearer.
-fn draw_gem(image: view_u8, depth: view_f64, gem: Spot, ahead: Spot, side: Spot)
+fn draw_gem(image: view_u8, depth: view_f64, gem, ahead, side: Spot)
   let to = gem - me
   let far = to.x * ahead.x + to.y * ahead.y
   if far < 0.1

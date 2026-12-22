@@ -175,6 +175,27 @@ mut score = 0
 score = 10
 ```
 
+Several names can share one keyword, on a line or as an indented block:
+
+```text
+fn main()
+  let width = 640, height = 480
+  mut
+    left = width
+    top: f64 = 0.5
+  left -= height
+  print("\{left} \{top}")
+```
+
+It means the same as a line for each: a name can use the ones before it. `const` and a file's own `let` and `mut` work the same way, and a `pub` in front goes for them all:
+
+```text
+pub const
+  COLUMNS = 80
+  ROWS = 25
+  CELLS = COLUMNS * ROWS
+```
+
 `const` names a value that is known before the program runs. It is declared at the top of the file, outside any function, and nothing can assign to it. The right-hand side can be a number, `true`, `false`, a string with no interpolation, or an expression built from those and other consts: arithmetic, bit operations, comparisons, `and`, `or`, `not`, `+` on strings, and number conversions such as `f64(N)`. The compiler works it out once, so using `N` costs the same as writing `6144`.
 
 ```text
@@ -225,6 +246,8 @@ fn main()
 ```
 
 `fn` defines a function. Parameters always have types. `-> i32` is the type of the value the function gives back. Leave off `->` when the function only does work and does not give a value back (`greet` above).
+
+Parameters in a row can share a type: `fn mix(a, b, t: f64)` takes three `f64`s. So can the fields of a struct, the values of an enum's variant, and the parameters of a lambda. A default value goes for all of them. A `mut` goes only for the name right after it.
 
 You can split parameters, arguments, array literals, and parenthesized expressions across lines. Indentation inside parentheses and brackets is for readability. Parameter lists, argument lists, and array literals can end with a trailing comma.
 
@@ -1628,6 +1651,8 @@ fn main()
 
 Fields are listed in order, indented under `struct`. Build one with `Point(3, 4)` (same order as the fields) or `Point(x: 1, y: 2)` (names, in any order, each field once). The two can mix, as in a function call: values in order first, then by name, so `Point(3, y: 4)` is `Point(3, 4)`. A value without a name cannot come after a named one.
 
+Fields of one type can share a line: `x, y: i32`.
+
 A field can have a default, written after its type. A constructor can leave that field out:
 
 ```text
@@ -2589,6 +2614,10 @@ Engines added these late. Multiple memories need Chrome 120, Firefox 125 or Node
 ```text
 extern fn now_ms() -> f64
 extern "canvas" fn width() -> i32
+
+extern fn
+  draw(x, y: i32)
+  play(note: i32)
 ```
 
 Parameter and result types on an `extern fn` must be a number type, `bool`, `string`, or `Extern`. JavaScript sees a `u32` or `u64` as the same bits read as signed, the way WebAssembly passes them: `4294967295` arrives as `-1`. Use `x >>> 0` or `BigInt.asUintN(64, x)` on the JavaScript side to read it as unsigned. Results can also be omitted. The host has to pass a function of that name when it instantiates the module, or instantiation fails.

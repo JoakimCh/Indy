@@ -282,6 +282,71 @@ fn Parser.end_statement(self, message: string) -> i32?
     return 0
   self.expect(Kind.NEWLINE, message)
 
+# What const, let and mut declare: `const A = 1, B = 2` on the keyword's
+# line, or an indented block of such lines. one reads a declaration; at is
+# the token its place in the source is taken from. word was the keyword.
+fn Parser.declared(self, word: i32, one: fn(i32) -> i32?) -> i32?
+  if not self.at(Kind.NEWLINE)
+    return self.declared_line(word, one)
+  if self.open_block("expected a name after \{self.written(word)}, or a line for each, indented under it") == null
+    return null
+  while not self.at(Kind.DEDENT) and not self.at(Kind.EOF)
+    if self.no_keyword(word) == null or self.declared_line(self.pos, one) == null
+      return null
+    self.skip_newlines()
+  self.expect_kind(Kind.DEDENT)
+
+fn Parser.declared_line(self, first: i32, one: fn(i32) -> i32?) -> i32?
+  if one(first) == null
+    return null
+  while self.at(Kind.COMMA)
+    self.advance()
+    if one(self.pos) == null
+      return null
+  # (A let ... else has read its line's end.)
+  if self.kind(self.pos - 1) == Kind.NEWLINE
+    return 0
+  self.end_statement("expected the end of the line, or a comma and another name")
+
+fn Parser.open_block(self, message: string) -> i32?
+  if not self.at_block()
+    return self.fail_at(message, self.pos)
+  self.advance()
+  self.advance()
+  self.skip_newlines()
+  0
+
+# In a block of declarations no line says again what they are.
+fn Parser.no_keyword(self, word: i32) -> i32?
+  if self.kind(self.pos) in [Kind.CONST, Kind.LET, Kind.MUT, Kind.PUB, Kind.GLOBAL, Kind.EXTERN, Kind.EXPORT, Kind.FN]
+    return self.fail_at("this is in a block of \{self.written(word)}, which goes for every line: drop \{self.written(self.pos)}, or end the block", self.pos)
+  0
+
+# The names before the `: type` they share: x, y, z: f64. mut goes for one name.
+fn Parser.shared_names(self, message: string) -> List[(i32, bool)]?
+  let names = List[(i32, bool)]()
+  while true
+    let mutable = self.at(Kind.MUT)
+    if mutable
+      self.advance()
+    let name = self.expect(Kind.IDENT, message)?
+    names.push((name, mutable))
+    if not self.at(Kind.COMMA) or self.name(name) == "self" or self.kind(self.pos + 1) not in [Kind.IDENT, Kind.MUT]
+      break
+    self.advance()
+  names
+
+# Whether names with a type come next, as in (w, h: i32), not types: (i32, i32).
+fn Parser.at_shared_names(self) -> bool
+  mut k = self.pos
+  while self.kind(k) == Kind.IDENT
+    if self.kind(k + 1) == Kind.COLON
+      return true
+    if self.kind(k + 1) != Kind.COMMA or looks_like_type_name(self.name(k))
+      return false
+    k += 2
+  false
+
 # ---- Names
 
 fn is_builtin_type_name(name: string) -> bool
@@ -728,6 +793,9 @@ fn Parser.parse_lambda(self) -> Expr?
   let params = List[Param]()
   # fn((k, v)) => ...: lets before the body take the value apart.
   let takes = List[Stmt]()
+  # The parameters right before this one that have no type yet: in
+  # fn(a, b: i32), a is an i32 too.
+  let untyped = List[Param]()
   while not self.at(Kind.RPAREN)
     let at = self.pos
     let pattern = if self.at_let_pattern() then self.parse_let_pattern()? else null
@@ -735,11 +803,19 @@ fn Parser.parse_lambda(self) -> Expr?
       self.expect(Kind.IDENT, "expected a parameter name")?
     mut ptype: Type? = null
     if self.at(Kind.COLON)
-      self.advance()
+      let from = self.advance() + 1
+      for p in untyped
+        self.pos = from
+        p.ty = self.parse_type()?
+      self.pos = from
       ptype = self.parse_type()?
     let s = self.span(at)
     let name = if pattern == null then self.name(at) else "arg.\{self.t.line[at]}.\{self.t.col[at]}"
     params.push(Param(name, ptype, span: s))
+    if ptype != null or pattern != null
+      untyped.clear()
+    else
+      untyped.push(params.last())
     if let p = pattern
       self.pattern_lets(p, null, Expr.Ident(name, null, s), false, s, takes)
     if not self.at(Kind.COMMA)
@@ -1577,14 +1653,16 @@ fn Parser.let_else_ahead(self) -> bool
     i += 1
   elses > ifs
 
-# let P = value else ..., kept until the rest of its block is known.
-fn Parser.parse_let_else(self, out: List[Stmt]) -> i32?
-  let start = self.pos
+# let P = value else ..., kept until the rest of its block is known. It
+# starts at the let, or at the end of the line before, in a block of lets.
+fn Parser.parse_let_else(self, start: i32, out: List[Stmt]) -> i32?
   let name = if self.next_is(Kind.IDENT) and self.kind(self.pos + 2) == Kind.EQ then self.name(self.pos + 1) else ""
   let (pattern, subject, guard) = self.if_let_head("")?
   if guard != null
     return self.fail_at("let ... else takes one value apart; test the rest with an if after it", start)
   let else_at = self.pos
+  if self.at(Kind.COMMA)
+    return self.fail_at("a let with an else needs a line of its own", self.pos)
   self.expect(Kind.ELSE, "expected else")?
   let else_block = if self.at(Kind.NEWLINE)
     self.advance()
@@ -1720,9 +1798,13 @@ fn Parser.pattern_lets(self, pattern: LetPattern, ty: Type?, init: Expr, mutable
     self.pattern_lets(p, null, access, mutable, s, out)
 
 fn Parser.parse_binding(self, mutable: bool, out: List[Stmt]) -> i32?
-  if not mutable and self.let_else_ahead()
-    return self.parse_let_else(out)
-  let start = self.advance()
+  let word = self.advance()
+  self.declared(word, fn(at) => self.binding(at, mutable, out))
+
+fn Parser.binding(self, start: i32, mutable: bool, out: List[Stmt]) -> i32?
+  if not mutable and self.kind(self.pos - 1) != Kind.COMMA and self.let_else_ahead()
+    self.pos -= 1
+    return self.parse_let_else(start, out)
   if self.at_let_pattern()
     # let (q, r) = divmod(a, b), let ((a, b), c) = ..., let Point(x, y) = p
     let pattern = self.parse_let_pattern()?
@@ -1735,7 +1817,6 @@ fn Parser.parse_binding(self, mutable: bool, out: List[Stmt]) -> i32?
       ty = self.parse_type()?
     self.expect(Kind.EQ, "expected =")?
     let init = self.parse_value()?
-    self.end_statement("expected the end of the line after binding")?
     self.pattern_lets(pattern, ty, init, mutable, self.span(start), out)
     return 0
   if self.at(Kind.LBRACK)
@@ -1747,7 +1828,6 @@ fn Parser.parse_binding(self, mutable: bool, out: List[Stmt]) -> i32?
     ty = self.parse_type()?
   self.expect(Kind.EQ, "expected =")?
   let init = self.parse_value()?
-  self.end_statement("expected the end of the line after binding")?
   out.push(Stmt.Let(self.name(name), null, ty, init, mutable, self.span(name), false, self.span(start)))
   0
 
@@ -2145,16 +2225,20 @@ fn Parser.parse_struct(self) -> StructDef?
   while not self.at(Kind.DEDENT) and not self.at(Kind.EOF)
     if self.at(Kind.MUT) or self.at(Kind.LET)
       return self.fail_at("a field is written name: type, and can always be set: drop \{self.written(self.pos)}", self.pos)
-    let fname = self.expect(Kind.IDENT, "expected field name")?
+    let names = self.shared_names("expected field name")?
     self.expect_kind(Kind.COLON)?
-    let ftype = self.parse_type()?
-    # width: i32 = 800 gives the field a value when a constructor leaves it out.
-    mut fallback: Expr? = null
-    if self.at(Kind.EQ)
-      self.advance()
-      fallback = self.parse_expr()?
+    let at = self.pos
+    for (fname, _) in names
+      # Each name gets a type and a value of its own, read again.
+      self.pos = at
+      let ftype = self.parse_type()?
+      # width: i32 = 800 gives the field a value when a constructor leaves it out.
+      mut fallback: Expr? = null
+      if self.at(Kind.EQ)
+        self.advance()
+        fallback = self.parse_expr()?
+      fields.push(FieldDef(self.name(fname), ftype, fallback, self.span(fname)))
     self.expect_kind(Kind.NEWLINE)?
-    fields.push(FieldDef(self.name(fname), ftype, fallback, self.span(fname)))
     self.skip_newlines()
   self.expect_kind(Kind.DEDENT)?
   StructDef(self.name(name), fields, self.span(start), type_params: some_names(type_params), bounds: self.take_bounds())
@@ -2180,12 +2264,15 @@ fn Parser.parse_enum(self) -> StructDef?
     if self.at(Kind.LPAREN)
       self.advance()
       while not self.at(Kind.RPAREN)
-        mut fname = "\{fields.len}"
-        if self.at(Kind.IDENT) and self.next_is(Kind.COLON)
-          fname = self.name(self.advance())
-          self.advance()
-        let ftype = self.parse_type()?
-        fields.push(FieldDef(fname, ftype, null, self.span(vname)))
+        if self.at_shared_names()
+          let names = self.shared_names("expected a name")?
+          self.expect_kind(Kind.COLON)?
+          let at = self.pos
+          for (name, _) in names
+            self.pos = at
+            fields.push(FieldDef(self.name(name), self.parse_type()?, null, self.span(vname)))
+        else
+          fields.push(FieldDef("\{fields.len}", self.parse_type()?, null, self.span(vname)))
         if not self.at(Kind.RPAREN)
           self.expect(Kind.COMMA, "expected , or ) in the variant's values")?
       self.advance()
@@ -2215,9 +2302,13 @@ fn Parser.parse_interface(self) -> StructDef?
     let params = List[Param]()
     while self.at(Kind.COMMA)
       self.advance()
-      let pname = self.expect(Kind.IDENT, "expected a parameter name")?
-      self.expect(Kind.COLON, "expected : and a type after '\{self.name(pname)}'")?
-      params.push(Param(self.name(pname), self.parse_type()?, span: self.span(pname)))
+      let names = self.shared_names("expected a parameter name")?
+      let (first, _) = names[0]
+      self.expect(Kind.COLON, "expected : and a type after '\{self.name(first)}'")?
+      let at = self.pos
+      for (pname, _) in names
+        self.pos = at
+        params.push(Param(self.name(pname), self.parse_type()?, span: self.span(pname)))
     self.expect(Kind.RPAREN, "expected )")?
     mut result: Type? = null
     if self.at(Kind.ARROW)
@@ -2310,8 +2401,7 @@ fn Parser.parse_type_alias(self) -> TypeAlias?
   self.expect(Kind.NEWLINE, "expected the end of the line after type alias")?
   TypeAlias(self.name(name), ty, self.span(start))
 
-fn Parser.parse_const(self, is_pub: bool, global_ns: bool) -> ConstDef?
-  let start = self.advance()
+fn Parser.parse_const(self, start: i32, is_pub: bool, global_ns: bool) -> ConstDef?
   let name = self.expect(Kind.IDENT, "expected const name")?
   mut ty: Type? = null
   if self.at(Kind.COLON)
@@ -2319,12 +2409,9 @@ fn Parser.parse_const(self, is_pub: bool, global_ns: bool) -> ConstDef?
     ty = self.parse_type()?
   self.expect(Kind.EQ, "expected =")?
   let init = self.parse_expr()?
-  self.expect(Kind.NEWLINE, "expected the end of the line after const")?
   ConstDef(self.name(name), ty, init, self.span(start), is_pub, global_ns)
 
-fn Parser.parse_var(self, is_pub: bool, global_ns: bool) -> VarDef?
-  let fixed = self.at(Kind.LET)
-  let start = self.advance()
+fn Parser.parse_var(self, start: i32, fixed: bool, is_pub: bool, global_ns: bool) -> VarDef?
   let name = self.expect(Kind.IDENT, "expected variable name")?
   mut ty: Type? = null
   if self.at(Kind.COLON)
@@ -2332,7 +2419,6 @@ fn Parser.parse_var(self, is_pub: bool, global_ns: bool) -> VarDef?
     ty = self.parse_type()?
   self.expect(Kind.EQ, "expected =")?
   let init = self.parse_expr()?
-  self.expect(Kind.NEWLINE, "expected the end of the line after variable")?
   VarDef(self.name(name), ty, init, self.span(start), is_pub, global_ns, fixed: fixed)
 
 fn Parser.parse_memory(self) -> MemoryDef?
@@ -2400,34 +2486,34 @@ fn Parser.parse_signature(self) -> Signature?
   let params = List[Param]()
   if not self.at(Kind.RPAREN)
     while true
-      let mutable = self.at(Kind.MUT)
-      if mutable
-        self.advance()
-      let pname = self.expect_kind(Kind.IDENT)?
-      let pn = self.name(pname)
-      mut ptype: Type? = null
-      if self.at(Kind.COLON)
-        self.advance()
-        ptype = self.parse_type()?
-      elif not (method_of != null and params.len == 0 and pn == "self")
-        return self.fail_at("expected : and a type after '\{pn}'", pname)
-      let param = Param(pn, ptype, span: self.span(pname))
-      if mutable
-        if method_of != null and params.len == 0
-          return self.fail_at("self is already shared with the caller; drop mut", pname)
-        param.mutable = true
-      if self.at(Kind.EQ)
-        # size: i32 = 10: the value a call that leaves it out gets.
-        let eq = self.advance()
-        let value = self.parse_expr()?
-        param.value = value
+      let names = self.shared_names("expected \{wanted(Kind.IDENT)}, got \{self.written(self.pos)}")?
+      let at = self.pos
+      for (pname, mutable) in names
+        self.pos = at
+        let pn = self.name(pname)
+        mut ptype: Type? = null
+        if self.at(Kind.COLON)
+          self.advance()
+          ptype = self.parse_type()?
+        elif not (method_of != null and params.len == 0 and pn == "self")
+          return self.fail_at("expected : and a type after '\{pn}'", pname)
+        let param = Param(pn, ptype, span: self.span(pname))
         if mutable
-          return self.fail_at("a mut parameter cannot have a default value", eq)
-        if not is_default(value)
-          return self.fail_at(NOT_A_DEFAULT, eq)
-      elif params.any(fn(p) => p.value != null)
-        return self.fail_at("'\{pn}' comes after a parameter with a default, so it needs one too", pname)
-      params.push(param)
+          if method_of != null and params.len == 0
+            return self.fail_at("self is already shared with the caller; drop mut", pname)
+          param.mutable = true
+        if self.at(Kind.EQ)
+          # size: i32 = 10: the value a call that leaves it out gets.
+          let eq = self.advance()
+          let value = self.parse_expr()?
+          param.value = value
+          if mutable
+            return self.fail_at("a mut parameter cannot have a default value", eq)
+          if not is_default(value)
+            return self.fail_at(NOT_A_DEFAULT, eq)
+        elif params.any(fn(p) => p.value != null)
+          return self.fail_at("'\{pn}' comes after a parameter with a default, so it needs one too", pname)
+        params.push(param)
       if not self.at(Kind.COMMA)
         break
       self.advance()
@@ -2470,7 +2556,7 @@ fn Parser.line_body(self) -> Block?
   self.end_statement("expected the end of the line after the function's body")?
   block_of(st)
 
-fn Parser.parse_extern(self, exported: bool) -> FnDef?
+fn Parser.parse_extern(self, exported: bool, is_pub: bool, out: List[FnDef]) -> i32?
   let start = self.advance()
   mut import_module = "env"
   if self.at(Kind.STRING)
@@ -2485,9 +2571,23 @@ fn Parser.parse_extern(self, exported: bool) -> FnDef?
     self.advance()
     is_async = true
   self.expect(Kind.FN, if is_async then "expected fn after extern async" else "expected fn after extern")?
-  let sig = self.parse_signature()?
-  self.expect(Kind.NEWLINE, "extern fn has no body: expected the end of the line")?
-  FnDef(sig.name, sig.name, null, sig.params, sig.result, null, self.span(start), is_extern: true, import_module: import_module, exported: exported, is_async: is_async)
+  let word = self.pos - 1
+  let one = fn(at: i32) -> i32?
+    let sig = self.parse_signature()?
+    self.expect(Kind.NEWLINE, "extern fn has no body: expected the end of the line")?
+    let f = FnDef(sig.name, sig.name, null, sig.params, sig.result, null, self.span(at), is_extern: true, import_module: import_module, exported: exported, is_async: is_async)
+    if is_pub
+      f.is_pub = true
+    out.push(f)
+    0
+  if not self.at_block()
+    return one(start)
+  self.open_block("")?
+  while not self.at(Kind.DEDENT) and not self.at(Kind.EOF)
+    self.no_keyword(word)?
+    one(self.pos)?
+    self.skip_newlines()
+  self.expect_kind(Kind.DEDENT)
 
 fn Parser.parse_import(self) -> Import?
   let start = self.advance()
@@ -2612,8 +2712,11 @@ fn Parser.parse_item(self, items: Items, nested: bool) -> i32?
     items.modules.push(self.parse_module()?)
     return 0
   if self.at(Kind.MUT) or self.at(Kind.LET)
-    items.vars.push(self.parse_var(is_pub, global_ns)?)
-    return 0
+    let fixed = self.at(Kind.LET)
+    let one = fn(at: i32) -> i32?
+      items.vars.push(self.parse_var(at, fixed, is_pub, global_ns)?)
+      0
+    return self.declared(self.advance(), one)
   let is_enum = self.at_word("enum") and self.next_is(Kind.IDENT)
   let is_interface = self.at_word("interface") and self.next_is(Kind.IDENT)
   if self.at(Kind.STRUCT) or is_enum or is_interface
@@ -2634,8 +2737,10 @@ fn Parser.parse_item(self, items: Items, nested: bool) -> i32?
     items.aliases.push(a)
     return 0
   if self.at(Kind.CONST)
-    items.consts.push(self.parse_const(is_pub, global_ns)?)
-    return 0
+    let one = fn(at: i32) -> i32?
+      items.consts.push(self.parse_const(at, is_pub, global_ns)?)
+      0
+    return self.declared(self.advance(), one)
   if self.at(Kind.MEMORY) or self.at_word("memory64")
     let t = self.pos
     if is_pub or global_ns or nested
@@ -2655,7 +2760,7 @@ fn Parser.parse_item(self, items: Items, nested: bool) -> i32?
       return self.fail_at("export is for the host, not the global namespace", self.pos)
     self.advance()
     if self.at(Kind.EXTERN)
-      items.funcs.push(self.parse_extern(true)?)
+      self.parse_extern(true, false, items.funcs)?
     elif self.at_word("inline")
       return self.fail_at("an exported fn is called from JavaScript, so it cannot be inline", self.pos)
     elif self.at(Kind.FN)
@@ -2666,10 +2771,7 @@ fn Parser.parse_item(self, items: Items, nested: bool) -> i32?
   if self.at(Kind.EXTERN)
     if global_ns
       return self.fail_at("extern is a host import; drop global", self.pos)
-    let f = self.parse_extern(false)?
-    f.is_pub = is_pub
-    items.funcs.push(f)
-    return 0
+    return self.parse_extern(false, is_pub, items.funcs)
   if self.at(Kind.FN)
     items.funcs.push(self.parse_fn(false, is_pub, global_ns, false)?)
     return 0

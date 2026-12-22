@@ -3,10 +3,7 @@ memory 1..9
 const COUNT: i32 = 32768
 
 struct Particles
-  x: slice_f32
-  y: slice_f32
-  vx: slice_f32
-  vy: slice_f32
+  x, y, vx, vy: slice_f32
 
 export fn create() -> Particles?
   if memory_size() < 9 and not arena_init(8)
@@ -23,11 +20,11 @@ export fn create() -> Particles?
     vy[i] = f32(((i >> 3) & 7) - 4) * 0.25
   Particles(x, y, vx, vy)
 
-fn wrap_positions(next: f32x4, zero: f32x4, limit: f32x4) -> f32x4
+fn wrap_positions(next, zero, limit: f32x4) -> f32x4
   let low = f32x4_select(next + limit, next, f32x4_lt(next, zero))
   f32x4_select(low - limit, low, f32x4_ge(next, limit))
 
-fn advance_axis(position: slice_f32, velocity: slice_f32)
+fn advance_axis(position, velocity: slice_f32)
   let zero = f32x4_splat(0.0)
   let limit = f32x4_splat(1024.0)
   for group in 0..position.len / 4

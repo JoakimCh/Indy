@@ -1,0 +1,86 @@
+# Blocks of const, let and mut, several on a line, and names that share a type.
+
+const
+  # one
+  A = 1, C = [1, 2]
+
+  B: i64 = 2   # two
+
+const X = 5, Y: f64 = 2.5
+
+mut
+  n = 0
+  m: string = "s"
+
+let p = 1, q: i32 = p + 1
+
+pub const
+  Z = A + X
+
+struct Vec
+  x, y, z: f64 = 0.5
+  name: string = "v"
+
+struct Q
+  a, b: i32
+
+enum S
+  Rect(w, h: i32)
+  Pair(i32, f64)
+  Mix(i32, k: f64)
+
+fn lerp(a, b, t: f64) -> f64 => a + (b - a) * t
+
+fn many(a, b: i32, c, d: string, e, f: i32 = 3) -> string => "\{a}\{b}\{c}\{d}\{e}\{f}"
+
+fn Vec.at(self, i, j: i32) -> f64 => self.x * f64(i + j)
+
+interface I
+  fn go(self, a, b: i32) -> i32
+
+fn Q.go(self, a, b: i32) -> i32 => self.a + a * b
+
+fn use(i: I) -> i32 => i.go(2, 3)
+
+fn set(mut a, mut b: i32, c: i32)
+  a = c
+  b = c + 1
+
+fn find(k: i32) -> i32?
+  if k > 0 then k else null
+
+fn blocks(k: i32) -> i32
+  let
+    a = 1, b = a + 1
+    (c, d) = (3, 4)
+    f = fn(x: i32) -> i32
+      let y = x + 1
+      y * 2
+    v = find(k) else return -1
+    w = find(v) else
+      print("w")
+      return -2
+  mut
+    s = 0
+    t: i32 = 1
+  s += a + b + c + d + f(1) + v + w
+  s + t
+
+pub fn main()
+  n += 1
+  print("\{A} \{B} \{C[1]} \{X} \{Y} \{n} \{m} \{p} \{q} \{Z}")
+  print(Vec(1.0))
+  print(Q(1, 2))
+  print([S.Rect(1, 2), S.Mix(1, 2.0)])
+  if let S.Rect(w, h) = S.Rect(2, 9)
+    print(w)
+  print(lerp(1.0, 3.0, 0.5))
+  print(many(1, 2, "a", "b"))
+  print(Vec().at(1, 2))
+  print(use(Q(1, 2)))
+  mut x = 0, y = 0
+  set(mut x, mut y, 7)
+  print("\{x} \{y}")
+  print("\{blocks(5)} \{blocks(0)}")
+  let add = fn(a, b: i32) => a + b
+  print(add(1, 2))

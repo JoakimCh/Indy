@@ -3,11 +3,12 @@
 
 memory 1
 
-const W: i32 = 96
-const H: i32 = 64
-const N: i32 = W * H      # one byte per cell
-const NEXT: i32 = N       # the next generation, right after the cells
-const PIX: i32 = 2 * N    # the RGBA image, after both grids
+const
+  W: i32 = 96
+  H: i32 = 64
+  N: i32 = W * H      # one byte per cell
+  NEXT: i32 = N       # the next generation, right after the cells
+  PIX: i32 = 2 * N    # the RGBA image, after both grids
 
 global mut seed: i32 = 1
 
@@ -18,13 +19,13 @@ fn hash(i: i32) -> i32
   x ^ (x >> 15)
 
 # The grid wraps around at its edges.
-fn wrap(v: i32, lim: i32) -> i32
+fn wrap(v, lim: i32) -> i32
   if v < 0 then v + lim elif v >= lim then v - lim else v
 
-fn at(x: i32, y: i32) -> i32
+fn at(x, y: i32) -> i32
   wrap(y, H) * W + wrap(x, W)
 
-fn paint(px: view_u8, cells: view_u8)
+fn paint(px, cells: view_u8)
   for i in 0..N
     let o = i * 4
     if cells[i] != 0
@@ -53,7 +54,7 @@ export fn reseed(n: i32)
     cells[i] = if (hash(i) & 255) < 70 then 1 else 0
   paint(view_u8(PIX), cells)
 
-export fn toggle(x: i32, y: i32)
+export fn toggle(x, y: i32)
   if x < 0 or y < 0 or x >= W or y >= H
     return
   let cells = view_u8(0)

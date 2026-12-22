@@ -1,7 +1,6 @@
 # Result says what went wrong; ? hands an Err on to the caller.
 struct Size
-  w: i32
-  h: i32
+  w, h: i32
 
 fn parse_size(text: string) -> Result[Size, string]
   let parts = text.split("x")

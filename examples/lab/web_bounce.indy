@@ -1,11 +1,11 @@
 # Integrate one axis: flip velocity if the next position would leave [lo, hi],
 # then advance and clamp. Call next_v before next_p with the same inputs.
 
-export fn next_v(p: i32, v: i32, lo: i32, hi: i32) -> i32
+export fn next_v(p, v, lo, hi: i32) -> i32
   let n = p + v
   if n < lo or n > hi then -v else v
 
-export fn next_p(p: i32, v: i32, lo: i32, hi: i32) -> i32
+export fn next_p(p, v, lo, hi: i32) -> i32
   min(max(p + v, lo), hi)
 
 fn main()

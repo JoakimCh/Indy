@@ -40,6 +40,7 @@ function opensBlock(line) {
   const code = line.replace(/#[^"]*$/, "").trim();
   if (/(=>|=|->|[([{,])$/.test(code)) return /(=>|[([{])$/.test(code);
   if (/^(pub +|export +|inline +)*(fn|struct|enum|interface|module)\b/.test(code)) return !/=>/.test(code);
+  if (/^(pub +|global +)*(const|let|mut)$/.test(code) || /^(pub +|export +)?extern\b.*\bfn$/.test(code)) return true;
   if (/^(let|mut|return)\b.*=\s*(if|match)\b/.test(code)) return !/\bthen\b/.test(code);
   return /^(if|elif|else|while|for|match|test|\w+:\s*(for|while))\b/.test(code) && !/\bthen\b/.test(code) || /=>? *fn\([^)]*\)( *-> *\S+)?$/.test(code);
 }

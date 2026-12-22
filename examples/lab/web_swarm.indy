@@ -12,14 +12,15 @@
 
 memory 1..96
 
-const SPECIES: i32 = 6
-const MAX_COUNT: i32 = 65536
-const ARENA_PAGES: i32 = 80
-const DENSITY: f64 = 6.0          # particles per square unit; a unit is the reach of a force
-const BETA: f32 = 0.3             # closer than this, every particle pushes
-const FORCE: f32 = 10.0
-const DT: f32 = 0.02
-const FRICTION: f32 = 0.7071067811865476   # speed halves every 0.04 s: 0.5 ^ (DT / 0.04)
+const
+  SPECIES: i32 = 6
+  MAX_COUNT: i32 = 65536
+  ARENA_PAGES: i32 = 80
+  DENSITY: f64 = 6.0          # particles per square unit; a unit is the reach of a force
+  BETA: f32 = 0.3             # closer than this, every particle pushes
+  FORCE: f32 = 10.0
+  DT: f32 = 0.02
+  FRICTION: f32 = 0.7071067811865476   # speed halves every 0.04 s: 0.5 ^ (DT / 0.04)
 
 struct Swarm
   count: i32
@@ -36,20 +37,21 @@ struct Swarm
 
 # The header: a thread has only memory in common with the others, so it
 # rebuilds the Swarm from these numbers.
-const H_COUNT: i32 = 0
-const H_GRID: i32 = 1
-const H_STRIDE: i32 = 2
-const H_WORLD: i32 = 3
-const H_STATE: i32 = 4
-const H_SPARE: i32 = 5
-const H_COEF: i32 = 6
-const H_MATRIX: i32 = 7
-const H_CELLS: i32 = 8
-const H_CELL_OF: i32 = 9
-const H_NEXT_COEF: i32 = 10   # the next particle no thread has taken yet, for each phase
-const H_NEXT_FORCE: i32 = 11
-const HEADER: i32 = 12
-const CHUNK: i32 = 64        # particles a thread takes at a time
+const
+  H_COUNT: i32 = 0
+  H_GRID: i32 = 1
+  H_STRIDE: i32 = 2
+  H_WORLD: i32 = 3
+  H_STATE: i32 = 4
+  H_SPARE: i32 = 5
+  H_COEF: i32 = 6
+  H_MATRIX: i32 = 7
+  H_CELLS: i32 = 8
+  H_CELL_OF: i32 = 9
+  H_NEXT_COEF: i32 = 10   # the next particle no thread has taken yet, for each phase
+  H_NEXT_FORCE: i32 = 11
+  HEADER: i32 = 12
+  CHUNK: i32 = 64        # particles a thread takes at a time
 
 global mut arena_ready: bool = false
 global mut rng: u32 = 1
@@ -63,7 +65,7 @@ fn random() -> f64
 fn array(s: Swarm, k: i32) -> slice_f32
   s.state.sub(k * s.stride, s.stride)
 
-export fn create(n: i32, seed: i32) -> Swarm?
+export fn create(n, seed: i32) -> Swarm?
   if not arena_ready
     arena_ready = arena_init(ARENA_PAGES)
     if not arena_ready
@@ -144,7 +146,7 @@ fn swarm_at(at: i32) -> Swarm
 # Each thread takes CHUNK particles at a time until none are left. Clumps
 # make some particles far more work than others, so taking work as it
 # comes keeps every thread busy to the end.
-export fn coefficients(thread: i32, header: i32)
+export fn coefficients(thread, header: i32)
   let s = swarm_at(header)
   let next = header + H_NEXT_COEF * 4
   mut first = atomic_add_i32(next, CHUNK)
@@ -152,7 +154,7 @@ export fn coefficients(thread: i32, header: i32)
     fill_coefficients(s, first, min(first + CHUNK, s.count))
     first = atomic_add_i32(next, CHUNK)
 
-export fn forces(thread: i32, header: i32)
+export fn forces(thread, header: i32)
   let s = swarm_at(header)
   # Every thread's last atomic_add on a counter came after its last write
   # in that phase: reading the counter makes those writes visible here.
@@ -202,7 +204,7 @@ fn sort_by_cell(s: Swarm)
 
 # A row per species of how it feels each particle, so the force loop
 # reads four attractions at once instead of looking each one up.
-fn fill_coefficients(s: Swarm, first: i32, last: i32)
+fn fill_coefficients(s: Swarm, first, last: i32)
   let kind = array(s, 4)
   for a in 0..SPECIES
     let row = a * s.stride
@@ -212,7 +214,7 @@ fn fill_coefficients(s: Swarm, first: i32, last: i32)
 fn sum(v: f32x4) -> f32
   f32x4_extract_lane(v, 0) + f32x4_extract_lane(v, 1) + f32x4_extract_lane(v, 2) + f32x4_extract_lane(v, 3)
 
-fn apply_forces(s: Swarm, first: i32, last: i32)
+fn apply_forces(s: Swarm, first, last: i32)
   let g = s.grid
   let scale = f64(g) / f64(s.world)
   let x = array(s, 0)

@@ -1,7 +1,7 @@
 # Flattened 3x3 matrix multiply (row-major)
 const N: i32 = 3
 
-fn idx(row: i32, col: i32) -> i32
+fn idx(row, col: i32) -> i32
   row * N + col
 
 fn main()

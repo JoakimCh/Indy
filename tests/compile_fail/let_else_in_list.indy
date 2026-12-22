@@ -1,0 +1,2 @@
+pub fn main()
+  let a = 1, b = null else return

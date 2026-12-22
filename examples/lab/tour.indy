@@ -14,7 +14,7 @@ enum Verdict
 
 fn Planet.volume(self) -> f64 => 4.0 / 3.0 * PI * self.radius ** 3.0
 
-fn judge(p: Planet, earth: Planet) -> Verdict
+fn judge(p, earth: Planet) -> Verdict
   let size = p.volume() / earth.volume()
   if size < 0.1 then Verdict.Tiny elif size < 10.0 then Verdict.Rocky(size) else Verdict.Giant(size)
 

@@ -8,12 +8,13 @@ memory 1
 const W: i32 = 160
 const H: i32 = 100
 
-global mut x: i32 = 12
-global mut y: i32 = 40
-global mut vx: i32 = 2
-global mut vy: i32 = 1
+global mut
+  x: i32 = 12
+  y: i32 = 40
+  vx: i32 = 2
+  vy: i32 = 1
 
-fn plot(px: view_u8, px0: i32, py: i32)
+fn plot(px: view_u8, px0, py: i32)
   if px0 < 0 or py < 0 or px0 >= W or py >= H
     return
   let o = (py * W + px0) * 4

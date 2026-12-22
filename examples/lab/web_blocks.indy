@@ -3,12 +3,13 @@
 
 memory 32
 
-const COLS = 10
-const ROWS = 20
-const CELL = 24                         # the size of a cell in pixels
-const PANEL = 6                         # the columns beside the board
-const WIDTH = (COLS + PANEL) * CELL
-const HEIGHT = ROWS * CELL
+const
+  COLS = 10
+  ROWS = 20
+  CELL = 24                         # the size of a cell in pixels
+  PANEL = 6                         # the columns beside the board
+  WIDTH = (COLS + PANEL) * CELL
+  HEIGHT = ROWS * CELL
 
 enum Key
   Left
@@ -24,16 +25,17 @@ struct Piece
   x: i32 = COLS / 2 - 1
   y: i32 = 1
 
-mut board: List[List[i32]] = List()     # rows of colors, 0 for an empty cell
-mut piece: Piece = make_piece(1)
-mut next: Piece = make_piece(2)
-mut bag: List[i32] = List()
-mut lines: i32 = 0
-mut points: i32 = 0
-mut over: bool = false
-mut wait: f64 = 0.0
-mut flash: f64 = 0.0
-mut seed: u32 = 1
+mut
+  board: List[List[i32]] = List()     # rows of colors, 0 for an empty cell
+  piece: Piece = make_piece(1)
+  next: Piece = make_piece(2)
+  bag: List[i32] = List()
+  lines: i32 = 0
+  points: i32 = 0
+  over: bool = false
+  wait: f64 = 0.0
+  flash: f64 = 0.0
+  seed: u32 = 1
 
 fn random(n: i32) -> i32
   seed ^= seed << 13
@@ -75,7 +77,7 @@ fn Piece.places(self) -> List[(i32, i32)]
 fn Piece.fits(self) -> bool
   self.places().all(fn(p) => p.0 >= 0 and p.0 < COLS and p.1 < ROWS and (p.1 < 0 or board[p.1][p.0] == 0))
 
-fn Piece.moved(self, dx: i32, dy: i32) -> Piece => Piece(..self, x: self.x + dx, y: self.y + dy)
+fn Piece.moved(self, dx, dy: i32) -> Piece => Piece(..self, x: self.x + dx, y: self.y + dy)
 
 # A quarter turn, a step aside when a wall is in the way.
 fn Piece.turned(self) -> Piece
@@ -159,7 +161,7 @@ fn color_of(shape: i32) -> u32
     7 => 0xee7285
     _ => 0x121924
 
-fn fill(x: i32, y: i32, w: i32, h: i32, color: u32, light: f64 = 1.0)
+fn fill(x, y, w, h: i32, color: u32, light: f64 = 1.0)
   let image = view_u32(0)
   let part = fn(shift: u32) => u32(min(f64((color >> shift) & 255) * light, 255.0))
   # Pixels are red, green, blue, alpha from the low byte up.
@@ -168,7 +170,7 @@ fn fill(x: i32, y: i32, w: i32, h: i32, color: u32, light: f64 = 1.0)
     for col in max(x, 0)..min(x + w, WIDTH)
       image[row * WIDTH + col] = pixel
 
-fn block(x: i32, y: i32, shape: i32, light: f64 = 1.0)
+fn block(x, y, shape: i32, light: f64 = 1.0)
   let color = color_of(shape)
   fill(x, y, CELL - 1, CELL - 1, color, light * 1.25)
   fill(x + 2, y + 2, CELL - 3, CELL - 3, color, light * 0.65)

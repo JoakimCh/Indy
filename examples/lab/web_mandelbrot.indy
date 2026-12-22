@@ -4,11 +4,12 @@
 
 memory 1..256
 
-mut width: i32 = 0
-mut height: i32 = 0
-mut x: f64 = 0.0
-mut y: f64 = 0.0
-mut scale: f64 = 0.0          # how much of the plane the picture's height shows
+mut
+  width: i32 = 0
+  height: i32 = 0
+  x: f64 = 0.0
+  y: f64 = 0.0
+  scale: f64 = 0.0          # how much of the plane the picture's height shows
 
 const DEEPEST = 0.0000000000001   # closer than this, an f64 cannot tell two pixels apart
 
@@ -16,7 +17,7 @@ export fn image_offset() -> i32 => 0
 
 export fn zoom() -> f64 => 2.6 / scale
 
-export fn resize(w: i32, h: i32)
+export fn resize(w, h: i32)
   (width, height) = (w, h)
   let pages = (w * h * 4 + 65535) / 65536
   if pages > memory_size()
@@ -26,11 +27,11 @@ export fn reset()
   (x, y, scale) = (-0.65, 0.0, 2.6)
 
 # Places are from 0 to 1 across the picture and down it.
-export fn pan(right: f64, down: f64)
+export fn pan(right, down: f64)
   x += right * scale * aspect()
   y += down * scale
 
-export fn zoom_at(right: f64, down: f64, factor: f64)
+export fn zoom_at(right, down, factor: f64)
   let to = clamp(scale * factor, DEEPEST, 4.0)
   x += (right - 0.5) * (scale - to) * aspect()
   y += (down - 0.5) * (scale - to)
@@ -43,7 +44,7 @@ fn patience() -> i32 => i32(120.0 + 45.0 * log2(2.6 / scale + 1.0))
 
 # How many steps c takes to leave, with a part of a step so that colors
 # meet smoothly, or -1 when it has not left after most.
-fn escape(cr: f64, ci: f64, most: i32) -> f64
+fn escape(cr, ci: f64, most: i32) -> f64
   # The big heart and the circle left of it, which would take longest.
   let q = (cr - 0.25) ** 2.0 + ci * ci
   if q * (q + cr - 0.25) < 0.25 * ci * ci or (cr + 1.0) ** 2.0 + ci * ci < 0.0625
@@ -67,7 +68,7 @@ fn color(steps: f64) -> u32
   wave(t + 3.6) | wave(t + 3.0) << 8 | wave(t + 2.2) << 16 | 0xff000000
 
 # Colors some rows, one look for each square of size by size pixels.
-export fn render(from: i32, to: i32, size: i32)
+export fn render(from, to, size: i32)
   let image = view_u32(0)
   let most = patience()
   let pixel = scale / f64(height)

@@ -1,11 +1,9 @@
 struct Vec2
-  x: i32
-  y: i32
+  x, y: i32
 
 struct Rect
   origin: Vec2
-  w: i32
-  h: i32
+  w, h: i32
 
 fn area(r: Rect) -> i32
   r.w * r.h

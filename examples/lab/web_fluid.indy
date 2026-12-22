@@ -4,26 +4,28 @@
 
 memory 1..256
 
-mut width: i32 = 0
-mut height: i32 = 0
-mut hue: f32 = 0.0
+mut
+  width: i32 = 0
+  height: i32 = 0
+  hue: f32 = 0.0
 
 # The numbers of a cell, each a sheet of f32s over the whole picture.
-const FLOW_X = 0
-const FLOW_Y = 1
-const PRESSURE = 2
-const SPREAD = 3
-const RED = 4
-const GREEN = 5
-const BLUE = 6
-const SPARE = 7
-const SHEETS = 8
+const
+  FLOW_X = 0
+  FLOW_Y = 1
+  PRESSURE = 2
+  SPREAD = 3
+  RED = 4
+  GREEN = 5
+  BLUE = 6
+  SPARE = 7
+  SHEETS = 8
 
 fn sheet(n: i32) -> view_f32 => view_f32(n * width * height * 4)
 
 export fn image_offset() -> i32 => SHEETS * width * height * 4
 
-export fn resize(w: i32, h: i32)
+export fn resize(w, h: i32)
   width = w
   height = h
   let pages = (w * h * (SHEETS + 1) * 4 + 65535) / 65536
@@ -32,7 +34,7 @@ export fn resize(w: i32, h: i32)
   memory_fill(0, 0, image_offset())
 
 # The value of a sheet between its cells, from the four around the point.
-inline fn between(from: view_f32, x: f32, y: f32) -> f32
+inline fn between(from: view_f32, x, y: f32) -> f32
   let cx = clamp(x, 0.5, f32(width) - 1.5)
   let cy = clamp(y, 0.5, f32(height) - 1.5)
   let (i, j) = (i32(cx), i32(cy))
@@ -43,7 +45,7 @@ inline fn between(from: view_f32, x: f32, y: f32) -> f32
   above * (1.0 - t) + below * t
 
 # What is in each cell now was, a moment ago, upstream of it.
-fn carry(n: i32, seconds: f32, keep: f32)
+fn carry(n: i32, seconds, keep: f32)
   let (vx, vy) = (sheet(FLOW_X), sheet(FLOW_Y))
   let (now, before) = (sheet(n), sheet(SPARE))
   memory_copy(SPARE * width * height * 4, n * width * height * 4, width * height * 4)
@@ -103,7 +105,7 @@ fn walls()
 fn part(turn: f32) -> f32 => 0.5 + 0.5 * cos((hue + turn) * 6.2832)
 
 # Pushes the fluid at a place from 0 to 1 each way, and adds ink there.
-export fn stir(x: f32, y: f32, push_x: f32, push_y: f32)
+export fn stir(x, y, push_x, push_y: f32)
   let (px, py) = (x * f32(width), y * f32(height))
   let reach = f32(min(width, height)) * 0.055
   let (vx, vy) = (sheet(FLOW_X), sheet(FLOW_Y))

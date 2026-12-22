@@ -1,10 +1,9 @@
 # Tuples are values: return two at once, take them apart with let,
 # and keep them in lists.
 struct Point
-  x: i32
-  y: i32
+  x, y: i32
 
-fn divmod(a: i32, b: i32) -> (i32, i32)
+fn divmod(a, b: i32) -> (i32, i32)
   (a / b, a % b)
 
 fn main()

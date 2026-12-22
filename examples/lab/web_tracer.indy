@@ -5,9 +5,7 @@
 memory 1..64
 
 struct Vec
-  x: f64
-  y: f64
-  z: f64
+  x, y, z: f64
 
 fn Vec.add(self, b: Vec) -> Vec => Vec(self.x + b.x, self.y + b.y, self.z + b.z)
 fn Vec.sub(self, b: Vec) -> Vec => Vec(self.x - b.x, self.y - b.y, self.z - b.z)
@@ -30,16 +28,18 @@ struct Ball
   color: Vec
   surface: Surface = Surface.Matte
 
-const GLASS = 1.5          # how much glass bends light
-const NEAR = 0.0001        # a ray does not hit the surface it leaves
-const BOUNCES = 8
+const
+  GLASS = 1.5          # how much glass bends light
+  NEAR = 0.0001        # a ray does not hit the surface it leaves
+  BOUNCES = 8
 
-mut width: i32 = 0
-mut height: i32 = 0
-mut samples: i32 = 0
-mut turn: f64 = 0.6
-mut tilt: f64 = 0.25
-mut distance: f64 = 7.0
+mut
+  width: i32 = 0
+  height: i32 = 0
+  samples: i32 = 0
+  turn: f64 = 0.6
+  tilt: f64 = 0.25
+  distance: f64 = 7.0
 let balls: List[Ball] = scene()
 mut seed: u32 = 1
 
@@ -76,7 +76,7 @@ fn scene() -> List[Ball]
   all
 
 # How far along the ray the ball is, if it is in the way.
-fn Ball.hit(self, from: Vec, way: Vec, limit: f64) -> f64?
+fn Ball.hit(self, from, way: Vec, limit: f64) -> f64?
   let to = self.center - from
   let middle = to.dot(way)
   let inside = middle * middle - to.dot(to) + self.radius * self.radius
@@ -88,10 +88,10 @@ fn Ball.hit(self, from: Vec, way: Vec, limit: f64) -> f64?
       return t
   null
 
-fn reflect(way: Vec, normal: Vec) -> Vec => way - normal.by(2.0 * way.dot(normal))
+fn reflect(way, normal: Vec) -> Vec => way - normal.by(2.0 * way.dot(normal))
 
 # Through glass, or off it: more of the light turns back at a flat angle.
-fn through_glass(way: Vec, normal: Vec) -> Vec
+fn through_glass(way, normal: Vec) -> Vec
   let entering = way.dot(normal) < 0.0
   let n = if entering then normal else normal.by(-1.0)
   let ratio = if entering then 1.0 / GLASS else GLASS
@@ -108,7 +108,7 @@ fn sky(way: Vec) -> Vec
   Vec(0.32, 0.3, 0.38).by(1.0 - t) + Vec(0.08, 0.14, 0.32).by(t)
 
 # The light that comes from this way.
-fn trace(from: Vec, way: Vec) -> Vec
+fn trace(from, way: Vec) -> Vec
   mut at = from
   mut to = way
   mut left = Vec(1.0, 1.0, 1.0)
@@ -137,7 +137,7 @@ fn image_at() -> i32 => width * height * 12
 export fn image_offset() -> i32 => image_at()
 export fn sample_count() -> i32 => samples
 
-export fn resize(w: i32, h: i32)
+export fn resize(w, h: i32)
   width = w
   height = h
   let pages = (w * h * 16 + 65535) / 65536
@@ -149,7 +149,7 @@ fn restart()
   samples = 0
   memory_fill(0, 0, width * height * 12)
 
-export fn look(right: f64, up: f64, closer: f64)
+export fn look(right, up, closer: f64)
   turn += right
   tilt = clamp(tilt + up, 0.03, 1.5)
   distance = clamp(distance * closer, 3.0, 25.0)

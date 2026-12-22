@@ -37,8 +37,7 @@ fn largest[T](xs: List[T]) -> T
 
 # A struct with hash and eq can be a Map key.
 struct Point
-  x: i32
-  y: i32
+  x, y: i32
 
 fn Point.hash(self) -> i32
   hash(self.x * 31 + self.y)

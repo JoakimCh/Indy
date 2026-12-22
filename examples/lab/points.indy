@@ -1,6 +1,5 @@
 struct Point
-  x: i32
-  y: i32
+  x, y: i32
 
 fn dist2(p: Point) -> i32
   p.x * p.x + p.y * p.y
