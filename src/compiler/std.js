@@ -1711,6 +1711,12 @@ pub fn Range.each(self, f: fn(i32))
   for x in self
     f(x)
 
+pub fn Range.map[U](self, f: fn(i32) -> U) -> List[U]
+  let out = List[U]()
+  for x in self
+    out.push(f(x))
+  out
+
 pub fn Range.filter(self, keep: fn(i32) -> bool) -> List[i32]
   let out = List[i32]()
   for x in self

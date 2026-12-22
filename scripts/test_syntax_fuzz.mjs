@@ -267,7 +267,7 @@ class Maker {
     let e = this.pick(["1", "a", "xs[0]", "p.a"]);
     const wrappers = typed
       ? ["(X)", "-X", "X + 1", "2 * X", "f(X)", "[X][0]", '"\\{X}".len', "(if a > 0 then X else 0)", "(if let v = Some(X) then v else 0)", "Some(X).unwrap_or(0)", "abs(X)", "g(fn(t: i32) => X)", "P(X, 1).a", "(X, 2).0", "X ?? 0", "id[i32](X)", "~X", "(X) << 1"]
-      : ["(X)", "[X]", "{X}", "X(", "f(X, X)", "not X", "-X", "X?", "X.len", "fn(x) => X", '"\\{X}"', "X[0]", "if X then X", "if let X = X then X", "X..X", "(X,)", "X ?? X", "Some(X)", "X as i32", "match X"];
+      : ["(X)", "[X]", "{X}", "X(", "f(X, X)", "not X", "-X", "X?", "X.len", "fn(x) => X", "fn((x, y)) => X", "fn(P(x, _), y) => X", '"\\{X}"', "X[0]", "if X then X", "if let X = X then X", "X..X", "(X,)", "X ?? X", "Some(X)", "X as i32", "match X"];
     for (let n = 0; n < depth; n++) {
       const w = this.pick(wrappers);
       // ?? needs an Option on its left.

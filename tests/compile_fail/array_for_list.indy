@@ -1,0 +1,6 @@
+struct Options
+  files: List[string] = []
+fn f(a: string[]) -> i32 => a.len
+pub fn main()
+  let o = Options("a b".split(" "))
+  print(f(o.files))

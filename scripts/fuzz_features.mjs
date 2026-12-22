@@ -1068,6 +1068,18 @@ export const featureMethods = {
         const e = this.int(scope, 2);
         const k = this.below(2);
         this.line(depth, `print(${xs}[(${e.i} & 1023) % ${xs}.len].${k})`, `print(${xs}[(${e.j} & 1023) % ${xs}.length][${k}]);`);
+      } else if (this.chance(0.6)) {
+        // A lambda that takes each pair apart.
+        const [a, b] = [this.fresh("a"), this.fresh("b")];
+        const e = this.int({ ...scope, ints: [...scope.ints, { name: a, mut: false }, { name: b, mut: false }] }, 2);
+        const block = this.chance(0.3);
+        const names = this.chance(0.3) ? [a, "_"] : [a, b];
+        const body = names[1] === "_" ? { i: `${a} * 3`, j: `Math.imul(${a}, 3)` } : e;
+        this.line(depth, `print(${xs}.map(fn((${names.join(", ")}))${block ? " -> i32" : ` => ${body.i}).sum())`}`, `print(${xs}.map(([${a}, ${b}]) => ${body.j}).reduce((s, x) => (s + x) | 0, 0));`);
+        if (block) {
+          this.line(depth + 1, body.i, null);
+          this.line(depth, `).sum())`, null);
+        }
       } else {
         const q = this.fresh("q");
         this.line(depth, `print(${xs}.map(fn(${q}) => ${q}.0 ^ ${q}.1).sum())`, `print(${xs}.reduce((s, ${q}) => (s + (${q}[0] ^ ${q}[1])) | 0, 0));`);

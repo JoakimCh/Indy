@@ -1,0 +1,45 @@
+# Lambda parameters that take a tuple or a struct apart.
+struct P
+  x: i32
+  y: i32
+fn apply(f: fn((i32, i32)) -> i32) -> i32 => f((3, 4))
+pub fn main()
+  let xs = [(1, "a"), (2, "b"), (3, "c")]
+  print(xs.map(fn((n, s)) => "\{n}\{s}").join(","))
+  xs.each(fn((n, _)) => print(n))
+  xs.each(fn((n, s))
+    print("\{s}\{n}")
+  )
+  print(xs.filter(fn((n, _)) => n > 1).map(fn((n, _)) => n * 2).sum())
+  print(xs.any(fn((_, s)) => s == "b"))
+  print([P(1, 2), P(3, 4)].map(fn(P(x, y)) => x * y))
+  print([((1, 2), 3)].map(fn(((a, b), c)) => a + b * c))
+  print([(1, 2), (3, 4)].reduce((0, 0), fn((a, b), (c, d)) => (a + c, b + d)))
+  let f = fn((a, b): (i32, i32), k: i32) => (a + b) * k
+  print(f((1, 2), 5))
+  print(apply(fn((a, b)) => a - b))
+  let m = Map[string, i32]()
+  m["x"] = 3
+  m["y"] = 1
+  print(m.entries().min_by_key(fn((_, v)) => v))
+  let base = 10
+  print(xs.map(fn((n, _)) => if n > 2 then base else n))
+  print(xs.map(fn((n, s)) => match n
+    1 => s
+    _ => "-"
+  ))
+  mut t = 0
+  xs.each(fn((n, _))
+    t += n
+  )
+  print(t)
+  let show = fn((a, b): (i32, i32)) => print(a + b)
+  [(5, 6)].to_list().each(show)
+  show((3, 4))
+  let c = catch_panic(fn() => [(1, 2)].map(fn((a, b)) => a / (b - 2)).len)
+  print(c.is_ok())
+  let d = Set[(i32, i32)]()
+  d.add((1, 1))
+  print(d.any(fn((a, b)) => a == b))
+  let g = fn((a, b): (i32, i32)) -> fn(i32) -> i32 => fn(k) => a * k + b
+  print(g((2, 3))(10))

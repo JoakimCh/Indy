@@ -11,7 +11,7 @@ from builtins import FuncInfo
 from tables import StructInfo
 from check import option_arg, enum_of, index_method, NO_VALUE_HINT
 from check_expr import no_field, library_struct, private_field, private_message, all_digits, store_value_type
-from check_match import as_block, covers_or_warns, is_catch_all, free_names
+from check_match import as_block, covers_or_warns, is_catch_all, free_names, not_a_tuple
 from rewrite import become, become_method_call, int_lit
 from suggest import did_you_mean
 from state import St, Tools, LoopInfo, TailPlan
@@ -557,8 +557,7 @@ fn emit_let(stmt: Node, st: St, cx: Cx)
     let n = names.len
     let es = elements_of(init_t)
     if kind_name(init_t) != "tuple" or es.len != n
-      let map_hint = if stmt.over_map and n == 2 then "; a loop over a Map gives its keys, and for \{names.join(", ")} in ... gives each key with its value" else ""
-      err("\{if stmt.flag2 then "for" else "let"} (\{names.join(", ")}) needs a tuple of \{n} values, got \{type_name(init_t)}\{map_hint}", init.span)
+      not_a_tuple(stmt, init_t)
     st.emit(init, init_t)
     let indices = List[i32]()
     for i, name in names

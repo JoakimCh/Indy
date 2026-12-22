@@ -1,0 +1,41 @@
+# A stack calculator and a tree of values, by list patterns.
+fn rpn(text: string) -> Result[f64, string]
+  mut stack: List[f64] = []
+  for word in text.split(" ")
+    match (word, stack)
+      ("+", [..rest, a, b]) => stack = [..rest, a + b]
+      ("*", [..rest, a, b]) => stack = [..rest, a * b]
+      ("-", [..rest, a, b]) => stack = [..rest, a - b]
+      ("+", _), ("*", _), ("-", _) => return Err("too few values for \{word}")
+      _
+        let n = word.parse_f64() ?? return Err("what is \{word}?")
+        stack.push(n)
+  match stack
+    [x] => Ok(x)
+    _ => Err("\{stack.len} values left")
+
+enum Json
+  Null
+  Bool(b: bool)
+  Num(n: f64)
+  Str(s: string)
+  Arr(items: List[Json])
+  Obj(fields: List[(string, Json)])
+
+fn Json.show(self) -> string => match self
+  Null => "null"
+  Bool(b) => "\{b}"
+  Num(n) => "\{n}"
+  Str(s) => "\"\{s}\""
+  Arr(items) => "[" + items.map(.show()).join(",") + "]"
+  Obj(fields) => "{" + fields.map(fn((k, v)) => "\"\{k}\":\{v.show()}").join(",") + "}"
+
+pub fn main()
+  for t in ["3 4 + 2 *", "1 +", "1 2", "x"]
+    match rpn(t)
+      Ok(v) => print("\{t} = \{v}")
+      Err(e) => print("\{t}: \{e}")
+  let j = Json.Obj([("a", Json.Arr([Json.Num(1.0), Json.Null, Json.Bool(true)])), ("b", Json.Str("hi"))])
+  print(j.show())
+  if let Obj([(k, Arr([first, ..])), ..]) = j
+    print("\{k} \{first.show()}")

@@ -717,13 +717,22 @@ fn Parser.parse_lambda(self) -> Expr?
     return self.fail_at("a function is declared at the top level, not inside another; here, give a lambda a name: let \{name} = fn(x: i32) -> i32 => x * 2", start)
   self.expect(Kind.LPAREN, "expected ( after fn")?
   let params = List[Param]()
+  # fn((k, v)) => ...: lets before the body take the value apart.
+  let takes = List[Stmt]()
   while not self.at(Kind.RPAREN)
-    let pname = self.expect(Kind.IDENT, "expected a parameter name")?
+    let at = self.pos
+    let pattern = if self.at_let_pattern() then self.parse_let_pattern()? else null
+    if pattern == null
+      self.expect(Kind.IDENT, "expected a parameter name")?
     mut ptype: Type? = null
     if self.at(Kind.COLON)
       self.advance()
       ptype = self.parse_type()?
-    params.push(Param(self.name(pname), ptype, span: self.span(pname)))
+    let s = self.span(at)
+    let name = if pattern == null then self.name(at) else "arg.\{self.t.line[at]}.\{self.t.col[at]}"
+    params.push(Param(name, ptype, span: s))
+    if let p = pattern
+      self.pattern_lets(p, null, Expr.Ident(name, null, s), false, s, takes)
     if not self.at(Kind.COMMA)
       break
     self.advance()
@@ -734,11 +743,15 @@ fn Parser.parse_lambda(self) -> Expr?
     result = self.parse_type()?
   if self.at(Kind.FATARROW)
     self.advance()
-    let value = self.parse_expr()?
+    mut value = self.parse_expr()?
+    if takes.len > 0
+      let at = value.span
+      value = Expr.Do(Block([..takes, Stmt.ExprStmt(value, at)], at), at)
     return Expr.Lambda(params, result, value, null, self.span(start))
   if self.at(Kind.NEWLINE) and self.next_is(Kind.INDENT)
     self.advance()
     let body = self.parse_block()?
+    body.stmts = [..takes, ..body.stmts]
     return Expr.Lambda(params, result, null, body, self.span(start))
   self.fail_at("expected => and a value, or a new line and an indented body, after the lambda's parameters", self.pos)
 
@@ -2391,7 +2404,7 @@ fn Parser.parse_signature(self) -> Signature?
   self.expect_kind(Kind.RPAREN)?
   if let owner = method_of
     if params.len == 0 or params[0].name != "self"
-      return self.fail_at("method \{owner}.\{name} needs self as the first parameter", name_tok)
+      return self.fail_at("method \{owner}.\{name} needs self as the first parameter\{if name in ["new", "from", "make", "create"] then "; one that makes a \{owner} is a function of its own: fn new_\{owner.lower()}(...) -> \{owner}" else ""}", name_tok)
     if params[0].ty == null
       let s = self.span(name_tok)
       let args = List[Type]()

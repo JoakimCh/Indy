@@ -262,6 +262,11 @@ fn type_field_names(t: Type, ctx: Ctx) -> List[string]
 # one, a method with its parentheses.
 fn member_hint(name: string, t: Type, ctx: Ctx) -> string
   let fields = type_field_names(t, ctx)
+  if name in ["is_empty", "isEmpty", "empty"] and "len" in fields
+    return "; write .len == 0"
+  if name in ["reversed", "sorted"] and t is Struct and member_names(t, ctx).contains("sort")
+    let there = if name == "sorted" then "sort" else "reverse"
+    return "; .\{there}() changes the list itself: \{there} a .copy() to keep this one"
   if let hit = closest(name, member_names(t, ctx))
     return if hit in fields then "; did you mean .\{hit}?" else "; did you mean .\{hit}()?"
   if name in ["copy", "clone", "dup", "with"] and let Struct(n) = t
@@ -1068,7 +1073,7 @@ fn Env.check_struct_new(self, expr: Node, expected: Type?) -> Type
         ctx.note(Note(a.span, a.name, ty: type_name(fi.ty), owner: type_name(Type.Struct(s.name)), role: "field"))
       let vt = self.type_of(a.value(), fi.ty)
       if not is_assignable(vt, fi.ty)
-        err("field '\{a.name}' expects \{type_name(fi.ty)}, got \{type_name(vt)}", a.span)
+        err("field '\{a.name}' expects \{type_name(fi.ty)}, got \{type_name(vt)}\{conversion_hint(vt, fi.ty)}", a.span)
     for f in s.fields
       if not given.has(f.name) and f.value == null and base == null
         err("missing field '\{f.name}'", expr.span)
@@ -1077,7 +1082,7 @@ fn Env.check_struct_new(self, expr: Node, expected: Type?) -> Type
       let ft = s.fields[i].ty
       let vt = self.type_of(a, ft)
       if not is_assignable(vt, ft)
-        err("field '\{s.fields[i].name}' expects \{type_name(ft)}, got \{type_name(vt)}", a.span)
+        err("field '\{s.fields[i].name}' expects \{type_name(ft)}, got \{type_name(vt)}\{conversion_hint(vt, ft)}", a.span)
       given.add(s.fields[i].name)
   for f in s.fields
     let default = f.value else continue
@@ -1252,6 +1257,12 @@ fn Env.check_closure_call(self, expr: Node, ft: Type) -> Type
 
 fn Env.check_call(self, expr: Node, expected: Type?) -> Type
   let ctx = self.ctx
+  # let xs: List[i32?] = [null].repeat(n): the list is of the type wanted.
+  let callee = expr.callee()
+  if callee.kind == K.Member and callee.name == "repeat" and callee.object().kind == K.ArrayLit
+    let want = option_arg(expected, ctx) ?? expected
+    if template_name(want ?? Type.Void, ctx) == "$std.List"
+      self.type_of(callee.object(), want)
   let target = if let known = ctx.calls.find(expr.id)
     known
   else
@@ -1562,7 +1573,7 @@ fn Env.check_binary(self, expr: Node, expected: Type?) -> Type
     let left_t = as_nullable(lt)
     let rt = self.type_of(expr.right(), left_t)
     if not is_assignable(rt, left_t)
-      err("?? default expects \{type_name(unwrap_nullable(left_t))}, got \{type_name(rt)}", expr.span)
+      err("?? default expects \{type_name(unwrap_nullable(left_t))}, got \{type_name(rt)}\{conversion_hint(rt, unwrap_nullable(left_t))}", expr.span)
     return if is_nullable(lt) then rt else lt
   if op in ["==", "!="] and (expr.left().kind == K.NullLit or expr.right().kind == K.NullLit)
     let other = if expr.left().kind == K.NullLit then expr.right() else expr.left()

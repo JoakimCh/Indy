@@ -417,6 +417,13 @@ fn main()
 
 A lambda's parameter types come from where it is used: `apply` says it wants `fn(i32) -> i32`, so `x` is an `i32`. Where nothing says, write them: `let f = fn(x: i32) => x + 1`. The result type is worked out from the value after `=>`. A lambda with a body on its own lines gives nothing unless its type says it does, as in `fn(x: i32) -> i32` followed by the body.
 
+A parameter can take its value apart, as `let` and `for` do: a tuple with `fn((name, n))`, a struct with `fn(Point(x, y))`.
+
+```text
+let best = counts.entries().max_by_key(fn((word, n)) => n)
+people.each(fn((name, age)) => print("\{name}: \{age}"))
+```
+
 A lambda can use the names around it. A `let` value is copied into the lambda when it is made, so each lambda made in a loop keeps its own `i`. A `mut` variable is shared: when the lambda changes it, the function sees the change, and the other way round. It lives in a small box on the heap for that, unless every lambda that uses it is expanded in place by the optimizer (see below); then it stays a plain local.
 
 ```text
@@ -898,7 +905,7 @@ print((0..10).contains(10))   # false
 | `r.get(i)`, `r[i]` | the number at `i`; past the end stops the program |
 | `r.contains(x)` | whether `x` is one of its numbers |
 | `r.to_list()` | a `List[i32]` of its numbers; for `map` or `reduce`, start here |
-| `r.filter(keep)`, `r.sum()`, `r.each(f)` | as on a `List` |
+| `r.map(f)`, `r.filter(keep)`, `r.sum()`, `r.each(f)` | as on a `List`: `(0..n).map(fn(_) => [0].repeat(n))` is a square of zeros |
 | `r.any(test)`, `r.all(test)`, `r.count(test)` | as on a `List` |
 | `r.rev()` | the same numbers, last first |
 

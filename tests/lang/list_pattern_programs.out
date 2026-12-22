@@ -1,0 +1,6 @@
+3 4 + 2 * = 14
+1 +: too few values for +
+1 2: 2 values left
+x: what is x?
+{"a":[1,null,true],"b":"hi"}
+a 1

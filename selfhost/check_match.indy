@@ -527,18 +527,26 @@ pub fn Env.block_type(self, block: Node, expected: Type?) -> Type
       return Type.Void
     err("this block is used as a value, so its last line must give one", last.span)
   let t = inner.type_of(last.expr(), expected)
-  if t == Type.Void and not gives_nothing(last)
+  if t == Type.Void and not gives_nothing(last) and not block.flag2
     err("this block is used as a value, so its last line must give one", last.span)
   t
+
+# let (a, b) = x, where x has not two values.
+pub fn not_a_tuple(s: Node, t: Type)
+  let names = s.names ?? []
+  let what = if s.flag2 then "for " elif s.init().name.starts_with("arg.") then "" else "let "
+  let map_hint = if s.over_map and names.len == 2 then "; a loop over a Map gives its keys, and for \{names.join(", ")} in ... gives each key with its value" else ""
+  err("\{what}(\{names.join(", ")}) needs a tuple of \{names.len} values, got \{type_name(t)}\{map_hint}", s.init().span)
 
 # Gives the names of a let their types.
 fn Env.add_let(self, s: Node)
   let t = if let w = s.ty then self.ctx.resolve(w) else s.rtype ?? self.type_of(s.init())
   if let names = s.names
-    if let Tuple(parts) = t
-      for i, n in names
-        if i < parts.len
-          self.types[n] = parts[i]
+    let Tuple(parts) = t else return not_a_tuple(s, t)
+    if parts.len != names.len
+      not_a_tuple(s, t)
+    for i, n in names
+      self.types[n] = parts[i]
   else
     self.types[s.name] = t
 
@@ -876,13 +884,15 @@ pub fn Env.lambda_type(self, expr: Node, expected: Type?) -> Type
     if let written = p.ty
       let t = ctx.resolve(written)
       if let w = want and not type_equals(t, w[i])
-        err("'\{p.name}' is \{type_name(t)}, but \{type_name(want_type)} is expected here", p.span)
+        err("\{if p.name.starts_with("arg.") then "this parameter" else "'\{p.name}'"} is \{type_name(t)}, but \{type_name(want_type).replace(" -> infer", "")} is expected here", p.span)
       types.push(t)
     elif let w = want
       types.push(w[i])
     else
       if p.name.starts_with("$")
         err(".name alone stands for fn(x) => x.name only where a function is wanted; here, write the lambda", span_or(p.span, expr.span))
+      if p.name.starts_with("arg.")
+        err("give this parameter a type, as in fn((a, b): (i32, i32)) => ...; nothing here says what it is", span_or(p.span, expr.span))
       err("give '\{p.name}' a type, as in fn(\{p.name}: i32) => ...; nothing here says what it is", span_or(p.span, expr.span))
   mut ret: Type? = null
   if let r = expr.ty

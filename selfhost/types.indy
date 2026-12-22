@@ -257,11 +257,32 @@ pub fn storage_stride(storage: string) -> i32
     "i64", "u64", "f64" => 8
     _ => 0
 
-# For a mismatch between two number types: how to convert one to the other.
+# For a mismatch between two number types, or a List and an array: how to
+# convert one to the other.
 pub fn conversion_hint(from: Type, to: Type) -> string
+  let list = list_of(to)
+  if let Array(element, _) = from and list.len > 0
+    if type_name(element) == list
+      return ". Make it a List with .to_list()"
+    return if from_lists(element, list) then ". Write the type where it is made: let xs: \{type_name(to)} = ..." else ""
+  if let Array(element, _) = to and list_of(from) == type_name(element)
+    return ". Make it an array with .to_array()"
   if not is_numeric(from) or not is_numeric(to) or kind_name(from) == kind_name(to)
     return ""
   ". Convert with \{kind_name(to)}(...)"
+
+# "i32" for List[i32], and "" for what is no List.
+fn list_of(t: Type) -> string
+  let name = type_name(t)
+  if t is Struct and name.starts_with("List[") then name[5..name.len - 1] else ""
+
+# Whether an array type is the List type called list, but for being arrays.
+fn from_lists(t: Type, list: string) -> bool
+  let Array(element, _) = t else return false
+  if not list.starts_with("List[")
+    return false
+  let inner = list[5..list.len - 1]
+  type_name(element) == inner or from_lists(element, inner)
 
 pub fn type_equals(a: Type, b: Type) -> bool
   match a

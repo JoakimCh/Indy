@@ -1,0 +1,1 @@
+method Grid.new needs self as the first parameter; one that makes a Grid is a function of its own: fn new_grid(...) -> Grid

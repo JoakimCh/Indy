@@ -1,0 +1,22 @@
+# Generic functions whose type parameters share a name, one inside a lambda
+# passed to the other, and one that calls the other.
+struct V
+  n: i32
+fn ag[U](f: fn(i32) -> U) -> U => f(1)
+fn cg[U](f: fn(i32) -> U) -> U => f(1)
+fn both[U](x: U, xs: List[i32]) -> List[string]
+  xs.map(fn(n) -> string
+    let vs = xs.map(fn(k) => V(k + n))
+    "\{x}\{vs[0].n}"
+  )
+
+pub fn main()
+  print(ag(fn(k) -> i32
+    let t = cg(fn(x) => V(x))
+    t.n
+  ))
+  let xs = [1, 2].to_list()
+  print([4].map(fn(k) -> i32
+    xs.map(fn(x) => V(x * k)).last().n
+  ))
+  print(both(true, xs))

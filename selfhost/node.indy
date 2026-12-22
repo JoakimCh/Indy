@@ -392,6 +392,9 @@ pub fn expr_node(e: Expr) -> Node
       let n = with_list(make(K.Lambda, s), param_nodes(params))
       n.ty = result
       n.a = opt_expr(value)
+      if let made = n.a and made.kind == K.Block
+        # fn((k, v)) => print(k): the block the lets made may give nothing.
+        made.flag2 = true
       if let b = body
         n.b = block_node(b)
       return n

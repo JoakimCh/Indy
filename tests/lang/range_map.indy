@@ -1,0 +1,19 @@
+# (0..n).map, and a list of a value repeated where the type is given.
+struct Grid
+  cells: List[List[bool]]
+fn new_grid(n: i32) -> Grid => Grid((0..n).map(fn(_) => [false].repeat(n)))
+struct Options
+  files: List[string] = []
+  arr: string[] = []
+fn f(a: string[]) -> i32 => a.len
+pub fn main()
+  let g = new_grid(3)
+  g.cells[1][1] = true
+  print(g.cells)
+  let d: List[List[i32]] = [[]].repeat(2)
+  print(d)
+  let none: List[i32?] = [null].repeat(2)
+  print(none)
+  let maybe: List[i64]? = [1].repeat(3)
+  print(maybe)
+  print((1..=9 by 4).map(fn(x) => "<\{x}>").join(""))

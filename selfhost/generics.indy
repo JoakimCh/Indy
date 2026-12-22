@@ -192,7 +192,9 @@ fn Unifier.substitute(self, node: ast.Type) -> Type?
   let scope = Map[string, Type]()
   if let s = self.ctx.scope
     for k, v in s
-      scope[k] = v
+      # The caller's U is not this template's, which may not be known yet.
+      if k not in self.params
+        scope[k] = v
   for k, v in self.bindings
     scope[k] = v
   let saved = self.ctx.current_module

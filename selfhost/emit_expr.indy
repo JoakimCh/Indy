@@ -160,7 +160,7 @@ pub fn emit_expr(expr: Node, env: Env, st: St, expected: Type? = null) -> Type
       st.check_block(expr, env.return_type ?? Type.Void, [], false, result)
       body.end()
       st.pop_label()
-      if result == null
+      if result == null and not expr.flag2
         body.op("unreachable")
     _ => err("cannot emit \{expr.kind}", expr.span)
   t

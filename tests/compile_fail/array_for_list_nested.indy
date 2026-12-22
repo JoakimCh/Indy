@@ -1,0 +1,4 @@
+fn f(xs: List[List[i32]]) -> i32 => xs.len
+pub fn main()
+  let g = [[1], [2]]
+  print(f(g))
