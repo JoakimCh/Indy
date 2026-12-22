@@ -38,6 +38,38 @@ fn optional(m: i32?)
   c = if m > 1 then null else 3
   print("\{a} \{b} \{c}")
 
+fn bump(mut x: i32)
+  x += 1
+
+fn clear(mut x: i32?)
+  x = null
+
+fn trade[T](mut a, mut b: T)
+  (a, b) = (b, a)
+
+fn passed(m: i32?)
+  if m == null
+    return
+  mut a = m, b = a, c = m, k = 7
+  bump(mut a)
+  trade(mut b, mut k)
+  clear(mut c)
+  print("\{a + 1} \{b + 1} \{c}")
+
+# Each value given is one that was tested itself.
+fn climb(m, k: i32?)
+  if m == null
+    return
+  mut a = m, b = m
+  while true
+    let n = maybe(a + 1)
+    if n == null or a > 9
+      break
+    a = n
+  if k != null
+    b = k
+  print("\{a + 1} \{b + 1}")
+
 fn sum(list: Node?) -> i32
   if list == null
     return 0
@@ -51,6 +83,8 @@ fn main()
   values(4)
   shared(4)
   optional(4)
+  passed(4)
+  climb(4, 5)
   print(sum(Node(1, Node(2, null))))
   # A plain value in a tuple becomes the T? a place wants.
   mut n: i32? = null, s: string? = null

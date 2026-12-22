@@ -176,6 +176,18 @@ class Case {
     if (bool) forms.push(() => `(${e} and yes)`, () => `(not yes or ${e})`, () => `not not ${e}`, () => `(${e} == yes)`, () => (this.add(`mut ${v} = ${b}`, `if ${e}`, `  ${v} = true`), v));
     if (str) forms.push(() => `"\\{${e}}"`, () => `(${e} + "")`, () => `${e}.replace("zz", "")`, () => (this.add(`mut ${v} = ""`, `${v} += ${e}`), v), () => `[${e}, ""].to_list().join("")`);
     if (tuple) forms.push(() => (this.add(`let (${v}, ${w}) = ${e}`), `(${v}, ${w})`), () => (this.add(`let ${v} = ${e}`), `(${v}.0, ${v}.1)`));
+    if (!option) {
+      // Tested for null, then copied to a variable that changes.
+      const copied = (...changes) => () => (this.add(`let ${w}: (${t})? = ${this.leaf()}`, `if ${w} == null`, "  return", `mut ${v} = ${w}, ${w}n = 0`, ...changes), v);
+      forms.push(
+        copied(`${v} = ${e}`),
+        copied(`(${v}, ${w}n) = (${e}, 1)`),
+        copied(`let ${w}c = ${e}`, `${v} = ${w}c`),
+        copied(`let ${w}f = fn()`, `  ${v} = ${e}`, `${w}f()`),
+        copied(`let ${w}m = maybe(${e})`, `if ${w}m != null`, `  ${v} = ${w}m`),
+        () => (this.add(`let ${w}: (${t})? = ${e}`), `early(${this.leaf()}, ${w}, not yes).unwrap()`),
+      );
+    }
     if (option) forms.push(() => (this.type.nullable ? `(${e} ?? ${this.type.a})` : `Some(${e} ?? ${this.type.a.slice(5, -1)})`));
     return this.pick(forms)();
   }

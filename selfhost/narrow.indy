@@ -123,16 +123,22 @@ fn is_copy(n: Node) -> bool => n.kind == K.Let and n.flag and n.ty == null
 fn Env.mark_copies(self, stmts: List[Node], name: string, t: Type)
   for i, s in stmts
     if is_copy(s) and let from = s.a and from.kind == K.Ident and from.name == name
-      # The code after reads both as values.
-      let before = [name, s.name].to_list().map(fn(x) => (x, self.types.find(x)))
+      # The code after reads both as values. maybe_missing adds what it declares.
+      let before = self.types
+      self.types = before.copy()
       self.types[name] = t
       self.types[s.name] = t
-      s.implicit = not stmts[i + 1..].any(fn(x) => self.maybe_missing(x, s.name, t))
-      for (x, old) in before
-        if let known = old
-          self.types[x] = known
-        else
-          self.types.remove(x)
+      let after = stmts[i + 1..]
+      let tested = Set[string]()
+      for x in after
+        names_tested(x, tested)
+      for x in tested.to_list()
+        if let inner = option_arg(self.types.find(x), self.ctx)
+          self.types[x] = inner
+      # First the copies of the copy.
+      self.mark_copies(after, s.name, t)
+      s.implicit = not after.any(fn(x) => self.maybe_missing(x, s.name, t, tested))
+      self.types = before
     self.mark_inside(s, name, t)
 
 fn Env.mark_inside(self, n: Node, name: string, t: Type)
@@ -142,20 +148,42 @@ fn Env.mark_inside(self, n: Node, name: string, t: Type)
     else
       self.mark_inside(p, name, t)
 
+# The names that code tests for null: a T? that is, is taken for a T where it
+# is given to another.
+fn names_tested(n: Node, out: Set[string])
+  if n.kind == K.Binary and n.op in ["==", "!="]
+    for (x, other) in [(n.a, n.b), (n.b, n.a)]
+      if let e = x and let o = other and e.kind == K.Ident and is_null(o)
+        out.add(e.name)
+  for p in parts(n)
+    names_tested(p, out)
+
 # Whether code tests m for null, uses it as an Option, or gives it a T?.
-fn Env.maybe_missing(self, n: Node, m: string, t: Type) -> bool
+fn Env.maybe_missing(self, n: Node, m: string, t: Type, tested: Set[string]) -> bool
   if n.kind == K.Assign and let target = n.a and let value = n.b
     if target.kind == K.TupleLit
       for i, place in target.list
         if place.kind == K.Ident and place.name == m and self.gives_missing(value, i, t)
           return true
     elif target.kind == K.Ident and target.name == m
-      return self.gives_missing(value, -1, t) or self.maybe_missing(value, m, t)
+      return self.gives_missing(value, -1, t) or self.maybe_missing(value, m, t, tested)
   for p in parts(n)
+    # f(mut m) keeps m a value when the call takes one.
+    if p.kind == K.MutArg and p.target().kind == K.Ident and p.target().name == m
+      if attempt(fn() => self.type_of(clone_tree(n))).is_err()
+        return true
+      continue
     if p.kind == K.Ident and p.name == m and n.kind != K.Update and wants_option(n, p, Set[string]())
       return true
-    if self.maybe_missing(p, m, t)
+    if self.maybe_missing(p, m, t, tested)
       return true
+  if n.kind == K.Let and n.ty == null and n.name != m and let first = n.a and let Ok(given) = attempt(fn() => self.type_of(clone_tree(first)))
+    if let names = n.names
+      if let Tuple(elements) = given
+        for i in 0..min(names.len, elements.len)
+          self.types[names[i]] = elements[i]
+    else
+      self.types[n.name] = if n.name in tested then option_arg(given, self.ctx) ?? given else given
   false
 
 # Whether a value, or its part at when it is a tuple, is a T? and not a T.
