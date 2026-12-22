@@ -1,0 +1,63 @@
+interface Shape
+  fn area(self) -> f64
+  fn grow(self, by: f64)
+  fn name(self) -> string
+struct Circle
+  r: f64
+fn Circle.area(self) -> f64
+  self.r * self.r * 3.0
+fn Circle.grow(self, by: f64)
+  self.r += by
+fn Circle.name(self) -> string
+  "circle"
+struct Sq
+  w: f64
+fn Sq.area(self) -> f64
+  self.w * self.w
+fn Sq.grow(self, by: f64)
+  self.w += by
+fn Sq.name(self) -> string
+  "square"
+struct Scene
+  main: Shape
+  extra: Shape? = null
+fn total[T: Shape](xs: List[T]) -> f64
+  xs.map(fn(x) => x.area()).sum()
+fn pick(big: bool) -> Shape
+  if big
+    return Circle(10.0)
+  Sq(1.0)
+fn maybe(n: i32) -> Shape?
+  if n == 0
+    return null
+  Sq(f64(n))
+fn show(s: Shape)
+  print("\{s.name()} \{s.area()}")
+fn main()
+  let shapes: List[Shape] = [Circle(1.0), Sq(2.0)]
+  shapes.push(Circle(2.0))
+  for s in shapes
+    s.grow(1.0)
+    show(s)
+  print(total(shapes))
+  let c = Circle(5.0)
+  show(c)
+  let s: Shape = c
+  s.grow(1.0)
+  print(c.r)
+  let sc = Scene(c, Sq(1.0))
+  show(sc.main)
+  if let e = sc.extra
+    show(e)
+  show(pick(true))
+  print(maybe(0) == null)
+  let m = maybe(3)
+  if m != null
+    show(m)
+  let arr: Shape[] = [Sq(1.0), c]
+  print(arr.map(fn(x) => x.name()))
+  let byname = Map[string, Shape]()
+  byname["a"] = Sq(4.0)
+  show(byname["a"])
+  let t: Shape = if c.r > 1.0 then c else Sq(1.0)
+  show(t)

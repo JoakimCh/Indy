@@ -55,7 +55,13 @@ pub fn type_of(expr: Node, env: Env, ctx: Ctx, expected: Type?) -> Type
     ctx.expr_types[expr.id] = checked
   if let t = checked.find(key)
     return t
-  let t = check_expression(expr, env, ctx, expected)
+  mut t = check_expression(expr, env, ctx, expected)
+  # A Circle where a Shape is wanted, or a Shape?.
+  if let want = expected
+    let into = option_arg(want, ctx) ?? want
+    if as_interface(expr, t, into, ctx)
+      ctx.expr_types.remove(expr.id)
+      return type_of(expr, env, ctx, expected)
   # A T where a T? is wanted is Some(value); for a reference, the same bits.
   if let want = expected
     if let inner = option_arg(want, ctx)
@@ -73,6 +79,23 @@ pub fn type_of(expr: Node, env: Env, ctx: Ctx, expected: Type?) -> Type
   if ctx.notes != null and expr.kind in [K.Ident, K.Member] and checked.len == 1
     ctx.note(Note(expr.span, expr.name, ty: type_name(t), owner: expr.member_of))
   t
+
+# Where a value of an interface is wanted and one of another type is given:
+# the call that makes one of it ($as_Shape, from the parser).
+fn as_interface(expr: Node, t: Type, want: Type, ctx: Ctx) -> bool
+  let Struct(name) = want else return false
+  let def = ctx.structs.find(name) else return false
+  if not def.interface or type_equals(t, want) or t == Type.Void or option_arg(t, ctx) != None or is_nullable(t)
+    return false
+  let value = shallow_copy(expr)
+  if let c = ctx.calls.find(expr.id)
+    ctx.calls[value.id] = c
+  if let known = ctx.expr_types.find(expr.id)
+    ctx.expr_types[value.id] = known
+  ctx.calls.remove(expr.id)
+  let short = def.short_name
+  become_call(expr, ident("\{name[..name.len - short.len]}$as_\{short}", value.span), [value].to_list())
+  true
 
 # A function as it was called, with its types filled in:
 # fn List[i32].map[string](self, f: fn(i32) -> string) -> List[string].
@@ -1658,6 +1681,9 @@ fn check_comparison(expr: Node, lt: Type, rt: Type, env: Env, ctx: Ctx, expected
     if enum_of(lt, ctx) != None and not equality
       err("\{type_name(lt)} values support only == and !=; use match to look inside", expr.span)
   if equality
+    if let Struct(sname) = lt
+      if ctx.struct_of(sname).interface
+        err("two \{type_name(lt)} values do not compare: each may hold a value of a type of its own", expr.span)
     if let shape = vector_inside(lt, ctx, Set[string]())
       err("\{type_name(lt)} values do not compare with \{op}: they hold \{shape}, which compares lane by lane", expr.span)
   if is_ref_type(lt) and not equality and not (lt == Type.Str and rt == Type.Str)

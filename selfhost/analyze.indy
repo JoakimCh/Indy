@@ -153,6 +153,8 @@ fn Analysis.add_structs(self, program: Program)
           self.fail("duplicate method '\{m.name}' in interface \{short}", m.span)
       info.interface = true
       info.methods = methods
+      for f in s.fields
+        info.fields.push(FieldInfo(f.name, Type.Void))
       structs[s.name] = info
       continue
     if let params = s.type_params
@@ -210,7 +212,7 @@ fn Analysis.resolve_fields(self)
   for _, s in self.tables.structs
     before.push(s)
   for s in before
-    if s.template != null or s.interface or s.generic or s.is_enum()
+    if s.template != null or s.generic or s.is_enum()
       continue
     if let d = s.def
       for i, f in s.fields

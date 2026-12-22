@@ -1830,6 +1830,65 @@ fn Parser.parse_interface(self) -> StructDef?
   self.expect_kind(Kind.DEDENT)?
   StructDef(self.name(name), List[FieldDef](), self.span(start), methods: methods)
 
+# An interface used as a type holds any value that has its methods. It is a
+# struct of functions, one for each method:
+#
+#   interface Shape            struct Shape
+#     fn area(self) -> f64       _area: fn() -> f64
+#
+#                              fn Shape.area(self) -> f64
+#                                self._area()
+#
+#                              fn $as_Shape[T: Shape](it: T) -> Shape
+#                                Shape(fn() => it.area())
+#
+# and the checker calls $as_Shape where a Shape is wanted and something else
+# is given. An interface that names Self in a method, as Ord does, compares
+# two values of one type, and cannot be a type.
+fn add_interface_value(s: StructDef, items: Items)
+  let methods = s.methods ?? List[InterfaceMethod]()
+  for m in methods
+    for p in m.params
+      if names_self(p.ty) or p.mutable
+        return
+    if names_self(m.result)
+      return
+  let at = s.span
+  let me = Type.Named(s.name, List[Type](), at)
+  let makers = List[Expr]()
+  for m in methods
+    let types = List[Type]()
+    let args = List[Expr]()
+    for p in m.params
+      types.push(p.ty ?? me)
+      args.push(Expr.Ident(p.name, null, m.span))
+    s.fields.push(FieldDef("_\{m.name}", Type.Func(types, m.result, m.span), null, m.span))
+    let own = [Param("self", me, span: m.span)].to_list()
+    own.extend(m.params)
+    let called = Expr.Call(Expr.Member(Expr.Ident("self", null, m.span), "_\{m.name}", m.span), args, null, m.span)
+    items.funcs.push(FnDef("\{s.name}.\{m.name}", m.name, s.name, own, m.result, gives(called, m.result, m.span), m.span, is_pub: true, made: true))
+    let passed = Expr.Call(Expr.Member(Expr.Ident("$it", null, m.span), m.name, m.span), args, null, m.span)
+    makers.push(Expr.Lambda(m.params, m.result, null, gives(passed, m.result, m.span), m.span))
+  if methods.len == 0
+    return
+  let made = Expr.Call(Expr.Ident(s.name, null, at), makers, null, at)
+  let maker = "$as_\{s.name}"
+  let bound = Bound("T", [me].to_list())
+  let it = Param("$it", Type.Named("T", List[Type](), at), span: at)
+  items.funcs.push(FnDef(maker, maker, null, [it].to_list(), me, gives(made, me, at), at, is_pub: true, type_params: ["T"].to_list(), bounds: [bound].to_list(), made: true))
+
+fn gives(e: Expr, result: Type?, at: Span) -> Block
+  Block([if result != null then Stmt.Return(e, at) else Stmt.ExprStmt(e, at)].to_list(), at)
+
+fn names_self(t: Type?) -> bool
+  let ty = t else return false
+  match ty
+    Named(name, args, _) => name == "Self" or args.any(fn(a) => names_self(a))
+    Array(element, _) => names_self(element)
+    Nullable(inner, _) => names_self(inner)
+    Tuple(elements, _) => elements.any(fn(a) => names_self(a))
+    Func(params, result, _) => params.any(fn(a) => names_self(a)) or names_self(result)
+
 fn Parser.parse_type_alias(self) -> TypeAlias?
   let start = self.advance()
   let name = self.expect(Kind.IDENT, "expected type alias name")?
@@ -2101,6 +2160,8 @@ fn Parser.parse_item(self, items: Items, nested: bool) -> i32?
     if global_ns
       return self.fail_span("structs stay in their module; drop global", s.span)
     items.structs.push(s)
+    if is_interface
+      add_interface_value(s, items)
     return 0
   if self.at(Kind.TYPE)
     let a = self.parse_type_alias()?

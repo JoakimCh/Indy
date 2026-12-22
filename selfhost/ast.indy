@@ -163,6 +163,9 @@ pub struct FnDef
   module_name: string = ""
   # A global's init function, which analysis makes.
   global_init: bool = false
+  # Made by the parser for an interface (add_interface_value): editors do
+  # not list it.
+  made: bool = false
 
 pub struct FieldDef
   name: string

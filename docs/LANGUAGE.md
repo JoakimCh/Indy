@@ -1648,7 +1648,35 @@ T has no method 'perimeter': T is only known to have what Shape asks for: area
 
 A type parameter without an interface may be any type, so its body is checked for each copy, as above. Every generic function is also checked once on its own, even if nothing calls it: a mistake that has nothing to do with its type parameters, such as a misspelled name, is reported straight away.
 
-Copies are still made for each type, so an interface costs nothing at run time. An interface is not a type of its own: `fn f(x: Shape)` is an error, and a `List` holds one type of value. A method an interface asks for can be called by the generic code that asked, even from another module, without `pub`.
+Copies are still made for each type, so an interface after a type parameter costs nothing at run time.
+
+An interface can also be a type of its own. A `Shape` then holds any value that has the methods, so one `List` can hold several types, and a field or a result can be any of them:
+
+```text
+interface Shape
+  fn area(self) -> f64
+
+struct Circle
+  r: f64
+
+fn Circle.area(self) -> f64
+  3.0 * self.r * self.r
+
+struct Square
+  side: f64
+
+fn Square.area(self) -> f64
+  self.side * self.side
+
+fn main()
+  let shapes: List[Shape] = [Circle(1.0), Square(2.0)]
+  for s in shapes
+    print(s.area())      # 3, then 4
+```
+
+A value becomes a `Shape` where one is wanted. That makes a small object with a function value for each method, and each call goes through one, so prefer `T: Shape` in a loop that must be fast. A struct is still the same struct inside: changing it through the `Shape` changes it everywhere. You can only call the interface's methods on a `Shape`. To find out which type is inside, use an [enum](#enums) instead. Two `Shape`s do not compare with `==`. An interface that names `Self`, such as `Ord`, compares two values of one type, and cannot be a type.
+
+ A method an interface asks for can be called by the generic code that asked, even from another module, without `pub`.
 
 `Key` comes with Indy. It is what a `Map` key needs, and you can use it too: `fn count[K: Key](xs: List[K])`. Numbers, `bool`, `string`, and plain enums are keys already.
 

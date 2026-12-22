@@ -107,7 +107,7 @@ fn Outline.add(self, name: string, kind: string, owner: string?, detail: string,
 
 fn Outline.items(self, items: Items, pre: string)
   for f in items.funcs
-    if f.test_name != null
+    if f.test_name != null or f.made
       continue
     let short = last_part(f.name)
     let method = f.method_of != null

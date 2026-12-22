@@ -389,7 +389,7 @@ pub fn check_bounds(bounds: List[ast.Bound]?, params: List[string], args: List[T
                     hn.push(p.name)
                     ht.push(p.ty ?? Type.Void)
                 has = ", but \{type_name(t)} has \{method_text(m.name, hn, ht, h.ret ?? Type.Void)}"
-            let role = if label == "Map" and param == "K" then (if via.len > 0 then "a key of \{via}" else "a Map key") else "the \{param} in \{if via.len > 0 then via else label}"
+            let role = if label.starts_with("$as_") then "used as a \{def.short_name}" elif label == "Map" and param == "K" then (if via.len > 0 then "a key of \{via}" else "a Map key") else "the \{param} in \{if via.len > 0 then via else label}"
             # The library's methods on this type would fail too: one error says it.
             ctx.failed_bounds.add(type_name(t))
             ctx.current_module = saved_module

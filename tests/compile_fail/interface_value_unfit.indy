@@ -1,0 +1,6 @@
+interface Shape
+  fn area(self) -> f64
+struct Q
+  a: i32
+fn main()
+  let s: Shape = Q(1)

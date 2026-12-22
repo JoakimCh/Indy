@@ -1,0 +1,18 @@
+module geo
+  pub interface Named
+    fn to_str(self) -> string
+  pub fn hello(n: Named) -> string
+    "hi \{n}"
+struct P
+  s: string
+fn P.to_str(self) -> string
+  self.s
+enum E
+  A
+  B(x: i32)
+fn E.to_str(self) -> string
+  "e"
+fn main()
+  print(geo.hello(P("bob")))
+  let xs: List[geo.Named] = [P("x"), E.B(2)]
+  print(xs)

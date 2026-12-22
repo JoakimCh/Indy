@@ -219,8 +219,8 @@ fn Tables.resolve_named(self, name: string, args: List[ast.Type], span: Span, mo
   self.bad("unknown type '\{name}'\{did_you_mean(name, known)}", span)
 
 fn Tables.use_struct(self, def: StructInfo, written_args: List[ast.Type], span: Span, mod_name: string, scope: Map[string, Type]?) -> Type
-  if def.interface
-    return self.bad("\{def.short_name} is an interface, not a type; take a type parameter instead, as in fn f[T: \{def.short_name}](x: T)", span)
+  if def.interface and def.fields.len == 0
+    return self.bad("\{def.short_name} cannot be a type: \{if def.methods.len == 0 then "it has no methods" else "its methods name Self, which would be any type here"}; take a type parameter instead, as in fn f[T: \{def.short_name}](x: T)", span)
   if def.generic
     if written_args.len == 0
       return self.bad("\{def.short_name} needs type arguments: \{def.short_name}[\{def.type_params.join(", ")}]", span)
@@ -247,11 +247,6 @@ fn Tables.can_key(self, k: Type) -> bool
 fn Tables.is_enum_struct(self, name: string) -> bool
   if let s = self.structs.find(name)
     return s.is_enum()
-  false
-
-fn Tables.is_interface(self, name: string) -> bool
-  if let s = self.structs.find(name)
-    return s.interface
   false
 
 # The struct Pair[i32, string] made from the template Pair[A, B]: its
@@ -301,7 +296,7 @@ pub fn Tables.instantiate(self, def: StructInfo, args: List[Type], at: Span) -> 
 fn Tables.can_be_null_rep(self, t: Type) -> bool
   match t
     Array(_, _), Str, Extern, Func(_, _) => true
-    Struct(name) => not has_null_rep(name) and not self.is_interface(name)
+    Struct(name) => not has_null_rep(name)
     _ => false
 
 fn Tables.fill_instance(self, def: StructInfo, args: List[Type], name: string, label: string)

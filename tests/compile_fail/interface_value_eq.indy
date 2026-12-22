@@ -1,0 +1,9 @@
+interface Shape
+  fn area(self) -> f64
+struct Q
+  a: f64
+fn Q.area(self) -> f64
+  self.a
+fn main()
+  let s: Shape = Q(1.0)
+  print(s == s)

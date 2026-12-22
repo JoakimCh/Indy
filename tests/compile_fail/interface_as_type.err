@@ -1,1 +1,1 @@
-Shape is an interface, not a type; take a type parameter instead
+Ord cannot be a type: its methods name Self
