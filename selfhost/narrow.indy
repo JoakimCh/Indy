@@ -95,7 +95,7 @@ fn optional_side(x: Node?) -> bool
   is_null(e) or (e.kind == K.Call and e.callee().kind == K.Ident and e.callee().name == "Some")
 
 # The parts of a node, in no order.
-fn parts(n: Node) -> List[Node]
+pub fn parts(n: Node) -> List[Node]
   let out = List[Node]()
   for part in [n.a, n.b, n.c]
     if let p = part

@@ -2098,7 +2098,7 @@ fn fill_first(samples: slice_f32)
     samples[0] = 1.5
 ```
 
-A slice can be passed to Indy functions or stored in a struct. Use scalar byte offsets and lengths when handing raw buffers to JavaScript. Arena reset invalidates slices from the previous allocation round. The bounds check only checks the element index, so keep old slices out of use after reset.
+A slice can be passed to Indy functions or stored in a struct. Use scalar byte offsets and lengths when handing raw buffers to JavaScript. Arena reset invalidates slices from the previous allocation round. The bounds check only checks the element index, so keep old slices out of use after reset; the compiler [warns](#warnings) where it sees one used.
 
 ```text
 let window = samples[64..128]
@@ -2443,6 +2443,7 @@ Some code compiles but is likely a mistake. The compiler says so and makes the m
 | this never runs | Code after `return`, `break`, `continue` or `panic`. |
 | this match does nothing for Green | A `match` on an enum with no arm for that variant. Add one, or `_ => pass`. |
 | this arm is never reached | The arms before it take every value it could. |
+| 'samples' is from before arena_reset() | A slice or view made before the reset, and used after it. Its memory is handed out again, so it may hold something else. The compiler sees this within one function; a slice kept in a struct or global is yours to watch. |
 | no Node can be made | A struct whose field needs another of the same struct first. Write `next: Node?`. |
 
 ## Mistakes the compiler names directly

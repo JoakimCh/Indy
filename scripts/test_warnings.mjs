@@ -141,6 +141,49 @@ fn main()
   print(pass(3))
 `, []);
 
+// A slice from before arena_reset().
+const arena = (body) => `memory 1..4\nfn main()\n  if not arena_init(1)\n    return\n${body}`;
+warns("a slice used after a reset", arena(`  let a = arena_i32(4)
+  let b = a[1..3]
+  let v = view_f32(arena_alloc(16, 4))
+  a[0] = 1
+  arena_reset()
+  print(a.len)
+  print(a[0])
+  print(a[1])
+  b[0] = 2
+  v[0] = 1.0
+`), [[11, /'a' is from before arena_reset/], [13, /'b' is/], [14, /'v' is/]]);
+warns("a slice allocated again", arena(`  mut a = arena_i32(4)
+  mut b = arena_i32(4)
+  arena_reset()
+  a = arena_i32(4)
+  a[0] = 1
+  if a.len > 2
+    b = a
+  b[0] = 1
+  let c = slice_i32(0, 4)
+  if a[0] == 5
+    arena_reset()
+    return
+  a[0] = 2
+  arena_reset()
+  c[0] = 1
+  for a in 0..3
+    print(a)
+`), []);
+warns("a slice from the round before", arena(`  let a = arena_i32(4)
+  for i in 0..3
+    a[0] = i
+    let b = arena_i32(4)
+    b[0] = i
+    arena_reset()
+  while true
+    a[1] = 1
+    arena_reset()
+    break
+`), [[7, /'a' is from before/]]);
+
 // They do on purpose what a warning is about, or, in selfhost/, cannot use
 // pass, which the compiler in bootstrap/ does not know.
 const ALLOWED = ["tests/lang/function_results.indy", "tests/lang/match_table.indy"];

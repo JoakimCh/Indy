@@ -1,0 +1,151 @@
+# Warns about a slice or view that is used after arena_reset() gave its
+# memory away: what it reads is by then someone else's.
+#
+#   let a = arena_f32(64)
+#   arena_reset()
+#   let b = arena_f32(64)
+#   a[0]                     # b's
+#
+# It follows the names of one function through its code, before checking. No
+# program can have an arena_f32 of its own, so the names say what is what. It
+# says nothing where it cannot be sure: a slice that a function was given, a
+# reset inside an if, or one in a function that is called.
+from ast import Span
+from node import Node, K
+from ctx import Ctx
+from narrow import parts
+
+# The names that hold arena memory.
+struct Names
+  # Allocated since the last reset,
+  fresh: Set[string]
+  # and before it.
+  stale: Set[string]
+
+fn Names.copy(self) -> Names
+  let out = Names(Set[string](), Set[string]())
+  for n in self.fresh
+    out.fresh.add(n)
+  for n in self.stale
+    out.stale.add(n)
+  out
+
+fn Names.forget(self, name: string)
+  self.fresh.remove(name)
+  self.stale.remove(name)
+
+pub fn warn_stale(body: Node, ctx: Ctx)
+  if resets(body)
+    walk_block(body, Names(Set[string](), Set[string]()), ctx)
+
+fn calls(n: Node, name: string) -> bool
+  n.kind == K.Call and n.callee().kind == K.Ident and n.callee().name == name
+
+fn resets(n: Node) -> bool
+  calls(n, "arena_reset") or parts(n).any(fn(p) => resets(p))
+
+# Whether the value of n is a slice or view of memory from the arena.
+fn from_arena(n: Node, names: Names) -> bool
+  if n.kind == K.Ident
+    return names.fresh.has(n.name)
+  if n.kind == K.SliceRange
+    return if let a = n.a then from_arena(a, names) else false
+  if n.kind != K.Call
+    return false
+  let f = n.callee()
+  if f.kind == K.Member
+    return f.name == "sub" and from_arena(f.object(), names)
+  if f.kind != K.Ident
+    return false
+  if f.name.starts_with("arena_")
+    return not (f.name in ["arena_init", "arena_alloc", "arena_reset"])
+  f.name.starts_with("view_") and n.list.any(fn(a) => calls(a, "arena_alloc"))
+
+fn walk_block(block: Node, names: Names, ctx: Ctx)
+  for st in block.list
+    if st.kind == K.ExprStmt and calls(st.expr(), "arena_reset")
+      for n in names.fresh
+        names.stale.add(n)
+      names.fresh.clear()
+    elif st.kind == K.Let and st.names == None
+      look(st.init(), names, ctx)
+      let arena = from_arena(st.init(), names)
+      names.forget(st.name)
+      if arena
+        names.fresh.add(st.name)
+    elif st.kind == K.Assign and st.target().kind == K.Ident
+      look(st.right(), names, ctx)
+      let arena = from_arena(st.right(), names)
+      names.forget(st.target().name)
+      if arena
+        names.fresh.add(st.target().name)
+    else
+      look(st, names, ctx)
+      forget_changed(st, names)
+
+# Warns about each stale name n uses. A block in it is followed on its own.
+fn look(n: Node, names: Names, ctx: Ctx)
+  if n.kind == K.Block
+    walk_block(n, names.copy(), ctx)
+    return
+  if n.kind == K.Ident
+    if names.stale.has(n.name)
+      ctx.warn("'\{n.name}' is from before arena_reset(), so its memory may hold something else by now; allocate it again", n.span)
+      names.stale.remove(n.name)
+    return
+  # The length is its own.
+  if n.kind == K.Member and n.name == "len" and n.object().kind == K.Ident
+    return
+  # (a, b) = ... reads neither.
+  if n.kind == K.Assign and n.target().kind == K.TupleLit and n.target().list.all(fn(t) => t.kind == K.Ident)
+    look(n.right(), names, ctx)
+    return
+  let inside = own_names(n, names)
+  for p in parts(n)
+    if p.kind == K.Block and (n.kind == K.For or n.kind == K.While)
+      look_loop(p, inside.copy(), ctx)
+    else
+      look(p, inside, ctx)
+  for name in names.stale.values()
+    if not inside.stale.has(name) and not binds(n, name)
+      names.stale.remove(name)
+
+# A loop's body is followed twice where its end is reached: a reset at the
+# end is before the start of the next time round.
+fn look_loop(body: Node, names: Names, ctx: Ctx)
+  walk_block(body, names, ctx)
+  if not body.list.any(fn(st) => st.kind in [K.Return, K.Break])
+    walk_block(body, names, ctx)
+
+# Without the names that n gives to values of its own.
+fn own_names(n: Node, names: Names) -> Names
+  let out = names.copy()
+  for name in names.fresh
+    if binds(n, name)
+      out.forget(name)
+  for name in names.stale
+    if binds(n, name)
+      out.forget(name)
+  out
+
+fn binds(n: Node, name: string) -> bool
+  if n.kind in [K.For, K.IfLet, K.PBind, K.Param] and n.name == name
+    return true
+  if (n.kind == K.For or n.kind == K.EachHeader) and n.text == name
+    return true
+  if (n.names ?? List[string]()).contains(name)
+    return true
+  parts(n).any(fn(p) => p.kind != K.Block and binds(p, name))
+
+# After an if or a loop that gives a name a new value, it may be either.
+fn forget_changed(n: Node, names: Names)
+  if n.kind == K.Assign or n.kind == K.MutArg
+    if let target = n.a
+      for t in if target.kind == K.TupleLit then target.list else [target].to_list()
+        if t.kind == K.Ident
+          names.forget(t.name)
+  if let bound = n.names
+    for name in bound
+      names.forget(name)
+  for p in parts(n)
+    forget_changed(p, names)

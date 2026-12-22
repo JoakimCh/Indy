@@ -10,6 +10,7 @@ from builtins import FuncInfo
 from state import St, Tools, LocalInfo, LoopInfo, InlineReturn, InlineLambda, Scope, TailPlan
 from emit_expr import emit_expr, captured_mut_names, add_value_local, set_value_local, unbox_tuple, func_params, func_ret, lambda_block
 from narrow import narrow_stmt
+from stale import warn_stale
 from emit_stmt import Cx, emit_stmt, plan_tail_recursion, acc_identity, not_mutable
 
 # A parameter's type: as written, or as the compiler gave it.
@@ -78,6 +79,8 @@ pub fn lower_function_once(f: FnNode, ctx: Ctx, tools: Tools, boxed_names: Set[s
   ctx.current_module = if f.module_name.len > 0 then f.module_name else ctx.entry_module
   ctx.calls = Map[i32, Target]()
   ctx.expr_types = Map[i32, Map[string, Type]]()
+  if ctx.main_memory != None
+    warn_stale(f.body, ctx)
   let env = Env(None, Map[string, Type](), fn(name) => 0)
   let st = St(ctx, tools, env)
   # Where a local was declared, for a message about it.
