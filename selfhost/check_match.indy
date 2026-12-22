@@ -176,6 +176,9 @@ fn check_pattern(p: Node, subject: Type, ctx: Ctx, span: Span)
         # A plain name matches anything and names the value.
         p.kind = K.PBind
         return
+      if other_name(p, subject, ctx)
+        p.kind = K.PBind
+        return
       check_variant_pattern(p, subject, ctx, span)
     PTuple
       let n = p.list.len
@@ -198,6 +201,17 @@ fn check_pattern(p: Node, subject: Type, ctx: Ctx, span: Span)
         check_pattern(q, element, ctx, span)
       names_once(p, span)
     _ => err("unknown pattern", span)
+
+# A plain name in a match on an enum that is not a variant's: it matches
+# anything too. Where variants are written in small letters it may as well be
+# one misspelled, and Purple is one, so those stay mistakes.
+fn other_name(p: Node, subject: Type, ctx: Ctx) -> bool
+  let def = enum_of(subject, ctx) else return false
+  if p.names != null or p.flag2 or p.raw == 1 or p.name.contains(".") or not starts_small(p.name)
+    return false
+  not (def.variants ?? []).any(fn(v) => starts_small(v.name))
+
+fn starts_small(name: string) -> bool => name.at(0).is_lower()
 
 fn names_once(p: Node, span: Span)
   let distinct = Set[string]()

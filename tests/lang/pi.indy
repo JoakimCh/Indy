@@ -1,0 +1,16 @@
+# PI is there unless a program has its own.
+const HALF = PI / 2.0
+module geo
+  pub const TWO = 2.0 * PI
+  pub fn area(r: f64) -> f64 => PI * r * r
+module pie
+  const PI = 3
+  pub fn f() -> i32 => PI
+pub fn main()
+  print(HALF)
+  print(geo.TWO)
+  print(geo.area(1.0))
+  print(pie.f())
+  print("\{sin(HALF)} \{PI:.3} \{f32(PI)}")
+  let PI = 4
+  print(PI)

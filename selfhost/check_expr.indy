@@ -309,6 +309,13 @@ fn member_names(t: Type, ctx: Ctx) -> List[string]
   names
 
 # For a name used alone: the enum variants it could be, written in full.
+# How to make the two sides of x * y one type: 3 beside an f64 is 3.0.
+fn mixed(expr: Node, lt: Type, rt: Type) -> string
+  let (whole, other) = if is_float(rt) then (expr.left(), rt) else (expr.right(), lt)
+  if whole.kind == K.IntLit and whole.op == "" and is_float(other)
+    return ". Write \{whole.raw}.0"
+  mix_hint(lt, rt)
+
 fn variant_hint(name: string, ctx: Ctx) -> string
   let owners = List[string]()
   for _, def in ctx.structs
@@ -481,14 +488,14 @@ fn Env.resolve_call(self, expr: Node) -> Target
           if d.placeholder
             err("\{d.short_name} has no method '\{callee.name}': \{d.promise}", callee.span)
           if d.variants == null and field == null
-            err("\{type_name(t)} has no method '\{callee.name}'\{member_hint(callee.name, t, ctx)}", callee.span)
+            err("\{type_name(t)} has no method '\{callee.name}'\{if t == Type.Void then no_value_hint(callee.object()) else member_hint(callee.name, t, ctx)}", callee.span)
       # s.len(): len is a field, read without parentheses.
       if callee.name in type_field_names(t, ctx)
         err("'\{callee.name}' is a field of \{type_name(t)}, not a method: write .\{callee.name} without parentheses", callee.span)
       if callee.name.len > 0
         if let inside = option_arg(t, ctx) and member_names(inside, ctx).contains(callee.name)
           err("\{type_name(t)} might be missing; reach .\{callee.name}() with if let or ?? first", callee.span)
-        err("\{type_name(t)} has no method '\{callee.name}'\{member_hint(callee.name, t, ctx)}", callee.span)
+        err("\{type_name(t)} has no method '\{callee.name}'\{if t == Type.Void then no_value_hint(callee.object()) else member_hint(callee.name, t, ctx)}", callee.span)
   else
     # make_adder(2)(3), handlers[i](x): any value that is a function.
     return closure_target(self.type_of(callee), callee)
@@ -1471,7 +1478,7 @@ fn Env.check_func_call(self, expr: Node, template: FuncInfo, receiver: Node?, ex
       return Type.Void
     if name == "str"
       if not can_stringify(at, ctx, Set())
-        err(no_text_error(at, ctx), args[0].span)
+        err(no_text_error(args[0], at, ctx), args[0].span)
       return Type.Str
   let offset = if receiver != null then 1 else 0
   if let r = receiver
@@ -1662,7 +1669,7 @@ fn Env.check_binary(self, expr: Node, expected: Type?) -> Type
       ctx.expr_types.remove(expr.id)
       return self.type_of(expr, expected)
     if not type_equals(lt, rt) or not is_numeric(lt)
-      err("operator \{op} type mismatch: \{type_name(lt)} and \{type_name(rt)}\{conversion_hint(rt, lt)}\{operator_hint(if own_type(lt, ctx) then lt else rt, op, ctx)}", expr.span)
+      err("operator \{op} type mismatch: \{type_name(lt)} and \{type_name(rt)}\{mixed(expr, lt, rt)}\{operator_hint(if own_type(lt, ctx) then lt else rt, op, ctx)}", expr.span)
     return lt
   if comparison(op)
     return self.check_comparison(expr, lt, rt, expected)
@@ -1747,7 +1754,7 @@ fn Env.check_comparison(self, expr: Node, lt: Type, rt: Type, expected: Type?) -
       char_side = expr.left()
     if let c = char_side
       err("s[i] is a character's number, not a string; compare it with '\{c.list[0].text}'", expr.span)
-    err("comparison type mismatch: \{type_name(lt)} and \{type_name(rt)}\{conversion_hint(rt, lt)}", expr.span)
+    err("comparison type mismatch: \{type_name(lt)} and \{type_name(rt)}\{mixed(expr, lt, rt)}", expr.span)
   if let Tuple(elements) = lt
     # Value by value, in the library: (a, b) < (c, d) is __tuple_lt2(...).
     let n = elements.len

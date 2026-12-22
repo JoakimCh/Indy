@@ -1,0 +1,24 @@
+# A plain name in a match on an enum is the rest, and names the value.
+enum T
+  A
+  B(x: i32)
+  C
+fn bump(t: T) -> T => match t
+  B(x) => T.B(x + 1)
+  other => other
+fn guarded(t: T) -> i32 => match t
+  o if o == T.A => 1
+  B(n) if n > 5 => n
+  o => if o is C then 2 else 3
+fn maybe(t: i32?) -> i32 => match t
+  Some(3) => 1
+  o => o ?? 9
+fn pair(p: (T, T)) -> string => match p
+  (A, x) => "a \{x}"
+  (x, A) => "\{x} a"
+  (x, y) => "\{x} \{y}"
+pub fn main()
+  print([T.A, T.B(1), T.C].map(bump))
+  print([T.A, T.B(1), T.B(7), T.C].map(guarded))
+  print("\{maybe(3)} \{maybe(4)} \{maybe(null)}")
+  print(pair((T.A, T.C)) + ", " + pair((T.C, T.A)) + ", " + pair((T.C, T.B(2))))

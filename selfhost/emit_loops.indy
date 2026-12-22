@@ -5,7 +5,7 @@ from types import Type, type_name, conversion_hint, is_linear_view, storage_stri
 import ins
 from node import Node, K, make
 from ctx import Ctx, Env, Hit, err
-from check import enum_of, index_method, option_arg
+from check import enum_of, index_method, option_arg, no_value_hint
 from check_expr import is_wide_char, WIDE_CHAR
 from rewrite import become_method_call, member, bool_lit
 from state import St, LoopInfo, SliceFacts, Range
@@ -944,7 +944,7 @@ pub fn emit_for_each(stmt: Node, st: St, cx: Cx)
       element = storage_value_type(s)
     Str => is_text = true
     Array(e, _) => element = e
-    _ => err("for-in expects an array, slice, string, List, Map or Set, got \{type_name(iter_t)}", iter.span)
+    _ => err("for-in expects an array, slice, string, List, Map or Set, got \{type_name(iter_t)}\{if iter_t == Type.Void then no_value_hint(iter) else ""}", iter.span)
   let slice = storage.len > 0
   # A loop over a const table reads the table itself, which it cannot change.
   mut table_gid = ""

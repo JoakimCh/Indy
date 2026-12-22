@@ -102,6 +102,10 @@ pub fn analyze(program: Program) -> Analysis
   a.resolve_fields()
   if a.failed()
     return a
+  # PI is there for every program, like sin: under a name of its own that is
+  # found last, so a program's own PI takes its place.
+  if not program.consts.any(fn(c) => c.global_ns and c.short_name == "PI") and not program.vars.any(fn(v) => v.global_ns and v.short_name == "PI")
+    program.consts.push(ConstDef("$std.PI", null, Expr.Float("3.141592653589793", 0), 0, true, true, "$std", "PI"))
   let folding = ConstFolding(a, program.consts)
   a.add_consts(program, folding)
   if a.failed()

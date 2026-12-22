@@ -1,0 +1,4 @@
+fn main()
+  let xs = [3, 1].to_list()
+  for x in xs.sort()
+    print(x)

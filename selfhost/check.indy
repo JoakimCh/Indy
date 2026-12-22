@@ -448,6 +448,15 @@ pub fn to_str_method(t: Type, ctx: Ctx) -> FuncInfo?
 # Why a call may give nothing: its function says no return type.
 pub const NO_VALUE_HINT = "; a function gives a value only when it names its type, as in fn twice(n: i32) -> i32"
 
+# Why an expression that gives no value gives none.
+pub fn no_value_hint(e: Node) -> string
+  if e.kind != K.Call
+    return ""
+  let callee = e.callee()
+  if callee.kind == K.Member and callee.name in ["sort", "sort_by", "sort_by_key", "reverse", "shuffle", "dedup", "push", "insert", "clear", "extend", "swap", "fill"]
+    return "; .\{callee.name}() changes what it is called on and gives nothing back: call it on a line of its own first"
+  NO_VALUE_HINT
+
 # The fields print shows of a struct with no to_str: all but the private
 # ones. None for a type that is no struct of the program's, and for an
 # interface, whose values can be of any type.
@@ -465,9 +474,9 @@ fn library_args(t: Type, ctx: Ctx) -> List[Type]
   List[Type]()
 
 # The error for a type print cannot show, naming the part that has no text.
-pub fn no_text_error(t: Type, ctx: Ctx) -> string
+pub fn no_text_error(e: Node, t: Type, ctx: Ctx) -> string
   if t == Type.Void
-    return "this gives no value to turn into text\{NO_VALUE_HINT}"
+    return "this gives no value to turn into text\{no_value_hint(e)}"
   mut part = t
   # The innermost struct around the part.
   mut holder = ""

@@ -1,0 +1,57 @@
+# mut n = n: a copy of a parameter, a loop variable or a pattern's name.
+fn f(n: i32, s: string, t: (i32, i32)) -> string
+  mut n = n
+  let s = s.trim()
+  mut t = t
+  while n > 10
+    n /= 2
+    t.0 += n
+  "\{n}\{s}\{t.0}"
+fn g(xs: List[i32]) -> i32
+  mut total = 0
+  for x in xs
+    mut x = x * 2
+    x += 1
+    total += x
+  for i in 0..3
+    mut i = i
+    i += 10
+    total += i
+  total
+fn h(o: i32?) -> i32 => match o
+  Some(x)
+    mut x = x
+    x += 1
+    x
+  None => 0
+fn k(n: i32) -> fn() -> i32
+  mut n = n
+  fn()
+    n += 1
+    n
+fn gen[T](x: T) -> List[T]
+  mut x = [x].to_list()
+  x.push(x[0])
+  x
+fn nul(s: string?) -> string
+  let s = s ?? "none"
+  s + "!"
+pub fn main()
+  print(f(100, " a ", (1, 2)))
+  print(g([1, 2, 3].to_list()))
+  print(h(4))
+  let c = k(5)
+  c()
+  print(c())
+  print(gen("a"))
+  print(nul(null) + nul("x"))
+  let l = fn(a: i32) -> i32
+    mut a = a
+    a *= 3
+    a
+  print(l(4))
+  print([1, 2].map(fn(a)
+    mut a = a
+    a *= 3
+    a
+  ))

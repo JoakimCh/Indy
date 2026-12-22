@@ -147,7 +147,7 @@ pub fn emit_expr(expr: Node, env: Env, st: St, expected: Type? = null) -> Type
       emit_expr(expr.value(), env, st, Type.I32)
     MatchExpr => emit_match_expr(expr, t, env, st)
     Return, Break, Continue
-      emit_stmt(expr, st, Cx(false, Set(), env.return_type ?? Type.Void))
+      emit_stmt(expr, st, Cx(false, Set(), [], env.return_type ?? Type.Void))
       let last = body.list.last()
       if last.op in [OP_BR, OP_RETURN]
         body.list[body.list.len - 1] = over_values(last)

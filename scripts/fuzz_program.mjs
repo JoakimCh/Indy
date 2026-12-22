@@ -2111,6 +2111,13 @@ export class Program {
       const params = ["a", "b"].slice(0, 1 + this.below(2));
       this.line(0, `${this.lib ? "pub " : ""}fn ${name}(${params.map((p) => `${p}: i32`).join(", ")}) -> i32`, `function ${name}(${params.join(", ")}) {`);
       const inner = { ...emptyScope(), ints: params.map((p) => ({ name: p, mut: false })) };
+      // mut a = a: a parameter copied under its own name.
+      if (this.chance(0.3)) {
+        const p = this.pick(inner.ints);
+        const k = this.below(3);
+        this.line(1, `mut ${p.name} = ${p.name}${k ? ` + ${k}` : ""}`, `${p.name} = (${p.name} + ${k}) | 0;`);
+        p.mut = true;
+      }
       for (let n = this.below(3); n > 0; n--) {
         const v = this.fresh("v");
         const e = this.int(inner, 2);

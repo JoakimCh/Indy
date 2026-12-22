@@ -271,6 +271,12 @@ pub fn conversion_hint(from: Type, to: Type) -> string
     return ""
   ". Convert with \{kind_name(to)}(...)"
 
+# For x * y of two number types: the one that holds more is the one to
+# convert to.
+pub fn mix_hint(a: Type, b: Type) -> string
+  let order = ["i32", "u32", "i64", "u64", "f32", "f64"]
+  if order.index_of(kind_name(a)) < order.index_of(kind_name(b)) then conversion_hint(a, b) else conversion_hint(b, a)
+
 # "i32" for List[i32], and "" for what is no List.
 fn list_of(t: Type) -> string
   let name = type_name(t)

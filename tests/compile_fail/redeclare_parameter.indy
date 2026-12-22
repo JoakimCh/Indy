@@ -1,0 +1,5 @@
+fn f(n: i32) -> i32
+  let n = 3
+  n
+pub fn main()
+  print(f(2))

@@ -1,0 +1,8 @@
+enum Color
+  red
+  green
+fn f(c: Color) -> i32 => match c
+  red => 1
+  gren => 2
+pub fn main()
+  print(f(Color.red))

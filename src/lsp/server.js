@@ -41,6 +41,7 @@ const BUILTINS = {
   Some: ["Option.Some(value: T)", "An Option that holds a value."],
   None: ["Option.None", "An Option with no value."],
   Ok: ["Result.Ok(value: T)", "A Result that worked."],
+  PI: ["const PI: f64", "3.141592653589793, the ratio of a circle's circumference to its diameter."],
   Err: ["Result.Err(error: E)", "A Result that failed, with why."],
 };
 

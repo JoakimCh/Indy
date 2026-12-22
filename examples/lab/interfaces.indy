@@ -7,7 +7,7 @@ struct Circle
   r: f64
 
 fn Circle.area(self) -> f64
-  3.14159 * self.r * self.r
+  PI * self.r * self.r
 
 fn Circle.name(self) -> string
   "circle"

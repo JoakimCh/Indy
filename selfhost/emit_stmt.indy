@@ -9,7 +9,7 @@ from ctx import Ctx, Note, Env, Hit, err, visible_member
 from analyze import is_assignable, VarInfo
 from builtins import FuncInfo
 from tables import StructInfo
-from check import option_arg, enum_of, index_method, NO_VALUE_HINT
+from check import option_arg, enum_of, index_method, no_value_hint
 from check_expr import no_field, library_struct, private_field, private_message, all_digits, store_value_type
 from check_match import as_block, covers_or_warns, is_catch_all, free_names, not_a_tuple
 from rewrite import become, become_method_call, int_lit
@@ -28,14 +28,16 @@ from emit_memory import (
 from emit_text import emit_str
 
 # What a statement is checked against: whether it is a function's last
-# line, which then gives its result; the names its block declared; and the
-# type a return gives.
+# line, which then gives its result; the names its block declared; those it
+# began with (parameters, a loop's or a pattern's names); and the type a
+# return gives.
 pub struct Cx
   implicit_result: bool
   declared: Set[string]
+  given: List[string]
   expected_return: Type
 
-pub fn Cx.plain(self) -> Cx => Cx(false, self.declared, self.expected_return)
+pub fn Cx.plain(self) -> Cx => Cx(false, self.declared, self.given, self.expected_return)
 
 pub fn St.ty(self, e: Node, expected: Type? = null) -> Type => self.env.type_of(e, expected)
 
@@ -595,6 +597,10 @@ fn emit_let(stmt: Node, st: St, cx: Cx)
   let name = stmt.name
   if declared.has(name)
     err("'\{name}' is already declared in this block; give the new value its own name, or declare the first with mut and assign to it", stmt.span)
+  # mut n = n: a copy of a parameter to change. One that does not use the
+  # parameter hides it by mistake.
+  if name in cx.given and ((st.mutable_locals.find(name) ?? false) or not name in free_names(init))
+    err("'\{name}' is already declared here; give the new value its own name", stmt.span)
   if init.kind == K.Lambda and not env.types.has(name) and name in free_names(init) and env.lookup(name) == Hit.NoHit
     err("a lambda cannot call itself by the name it is being given; write a named fn \{name}(...) instead", init.span)
   let annotation: Type? = if let ty = stmt.ty then ctx.resolve(ty) else stmt.rtype
@@ -603,7 +609,7 @@ fn emit_let(stmt: Node, st: St, cx: Cx)
   if ctx.notes != null
     ctx.note(Note(stmt.span2, name, ty: type_name(t), role: if stmt.ty == null then "let" else "typed"))
   if init_t == Type.Void
-    err("initializer must produce a value\{if init.kind == K.Call then NO_VALUE_HINT else ""}", init.span)
+    err("initializer must produce a value\{no_value_hint(init)}", init.span)
   if stmt.ty != null and not is_assignable(init_t, t)
     # An array where a List is wanted: only a literal becomes one by itself.
     mut list_hint = ""
@@ -1004,6 +1010,8 @@ pub fn mut_arg_local(arg: Node, f: FuncInfo, taken: List[i32], st: St) -> i32
 pub fn not_mutable(name: string, st: St) -> string
   if st.loop_vars.has(name)
     return "'\{name}' is the for loop's variable, which the loop sets each time round; copy it to change it (mut j = \{name}), or count with while"
+  if let f = st.ctx.lowering and f.params.any(fn(p) => p.name == name) and (st.local_index.find(name) ?? -1) < f.params.len
+    return "'\{name}' is a parameter, which cannot be assigned; copy it to change it: mut \{name} = \{name}"
   "'\{name}' is not mutable — did you mean `mut \{name}`?"
 
 # `(a, b) = (b, a)`: the right side is computed in full, then stored.

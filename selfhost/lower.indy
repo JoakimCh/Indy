@@ -186,8 +186,6 @@ pub fn St.check_block(self, block: Node, expected_return: Type, bindings: List[s
     local_snap[name] = self.local_index.find(name)
     mut_snap[name] = self.mutable_locals.find(name)
   let declared = Set[string]()
-  for b in bindings
-    declared.add(b)
   mut terminates = false
   let stmts = block.list
   mut i = -1
@@ -200,7 +198,7 @@ pub fn St.check_block(self, block: Node, expected_return: Type, bindings: List[s
     if value != null and i == stmts.len - 1 and stmt.kind == K.ExprStmt
       self.emit(stmt.expr(), value)
       break
-    let cx = Cx(function_body and i == stmts.len - 1 and expected_return != Type.Void, declared, expected_return)
+    let cx = Cx(function_body and i == stmts.len - 1 and expected_return != Type.Void, declared, bindings, expected_return)
     if emit_stmt(stmt, self, cx)
       terminates = true
   let now = List[string]()

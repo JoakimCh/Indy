@@ -1,0 +1,6 @@
+fn f(mut n: i32)
+  mut n = n
+  n += 1
+pub fn main()
+  mut a = 1
+  f(mut a)

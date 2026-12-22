@@ -26,7 +26,7 @@ pub fn emit_str(expr: Node, env: Env, st: St)
     if ctx.current_module == "$std"
       st.body.str(st.tools.heaps.intern("(a \{type_name(t)})"))
       return
-    err(no_text_error(t, ctx), expr.span)
+    err(no_text_error(expr, t, ctx), expr.span)
   emit_expr(expr, env, st)
   emit_str_of_top(t, st)
 

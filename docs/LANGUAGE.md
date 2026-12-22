@@ -207,7 +207,7 @@ fn round_key(i: i32) -> i32
 
 A name exists from the line where it is declared until the end of that indented block. A name declared inside `if` is gone after the `if`. Declaring the same name twice in one block is an error. A name in an inner block can hide a name from an outer block; inside the inner block, the outer one is not visible.
 
-Parameters are `let` names. Assigning to a parameter is an error.
+Parameters are `let` names. Assigning to a parameter is an error. To change one, copy it under its own name: `mut n = n`, or `let s = s.trim()`. The same works for a loop's variable and for a name a pattern gives.
 
 ## Functions
 
@@ -1192,7 +1192,9 @@ Two more rewrites save an instruction each, so the plain form costs nothing. `(a
 | `pow(x, y)`, `atan2(y, x)`, `hypot(x, y)` | `x` to the power `y`, the angle of the point `(x, y)`, and its distance from `(0, 0)` |
 | `random()` | an `f64` from `0` up to but not including `1` |
 
-A function or `extern fn` of the same name in your program takes the place of one of these.
+`PI` is `3.141592653589793`: `sin(PI / 2.0)` is `1.0`.
+
+A function, `extern fn` or const of the same name in your program takes the place of one of these.
 
 `n.pow(e)` raises an integer to a whole power: `two.pow(10)` is `1024`. It works on `i32`, `i64`, `u32` and `u64`, takes an `i32` exponent, and wraps on overflow as `*` does. A negative exponent panics. For floats, use `pow(x, y)`. `n ** e` is the same as `n.pow(e)`, and `x ** y` the same as `pow(x, y)`.
 
@@ -1936,12 +1938,12 @@ Give the values in order, or by name like a struct. The names are optional: `Pai
 ```text
 fn area(s: Shape) -> f64
   match s
-    Circle(r) => 3.14159 * r * r
+    Circle(r) => PI * r * r
     Rect(w, h) => w * h
     Empty => 0.0
 ```
 
-A match that gives a value must cover every variant, or end with `_ =>`. If you add a variant later, the compiler points at every match that misses it. A pattern may also be written in full, `Shape.Circle(r)`, and an arm can add a guard: `Circle(r) if r > 10.0 => "big"`.
+A match that gives a value must cover every variant, or end with `_ =>`. If you add a variant later, the compiler points at every match that misses it. A name in small letters that is no variant matches the rest and names the value: `other => other`. A pattern may also be written in full, `Shape.Circle(r)`, and an arm can add a guard: `Circle(r) if r > 10.0 => "big"`.
 
 Patterns nest. In place of a name, a variant's value can be matched by another pattern: a variant, a number, a string, `true` or `false`, or `_`. The arm is taken only when all of it matches.
 
