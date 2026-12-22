@@ -9,8 +9,7 @@ from analyze import MemInfo
 from ctx import Ctx, Env, err
 
 # The library module that makes a named memory's slices.
-pub fn memory_module_name(name: string) -> string
-  "$mem_\{name}"
+pub fn memory_module_name(name: string) -> string => "$mem_\{name}"
 
 # The memory const tables live in; no Indy name can have a dot.
 pub const TABLES_MEMORY = "indy.tables"
@@ -46,8 +45,7 @@ pub fn Env.memory_named(self, name: string) -> MemInfo?
 fn record(mem_info: MemInfo, method: string, params: List[ParamInfo], ret: Type) -> FuncInfo
   FuncInfo("\{mem_info.name}.\{method}", params, ret, builtin: "memory", named: true)
 
-fn p(name: string, t: Type) -> ParamInfo
-  ParamInfo(name, t)
+fn p(name: string, t: Type) -> ParamInfo => ParamInfo(name, t)
 
 # The builtin that memory.method(...) calls.
 pub fn named_memory_method(mem_info: MemInfo, method: string, ctx: Ctx, span: Span) -> FuncInfo

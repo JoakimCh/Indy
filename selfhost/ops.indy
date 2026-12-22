@@ -801,12 +801,10 @@ mut OP_NAMES: string[] = [
 ]
 
 # The op's name, as in WAT.
-pub fn op_name(op: i32) -> string
-  OP_NAMES[op]
+pub fn op_name(op: i32) -> string => OP_NAMES[op]
 
 # The op's kind of immediate.
-pub fn op_imm(op: i32) -> Imm
-  Imm(OP_IMM[op])
+pub fn op_imm(op: i32) -> Imm => Imm(OP_IMM[op])
 
 mut op_ids: Map[string, i32] = Map()
 

@@ -137,8 +137,7 @@ pub struct Env
 pub fn Env.with_types(self, return_type: Type?, types: Map[string, Type]) -> Env
   Env(self.ctx, return_type, types, self.declaration_of)
 
-pub fn no_declaration(name: string) -> Span
-  0
+pub fn no_declaration(name: string) -> Span => 0
 
 pub struct Ctx
   an: Analysis
@@ -250,8 +249,7 @@ pub fn Ctx.node_of_def(self, f: FnDef) -> FnNode
   n
 
 # The type a type as written means here.
-pub fn Ctx.resolve(self, t: ast.Type) -> Type
-  self.resolve_in(t, self.scope)
+pub fn Ctx.resolve(self, t: ast.Type) -> Type => self.resolve_in(t, self.scope)
 
 pub fn Ctx.resolve_in(self, t: ast.Type, scope: Map[string, Type]?) -> Type
   let out = self.tables.resolve(t, self.current_module, scope)
@@ -277,8 +275,7 @@ pub fn Ctx.instantiate(self, def: StructInfo, args: List[Type], span: Span) -> T
 pub fn Ctx.struct_of(self, name: string) -> StructInfo
   self.structs.find(name) ?? self.missing_struct(name)
 
-fn Ctx.missing_struct(self, name: string) -> StructInfo
-  panic("no struct '\{name}'")
+fn Ctx.missing_struct(self, name: string) -> StructInfo => panic("no struct '\{name}'")
 
 # What a plain name means: a local, a const, a global, a function or a
 # struct.
@@ -290,12 +287,10 @@ pub enum Hit
   Func(f: FuncInfo)
   Struct(name: string)
 
-pub fn Ctx.current_mod(self) -> ModuleInfo?
-  self.modules.find(self.current_module)
+pub fn Ctx.current_mod(self) -> ModuleInfo? => self.modules.find(self.current_module)
 
 # See Tables.clash.
-pub fn Ctx.clash(self, name: string) -> string
-  self.tables.clash(name, self.current_module)
+pub fn Ctx.clash(self, name: string) -> string => self.tables.clash(name, self.current_module)
 
 pub fn Env.lookup(self, name: string) -> Hit
   if self.types.has(name) then Hit.Local else self.ctx.lookup(name)

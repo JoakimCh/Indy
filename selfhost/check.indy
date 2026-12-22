@@ -26,8 +26,7 @@ pub fn result_arg(t: Type?, ctx: Ctx) -> Type?
       return def.type_args[0]
   null
 
-pub fn is_option(t: Type?, ctx: Ctx) -> bool
-  option_arg(t, ctx) != null
+pub fn is_option(t: Type?, ctx: Ctx) -> bool => option_arg(t, ctx) != null
 
 pub fn kind_of(t: Type?) -> string
   if let x = t
@@ -266,8 +265,7 @@ pub fn hashable(t: Type, ctx: Ctx) -> bool
 
 pub fn enum_of(t: Type?, ctx: Ctx) -> StructInfo?
   let name = match t ?? Type.Void
-    Enum(n) => n
-    Struct(n) => n
+    Enum(n), Struct(n) => n
     _ => ""
   if let def = ctx.structs.find(name) and def.variants != null
     return def
@@ -556,8 +554,7 @@ pub fn can_stringify(t: Type, ctx: Ctx, seen: Set[string]) -> bool
 # Where methods of a type are registered: a struct's name, or a built-in type's.
 pub fn method_key(t: Type) -> string
   match t
-    Struct(name) => name
-    Enum(name) => name
+    Struct(name), Enum(name) => name
     I32, I64, U32, U64, F32, F64, Bool => kind_name(t)
     Str => "string"
     Array(element, _) => if element == Type.Str then "string[]" else ""

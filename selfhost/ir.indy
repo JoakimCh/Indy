@@ -38,14 +38,11 @@ pub struct Ins
   x: X = X.NoX
   pos: Pos? = null
 
-pub fn Ins.copy(self) -> Ins
-  Ins(self.op, self.a, self.b, self.x, self.pos)
+pub fn Ins.copy(self) -> Ins => Ins(self.op, self.a, self.b, self.x, self.pos)
 
-pub fn Ins.with_a(self, a: i32) -> Ins
-  Ins(self.op, a, self.b, self.x, self.pos)
+pub fn Ins.with_a(self, a: i32) -> Ins => Ins(self.op, a, self.b, self.x, self.pos)
 
-pub fn Ins.at(self, pos: Pos?) -> Ins
-  Ins(self.op, self.a, self.b, self.x, pos)
+pub fn Ins.at(self, pos: Pos?) -> Ins => Ins(self.op, self.a, self.b, self.x, pos)
 
 # The memory a load, store or memory.* names: its index, or -1 for the
 # first; or its name, before it has an index.

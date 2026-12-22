@@ -76,11 +76,9 @@ struct Scopes
   labels: List[Labeled] = []
   params_of: List[Owned] = []
 
-fn place(line: i32, col: i32) -> i64
-  i64(line) << 32 | i64(col)
+fn place(line: i32, col: i32) -> i64 => i64(line) << 32 | i64(col)
 
-fn place_of(s: Span) -> i64
-  place(span_line(s), span_col(s))
+fn place_of(s: Span) -> i64 => place(span_line(s), span_col(s))
 
 # Where name is first written at or after a span: a pattern's span is
 # where it starts, not where each of its names is.
@@ -123,8 +121,7 @@ fn Scopes.leave(self, mark: i32)
   while self.live.len > mark
     self.live.pop()
 
-fn Scopes.member(self, name: string, from: Span)
-  self.members.push(self.find(name, from))
+fn Scopes.member(self, name: string, from: Span) => self.members.push(self.find(name, from))
 
 # ---- Types
 
@@ -196,8 +193,7 @@ fn Scopes.expr(self, e: Expr)
     Binary(_, left, right, _)
       self.expr(left)
       self.expr(right)
-    Unary(_, inner, _) => self.expr(inner)
-    Try(inner, _) => self.expr(inner)
+    Unary(_, inner, _), Try(inner, _) => self.expr(inner)
     IfExpr(cond, then, otherwise, _)
       self.expr(cond)
       self.expr(then)
@@ -278,14 +274,11 @@ fn Scopes.pattern(self, p: Pattern, mark: i32)
     Tuple(elements, _)
       for q in elements
         self.pattern(q, mark)
-    Bind(name, s) => self.bind_or_join(name, s, mark)
-    IfLet(name, s) => self.bind_or_join(name, s, mark)
+    Bind(name, s), IfLet(name, s) => self.bind_or_join(name, s, mark)
     Variant(_, bindings, sub, s)
       if let names = bindings
         for i in 0..names.len
-          mut inner: Pattern? = null
-          if let subs = sub and i < subs.len
-            inner = subs[i]
+          let inner: Pattern? = if let subs = sub and i < subs.len then subs[i] else null
           if let q = inner
             self.pattern(q, mark)
           else
@@ -402,8 +395,7 @@ fn Scopes.stmt(self, st: Stmt, end: i32)
       self.block(body, end)
       self.end = outer
       self.leave(mark)
-    Break(label, label_span, _) => self.use_name(label, "label", label_span)
-    Continue(label, label_span, _) => self.use_name(label, "label", label_span)
+    Break(label, label_span, _), Continue(label, label_span, _) => self.use_name(label, "label", label_span)
     Match(subject, arms, _)
       self.expr(subject)
       self.arms(arms, end)
@@ -543,8 +535,7 @@ pub fn scopes_json(source: string) -> string
 # The call the end of a source is in, given the source up to the cursor:
 # { name, line, col, qualifier, afterDot, argument, label }, or None. label
 # is the name of a labeled argument, "" for one without.
-pub fn call_json(source: string) -> string?
-  call_at(source, 1, 1, false)
+pub fn call_json(source: string) -> string? => call_at(source, 1, 1, false)
 
 fn call_at(source: string, line: i32, col: i32, fragment: bool) -> string?
   let t = lex_from(source, line, col, fragment, keyword_names())

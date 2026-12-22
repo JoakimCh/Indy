@@ -84,11 +84,9 @@ fn Linker.fail(self, message: string, span: Span) -> bool
     self.span = span
   false
 
-fn Linker.failed(self) -> bool
-  self.error.len > 0
+fn Linker.failed(self) -> bool => self.error.len > 0
 
-fn reserved(name: string) -> bool
-  name in ["global", "env"]
+fn reserved(name: string) -> bool => name in ["global", "env"]
 
 fn parent_dir(file: string) -> string
   let i = file.find_last("/")
@@ -101,8 +99,7 @@ fn base_name(file: string) -> string
 fn join_path(dir: string, file: string) -> string
   if dir.len > 0 then dir + "/" + file else file
 
-fn first_line() -> Span
-  span_of(1, 1, 1)
+fn first_line() -> Span => span_of(1, 1, 1)
 
 # A type as written, for an extern's signature.
 fn type_text(t: Type?) -> string
@@ -228,8 +225,7 @@ fn Linker.parse_text(self, source: string, file: i32) -> Items?
   self.fail(result.error, span_of(result.line, result.col, result.col + 1, file))
   null
 
-fn has_alias(seen: List[Loaded], alias: string) -> bool
-  seen.any(fn(l) => l.alias == alias)
+fn has_alias(seen: List[Loaded], alias: string) -> bool => seen.any(fn(l) => l.alias == alias)
 
 fn Linker.load_imports(self, items: Items, file: string, stack: List[string], seen: List[Loaded])
   # `from geo import area` may name a module block of the same file.
@@ -522,8 +518,7 @@ fn Linker.link_program(self, items: Items) -> Program?
       return null
   p
 
-fn has_struct(items: Items, name: string) -> bool
-  items.structs.any(fn(s) => s.name == name)
+fn has_struct(items: Items, name: string) -> bool => items.structs.any(fn(s) => s.name == name)
 
 fn has_module(modules: List[Module], name: string) -> bool
   modules.any(fn(m) => m.name == name)

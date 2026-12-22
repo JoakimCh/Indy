@@ -11,8 +11,7 @@ from types import Type, repr_type
 from ops import *
 from ir import Pos, X, Ins, Local, Func
 
-pub fn opens(op: i32) -> bool
-  op == OP_BLOCK or op == OP_LOOP or op == OP_IF
+pub fn opens(op: i32) -> bool => op == OP_BLOCK or op == OP_LOOP or op == OP_IF
 
 pub fn is_local(op: i32) -> bool
   op == OP_LOCAL_GET or op == OP_LOCAL_SET or op == OP_LOCAL_TEE
@@ -20,8 +19,7 @@ pub fn is_local(op: i32) -> bool
 fn is_const(op: i32) -> bool
   op == OP_I32_CONST or op == OP_I64_CONST or op == OP_F32_CONST or op == OP_F64_CONST
 
-fn is_branch(op: i32) -> bool
-  op == OP_BR or op == OP_BR_IF
+fn is_branch(op: i32) -> bool => op == OP_BR or op == OP_BR_IF
 
 fn ends_flow(op: i32) -> bool
   op == OP_BR or op == OP_BR_TABLE or op == OP_RETURN or op == OP_UNREACHABLE
@@ -32,19 +30,16 @@ pub fn x_int(ins: Ins) -> i64
     Int(v) => v
     _ => 0
 
-fn const_i32(ins: Ins) -> i32
-  i32(x_int(ins))
+fn const_i32(ins: Ins) -> i32 => i32(x_int(ins))
 
 pub fn x_ints(ins: Ins) -> List[i32]
   match ins.x
     Ints(values) => values
     _ => []
 
-pub fn int_ins(op: i32, value: i64, pos: Pos?) -> Ins
-  Ins(op, 0, 0, X.Int(value), pos)
+pub fn int_ins(op: i32, value: i64, pos: Pos?) -> Ins => Ins(op, 0, 0, X.Int(value), pos)
 
-fn bit(b: bool) -> i32
-  if b then 1 else 0
+fn bit(b: bool) -> i32 => if b then 1 else 0
 
 const MIN_I32 = -2147483648
 const MIN_I64: i64 = -9223372036854775808
@@ -485,8 +480,7 @@ struct Node
   end_ins: Ins? = null
   targets: i32 = 0
 
-fn Node.eq(self, other: Node) -> bool
-  self.id == other.id
+fn Node.eq(self, other: Node) -> bool => self.id == other.id
 
 # A branch becomes a leaf that points at the construct it leaves.
 enum Item
@@ -498,8 +492,7 @@ enum Item
 # The op of a leaf, or -1 for a construct.
 fn item_op(it: Item) -> i32
   match it
-    Plain(ins) => ins.op
-    Branch(ins, _) => ins.op
+    Plain(ins), Branch(ins, _) => ins.op
     Table(_, _) => OP_BR_TABLE
     Construct(_) => -1
 
@@ -675,8 +668,7 @@ fn clean_arm(items: List[Item], owner: Node, edits: Count) -> List[Item]
       edits.n += 1
   out
 
-fn has_x(ins: Ins) -> bool
-  ins.x is not NoX
+fn has_x(ins: Ins) -> bool => ins.x is not NoX
 
 # Puts the arm of a construct that goes away in out. Values of an expression
 # around it may be on the stack there, where its arm began with none.
@@ -689,8 +681,7 @@ fn join_arm(out: List[Item], arm: List[Item], in_expression: bool)
       _ => arm[i]
   out.extend(arm)
 
-pub fn over_values(ins: Ins) -> Ins
-  Ins(ins.op, ins.a, 1, ins.x, ins.pos)
+pub fn over_values(ins: Ins) -> Ins => Ins(ins.op, ins.a, 1, ins.x, ins.pos)
 
 # One construct of an arm clean_arm cleans, into out.
 fn clean_construct(item: Item, node: Node, out: List[Item], edits: Count)

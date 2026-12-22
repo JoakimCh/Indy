@@ -12,20 +12,15 @@ pub fn span_of(line: i32, col: i32, end_col: i32, file: i32 = 0) -> Span
 # every compile.
 pub const LIBRARY_FILE = 255
 
-pub fn in_library(s: Span) -> bool
-  span_file(s) == LIBRARY_FILE
+pub fn in_library(s: Span) -> bool => span_file(s) == LIBRARY_FILE
 
-pub fn span_file(s: Span) -> i32
-  i32(s >> 56) & 0xFF
+pub fn span_file(s: Span) -> i32 => i32(s >> 56) & 0xFF
 
-pub fn span_line(s: Span) -> i32
-  i32(s >> 36) & 0xF_FFFF
+pub fn span_line(s: Span) -> i32 => i32(s >> 36) & 0xF_FFFF
 
-pub fn span_col(s: Span) -> i32
-  i32(s >> 18) & 0x3_FFFF
+pub fn span_col(s: Span) -> i32 => i32(s >> 18) & 0x3_FFFF
 
-pub fn span_end(s: Span) -> i32
-  i32(s) & 0x3_FFFF
+pub fn span_end(s: Span) -> i32 => i32(s) & 0x3_FFFF
 
 # A type as written. A Named type's args are empty when none are written.
 pub enum Type
@@ -283,16 +278,7 @@ pub struct Module
 # no span every variant shares, as Expr has.
 pub fn stmt_span(st: Stmt) -> Span
   match st
-    Let(_, _, _, _, _, _, _, s) => s
-    Assign(_, _, s) => s
-    Update(_, _, _, s) => s
-    Return(_, s) => s
-    ExprStmt(_, s) => s
-    If(_, _, _, s) => s
-    IfLet(_, _, _, _, s) => s
-    While(_, _, _, _, s) => s
-    For(_, _, _, _, _, s) => s
-    Break(_, _, s) => s
-    Continue(_, _, s) => s
-    Match(_, _, s) => s
+    Let(_, _, _, _, _, _, _, s), Assign(_, _, s), Update(_, _, _, s), Return(_, s), ExprStmt(_, s) => s
+    If(_, _, _, s), IfLet(_, _, _, _, s), While(_, _, _, _, s), For(_, _, _, _, _, s), Break(_, _, s) => s
+    Continue(_, _, s), Match(_, _, s) => s
     Body(b) => b.span

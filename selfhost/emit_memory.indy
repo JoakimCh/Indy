@@ -34,27 +34,21 @@ pub fn literal_ins(element: Type, lit: Literal) -> Ins
 # lowering turns into its index.
 pub fn memory_of(t: Type) -> Mem
   match t
-    View(_, m) => if m.len > 0 then Mem.Named(m) else Mem.First
-    Slice(_, m) => if m.len > 0 then Mem.Named(m) else Mem.First
+    View(_, m), Slice(_, m) => if m.len > 0 then Mem.Named(m) else Mem.First
     _ => Mem.First
 
 fn storage_of(t: Type) -> string
   match t
-    View(s, _) => s
-    Slice(s, _) => s
+    View(s, _), Slice(s, _) => s
     _ => ""
 
-fn is_slice(t: Type) -> bool
-  t is Slice
+fn is_slice(t: Type) -> bool => t is Slice
 
-fn stride_of(t: Type) -> i32
-  storage_stride(storage_of(t))
+fn stride_of(t: Type) -> i32 => storage_stride(storage_of(t))
 
-fn log2(n: i32) -> i32
-  31 - leading_zeros(n)
+fn log2(n: i32) -> i32 => 31 - leading_zeros(n)
 
-pub fn emit_slice_length(st: St)
-  emit_slice_length_to(st.body)
+pub fn emit_slice_length(st: St) => emit_slice_length_to(st.body)
 
 fn emit_slice_length_to(body: Code)
   body.i64(32)
@@ -225,8 +219,7 @@ fn proven_slice_access(slice: Node, index: Node, st: St, width: i32) -> Access?
         return Access(counter, k, off)
   null
 
-fn wrap32(v: i64) -> i64
-  i64(i32(v))
+fn wrap32(v: i64) -> i64 => i64(i32(v))
 
 # The i32 value of an expression the compiler can evaluate, or None.
 pub fn const_value(expr: Node, env: Env, st: St) -> i64?
@@ -610,8 +603,7 @@ pub fn emit_table_read(expr: Node, c: ConstInfo, env: Env, st: St)
     body.select(null)
   body.mem(layout.load, layout.offset, layout.shift, m)
 
-fn fits(r: Range) -> Range?
-  if r.min >= 0 - TWO_31 and r.max < TWO_31 then Some(r) else null
+fn fits(r: Range) -> Range? => if r.min >= 0 - TWO_31 and r.max < TWO_31 then Some(r) else null
 
 # The smallest and largest values an i32 index can have, or None if not
 # known: constants, counters of `for` ranges with constant bounds that the
@@ -886,8 +878,7 @@ fn atomic_builtin(name: string) -> (string, i32)
     "cas" => ("\{w}.atomic.rmw.cmpxchg", align)
     _ => ("", 0)
 
-fn value_hint(t: Type) -> Type?
-  if is_int(t) or t == Type.F32 then Some(t) else null
+fn value_hint(t: Type) -> Type? => if is_int(t) or t == Type.F32 then Some(t) else null
 
 # scratch.load_i32(p) and the other methods of a named memory.
 fn emit_named_memory(f: FuncInfo, expr: Node, env: Env, st: St)

@@ -28,8 +28,7 @@ pub struct Folder
   error: string = ""
   span: Span = 0
 
-pub fn Folder.failed(self) -> bool
-  self.error.len > 0
+pub fn Folder.failed(self) -> bool => self.error.len > 0
 
 pub fn Folder.fail(self, message: string, span: Span) -> Folded
   if self.error.len == 0
@@ -37,8 +36,7 @@ pub fn Folder.fail(self, message: string, span: Span) -> Folded
     self.span = span
   nothing()
 
-fn nothing() -> Folded
-  Folded(Type.I32, Value.Int(0))
+fn nothing() -> Folded => Folded(Type.I32, Value.Int(0))
 
 fn wrap(value: i64, t: Type) -> i64
   match t
@@ -47,17 +45,13 @@ fn wrap(value: i64, t: Type) -> i64
     _ => value
 
 # A float rounded to the precision of t.
-fn round_to(t: Type, v: f64) -> f64
-  if t == Type.F32 then f64(f32(v)) else v
+fn round_to(t: Type, v: f64) -> f64 => if t == Type.F32 then f64(f32(v)) else v
 
-fn finite(v: f64) -> bool
-  v - v == 0.0
+fn finite(v: f64) -> bool => v - v == 0.0
 
-pub fn float_value(text: string) -> f64
-  text.replace("_", "").parse_f64().unwrap_or(0.0)
+pub fn float_value(text: string) -> f64 => text.replace("_", "").parse_f64().unwrap_or(0.0)
 
-fn span_of(e: Expr) -> Span
-  e.span
+fn span_of(e: Expr) -> Span => e.span
 
 fn Folder.evaluate(self, expr: Expr, want: Type?, tuples: bool) -> Folded
   match expr
@@ -151,8 +145,7 @@ fn float_of(f: Folded) -> f64
     return v
   0.0
 
-fn adopts(t: Type) -> bool
-  is_int(t) or t == Type.F32
+fn adopts(t: Type) -> bool => is_int(t) or t == Type.F32
 
 fn Folder.binary(self, op: string, left: Expr, right: Expr, span: Span, want: Type?) -> Folded
   if op in ["and", "or"]

@@ -53,8 +53,7 @@ fn list_method(f: FuncInfo, ctx: Ctx) -> string
     return short[0..at]
   short
 
-fn target_of(n: Node, ctx: Ctx) -> Target?
-  ctx.calls.find(n.id)
+fn target_of(n: Node, ctx: Ctx) -> Target? => ctx.calls.find(n.id)
 
 fn children(x: Node) -> List[Node]
   let out = List[Node]()
@@ -132,8 +131,7 @@ struct Stage
   f: FuncInfo
   arg: Node
 
-fn indent(depth: i32) -> string
-  "  ".repeat(depth)
+fn indent(depth: i32) -> string => "  ".repeat(depth)
 
 # Expands call (the end of a pipeline) as one loop, if it is one. Returns
 # false, having emitted nothing, when it is not.

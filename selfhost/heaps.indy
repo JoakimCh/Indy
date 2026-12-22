@@ -21,11 +21,9 @@ pub fn Heaps.intern(self, text: string) -> string
     self.strings[text] = text
   text
 
-pub fn variant_heap_name(name: string, variant: string) -> string
-  "\{name}:\{variant}"
+pub fn variant_heap_name(name: string, variant: string) -> string => "\{name}:\{variant}"
 
-pub fn box_name(t: Type) -> string
-  "$box:\{type_name(t)}"
+pub fn box_name(t: Type) -> string => "$box:\{type_name(t)}"
 
 fn fields_of(fs: List[FieldInfo]) -> List[Field]
   let out = List[Field]()

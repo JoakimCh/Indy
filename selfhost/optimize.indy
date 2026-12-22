@@ -7,8 +7,7 @@ from ops import *
 from ir import Pos, X, Ins, Field, HeapKind, HeapType, Local, Func
 from cleanup import opens, is_local, x_int, x_ints, int_ins, cleanup_function
 
-fn non_null() -> Ins
-  Ins(OP_REF_AS_NON_NULL)
+fn non_null() -> Ins => Ins(OP_REF_AS_NON_NULL)
 
 const MAX_CALLEE_INSTRUCTIONS = 100
 
@@ -123,8 +122,7 @@ fn callee_of(f: Func) -> Callee
 fn calls_itself(f: Func) -> bool
   f.body.any(fn(ins) => ins.op == OP_CALL and x_name(ins) == f.name)
 
-fn has_loop(body: List[Ins]) -> bool
-  body.any(fn(ins) => ins.op == OP_LOOP)
+fn has_loop(body: List[Ins]) -> bool => body.any(fn(ins) => ins.op == OP_LOOP)
 
 fn inlinable(f: Func) -> bool
   if f.body.len == 0 or f.opaque or f.extra_results.len > 0
@@ -367,8 +365,7 @@ fn strength_reduce(f: Func)
 fn simple_push(op: i32) -> bool
   op == OP_I32_CONST or op == OP_I64_CONST or op == OP_F32_CONST or op == OP_F64_CONST or op == OP_LOCAL_GET or op == OP_REF_NULL
 
-fn op_at(body: List[Ins], i: i32) -> i32
-  if i >= 0 and i < body.len then body[i].op else -1
+fn op_at(body: List[Ins], i: i32) -> i32 => if i >= 0 and i < body.len then body[i].op else -1
 
 # An inlined call binds its parameters last first: local.get a,
 # [ref.as_non_null], then the other arguments, local.set pN ... local.set

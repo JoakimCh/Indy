@@ -14,11 +14,9 @@ from generics import make_info, instantiate_function
 from link import Program
 from lower_module import check_copies
 
-fn is_user(f: FnDef) -> bool
-  f.module_name not in ["$std", "$arena"]
+fn is_user(f: FnDef) -> bool => f.module_name not in ["$std", "$arena"]
 
-fn is_generic(f: FnDef) -> bool
-  f.type_params != null or f.owner_params != null
+fn is_generic(f: FnDef) -> bool => f.type_params != null or f.owner_params != null
 
 # The interface a bound of f names, or None. A name is looked up in f's
 # module first.
@@ -88,8 +86,7 @@ fn template_of(f: FnDef, ctx: Ctx) -> FuncInfo?
       return t
   null
 
-fn key_of(e: CheckError) -> string
-  "\{span_line(e.span)}:\{span_col(e.span)}"
+fn key_of(e: CheckError) -> string => "\{span_line(e.span)}:\{span_col(e.span)}"
 
 # The interfaces of p: the struct's, under the name the method gives its
 # parameter, and the function's own.

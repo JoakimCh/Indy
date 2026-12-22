@@ -84,17 +84,14 @@ pub struct Analysis
   entry_module: string = "main"
   arena_builtins: Set[string] = Set()
 
-pub fn Analysis.fail(self, message: string, span: Span)
-  self.tables.fail(message, span)
+pub fn Analysis.fail(self, message: string, span: Span) => self.tables.fail(message, span)
 
-pub fn Analysis.failed(self) -> bool
-  self.tables.failed()
+pub fn Analysis.failed(self) -> bool => self.tables.failed()
 
 pub fn Analysis.resolve(self, t: ast.Type, mod_name: string) -> Type
   self.tables.resolve(t, mod_name, null)
 
-fn short_of(short: string, name: string) -> string
-  if short.len > 0 then short else name
+fn short_of(short: string, name: string) -> string => if short.len > 0 then short else name
 
 pub fn analyze(program: Program) -> Analysis
   let a = Analysis(Tables(known: program.known, clashes: program.clashes), entry_module: program.entry)
@@ -762,8 +759,7 @@ pub fn each_expr_type(e: Expr, visit: fn(ast.Type))
     Binary(_, l, r, _)
       each_expr_type(l, visit)
       each_expr_type(r, visit)
-    Unary(_, x, _) => each_expr_type(x, visit)
-    Try(x, _) => each_expr_type(x, visit)
+    Unary(_, x, _), Try(x, _) => each_expr_type(x, visit)
     IfExpr(c, t, o, _)
       each_expr_type(c, visit)
       each_expr_type(t, visit)
@@ -795,8 +791,7 @@ pub fn each_expr_type(e: Expr, visit: fn(ast.Type))
         each_exprs_type(xs, visit)
       if let c = collection
         each_expr_type(c, visit)
-    LabeledArg(_, v, _) => each_expr_type(v, visit)
-    SpreadArg(v, _) => each_expr_type(v, visit)
+    LabeledArg(_, v, _), SpreadArg(v, _) => each_expr_type(v, visit)
     MutArg(t, _) => each_expr_type(t, visit)
     FieldAt(o, _, _, _, _) => each_expr_type(o, visit)
     Leave(st, _) => each_stmt_type(st, visit)

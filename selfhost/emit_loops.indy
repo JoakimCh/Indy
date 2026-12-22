@@ -59,14 +59,11 @@ fn stmts_of(n: Node?) -> List[Node]
 
 # A statement's then block, else block or body, as JavaScript's keys name
 # them: thenBlock and elseBlock of an if, body of a loop.
-fn then_block(s: Node) -> Node?
-  if s.kind in [K.If, K.IfLet] then s.b else null
+fn then_block(s: Node) -> Node? => if s.kind in [K.If, K.IfLet] then s.b else null
 
-fn else_block(s: Node) -> Node?
-  if s.kind in [K.If, K.IfLet] then s.c else null
+fn else_block(s: Node) -> Node? => if s.kind in [K.If, K.IfLet] then s.c else null
 
-fn loop_body(s: Node) -> Node?
-  if s.kind in [K.While, K.For] then s.b else null
+fn loop_body(s: Node) -> Node? => if s.kind in [K.While, K.For] then s.b else null
 
 pub fn collect_assigned(stmts: List[Node], out: Set[string])
   for s in stmts
@@ -134,14 +131,14 @@ fn hoist_expr(e: Node?, h: Hoisting, st: St)
         # The same expression may be emitted again, in a loop copied out by
         # unrolling: a temp from an earlier copy holds an old value.
         st.hoisted.remove(expr.id)
-        mut idx = -1
-        if let known = h.temps.find(key)
-          idx = known
+        let idx = if let known = h.temps.find(key)
+          known
         else
-          idx = st.add_local("$hoist\{st.locals.len}", t, false, 0)
+          let made = st.add_local("$hoist\{st.locals.len}", t, false, 0)
           emit_expr(expr, env, st, t)
-          st.body.set(idx)
-          h.temps[key] = idx
+          st.body.set(made)
+          h.temps[key] = made
+          made
         st.hoisted[expr.id] = idx
         h.hoisted.push(expr.id)
         return
@@ -182,8 +179,7 @@ pub fn hoist_while_invariants(stmt: Node, st: St) -> List[i32]
       hoist_expr(part, h, st)
   h.hoisted
 
-pub fn emit_unrolled_while(stmt: Node, st: St, cx: Cx) -> bool
-  false
+pub fn emit_unrolled_while(stmt: Node, st: St, cx: Cx) -> bool => false
 
 pub fn emit_plain_while(stmt: Node, st: St, cx: Cx) -> LoopInfo
   let body = st.body
@@ -233,8 +229,7 @@ pub fn emit_rotated_while(stmt: Node, st: St, cx: Cx) -> LoopInfo
   st.pop_label()
   l
 
-fn header(stmt: Node) -> Node
-  stmt.a.unwrap()
+fn header(stmt: Node) -> Node => stmt.a.unwrap()
 
 fn index_name(stmt: Node) -> string?
   let h = header(stmt)

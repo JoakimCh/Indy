@@ -55,8 +55,7 @@ pub struct StructInfo
   placeholder: bool = false
   promise: string = ""
 
-pub fn StructInfo.is_enum(self) -> bool
-  self.variants != null
+pub fn StructInfo.is_enum(self) -> bool => self.variants != null
 
 # A struct instance whose type parameters have interfaces still to check.
 pub struct BoundCheck
@@ -88,8 +87,7 @@ pub struct Tables
   error: string = ""
   span: Span = 0
 
-pub fn Tables.failed(self) -> bool
-  self.error.len > 0
+pub fn Tables.failed(self) -> bool => self.error.len > 0
 
 pub fn Tables.fail(self, message: string, span: Span)
   if self.error.len == 0

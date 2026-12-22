@@ -80,11 +80,9 @@ pub fn parse(source: string, file: i32 = 0) -> Parse
 fn Parser.kind(self, k: i32) -> Kind
   if u32(k) < u32(self.t.kind.len) then self.t.kind[k] else Kind.EOF
 
-fn Parser.at(self, kind: Kind) -> bool
-  self.kind(self.pos) == kind
+fn Parser.at(self, kind: Kind) -> bool => self.kind(self.pos) == kind
 
-fn Parser.next_is(self, kind: Kind) -> bool
-  self.kind(self.pos + 1) == kind
+fn Parser.next_is(self, kind: Kind) -> bool => self.kind(self.pos + 1) == kind
 
 fn Parser.advance(self) -> i32
   self.pos += 1
@@ -94,8 +92,7 @@ fn Parser.span(self, k: i32) -> Span
   span_of(self.t.line[k], self.t.col[k], self.t.end_col(k), self.file)
 
 # The text of a name or keyword token.
-fn Parser.name(self, k: i32) -> string
-  self.t.name(k)
+fn Parser.name(self, k: i32) -> string => self.t.name(k)
 
 fn Parser.at_word(self, word: string) -> bool
   self.at(Kind.IDENT) and self.name(self.pos) == word
@@ -115,8 +112,7 @@ fn Parser.fail_at[T](self, message: string, k: i32) -> T?
 fn Parser.fail_span[T](self, message: string, s: Span) -> T?
   self.fail(message, span_line(s), span_col(s))
 
-fn Parser.failed(self) -> bool
-  self.error.len > 0
+fn Parser.failed(self) -> bool => self.error.len > 0
 
 fn Parser.expect(self, kind: Kind, message: string) -> i32?
   if self.at(kind)
@@ -292,8 +288,7 @@ fn is_builtin_type_name(name: string) -> bool
 fn is_number_type_name(name: string) -> bool
   name in ["i32", "i64", "u32", "u64", "f32", "f64"]
 
-fn starts_capital(name: string) -> bool
-  name.at(0) in ['A'..='Z']
+fn starts_capital(name: string) -> bool => name.at(0) in ['A'..='Z']
 
 fn looks_like_type_name(name: string) -> bool
   is_builtin_type_name(name) or starts_capital(name)
@@ -377,10 +372,7 @@ fn compound_op(k: Kind) -> string
 
 fn is_literal_default(e: Expr) -> bool
   match e
-    Int(_, _, _) => true
-    Float(_, _) => true
-    Bool(_, _) => true
-    Null(_) => true
+    Int(_, _, _), Float(_, _), Bool(_, _), Null(_) => true
     Str(parts, _) => parts.all(fn(p) => is_text(p))
     Unary(op, inner, _) => op == "-" and is_number_literal(inner)
     ArrayLit(elements, _) => elements.len == 0
@@ -388,13 +380,11 @@ fn is_literal_default(e: Expr) -> bool
     TupleLit(elements, _) => elements.all(fn(x) => is_literal_default(x))
     _ => false
 
-fn is_text(p: Part) -> bool
-  p is Text
+fn is_text(p: Part) -> bool => p is Text
 
 fn is_number_literal(e: Expr) -> bool
   match e
-    Int(_, _, _) => true
-    Float(_, _) => true
+    Int(_, _, _), Float(_, _) => true
     _ => false
 
 # The expression an expression statement holds.
@@ -951,8 +941,7 @@ fn Parser.parse_branch(self) -> Expr?
   self.depth -= 1
   Expr.Leave(st, self.span(start))
 
-fn Parser.at_block(self) -> bool
-  self.at(Kind.NEWLINE) and self.next_is(Kind.INDENT)
+fn Parser.at_block(self) -> bool => self.at(Kind.NEWLINE) and self.next_is(Kind.INDENT)
 
 # An indented block as a value.
 fn Parser.block_value(self) -> Expr?
@@ -1031,13 +1020,12 @@ fn Parser.if_let_expr(self, start: i32) -> Expr?
     return self.fail_at("an if let inside an expression is written `if let P = value then a else b`", self.pos)
   self.advance()
   let yes = self.parse_branch()?
-  mut otherwise: Expr? = null
-  if self.at(Kind.ELIF)
+  let otherwise = if self.at(Kind.ELIF)
     let next = self.advance()
-    otherwise = self.if_expr_rest(next)?
+    self.if_expr_rest(next)?
   elif self.at(Kind.ELSE)
     self.advance()
-    otherwise = self.parse_branch()?
+    self.parse_branch()?
   else
     return self.fail_at("an if let that gives a value needs an else", self.pos)
   let s = self.span(start)
@@ -1047,12 +1035,11 @@ fn Parser.if_let_expr(self, start: i32) -> Expr?
 # `then` that follows on the same line.
 fn Parser.if_let_head(self, need_then: string) -> (Pattern, Expr, Expr?)?
   self.advance()
-  mut pattern: Pattern? = null
-  if self.at(Kind.IDENT) and self.next_is(Kind.EQ)
+  let pattern: Pattern? = if self.at(Kind.IDENT) and self.next_is(Kind.EQ)
     let name = self.advance()
-    pattern = Pattern.IfLet(self.name(name), self.span(name))
+    Pattern.IfLet(self.name(name), self.span(name))
   else
-    pattern = self.parse_pattern()?
+    self.parse_pattern()?
   self.expect(Kind.EQ, "expected = in if let")?
   let (subject, guard) = self.guarded_value()?
   if need_then.len > 0
@@ -1252,9 +1239,7 @@ fn Parser.parse_subscript(self, object: Expr, array_type: Type?, array_span: Spa
     first = self.parse_expr()?
   if self.at(Kind.DOTDOT)
     self.advance()
-    mut end: Expr? = null
-    if not self.at(Kind.RBRACK)
-      end = self.parse_expr()?
+    let end: Expr? = if not self.at(Kind.RBRACK) then self.parse_expr()? else null
     self.expect(Kind.RBRACK, "expected ] after slice range")?
     return Expr.SliceRange(object, first, end, self.span(bracket))
   self.expect(Kind.RBRACK, "expected ]")?
@@ -1339,8 +1324,7 @@ fn Parser.level_here(self) -> i32
     return 0
   binary_level(kind)
 
-fn Parser.at_and_let(self) -> bool
-  self.at(Kind.AND) and self.next_is(Kind.LET)
+fn Parser.at_and_let(self) -> bool => self.at(Kind.AND) and self.next_is(Kind.LET)
 
 # Binary operators by precedence climbing: one function for every level,
 # so deep brackets take few stack frames. `not` reads looser than a
@@ -1489,8 +1473,7 @@ fn leaves_stmt(st: Stmt) -> bool
       if let Call(callee, _, _, _) = e and let Ident(name, _, _) = callee
         return name == "panic"
       false
-    If(_, yes, no, _) => leaves(yes) and leaves_else(no)
-    IfLet(_, _, yes, no, _) => leaves(yes) and leaves_else(no)
+    If(_, yes, no, _), IfLet(_, _, yes, no, _) => leaves(yes) and leaves_else(no)
     Match(_, arms, _)
       for arm in arms
         let body = arm.body else return false
@@ -1539,14 +1522,13 @@ fn Parser.parse_let_else(self, out: List[Stmt]) -> i32?
     return self.fail_at("let ... else takes one value apart; test the rest with an if after it", start)
   let else_at = self.pos
   self.expect(Kind.ELSE, "expected else")?
-  mut else_block = Block([], self.span(start))
-  if self.at(Kind.NEWLINE)
+  let else_block = if self.at(Kind.NEWLINE)
     self.advance()
-    else_block = self.parse_block()?
+    self.parse_block()?
   else
     let part = self.parse_inline_stmt()?
     self.end_statement("expected the end of the line after let ... else")?
-    else_block = block_of(part)
+    block_of(part)
   if not leaves(else_block)
     return self.fail_at("the else of a let must leave: end it with return, break, continue or panic", else_at)
   self.let_elses.push(LetElse(out.len, pattern, name, subject, else_block, self.span(start)))
@@ -1589,19 +1571,15 @@ enum LetPattern
 
 fn let_tok(p: LetPattern) -> i32
   match p
-    Name(_, k) => k
-    Tuple(_, k) => k
-    Struct(_, _, k) => k
+    Name(_, k), Tuple(_, k), Struct(_, _, k) => k
 
 # Whether a let pattern binds name.
 fn let_binds(p: LetPattern, name: string) -> bool
   match p
     Name(n, _) => n == name and n != "_"
-    Tuple(parts, _) => parts.any(fn(q) => let_binds(q, name))
-    Struct(_, parts, _) => parts.any(fn(q) => let_binds(q, name))
+    Tuple(parts, _), Struct(_, parts, _) => parts.any(fn(q) => let_binds(q, name))
 
-fn is_let_name(p: LetPattern) -> bool
-  p is Name
+fn is_let_name(p: LetPattern) -> bool => p is Name
 
 # Whether a let or for pattern starts here: (a, b) or Point(x, y).
 fn Parser.at_let_pattern(self) -> bool
@@ -1835,9 +1813,7 @@ fn Parser.parse_stmt(self, out: List[Stmt]) -> i32?
     return self.parse_binding(true, out)
   if kind == Kind.RETURN
     let start = self.advance()
-    mut value: Expr? = null
-    if not self.at(Kind.NEWLINE)
-      value = self.parse_value()?
+    let value: Expr? = if not self.at(Kind.NEWLINE) then self.parse_value()? else null
     self.end_statement("expected the end of the line after return")?
     out.push(Stmt.Return(value, self.span(start)))
     return 0
@@ -2111,8 +2087,7 @@ fn Parser.parse_struct(self) -> StructDef?
   StructDef(self.name(name), fields, self.span(start), type_params: some_names(type_params), bounds: self.take_bounds())
 
 # Type parameters as the tree keeps them: null for none.
-fn some_names(names: List[string]) -> List[string]?
-  if names.len == 0 then null else names
+fn some_names(names: List[string]) -> List[string]? => if names.len == 0 then null else names
 
 # enum Shape
 #   Circle(radius: f64)

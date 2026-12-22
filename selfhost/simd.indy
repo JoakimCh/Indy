@@ -50,8 +50,7 @@ pub fn mask_ops(mask: string) -> (string, string)
     "mask16x8" => ("i16x8.all_true", "i16x8.bitmask")
     _ => ("i8x16.all_true", "i8x16.bitmask")
 
-fn vec(shape: string) -> Type
-  Type.Vector(shape)
+fn vec(shape: string) -> Type => Type.Vector(shape)
 
 fn add(table: Map[string, SimdSpec], name: string, op: string, params: List[Type], ret: Type)
   table[name] = SimdSpec(op, params, ret)

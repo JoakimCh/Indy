@@ -54,11 +54,9 @@ fn base_imports() -> List[Import]
   out.push(Import("indy:math", "random", [], [Type.F64]))
   out
 
-fn is_library(name: string) -> bool
-  name in ["$std", "$arena"]
+fn is_library(name: string) -> bool => name in ["$std", "$arena"]
 
-fn is_template(f: FnDef) -> bool
-  f.type_params != null or f.owner_params != null
+fn is_template(f: FnDef) -> bool => f.type_params != null or f.owner_params != null
 
 fn is_inline(f: FnDef, ctx: Ctx) -> bool
   if let info = ctx.funcs.find(f.name)
@@ -70,8 +68,7 @@ pub struct Lowered
   errors: List[CheckError]
   roots: Set[string]
 
-fn global_of(v: VarInfo) -> Global
-  Global(v.gid, v.mutable, v.ty, v.store_type, v.literal)
+fn global_of(v: VarInfo) -> Global => Global(v.gid, v.mutable, v.ty, v.store_type, v.literal)
 
 pub fn lower_module(program: Program, ctx: Ctx, optimize: bool, small: bool) -> Lowered
   let heaps = Heaps(ctx)
@@ -187,10 +184,8 @@ pub fn lower_module(program: Program, ctx: Ctx, optimize: bool, small: bool) -> 
     let floats = List[f64]()
     for v in table.values
       match v
-        LI32(n) => ints.push(n)
-        LI64(n) => ints.push(n)
-        LF32(x) => floats.push(x)
-        LF64(x) => floats.push(x)
+        LI32(n), LI64(n) => ints.push(n)
+        LF32(x), LF64(x) => floats.push(x)
         _ => ints.push(0)
     let literal = Literal.LArray(wasm_kind(table.element), ints, floats, type_idx)
     table_globals.push(Global(c.table_gid, false, Type.Array(table.element, true), null, literal))

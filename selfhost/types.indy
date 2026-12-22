@@ -40,21 +40,16 @@ pub enum Type
 mut null_reps: Map[string, Type] = Map()
 
 # Starts a compile's tables afresh.
-pub fn reset_types()
-  null_reps = Map()
+pub fn reset_types() => null_reps = Map()
 
-pub fn set_null_rep(name: string, inner: Type)
-  null_reps[name] = inner
+pub fn set_null_rep(name: string, inner: Type) => null_reps[name] = inner
 
-pub fn has_null_rep(name: string) -> bool
-  null_reps.has(name)
+pub fn has_null_rep(name: string) -> bool => null_reps.has(name)
 
 # The T an Option named name is stored as a nullable T of, if it is.
-pub fn null_rep_of(name: string) -> Type?
-  null_reps.find(name)
+pub fn null_rep_of(name: string) -> Type? => null_reps.find(name)
 
-pub fn is_nullable(t: Type) -> bool
-  t is Nullable
+pub fn is_nullable(t: Type) -> bool => t is Nullable
 
 pub fn unwrap_nullable(t: Type) -> Type
   match t
@@ -136,8 +131,7 @@ pub fn wasm_kind(t: Type) -> string
     I64, U64 => "i64"
     _ => kind_name(t)
 
-pub fn is_vector(t: Type) -> bool
-  t is Vector
+pub fn is_vector(t: Type) -> bool => t is Vector
 
 # The kind's name, as the JS compiler's t.kind.
 pub fn kind_name(t: Type) -> string
@@ -166,13 +160,11 @@ pub fn kind_name(t: Type) -> string
     SigRef(_) => "sigref"
     Infer => "infer"
 
-pub fn type_name(t: Type) -> string
-  type_text(t, false)
+pub fn type_name(t: Type) -> string => type_text(t, false)
 
 # type_name for the names of copies of generic structs and functions: it
 # keeps the stand-ins of type parameters ($param:3:T) whole.
-pub fn type_key(t: Type) -> string
-  type_text(t, true)
+pub fn type_key(t: Type) -> string => type_text(t, true)
 
 fn type_text(t: Type, key: bool) -> string
   match t
@@ -230,12 +222,10 @@ fn shown_name(name: string, key: bool) -> string
 
 # Where a tuple must be one Wasm value it is a struct of its values: this
 # names it.
-pub fn tuple_box_name(t: Type) -> string
-  "$tuple" + type_key(t)
+pub fn tuple_box_name(t: Type) -> string => "$tuple" + type_key(t)
 
 # The struct type every closure of this function type is a subtype of.
-pub fn closure_name(func_type: Type) -> string
-  "$closure:" + type_name(func_type)
+pub fn closure_name(func_type: Type) -> string => "$closure:" + type_name(func_type)
 
 # The key of the Wasm heap type a value of t is a reference to, or "".
 pub fn heap_type_key(t: Type) -> string

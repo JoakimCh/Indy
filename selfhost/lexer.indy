@@ -139,8 +139,7 @@ fn Tokens.push(self, kind: Kind, line: i32, col: i32, value: i64, start: i32, st
   self.stop.push(stop)
 
 # The text of a name or keyword token.
-pub fn Tokens.name(self, k: i32) -> string
-  self.names[i32(self.value[k])]
+pub fn Tokens.name(self, k: i32) -> string => self.names[i32(self.value[k])]
 
 # The column after the token's text, or one past its start when it has
 # none; a string that spans lines ends one past its start too.
@@ -176,21 +175,17 @@ fn foreign_character(c: i32) -> string
     _ => ""
 
 # Each takes -1, what s.at(i) gives past the end, as no character.
-fn is_digit(c: i32) -> bool
-  c in ['0'..='9']
+fn is_digit(c: i32) -> bool => c in ['0'..='9']
 
-fn is_name_char(c: i32) -> bool
-  c in ['a'..='z', 'A'..='Z', '0'..='9', '_']
+fn is_name_char(c: i32) -> bool => c in ['a'..='z', 'A'..='Z', '0'..='9', '_']
 
-fn is_hex(c: i32) -> bool
-  c in ['0'..='9', 'a'..='f', 'A'..='F']
+fn is_hex(c: i32) -> bool => c in ['0'..='9', 'a'..='f', 'A'..='F']
 
 fn hex_value(c: i32) -> i32
   if c <= '9' then c - '0' elif c >= 'a' then c - 'a' + 10 else c - 'A' + 10
 
 # Outside ( and [, or in a block inside them, lines and indentation count.
-fn layout(delims: List[i32]) -> bool
-  delims.len == 0 or delims.last() < 0
+fn layout(delims: List[i32]) -> bool => delims.len == 0 or delims.last() < 0
 
 # Whether this line, inside ( or [, ends with what a block goes under: a
 # lambda's header, or `match value`.

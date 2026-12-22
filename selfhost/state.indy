@@ -127,8 +127,7 @@ pub fn Tools.table_address(self, c: ConstInfo) -> TableLayout?
     match v
       LF64(x) => self.table_bytes.push_u64_le(x.to_bits())
       LF32(x) => self.table_bytes.push_u32_le(f32(x).to_bits())
-      LI32(n) => push_low(self.table_bytes, n, layout.size)
-      LI64(n) => push_low(self.table_bytes, n, layout.size)
+      LI32(n), LI64(n) => push_low(self.table_bytes, n, layout.size)
       _ => push_low(self.table_bytes, 0, layout.size)
   self.table_layouts[c.table_gid] = layout
   layout
@@ -260,17 +259,13 @@ pub fn St.mark_loop_var(self, name: string)
   self.mutable_locals[name] = false
   self.loop_vars.add(name)
 
-pub fn St.push(self, i: Ins)
-  self.body.push(i)
+pub fn St.push(self, i: Ins) => self.body.push(i)
 
-pub fn St.push_label(self, kind: string)
-  self.label_stack.push(kind)
+pub fn St.push_label(self, kind: string) => self.label_stack.push(kind)
 
-pub fn St.pop_label(self)
-  self.label_stack.pop()
+pub fn St.pop_label(self) => self.label_stack.pop()
 
-pub fn St.branch_depth(self, target_idx: i32) -> i32
-  self.label_stack.len - 1 - target_idx
+pub fn St.branch_depth(self, target_idx: i32) -> i32 => self.label_stack.len - 1 - target_idx
 
 pub fn St.scope_now(self) -> Scope
   Scope(copy_types(self.env.types), copy_ints(self.local_index), copy_bools(self.mutable_locals), self.ctx.current_module, self.ctx.scope)

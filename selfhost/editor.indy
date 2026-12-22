@@ -7,8 +7,7 @@ from assemble import json_string
 from parser import parse
 from scopes import names_of
 
-fn type_list(types: List[ast.Type]) -> string
-  types.map(fn(t) => type_text(t)).join(", ")
+fn type_list(types: List[ast.Type]) -> string => types.map(fn(t) => type_text(t)).join(", ")
 
 # A type as written.
 pub fn type_text(t: ast.Type) -> string
@@ -19,15 +18,12 @@ pub fn type_text(t: ast.Type) -> string
     Func(params, result, _) => "fn(\{type_list(params)})\{result_text(result)}"
     Tuple(elements, _) => "(\{type_list(elements)})"
 
-fn opt_type(t: ast.Type?) -> string
-  if let x = t then type_text(x) else ""
+fn opt_type(t: ast.Type?) -> string => if let x = t then type_text(x) else ""
 
-fn result_text(t: ast.Type?) -> string
-  if let x = t then " -> " + type_text(x) else ""
+fn result_text(t: ast.Type?) -> string => if let x = t then " -> " + type_text(x) else ""
 
 # ": i32", or "" for a type left out.
-fn typed(t: ast.Type?) -> string
-  if let x = t then ": " + type_text(x) else ""
+fn typed(t: ast.Type?) -> string => if let x = t then ": " + type_text(x) else ""
 
 fn type_params_text(params: List[string]?, bounds: List[Bound]?) -> string
   let ps = params else return ""
@@ -48,11 +44,9 @@ fn params_text(params: List[Param], method: bool) -> string
     parts.push(if p.name == "self" and method then "self" else "\{if p.mutable then "mut " else ""}\{p.name}: \{opt_type(p.ty)}")
   parts.join(", ")
 
-fn last_part(name: string) -> string
-  name[name.find_last(".") + 1..]
+fn last_part(name: string) -> string => name[name.find_last(".") + 1..]
 
-fn without_std(name: string) -> string
-  name.strip_prefix("$std.")
+fn without_std(name: string) -> string => name.strip_prefix("$std.")
 
 fn fn_signature(f: FnDef) -> string
   mut owner = ""
@@ -60,8 +54,7 @@ fn fn_signature(f: FnDef) -> string
     owner = "\{without_std(m)}\{if let ps = f.owner_params then "[\{ps.join(", ")}]" else ""}."
   "fn \{owner}\{last_part(f.name)}\{type_params_text(f.type_params, f.bounds)}(\{params_text(f.params, f.method_of != null)})\{result_text(f.result)}"
 
-fn is_index(name: string) -> bool
-  name.len > 0 and name[0].is_digit()
+fn is_index(name: string) -> bool => name.len > 0 and name[0].is_digit()
 
 fn struct_kind(s: StructDef) -> string
   if s.methods != null then "interface" elif s.variants != null then "enum" else "struct"

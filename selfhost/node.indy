@@ -167,86 +167,61 @@ pub struct ErrorConversion
 
 mut next_id: i32 = 0
 
-pub fn node_count() -> i32
-  next_id
+pub fn node_count() -> i32 => next_id
 
 pub fn make(kind: K, span: Span) -> Node
   next_id += 1
   Node(kind, span, next_id)
 
 # Where a pattern leaves out one of a variant's fields.
-fn missing_node() -> Node
-  Node(K.Missing, 0, 0)
+fn missing_node() -> Node => Node(K.Missing, 0, 0)
 
 # The slots, as the JavaScript keys name them.
-pub fn Node.left(self) -> Node
-  self.a.unwrap()
+pub fn Node.left(self) -> Node => self.a.unwrap()
 
-pub fn Node.right(self) -> Node
-  self.b.unwrap()
+pub fn Node.right(self) -> Node => self.b.unwrap()
 
-pub fn Node.expr(self) -> Node
-  self.a.unwrap()
+pub fn Node.expr(self) -> Node => self.a.unwrap()
 
-pub fn Node.object(self) -> Node
-  self.a.unwrap()
+pub fn Node.object(self) -> Node => self.a.unwrap()
 
-pub fn Node.index(self) -> Node
-  self.b.unwrap()
+pub fn Node.index(self) -> Node => self.b.unwrap()
 
-pub fn Node.callee(self) -> Node
-  self.a.unwrap()
+pub fn Node.callee(self) -> Node => self.a.unwrap()
 
-pub fn Node.cond(self) -> Node
-  self.a.unwrap()
+pub fn Node.cond(self) -> Node => self.a.unwrap()
 
-pub fn Node.then_node(self) -> Node
-  self.b.unwrap()
+pub fn Node.then_node(self) -> Node => self.b.unwrap()
 
-pub fn Node.else_node(self) -> Node?
-  self.c
+pub fn Node.else_node(self) -> Node? => self.c
 
-pub fn Node.init(self) -> Node
-  self.a.unwrap()
+pub fn Node.init(self) -> Node => self.a.unwrap()
 
-pub fn Node.value(self) -> Node
-  self.a.unwrap()
+pub fn Node.value(self) -> Node => self.a.unwrap()
 
-pub fn Node.target(self) -> Node
-  self.a.unwrap()
+pub fn Node.target(self) -> Node => self.a.unwrap()
 
-pub fn Node.subject(self) -> Node
-  self.a.unwrap()
+pub fn Node.subject(self) -> Node => self.a.unwrap()
 
-pub fn Node.length(self) -> Node
-  self.a.unwrap()
+pub fn Node.length(self) -> Node => self.a.unwrap()
 
-pub fn Node.base(self) -> Node?
-  self.a
+pub fn Node.base(self) -> Node? => self.a
 
-pub fn Node.args(self) -> List[Node]
-  self.list
+pub fn Node.args(self) -> List[Node] => self.list
 
-pub fn Node.elements(self) -> List[Node]
-  self.list
+pub fn Node.elements(self) -> List[Node] => self.list
 
-pub fn Node.stmts(self) -> List[Node]
-  self.list
+pub fn Node.stmts(self) -> List[Node] => self.list
 
-pub fn Node.arms(self) -> List[Node]
-  self.list
+pub fn Node.arms(self) -> List[Node] => self.list
 
-pub fn Node.params(self) -> List[Node]
-  self.list
+pub fn Node.params(self) -> List[Node] => self.list
 
-pub fn Node.parts(self) -> List[Node]
-  self.list
+pub fn Node.parts(self) -> List[Node] => self.list
 
-pub fn Node.patterns(self) -> List[Node]
-  self.list
+pub fn Node.patterns(self) -> List[Node] => self.list
 
-pub fn Node.is(self, kind: K) -> bool
-  self.kind == kind
+pub fn Node.is(self, kind: K) -> bool => self.kind == kind
 
 # Makes dst the node src is, keeping dst's id: what replaceNode does.
 pub fn replace_node(dst: Node, src: Node)

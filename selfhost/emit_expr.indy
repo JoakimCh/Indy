@@ -43,8 +43,7 @@ pub fn element_of(t: Type) -> Type
 
 pub fn struct_name(t: Type) -> string
   match unwrap_nullable(t)
-    Struct(name) => name
-    Enum(name) => name
+    Struct(name), Enum(name) => name
     _ => ""
 
 pub fn func_params(t: Type) -> List[Type]
@@ -66,8 +65,7 @@ pub fn literal_bits(n: Node, t: Type, negative: bool) -> i64
   let value = if negative then 0 - magnitude else magnitude
   if is_wide(t) then value else i64(i32(value))
 
-pub fn int_ins(t: Type, value: i64) -> Ins
-  ins.int_const("\{wasm_kind(t)}.const", value)
+pub fn int_ins(t: Type, value: i64) -> Ins => ins.int_const("\{wasm_kind(t)}.const", value)
 
 pub fn float_ins(t: Type?, value: f64) -> Ins
   if t == Type.F32
@@ -944,8 +942,7 @@ fn gives_bool(arm: Node, value: bool?) -> bool
   let e = arm.b else return false
   e.kind == K.BoolLit and e.flag == (value ?? e.flag)
 
-pub fn any_catch_all(patterns: List[Node]) -> bool
-  patterns.any(fn(p) => is_catch_all(p))
+pub fn any_catch_all(patterns: List[Node]) -> bool => patterns.any(fn(p) => is_catch_all(p))
 
 fn flip_compare(op: string) -> string
   match op
@@ -1288,8 +1285,7 @@ fn const_bits(magnitude: i64, written: string, t: Type, negative: bool, span: Sp
   n.op = written
   literal_bits(n, t, negative)
 
-fn float_text(text: string) -> f64
-  text.replace("_", "").parse_f64().unwrap_or(0.0)
+fn float_text(text: string) -> f64 => text.replace("_", "").parse_f64().unwrap_or(0.0)
 
 pub fn emit_null(nullable_type: Type, tools: Tools, body: Code)
   let inner = unwrap_nullable(repr_type(nullable_type))
@@ -1349,8 +1345,7 @@ fn visit_captures(n: Node, used: Set[string], muts: List[string])
   for y in n.list2
     visit_captures(y, used, muts)
 
-pub fn box_type(t: Type) -> Type
-  Type.Struct(box_name(t))
+pub fn box_type(t: Type) -> Type => Type.Struct(box_name(t))
 
 # A lambda: its body becomes a function of its own, queued to be compiled,
 # and here a closure is made with the values it uses from around it. A mut

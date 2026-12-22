@@ -22,8 +22,7 @@ pub struct Template
   module_name: string
   owner_bindings: Map[string, Type]? = null
 
-fn no_type() -> ast.Type
-  ast.Type.Tuple([], 0)
+fn no_type() -> ast.Type => ast.Type.Tuple([], 0)
 
 # The type arguments for a call to template, by parameter name. arg_type(i,
 # hint) gives the type of the call's i-th value; receiver is set for a
@@ -77,9 +76,7 @@ pub fn infer_type_args(template: Template, args: List[Node], type_args: List[ast
         else
           all = false
       if all
-        mut ret = Type.Void
-        if let r = fret
-          ret = u.substitute(r) ?? Type.Infer
+        let ret = if let r = fret then u.substitute(r) ?? Type.Infer else Type.Void
         hint = Type.Func(types, ret)
     u.unify(p, arg_type(i, hint), false)
   for i, arg in args
@@ -291,8 +288,7 @@ pub fn instantiate_function(template: FuncInfo, bindings: Map[string, Type], ctx
     ctx.pending.push(node)
   info
 
-fn no_node(f: FuncInfo) -> FnNode
-  panic("no tree for '\{f.name}'")
+fn no_node(f: FuncInfo) -> FnNode => panic("no tree for '\{f.name}'")
 
 # A method with type parameters of its own, of a type that has none.
 fn own_generic(key: string, name: string, ctx: Ctx) -> FuncInfo?

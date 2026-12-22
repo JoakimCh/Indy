@@ -41,8 +41,7 @@ pub fn warn_stale(body: Node, ctx: Ctx)
 fn calls(n: Node, name: string) -> bool
   n.kind == K.Call and n.callee().kind == K.Ident and n.callee().name == name
 
-fn resets(n: Node) -> bool
-  calls(n, "arena_reset") or parts(n).any(fn(p) => resets(p))
+fn resets(n: Node) -> bool => calls(n, "arena_reset") or parts(n).any(fn(p) => resets(p))
 
 # Whether the value of n is a slice or view of memory from the arena.
 fn from_arena(n: Node, names: Names) -> bool

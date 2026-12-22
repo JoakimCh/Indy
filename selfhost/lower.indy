@@ -26,9 +26,7 @@ pub fn param_type(p: Node, ctx: Ctx) -> Type
 
 pub fn lower_function(f: FnNode, ctx: Ctx, tools: Tools) -> Func
   # A copy of a generic function sees its type parameters as type names.
-  mut scope = f.type_scope
-  if let info = ctx.funcs.find(f.name) and let s = info.type_scope
-    scope = s
+  let scope = if let info = ctx.funcs.find(f.name) and let s = info.type_scope then s else f.type_scope
   let Some(s) = scope else return lower_function_body(f, ctx, tools)
   let saved = ctx.scope
   ctx.scope = s
@@ -136,9 +134,7 @@ pub fn lower_function_once(f: FnNode, ctx: Ctx, tools: Tools, boxed_names: Set[s
         st.boxed_locals.add(index)
   let self_info = ctx.funcs.find(f.name)
   let has_tuple_param = param_types.any(fn(t) => kind_name(t) == "tuple")
-  mut inline_self = false
-  if let s = self_info
-    inline_self = s.inline
+  let inline_self = if let s = self_info then s.inline else false
   if tools.optimize and not inline_self and not has_tuple_param
     if let tail = plan_tail_recursion(f.params, f.body, f.module_name, self_info, return_type, ctx)
       # The body runs inside a loop. A self call in return position sets

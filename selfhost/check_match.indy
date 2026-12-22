@@ -13,8 +13,7 @@ from check import option_arg, enum_of, can_stringify
 from node import ErrorConversion
 from rewrite import become
 
-fn span_or(a: Span, b: Span) -> Span
-  if a != 0 then a else b
+fn span_or(a: Span, b: Span) -> Span => if a != 0 then a else b
 
 # ---- patterns ----
 
@@ -171,9 +170,7 @@ fn check_pattern(p: Node, subject: Type, ctx: Ctx, span: Span)
       check_variant_pattern(p, subject, ctx, span)
     PTuple
       let n = p.list.len
-      mut fits = false
-      if let Tuple(elements) = subject
-        fits = elements.len == n
+      let fits = if let Tuple(elements) = subject then elements.len == n else false
       if not fits
         if let Tuple(inner) = option_arg(subject, ctx) ?? Type.Void and inner.len == n
           err("\{type_name(subject)} may be missing: match the tuple inside with Some((...))", span_or(p.span, span))
@@ -346,11 +343,9 @@ pub fn match_is_exhaustive(arms: List[Node], subject: Type, ctx: Ctx) -> bool
 
 mut WILD: Node = make(K.PWildcard, 0)
 
-fn bare(p: Node) -> bool
-  p.kind in [K.PWildcard, K.PBind, K.Missing]
+fn bare(p: Node) -> bool => p.kind in [K.PWildcard, K.PBind, K.Missing]
 
-fn rest_of(row: List[Node]) -> List[Node]
-  row[1..]
+fn rest_of(row: List[Node]) -> List[Node] => row[1..]
 
 fn catch_all_rows(rows: List[List[Node]]) -> List[List[Node]]
   let out = List[List[Node]]()
@@ -725,9 +720,7 @@ pub fn Env.int_op_types(self, expr: Node, f: FuncInfo, expected: Type?) -> IntOp
     what = "numbers or bools"
   elif let op = f.int_op
     what = if op.float then "f32 or f64" elif op.numeric then "numbers" else "integers"
-  mut context: Type? = null
-  if let e = expected and accepts(f, e)
-    context = e
+  let context: Type? = if let e = expected and accepts(f, e) then e else null
   mut width = self.type_of(values[0], context)
   if not accepts(f, width)
     err("\{name} expects \{what}, got \{type_name(width)}", values[0].span)
@@ -922,8 +915,7 @@ fn Env.stmt_gives(self, s: Node, last: bool) -> Type?
     _ => return null
   null
 
-fn stmts_in(n: Node) -> List[Node]
-  if n.kind == K.Block then n.list else [n]
+fn stmts_in(n: Node) -> List[Node] => if n.kind == K.Block then n.list else [n]
 
 # The names a lambda reads from around it, in the order the JavaScript
 # checker meets them (its objects' key order).

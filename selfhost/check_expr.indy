@@ -18,11 +18,9 @@ from rewrite import *
 from memories import named_memory_method
 from simd import vector_operator
 
-fn span_or(a: Span, b: Span) -> Span
-  if a != 0 then a else b
+fn span_or(a: Span, b: Span) -> Span => if a != 0 then a else b
 
-fn plural(n: i32) -> string
-  if n == 1 then "" else "s"
+fn plural(n: i32) -> string => if n == 1 then "" else "s"
 
 # Whether t is (or holds, as T?) a function value.
 fn func_like(t: Type?, ctx: Ctx) -> bool
@@ -33,11 +31,9 @@ fn func_like(t: Type?, ctx: Ctx) -> bool
     return true
   false
 
-fn int_type(t: Type?) -> bool
-  if let x = t then is_int(x) else false
+fn int_type(t: Type?) -> bool => if let x = t then is_int(x) else false
 
-fn is_f32(t: Type?) -> bool
-  t == Some(Type.F32)
+fn is_f32(t: Type?) -> bool => t == Some(Type.F32)
 
 # The type of an expression where expected is wanted (None for anything),
 # found once per node and expected type.
@@ -325,8 +321,7 @@ fn variant_hint(name: string, ctx: Ctx) -> string
     written.push("\{o}.\{name}")
   "; a variant is written with its enum: \{written.join(" or ")}"
 
-fn is_number_name(s: string) -> bool
-  s in ["i32", "i64", "u32", "u64", "f64"]
+fn is_number_name(s: string) -> bool => s in ["i32", "i64", "u32", "u64", "f64"]
 
 # 'i32_f64' and the like: the old conversions.
 fn old_conversion(name: string) -> string
@@ -516,8 +511,7 @@ fn Env.resolve_call(self, expr: Node) -> Target
 fn integer_binary(op: string) -> bool
   op in ["+", "-", "*", "/", "%", "&", "|", "^", "<<", ">>", ">>>"]
 
-fn comparison(op: string) -> bool
-  op in ["==", "!=", "<", ">", "<=", ">="]
+fn comparison(op: string) -> bool => op in ["==", "!=", "<", ">", "<=", ">="]
 
 pub struct Sides
   left: Type
@@ -608,8 +602,7 @@ fn rewrite_in(expr: Node, method: string)
   let result = if negate then unary("not", test, span) else test
   replace_node(expr, result)
 
-fn std_list(t: Type, ctx: Ctx) -> bool
-  template_name(t, ctx) == "$std.List"
+fn std_list(t: Type, ctx: Ctx) -> bool => template_name(t, ctx) == "$std.List"
 
 fn Env.check_expression(self, expr: Node, expected: Type?) -> Type
   let ctx = self.ctx
@@ -862,13 +855,12 @@ fn Env.check_array_lit(self, expr: Node, expected: Type?) -> Type
     # [1, 2, 3] where a List is wanted builds one: List(items: [1, 2, 3], len: 3).
     array_to_list(expr, list_name)
     return self.type_of(expr, expected)
-  mut el = Type.Void
-  if let Array(element, _) = context
-    el = element
+  let el = if let Array(element, _) = context
+    element
   else
     if expr.list.len == 0
       err("empty array literal needs a type context", expr.span)
-    el = self.type_of(expr.list[0])
+    self.type_of(expr.list[0])
   if el == Type.Void
     err("array elements must produce a value", expr.span)
   for e in expr.list
@@ -1107,9 +1099,7 @@ fn Env.check_field_at(self, expr: Node, expected: Type?) -> Type
   # no place, the whole value once it is known to be a Point.
   let t = self.type_of(expr.object())
   let wanted = expr.text
-  mut def: StructInfo? = null
-  if let Struct(n) = t
-    def = ctx.structs.find(n)
+  let def: StructInfo? = if let Struct(n) = t then ctx.structs.find(n) else null
   mut named = false
   if let d = def
     named = wanted == d.name or wanted == d.short_name
@@ -1235,8 +1225,7 @@ fn Env.check_index_expr(self, expr: Node, expected: Type?) -> Type
   if not is_struct
     self.check_index(expr.index())
   match obj_t
-    View(storage, _) => return storage_value_type(storage)
-    Slice(storage, _) => return storage_value_type(storage)
+    View(storage, _), Slice(storage, _) => return storage_value_type(storage)
     Str => return Type.I32
     _ => pass
   if is_struct and enum_of(obj_t, ctx) == null
@@ -1263,12 +1252,12 @@ fn Env.check_closure_call(self, expr: Node, ft: Type) -> Type
 
 fn Env.check_call(self, expr: Node, expected: Type?) -> Type
   let ctx = self.ctx
-  mut target = Target.Closure(Type.Void)
-  if let t = ctx.calls.find(expr.id)
-    target = t
+  let target = if let known = ctx.calls.find(expr.id)
+    known
   else
-    target = self.resolve_call(expr)
-    ctx.calls[expr.id] = target
+    let found = self.resolve_call(expr)
+    ctx.calls[expr.id] = found
+    found
   match target
     Construct(n) => return self.type_of(n, expected)
     Variant(r) => return self.check_variant_args(r, expr, expected)
@@ -1687,8 +1676,7 @@ fn warn_of_wide_char(expr: Node, ctx: Ctx)
 
 pub const WIDE_CHAR = "this is never equal: the character takes two of a string's units, and this reads one; s.chars() gives whole characters"
 
-pub fn is_wide_char(e: Node) -> bool
-  e.kind == K.IntLit and e.op == "'" and e.raw > 0xFFFF
+pub fn is_wide_char(e: Node) -> bool => e.kind == K.IntLit and e.op == "'" and e.raw > 0xFFFF
 
 fn is_unit(e: Node, ctx: Ctx) -> bool
   if e.kind != K.Index

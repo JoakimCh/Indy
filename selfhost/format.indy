@@ -135,8 +135,7 @@ fn no_space_after(k: Kind) -> bool
 fn calls(k: Kind) -> bool
   k in [Kind.IDENT, Kind.RPAREN, Kind.RBRACK, Kind.FN, Kind.QUESTION, Kind.STRING]
 
-fn is_prefix(k: Kind) -> bool
-  k in [Kind.MINUS, Kind.PLUSPLUS, Kind.MINUSMINUS]
+fn is_prefix(k: Kind) -> bool => k in [Kind.MINUS, Kind.PLUSPLUS, Kind.MINUSMINUS]
 
 # Token k's text: up to the next token, without the spaces after it.
 fn piece(t: Tokens, line: string, k: i32, last: i32, end: i32) -> string

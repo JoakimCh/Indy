@@ -94,8 +94,7 @@ pub fn jump_table(arms: List[Node], subject: Type, ctx: Ctx) -> JumpPlan?
       entries.push(-1)
   JumpPlan(min, entries, winners, catch_all)
 
-fn index_of_arm(arms: List[Node], arm: Node) -> i32
-  arms.find_index(fn(a) => a.id == arm.id)
+fn index_of_arm(arms: List[Node], arm: Node) -> i32 => arms.find_index(fn(a) => a.id == arm.id)
 
 # The match of a jump_table plan, the subject in local tmp: a block per arm
 # inside the match's block, and br_table to the arm's. arm_body(arm) emits

@@ -61,11 +61,9 @@ pub struct FuncInfo
   # A named memory's method (named in the JS compiler).
   named: bool = false
 
-fn param(name: string, ty: Type) -> ParamInfo
-  ParamInfo(name, ty)
+fn param(name: string, ty: Type) -> ParamInfo => ParamInfo(name, ty)
 
-fn untyped(name: string) -> ParamInfo
-  ParamInfo(name)
+fn untyped(name: string) -> ParamInfo => ParamInfo(name)
 
 fn builtin(name: string, kind: string, params: List[ParamInfo], ret: Type?) -> FuncInfo
   FuncInfo(name, params, ret, builtin: kind)
@@ -73,8 +71,7 @@ fn builtin(name: string, kind: string, params: List[ParamInfo], ret: Type?) -> F
 pub fn js_math_one() -> List[string]
   ["sin", "cos", "tan", "asin", "acos", "atan", "sinh", "cosh", "tanh", "asinh", "acosh", "atanh", "exp", "expm1", "log", "log1p", "log2", "log10", "cbrt"]
 
-pub fn js_math_two() -> List[string]
-  ["pow", "atan2", "hypot"]
+pub fn js_math_two() -> List[string] => ["pow", "atan2", "hypot"]
 
 # Integer operations that work on either i32 or i64, and their longer names;
 # min, max and abs also take floats; rounding and square root take only
@@ -108,8 +105,7 @@ pub fn int_ops() -> List[(string, IntOp)]
     out.push((name, IntOp("js:\{name}", 2, float: true)))
   out
 
-pub fn number_type_names() -> List[string]
-  ["i32", "i64", "u32", "u64", "f32", "f64"]
+pub fn number_type_names() -> List[string] => ["i32", "i64", "u32", "u64", "f32", "f64"]
 
 pub fn number_type(name: string) -> Type
   match name
@@ -120,8 +116,7 @@ pub fn number_type(name: string) -> Type
     "f32" => Type.F32
     _ => Type.F64
 
-fn ptr() -> ParamInfo
-  param("ptr", Type.I32)
+fn ptr() -> ParamInfo => param("ptr", Type.I32)
 
 fn memory_builtins() -> List[FuncInfo]
   let i32 = Type.I32
@@ -148,8 +143,7 @@ fn memory_builtins() -> List[FuncInfo]
   add("memory_copy", [param("dst", i32), param("src", i32), param("n", i32)], Type.Void)
   out
 
-fn wide(p: ParamInfo) -> ParamInfo
-  ParamInfo(p.name, Type.I64)
+fn wide(p: ParamInfo) -> ParamInfo => ParamInfo(p.name, Type.I64)
 
 # A memory64 main memory takes and gives i64 addresses, sizes and page
 # counts; a value stored, memory_fill's byte and atomic_notify's count stay.

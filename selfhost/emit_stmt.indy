@@ -35,11 +35,9 @@ pub struct Cx
   declared: Set[string]
   expected_return: Type
 
-pub fn Cx.plain(self) -> Cx
-  Cx(false, self.declared, self.expected_return)
+pub fn Cx.plain(self) -> Cx => Cx(false, self.declared, self.expected_return)
 
-pub fn St.ty(self, e: Node, expected: Type? = null) -> Type
-  self.env.type_of(e, expected)
+pub fn St.ty(self, e: Node, expected: Type? = null) -> Type => self.env.type_of(e, expected)
 
 pub fn St.emit(self, e: Node, expected: Type? = null) -> Type
   emit_expr(e, self.env, self, expected)
@@ -208,8 +206,7 @@ fn bad_place(message: string, span: Span) -> Place
 
 pub fn view_element(t: Type) -> Type
   match t
-    View(storage, _) => storage_value_type(storage)
-    Slice(storage, _) => storage_value_type(storage)
+    View(storage, _), Slice(storage, _) => storage_value_type(storage)
     _ => Type.Void
 
 pub fn field_index(s: StructInfo, name: string) -> i32
@@ -292,9 +289,7 @@ pub fn emit_index_update(stmt: Node, obj_t: Type, env: Env, st: St)
   let target = stmt.target()
   let object = hold(target.object(), obj_t, env, st)
   let getter = index_method(obj_t, "get", ctx)
-  mut key_type: Type? = null
-  if let g = getter and g.params.len > 1
-    key_type = g.params[1].ty
+  let key_type: Type? = if let g = getter and g.params.len > 1 then g.params[1].ty else null
   let kt = key_type ?? env.type_of(target.index())
   # The key is held in a local first, so check it here, as the get call would.
   let key_given = env.type_of(target.index(), kt)
@@ -1187,8 +1182,7 @@ fn interp_part(e: Node) -> Node
   t
 
 # A call to a std library function; lowering adds the function when used.
-pub fn std_call(name: string) -> Ins
-  ins.call("$std.\{name}")
+pub fn std_call(name: string) -> Ins => ins.call("$std.\{name}")
 
 # The value, if any, is on the stack.
 pub fn emit_return(st: St)
