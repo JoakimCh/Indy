@@ -4,8 +4,9 @@
 # it has just made returns the numbers instead.
 from types import Type, as_nullable, ref_needs_init, is_ref_type
 from ops import *
-from ir import X, Ins, HeapKind, HeapType, Local, Func
+from ir import X, Ins, HeapKind, HeapType, Local, Func, Import
 from cleanup import opens, is_local, x_int, x_ints, int_ins, cleanup_function
+from unpack import unpack_structs
 
 fn non_null() -> Ins => Ins(OP_REF_AS_NON_NULL)
 
@@ -776,7 +777,7 @@ fn reachable(functions: List[Func], roots: Set[string]) -> List[Func]
 
 # Optimizes the functions and returns those still needed. roots names the
 # functions the module exports.
-pub fn optimize_functions(functions: List[Func], heap_types: List[HeapType], roots: Set[string], small: bool) -> List[Func]
+pub fn optimize_functions(functions: List[Func], heap_types: List[HeapType], imports: List[Import], roots: Set[string], small: bool) -> List[Func]
   # Cleaned first, so a callee is measured at its real size. An opaque
   # helper (one with a try_table) is left exactly as written.
   for f in functions
@@ -787,6 +788,14 @@ pub fn optimize_functions(functions: List[Func], heap_types: List[HeapType], roo
   # only for those still called. (Cleanup can drop calls, never add one.)
   let live = reachable(functions, roots)
   let open = live.filter(fn(f) => not f.opaque)
+  if not small
+    # A function used as a value is called with the parameters its type says.
+    let fixed = roots.copy()
+    for f in live
+      for ins in f.body
+        if ins.op == OP_REF_FUNC
+          fixed.add(x_name(ins))
+    unpack_structs(live, heap_types, imports, fixed)
   for f in open
     scalar_replace(f, heap_types)
   for f in open

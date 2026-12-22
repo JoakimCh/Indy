@@ -54,10 +54,11 @@ An `Ins` is never changed once made. An inlined function shares its instructions
 1. Clean each function: fold constants, forward locals that are set once, drop dead code and blocks nothing branches to.
 2. Copy small functions into their callers. A function called from one place moves there.
 3. Drop the functions nothing calls any more.
-4. Keep structs that never leave a function in locals.
-5. Turn multiplication by a constant into shifts and additions.
-6. Clean again, and let locals that are never in use at the same time share a slot.
-7. Let a function that returns a small struct of numbers, such as an `i32?`, return the numbers.
+4. Take small structs of numbers that never change apart ([`unpack.indy`](../selfhost/unpack.indy)): locals hold their fields, and functions that only read one take the fields as parameters. A struct is made only where it is kept whole, as in a list. (`--small` leaves this out.)
+5. Keep other structs that never leave a function in locals.
+6. Turn multiplication by a constant into shifts and additions.
+7. Clean again, and let locals that are never in use at the same time share a slot.
+8. Let a function that returns a small struct of numbers, such as an `i32?`, return the numbers.
 
 [`tail_calls.indy`](../selfhost/tail_calls.indy) then makes `return_call`s, and [`unused_types.indy`](../selfhost/unused_types.indy) drops the types nothing names.
 
@@ -88,9 +89,10 @@ The build for small code (`--small`) runs the same passes with tighter limits: i
 
 A program in `tests/lang` has a `.out` file with what it prints, and one in `tests/compile_fail` has a `.err` file with its error. [`test_selfhost_build.mjs`](../scripts/test_selfhost_build.mjs) checks that the compiler, built by itself once more, comes out as the same bytes.
 
-Three fuzzers run a few seeds with every test. After a change to the part each one covers, give it more: `--seeds 3000`, and `--jobs N` for more threads.
+Four fuzzers run a few seeds with every test. After a change to the part each one covers, give it more: `--seeds 3000`, and, except for the struct one, `--jobs N` for more threads.
 
 - [`test_fuzz.mjs`](../scripts/test_fuzz.mjs) writes random programs in Indy and in JavaScript. The plain, optimized and small builds must all print what the JavaScript does. `--focus match,tuples` gives more of those.
+- [`test_struct_fuzz.mjs`](../scripts/test_struct_fuzz.mjs) writes programs that pass small structs around, which the optimizer takes apart. All three builds must print the same.
 - [`test_crash_fuzz.mjs`](../scripts/test_crash_fuzz.mjs) breaks real programs in small ways. Each must give an error with a line and column, or a module that works.
 - [`test_syntax_fuzz.mjs`](../scripts/test_syntax_fuzz.mjs) feeds strange, huge and deeply nested text to the compiler, the formatter and the language server.
 

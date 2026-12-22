@@ -1,0 +1,97 @@
+# Small structs of numbers in every place that lets them be loose, or not.
+struct P
+  x: f64
+  y: f64
+
+struct Span
+  from: i32
+  to: i64
+  on: bool
+
+struct Box
+  at: P
+
+fn P.add(self, o: P) -> P => P(self.x + o.x, self.y + o.y)
+
+fn walk(at: P, step: P, n: i32) -> P
+  if n == 0
+    return at
+  walk(at.add(step), P(step.y, step.x), n - 1)
+
+fn even(p: P, n: i32) -> f64 => if n == 0 then p.x else odd(P(p.y, p.x + 1.0), n - 1)
+
+fn odd(p: P, n: i32) -> f64 => if n == 0 then -p.x else even(P(p.y, p.x * 2.0), n - 1)
+
+# Kept whole: stored in a list, compared, or given back as it came.
+fn keep(p: P, all: List[P]) -> i32
+  all.push(p)
+  all.len
+
+fn same(a: P, b: P) -> bool => a == b
+
+fn either(a: P, b: P, first: bool) -> P => if first then a else b
+
+fn maybe(p: P?, other: P) -> f64
+  if p != null
+    return p.x + other.x
+  other.y
+
+fn swap(a0: P, b0: P, n: i32) -> f64
+  mut a = a0
+  mut b = b0
+  for i in 0..n
+    let old = a
+    a = b
+    b = if i % 2 == 0 then old else P(old.x + 1.0, a.y)
+    if i == 7
+      break
+  a.x * 100.0 + b.y
+
+fn width(s: Span) -> i64
+  let t = if s.on then s else Span(s.from, 9, true)
+  t.to - i64(t.from)
+
+fn first_big(points: List[P], limit: f64) -> P
+  for p in points
+    if p.x > limit
+      return p
+  P(-1.0, -1.0)
+
+fn boxed(b: Box, by: P) -> f64
+  let at = b.at
+  at.x * by .x + at.y * by .y
+
+fn apply(f: fn(P) -> f64, p: P) -> f64 => f(p)
+
+fn length(p: P) -> f64 => sqrt(p.x * p.x + p.y * p.y)
+
+fn trace(name: string, v: f64) -> f64
+  print(name)
+  v
+
+pub fn main()
+  print(walk(P(0.0, 1.0), P(2.0, 3.0), 5))
+  print(even(P(1.0, 2.0), 7))
+  print(odd(P(1.0, 2.0), 4))
+  let all = List[P]()
+  let p = P(3.0, 4.0)
+  print(keep(p, all))
+  print(keep(P(5.0, 6.0), all))
+  print(all)
+  print(same(p, P(3.0, 4.0)))
+  print(same(p, all[1]))
+  print(either(p, P(0.0, 0.0), true).x)
+  print(either(p, P(0.0, 0.5), false).y)
+  print(maybe(null, p))
+  print(maybe(p, p))
+  print(swap(p, P(7.0, 8.0), 5))
+  print(swap(p, P(7.0, 8.0), 20))
+  print(width(Span(2, 10, true)))
+  print(width(Span(2, 10, false)))
+  print(first_big(all, 4.0))
+  print(first_big(all, 9.0).y)
+  print(boxed(Box(p), P(1.0, 2.0)))
+  print(apply(length, p))
+  print(length(P(6.0, 8.0)))
+  # The arguments still run in order.
+  print(P(trace("a", 1.0), trace("b", 2.0)).add(P(trace("c", 3.0), trace("d", 4.0))))

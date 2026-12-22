@@ -37,7 +37,7 @@ pub fn retain_used_library_functions(functions: List[Func]) -> List[Func]
 pub fn run_passes(m: Module, optimize: bool, roots: Set[string], small: bool)
   mut functions = m.functions
   if optimize
-    functions = optimize_functions(functions, m.heap_types, roots, small)
+    functions = optimize_functions(functions, m.heap_types, m.imports, roots, small)
   functions = retain_used_library_functions(functions)
   use_tail_calls(functions, m.heap_types)
   for f in functions

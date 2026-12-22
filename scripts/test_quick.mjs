@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * A quick run of the test suite, for while you work. It runs every suite
- * test_all runs, several at a time, and the three fuzzers on fewer seeds
+ * test_all runs, several at a time, and three of the fuzzers on fewer seeds
  * (the first seeds of the fixed set CI runs). It prints a line per suite and
  * the output of any that fail. Before a commit, run the full suite:
  * `node scripts/test_all.mjs`.
@@ -26,6 +26,7 @@ const SUITES = [
   ["crash_fuzz", "scripts/test_crash_fuzz.mjs", "--seeds", "300", "--jobs", "1"],
   ["syntax_fuzz", "scripts/test_syntax_fuzz.mjs", "--seeds", "60", "--jobs", "1"],
   ["fuzz", "scripts/test_fuzz.mjs", "--seeds", "40", "--jobs", "1"],
+  ["struct_fuzz", "scripts/test_struct_fuzz.mjs"],
   ["lang", "scripts/test_lang.mjs"],
   ["cli", "scripts/test_cli.mjs"],
   ["compare", "scripts/test_compare.mjs"],

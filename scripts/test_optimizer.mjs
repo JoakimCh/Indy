@@ -778,6 +778,46 @@ export fn both(n: i32) -> i64
   }
 }
 
+// Small structs of numbers are taken apart, also across calls: one is made
+// only where it is kept.
+{
+  const src = `struct V
+  x: f64
+  y: f64
+
+fn V.add(self, o: V) -> V => V(self.x + o.x, self.y + o.y)
+
+fn walk(at: V, step: V, n: i32) -> V
+  if n == 0
+    return at
+  walk(at.add(step), V(step.y, step.x), n - 1)
+
+export fn far(n: i32) -> f64
+  let end = walk(V(0.0, 1.0), V(2.0, 3.0), n)
+  end.x * 100.0 + end.y
+
+fn keep(v: V, all: List[V])
+  all.push(v)
+
+export fn kept() -> f64
+  let all = List[V]()
+  keep(V(1.0, 2.0), all)
+  all[0].y
+`;
+  const fnWat = (text, name) => text.split(`(func $${name} `)[1].split("\n  (func")[0];
+  const { wat } = compile(src, { optimize: true });
+  assert.match(fnWat(wat, "walk"), /\(param \$at\.x f64\) \(param \$at\.y f64\)/, "the fields are the parameters");
+  for (const name of ["walk", "far"]) {
+    assert.doesNotMatch(fnWat(wat, name), /struct\.new/, `${name} makes no struct`);
+  }
+  assert.match(wat, /struct\.new \$V/, "a struct in a list is made");
+  for (const optimize of [false, true]) {
+    const e = await instantiate(src, optimize);
+    assert.equal(e.far(5), 1214);
+    assert.equal(e.kept(), 2);
+  }
+}
+
 const large = await instantiate(manyFunctions + `export fn text() -> string\n  "${longString}"\n`, true);
 assert.equal(large.f0(), 0);
 assert.equal(large.f2999(), 2999);

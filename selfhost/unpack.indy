@@ -1,0 +1,570 @@
+# Small structs of numbers that never change, such as a point or a color,
+# as loose numbers. A local that holds one becomes a local per field, and a
+# function that only reads one it is given takes the fields instead. Such
+# structs then cost an allocation only where they are kept: in a list, in
+# another struct, or in a function value.
+#
+# This is decided for the whole program at once. A struct has to stay whole
+# where anything but its fields is asked for, so a local that is passed on
+# can be loose only when what it is passed to is. A value that comes whole
+# from elsewhere is taken apart where it arrives.
+from types import Type, as_nullable, is_ref_type, null_rep_inner, flat_types
+from ops import *
+from ir import X, Ins, Pos, HeapKind, HeapType, Local, Func, Import
+from cleanup import opens, is_local, x_ints
+
+const MAX_FIELDS = 4
+# Functions with more parameters than this keep their structs.
+const MAX_PARAMS = 16
+
+# What takes a value: an instruction's index, or one of these.
+const NOTHING = -1
+const SEVERAL = -2        # a branch, or more than one instruction
+const EXIT = -3           # the function's caller
+
+fn name_of(ins: Ins) -> string
+  if let Name(name) = ins.x
+    return name
+  ""
+
+# Where each value of a function goes.
+struct Flow
+  # The instruction that takes the value the one here makes, past any
+  # ref.as_non_null, and as which of its operands.
+  user: List[i32]
+  slot: List[i32]
+  # False for code that nothing reaches.
+  live: List[bool]
+  # The last ref.as_non_null a value goes through, or itself.
+  last: List[i32]
+  # An operand made in more than one place, or for more than one.
+  mixed: List[(i32, i32)] = []
+
+struct Frame
+  op: i32
+  height: i32
+  results: i32
+  # Whether the code before this construct is reached at all.
+  live: bool
+
+# How many values a construct leaves.
+fn results_of(ins: Ins) -> i32
+  if let Ty(t) = ins.x
+    return flat_types([t]).len
+  0
+
+# How many values an instruction takes and gives, or -1 when unknown.
+fn effect(ins: Ins, w: World) -> (i32, i32)
+  let (pops, pushes) = (OP_POPS[ins.op], OP_PUSHES[ins.op])
+  if pops >= 0 and pushes >= 0
+    return (pops, pushes)
+  if ins.op == OP_CALL
+    let at = w.by_name.find(name_of(ins)) else return (-1, 0)
+    let f = w.functions[at]
+    return (f.params.len, flat_types([f.return_type]).len + f.extra_results.len)
+  if ins.op == OP_CALL_IMPORT
+    let im = w.imports.find(name_of(ins)) else return (-1, 0)
+    return (im.params.len, im.results.len)
+  if ins.op == OP_CALL_REF
+    let sig = w.heap_types[ins.a]
+    return (sig.params.len + 1, sig.results.len)
+  if ins.op == OP_STRUCT_NEW
+    return (w.heap_types[ins.a].fields.len, 1)
+  if ins.op == OP_ARRAY_NEW_FIXED
+    return (ins.b, 1)
+  (-1, 0)
+
+# The flow of a function's values, or None when it has an instruction whose
+# operands are not known here.
+fn flow_of(f: Func, w: World) -> Flow?
+  let body = f.body
+  let flow = Flow([NOTHING].repeat(body.len), [0].repeat(body.len), [true].repeat(body.len), [0].repeat(body.len))
+  # The instruction that made each value on the stack.
+  let stack = List[i32]()
+  let frames = List[Frame]()
+  let own_results = flat_types([f.return_type]).len + f.extra_results.len
+  mut live = true
+  let take = fn(user: i32, slot: i32, k: i32)
+    if k >= stack.len
+      return
+    let made = stack[k]
+    if flow.user[made] != NOTHING
+      flow.user[made] = SEVERAL
+      flow.mixed.push((user, slot))
+    else
+      flow.user[made] = user
+      flow.slot[made] = slot
+  # Values that go along with a branch, and stay on the stack.
+  let carry = fn(count: i32)
+    for k in max(0, stack.len - count)..stack.len
+      flow.user[stack[k]] = SEVERAL
+  for i in 0..body.len
+    let ins = body[i]
+    let op = ins.op
+    flow.live[i] = live
+    flow.last[i] = i
+    if opens(op)
+      if op == OP_IF and live
+        take(i, 0, stack.len - 1)
+        if stack.len > 0
+          stack.pop()
+      frames.push(Frame(op, stack.len, results_of(ins), live))
+      continue
+    if op == OP_ELSE or op == OP_END
+      if frames.len == 0
+        return null
+      let frame = frames[frames.len - 1]
+      if live
+        carry(frame.results)
+      stack.truncate(min(frame.height, stack.len))
+      live = frame.live
+      flow.live[i] = live
+      if op == OP_END
+        frames.pop()
+        for _ in 0..frame.results
+          stack.push(i)
+        if frame.results > 1
+          flow.user[i] = SEVERAL
+      continue
+    if not live
+      continue
+    if op == OP_BR or op == OP_BR_IF or op == OP_BR_TABLE
+      if op != OP_BR
+        take(i, 0, stack.len - 1)
+        if stack.len > 0
+          stack.pop()
+      let depths = if op == OP_BR_TABLE then x_ints(ins) else [ins.a].to_list()
+      for d in depths
+        if d >= frames.len
+          carry(own_results)
+        else
+          let to = frames[frames.len - 1 - d]
+          if to.op != OP_LOOP
+            carry(to.results)
+      if op != OP_BR_IF
+        live = false
+      continue
+    if op == OP_RETURN
+      for k in 0..own_results
+        take(EXIT, k, stack.len - own_results + k)
+      live = false
+      continue
+    if op == OP_UNREACHABLE
+      live = false
+      continue
+    if op == OP_TRY_TABLE or op == OP_RETURN_CALL or op == OP_RETURN_CALL_REF
+      return null
+    let (pops, pushes) = effect(ins, w)
+    if pops < 0 or pops > stack.len
+      return null
+    let from = stack.len - pops
+    for k in 0..pops
+      take(i, k, from + k)
+    stack.truncate(from)
+    for _ in 0..pushes
+      stack.push(i)
+    if pushes > 1
+      flow.user[i] = SEVERAL
+  if live
+    for k in 0..own_results
+      take(EXIT, k, stack.len - own_results + k)
+  # Past each ref.as_non_null: its user is the value's.
+  mut i = body.len - 1
+  while i >= 0
+    let user = flow.user[i]
+    if user >= 0 and body[user].op == OP_REF_AS_NON_NULL
+      flow.user[i] = flow.user[user]
+      flow.slot[i] = flow.slot[user]
+      flow.last[i] = flow.last[user]
+    i -= 1
+  Some(flow)
+
+# A local that may become loose. The locals of all functions are in one
+# list: local k of function f is number base[f] + k.
+struct Spot
+  # Its struct's heap type, or -1 when it stays as it is.
+  ty: i32
+  # Whether the local can hold null, by its type.
+  nullable: bool
+  # Whether a struct made for it goes in, so that being loose saves something.
+  fresh: bool = false
+  # The spots its value goes on to, and those whose value comes here.
+  to: List[i32] = []
+  from: List[i32] = []
+
+struct World
+  functions: List[Func]
+  heap_types: List[HeapType]
+  by_name: Map[string, i32]
+  imports: Map[string, Import]
+  # How many parameters each has, before any change.
+  param_count: List[i32] = []
+  spots: List[Spot] = []
+  base: List[i32] = []
+  # The functions whose every result is a struct just made or one that is loose.
+  givers: Set[string] = Set()
+
+# The heap types that can be loose, by name.
+fn loose_types(heap_types: List[HeapType]) -> Map[string, i32]
+  let out = Map[string, i32]()
+  let extended = Set[i32]()
+  for h in heap_types
+    extended.add(h.supertype)
+  for i, h in heap_types
+    if h.kind != HeapKind.STRUCT or h.supertype >= 0 or extended.has(i)
+      continue
+    if h.fields.len == 0 or h.fields.len > MAX_FIELDS or null_rep_inner(Type.Struct(h.name)) != null
+      continue
+    if h.fields.all(fn(x) => not x.mutable and not is_ref_type(x.ty) and x.ty is not Tuple)
+      out[h.name] = i
+  out
+
+fn World.drop(self, at: i32)
+  let work = [at].to_list()
+  while work.len > 0
+    let s = self.spots[work.pop()]
+    if s.ty >= 0
+      s.ty = -1
+      work.extend(s.from)
+
+fn World.connect(self, a: i32, b: i32)
+  self.spots[a].to.push(b)
+  self.spots[b].from.push(a)
+
+# The spot a value goes to when user takes it as its operand slot, or -1.
+fn World.target(self, f: i32, body: List[Ins], user: i32, slot: i32) -> i32
+  if user < 0
+    return -1
+  let ins = body[user]
+  if ins.op == OP_LOCAL_SET or ins.op == OP_LOCAL_TEE
+    return self.base[f] + ins.a
+  if ins.op == OP_CALL and let callee = self.by_name.find(name_of(ins))
+    return self.base[callee] + slot
+  -1
+
+# Whether the value made at i can be null, as far as its code tells.
+fn World.may_be_null(self, f: i32, body: List[Ins], flow: Flow, i: i32) -> bool
+  if flow.last[i] != i
+    return false
+  let ins = body[i]
+  if ins.op == OP_LOCAL_GET or ins.op == OP_LOCAL_TEE
+    return self.functions[f].all_locals[ins.a].ty is Nullable
+  if ins.op == OP_STRUCT_GET
+    return self.heap_types[ins.a].fields[ins.b].ty is not Struct
+  if ins.op == OP_CALL and let callee = self.by_name.find(name_of(ins))
+    return self.functions[callee].return_type is not Struct
+  ins.op != OP_STRUCT_NEW
+
+fn World.study(self, f: i32, flow: Flow)
+  let func = self.functions[f]
+  let body = func.body
+  let base = self.base[f]
+  for i, ins in body
+    if not flow.live[i] or ins.op == OP_REF_AS_NON_NULL
+      continue
+    let user = flow.user[i]
+    let to = self.target(f, body, user, flow.slot[i])
+    if to >= 0 and self.spots[to].ty >= 0
+      if ins.op == OP_STRUCT_NEW or ins.op == OP_CALL
+        self.spots[to].fresh = true
+      if self.spots[to].nullable and self.may_be_null(f, body, flow, i)
+        self.drop(to)
+    if not (ins.op == OP_LOCAL_GET or ins.op == OP_LOCAL_TEE)
+      continue
+    let own = base + ins.a
+    let spot = self.spots[own]
+    if spot.ty < 0
+      continue
+    if spot.nullable and flow.last[i] == i
+      self.drop(own)
+    elif user == EXIT
+      # Made whole again, unless the function returns the fields (return_fields).
+      if func.return_type is not Struct or (ins.a < func.params.len and not self.givers.has(func.name))
+        self.drop(own)
+    elif to >= 0
+      if self.spots[to].ty == spot.ty
+        self.connect(own, to)
+      else
+        self.drop(own)
+    elif user < 0 or body[user].op != OP_STRUCT_GET
+      self.drop(own)
+  for (user, slot) in flow.mixed
+    let to = self.target(f, body, user, slot)
+    if to >= 0
+      self.drop(to)
+
+# `local.set x` after an if that gives x's value goes to the end of both arms.
+# Wasm does not see that x is set then, so it is read as one that may be null.
+fn sink_sets(f: Func, loose: Map[string, i32])
+  mut again = true
+  while again
+    again = false
+    let body = f.body
+    let open = List[i32]()
+    let else_of = Map[i32, i32]()
+    let targeted = Set[i32]()
+    # The set to put before the instruction here, and what goes.
+    let before = Map[i32, Ins]()
+    let gone = Set[i32]()
+    let plain = Set[i32]()
+    for i, ins in body
+      let op = ins.op
+      if opens(op)
+        open.push(i)
+      elif op == OP_ELSE
+        else_of[open.last()] = i
+      elif op == OP_BR or op == OP_BR_IF
+        if ins.a < open.len
+          targeted.add(open[open.len - 1 - ins.a])
+      elif op == OP_BR_TABLE
+        for d in x_ints(ins)
+          if d < open.len
+            targeted.add(open[open.len - 1 - d])
+      elif op == OP_END and open.len > 0
+        let start = open.pop()
+        if body[start].op != OP_IF or targeted.has(start) or not else_of.has(start) or i + 1 >= body.len or body[i + 1].op != OP_LOCAL_SET
+          continue
+        if let Ty(t) = body[start].x and let Struct(name) = t and loose.has(name)
+          before[else_of[start]] = body[i + 1]
+          before[i] = body[i + 1]
+          gone.add(i + 1)
+          plain.add(start)
+    if gone.len == 0
+      return
+    let sunk = Set[i32]()
+    for i in gone
+      let l = f.all_locals[body[i].a]
+      if body[i].a >= f.params.len and l.ty is not Nullable
+        sunk.add(body[i].a)
+        f.all_locals[body[i].a] = Local(l.name, as_nullable(l.ty))
+    let out = List[Ins]()
+    for i, ins in body
+      if gone.has(i)
+        continue
+      if let set = before.find(i)
+        out.push(set)
+      out.push(if plain.has(i) then Ins(ins.op, ins.a, ins.b, X.NoX, ins.pos) else ins)
+      if (ins.op == OP_LOCAL_GET or ins.op == OP_LOCAL_TEE) and sunk.has(ins.a)
+        out.push(Ins(OP_REF_AS_NON_NULL, pos: ins.pos))
+    f.body = out
+    again = true
+
+struct Loose
+  ty: i32
+  # The local of each field.
+  fields: List[i32]
+
+fn read_all(out: List[Ins], loose: Loose, pos: Pos?)
+  for x in loose.fields
+    out.push(Ins(OP_LOCAL_GET, x, pos: pos))
+
+# Rewrites a function: its loose locals and parameters, and what it passes to others'.
+fn World.rewrite(self, f: i32, flow: Flow)
+  let func = self.functions[f]
+  let body = func.body
+  let base = self.base[f]
+  let count = func.all_locals.len
+  let locals = List[Local]()
+  let moved = List[i32]()
+  let loose = Map[i32, Loose]()
+  let split = fn(k: i32)
+    let l = func.all_locals[k]
+    let ty = self.spots[base + k].ty
+    let fields = List[i32]()
+    for x in self.heap_types[ty].fields
+      fields.push(locals.len)
+      locals.push(Local("\{l.name ?? "value"}.\{x.name}", x.ty))
+    loose[k] = Loose(ty, fields)
+  mut own_params = 0
+  for k in 0..count
+    if k == func.params.len
+      own_params = locals.len
+    moved.push(locals.len)
+    if k < func.params.len and self.spots[base + k].ty >= 0
+      split(k)
+    else
+      locals.push(func.all_locals[k])
+  if count == func.params.len
+    own_params = locals.len
+  for k in func.params.len..count
+    if self.spots[base + k].ty >= 0
+      split(k)
+  # Whether the value made at i is wanted as loose numbers.
+  let wanted = fn(i: i32) -> i32
+    let to = self.target(f, body, flow.user[i], flow.slot[i])
+    if to >= 0 then self.spots[to].ty else -1
+  let out = List[Ins]()
+  # A ref.as_non_null or struct.get that has nothing left to do.
+  let skip = Set[i32]()
+  # The heap type to take apart after the instruction here.
+  let apart = Map[i32, i32]()
+  let holders = Map[i32, i32]()
+  mut depth = 0
+  mut dead = -1
+  for i, ins in body
+    let op = ins.op
+    # Code nothing reaches goes, with the constructs that start in it.
+    if dead >= 0
+      if opens(op)
+        depth += 1
+        continue
+      if op == OP_END and depth > dead
+        depth -= 1
+        continue
+      if depth > dead or (op != OP_END and op != OP_ELSE)
+        continue
+      dead = -1
+    elif not flow.live[i] and op != OP_END and op != OP_ELSE
+      dead = depth
+      if opens(op)
+        depth += 1
+      continue
+    if opens(op)
+      depth += 1
+    elif op == OP_END
+      depth -= 1
+    if skip.has(i)
+      continue
+    let user = flow.user[i]
+    let last = flow.last[i]
+    # The ref.as_non_nulls between a value and its user.
+    let pass_by = fn()
+      for k in i + 1..=last
+        if body[k].op == OP_REF_AS_NON_NULL
+          skip.add(k)
+    if is_local(op) and let own = loose.find(ins.a)
+      if op != OP_LOCAL_GET
+        for k in 1..=own.fields.len
+          out.push(Ins(OP_LOCAL_SET, own.fields[own.fields.len - k], pos: ins.pos))
+      if op != OP_LOCAL_SET
+        pass_by()
+        if user >= 0 and body[user].op == OP_STRUCT_GET
+          out.push(Ins(OP_LOCAL_GET, own.fields[body[user].b], pos: ins.pos))
+          skip.add(user)
+        else
+          read_all(out, own, ins.pos)
+          if user == EXIT
+            out.push(Ins(OP_STRUCT_NEW, own.ty, pos: ins.pos))
+      continue
+    let want = if op == OP_REF_AS_NON_NULL then -1 else wanted(i)
+    if want >= 0
+      if op == OP_STRUCT_NEW
+        pass_by()
+        continue
+      apart[last] = want
+    out.push(if is_local(op) then Ins(op, moved[ins.a], ins.b, ins.x, ins.pos) else ins)
+    if let ty = apart.find(i)
+      let holder = if let h = holders.find(ty) then h else locals.len
+      if holder == locals.len
+        holders[ty] = holder
+        locals.push(Local("whole", as_nullable(Type.Struct(self.heap_types[ty].name))))
+      out.push(Ins(OP_LOCAL_SET, holder, pos: ins.pos))
+      for k in 0..self.heap_types[ty].fields.len
+        out.push(Ins(OP_LOCAL_GET, holder, pos: ins.pos))
+        out.push(Ins(OP_REF_AS_NON_NULL, pos: ins.pos))
+        out.push(Ins(OP_STRUCT_GET, ty, k, pos: ins.pos))
+  func.body = out
+  func.all_locals = locals
+  func.params = locals.slice(0, own_params).map(fn(l) => l.ty)
+
+# Makes small structs loose where that saves making them, and returns the
+# functions that changed. fixed names those whose parameters stay: exports
+# and functions used as values.
+pub fn unpack_structs(functions: List[Func], heap_types: List[HeapType], imports: List[Import], fixed: Set[string]) -> List[Func]
+  let changed = List[Func]()
+  let types = loose_types(heap_types)
+  if types.len == 0
+    return changed
+  let w = World(functions, heap_types, Map(), Map())
+  for im in imports
+    w.imports["\{im.mod_name}.\{im.name}"] = im
+  for i, f in functions
+    w.by_name[f.name] = i
+    w.base.push(w.spots.len)
+    w.param_count.push(f.params.len)
+    if not f.opaque
+      sink_sets(f, types)
+    for k, l in f.all_locals
+      let inner = if let Nullable(t) = l.ty then t else l.ty
+      let ty = if let Struct(name) = inner then types.get_or(name, -1) else -1
+      let nullable = l.ty is Nullable
+      let stays = f.opaque or (k < f.params.len and (nullable or fixed.has(f.name) or f.params.len > MAX_PARAMS))
+      w.spots.push(Spot(if stays then -1 else ty, nullable))
+  # Only functions with a struct that may be loose, or that pass one on.
+  let involved = List[i32]()
+  for i, f in functions
+    let own = (0..f.all_locals.len).any(fn(k) => w.spots[w.base[i] + k].ty >= 0)
+    if own or gives_loose(f, types) or f.body.any(fn(ins) => ins.op == OP_CALL and w.takes_loose(name_of(ins)))
+      involved.push(i)
+  let flows = Map[i32, Flow]()
+  for i in involved
+    let f = functions[i]
+    if not f.opaque and let flow = flow_of(f, w)
+      flows[i] = flow
+      continue
+    # Not understood: its structs stay whole, and those it passes on.
+    for k in 0..f.all_locals.len
+      w.drop(w.base[i] + k)
+    for ins in f.body
+      if ins.op == OP_CALL and let callee = w.by_name.find(name_of(ins))
+        for k in 0..functions[callee].params.len
+          w.drop(w.base[callee] + k)
+  w.find_givers(flows, types, fixed)
+  for i, flow in flows
+    w.study(i, flow)
+  # Loose only where a new struct can come, from here or through others.
+  let work = List[i32]()
+  for at, s in w.spots
+    if s.ty >= 0 and s.fresh
+      work.push(at)
+  while work.len > 0
+    for to in w.spots[work.pop()].to
+      if w.spots[to].ty >= 0 and not w.spots[to].fresh
+        w.spots[to].fresh = true
+        work.push(to)
+  for s in w.spots
+    if not s.fresh
+      s.ty = -1
+  # Rewriting one function changes what a call to it takes, so which need it is settled first.
+  let todo = List[i32]()
+  for i, _ in flows
+    let f = functions[i]
+    if (0..f.all_locals.len).any(fn(k) => w.spots[w.base[i] + k].ty >= 0) or f.body.any(fn(ins) => ins.op == OP_CALL and w.takes_loose(name_of(ins)))
+      todo.push(i)
+  for i in todo
+    w.rewrite(i, flows[i])
+    changed.push(functions[i])
+  changed
+
+fn gives_loose(f: Func, types: Map[string, i32]) -> bool
+  if let Struct(name) = f.return_type
+    return types.has(name)
+  false
+
+fn World.find_givers(self, flows: Map[i32, Flow], types: Map[string, i32], fixed: Set[string])
+  for i, _ in flows
+    let f = self.functions[i]
+    if gives_loose(f, types) and not fixed.has(f.name)
+      self.givers.add(f.name)
+  mut again = true
+  while again
+    again = false
+    for i, flow in flows
+      let f = self.functions[i]
+      if not self.givers.has(f.name)
+        continue
+      for k, ins in f.body
+        if not flow.live[k] or flow.user[k] != EXIT or ins.op == OP_REF_AS_NON_NULL or ins.op == OP_STRUCT_NEW
+          continue
+        if ins.op == OP_CALL and self.givers.has(name_of(ins))
+          continue
+        if (ins.op == OP_LOCAL_GET or ins.op == OP_LOCAL_TEE) and self.spots[self.base[i] + ins.a].ty >= 0
+          continue
+        self.givers.remove(f.name)
+        again = true
+        break
+
+# Whether the function has a parameter that is loose, or may become so.
+fn World.takes_loose(self, name: string) -> bool
+  let at = self.by_name.find(name) else return false
+  (0..self.param_count[at]).any(fn(k) => self.spots[self.base[at] + k].ty >= 0)

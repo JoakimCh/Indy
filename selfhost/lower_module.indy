@@ -147,6 +147,7 @@ pub fn lower_module(program: Program, ctx: Ctx, optimize: bool, small: bool) -> 
       roots.add(export_as.get_or(name, name))
   m.functions = tools.functions
   m.heap_types = heaps.types
+  m.imports = tools.imports
   run_passes(m, optimize, roots, small)
   let func_index = Map[string, i32]()
   for i, f in m.functions
