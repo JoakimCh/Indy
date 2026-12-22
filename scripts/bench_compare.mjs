@@ -14,7 +14,7 @@
  * timings do not depend on when a function happens to tier up.
  */
 import { writeDocSection } from "./doc_section.mjs";
-import v8 from "node:v8";
+import { spawnSync } from "node:child_process";
 import {
   CASES,
   C_FLAGS,
@@ -45,7 +45,11 @@ const BUILDS = [
   { id: "O3", label: "C -O3", flags: C_FLAGS },
   { id: "Os", label: "C -Os", flags: OS_FLAGS },
 ];
-if (!tiered) v8.setFlagsFromString("--no-liftoff");
+// The flag is given as Node starts. V8 14.6 crashes when it is set later, with
+// some of the compiler, a Wasm module too, already in the baseline tier.
+if (!tiered && !process.execArgv.includes("--no-liftoff")) {
+  process.exit(spawnSync(process.execPath, ["--no-liftoff", ...process.argv.slice(1)], { stdio: "inherit" }).status ?? 1);
+}
 const size = Number(option("--size") ?? INPUT_MAX);
 const only = args.filter((a) => !a.startsWith("-"));
 const cases = only.length ? CASES.filter((c) => only.includes(c.name)) : CASES;
