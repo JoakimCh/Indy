@@ -2,7 +2,7 @@
 # tables in memory, and the arithmetic idioms that address them; and what is
 # known about integer values.
 import ast
-from types import Type, wasm_kind, is_int, is_wide, is_unsigned, as_nullable, storage_stride, storage_value_type, type_name
+from types import *
 from ir import Ins, Literal
 import ins
 from ins import Mem
@@ -45,9 +45,7 @@ fn storage_of(t: Type) -> string
     _ => ""
 
 fn is_slice(t: Type) -> bool
-  match t
-    Slice(_, _) => true
-    _ => false
+  t is Slice
 
 fn stride_of(t: Type) -> i32
   storage_stride(storage_of(t))
@@ -257,18 +255,16 @@ pub fn const_value(expr: Node, env: Env, st: St) -> i64?
           _ => return None
       elif expr.kind == K.GlobalRef
         c = ctx.global_ns.consts.find(expr.name)
-      elif expr.object().kind == K.Ident
-        if let m = module_record(expr.object().name, env, ctx)
-          c = m.consts.find(expr.name)
+      elif expr.object().kind == K.Ident and let m = module_record(expr.object().name, env, ctx)
+        c = m.consts.find(expr.name)
       let Some(k) = c else return None
       if k.ty != Type.I32
         return None
       match k.init
         Int(value, _, _) => return wrap32(value)
         Unary(op, inner, _)
-          if op == "-"
-            if let Int(value, _, _) = inner
-              return wrap32(0 - value)
+          if op == "-" and let Int(value, _, _) = inner
+            return wrap32(0 - value)
           return None
         _ => return None
     Binary
@@ -292,9 +288,8 @@ pub fn const_value(expr: Node, env: Env, st: St) -> i64?
       if table.element != Type.I32
         return None
       let Some(i) = const_value(expr.index(), env, st) else return None
-      if i >= 0 and i < i64(table.values.len)
-        if let LI32(v) = table.values[i32(i)]
-          return v
+      if i >= 0 and i < i64(table.values.len) and let LI32(v) = table.values[i32(i)]
+        return v
       return None
     Call
       let callee = expr.callee()
@@ -495,11 +490,10 @@ fn rotate_idiom(expr: Node, t: Type, env: Env, st: St) -> Rotate?
     return None
   let a = int_constant(shl.right(), t, env, st)
   let b = int_constant(shr.right(), t, env, st)
-  if let x = a
-    if let y = b
-      if x < 1 or y < 1 or x + y != width
-        return None
-      return Rotate(shl.left(), "rotl", None, x)
+  if let x = a and let y = b
+    if x < 1 or y < 1 or x + y != width
+      return None
+    return Rotate(shl.left(), "rotl", None, x)
   if expr.op != "|"
     return None
   if complement(shr.right(), shl.right(), width, t, env, st)
@@ -918,18 +912,17 @@ fn emit_named_memory(f: FuncInfo, expr: Node, env: Env, st: St)
     body.push(ins.mem(atomic, offset, atomic_align, m))
     return
   let (head, rest) = method.split_once("_") ?? (method, "")
-  if head in ["load", "store"]
-    if let a = named_access(rest)
-      # A 64-bit address goes as it is; a 32-bit one can fold a constant into the offset.
-      mut offset = 0
-      if info.wide
-        emit_expr(args[0], env, st, Type.I64)
-      else
-        offset = emit_address(args[0], env, st)
-      if head == "store"
-        emit_expr(args[1], env, st, value_hint(store_value_type(args[1], f.params[1].ty ?? Type.I32)))
-      body.push(ins.mem(if head == "load" then a.load else a.store, offset, a.align, m))
-      return
+  if head in ["load", "store"] and let a = named_access(rest)
+    # A 64-bit address goes as it is; a 32-bit one can fold a constant into the offset.
+    mut offset = 0
+    if info.wide
+      emit_expr(args[0], env, st, Type.I64)
+    else
+      offset = emit_address(args[0], env, st)
+    if head == "store"
+      emit_expr(args[1], env, st, value_hint(store_value_type(args[1], f.params[1].ty ?? Type.I32)))
+    body.push(ins.mem(if head == "load" then a.load else a.store, offset, a.align, m))
+    return
   for i, a in args
     emit_expr(a, env, st, value_hint(f.params[i].ty ?? Type.I32))
   match method

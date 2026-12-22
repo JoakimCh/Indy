@@ -8,7 +8,7 @@
 # from it, so every change makes a new one. Anything trapping (division,
 # loads, casts) and every float stays as written.
 from types import Type, repr_type
-from ops import OP_PURE, OP_POPS, OP_PUSHES, OP_I32_CONST, OP_I64_CONST, OP_F32_CONST, OP_F64_CONST, OP_LOCAL_GET, OP_LOCAL_SET, OP_LOCAL_TEE, OP_BLOCK, OP_LOOP, OP_IF, OP_ELSE, OP_END, OP_BR, OP_BR_IF, OP_BR_TABLE, OP_RETURN, OP_UNREACHABLE, OP_DROP, OP_SELECT, OP_I32_EQZ, OP_I64_EQZ, OP_I32_EQ, OP_I32_NE, OP_I32_ADD, OP_I32_SUB, OP_I32_MUL, OP_I32_AND, OP_I32_OR, OP_I32_XOR, OP_I32_SHL, OP_I32_SHR_S, OP_I32_SHR_U, OP_I32_ROTL, OP_I32_ROTR, OP_I32_DIV_S, OP_I32_REM_S, OP_I32_DIV_U, OP_I32_REM_U, OP_I32_LT_S, OP_I32_LE_S, OP_I32_GT_S, OP_I32_GE_S, OP_I32_LT_U, OP_I32_LE_U, OP_I32_GT_U, OP_I32_GE_U, OP_I32_CLZ, OP_I32_CTZ, OP_I32_POPCNT, OP_I64_ADD, OP_I64_SUB, OP_I64_MUL, OP_I64_AND, OP_I64_OR, OP_I64_XOR, OP_I64_SHL, OP_I64_SHR_S, OP_I64_SHR_U, OP_I64_ROTL, OP_I64_ROTR, OP_I64_DIV_U, OP_I64_REM_U, OP_I64_DIV_S, OP_I64_REM_S, OP_I64_EQ, OP_I64_NE, OP_I64_LT_S, OP_I64_LE_S, OP_I64_GT_S, OP_I64_GE_S, OP_I64_LT_U, OP_I64_LE_U, OP_I64_GT_U, OP_I64_GE_U, OP_I32_WRAP_I64, OP_I64_EXTEND_I32_S, OP_I64_EXTEND_I32_U, OP_REF_IS_NULL, OP_REF_EQ, OP_REF_TEST, OP_F32_EQ, OP_F32_NE, OP_F32_LT, OP_F32_GT, OP_F32_LE, OP_F32_GE, OP_F64_EQ, OP_F64_NE, OP_F64_LT, OP_F64_GT, OP_F64_LE, OP_F64_GE
+from ops import *
 from ir import Pos, X, Ins, Local, Func
 
 pub fn opens(op: i32) -> bool
@@ -365,12 +365,11 @@ fn peephole(body: List[Ins], dead: i32[]) -> List[Ins]?
     let a_op = if has_a then a.op else -1
     if rule == P_BIN32
       if b_op == OP_I32_CONST
-        if a_op == OP_I32_CONST
-          if let Some(value) = fold_i32(op, const_i32(a), const_i32(b))
-            cut(out, n - 2)
-            out.push(int_ins(OP_I32_CONST, i64(value), ins.pos))
-            changed = true
-            continue
+        if a_op == OP_I32_CONST and let Some(value) = fold_i32(op, const_i32(a), const_i32(b))
+          cut(out, n - 2)
+          out.push(int_ins(OP_I32_CONST, i64(value), ins.pos))
+          changed = true
+          continue
         if let Some(id) = identity_i32(op) and id == const_i32(b)
           cut(out, n - 1)
           changed = true
@@ -677,9 +676,7 @@ fn clean_arm(items: List[Item], owner: Node, edits: Count) -> List[Item]
   out
 
 fn has_x(ins: Ins) -> bool
-  match ins.x
-    NoX => false
-    _ => true
+  ins.x is not NoX
 
 # Puts the arm of a construct that goes away in out. Values of an expression
 # around it may be on the stack there, where its arm began with none.
@@ -711,37 +708,35 @@ fn clean_construct(item: Item, node: Node, out: List[Item], edits: Count)
       out.push(item)
     return
   # if
-  if out.len > 0
-    if let Plain(cond) = out[out.len - 1] and cond.op == OP_I32_CONST
-      let taken = const_i32(cond) != 0
-      let none = List[Item]()
-      let arm = if taken then node.arm else node.alt ?? none
-      let other = if taken then node.alt ?? none else node.arm
-      edits.n += 1
-      if node.targets == branches_to(other, node)
-        forget(other, 0)
-        out.pop()
-        join_arm(out, arm, true)
-        return
-      if not valued
-        forget(other, 0)
-        out.pop()
-        node.head = Ins(OP_BLOCK, -1, pos: head.pos)
-        node.arm = arm
-        node.alt = null
-        node.else_ins = null
-        out.push(item)
-        return
+  if out.len > 0 and let Plain(cond) = out[out.len - 1] and cond.op == OP_I32_CONST
+    let taken = const_i32(cond) != 0
+    let none = List[Item]()
+    let arm = if taken then node.arm else node.alt ?? none
+    let other = if taken then node.alt ?? none else node.arm
+    edits.n += 1
+    if node.targets == branches_to(other, node)
+      forget(other, 0)
+      out.pop()
+      join_arm(out, arm, true)
+      return
+    if not valued
+      forget(other, 0)
+      out.pop()
+      node.head = Ins(OP_BLOCK, -1, pos: head.pos)
+      node.arm = arm
+      node.alt = null
+      node.else_ins = null
+      out.push(item)
+      return
   if not valued
     if let alt = node.alt and alt.len == 0
       node.alt = null
       edits.n += 1
-    if node.arm.len == 0
-      if let alt = node.alt
-        edits.n += 1
-        out.push(Item.Plain(Ins(OP_I32_EQZ, pos: head.pos)))
-        node.arm = alt
-        node.alt = null
+    if node.arm.len == 0 and let alt = node.alt
+      edits.n += 1
+      out.push(Item.Plain(Ins(OP_I32_EQZ, pos: head.pos)))
+      node.arm = alt
+      node.alt = null
     if node.arm.len == 0 and node.alt == null
       edits.n += 1
       out.push(Item.Plain(Ins(OP_DROP, pos: head.pos)))
@@ -1151,9 +1146,8 @@ fn coalesce_locals(f: Func)
         free[done.key].push(done.slot)
       k -= 1
     mut slot = r.local
-    if r.start >= 0
-      if let slots = free.find(r.key) and slots.len > 0
-        slot = slots.remove(0)
+    if r.start >= 0 and let slots = free.find(r.key) and slots.len > 0
+      slot = slots.remove(0)
     slot_of[r.local] = slot
     busy.push(Busy(r.end, slot, r.key))
   mut moved = false

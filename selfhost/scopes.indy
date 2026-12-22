@@ -3,7 +3,7 @@
 # type parameters. The tree is walked with its scopes, so two names spelled
 # the same are kept apart when they are two variables.
 import ast
-from ast import Span, span_line, span_col, Expr, Stmt, Pattern, Block, Arm, Param, FnDef, StructDef, Items, ForHeader, Part, stmt_span
+from ast import *
 from assemble import json_string
 from lexer import Kind, lex, lex_from, keyword_names
 from parser import parse

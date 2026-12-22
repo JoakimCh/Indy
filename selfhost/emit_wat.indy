@@ -172,10 +172,9 @@ pub fn emit_wat(m: Module) -> string
   let seen = Set[string]()
   for f in m.functions
     for ins in f.body
-      if ins.op == ref_func
-        if let Name(name) = ins.x and not seen.has(name)
-          seen.add(name)
-          referenced.push(name)
+      if ins.op == ref_func and let Name(name) = ins.x and not seen.has(name)
+        seen.add(name)
+        referenced.push(name)
   if referenced.len > 0
     lines.push("  (elem declare func \{referenced.map(fn(r) => "$" + r).join(" ")})")
 
@@ -239,13 +238,12 @@ fn emit_func(f: Func, m: Module, lines: List[string])
     mut text = format_ins(ins, m)
     # Another memory than the first: its index follows the op's name.
     let memory_kind = imm == Imm.MEMARG or imm == Imm.MEMARG_EXACT or imm == Imm.MEMORY or imm == Imm.MEMORY_COPY
-    if memory_kind
-      if let Int(index) = ins.x
-        let cut = text.find(" ")
-        let name = if cut < 0 then text else text[..cut]
-        let rest = if cut < 0 then "" else text[cut..]
-        let second = if ins.op == copy_op then " \{if ins.b != -1 then i64(ins.b) else index}" else ""
-        text = "\{name} \{index}\{second}\{rest}"
+    if memory_kind and let Int(index) = ins.x
+      let cut = text.find(" ")
+      let name = if cut < 0 then text else text[..cut]
+      let rest = if cut < 0 then "" else text[cut..]
+      let second = if ins.op == copy_op then " \{if ins.b != -1 then i64(ins.b) else index}" else ""
+      text = "\{name} \{index}\{second}\{rest}"
     if imm == Imm.LOCAL
       text = "\{op_name(ins.op)} \{if ins.a < names.len then names[ins.a] else str(ins.a)}"
     if text.ends_with(" offset=0")

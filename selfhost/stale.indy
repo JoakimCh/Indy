@@ -139,11 +139,10 @@ fn binds(n: Node, name: string) -> bool
 
 # After an if or a loop that gives a name a new value, it may be either.
 fn forget_changed(n: Node, names: Names)
-  if n.kind in [K.Assign, K.MutArg]
-    if let target = n.a
-      for t in if target.kind == K.TupleLit then target.list else [target]
-        if t.kind == K.Ident
-          names.forget(t.name)
+  if n.kind in [K.Assign, K.MutArg] and let target = n.a
+    for t in if target.kind == K.TupleLit then target.list else [target]
+      if t.kind == K.Ident
+        names.forget(t.name)
   if let bound = n.names
     for name in bound
       names.forget(name)

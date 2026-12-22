@@ -3,12 +3,12 @@
 # branches, a lambda's type and the names it captures, and the small checks
 # calls share (number builtins, parsing, mut arguments, indexes).
 from ast import Span, span_of, span_line, span_col, span_file
-from types import Type, type_name, type_equals, unwrap_nullable, is_nullable, as_nullable, can_be_nullable, is_numeric, is_int, is_float, conversion_hint
+from types import *
 from tables import StructInfo, VariantInfo
 from builtins import FuncInfo, ParamInfo
 from analyze import is_assignable
 from node import Node, K, make
-from ctx import Ctx, Note, Env, Hit, CheckError, err, err_type, attempt, rethrow, guarded, lookup_name
+from ctx import *
 from check import option_arg, enum_of, can_stringify
 from check_expr import type_of
 from narrow import narrow_stmt
@@ -29,7 +29,7 @@ pub fn check_match(node: Node, env: Env, ctx: Ctx) -> Type
   let subject_expr = node.subject()
   let subject = type_of(subject_expr, env, ctx)
   let is_enum = enum_of(subject, ctx) != None
-  let is_tuple = if let Tuple(_) = subject then true else false
+  let is_tuple = subject is Tuple
   if not matchable(subject) and not is_enum and not is_tuple
     let arms = node.arms()
     if arms.len > 0 and arms[0].patterns().len > 0 and arms[0].patterns()[0].kind == K.PVariant and arms[0].patterns()[0].flag2
@@ -237,10 +237,9 @@ fn add_pattern_names(p: Node, out: List[string])
 fn typed_names(q: Node, t: Type, out: List[(string, Type)])
   if q.kind == K.PBind
     out.push((q.name, t))
-  if q.kind == K.PTuple
-    if let Tuple(elements) = t
-      for i, e in q.list
-        typed_names(e, elements[i], out)
+  if q.kind == K.PTuple and let Tuple(elements) = t
+    for i, e in q.list
+      typed_names(e, elements[i], out)
   if q.kind != K.PVariant
     return
   let variant = q.pvariant else return
@@ -467,12 +466,11 @@ pub fn unify_branches(all: List[Node], env: Env, ctx: Ctx, expected: Type?, span
             unsure = error
           if none
             bare_none = true
-    if types.len == 0
-      if let u = unsure
-        let joined = join_std_variants(exprs, type_at, env, ctx) else
-          rethrow(u)
-          return Type.Void
-        types.push(joined)
+    if types.len == 0 and let u = unsure
+      let joined = join_std_variants(exprs, type_at, env, ctx) else
+        rethrow(u)
+        return Type.Void
+      types.push(joined)
     if types.len == 0
       err("null needs a type; give one branch a value or annotate the binding", span)
     mut pick = types[0]
@@ -555,7 +553,8 @@ pub fn error_conversion(from: Type, to: Type, ctx: Ctx) -> ErrorConversion?
   if to == Type.Str and can_stringify(from, ctx, Set())
     return ErrorConversion(true, None)
   let info = enum_of(to, ctx) else return None
-  let Struct(_) = to else return None
+  if to is not Struct
+    return None
   mut fit: VariantInfo? = None
   mut count = 0
   for v in info.variants ?? []
@@ -680,11 +679,10 @@ pub fn lambda_type(expr: Node, env: Env, ctx: Ctx, expected: Type?) -> Type
   mut want: List[Type]? = None
   mut want_ret = Type.Infer
   mut want_type = Type.Void
-  if let e = expected
-    if let Func(ps, r) = unwrap_nullable(e)
-      want = ps
-      want_ret = r
-      want_type = unwrap_nullable(e)
+  if let e = expected and let Func(ps, r) = unwrap_nullable(e)
+    want = ps
+    want_ret = r
+    want_type = unwrap_nullable(e)
   let params = expr.list
   if let w = want and w.len != params.len
     err("this lambda takes \{params.len} value\{if params.len == 1 then "" else "s"}, but \{type_name(want_type)} is expected here", expr.span)

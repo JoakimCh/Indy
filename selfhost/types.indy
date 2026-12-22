@@ -54,9 +54,7 @@ pub fn null_rep_of(name: string) -> Type?
   null_reps.find(name)
 
 pub fn is_nullable(t: Type) -> bool
-  match t
-    Nullable(_) => true
-    _ => false
+  t is Nullable
 
 pub fn unwrap_nullable(t: Type) -> Type
   match t
@@ -139,9 +137,7 @@ pub fn wasm_kind(t: Type) -> string
     _ => kind_name(t)
 
 pub fn is_vector(t: Type) -> bool
-  match t
-    Vector(_) => true
-    _ => false
+  t is Vector
 
 # The kind's name, as the JS compiler's t.kind.
 pub fn kind_name(t: Type) -> string

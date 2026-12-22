@@ -302,9 +302,8 @@ fn ast_size(n: Node?, st: St, seen: Set[string]) -> i64
   if x.kind == K.For and header(x).kind == K.RangeHeader
     let a = const_value(header(x).a ?? x, st.env, st)
     let b = const_value(header(x).b ?? x, st.env, st)
-    if let lo = a
-      if let hi = b and hi > lo
-        factor = hi - lo
+    if let lo = a and let hi = b and hi > lo
+      factor = hi - lo
   size += ast_size(x.a, st, seen)
   size += (if x.kind in [K.For, K.While] then factor else 1) * ast_size(x.b, st, seen)
   size += ast_size(x.c, st, seen)
@@ -485,9 +484,8 @@ pub fn emit_for_range(stmt: Node, st: St, cx: Cx)
     if not assigned.has(stmt.name)
       st.non_neg_locals.add(idx)
   # A counter between two constants stays between them: K[i] needs no check.
-  if let first = const_value(start, env, st)
-    if let last = const_value(end, env, st) and first < last
-      st.range_locals[idx] = Range(first, last - 1)
+  if let first = const_value(start, env, st) and let last = const_value(end, env, st) and first < last
+    st.range_locals[idx] = Range(first, last - 1)
   body.push(ins.block(None))
   st.push_label("break")
   if rotate
@@ -909,9 +907,8 @@ fn emit_for_each_struct(stmt: Node, iter_t: Type, st: St, cx: Cx)
   st.pop_label()
   st.pop_label()
   restore_binding(st, stmt.name, saved_val)
-  if let n = idx_name
-    if let s = saved_idx
-      restore_binding(st, n, s)
+  if let n = idx_name and let s = saved_idx
+    restore_binding(st, n, s)
 
 # for c in s gives units: c == '😀' is never true.
 fn warn_of_wide_chars(n: Node, name: string, ctx: Ctx)
@@ -933,7 +930,7 @@ pub fn emit_for_each(stmt: Node, st: St, cx: Cx)
   let body = st.body
   let iter = header(stmt).a ?? stmt
   let iter_t = st.ty(iter)
-  if let Struct(_) = iter_t and enum_of(iter_t, st.ctx) == None
+  if iter_t is Struct and enum_of(iter_t, st.ctx) == None
     emit_for_each_struct(stmt, iter_t, st, cx)
     return
   mut storage = ""
@@ -949,9 +946,8 @@ pub fn emit_for_each(stmt: Node, st: St, cx: Cx)
   let slice = storage.len > 0
   # A loop over a const table reads the table itself, which it cannot change.
   mut table_gid = ""
-  if let Array(_, _) = iter_t
-    if let c = const_of(iter, env, st.ctx)
-      table_gid = c.table_gid
+  if iter_t is Array and let c = const_of(iter, env, st.ctx)
+    table_gid = c.table_gid
   let arr_t = if table_gid.len > 0 then Type.Array(element, true) else iter_t
   if is_text
     warn_of_wide_chars(stmt.right(), stmt.name, st.ctx)
@@ -1018,6 +1014,5 @@ pub fn emit_for_each(stmt: Node, st: St, cx: Cx)
   st.pop_label()
   st.pop_label()
   restore_binding(st, stmt.name, saved_val)
-  if let n = idx_name
-    if let s = saved_idx
-      restore_binding(st, n, s)
+  if let n = idx_name and let s = saved_idx
+    restore_binding(st, n, s)

@@ -87,7 +87,7 @@ fn only_computes(n: Node, ctx: Ctx) -> bool
       let plain = not f.is_extern and (f.builtin.len > 0 or f.convert != None or from_std(f)) and not takes_function(f) and f.name not in ["print", "panic"]
       if not plain
         return false
-    elif let Closure(_) = t
+    elif t is Closure
       return false
   children(n).all(fn(y) => only_computes(y, ctx))
 
@@ -105,7 +105,7 @@ fn computes_only(lambda: Node, env: Env, st: St) -> bool
       if st.boxed_locals.has(index)
         return false
     else
-      if let Var(_) = lookup_name(name, env, st.ctx)
+      if lookup_name(name, env, st.ctx) is Var
         return false
   only_computes(value, st.ctx)
 
@@ -120,12 +120,11 @@ fn may_panic(n: Node, ctx: Ctx) -> bool
     let k = n.right()
     if not (k.kind == K.FloatLit or (k.kind == K.IntLit and k.raw != 0))
       return true
-  if n.kind == K.Call
-    if let Some(Func(f, _)) = target_of(n, ctx)
-      let touches = f.name.contains("load") or f.name.contains("store") or f.name.contains("atomic") or f.name.contains("memory")
-      let safe = f.convert != None or f.builtin == "convert" or (f.builtin.len > 0 and not touches)
-      if not safe
-        return true
+  if n.kind == K.Call and let Some(Func(f, _)) = target_of(n, ctx)
+    let touches = f.name.contains("load") or f.name.contains("store") or f.name.contains("atomic") or f.name.contains("memory")
+    let safe = f.convert != None or f.builtin == "convert" or (f.builtin.len > 0 and not touches)
+    if not safe
+      return true
   children(n).any(fn(y) => may_panic(y, ctx))
 
 struct Stage

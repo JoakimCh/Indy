@@ -85,9 +85,8 @@ pub fn infer_type_args(template: Template, args: List[Node], type_args: List[ast
   for i, arg in args
     if arg.kind == K.MutArg and i + offset < formal.len
       u.unify(formal[i + offset], arg_type(i, None), false)
-  if let r = template.ret
-    if let e = expected
-      u.unify(r, e, true)
+  if let r = template.ret and let e = expected
+    u.unify(r, e, true)
   let missing = List[string]()
   for p in params
     if not bindings.has(p)
@@ -217,7 +216,7 @@ pub fn make_info(node: FnNode, scope: Map[string, Type], ctx: Ctx) -> FuncInfo
     let t = ctx.resolve_in(p.ty ?? no_type(), scope)
     if p.flag
       has_mut = true
-      if let Tuple(_) = t
+      if t is Tuple
         err("a mut parameter cannot be a tuple; return the new tuple instead", p.span)
     params.push(ParamInfo(p.name, t, p.flag))
   let ret = if let r = node.ret then ctx.resolve_in(r, scope) else Type.Void

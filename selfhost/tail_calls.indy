@@ -5,7 +5,7 @@
 # recursion through function values run in constant stack. Runs last, on
 # the finished instructions.
 from types import Type, repr_type, type_key
-from ops import OP_BLOCK, OP_LOOP, OP_IF, OP_ELSE, OP_END, OP_BR, OP_RETURN, OP_LOCAL_GET, OP_LOCAL_SET, OP_CALL, OP_CALL_REF, OP_RETURN_CALL, OP_RETURN_CALL_REF
+from ops import *
 from ir import Ins, HeapKind, HeapType, Func
 from cleanup import opens
 

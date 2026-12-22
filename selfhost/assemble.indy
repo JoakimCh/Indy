@@ -1,7 +1,7 @@
 # The module's bytes from the back end's instructions.
 from types import Type, repr_type, is_nullable, heap_type_key, type_name
 from ops import Imm, op_imm, OP_PREFIX, OP_CODE, OP_BLOCK, OP_IF, OP_REF_FUNC
-from ir import Pos, X, Ins, Field, HeapKind, HeapType, Import, Tag, Memory, Export, Literal, Global, Data, Local, Func, Module, LineMark
+from ir import *
 
 const TYPE_I32 = 0x7f
 const TYPE_I64 = 0x7e
@@ -108,7 +108,7 @@ fn heap_def(out: Bytes, ht: HeapType, heap: Map[string, i32])
 # or its element.
 pub fn referenced_types(ht: HeapType) -> List[Type]
   match ht.kind
-    STRUCT => ht.fields.map[Type](fn(f) => f.ty)
+    STRUCT => ht.fields.map[Type](.ty)
     FUNC
       let out = List[Type]()
       out.extend(ht.params)
@@ -244,10 +244,8 @@ pub fn assemble(ir: Module, options: AssembleOptions) -> Assembled
       f.type_idx = types.add(f.params, results, heap)
     # An if or a block that gives a tuple names a function type for its results.
     for i, ins in f.body
-      if ins.op in [OP_IF, OP_BLOCK]
-        if let Ty(t) = ins.x
-          if let Tuple(elements) = t
-            f.body[i] = ins.with_a(types.add([], elements, heap))
+      if ins.op in [OP_IF, OP_BLOCK] and let Ty(t) = ins.x and let Tuple(elements) = t
+        f.body[i] = ins.with_a(types.add([], elements, heap))
 
   # --- types
   let type_section = Bytes()
@@ -261,7 +259,7 @@ pub fn assemble(ir: Module, options: AssembleOptions) -> Assembled
     type_section.push_bytes(entry)
 
   # --- imports: the string constants' globals, functions, tags, memories
-  let shared = ir.memories.filter(fn(m) => m.shared)
+  let shared = ir.memories.filter(.shared)
   let main_shared = if let m = ir.main_memory then m.shared else false
   let import_section = Bytes()
   import_section.push_uleb(ir.string_consts.len + ir.imports.len + ir.tags.len + (if main_shared then 1 else 0) + shared.len)
@@ -386,9 +384,8 @@ pub fn assemble(ir: Module, options: AssembleOptions) -> Assembled
   let seen = Set[string]()
   for f in ir.functions
     for ins in f.body
-      if ins.op == OP_REF_FUNC
-        if let Name(name) = ins.x and seen.add(name)
-          referenced.push(name)
+      if ins.op == OP_REF_FUNC and let Name(name) = ins.x and seen.add(name)
+        referenced.push(name)
   if referenced.len > 0
     let seg = Bytes()
     seg.push_uleb(1)

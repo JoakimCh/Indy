@@ -120,9 +120,8 @@ fn try_copy(f: FnDef, params: List[string], open: Set[string], tried: Type?, own
   let Some(template) = template_of(f, ctx) else return false
   template.instances.clear()
   let info = instantiate_function(template, bindings, ctx, 0)
-  if info.inline
-    if let n = ctx.nodes.find(info.name)
-      ctx.pending.push(n)
+  if info.inline and let n = ctx.nodes.find(info.name)
+    ctx.pending.push(n)
   errors.extend(check_copies(program, ctx))
   true
 

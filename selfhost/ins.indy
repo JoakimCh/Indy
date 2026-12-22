@@ -2,7 +2,7 @@
 # no result type, no memory named (the first), or not nullable.
 from types import Type
 from ir import Ins, X
-from ops import Imm, op_id, op_imm, OP_LOCAL_GET, OP_LOCAL_SET, OP_LOCAL_TEE, OP_GLOBAL_GET, OP_GLOBAL_SET, OP_I32_CONST, OP_I64_CONST, OP_F32_CONST, OP_F64_CONST, OP_STRING_CONST, OP_CALL, OP_CALL_IMPORT, OP_REF_FUNC, OP_REF_NULL, OP_BR, OP_BR_IF, OP_BR_TABLE, OP_BLOCK, OP_LOOP, OP_IF, OP_ELSE, OP_END, OP_SELECT, OP_I8X16_SHUFFLE, OP_TRY_TABLE, OP_ARRAY_NEW_FIXED, OP_ARRAY_COPY, OP_MEMORY_COPY
+from ops import *
 
 # The op named, which must exist.
 pub fn op_of(name: string) -> i32

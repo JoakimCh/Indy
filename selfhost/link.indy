@@ -4,7 +4,7 @@
 #
 # The tree is not changed: the linker keeps each module's map of short names
 # (known), and names are looked up through it when they are resolved.
-from ast import Span, span_of, Type, FnDef, StructDef, TypeAlias, ConstDef, VarDef, MemoryDef, Import, Items, Module
+from ast import *
 from parser import parse
 
 pub struct LinkOptions
@@ -296,7 +296,7 @@ fn Linker.load_imports(self, items: Items, file: string, stack: List[string], se
 # for those the module has itself or imports by name. A name two of them
 # have is neither's, and a mistake where it is used.
 fn Linker.name_all(self, items: Items, mod_name: string, entry: Items, seen: List[Loaded])
-  if not items.imports.any(fn(im) => im.all)
+  if not items.imports.any(.all)
     return
   let own = Set[string]()
   each_name(items, fn(name, _) => own.add(name))
@@ -482,9 +482,8 @@ fn Linker.link_program(self, items: Items) -> Program?
       return None
     modules.push(Module(loaded.alias, loaded.items, first_line()))
   # The arena works in 32-bit offsets, so a memory64 main memory has none.
-  if let mem = items.main_memory and not mem.wide
-    if not self.add_library(modules, "$arena")
-      return None
+  if let mem = items.main_memory and not mem.wide and not self.add_library(modules, "$arena")
+    return None
   # Each named 32-bit memory makes its slices in a small library of its own.
   for def in items.memories
     if not def.wide

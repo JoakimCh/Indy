@@ -56,11 +56,10 @@ fn p(name: string, t: Type) -> ParamInfo
 pub fn named_memory_method(mem_info: MemInfo, method: string, ctx: Ctx, span: Span) -> FuncInfo
   let addr = if mem_info.wide then Type.I64 else Type.I32
   let (head, rest) = method.split_once("_") ?? (method, "")
-  if head in ["load", "store"]
-    if let a = named_access(rest)
-      if head == "load"
-        return record(mem_info, method, [p("ptr", addr)], a.ty)
-      return record(mem_info, method, [p("ptr", addr), p("v", a.ty)], Type.Void)
+  if head in ["load", "store"] and let a = named_access(rest)
+    if head == "load"
+      return record(mem_info, method, [p("ptr", addr)], a.ty)
+    return record(mem_info, method, [p("ptr", addr), p("v", a.ty)], Type.Void)
   # scratch.view_f32(p) and scratch.slice_f32(offset, length): like the main
   # memory's, but every access goes to this memory.
   if head in ["view", "slice"] and is_slice_storage(rest)

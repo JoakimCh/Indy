@@ -3,10 +3,10 @@
 from ast import Span, FnDef, span_line, span_col
 import ast
 from types import Type, type_name, unwrap_nullable, repr_type, is_numeric, kind_name, wasm_kind
-from ir import Ins, X, Func, Import, Tag, Memory, Export, Global, Literal, Module, HeapType, Data
+from ir import *
 from memories import TABLES_MEMORY
 import ins
-from ops import OP_CALL, OP_RETURN_CALL, OP_CALL_REF, OP_RETURN_CALL_REF, OP_REF_FUNC, OP_CALL_IMPORT, OP_GLOBAL_GET, OP_TRY_TABLE, Imm, op_imm, op_name
+from ops import *
 from link import Program
 from analyze import VarInfo, MemInfo
 from builtins import FuncInfo
@@ -82,9 +82,8 @@ pub fn lower_module(program: Program, ctx: Ctx, optimize: bool, small: bool) -> 
   # Const tables read at a run-time index live in a memory of their own, or
   # after the main memory's pages, where a read is one load.
   tools.table_home = tables_home(ctx)
-  if tools.table_home == "main"
-    if let m = ctx.main_memory
-      tools.table_base = i32(m.initial * 65536)
+  if tools.table_home == "main" and let m = ctx.main_memory
+    tools.table_base = i32(m.initial * 65536)
   heaps.ensure_eager()
   # Intern string consts from top-level const defs.
   for _, c in ctx.consts
@@ -292,15 +291,13 @@ fn suspending_exports(m: Module, exports: List[Export], has_start: bool, program
   # signature, taken as a value somewhere, can.
   let sig_of = Map[string, i32]()
   for f in m.functions
-    if let key = f.sig_key
-      if let index = heaps.index.find(key)
-        sig_of[f.name] = index
+    if let key = f.sig_key and let index = heaps.index.find(key)
+      sig_of[f.name] = index
   let taken = Set[string]()
   for f in m.functions
     for x in f.body
-      if x.op == OP_REF_FUNC
-        if let Name(name) = x.x
-          taken.add(name)
+      if x.op == OP_REF_FUNC and let Name(name) = x.x
+        taken.add(name)
   let suspends = Set[string]()
   mut changed = true
   while changed
@@ -348,7 +345,8 @@ fn suspending_exports(m: Module, exports: List[Export], has_start: bool, program
 # that use the first memory when they name none.
 # A load, store or memory.* that names its memory by name, still.
 fn names_memory(x: Ins) -> bool
-  let Name(_) = x.x else return false
+  if x.x is not Name
+    return false
   let kind = op_imm(x.op)
   kind == Imm.MEMARG or kind == Imm.MEMARG_EXACT or kind == Imm.MEMORY or kind == Imm.MEMORY_COPY
 
@@ -425,12 +423,11 @@ fn throw_in_instance(e: CheckError, f: FnNode, ctx: Ctx)
   let at = f.made_for
   let wrapped = if f.module_name == "$std" then CheckError("\{label} cannot work here: \{e.message}", at) else CheckError("\{e.message} (in \{label}, used at line \{span_line(at)}:\{span_col(at)})", e.span)
   wrapped.in_instance = true
-  if f.module_name == "$std" and ctx.failed_bounds.len > 0
-    if let owner = f.method_of
-      if let s = ctx.structs.find(owner)
-        for t in s.type_args
-          if ctx.failed_bounds.has(type_name(t))
-            wrapped.follow_on = true
+  if f.module_name == "$std" and ctx.failed_bounds.len > 0 and let owner = f.method_of
+    if let s = ctx.structs.find(owner)
+      for t in s.type_args
+        if ctx.failed_bounds.has(type_name(t))
+          wrapped.follow_on = true
   rethrow(wrapped)
 
 # A mistake stops its own function, not the others: each function's first

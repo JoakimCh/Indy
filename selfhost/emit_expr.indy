@@ -1,13 +1,13 @@
 # Wasm for expressions: values, operators, calls, lambdas, and the labels
 # that branches count.
 from ast import Span
-from types import Type, type_name, type_equals, flat_types, is_linear_view, is_numeric, is_vector, is_int, is_unsigned, is_wide, literal_misfit, wasm_kind, kind_name, is_nullable, unwrap_nullable, as_nullable, ref_needs_init, is_ref_type, repr_type
+from types import *
 from ir import Ins, Literal
 import ins
 from ops import OP_BR, OP_RETURN, OP_LOCAL_SET, OP_LOCAL_GET, OP_STRUCT_GET
 from cleanup import over_values
 from node import Node, K, make, expr_node
-from ctx import Ctx, Env, FnNode, LambdaInfo, Capture, Hit, Target, err, lookup_name, module_record, visible_member
+from ctx import *
 from analyze import ConstInfo, VarInfo
 from builtins import FuncInfo
 from check import variant_ref, in_struct_scope
@@ -17,10 +17,16 @@ from simd import vector_operator
 from heaps import box_name
 from node import VariantRef
 from state import St, Tools
-from emit_enums import emit_try, emit_value_eq, emit_variant, emit_arm_test, emit_jump_match, jump_table, with_arm, with_tested_arm
+from emit_enums import (
+  emit_try, emit_value_eq, emit_variant, emit_arm_test, emit_jump_match, jump_table,
+  with_arm, with_tested_arm,
+)
 from emit_stmt import Cx, emit_stmt
-from emit_memory import const_of, const_table_of, const_value, emit_array_slice, emit_table_read, emit_idiom, emit_mem_view_load, emit_memory_builtin, emit_simd_call, emit_slice_length, emit_slice_range, literal_ins
-from emit_stmt import assert_eq_type, plain_assert_type, expands_at_call, inlinable_lambdas, mut_arg_local, std_call
+from emit_memory import *
+from emit_stmt import (
+  assert_eq_type, plain_assert_type, expands_at_call, inlinable_lambdas, mut_arg_local,
+  std_call,
+)
 from emit_text import emit_print, emit_str, emit_str_of_top, emit_string
 from fuse import fuse_pipeline
 from lower import adapter
@@ -275,28 +281,26 @@ fn emit_member(expr: Node, t: Type, env: Env, st: St)
     emit_variant(VariantRef(r.name, r.def, r.variant, template: r.template, variant_name: r.variant_name, fields: r.fields, span: r.span), env, st)
     return
   let object = expr.object()
-  if object.kind == K.Ident
-    if let m = module_record(object.name, env, ctx)
-      match visible_member(m, expr.name, ctx, expr.span)
-        Const(c) => emit_const_value(c.init, c.ty, c, tools, body)
-        Var(v)
-          push_global_get(body, v)
-          unbox_tuple(t, st)
-        Func(f) => emit_function_value(f, t, st)
-        _ => pass
-      return
+  if object.kind == K.Ident and let m = module_record(object.name, env, ctx)
+    match visible_member(m, expr.name, ctx, expr.span)
+      Const(c) => emit_const_value(c.init, c.ty, c, tools, body)
+      Var(v)
+        push_global_get(body, v)
+        unbox_tuple(t, st)
+      Func(f) => emit_function_value(f, t, st)
+      _ => pass
+    return
   let obj_t = type_of(object, env, ctx)
   if let Tuple(es) = obj_t
     let i = expr.name.parse_i32().unwrap_or(0)
-    if object.kind == K.Ident
-      if let base = st.local_index.find(object.name) and not st.boxed_locals.has(base)
-        if boxed_tuple_local(base, obj_t, st)
-          body.push(ins.get(base))
-          body.push(ins.field("struct.get", tools.heaps.ensure_tuple(obj_t), i))
-        else
-          body.push(ins.get(base + i))
-        unbox_tuple(es[i], st)
-        return
+    if object.kind == K.Ident and let base = st.local_index.find(object.name) and not st.boxed_locals.has(base)
+      if boxed_tuple_local(base, obj_t, st)
+        body.push(ins.get(base))
+        body.push(ins.field("struct.get", tools.heaps.ensure_tuple(obj_t), i))
+      else
+        body.push(ins.get(base + i))
+      unbox_tuple(es[i], st)
+      return
     # Keep value i, drop the others.
     emit_expr(object, env, st)
     let keep = st.add_local("$tuple\{st.locals.len}", es[i], true, 0)
@@ -385,11 +389,10 @@ fn emit_call(expr: Node, t: Type, env: Env, st: St, expected: Type?)
   match target_of(expr, ctx)
     Closure(closure)
       let callee = expr.callee()
-      if callee.kind == K.Ident
-        if let local = st.local_index.find(callee.name)
-          if let inlined = st.inline_lambdas.find(local)
-            st.expand_lambda(inlined, expr)
-            return
+      if callee.kind == K.Ident and let local = st.local_index.find(callee.name)
+        if let inlined = st.inline_lambdas.find(local)
+          st.expand_lambda(inlined, expr)
+          return
       # The closure is the first argument; its first field is the code.
       let c = tools.heaps.ensure_closure(closure)
       let held = st.add_local("$fn\{st.locals.len}", as_nullable(closure), true, 0)
@@ -613,7 +616,7 @@ fn emit_try_call(expr: Node, t: Type, env: Env, st: St)
   # on its stack while it does, so there Wasm catches, which lets traps by.
   # That try_table lives in a helper the optimizer leaves alone, so no pass
   # needs to know a call can jump to it.
-  let can_wait = st.tools.imports.any(fn(im) => im.waits)
+  let can_wait = st.tools.imports.any(.waits)
   let build = if can_wait then fn(h: St) => build_try(h, run_t, panic_t) else fn(h: St) => build_attempt(h, run_t, panic_t)
   st.body.push(ins.call(st.tools.helper("$try:\{type_name(t)}", params, t, None, can_wait, build)))
 
@@ -821,13 +824,12 @@ fn emit_binary(expr: Node, t: Type, env: Env, st: St, expected: Type?)
     body.push(ins.i32c(0))
     body.push(ins.op(number_op(op, Type.I32)))
     return
-  if let Struct(name) = lt
-    if let s = ctx.structs.find(name) and s.is_enum()
-      # Enums with values are equal when they are the same variant with equal values.
-      emit_value_eq(lt, st)
-      if op == "!="
-        body.push(ins.op("i32.eqz"))
-      return
+  if let Struct(name) = lt and let s = ctx.structs.find(name) and s.is_enum()
+    # Enums with values are equal when they are the same variant with equal values.
+    emit_value_eq(lt, st)
+    if op == "!="
+      body.push(ins.op("i32.eqz"))
+    return
   if is_ref_type(lt)
     let kind = kind_name(unwrap_nullable(lt))
     if kind in ["struct", "array"]
@@ -854,15 +856,14 @@ fn emit_if_expr(expr: Node, t: Type, env: Env, st: St)
   let body = st.body
   let result: Type? = if t == Type.Void then None else t
   let yes = expr.then_node()
-  if let r = result
-    if let no = expr.else_node()
-      if st.tools.optimize and is_cheap(yes, 0) and is_cheap(no, 0) and (is_numeric(t) or t == Type.Bool)
-        # Both sides are cheap and cannot trap: compute both, pick one.
-        emit_expr(yes, env, st, t)
-        emit_expr(no, env, st, t)
-        emit_expr(expr.cond(), env, st)
-        body.push(ins.select(t))
-        return
+  if let r = result and let no = expr.else_node()
+    if st.tools.optimize and is_cheap(yes, 0) and is_cheap(no, 0) and (is_numeric(t) or t == Type.Bool)
+      # Both sides are cheap and cannot trap: compute both, pick one.
+      emit_expr(yes, env, st, t)
+      emit_expr(no, env, st, t)
+      emit_expr(expr.cond(), env, st)
+      body.push(ins.select(t))
+      return
   emit_expr(expr.cond(), env, st)
   body.push(ins.if_(result))
   st.push_label("if")

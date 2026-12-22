@@ -1,7 +1,7 @@
 # Wasm for statements: let, assignment, if, match, return, and calls
 # expanded in place. Checking a statement and making its code are one step.
 from ast import Span, span_line, span_col
-from types import Type, type_name, type_equals, is_linear_view, is_numeric, is_float, is_int, is_wide, wasm_kind, kind_name, is_nullable, unwrap_nullable, as_nullable, ref_needs_init, conversion_hint, storage_value_type, has_null_rep
+from types import *
 from ir import Ins, Pos
 import ins
 from node import Node, K, make, shallow_copy, clone_tree
@@ -10,15 +10,24 @@ from analyze import is_assignable, VarInfo
 from builtins import FuncInfo
 from tables import StructInfo
 from check import option_arg, enum_of, subscript_as_index, index_method, NO_VALUE_HINT
-from check_expr import type_of, no_field, library_struct, private_field, private_message, all_digits, store_value_type
+from check_expr import (
+  type_of, no_field, library_struct, private_field, private_message, all_digits,
+  store_value_type,
+)
 from check_match import check_match, covers_or_warns, is_catch_all, free_names, check_index
 from rewrite import become, become_method_call, int_lit
 from suggest import did_you_mean
 from state import St, Tools, LoopInfo, TailPlan
-from emit_expr import emit_expr, emit_boxed, box_tuple, unbox_tuple, push_global_get, add_value_local, set_value_local, box_type, number_op, float_remainder, elements_of, element_of, struct_name, any_catch_all
+from emit_expr import *
 from emit_enums import emit_arm_test, emit_jump_match, jump_table, with_arm, with_tested_arm
-from emit_loops import UNROLL_WHILE, emit_for_each, emit_for_range, emit_plain_while, emit_rotated_while, emit_unrolled_while, hoist_while_invariants
-from emit_memory import const_value, index_range, emit_mem_view_addr, emit_mem_view_store, emit_view_load_at, emit_view_store_at, non_negative
+from emit_loops import (
+  UNROLL_WHILE, emit_for_each, emit_for_range, emit_plain_while, emit_rotated_while,
+  emit_unrolled_while, hoist_while_invariants,
+)
+from emit_memory import (
+  const_value, index_range, emit_mem_view_addr, emit_mem_view_store, emit_view_load_at,
+  emit_view_store_at, non_negative,
+)
 from emit_text import emit_str
 
 # What a statement is checked against: whether it is a function's last
@@ -91,7 +100,7 @@ fn global_target(target: Node, env: Env, ctx: Ctx) -> bool
   if target.kind == K.GlobalRef
     return true
   if target.kind == K.Ident
-    if let Var(_) = lookup_name(target.name, env, ctx)
+    if lookup_name(target.name, env, ctx) is Var
       return true
     return false
   target.kind == K.Member and target.object().kind == K.Ident and module_record(target.object().name, env, ctx) != null
@@ -146,18 +155,17 @@ pub fn bind_place(target: Node, env: Env, st: St) -> Place
     let rec = assignable_var(target, env, ctx)
     return Place(PlaceKind.Global, rec.ty, var: rec)
   if target.kind == K.Member and all_digits(target.name) and target.object().kind == K.Ident
-    if let tuple_t = env.types.find(target.object().name)
-      if let Tuple(es) = tuple_t
-        # One value of a tuple local is a local of its own.
-        let name = target.object().name
-        if not (st.mutable_locals.find(name) ?? false)
-          err(not_mutable(name, st), target.span)
-        let i = target.name.parse_i32().unwrap_or(0)
-        if i >= es.len
-          err("a \{type_name(tuple_t)} has fields .0 to .\{es.len - 1}", target.span)
-        return Place(PlaceKind.Local, es[i], index: (st.local_index.find(name) ?? 0) + i)
+    if let tuple_t = env.types.find(target.object().name) and let Tuple(es) = tuple_t
+      # One value of a tuple local is a local of its own.
+      let name = target.object().name
+      if not (st.mutable_locals.find(name) ?? false)
+        err(not_mutable(name, st), target.span)
+      let i = target.name.parse_i32().unwrap_or(0)
+      if i >= es.len
+        err("a \{type_name(tuple_t)} has fields .0 to .\{es.len - 1}", target.span)
+      return Place(PlaceKind.Local, es[i], index: (st.local_index.find(name) ?? 0) + i)
   if target.kind == K.Ident
-    if let Const(_) = lookup_name(target.name, env, ctx)
+    if lookup_name(target.name, env, ctx) is Const
       err("cannot assign to const '\{target.name}'", target.span)
     let Some(t) = env.types.find(target.name) else return bad_place(undeclared(target.name, env), target.span)
     if not (st.mutable_locals.find(target.name) ?? false)
@@ -525,10 +533,9 @@ fn emit_stmt_code(stmt: Node, st: St, cx: Cx) -> bool
 # A line whose value goes nowhere: an error nobody looks at, or a line that
 # does nothing.
 fn warn_of_lost_value(e: Node, written: K, t: Type, ctx: Ctx)
-  if let def = enum_of(t, ctx)
-    if let template = def.template and template.name == "$std.Result"
-      ctx.warn("this Result is not looked at, so an error in it goes unseen: use ? or match, or let _ = ... to ignore it", e.span)
-      return
+  if let def = enum_of(t, ctx) and let template = def.template and template.name == "$std.Result"
+    ctx.warn("this Result is not looked at, so an error in it goes unseen: use ? or match, or let _ = ... to ignore it", e.span)
+    return
   match written
     Binary, In, Unary, Ident, Member, Index, SliceRange, IntLit, FloatLit, BoolLit, StringLit, Interp, ArrayLit, TupleLit, Lambda, StructNew
       ctx.warn(if written == K.Binary and e.op == "==" then "this comparison does nothing; to store a value, write =" else "this value is not used", e.span)
@@ -642,9 +649,8 @@ fn emit_let(stmt: Node, st: St, cx: Cx)
     st.non_neg_locals.add(idx)
   # A let keeps the range of what it was bound to, as `let s = r * 16`
   # does for a counter r: then K[s + 15] can be proven in range.
-  if not stmt.flag and t == Type.I32
-    if let range = index_range(init, env, st)
-      st.range_locals[idx] = range
+  if not stmt.flag and t == Type.I32 and let range = index_range(init, env, st)
+    st.range_locals[idx] = range
   env.types[name] = t
   declared.add(name)
   body.push(ins.set(idx))
@@ -665,7 +671,7 @@ fn emit_assign(stmt: Node, st: St, cx: Cx)
     return
   if target.kind == K.Member and all_digits(target.name) and target.object().kind == K.Ident
     let name = target.object().name
-    if let Tuple(_) = env.types.find(name) ?? Type.Void
+    if (env.types.find(name) ?? Type.Void) is Tuple
       if not (st.mutable_locals.find(name) ?? false)
         err(not_mutable(name, st), stmt.span)
       let ft = st.ty(target)
@@ -686,7 +692,7 @@ fn emit_assign(stmt: Node, st: St, cx: Cx)
     return
   if target.kind == K.Ident
     let name = target.name
-    if let Const(_) = lookup_name(name, env, ctx)
+    if lookup_name(name, env, ctx) is Const
       err("cannot assign to const '\{name}'", stmt.span)
     let Some(t) = env.types.find(name) else return err(undeclared(name, env), stmt.span)
     if not (st.mutable_locals.find(name) ?? false)
@@ -1299,10 +1305,9 @@ pub fn plan_tail_recursion(params: List[Node], body: Node, module_name: string, 
 fn visit_tails(stmts: List[Node], last: bool, info: FuncInfo, ctx: Ctx, shapes: List[TailShape?])
   for i, s in stmts
     let at_end = last and i == stmts.len - 1
-    if s.kind == K.Return
-      if let v = s.a
-        for e in tail_leaves(v)
-          shapes.push(tail_shape(e, info, ctx))
+    if s.kind == K.Return and let v = s.a
+      for e in tail_leaves(v)
+        shapes.push(tail_shape(e, info, ctx))
     if at_end and s.kind == K.ExprStmt
       for e in tail_leaves(s.expr())
         shapes.push(tail_shape(e, info, ctx))
@@ -1323,12 +1328,11 @@ fn visit_tails(stmts: List[Node], last: bool, info: FuncInfo, ctx: Ctx, shapes: 
 # The values a returned expression can end in: each side of
 # `if c then a else b`, nested.
 pub fn tail_leaves(expr: Node) -> List[Node]
-  if expr.kind == K.IfExpr
-    if let no = expr.c
-      let out = tail_leaves(expr.then_node())
-      for x in tail_leaves(no)
-        out.push(x)
-      return out
+  if expr.kind == K.IfExpr and let no = expr.c
+    let out = tail_leaves(expr.then_node())
+    for x in tail_leaves(no)
+      out.push(x)
+    return out
   [expr]
 
 # Emit a planned tail call as a jump. False when expr has another shape.

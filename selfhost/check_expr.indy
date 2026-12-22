@@ -4,18 +4,18 @@
 # a == b on a struct with eq becomes a.eq(b)).
 import ast
 from ast import Span, span_line, span_col
-from types import Type, type_name, type_equals, unwrap_nullable, is_nullable, as_nullable, can_be_nullable, is_ref_type, ref_needs_init, is_numeric, is_int, is_float, is_unsigned, is_vector, is_linear_view, conversion_hint, kind_name, wasm_kind, storage_value_type
+from types import *
 from tables import StructInfo, FieldInfo, VariantInfo
 from builtins import FuncInfo, ParamInfo
 from analyze import is_assignable
 from node import Node, K, make, shallow_copy, replace_node, clone_tree, VariantRef, expr_node
-from ctx import Ctx, Note, Env, Hit, Target, err, err_type, attempt, rethrow, lookup_name, module_record, visible_member
+from ctx import *
 from suggest import did_you_mean, closest, foreign_name
-from check import option_arg, result_arg, subscript_as_index, is_plain_literal, struct_instance, fill_args, in_struct_scope, TUPLE_MOST, unordered, hashable, enum_of, enum_type, operator_method, key_methods, index_method, function_value_type, type_from_expr, generic_function_value, no_text_error, can_stringify, method_key, find_method, variant_ref, std_variant_owner, qualify_std_variant, concrete_variant, name_leading_args, field_names, written_field_names, template_name
-from check_match import check_match, covers_or_warns, left_out, unify_branches, match_is_exhaustive, error_conversion, int_op_types, parse_target, check_mut_arg, check_index, lambda_type
+from check import *
+from check_match import *
 from generics import infer_type_args, instantiate_function
 from narrow import narrow_chain, narrow_if_expr, narrow_logic
-from rewrite import become, become_call, become_method_call, become_equals, become_not_eq, compare_by_cmp, array_to_set, array_to_list, array_to_list_call, index_to_type_args, range_to_slice, ident, int_lit, bool_lit, binary, unary, call, member
+from rewrite import *
 from memories import named_memory, named_memory_method
 from simd import vector_operator
 
@@ -28,9 +28,9 @@ fn plural(n: i32) -> string
 # Whether t is (or holds, as T?) a function value.
 fn func_like(t: Type?, ctx: Ctx) -> bool
   let x = t ?? Type.Void
-  if let Func(_, _) = unwrap_nullable(x)
+  if unwrap_nullable(x) is Func
     return true
-  if let Func(_, _) = option_arg(x, ctx) ?? Type.Void
+  if (option_arg(x, ctx) ?? Type.Void) is Func
     return true
   false
 
@@ -62,18 +62,17 @@ pub fn type_of(expr: Node, env: Env, ctx: Ctx, expected: Type? = null) -> Type
       ctx.expr_types.remove(expr.id)
       return type_of(expr, env, ctx, expected)
   # A T where a T? is wanted is Some(value); for a reference, the same bits.
-  if let want = expected
-    if let inner = option_arg(want, ctx)
-      if expr.kind != K.NullLit and not is_assignable(t, want) and t != Type.Void and option_arg(t, ctx) == None and is_assignable(t, inner)
-        let value = shallow_copy(expr)
-        # What the checker learned about the node now belongs to the value.
-        if let c = ctx.calls.find(expr.id)
-          ctx.calls[value.id] = c
-        ctx.expr_types[value.id] = checked
-        ctx.calls.remove(expr.id)
-        become_call(expr, ident("Some", value.span), [value])
-        ctx.expr_types.remove(expr.id)
-        return type_of(expr, env, ctx, expected)
+  if let want = expected and let inner = option_arg(want, ctx)
+    if expr.kind != K.NullLit and not is_assignable(t, want) and t != Type.Void and option_arg(t, ctx) == None and is_assignable(t, inner)
+      let value = shallow_copy(expr)
+      # What the checker learned about the node now belongs to the value.
+      if let c = ctx.calls.find(expr.id)
+        ctx.calls[value.id] = c
+      ctx.expr_types[value.id] = checked
+      ctx.calls.remove(expr.id)
+      become_call(expr, ident("Some", value.span), [value])
+      ctx.expr_types.remove(expr.id)
+      return type_of(expr, env, ctx, expected)
   checked[key] = t
   if ctx.notes != null and expr.kind in [K.Ident, K.Member] and checked.len == 1
     ctx.note(Note(expr.span, expr.name, ty: type_name(t), owner: expr.member_of))
@@ -187,7 +186,7 @@ fn closure_target(t: Type, callee: Node) -> Target
     optional = true
   if optional
     err("this function value might be missing; check it with if let first", callee.span)
-  if let Func(_, _) = t
+  if t is Func
     return Target.Closure(t)
   err("\{type_name(t)} is not a function, so it cannot be called", callee.span)
   Target.Closure(t)
@@ -266,15 +265,13 @@ fn member_hint(name: string, t: Type, ctx: Ctx) -> string
   let fields = type_field_names(t, ctx)
   if let hit = closest(name, member_names(t, ctx))
     return if hit in fields then "; did you mean .\{hit}?" else "; did you mean .\{hit}()?"
-  if name in ["copy", "clone", "dup", "with"]
-    if let Struct(n) = t
-      let d = ctx.struct_of(n)
-      if d.variants == None and not n.starts_with("$")
-        return "; \{d.short_name}(..p) is a copy of p, and \{d.short_name}(..p, field: value) one with a change"
+  if name in ["copy", "clone", "dup", "with"] and let Struct(n) = t
+    let d = ctx.struct_of(n)
+    if d.variants == None and not n.starts_with("$")
+      return "; \{d.short_name}(..p) is a copy of p, and \{d.short_name}(..p, field: value) one with a change"
   # xs.map(...) on an array: List has it.
-  if let Array(_, _) = t
-    if let table = ctx.generic_methods.find("$std.List") and table.has(name)
-      return "; an array's length is fixed: .to_list() copies it into a List, which has \{name}"
+  if t is Array and let table = ctx.generic_methods.find("$std.List") and table.has(name)
+    return "; an array's length is fixed: .to_list() copies it into a List, which has \{name}"
   ""
 
 # The methods and fields a value of this type has, for a hint.
@@ -287,11 +284,9 @@ fn member_names(t: Type, ctx: Ctx) -> List[string]
     let def = ctx.structs.find(name)
     for f in visible_fields(def, ctx)
       names.push(f.name)
-    if let d = def
-      if let tpl = d.template
-        if let table = ctx.generic_methods.find(tpl.name)
-          for k, _ in table
-            names.push(k)
+    if let d = def and let tpl = d.template and let table = ctx.generic_methods.find(tpl.name)
+      for k, _ in table
+        names.push(k)
   match t
     Str => names.push("len")
     Array(_, _)
@@ -371,9 +366,7 @@ fn list_method_on_array(expr: Node, element: Type, env: Env, ctx: Ctx) -> bool
 fn is_const(e: Node, env: Env, ctx: Ctx) -> bool
   if e.kind != K.Ident
     return false
-  match lookup_name(e.name, env, ctx)
-    Const(_) => true
-    _ => false
+  lookup_name(e.name, env, ctx) is Const
 
 # The method an operator on a value of a type of your own means.
 fn operator_name(op: string) -> string
@@ -426,9 +419,8 @@ fn resolve_call(expr: Node, env: Env, ctx: Ctx) -> Target
       return Target.Variant(v)
     let obj = callee.object()
     # scratch.load_i32(p): a method of a named memory.
-    if obj.kind == K.Ident
-      if let mem_info = named_memory(obj.name, env, ctx)
-        return Target.Func(named_memory_method(mem_info, callee.name, ctx, span_or(callee.span, expr.span)), None)
+    if obj.kind == K.Ident and let mem_info = named_memory(obj.name, env, ctx)
+      return Target.Func(named_memory_method(mem_info, callee.name, ctx, span_or(callee.span, expr.span)), None)
     let mod = if obj.kind == K.Ident then module_record(obj.name, env, ctx) else None
     if let m = mod
       hit = visible_member(m, callee.name, ctx, expr.span)
@@ -543,7 +535,7 @@ pub fn binary_types(expr: Node, env: Env, ctx: Ctx, expected: Type?) -> Sides
   # opt == None: a bare None or Err takes its type from the other side.
   mut hint = context
   if matching
-    let is_struct = if let Struct(_) = left then true else false
+    let is_struct = left is Struct
     if is_int(left) or left == Type.F32 or (comparison(expr.op) and is_struct)
       hint = left
   let right = type_of(expr.right(), env, ctx, hint)
@@ -717,7 +709,7 @@ fn check_expression(expr: Node, env: Env, ctx: Ctx, expected: Type?) -> Type
         _ => false
       if not sliceable
         err("range slicing works on a string, array, List, slice_f32, or slice_f64", expr.span)
-      let is_array = if let Array(_, _) = object then true else false
+      let is_array = object is Array
       if expr.c == None and not is_array
         err("this slice needs an end: s[a..b]", expr.span)
       mut bad = type_of(expr.b ?? expr, env, ctx) != Type.I32
@@ -782,11 +774,10 @@ fn first_few(names: List[string]) -> string
 
 pub fn no_field(name: string, t: Type, ctx: Ctx) -> string
   mut hint = member_hint(name, t, ctx)
-  if hint.len == 0
-    if let Struct(s) = t
-      let names = visible_fields(ctx.structs.find(s), ctx).map(fn(f) => f.name).filter(fn(n) => not n.starts_with("_"))
-      if names.len > 0
-        hint = "; it has \{first_few(names)}"
+  if hint.len == 0 and let Struct(s) = t
+    let names = visible_fields(ctx.structs.find(s), ctx).map(.name).filter(fn(n) => not n.starts_with("_"))
+    if names.len > 0
+      hint = "; it has \{first_few(names)}"
   "no field '\{name}' on \{type_name(t)}\{hint}"
 
 fn check_ident(expr: Node, env: Env, ctx: Ctx, expected: Type?) -> Type
@@ -932,9 +923,8 @@ fn spread_element(e: Node, want: Type?, env: Env, ctx: Ctx) -> Type
   let t = type_of(e.expr(), env, ctx, hint)
   if let Array(element, _) = t
     return element
-  if template_name(t, ctx) in ["$std.List", "$std.Set"]
-    if let Struct(name) = t
-      return ctx.struct_of(name).type_args[0]
+  if template_name(t, ctx) in ["$std.List", "$std.Set"] and let Struct(name) = t
+    return ctx.struct_of(name).type_args[0]
   if t == Type.Struct("$std.Range")
     return Type.I32
   err("..xs in a list takes a List, an array, a Set or a range, not \{type_name(t)}", e.expr().span)
@@ -978,17 +968,15 @@ fn check_struct_new(expr: Node, env: Env, ctx: Ctx, expected: Type?) -> Type
     mut fits = false
     if let fb = from_base
       fits = fb.name == found.name
-      if found.generic
-        if let t = fb.template
-          fits = fits or t.name == found.name
+      if found.generic and let t = fb.template
+        fits = fits or t.name == found.name
     if not fits
       err("..\{base_label(expr)} copies a \{if found.short_name.len > 0 then found.short_name else found.name}, but it is \{type_name(base_t)}", span_or(expr.span2, expr.span))
   mut s = found
   if base != None
     s = from_base ?? found
-  elif found.generic
-    if let Struct(inst) = struct_instance(found, expr, env, ctx, expected)
-      s = ctx.struct_of(inst)
+  elif found.generic and let Struct(inst) = struct_instance(found, expr, env, ctx, expected)
+    s = ctx.struct_of(inst)
   let short = if s.short_name.len > 0 then s.short_name else s.name
   if expr.type_args != None and not found.generic
     err("\{found.short_name} takes no type arguments", expr.span)
@@ -1137,16 +1125,15 @@ fn check_field_at(expr: Node, env: Env, ctx: Ctx, expected: Type?) -> Type
 
 fn check_member(expr: Node, env: Env, ctx: Ctx, expected: Type?) -> Type
   mut variant = variant_ref(expr, env, ctx)
-  if let v = variant
-    if let tpl = v.template
-      if v.fields.len > 0
-        let names = List[string]()
-        for f in v.fields
-          names.push(f.name)
-        err("\{tpl.short_name}.\{expr.name} carries values: write \{expr.name}(\{names.join(", ")})", expr.span)
-      let concrete = concrete_variant(v, [], env, ctx, expected)
-      expr.vref = concrete
-      variant = concrete
+  if let v = variant and let tpl = v.template
+    if v.fields.len > 0
+      let names = List[string]()
+      for f in v.fields
+        names.push(f.name)
+      err("\{tpl.short_name}.\{expr.name} carries values: write \{expr.name}(\{names.join(", ")})", expr.span)
+    let concrete = concrete_variant(v, [], env, ctx, expected)
+    expr.vref = concrete
+    variant = concrete
   if let v = variant
     let def = v.def ?? ctx.struct_of(v.name)
     if let vi = v.variant and vi.fields.len > 0
@@ -1157,16 +1144,15 @@ fn check_member(expr: Node, env: Env, ctx: Ctx, expected: Type?) -> Type
     expr.member_of = def.short_name
     return enum_type(v.name, ctx)
   let obj = expr.object()
-  if obj.kind == K.Ident
-    if let m = module_record(obj.name, env, ctx)
-      let hit = visible_member(m, expr.name, ctx, expr.span)
-      match hit
-        NoHit => err("'\{m.name}' has no '\{expr.name}'", expr.span)
-        Const(c) => return c.ty
-        Var(v) => return v.ty
-        Func(f) => return function_value_type(f, "\{m.name}.\{expr.name}", expr.span)
-        _ => pass
-      err("'\{m.name}.\{expr.name}' is a type, not a value", expr.span)
+  if obj.kind == K.Ident and let m = module_record(obj.name, env, ctx)
+    let hit = visible_member(m, expr.name, ctx, expr.span)
+    match hit
+      NoHit => err("'\{m.name}' has no '\{expr.name}'", expr.span)
+      Const(c) => return c.ty
+      Var(v) => return v.ty
+      Func(f) => return function_value_type(f, "\{m.name}.\{expr.name}", expr.span)
+      _ => pass
+    err("'\{m.name}.\{expr.name}' is a type, not a value", expr.span)
   let obj_t = type_of(obj, env, ctx)
   if is_nullable(obj_t)
     err("dereference nullable with if let or ?? first", expr.span)
@@ -1185,11 +1171,10 @@ fn check_member(expr: Node, env: Env, ctx: Ctx, expected: Type?) -> Type
       if expr.name == "len"
         return Type.I32
     _ => pass
-  if let Slice(_, _) = obj_t and expr.name == "offset"
+  if obj_t is Slice and expr.name == "offset"
     return Type.I32
-  if obj_t == Type.Str
-    if let table = ctx.methods.find("string") and table.has(expr.name)
-      err("'\{expr.name}' is a method; call it with parentheses", expr.span)
+  if obj_t == Type.Str and let table = ctx.methods.find("string") and table.has(expr.name)
+    err("'\{expr.name}' is a method; call it with parentheses", expr.span)
   let Struct(sname) = obj_t else
     err("\{type_name(obj_t)} has no field '\{expr.name}'\{member_hint(expr.name, obj_t, ctx)}", expr.span)
     return Type.Void
@@ -1199,9 +1184,8 @@ fn check_member(expr: Node, env: Env, ctx: Ctx, expected: Type?) -> Type
   for f in fields
     if f.name == expr.name and field == None
       field = f
-  if field == None
-    if let table = ctx.methods.find(sname) and table.has(expr.name)
-      err("'\{expr.name}' is a method; call it with parentheses", expr.span)
+  if field == None and let table = ctx.methods.find(sname) and table.has(expr.name)
+    err("'\{expr.name}' is a method; call it with parentheses", expr.span)
   if field == None and not library_struct(s, ctx) and private_field(s, expr.name, ctx) and expr.name in field_names(s.fields)
     err(private_message(s, expr.name), expr.span)
   let fi = field else
@@ -1220,16 +1204,15 @@ pub fn all_digits(s: string) -> bool
 
 fn check_index_expr(expr: Node, env: Env, ctx: Ctx, expected: Type?) -> Type
   let obj = expr.object()
-  if obj.kind == K.Ident and obj.type_args == None
-    if let as_type = type_from_expr(expr.index())
-      # largest[Point]: a type given to a generic function, not an index.
-      if let Func(f) = lookup_name(obj.name, env, ctx) and f.generic
-        index_to_type_args(expr, as_type)
-        return type_of(expr, env, ctx, expected)
+  if obj.kind == K.Ident and obj.type_args == None and let as_type = type_from_expr(expr.index())
+    # largest[Point]: a type given to a generic function, not an index.
+    if let Func(f) = lookup_name(obj.name, env, ctx) and f.generic
+      index_to_type_args(expr, as_type)
+      return type_of(expr, env, ctx, expected)
   let obj_t = type_of(obj, env, ctx)
   if is_nullable(obj_t) or option_arg(obj_t, ctx) != None
     err("index through nullable requires if let or ??. Unwrap it or provide a fallback before indexing.", expr.span)
-  let is_struct = if let Struct(_) = obj_t then true else false
+  let is_struct = obj_t is Struct
   if not is_struct
     check_index(expr.index(), env, ctx)
   match obj_t
@@ -1303,7 +1286,7 @@ fn check_func_call(expr: Node, template: FuncInfo, receiver: Node?, env: Env, ct
     let hint: Type? = if literal_arg(args[0]) then (if is_int(convert) then convert else Type.I64) else None
     let from = type_of(args[0], env, ctx, hint)
     # i32(color): a plain enum's variant number.
-    if let Enum(_) = from and is_int(convert)
+    if from is Enum and is_int(convert)
       return convert
     if not is_numeric(from)
       err("\{name}(...) converts a number, not \{type_name(from)}", args[0].span)
@@ -1315,9 +1298,8 @@ fn check_func_call(expr: Node, template: FuncInfo, receiver: Node?, env: Env, ct
     let loads = if let spec = f.simd then spec.loads else false
     if ((f.arena.len > 0 and not f.named) or (loads and ctx.memories.len == 0)) and ctx.main_memory == None
       err("\{name} requires a top-level `memory N` declaration", expr.span)
-    if f.arena.len > 0 and not f.named
-      if let m = ctx.main_memory and m.wide
-        err("\{name}: the arena and slices hold 32-bit offsets, so a memory64 main memory has neither; use load_* and store_* with i64 addresses", expr.span)
+    if f.arena.len > 0 and not f.named and let m = ctx.main_memory and m.wide
+      err("\{name}: the arena and slices hold 32-bit offsets, so a memory64 main memory has neither; use load_* and store_* with i64 addresses", expr.span)
   elif kind == "hash"
     if args.len != 1
       err("hash takes one value", expr.span)
@@ -1480,16 +1462,15 @@ fn check_func_call(expr: Node, template: FuncInfo, receiver: Node?, env: Env, ct
   f.ret ?? Type.Void
 
 fn is_slice(t: Type) -> bool
-  if let Slice(_, _) = t
+  if t is Slice
     return true
   false
 
 # A load or store takes any slice of its lane type, signed or not.
 fn fits_simd(f: FuncInfo, at: Type, i: i32) -> bool
   let spec = f.simd else return false
-  if i == 0 and spec.slices.len > 0
-    if let Slice(storage, _) = at and storage in spec.slices
-      return true
+  if i == 0 and spec.slices.len > 0 and let Slice(storage, _) = at and storage in spec.slices
+    return true
   spec.any_vector and is_vector(at)
 
 # store_u32(p, -1): a u32 or u64 slot takes a signed value too, except a

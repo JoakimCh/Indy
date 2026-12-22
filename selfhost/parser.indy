@@ -2,7 +2,7 @@
 # the tree of ast.indy. Each parse function gives null when it fails, and `?`
 # passes that up: the first error of an item is kept in the Parser.
 from lexer import Kind, Tokens, lex, lex_from
-from ast import Span, span_of, span_line, span_col, Type, Format, Part, Param, Arm, Pattern, Expr, Block, ForHeader, Stmt, Bound, FnDef, FieldDef, Variant, InterfaceMethod, StructDef, TypeAlias, ConstDef, VarDef, MemoryDef, Import, Items, Module, stmt_span
+from ast import *
 
 # How deeply code may nest: brackets, operators in a row, a chain of calls
 # or members, blocks, elif branches, patterns and types each count one
@@ -381,9 +381,7 @@ fn is_literal_default(e: Expr) -> bool
     _ => false
 
 fn is_text(p: Part) -> bool
-  match p
-    Text(_) => true
-    _ => false
+  p is Text
 
 fn is_number_literal(e: Expr) -> bool
   match e
@@ -701,9 +699,8 @@ fn Parser.parse_args(self) -> List[Expr]?
 
 # Type(..base, field: value): the copied value goes in base.
 fn struct_new(name: string, args: List[Expr], type_args: List[Type]?, s: Span) -> Expr
-  if args.len > 0
-    if let Expr.SpreadArg(value, at) = args[0]
-      return Expr.StructNew(name, args[1..], type_args, value, at, s)
+  if args.len > 0 and let Expr.SpreadArg(value, at) = args[0]
+    return Expr.StructNew(name, args[1..], type_args, value, at, s)
   Expr.StructNew(name, args, type_args, null, 0, s)
 
 # f(..x) is not a call: only a struct's name takes a value to copy.
@@ -859,7 +856,7 @@ fn Parser.parse_primary(self) -> Expr?
   if kind == Kind.IDENT
     return self.parse_name()
   if kind == Kind.DOT and self.next_is(Kind.IDENT)
-    # .name: fn(x) => x.name, with all that follows the name.
+    # .name: .name, with all that follows the name.
     let s = self.span(k + 1)
     let params = List[Param]()
     params.push(Param(IT, null, span: s))
@@ -1432,9 +1429,8 @@ fn leaves_stmt(st: Stmt) -> bool
   match st
     Return(_, _), Break(_, _, _), Continue(_, _, _) => true
     ExprStmt(e, _)
-      if let Call(callee, _, _, _) = e
-        if let Ident(name, _, _) = callee
-          return name == "panic"
+      if let Call(callee, _, _, _) = e and let Ident(name, _, _) = callee
+        return name == "panic"
       false
     If(_, yes, no, _) => leaves(yes) and leaves_else(no)
     IfLet(_, _, yes, no, _) => leaves(yes) and leaves_else(no)
@@ -1548,9 +1544,7 @@ fn let_binds(p: LetPattern, name: string) -> bool
     Struct(_, parts, _) => parts.any(fn(q) => let_binds(q, name))
 
 fn is_let_name(p: LetPattern) -> bool
-  match p
-    Name(_, _) => true
-    _ => false
+  p is Name
 
 # Whether a let or for pattern starts here: (a, b) or Point(x, y).
 fn Parser.at_let_pattern(self) -> bool
@@ -1892,9 +1886,8 @@ fn Parser.if_let_stmt(self, start: i32) -> Stmt?
 
 # An elif after an if let, which is an if, as the block the if let's else is.
 fn as_body(chain: Stmt?) -> Stmt?
-  if let st = chain
-    if let If(_, _, _, _) = st
-      return Stmt.Body(block_of(st))
+  if let st = chain and st is If
+    return Stmt.Body(block_of(st))
   chain
 
 # The else chain of the if at start, one level deeper, and whether it

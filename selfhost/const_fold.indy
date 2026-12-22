@@ -99,7 +99,7 @@ fn Folder.evaluate(self, expr: Expr, want: Type?, tuples: bool) -> Folded
       if self.failed()
         return nothing()
       if let h = hit
-        if let Tuple(_) = h.ty and not tuples
+        if h.ty is Tuple and not tuples
           return self.fail("a const can only use literals and other consts", span)
         return Folded(h.ty, h.value)
       self.fail("a const can only use literals and other consts", span)
@@ -110,9 +110,8 @@ fn Folder.evaluate(self, expr: Expr, want: Type?, tuples: bool) -> Folded
     _ => self.cannot(expr.span, tuples)
 
 fn want_part(want: Type?, i: i32) -> Type?
-  if let w = want
-    if let Tuple(wanted) = w and i < wanted.len
-      return wanted[i]
+  if let w = want and let Tuple(wanted) = w and i < wanted.len
+    return wanted[i]
   None
 
 fn Folder.cannot(self, span: Span, tuples: bool) -> Folded
@@ -121,13 +120,12 @@ fn Folder.cannot(self, span: Span, tuples: bool) -> Folded
 
 fn Folder.unary(self, op: string, inner: Expr, span: Span, want: Type?) -> Folded
   mut number = inner
-  if op == "-"
-    if let Int(value, written, s) = inner
-      let t = if let w = want then (if is_int(w) then w else Type.I32) else Type.I32
-      let misfit = literal_misfit(value, written, t, true)
-      if misfit.len > 0
-        return self.fail(misfit, s)
-      number = Expr.Int(value, "x", s)
+  if op == "-" and let Int(value, written, s) = inner
+    let t = if let w = want then (if is_int(w) then w else Type.I32) else Type.I32
+    let misfit = literal_misfit(value, written, t, true)
+    if misfit.len > 0
+      return self.fail(misfit, s)
+    number = Expr.Int(value, "x", s)
   let a = self.evaluate(number, want, false)
   if self.failed()
     return nothing()
@@ -136,9 +134,8 @@ fn Folder.unary(self, op: string, inner: Expr, span: Span, want: Type?) -> Folde
       return self.fail("not expects a bool, got \{type_name(a.ty)}", span)
     if let Bool(v) = a.value
       return Folded(a.ty, Value.Bool(not v))
-  if op == "-" and is_float(a.ty)
-    if let Float(v) = a.value
-      return Folded(a.ty, Value.Float(-v), a.literal)
+  if op == "-" and is_float(a.ty) and let Float(v) = a.value
+    return Folded(a.ty, Value.Float(-v), a.literal)
   if not is_int(a.ty)
     return self.fail("\{op} expects a number", span)
   let x = int_of(a)
@@ -199,9 +196,8 @@ fn Folder.binary(self, op: string, left: Expr, right: Expr, span: Span, want: Ty
   if t == Type.Str
     if op != "+"
       return self.fail("\{op} does not work on strings", span)
-    if let Str(x) = a.value
-      if let Str(y) = b.value
-        return Folded(t, Value.Str(x + y))
+    if let Str(x) = a.value and let Str(y) = b.value
+      return Folded(t, Value.Str(x + y))
   if is_float(t)
     if op not in ["+", "-", "*", "/", "%"]
       return self.fail("\{op} does not work on \{type_name(t)}", span)

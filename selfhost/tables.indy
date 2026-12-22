@@ -5,7 +5,7 @@
 # map of names its module knows (link.indy).
 from ast import Span, Expr, FnDef, StructDef, InterfaceMethod, Bound
 import ast
-from types import Type, type_name, type_key, type_equals, set_null_rep, has_null_rep, is_ref_type, as_nullable, can_be_nullable, is_numeric
+from types import *
 from simd import SimdSpec
 from suggest import did_you_mean, foreign_type
 
@@ -104,18 +104,16 @@ fn Tables.bad(self, message: string, span: Span) -> Type
 pub fn Tables.full_name(self, name: string, mod_name: string) -> string
   if name.contains(".")
     return name
-  if let known = self.known.find(mod_name)
-    if let full = known.find(name)
-      return full
+  if let known = self.known.find(mod_name) and let full = known.find(name)
+    return full
   name
 
 # What to add to the error for a name that is not known, when two modules
 # imported with * have it.
 pub fn Tables.clash(self, name: string, mod_name: string) -> string
-  if let names = self.clashes.find(mod_name)
-    if let two = names.find(name)
-      let first = two.split(" ")[0]
-      return "; \{two} both have it: write \{first}.\{name}, or import it by name"
+  if let names = self.clashes.find(mod_name) and let two = names.find(name)
+    let first = two.split(" ")[0]
+    return "; \{two} both have it: write \{first}.\{name}, or import it by name"
   ""
 
 fn builtin_type_names() -> List[string]
@@ -184,9 +182,8 @@ pub fn Tables.resolve(self, node: ast.Type, mod_name: string, scope: Map[string,
       Type.Tuple(es)
 
 fn Tables.resolve_named(self, name: string, args: List[ast.Type], span: Span, mod_name: string, scope: Map[string, Type]?) -> Type
-  if let s = scope
-    if let t = s.find(name)
-      return t
+  if let s = scope and let t = s.find(name)
+    return t
   if let t = self.aliases.find(name)
     return t
   match name
@@ -286,10 +283,9 @@ pub fn Tables.instantiate(self, def: StructInfo, args: List[Type], at: Span) -> 
   let via = if let o = origin then o.name else ""
   if let bounds = def.bounds
     self.bound_checks.push(BoundCheck(bounds, def.type_params, args, span, def.short_name, via))
-  if def.name == "$std.Map"
-    if let Struct(key_name) = key and not self.is_enum_struct(key_name)
-      let key_bound = Bound("K", [ast.Type.Named("$std.Key", [], 0)])
-      self.bound_checks.push(BoundCheck([key_bound], def.type_params, args, span, "Map", via))
+  if def.name == "$std.Map" and let Struct(key_name) = key and not self.is_enum_struct(key_name)
+    let key_bound = Bound("K", [ast.Type.Named("$std.Key", [], 0)])
+    self.bound_checks.push(BoundCheck([key_bound], def.type_params, args, span, "Map", via))
   let saved = self.origin
   if from_library and origin == null
     self.origin = Origin(span, "\{def.short_name}[\{label}]")
@@ -388,6 +384,6 @@ pub fn layout_enum(def: StructInfo)
 fn storage_of(t: Type) -> Type
   if is_ref_type(t)
     return as_nullable(t)
-  if let Tuple(_) = t
+  if t is Tuple
     return as_nullable(t)
   t

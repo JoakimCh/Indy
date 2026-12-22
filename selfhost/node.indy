@@ -7,7 +7,7 @@
 #
 # A node keeps its children in slots a to c and its lists in list and
 # list2; the accessors below name them.
-from ast import Span, Expr, Stmt, Block, Pattern, Part, Arm, Param, Format, ForHeader, FnDef
+from ast import *
 import ast
 from types import Type
 from tables import StructInfo, VariantInfo

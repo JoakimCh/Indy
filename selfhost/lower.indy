@@ -1,14 +1,17 @@
 # Lowering: each function checked and made into Wasm instructions, and the
 # module around them.
 from ast import Span
-from types import Type, type_name, flat_types, is_wide, wasm_kind, kind_name, as_nullable, ref_needs_init, unwrap_nullable, repr_type, is_nullable
+from types import *
 from ir import Ins, Func, Local, Import
 import ins
 from node import Node, K, make
-from ctx import Ctx, Note, Env, FnNode, CheckError, Target, err, attempt, rethrow
+from ctx import *
 from builtins import FuncInfo
 from state import St, Tools, LocalInfo, LoopInfo, InlineReturn, InlineLambda, Scope, TailPlan
-from emit_expr import emit_expr, captured_mut_names, add_value_local, set_value_local, unbox_tuple, func_params, func_ret, lambda_block
+from emit_expr import (
+  emit_expr, captured_mut_names, add_value_local, set_value_local, unbox_tuple,
+  func_params, func_ret, lambda_block,
+)
 from narrow import narrow_stmt
 from stale import warn_stale
 from emit_stmt import Cx, emit_stmt, plan_tail_recursion, acc_identity, not_mutable
@@ -25,9 +28,8 @@ pub fn param_type(p: Node, ctx: Ctx) -> Type
 pub fn lower_function(f: FnNode, ctx: Ctx, tools: Tools) -> Func
   # A copy of a generic function sees its type parameters as type names.
   mut scope = f.type_scope
-  if let info = ctx.funcs.find(f.name)
-    if let s = info.type_scope
-      scope = s
+  if let info = ctx.funcs.find(f.name) and let s = info.type_scope
+    scope = s
   let Some(s) = scope else return lower_function_body(f, ctx, tools)
   let saved = ctx.scope
   ctx.scope = s
@@ -353,9 +355,8 @@ fn St.bind_value(self, pname: string, pt: Type, arg: Node, name: string, lambda_
     # Never a value: each call of it becomes the lambda's body.
     let index = self.add_local("$\{name}.\{pname}\{self.locals.len}", Type.I32, true, 0)
     mut passed_on: InlineLambda? = None
-    if arg.kind == K.Ident
-      if let l = self.local_index.find(arg.name)
-        passed_on = self.inline_lambdas.find(l)
+    if arg.kind == K.Ident and let l = self.local_index.find(arg.name)
+      passed_on = self.inline_lambdas.find(l)
     self.inline_lambdas[index] = passed_on ?? InlineLambda(arg, pt, self.scope_now())
     bindings.push(Bound(pname, index, pt, false))
     return
@@ -414,7 +415,7 @@ fn boundary_wasm_type(t: Type) -> Type
     _ => t
 
 fn is_func(t: Type) -> bool
-  if let Func(_, _) = unwrap_nullable(repr_type(t))
+  if unwrap_nullable(repr_type(t)) is Func
     return true
   false
 

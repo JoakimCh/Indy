@@ -3,7 +3,7 @@
 # by a constant becomes shifts, and a function that returns a small struct
 # it has just made returns the numbers instead.
 from types import Type, as_nullable, unwrap_nullable, null_rep_inner, ref_needs_init, is_ref_type
-from ops import OP_CALL, OP_REF_FUNC, OP_LOCAL_GET, OP_LOCAL_SET, OP_LOCAL_TEE, OP_BLOCK, OP_LOOP, OP_IF, OP_END, OP_BR, OP_BR_IF, OP_BR_TABLE, OP_RETURN, OP_DROP, OP_STRUCT_NEW, OP_STRUCT_GET, OP_REF_AS_NON_NULL, OP_UNREACHABLE, OP_I32_CONST, OP_I64_CONST, OP_F32_CONST, OP_F64_CONST, OP_REF_NULL, OP_I32_MUL, OP_I64_MUL, OP_I32_ADD, OP_I64_ADD, OP_I32_SUB, OP_I64_SUB, OP_I32_SHL, OP_I64_SHL
+from ops import *
 from ir import Pos, X, Ins, Field, HeapKind, HeapType, Local, Func
 from cleanup import opens, is_local, x_int, x_ints, int_ins, cleanup_function
 
@@ -129,7 +129,7 @@ fn has_loop(body: List[Ins]) -> bool
 fn inlinable(f: Func) -> bool
   if f.body.len == 0 or f.opaque or f.extra_results.len > 0
     return false
-  if let Tuple(_) = f.return_type
+  if f.return_type is Tuple
     return false
   not calls_itself(f) and zero_inits(f.body, f.params.len, f.all_locals, identity(f.all_locals.len)) != null
 
@@ -176,25 +176,24 @@ fn inline_small_functions(functions: List[Func], roots: Set[string], small: bool
           open.push(ins.op)
         elif ins.op == OP_END
           open.pop()
-        if ins.op == OP_CALL and x_name(ins) != caller.name
-          if let callee = candidates.find(x_name(ins))
-            # Each return adds at most one instruction when rewritten.
-            let cost = 2 * callee.body.len + callee.params + 3
-            let in_loop = open.contains(OP_LOOP)
-            # A large body inside a hot loop crowds the loop, and V8 runs it
-            # slower than the call (measured on the AES kernel).
-            let single = callee.single and (callee.body.len <= MAX_CALLEE_INSTRUCTIONS or not in_loop)
-            # A build that favors small code expands a callee that makes the
-            # module smaller, and a small one in a loop.
-            let tiny = callee.body.len <= TINY_CALLEE_INSTRUCTIONS and not has_loop(callee.body)
-            let fits = if small then not callee.loop_only or in_loop else tiny or cost <= growth_left[index]
-            if single or fits
-              let expanded = expand_inline(caller, callee)
-              if not single
-                growth_left[index] -= expanded.len - 1
-              next.extend(expanded)
-              changed = true
-              continue
+        if ins.op == OP_CALL and x_name(ins) != caller.name and let callee = candidates.find(x_name(ins))
+          # Each return adds at most one instruction when rewritten.
+          let cost = 2 * callee.body.len + callee.params + 3
+          let in_loop = open.contains(OP_LOOP)
+          # A large body inside a hot loop crowds the loop, and V8 runs it
+          # slower than the call (measured on the AES kernel).
+          let single = callee.single and (callee.body.len <= MAX_CALLEE_INSTRUCTIONS or not in_loop)
+          # A build that favors small code expands a callee that makes the
+          # module smaller, and a small one in a loop.
+          let tiny = callee.body.len <= TINY_CALLEE_INSTRUCTIONS and not has_loop(callee.body)
+          let fits = if small then not callee.loop_only or in_loop else tiny or cost <= growth_left[index]
+          if single or fits
+            let expanded = expand_inline(caller, callee)
+            if not single
+              growth_left[index] -= expanded.len - 1
+            next.extend(expanded)
+            changed = true
+            continue
         next.push(ins)
       caller.body = next
     if not changed
@@ -212,9 +211,8 @@ fn small_enough(f: Func, sites: CallSites, roots: Set[string]) -> bool
 
 fn waits_for_callees(f: Func, candidates: Map[string, Callee]) -> bool
   for ins in f.body
-    if ins.op == OP_CALL
-      if let c = candidates.find(x_name(ins)) and not c.single
-        return true
+    if ins.op == OP_CALL and let c = candidates.find(x_name(ins)) and not c.single
+      return true
   false
 
 fn expand_inline(caller: Func, callee: Callee) -> List[Ins]
@@ -345,16 +343,14 @@ fn strength_reduce(f: Func)
     let a = body[i]
     if i + 1 < body.len
       let b = body[i + 1]
-      if a.op == OP_I32_CONST and b.op == OP_I32_MUL
-        if let repl = mul_by_const("i32", i64(i32(x_int(a))), s)
-          out.extend(repl)
-          i += 2
-          continue
-      if a.op == OP_I64_CONST and b.op == OP_I64_MUL
-        if let repl = mul_by_const("i64", x_int(a), s)
-          out.extend(repl)
-          i += 2
-          continue
+      if a.op == OP_I32_CONST and b.op == OP_I32_MUL and let repl = mul_by_const("i32", i64(i32(x_int(a))), s)
+        out.extend(repl)
+        i += 2
+        continue
+      if a.op == OP_I64_CONST and b.op == OP_I64_MUL and let repl = mul_by_const("i64", x_int(a), s)
+        out.extend(repl)
+        i += 2
+        continue
     out.push(a)
     i += 1
   f.body = out
@@ -424,7 +420,7 @@ fn untangles(body: List[Ins], ins: Ins, j: i32, n: i32, sets: List[Ins]) -> bool
 fn is_struct_local(t: Type) -> bool
   match t
     Struct(_) => true
-    Nullable(inner) => if let Struct(_) = inner then true else false
+    Nullable(inner) => inner is Struct
     _ => false
 
 struct Info
@@ -624,7 +620,7 @@ fn struct_index(heap_types: List[HeapType], name: string) -> i32
 fn numbers(t: Type) -> bool
   if is_ref_type(t)
     return false
-  if let Tuple(_) = t
+  if t is Tuple
     return false
   true
 

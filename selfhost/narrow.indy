@@ -111,12 +111,11 @@ fn names_it(n: Node, name: string) -> bool
 # Whether code gives name a new value: name = x, (name, y) = pair, name += 1,
 # or f(mut name).
 fn changes(n: Node, name: string) -> bool
-  if n.kind in [K.Assign, K.Update, K.MutArg]
-    if let target = n.a
-      if target.kind == K.TupleLit and target.list.any(fn(t) => t.kind == K.Ident and t.name == name)
-        return true
-      if target.kind == K.Ident and target.name == name
-        return true
+  if n.kind in [K.Assign, K.Update, K.MutArg] and let target = n.a
+    if target.kind == K.TupleLit and target.list.any(fn(t) => t.kind == K.Ident and t.name == name)
+      return true
+    if target.kind == K.Ident and target.name == name
+      return true
   parts(n).any(fn(p) => changes(p, name))
 
 # Whether code has a variable of its own called name, or a lambda that uses

@@ -1,6 +1,6 @@
 # Wasm for enums: variants, tags, patterns in match and if let, equality,
 # and the ? operator.
-from types import Type, type_equals, type_name, is_nullable, is_vector, is_wide, wasm_kind, kind_name, as_nullable, unwrap_nullable, ref_needs_init, is_ref_type, has_null_rep, null_rep_of
+from types import *
 from ir import Ins
 import ins
 from node import Node, K, make, VariantRef
@@ -11,7 +11,7 @@ from builtins import FuncInfo
 from check_expr import type_of
 from check_match import is_catch_all, lets_of
 from state import St, Tools
-from emit_expr import add_value_local, boxed_tuple_local, emit_boxed, emit_expr, emit_null, set_value_local, unbox_tuple, struct_name, elements_of, any_catch_all
+from emit_expr import *
 from emit_stmt import emit_return, save_binding, restore_binding, Binding
 from emit_text import emit_str_of_top
 
@@ -37,9 +37,8 @@ pub struct JumpPlan
 pub fn jump_table(arms: List[Node], subject: Type, ctx: Ctx) -> JumpPlan?
   let kind = kind_name(subject)
   mut is_enum = false
-  if kind in ["struct", "enum"]
-    if let def = ctx.structs.find(struct_name(subject))
-      is_enum = def.is_enum()
+  if kind in ["struct", "enum"] and let def = ctx.structs.find(struct_name(subject))
+    is_enum = def.is_enum()
   if not is_enum and subject != Type.I32
     return None
   let first_keys = List[i64]()

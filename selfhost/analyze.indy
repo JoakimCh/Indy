@@ -1,8 +1,12 @@
 # The program's names and types before any code is made: structs, enums,
 # aliases, consts, globals, memories, and every function's signature.
-from ast import Span, Expr, Stmt, Block, FnDef, StructDef, ConstDef, VarDef, MemoryDef, Bound, Param
+from ast import *
 import ast
-from types import Type, type_name, type_equals, is_int, is_numeric, is_wide, literal_misfit, is_vector, wasm_kind, unwrap_nullable, as_nullable, is_ref_type, repr_type, null_rep_inner, conversion_hint
+from types import (
+  Type, type_name, type_equals, is_int, is_numeric, is_wide, literal_misfit, is_vector,
+  wasm_kind, unwrap_nullable, as_nullable, is_ref_type, repr_type, null_rep_inner,
+  conversion_hint,
+)
 from tables import Tables, StructInfo, FieldInfo, VariantInfo, BoundCheck, layout_enum, is_storage, named_view
 from const_fold import Folder, Folded, Value, literal_node, float_value
 from builtins import FuncInfo, ParamInfo, Builtins, builtin_table
@@ -250,7 +254,7 @@ fn ConstFolding.fold_const(self, i: i32) -> Folded?
   if self.active.has(i)
     self.folder.fail("const '\{short_of(c.short_name, c.name)}' depends on itself", c.span)
     return None
-  if let ArrayLit(_, _) = c.init
+  if c.init is ArrayLit
     return None
   self.active.add(i)
   let annotated = if let t = c.ty then self.a.resolve(t, c.module_name) else None
@@ -396,15 +400,15 @@ fn Analysis.type_of_const_init(self, expr: Expr, expected: Type?) -> Type
     Bool(_, _) => return Type.Bool
     Str(parts, span)
       for p in parts
-        if let Interp(_, _) = p
+        if p is Interp
           self.fail("const string cannot interpolate", span)
       return Type.Str
     Null(span) => self.fail("const null needs an explicit type", span)
     Unary(op, inner, span)
       if op == "-"
-        if let Int(_, _, _) = inner
+        if inner is Int
           return if want_int then expected ?? Type.I32 else Type.I32
-        if let Float(_, _) = inner
+        if inner is Float
           return if want_f32 then Type.F32 else Type.F64
       self.fail("const init must be a literal", span)
     _ => self.fail("const init must be a literal", expr.span)
@@ -471,9 +475,8 @@ pub fn is_reserved_global(name: string) -> bool
 # expression, such as dividing by zero, are still reported.
 fn Analysis.needs_runtime_init(self, v: VarDef, folding: ConstFolding) -> bool
   let annotated = if let t = v.ty then self.resolve(t, v.module_name) else None
-  if annotated != null
-    if let Null(_) = v.init
-      return true
+  if annotated != null and v.init is Null
+    return true
   folding.fold(v.init, annotated, v.module_name, false)
   let message = folding.folder.error
   if message.len == 0
@@ -486,7 +489,7 @@ fn Analysis.needs_runtime_init(self, v: VarDef, folding: ConstFolding) -> bool
 
 # The type of a global's init that is a tuple of consts, or None.
 fn tuple_of_consts(v: VarDef, folding: ConstFolding) -> Type?
-  if let TupleLit(_, _) = v.init
+  if v.init is TupleLit
     let (folded, _) = folding.fold(v.init, None, v.module_name, true)
     if folding.folder.failed()
       folding.folder.error = ""
@@ -829,14 +832,12 @@ fn Analysis.add_generics(self, program: Program)
         if not owner_generic
           self.fail("'\{owner_name}' is not a generic struct", f.span)
           return
-      elif owner_generic
-        if let o = owner
-          self.fail("write \{o.short_name}'s type parameters too: fn \{o.short_name}[\{o.type_params.join(", ")}].\{label}[...]", f.span)
-      if let own = f.owner_params
-        if let o = owner
-          let n = o.type_params.len
-          if n != own.len
-            self.fail("\{o.short_name} takes \{n} type parameter\{if n == 1 then "" else "s"}", f.span)
+      elif owner_generic and let o = owner
+        self.fail("write \{o.short_name}'s type parameters too: fn \{o.short_name}[\{o.type_params.join(", ")}].\{label}[...]", f.span)
+      if let own = f.owner_params and let o = owner
+        let n = o.type_params.len
+        if n != own.len
+          self.fail("\{o.short_name} takes \{n} type parameter\{if n == 1 then "" else "s"}", f.span)
       if not self.generic_methods.has(owner_name)
         self.generic_methods[owner_name] = Map()
       let table = self.generic_methods[owner_name]
@@ -865,11 +866,10 @@ fn Analysis.add_function(self, f: FnDef)
     if not names.add(p.name)
       self.fail("duplicate parameter '\{p.name}'", p.span)
     let t = if let written = p.ty then self.tables.resolve(written, mod_name, None) else Type.I32
-    if p.mutable
-      if let Tuple(_) = t
-        self.fail("a mut parameter cannot be a tuple; return the new tuple instead", p.span)
+    if p.mutable and t is Tuple
+      self.fail("a mut parameter cannot be a tuple; return the new tuple instead", p.span)
     params.push(ParamInfo(p.name, t, p.mutable))
-  let has_mut = params.any(fn(p) => p.mutable)
+  let has_mut = params.any(.mutable)
   let ret = if let r = f.result then self.tables.resolve(r, mod_name, None) else Type.Void
   let exported = f.exported or f.short_name == "main" or f.name == "main"
   if has_mut and (exported or f.is_extern)
@@ -881,11 +881,11 @@ fn Analysis.add_function(self, f: FnDef)
     all.push(p.ty ?? Type.Void)
   if exported
     for p in params
-      if let Tuple(_) = p.ty ?? Type.Void
+      if (p.ty ?? Type.Void) is Tuple
         self.fail("'\{label}' is called from JavaScript, so its parameter '\{p.name}' cannot be a tuple; take its values as separate parameters", f.span)
         break
     for t in all
-      if let Slice(_, _) = t
+      if t is Slice
         self.fail("\{type_name(t)} cannot cross the JavaScript boundary directly", f.span)
         break
     for t in all
@@ -909,7 +909,7 @@ fn Analysis.add_function(self, f: FnDef)
   mut crosses = false
   if exported or f.is_extern
     for t in all
-      if let Func(_, _) = unwrap_nullable(repr_type(t))
+      if unwrap_nullable(repr_type(t)) is Func
         crosses = true
   let info = FuncInfo(f.name, params, ret, node: f, is_extern: f.is_extern, is_async: f.is_async, crosses_fn: crosses, import_module: if f.import_module.len > 0 then f.import_module else "env", exported: exported, is_pub: f.is_pub or exported, global_ns: f.global_ns, module_name: f.module_name, short_name: label, method_of: f.method_of, inline: f.is_inline, has_mut: has_mut)
   self.funcs[f.name] = info
@@ -961,7 +961,7 @@ pub fn Analysis.assert_boundary_func(self, t: Type, span: Span)
         return
 
 pub fn Analysis.assert_host_type(self, t: Type, label: string, span: Span)
-  if let Func(_, _) = unwrap_nullable(repr_type(t))
+  if unwrap_nullable(repr_type(t)) is Func
     self.assert_boundary_func(t, span)
     return
   let ok = match t
