@@ -3,9 +3,10 @@ fn size(given: string?) -> i32
   mut n = 0
   if s != null
     n = s.len
-    match n
-      2 => s = null
-      _ => pass
+    if n > 1
+      match n
+        2 => s = null
+        _ => pass
     n += s.len
   n
 

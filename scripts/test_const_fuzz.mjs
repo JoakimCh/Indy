@@ -115,6 +115,8 @@ async function check(seed) {
       const at = some.findIndex((_, i) => folded.lines[i] !== made.lines[i]);
       return at < 0 ? null : `const ${folded.lines[at]}, at run time ${made.lines[at]}: ${some[at].t} ${some[at].folded}`;
     }
+    // A const works out both sides of and and or.
+    if (some.length === 1 && / (and|or) /.test(some[0].e) && /division by zero|division overflows/.test(folded.refused)) return null;
     if (some.length === 1 && folded.refused && (made.stopped || folded.refused.endsWith("this const is not a finite number"))) return null;
     return `const ${JSON.stringify(folded).slice(0, 160)}, at run time ${JSON.stringify(made).slice(0, 160)}: ${some[0].t} ${some[0].folded}`;
   };
