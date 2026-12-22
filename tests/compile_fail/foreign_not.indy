@@ -1,0 +1,4 @@
+fn main()
+  // hello
+  let x = 1
+  let b = !true

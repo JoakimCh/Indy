@@ -167,6 +167,17 @@ fn Tokens.fail(self, message: string, line: i32, col: i32) -> Tokens
   self.error_col = col
   self
 
+# What to write in place of a character other languages use.
+fn foreign_character(c: i32) -> string
+  match c
+    ';' => ": a statement ends with its line, so leave it out"
+    '{', '}' => ": a block is the lines indented under its header, without { }"
+    '!' => ": write not x, and x != y for unequal"
+    '`' => ": text with values in it is \"\\{x} and \\{y}\""
+    '\\' => ": a line goes on by itself inside ( ) and [ ]"
+    '$', '@' => ": it has no meaning in Indy"
+    _ => ""
+
 # Each takes -1, what s.at(i) gives past the end, as no character.
 fn is_digit(c: i32) -> bool
   c in ['0'..='9']
@@ -364,7 +375,7 @@ pub fn lex_from(source: string, first_line: i32, first_col: i32, fragment: bool,
         elif units == 2 and src[start] in [0xD800..=0xDBFF] and src[start + 1] in [0xDC00..=0xDFFF]
           code = ((src[start] - 0xD800) << 10) + (src[start + 1] - 0xDC00) + 0x10000
       if src.at(i) != '\'' or code < 0
-        return t.fail("a character is written like 'a', with one character between single quotes", start_line, start_col)
+        return t.fail("a character is written like 'a', with one character between single quotes; a string is in double quotes", start_line, start_col)
       i += 1
       t.push(Kind.INT, start_line, start_col, i64(code), token_start, i)
       continue
@@ -661,7 +672,7 @@ pub fn lex_from(source: string, first_line: i32, first_col: i32, fragment: bool,
         else
           kind = Kind.CARET
     if kind == Kind.EOF
-      return t.fail("unexpected character '\{src[i..i + 1]}'", start_line, start_col)
+      return t.fail("unexpected character '\{src[i..i + 1]}'\{foreign_character(src.at(i))}", start_line, start_col)
     if kind in [Kind.RPAREN, Kind.RBRACK] and delims.len > 0 and delims.last() == ch
       delims.pop()
     i += width

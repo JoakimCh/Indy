@@ -1,0 +1,4 @@
+class Foo
+  x: i32
+fn main()
+  print(1 if true else 2)

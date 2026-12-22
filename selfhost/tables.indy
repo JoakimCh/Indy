@@ -9,7 +9,7 @@ from ast import Span, Expr, FnDef, StructDef, InterfaceMethod, Bound
 import ast
 from types import Type, type_name, type_key, type_equals, set_null_rep, has_null_rep, is_ref_type, as_nullable, can_be_nullable, is_numeric
 from simd import SimdSpec
-from suggest import did_you_mean
+from suggest import did_you_mean, foreign_type
 
 pub struct FieldInfo
   name: string
@@ -216,7 +216,8 @@ fn Tables.resolve_named(self, name: string, args: List[ast.Type], span: Span, mo
   for _, d in self.structs
     if d.template == null
       known.push(d.short_name)
-  self.bad("unknown type '\{name}'\{did_you_mean(name, known)}", span)
+  let foreign = foreign_type(name)
+  self.bad("unknown type '\{name}'\{if foreign.len > 0 then foreign else did_you_mean(name, known)}", span)
 
 fn Tables.use_struct(self, def: StructInfo, written_args: List[ast.Type], span: Span, mod_name: string, scope: Map[string, Type]?) -> Type
   if def.interface and def.fields.len == 0

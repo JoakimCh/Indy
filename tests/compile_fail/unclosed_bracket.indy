@@ -1,0 +1,6 @@
+fn b() -> i32
+  let xs = [1, 2, 3
+  xs[0]
+
+fn c()
+  print(2)

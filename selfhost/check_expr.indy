@@ -11,7 +11,7 @@ from builtins import FuncInfo, ParamInfo
 from analyze import is_assignable
 from node import Node, K, make, shallow_copy, replace_node, clone_tree, VariantRef, expr_node
 from ctx import Ctx, Note, Env, Hit, Target, err, err_type, attempt, rethrow, lookup_name, module_record, visible_member
-from suggest import did_you_mean, closest
+from suggest import did_you_mean, closest, foreign_name
 from check import option_arg, subscript_as_index, is_plain_literal, struct_instance, fill_args, in_struct_scope, TUPLE_MOST, unordered, hashable, enum_of, enum_type, operator_method, key_methods, index_method, function_value_type, type_from_expr, generic_function_value, no_text_error, can_stringify, method_key, find_method, variant_ref, std_variant_owner, qualify_std_variant, concrete_variant, name_leading_args, field_names, written_field_names, template_name
 from check_match import check_match, covers_or_warns, left_out, unify_branches, match_is_exhaustive, error_conversion, int_op_types, parse_target, check_mut_arg, check_index, lambda_type
 from generics import infer_type_args, instantiate_function
@@ -419,7 +419,7 @@ fn resolve_call(expr: Node, env: Env, ctx: Ctx) -> Target
       let to = old_conversion(callee.name)
       if to.len > 0
         err("'\{callee.name}' is gone: write \{to}(x), which converts from any number type", callee.span)
-      let hint = variant_hint(callee.name, ctx)
+      let hint = foreign_name(callee.name) + variant_hint(callee.name, ctx)
       err("unknown function '\{callee.name}'\{if hint.len > 0 then hint else did_you_mean(callee.name, visible_names(env, ctx))}", callee.span)
   elif callee.kind == K.Member
     if let v = variant_ref(callee, env, ctx)
@@ -817,7 +817,7 @@ fn check_ident(expr: Node, env: Env, ctx: Ctx, expected: Type?) -> Type
   # pass: nothing to do here, unless the program has a pass of its own.
   if hit == Hit.NoHit and expr.name == "pass"
     return Type.Void
-  let hint = variant_hint(expr.name, ctx)
+  let hint = foreign_name(expr.name) + variant_hint(expr.name, ctx)
   err("undefined variable '\{expr.name}'\{if hint.len > 0 then hint else did_you_mean(expr.name, visible_names(env, ctx))}", expr.span)
   Type.Void
 

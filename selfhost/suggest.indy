@@ -68,6 +68,45 @@ pub fn closest(name: string, candidates: List[string]) -> string?
       best_distance = distance
   best
 
+# Types from other languages, and the Indy one.
+pub fn foreign_type(name: string) -> string
+  match name
+    "int", "Int", "integer", "int32", "Integer" => "; Indy's is i32"
+    "long", "Long", "int64", "bigint" => "; Indy's is i64"
+    "uint", "uint32", "usize", "unsigned" => "; Indy's is u32"
+    "uint64" => "; Indy's is u64"
+    "float", "double", "Double", "Float", "number", "float64" => "; Indy's is f64"
+    "float32" => "; Indy's is f32"
+    "str", "String", "text" => "; Indy's is string"
+    "boolean", "Boolean", "Bool" => "; Indy's is bool"
+    "Vec", "list", "Array", "ArrayList", "vector" => "; Indy's is List[T]"
+    "dict", "Dict", "HashMap", "Dictionary", "Record", "map" => "; Indy's is Map[K, V]"
+    "set", "HashSet" => "; Indy's is Set[T]"
+    "Optional", "Maybe" => "; Indy's is T?"
+    "char", "Char", "rune" => "; a character is its number, an i32"
+    "void", "Void", "unit" => "; a function that gives nothing has no -> and type"
+    _ => ""
+
+# What to write for a name other languages have built in.
+pub fn foreign_name(name: string) -> string
+  match name
+    "range" => "; a range is written 0..n, as in for i in 0..n"
+    "int", "parseInt", "parse_int", "atoi", "Integer" => "; i32(x) converts a number, and parse_i32(text) reads one"
+    "float", "parseFloat", "parse_float", "double", "Number" => "; f64(x) converts a number, and parse_f64(text) reads one"
+    "len", "sizeof" => "; a length is a field: xs.len"
+    "String", "string" => "; str(x) gives a value as text"
+    "char" => "; chr(n) gives the character with number n"
+    "console", "System", "fmt" => "; print(x) writes a line"
+    "Math" => "; sqrt, sin, floor and the rest are functions of their own: sqrt(x)"
+    "nil", "undefined", "nullptr", "NULL", "none" => "; a missing value is null"
+    "True", "TRUE" => "; write true"
+    "False", "FALSE" => "; write false"
+    "this" => "; a method's own value is self"
+    "Array", "Vec" => "; a list is List[i32](), or [1, 2].to_list()"
+    "HashMap", "dict", "Dict" => "; a map is Map[string, i32]()"
+    "exit" => "; panic(message) stops the program"
+    _ => ""
+
 # "; did you mean 'x'?" for the closest candidate, or "".
 pub fn did_you_mean(name: string, candidates: List[string]) -> string
   if let hit = closest(name, candidates)
