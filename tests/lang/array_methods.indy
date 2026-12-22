@@ -1,0 +1,19 @@
+const T = [3, 1, 2]
+fn main()
+  let xs = [3, 1, 2]
+  print(xs.map(fn(x) => x * 2))
+  print(xs.filter(fn(x) => x > 1).len)
+  xs.sort()
+  print(xs)
+  xs.reverse()
+  print(xs)
+  xs.sort_by(fn(a, b) => a < b)
+  print(xs.sum() + xs.max())
+  print(T.map(fn(x) => x + 1))
+  print(["b", "a"].any(fn(s) => s == "a"))
+  let ws = ["ccc", "a", "bb"]
+  ws.sort_by_key(fn(s) => s.len)
+  print(ws.join(","))
+  print(xs.contains(3))
+  for i, v in xs.enumerate()
+    print("\{i}")

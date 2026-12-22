@@ -431,7 +431,19 @@ A chain of these runs as one loop when every lambda in it only computes a value:
 
 An `Option` or `Result` of a number is a small struct on the heap, but often it is never made. When a small function returns one and the caller takes it apart straight away, with `match`, `if let`, `?`, or a helper such as `unwrap_or`, the optimizer copies the function into the caller and keeps the tag and the value in locals. A value that is stored, passed on, or returned from a function that is not copied is still made.
 
-`xs.map[string](f)` gives a generic method's types by hand, for when they cannot be worked out, as with a lambda whose body is on its own lines.
+`xs.map[string](f)` gives a generic method's types by hand, for when they cannot be worked out. A lambda whose body is on its own lines gives what it returns, or the value on its last line, when the call asks for one:
+
+```text
+let words = [1, 20].map(fn(n)
+  if n > 9
+    return "many"
+  let next = n + 1
+  "\{next} is next"
+)
+print(words)     # [2 is next, many]
+```
+
+Kept in a variable instead, such a lambda gives nothing unless it says what: `let f = fn(n: i32) -> string`.
 
 ### Recursion
 
@@ -496,7 +508,7 @@ fn main()
 
 This prints `8`, then `skipped: "x" is not an i32`.
 
-It catches everything that stops a program: `panic`, a failed assert, an index out of range, `unwrap` of `None`, a division by zero, too much recursion, and an error thrown by JavaScript code that `f` calls through an `extern fn`. One exception: in a program with an [`extern async fn`](#waiting-for-javascript-extern-async-fn), what Wasm itself stops (an index past the end of an array, a division by zero, too much recursion) goes past `catch_panic` to the host. Nothing is undone when a panic is caught: what `f` changed before it panicked stays changed. `f` must give a value; write `fn() -> i32` and a body if it needs more than one line.
+It catches everything that stops a program: `panic`, a failed assert, an index out of range, `unwrap` of `None`, a division by zero, too much recursion, and an error thrown by JavaScript code that `f` calls through an `extern fn`. One exception: in a program with an [`extern async fn`](#waiting-for-javascript-extern-async-fn), what Wasm itself stops (an index past the end of an array, a division by zero, too much recursion) goes past `catch_panic` to the host. Nothing is undone when a panic is caught: what `f` changed before it panicked stays changed. `f` must give a value, on its last line if it has several.
 
 A panic that nothing catches reaches the host as an `IndyPanic`, and the instance keeps working: the host can call it again. See [HOST.md](HOST.md#default-env).
 
@@ -1253,7 +1265,7 @@ print(ages["Ada"])       # 37
 print(ages)              # {Ada: 37, Linus: 21}
 ```
 
-`List[i32]()` makes an empty list; `List`, `Map` and `Set` take no values in their parentheses. `[1, 2, 3]` makes a list wherever a `List` is expected, so `let xs: List[i32] = [1, 2, 3]` and `total([1, 2])` with `fn total(xs: List[i32])` both work. An array already made becomes a list with `arr.to_list()`, which copies its values, so changing one does not change the other. `xs[i]` and `xs[i] = v` check `i` against `xs.len` and stop the program with a message when it is outside, as an array does.
+`List[i32]()` makes an empty list; `List`, `Map` and `Set` take no values in their parentheses. `[1, 2, 3]` makes a list wherever a `List` is expected, so `let xs: List[i32] = [1, 2, 3]` and `total([1, 2])` with `fn total(xs: List[i32])` both work. An array has the methods of `List` that keep its length, without becoming one: `[3, 1, 2].map(f)`, `arr.sum()`, `arr.sort()`, `arr.contains(x)`. `map`, `filter`, and others that give new values give a `List`. An array already made becomes a list with `arr.to_list()`, which copies its values, so changing one does not change the other. `xs[i]` and `xs[i] = v` check `i` against `xs.len` and stop the program with a message when it is outside, as an array does.
 
 | List | What it does |
 |---|---|
@@ -1428,7 +1440,22 @@ fn Grid.set(self, i: i32, value: i32)
   self.cells[i] = value
 ```
 
-`for x in v` works for a struct with a `len: i32` field and a `get(i: i32)` method.
+`for x in v` works for a struct with a `len: i32` field and a `get(i: i32)` method. It also works for one with a `next(self) -> T?` method, which gives the next value each time and `null` at the end, and for one whose `iter(self)` gives such a struct:
+
+```text
+struct Countdown
+  n: i32
+
+fn Countdown.next(self) -> i32?
+  if self.n == 0
+    return null
+  self.n -= 1
+  self.n + 1
+
+fn main()
+  for n in Countdown(3)
+    print(n)       # 3, 2, 1
+```
 
 ### hash
 
@@ -1649,6 +1676,25 @@ fn biggest[T: Ord](xs: List[T]) -> T    # works for numbers, strings, and Versio
     if x > best
       best = x
   best
+```
+
+Arithmetic works the same way, without an interface. `a + b` calls `a.add(b)` when `a` is a struct or enum of yours with that method, and `-`, `*`, `/`, and `%` call `sub`, `mul`, `div`, and `rem`. `-a` calls `neg`, and `a += b` is `a = a + b`. The other value can have any type; the struct is always the one on the left:
+
+```text
+struct Vec
+  x: f64
+  y: f64
+
+fn Vec.add(self, other: Vec) -> Vec
+  Vec(self.x + other.x, self.y + other.y)
+
+fn Vec.mul(self, k: f64) -> Vec
+  Vec(self.x * k, self.y * k)
+
+fn main()
+  mut at = Vec(1.0, 2.0)
+  at += Vec(0.5, 0.5) * 2.0
+  print(at.x)      # 2
 ```
 
 ```text

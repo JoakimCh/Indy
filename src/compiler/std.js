@@ -440,6 +440,33 @@ pub fn List[T].__with_array(self, xs: T[]) -> List[T]
     self.len = xs.len
   self
 
+# A List around an array itself, not a copy: xs.map(f) on an array. Nothing
+# keeps it, and the methods reached this way never change its length.
+pub fn List[T].__over(self, xs: T[]) -> List[T]
+  self._items = xs
+  self.len = xs.len
+  self
+
+# What a sort did, into the array: a List's sort may end in another one.
+pub fn List[T].__put_back(self, xs: T[])
+  for i in 0..xs.len
+    xs[i] = self._items[i]
+
+pub fn __sort_array[T](xs: T[])
+  let list = List[T]().__over(xs)
+  list.sort()
+  list.__put_back(xs)
+
+pub fn __sort_by_array[T](xs: T[], less: fn(T, T) -> bool)
+  let list = List[T]().__over(xs)
+  list.sort_by(less)
+  list.__put_back(xs)
+
+pub fn __sort_by_key_array[T, K](xs: T[], key: fn(T) -> K)
+  let list = List[T]().__over(xs)
+  list.sort_by_key(key)
+  list.__put_back(xs)
+
 pub fn List[T].pop(self) -> T
   if self.len == 0
     panic("pop from an empty list")

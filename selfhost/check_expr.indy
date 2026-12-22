@@ -250,7 +250,7 @@ fn member_hint(name: string, t: Type, ctx: Ctx) -> string
   if let Array(_, _) = t
     if let table = ctx.generic_methods.find("$std.List")
       if table.has(name)
-        return "; .to_list() copies the array into a List, which has \{name}"
+        return "; an array's length is fixed: .to_list() copies it into a List, which has \{name}"
   ""
 
 # The methods and fields a value of this type has, for a hint.
@@ -310,6 +310,80 @@ fn old_conversion(name: string) -> string
     return to
   ""
 
+# List's methods that change its length: an array's is fixed.
+fn grows(name: string) -> bool
+  name in ["push", "pop", "clear", "truncate", "insert", "remove", "extend", "dedup"]
+
+# xs.map(f) on an array is the List's, on a List around the array itself.
+# sort and its kin write back into the array.
+fn list_method_on_array(expr: Node, element: Type, env: Env, ctx: Ctx) -> bool
+  let callee = expr.callee()
+  let name = callee.name
+  let table = ctx.generic_methods.find("$std.List") else return false
+  if name.starts_with("_") or not table.has(name)
+    return false
+  let span = callee.span
+  let array = callee.object()
+  if grows(name)
+    err("an array has a fixed length, so it has no \{name}; .to_list() copies it into a List, which has", span_or(span, expr.span))
+  if name in ["sort", "sort_by", "sort_by_key", "reverse", "swap", "set"] and array.kind in [K.Ident, K.Member, K.GlobalRef]
+    if let Array(_, fixed) = type_of(array, env, ctx, None)
+      if fixed or is_const(array, env, ctx)
+        err("a const array cannot be changed; .to_list() gives a copy that can", span_or(span, expr.span))
+  if name in ["sort", "sort_by", "sort_by_key"]
+    let args = [array].to_list()
+    args.extend(expr.list)
+    become_call(expr, ident("$std.__\{name}_array", expr.span), args)
+    return true
+  let list = ctx.instantiate(ctx.struct_of("$std.List"), [element].to_list(), expr.span)
+  let Struct(list_name) = list else return false
+  let made = make(K.StructNew, expr.span)
+  made.name = list_name
+  made.internal = true
+  let over = member(made, "__over", expr.span)
+  over.internal = true
+  callee.a = call(over, [array].to_list(), expr.span)
+  true
+
+fn is_const(e: Node, env: Env, ctx: Ctx) -> bool
+  if e.kind != K.Ident
+    return false
+  match lookup_name(e.name, env, ctx)
+    Const(_) => true
+    _ => false
+
+# The method an operator on a value of a type of your own means.
+fn operator_name(op: string) -> string
+  match op
+    "+" => "add"
+    "-" => "sub"
+    "*" => "mul"
+    "/" => "div"
+    "%" => "rem"
+    _ => ""
+
+fn own_type(t: Type, ctx: Ctx) -> bool
+  let Struct(name) = t else return false
+  let s = ctx.structs.find(name) else return false
+  not s.module_name.starts_with("$")
+
+# a + b is a.add(b) when a's type has add(self, other) and gives a value.
+fn own_operator(t: Type, op: string, params: i32, ctx: Ctx) -> string
+  let name = if params == 1 then "neg" else operator_name(op)
+  if name.len == 0 or not own_type(t, ctx)
+    return ""
+  let m = find_method(t, name, ctx, 0) else return ""
+  if m.params.len != params or (m.ret ?? Type.Void) == Type.Void
+    return ""
+  ctx.interface_methods.add(m.name)
+  name
+
+# "; give it add(self, other: Vec) -> Vec" for a type of one's own.
+fn operator_hint(t: Type, op: string, ctx: Ctx) -> string
+  if not own_type(t, ctx)
+    return ""
+  "; \{op} works on a \{type_name(t)} on its left when it has fn \{type_name(t)}.\{operator_name(op)}(self, other: \{type_name(t)}) -> \{type_name(t)}"
+
 fn resolve_call(expr: Node, env: Env, ctx: Ctx) -> Target
   let callee = expr.callee()
   mut hit = Hit.NoHit
@@ -357,6 +431,8 @@ fn resolve_call(expr: Node, env: Env, ctx: Ctx) -> Target
           ctx.note(Note(span_or(callee.span, expr.span), "to_list", signature: "fn \{type_name(t)}.to_list(self) -> \{type_name(list)}"))
           if let Struct(list_name) = list
             array_to_list_call(expr, list_name)
+          return resolve_call(expr, env, ctx)
+        if find_method(t, callee.name, ctx, 0) == None and list_method_on_array(expr, element, env, ctx)
           return resolve_call(expr, env, ctx)
       if let m = find_method(t, callee.name, ctx, span_or(callee.span, expr.span))
         # A library's _methods are its own.
@@ -1336,6 +1412,10 @@ fn check_unary(expr: Node, env: Env, ctx: Ctx, expected: Type?) -> Type
       err("not expects a bool, got \{type_name(t)}", expr.span)
     return Type.Bool
   if expr.op == "-"
+    if own_operator(t, "-", 1, ctx).len > 0
+      become_method_call(expr, expr.expr(), "neg", List[Node]())
+      ctx.expr_types.remove(expr.id)
+      return type_of(expr, env, ctx, expected)
     if not is_numeric(t)
       err("unary - expects a number, got \{type_name(t)}", expr.span)
     # h > -1 with a u32 h compares with 4294967295: almost never meant.
@@ -1450,8 +1530,13 @@ fn check_binary(expr: Node, env: Env, ctx: Ctx, expected: Type?) -> Type
     become_method_call(expr, expr.left(), "concat", [expr.right()].to_list())
     return type_of(expr, env, ctx, expected)
   if op in ["+", "-", "*", "/", "%"]
+    let own = own_operator(lt, op, 2, ctx)
+    if own.len > 0
+      become_method_call(expr, expr.left(), own, [expr.right()].to_list())
+      ctx.expr_types.remove(expr.id)
+      return type_of(expr, env, ctx, expected)
     if not type_equals(lt, rt) or not is_numeric(lt)
-      err("operator \{op} type mismatch: \{type_name(lt)} and \{type_name(rt)}\{conversion_hint(rt, lt)}", expr.span)
+      err("operator \{op} type mismatch: \{type_name(lt)} and \{type_name(rt)}\{conversion_hint(rt, lt)}\{operator_hint(if own_type(lt, ctx) then lt else rt, op, ctx)}", expr.span)
     return lt
   if comparison(op)
     return check_comparison(expr, lt, rt, env, ctx, expected)

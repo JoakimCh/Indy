@@ -323,6 +323,34 @@ fn hold(expr: Node, t: Type, env: Env, st: St) -> Node
   n.name = name
   n
 
+# a += b on a struct is a = a + b, with the place a names worked out once.
+fn update_own(stmt: Node, st: St, cx: Cx) -> bool
+  let env = st.env
+  let target = stmt.target()
+  if stmt.op not in ["+=", "-=", "*=", "/=", "%="] or target.kind not in [K.Ident, K.Member, K.Index, K.GlobalRef]
+    return false
+  if target.kind == K.Index and kind_name(type_of(target.object(), env, st.ctx, None)) == "struct"
+    return false
+  if kind_name(type_of(target, env, st.ctx, None)) != "struct"
+    return false
+  let place = shallow_copy(target)
+  if target.kind == K.Member or target.kind == K.Index
+    # Not a module's variable, mod.x, whose object is no value.
+    if target.kind == K.Index or env.types.has(target.object().name) or target.object().kind != K.Ident
+      place.a = hold(target.object(), type_of(target.object(), env, st.ctx, None), env, st)
+  if target.kind == K.Index
+    place.b = hold(target.index(), type_of(target.index(), env, st.ctx, Type.I32), env, st)
+  place.id = make(K.Missing, 0).id
+  let value = make(K.Binary, stmt.span)
+  value.op = stmt.op[0..1]
+  value.a = place
+  value.b = stmt.b
+  let set = make(K.Assign, stmt.span)
+  set.a = shallow_copy(place)
+  set.b = value
+  emit_assign(set, st, cx)
+  true
+
 pub fn emit_update(stmt: Node, env: Env, st: St)
   let body = st.body
   let ctx = st.ctx
@@ -407,7 +435,8 @@ fn emit_stmt_code(stmt: Node, st: St, cx: Cx) -> bool
     Let => emit_let(stmt, st, cx)
     Update
       subscript_as_index(stmt.target(), env, ctx)
-      emit_update(stmt, env, st)
+      if not update_own(stmt, st, cx)
+        emit_update(stmt, env, st)
     Assign => emit_assign(stmt, st, cx)
     Return
       if let value = stmt.a

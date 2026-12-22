@@ -1,0 +1,4 @@
+struct V
+  x: f64
+fn main()
+  print((V(1.0) + V(2.0)).x)

@@ -12,6 +12,7 @@ from node import Node, K, make
 from ctx import Ctx, Note, Env, Hit, CheckError, err, err_type, attempt, rethrow, guarded, lookup_name
 from check import option_arg, enum_of, can_stringify
 from check_expr import type_of
+from narrow import narrow_stmt
 from node import ErrorConversion
 
 fn span_or(a: Span, b: Span) -> Span
@@ -689,8 +690,84 @@ pub fn lambda_type(expr: Node, env: Env, ctx: Ctx, expected: Type?) -> Type
     else
       ret = vt
   elif ret == None
-    ret = Type.Void
+    # The call around it asks what the lambda gives: its body tells.
+    if want != None and want_ret == Type.Infer
+      ret = block_gives(expr.right().list, true, inner, ctx)
+    ret = ret ?? Type.Void
   Type.Func(types, ret ?? Type.Void)
+
+# What a block of statements gives: the type of a return in it, or, where
+# tail says its last statement is a result, of that. None when it gives
+# nothing, or nothing it can tell. Runs before the body is compiled, so it
+# follows only the names it needs, in a scope of its own.
+fn block_gives(stmts: List[Node], tail: bool, env: Env, ctx: Ctx) -> Type?
+  let scope = Map[string, Type]()
+  for k, v in env.types
+    scope[k] = v
+  let inner = env.with_types(env.return_type, scope)
+  mut i = 0
+  while i < stmts.len
+    narrow_stmt(stmts, i, inner, ctx)
+    let s = stmts[i]
+    let last = tail and i == stmts.len - 1
+    if let t = stmt_gives(s, last, inner, ctx)
+      return Some(t)
+    i += 1
+  None
+
+fn known_type(e: Node, env: Env, ctx: Ctx) -> Type?
+  match attempt(fn() => type_of(e, env, ctx, None))
+    Ok(t) => if t == Type.Void or t == Type.Infer then None else Some(t)
+    Err(error)
+      # A bare null or None: another return may say what is missing.
+      if e.kind == K.NullLit or error.message.starts_with("cannot tell which")
+        return None
+      rethrow(error)
+      None
+
+fn stmt_gives(s: Node, last: bool, env: Env, ctx: Ctx) -> Type?
+  match s.kind
+    Return
+      let e = s.a else return None
+      return known_type(e, env, ctx)
+    ExprStmt
+      return if last then known_type(s.expr(), env, ctx) else None
+    Let
+      let written = if let w = s.ty then attempt(fn() => ctx.resolve(w)).ok() else None
+      let t = written ?? known_type(s.init(), env, ctx) else return None
+      if let names = s.names
+        if let Tuple(parts) = t
+          for j, n in names
+            if j < parts.len
+              env.types[n] = parts[j]
+      else
+        env.types[s.name] = t
+    If
+      if let t = block_gives(s.then_node().list, last, env, ctx)
+        return Some(t)
+      if let no = s.c
+        return block_gives(stmts_in(no), last, env, ctx)
+    IfLet
+      if let t = known_type(s.init(), env, ctx)
+        let value = option_arg(t, ctx) ?? unwrap_nullable(t)
+        let typed = [(s.name, value)].to_list()
+        if let given = with_names(typed, env, fn(e) => block_gives(s.right().list, last, e, ctx))
+          return Some(given)
+      if let no = s.c
+        return block_gives(stmts_in(no), last, env, ctx)
+    Match
+      let subject = known_type(s.subject(), env, ctx) else return None
+      check_match(s, env, ctx)
+      for arm in s.list
+        let body = arm.c else continue
+        if let t = with_arm(arm, subject, env, ctx, fn(e) => block_gives(stmts_in(body), last, e, ctx))
+          return Some(t)
+    While, Block => return block_gives(if s.kind == K.Block then s.list else s.right().list, false, env, ctx)
+    _ => return None
+  None
+
+fn stmts_in(n: Node) -> List[Node]
+  if n.kind == K.Block then n.list else [n].to_list()
 
 # The names a lambda reads from around it, in the order the JavaScript
 # checker meets them (its objects' key order).

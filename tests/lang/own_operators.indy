@@ -1,0 +1,27 @@
+struct V
+  x: f64
+  y: f64
+fn V.add(self, o: V) -> V
+  V(self.x + o.x, self.y + o.y)
+fn V.mul(self, k: f64) -> V
+  V(self.x * k, self.y * k)
+fn V.neg(self) -> V
+  V(-self.x, -self.y)
+fn V.to_str(self) -> string
+  "(\{self.x}, \{self.y})"
+struct Q
+  p: V
+  k: i32 = 0
+fn at(q: Q) -> Q
+  print("once")
+  q
+fn main()
+  mut a = V(1.0, 2.0)
+  a += V(1.0, 1.0) * 2.0
+  print(-a + a * 3.0)
+  let q = Q(a)
+  at(q).p += a
+  print(q.p)
+  let vs = [a, a]
+  vs[1] *= 2.0
+  print(vs[1])

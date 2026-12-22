@@ -1,0 +1,23 @@
+struct Count
+  n: i32
+fn Count.next(self) -> i32?
+  if self.n == 0
+    return null
+  self.n -= 1
+  self.n
+struct Bag
+  n: i32
+fn Bag.iter(self) -> Count
+  Count(self.n)
+fn main()
+  for x in Count(3)
+    if x == 1
+      continue
+    print(x)
+  mut t = 0
+  for a in Bag(4)
+    for b in Bag(3)
+      if b == 0
+        break
+      t += a * b
+  print(t)

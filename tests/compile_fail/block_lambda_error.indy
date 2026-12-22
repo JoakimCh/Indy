@@ -1,0 +1,7 @@
+fn main()
+  let xs: List[i32] = [1, 2]
+  let ys = xs.map(fn(x)
+    let y = x.nope
+    y
+  )
+  print(ys)

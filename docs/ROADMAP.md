@@ -29,6 +29,10 @@ What is planned next, as a checklist. A box is ticked in the commit that finishe
 - [x] **Fourth review, equality and panics.** `==` compares arrays and structs by what they hold, and `same(a, b)` asks whether they are one; `NaN` is one `Map` key; `catch_panic` catches traps too.
 - [x] **Warnings.** A `Result` nobody looks at, a value that goes nowhere, code after `return`, an enum variant a `match` skips, an arm never reached, a struct that can never be made. `pass` says that nothing is to be done.
 - [x] **The playground runs a program in a worker**, so an endless loop leaves the page alone, and a Stop button ends it. A page preview still runs in the page.
+- [x] **List's methods on arrays**: `arr.map(f)`, `arr.sort()`, all but those that change the length.
+- [x] **Operators on your own types**: `add`, `sub`, `mul`, `div`, `rem` and `neg` methods.
+- [x] **Your own iterators in `for`**: `next(self) -> T?`, or `iter(self)`.
+- [x] **A lambda with an indented body** tells a generic call what it gives.
 - [x] **A test for null narrows.** After `if n == null` returns, or inside `if n != null`, `n` is the value itself.
 - [x] **Private fields.** A field named `_x` belongs to its struct's module.
 - [x] **Literals must fit.** `let n: i32 = 3000000000` is an error; hex still gives bits.

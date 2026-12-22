@@ -1,0 +1,46 @@
+fn one()
+  let xs: List[i32] = [1, 2]
+  let ys = xs.map(fn(x)
+    let y = x * 2
+    if y > 2
+      return "big"
+    "\{y}"
+  )
+  print(ys)
+enum Shape
+  Circle(r: f64)
+  Sq(w: f64)
+fn main()
+  one()
+  let xs: List[Shape] = [Shape.Circle(1.0), Shape.Sq(2.0)]
+  let areas = xs.map(fn(s)
+    match s
+      Circle(r)
+        let q = r * r
+        q * 3.0
+      Sq(w)
+        w * w
+  )
+  print(areas)
+  let ps: List[(i32, string)] = [(1, "a"), (2, "b")]
+  print(ps.map(fn(p)
+    let (n, s) = p
+    if n == 1
+      return s.upper()
+    let k: i32? = n
+    if k == null
+      return "no"
+    "\{s}\{k + 1}"
+  ))
+  let r = catch_panic(fn()
+    let x = 4
+    x / 2
+  )
+  print(r)
+  let ws = [3, 1, 2].map(fn(x)
+    mut t = 0
+    for i in 0..x
+      t += i
+    t
+  )
+  print(ws)
