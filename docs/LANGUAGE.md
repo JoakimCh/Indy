@@ -880,7 +880,9 @@ let label = match key
   _ => -1
 ```
 
-A match that gives a value must cover every case, so it needs a `_` arm, or both `true` and `false` for a `bool`, or every variant of an enum; for a tuple, every combination of its values' cases. A match used as a statement may skip cases; then nothing happens when no arm fits. Arms do not fall through.
+A match that gives a value must cover every case, so it needs a `_` arm, or both `true` and `false` for a `bool`, or every variant of an enum; for a tuple, every combination of its values' cases. A match used as a statement may skip cases; then nothing happens when no arm fits. On an enum the compiler [warns](#warnings) of the variants it skips, so that one added later is not forgotten: end with `_ => pass` to say the rest need nothing.
+
+`pass` does nothing. It fills a place that needs a statement, such as an arm or a function still to be written. Arms do not fall through.
 
 A match with three or more arms on an enum, or on `i32` numbers that lie close together, jumps straight to its arm (one Wasm `br_table`) instead of testing the arms in turn, so sixty arms cost about what three do. It does so when no arm has an `if` condition and each arm's patterns are variants that only name their values (`Rect(w, h)`, not `Some(Circle(r))`) or numbers and short ranges; a last `_` or name arm is fine. Any other match tests its arms from the top.
 
@@ -2303,6 +2305,19 @@ A function value that JavaScript calls, such as an event handler, can wait as we
 `export fn` is the opposite direction: JavaScript can call it. `fn main` is exported even without the keyword.
 
 `src/indy-stdlib.js` holds `now_ms`, the time. It is not linked unless the host passes it in; the matching `extern fn` line is in that file as `indyStdlibExterns`. The math is built in (see [Integer builtins](#integer-builtins)). Details and `memViews` are in [HOST.md](HOST.md).
+
+## Warnings
+
+Some code compiles but is likely a mistake. The compiler says so and makes the module anyway: `warning:` on the command line, an underline in the editor.
+
+| Warning | Why |
+|---|---|
+| this Result is not looked at | `save()` on a line of its own hides an error. Use `?` or `match`, or `let _ = save()` to ignore it on purpose. |
+| this value is not used, this comparison does nothing | `x + 1` or `x == 2` on a line of its own. The second was often meant as `x = 2`. |
+| this never runs | Code after `return`, `break`, `continue` or `panic`. |
+| this match does nothing for Green | A `match` on an enum with no arm for that variant. Add one, or `_ => pass`. |
+| this arm is never reached | The arms before it take every value it could. |
+| no Node can be made | A struct whose field needs another of the same struct first. Write `next: Node?`. |
 
 ## Mistakes the compiler names directly
 

@@ -39,6 +39,7 @@ const SUITES = [
   ["memories", "scripts/test_memories.mjs"],
   ["selfhost_build", "scripts/test_selfhost_build.mjs"],
   ["generated", "scripts/test_generated.mjs"],
+  ["warnings", "scripts/test_warnings.mjs"],
   ["host", "scripts/test_host.mjs"],
   ["lsp", "scripts/test_lsp.mjs"],
   ["format", "scripts/test_format.mjs"],

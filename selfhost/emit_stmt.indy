@@ -12,7 +12,7 @@ from builtins import FuncInfo
 from tables import StructInfo
 from check import option_arg, enum_of, subscript_as_index, index_method, NO_VALUE_HINT
 from check_expr import type_of, library_struct, all_digits, store_value_type
-from check_match import check_match, is_catch_all, match_is_exhaustive, free_names, check_index
+from check_match import check_match, covers_or_warns, is_catch_all, free_names, check_index
 from rewrite import become, become_method_call, int_lit
 from suggest import did_you_mean
 from state import St, Tools, LoopInfo, TailPlan
@@ -117,7 +117,6 @@ pub fn assignable_var(target: Node, env: Env, ctx: Ctx) -> VarInfo
 fn no_var(target: Node) -> VarInfo
   err("invalid assignment target", target.span)
   panic("unreachable")
-  no_var(target)
 
 # A place an update reads and writes: worked out once (capture), read
 # (load) and written from a local (store).
@@ -433,6 +432,7 @@ fn emit_stmt_code(stmt: Node, st: St, cx: Cx) -> bool
       if emit_wide_assert_eq(stmt, st, cx)
         return false
       let e = stmt.expr()
+      let written = e.kind
       let t = st.ty(e, if cx.implicit_result then cx.expected_return else None)
       if cx.implicit_result and is_assignable(t, cx.expected_return)
         if emit_tail_return(e, st, cx)
@@ -445,6 +445,8 @@ fn emit_stmt_code(stmt: Node, st: St, cx: Cx) -> bool
       if cx.implicit_result and t != Type.Void
         # The last line gives the function's result, but of another type.
         err("this function gives \{type_name(cx.expected_return)}, but its last line is \{type_name(t)}\{conversion_hint(t, cx.expected_return)}", e.span)
+      if t != Type.Void
+        warn_of_lost_value(e, written, t, ctx)
       st.emit(e, if cx.implicit_result then cx.expected_return else None)
       if let Tuple(es) = t
         for _ in 0..es.len
@@ -495,6 +497,19 @@ fn emit_stmt_code(stmt: Node, st: St, cx: Cx) -> bool
     Block => return st.check_block(stmt, cx.expected_return, List[string](), cx.implicit_result)
     _ => err("unknown stmt \{stmt.kind}", stmt.span)
   false
+
+# A line whose value goes nowhere: an error nobody looks at, or a line that
+# does nothing.
+fn warn_of_lost_value(e: Node, written: K, t: Type, ctx: Ctx)
+  if let def = enum_of(t, ctx)
+    if let template = def.template
+      if template.name == "$std.Result"
+        ctx.warn("this Result is not looked at, so an error in it goes unseen: use ? or match, or let _ = ... to ignore it", e.span)
+        return
+  match written
+    Binary, In, Unary, Ident, Member, Index, SliceRange, IntLit, FloatLit, BoolLit, StringLit, Interp, ArrayLit, TupleLit, Lambda, StructNew
+      ctx.warn(if written == K.Binary and e.op == "==" then "this comparison does nothing; to store a value, write =" else "this value is not used", e.span)
+    _ => return
 
 fn forget(hoisted: List[i32], st: St)
   for id in hoisted
@@ -784,7 +799,7 @@ fn emit_match(stmt: Node, st: St, cx: Cx) -> bool
     let all = Flag(true)
     # (Every arm is emitted, whatever the ones before did.)
     emit_jump_match(plan, tmp, subject, None, st, fn(arm) => arm_block(arm, tmp, subject, st, cx, all))
-    return all.on and match_is_exhaustive(stmt.list, subject, ctx)
+    return covers_or_warns(stmt, subject, ctx) and all.on
   body.push(ins.block(None))
   st.push_label("match")
   let all = Flag(true)
@@ -803,7 +818,7 @@ fn emit_match(stmt: Node, st: St, cx: Cx) -> bool
     st.pop_label()
   body.push(ins.end())
   st.pop_label()
-  all.on and match_is_exhaustive(stmt.list, subject, ctx)
+  covers_or_warns(stmt, subject, ctx) and all.on
 
 pub struct Flag
   on: bool

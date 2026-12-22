@@ -23,7 +23,6 @@ pub fn op(name: string) -> Ins
 
 fn no_form(name: string) -> Ins
   panic("\{name} needs immediates")
-  Ins(0)
 
 pub fn get(index: i32) -> Ins
   Ins(OP_LOCAL_GET, index)

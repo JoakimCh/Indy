@@ -1,0 +1,139 @@
+#!/usr/bin/env node
+/**
+ * What compiles but is likely a mistake: the warnings a program gives, each
+ * at its line, and once however the program is built. No test, example or
+ * library file has one, apart from those listed.
+ */
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { compile } from "../src/indy.js";
+
+const root = fileURLToPath(new URL("..", import.meta.url));
+
+/** The program's warnings are these: [line, pattern]. */
+function warns(what, source, expected) {
+  for (const optimize of [false, true, "size"]) {
+    const { warnings } = compile(source, { optimize, tests: true });
+    const got = warnings.map((w) => `${w.line}: ${w.message}`);
+    assert.equal(got.length, expected.length, `${what}: ${JSON.stringify(got)}`);
+    for (const [i, [line, pattern]] of expected.entries()) {
+      assert.equal(warnings[i].line, line, `${what}: ${got[i]}`);
+      assert.match(warnings[i].message, pattern, what);
+    }
+  }
+}
+
+const enums = `enum Color
+  Red
+  Green
+  Blue
+`;
+
+warns("a Result nobody looks at", `fn save() -> Result[i32, string]
+  Err("full")
+fn main()
+  save()
+  let _ = save()
+  if let Ok(n) = save()
+    print(n)
+`, [[4, /this Result is not looked at/]]);
+warns("a value that goes nowhere", `fn main()
+  mut x = 1
+  x == 2
+  x + 1
+  [x]
+  x
+  let xs = [1].to_list()
+  xs.pop()
+  x = 3
+  print(x)
+`, [[3, /comparison does nothing; to store a value, write =/], [4, /value is not used/], [5, /value is not used/], [6, /value is not used/]]);
+warns("code that never runs", `fn f(n: i32) -> i32
+  return n
+  print(1)
+  print(2)
+fn main()
+  for i in 0..3
+    if i == 1
+      continue
+      print(i)
+    print(f(i))
+  panic("end")
+  print(3)
+`, [[3, /never runs/], [9, /never runs/], [12, /never runs/], [4, /never runs/]].sort((a, b) => a[0] - b[0]));
+warns("a match that skips a variant", `${enums}fn main()
+  let c = Color.Red
+  match c
+    Red => print("red")
+  match c
+    Red => print("red")
+    _ => pass
+  match c
+    Red, Green => print("red")
+    Blue => pass
+`, [[7, /does nothing for Green, Blue; add an arm, or _/]]);
+warns("an arm that is never reached", `${enums}fn name(c: Color) -> string
+  match c
+    Red => "red"
+    Green => "green"
+    Red => "again"
+    Blue => "blue"
+    _ => "other"
+fn main()
+  print(name(Color.Red))
+  match 3
+    1 => print("one")
+    2, 1 => print("two")
+    _ => print("other")
+  match Some(4)
+    Some(n) if n > 5 => print("big")
+    Some(n) => print(n)
+    None => print("none")
+`, [[9, /never reached: an arm before it/], [11, /never reached: the ones before it cover every Color/], [16, /never reached/]]);
+warns("a struct that cannot be made", `struct A
+  b: B
+struct B
+  a: A
+struct Fine
+  next: Fine?
+  all: Fine[]
+fn main()
+  print(1)
+`, [[1, /no A can be made: its field b needs a B, which needs an A/]]);
+warns("a generic function, once for all its copies", `fn show[T](x: T)
+  1 + 1
+  print(x)
+fn main()
+  show(1)
+  show("a")
+`, [[2, /value is not used/]]);
+
+// On an error the warnings are there too.
+assert.throws(() => compile("fn main()\n  1 + 1\n  nope()\n"), (e) => e.errors.length === 1 && e.warnings.length === 1);
+
+// `pass` is a name like any other when the program has one.
+warns("a function named pass", `fn pass(n: i32) -> i32
+  n
+fn main()
+  print(pass(3))
+`, []);
+
+// They do on purpose what a warning is about, or, in selfhost/, cannot use
+// pass, which the compiler in bootstrap/ does not know.
+const ALLOWED = ["tests/lang/function_results.indy", "tests/lang/match_table.indy"];
+const list = execFileSync("git", ["ls-files", "--cached", "--others", "--exclude-standard", "examples/*.indy", "tests/lang/*.indy", "tests/modules/*.indy", "lib/*.indy"], { cwd: root, encoding: "utf8" });
+const found = [];
+for (const file of list.trim().split("\n")) {
+  if (ALLOWED.includes(file)) continue;
+  let warnings;
+  try {
+    ({ warnings } = compile(readFileSync(root + file, "utf8"), { file: root + file, readFile: (p) => readFileSync(p, "utf8"), tests: true, optimize: false }));
+  } catch (e) {
+    warnings = e.warnings ?? [];
+  }
+  for (const w of warnings) found.push(`${file}:${w.line}: ${w.message}`);
+}
+assert.deepEqual(found, [], found.join("\n"));
+console.log("the warnings are as expected");

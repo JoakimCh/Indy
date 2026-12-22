@@ -4,9 +4,10 @@
 from ast import FnDef, span_of, span_file, span_line, span_col, span_end
 from parser import parse
 from link import LinkOptions, link
-from types import reset_types
+from types import Type, reset_types
+from tables import StructInfo
 from analyze import analyze
-from ctx import make_ctx, CheckError, Note, attempt
+from ctx import Ctx, make_ctx, CheckError, Note, attempt
 from lower_module import lower_module
 from assemble import assemble, AssembleOptions, json_string
 from ir import LineMark, Module
@@ -70,6 +71,63 @@ mut made: Module? = None
 mut want_shared: bool = false
 mut want_notes: bool = false
 mut notes: List[Note] = List[Note]()
+mut warnings: List[CheckError] = List[CheckError]()
+
+# Says which structs can never be made, because each needs another of its
+# own kind first. Of a ring of them, the first one says it.
+fn warn_of_endless_structs(ctx: Ctx)
+  let told = Set[string]()
+  for name, s in ctx.structs
+    if s.generic or s.interface or s.variants != None
+      continue
+    let path = List[StructInfo]()
+    if needs(s, name, path, ctx, Set[string]()) and not path.any(fn(p) => told.has(p.name))
+      told.add(name)
+      for p in path
+        told.add(p.name)
+      ctx.warn("no \{s.short_name} can be made: \{chain(s, path)}; make one of the fields optional, with ?", s.span)
+
+fn chain(s: StructInfo, path: List[StructInfo]) -> string
+  let field = field_needing(s, path[0].name)
+  let out = ["its field \{field} needs \{a_name(path[0])}"].to_list()
+  for i in 1..path.len
+    out.push("which needs \{a_name(path[i])}")
+  out.join(", ")
+
+fn a_name(s: StructInfo) -> string
+  let first = s.short_name[0]
+  (if first == 'A' or first == 'E' or first == 'I' or first == 'O' then "an " else "a ") + s.short_name
+
+fn field_needing(s: StructInfo, name: string) -> string
+  for f in s.fields
+    if name in inside(f.ty)
+      return f.name
+  ""
+
+# The structs a value of type t holds whatever its value: itself, or those
+# in a tuple.
+fn inside(t: Type) -> List[string]
+  let out = List[string]()
+  match t
+    Struct(name) => out.push(name)
+    Tuple(es)
+      for e in es
+        out.extend(inside(e))
+    _ => return out
+  out
+
+# Whether making an s takes a struct named goal; path is the way there.
+fn needs(s: StructInfo, goal: string, path: List[StructInfo], ctx: Ctx, seen: Set[string]) -> bool
+  for f in s.fields
+    for name in inside(f.ty)
+      let next = ctx.structs.find(name) else continue
+      if next.variants != None or not (name == goal or seen.add(name))
+        continue
+      path.push(next)
+      if name == goal or needs(next, goal, path, ctx, seen)
+        return true
+      path.pop()
+  false
 
 fn fail(e: CheckError, paths: List[string]) -> i32
   errors = [e].to_list()
@@ -97,6 +155,7 @@ export fn compile_program(source: string, file: string, with_tests: bool, lib_di
   mark_files = List[string]()
   mark_index = Map[string, i32]()
   notes = List[Note]()
+  warnings = List[CheckError]()
   let sharing = want_shared
   let noting = want_notes
   ask(false, false)
@@ -121,6 +180,7 @@ export fn compile_program(source: string, file: string, with_tests: bool, lib_di
   ctx.files = program.files
   if noting
     ctx.notes = notes
+  warn_of_endless_structs(ctx)
   # An error outside any one function stops the whole module.
   let known = List[CheckError]()
   match attempt(fn() => lower_module(program, ctx, optimize > 0, optimize == 2))
@@ -139,6 +199,9 @@ export fn compile_program(source: string, file: string, with_tests: bool, lib_di
         for e in lowered.ir.exports
           exported.push(e.name)
     Err(e) => known.push(e)
+  # In the order of the source, the program's own file first.
+  warnings = ctx.warnings
+  warnings.sort_by(fn(x, y) => x.span < y.span)
   let all = List[CheckError]()
   all.extend(known)
   if has_user_generics(program)
@@ -191,6 +254,15 @@ export fn notes_json() -> string
     elif n.role.len > 0
       text += ",\"decl\":" + json_string(n.role)
     out.push(text + "}")
+  "[\{out.join(",")}]"
+
+# What the last compile warns of: [{ line, col, endCol, file, message }].
+export fn warnings_json() -> string
+  let out = List[string]()
+  for w in warnings
+    let f = span_file(w.span)
+    let file = if f < files.len and files[f].len > 0 then json_string(files[f]) else "null"
+    out.push("{\"line\":\{span_line(w.span)},\"col\":\{span_col(w.span)},\"endCol\":\{span_end(w.span)},\"file\":\{file},\"message\":\{json_string(w.message)}}")
   "[\{out.join(",")}]"
 
 # The names a source declares, or null when it does not parse.

@@ -3,7 +3,7 @@
  * to Wasm, behind plain functions.
  *
  *   const { compile, format } = await loadCompiler(bytes);
- *   const { bytes, sourceMap, neededEnv, exports, tests, wat } = compile(source, options);
+ *   const { bytes, sourceMap, neededEnv, exports, tests, warnings, wat } = compile(source, options);
  *
  * Options for compile:
  * - `file` and `readFile(path)`: the program's own path, and how to read the
@@ -20,7 +20,9 @@
  *
  * `sourceMap` says which line each piece of code came from; it is never
  * inside `bytes`. A mistake in the program throws an IndyError, whose
- * `errors` holds every mistake found.
+ * `errors` holds every mistake found. `warnings`, on the result and on that
+ * error, is what compiles but is likely a mistake: { message, line, col,
+ * endCol, file }.
  */
 import { instantiateIndy } from "../host.js";
 import { STD_SOURCE } from "./std.js";
@@ -107,7 +109,8 @@ function compileWith(indy, source, options, setReader) {
     setReader(null);
   }
   if (options.typeInfo) for (const note of JSON.parse(indy.notes_json())) options.typeInfo.push(note);
-  if (count > 0) throw errorsOf(indy, count);
+  const warnings = JSON.parse(indy.warnings_json());
+  if (count > 0) throw Object.assign(errorsOf(indy, count), { warnings });
   const n = indy.byte_count();
   const bytes = new Uint8Array(n);
   for (let i = 0; i < n; i++) bytes[i] = indy.byte_at(i);
@@ -123,7 +126,7 @@ function compileWith(indy, source, options, setReader) {
   const neededEnv = Array.from({ length: indy.env_count() }, (_, i) => indy.env_name(i));
   const exports = Array.from({ length: indy.export_count() }, (_, i) => indy.export_name(i));
   const tests = options.tests ? Array.from({ length: indy.test_count() }, (_, i) => ({ export: indy.test_export(i), name: indy.test_name(i) })) : [];
-  return { bytes, sourceMap, neededEnv, exports, tests };
+  return { bytes, sourceMap, neededEnv, exports, tests, warnings };
 }
 
 /** The errors of a compile, the first, holding them all. */

@@ -72,7 +72,6 @@ pub fn attempt[T](f: fn() -> T) -> Result[T, CheckError]
         thrown = outer
         return Err(e)
       panic(m)
-      Err(CheckError(m, 0))
 
 # A function as the checker works on it: its parameters and body as
 # nodes, which checking rewrites. A copy of a generic function and a
@@ -178,6 +177,9 @@ pub struct Ctx
   files: List[string] = List[string]()
   # What names turned out to be, for editors, when they asked.
   notes: List[Note]? = None
+  # What compiles but is likely a mistake, each said once.
+  warnings: List[CheckError] = List[CheckError]()
+  warned: Set[string] = Set[string]()
 
 # What a name at a place in the program's own code turned out to be: its
 # type, or for a call its signature with the types filled in. role is
@@ -190,6 +192,12 @@ pub struct Note
   signature: string = ""
   owner: string = ""
   role: string = ""
+
+# Says something about the program's own code, not the library's. Code
+# lowered twice, or into each of its callers, says it once.
+pub fn Ctx.warn(self, message: string, span: Span)
+  if span_line(span) > 0 and span_file(span) != 255 and self.warned.add("\{span} \{message}")
+    self.warnings.push(CheckError(message, span))
 
 pub fn Ctx.note(self, n: Note)
   let notes = self.notes else return
@@ -265,7 +273,6 @@ pub fn Ctx.struct_of(self, name: string) -> StructInfo
 
 fn Ctx.missing_struct(self, name: string) -> StructInfo
   panic("no struct '\{name}'")
-  self.structs["?"]
 
 # What a plain name means: a local, a const, a global, a function or a
 # struct.

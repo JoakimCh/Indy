@@ -297,7 +297,6 @@ pub fn instantiate_function(template: FuncInfo, bindings: Map[string, Type], ctx
 
 fn no_node(f: FuncInfo) -> FnNode
   panic("no tree for '\{f.name}'")
-  FnNode(f.name, f.name, "", None, List[Node](), None, Node(K.Block, 0, 0), 0, None)
 
 # The method name of a struct made from a generic template, made on first
 # use.

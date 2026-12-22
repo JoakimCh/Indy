@@ -99,6 +99,11 @@ try {
   send({ method: "textDocument/didChange", params: { textDocument: { uri, version: 2 }, contentChanges: [{ text: twice }] } });
   assert.deepEqual((await diagnostics).diagnostics.map((d) => d.range.start.line), [9, 13]);
 
+  // What compiles but is likely a mistake is a warning.
+  diagnostics = nextNote("textDocument/publishDiagnostics", uri);
+  send({ method: "textDocument/didChange", params: { textDocument: { uri, version: 2 }, contentChanges: [{ text: source.replace("  print(p.size())", "  p.x == 3") }] } });
+  assert.deepEqual((await diagnostics).diagnostics.map((d) => [d.severity, d.range.start]), [[2, { line: 13, character: 2 }]]);
+
   // Fixed again: the error goes away.
   diagnostics = nextNote("textDocument/publishDiagnostics", uri);
   send({ method: "textDocument/didChange", params: { textDocument: { uri, version: 3 }, contentChanges: [{ text: source }] } });

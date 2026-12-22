@@ -447,7 +447,6 @@ pub fn expr_node(e: Expr) -> Node
       n.raw = i64(count)
       n.raw2 = i64(index)
       return n
-  MISSING
 
 fn two(kind: K, s: Span, x: Expr, y: Expr) -> Node
   let n = make(kind, s)
@@ -530,7 +529,6 @@ pub fn pattern_node(p: Pattern) -> Node
       n.names = [name].to_list()
       n.flag2 = true
       return n
-  MISSING
 
 fn pattern_nodes(ps: List[Pattern]) -> List[Node]
   let out = List[Node]()
@@ -619,7 +617,6 @@ pub fn stmt_node(st: Stmt) -> Node
       n.a = expr_node(subject)
       return n
     Body(b) => return block_node(b)
-  MISSING
 
 fn header_node(h: ForHeader) -> Node
   match h
@@ -636,4 +633,3 @@ fn header_node(h: ForHeader) -> Node
       n.text = index_name ?? ""
       n.flag = index_name != null
       return n
-  MISSING

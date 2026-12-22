@@ -20,6 +20,7 @@ const INDENT_KW = new Set([
   "in",
   "break",
   "continue",
+  "pass",
   "match",
   "true",
   "false",

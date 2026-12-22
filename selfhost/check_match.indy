@@ -47,7 +47,53 @@ pub fn check_match(node: Node, env: Env, ctx: Ctx) -> Type
           err("a pattern that names the value must be the arm's only pattern", arm.span)
     if let guard = arm.a
       with_arm(arm, subject, env, ctx, fn(e: Env) => check_guard(guard, e, ctx))
+  warn_of_dead_arms(node.arms(), subject, ctx)
   subject
+
+# An arm whose every pattern an arm before it takes, or after arms that
+# leave nothing.
+fn warn_of_dead_arms(arms: List[Node], subject: Type, ctx: Ctx)
+  let taken = List[Node]()
+  for i, arm in arms
+    if i > 0 and match_is_exhaustive(arms.slice(0, i), subject, ctx)
+      ctx.warn("this arm is never reached: the ones before it cover every \{type_name(subject)}", arm.span)
+      return
+    for p in arm.list
+      if taken.any(fn(q) => takes_all(q, p))
+        ctx.warn("this pattern is never reached: an arm before it takes the same values", span_or(p.span, arm.span))
+      if arm.a == None
+        taken.push(p)
+
+# Whether pattern q surely takes all that p does.
+fn takes_all(q: Node, p: Node) -> bool
+  if q.kind != p.kind
+    return false
+  match q.kind
+    PInt => q.raw == p.raw
+    PString => q.text == p.text
+    PBool => q.flag == p.flag
+    PVariant => split_last(q.name).1 == split_last(p.name).1 and q.list2.all(fn(x) => bare(x))
+    _ => false
+
+# Whether the match has an arm for every value; says which variants of an
+# enum it passes over in silence.
+pub fn covers_or_warns(node: Node, subject: Type, ctx: Ctx) -> bool
+  if match_is_exhaustive(node.list, subject, ctx)
+    return true
+  let missing = left_out(node.list, subject, ctx)
+  if missing.len > 0
+    let names = if missing.len > 4 then "\{missing.slice(0, 3).join(", ")} and \{missing.len - 3} more" else missing.join(", ")
+    ctx.warn("this match does nothing for \{names}; add an arm, or _ to skip the rest", node.span)
+  false
+
+# The enum variants no arm mentions.
+fn left_out(arms: List[Node], subject: Type, ctx: Ctx) -> List[string]
+  let out = List[string]()
+  let def = enum_of(subject, ctx) else return out
+  for v in def.variants ?? List[VariantInfo]()
+    if not arms.any(fn(arm) => arm.list.any(fn(p) => bare(p) or split_last(p.name).1 == v.name))
+      out.push(v.name)
+  out
 
 fn check_guard(guard: Node, env: Env, ctx: Ctx) -> bool
   if type_of(guard, env, ctx, None) != Type.Bool

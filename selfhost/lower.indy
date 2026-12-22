@@ -194,6 +194,8 @@ pub fn St.check_block(self, block: Node, expected_return: Type, bindings: List[s
   mut terminates = false
   let stmts = block.list
   for i, stmt in stmts
+    if i > 0 and (terminates or stmts[i - 1].kind == K.Break or stmts[i - 1].kind == K.Continue)
+      self.ctx.warn("this never runs: the code before it does not go on", stmt.span)
     let cx = Cx(function_body and i == stmts.len - 1 and expected_return != Type.Void, declared, expected_return)
     if emit_stmt(stmt, self, cx)
       terminates = true

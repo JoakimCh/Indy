@@ -26,7 +26,7 @@ import { identTokens, enclosingItem, declaredIn, callAt, parameterRanges } from 
 const KEYWORDS = [
   "fn", "let", "mut", "const", "struct", "enum", "interface", "type", "if", "elif", "else", "while",
   "for", "in", "by", "match", "return", "break", "continue", "true", "false", "null", "and", "or",
-  "not", "then", "import", "module", "pub", "export", "extern", "inline", "test", "memory", "memory64", "global",
+  "not", "then", "pass", "import", "module", "pub", "export", "extern", "inline", "test", "memory", "memory64", "global",
 ];
 
 const BUILTINS = {
@@ -365,14 +365,16 @@ export class IndyLanguageServer {
     const byUri = new Map([[uri, []]]);
     const typeInfo = [];
     try {
-      compile(text, {
+      const { warnings } = compile(text, {
         file: path ?? undefined,
         readFile: (p) => this.textOf(p),
         tests: true,
         optimize: false,
         typeInfo,
       });
+      this.addWarnings(warnings, uri, path, byUri);
     } catch (thrown) {
+      this.addWarnings(thrown.warnings ?? [], uri, path, byUri);
       for (const error of thrown.errors ?? [thrown]) this.addDiagnostic(error, uri, path, byUri);
     }
     const mine = typeInfo.filter((t) => (t.file ?? null) === path && !t.name?.startsWith("$"));
@@ -381,6 +383,15 @@ export class IndyLanguageServer {
     for (const old of this.published.get(uri) ?? []) if (!byUri.has(old)) byUri.set(old, []);
     for (const [target, diagnostics] of byUri) this.notify("textDocument/publishDiagnostics", { uri: target, diagnostics });
     this.published.set(uri, [...byUri.keys()].filter((u) => byUri.get(u).length));
+  }
+
+  /** What compiles but is likely a mistake: only this file's, since another file shows its own. */
+  addWarnings(warnings, uri, path, byUri) {
+    for (const { message, line, col, endCol, file } of warnings) {
+      if ((file ?? null) !== path) continue;
+      const range = { start: { line: line - 1, character: col - 1 }, end: { line: line - 1, character: Math.max(col, endCol - 1) } };
+      byUri.get(uri).push({ range, severity: 2, source: "indy", message });
+    }
   }
 
   /** One compiler error as a diagnostic, in the file it is in. */

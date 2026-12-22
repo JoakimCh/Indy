@@ -6,3 +6,21 @@ fn main()
     n if (n > 2) => print(n)
     n if ok => print(0)
     _ => print(1)
+
+fn skip_odd(n: i32)
+  match n % 2
+    0 => print("even \{n}")
+    _ => pass
+
+fn later()
+  pass
+
+test "pass"
+  skip_odd(1)
+  later()
+  if 1 > 2
+    pass
+  else
+    pass
+  let nothing = fn() => pass
+  nothing()

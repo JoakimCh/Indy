@@ -90,6 +90,7 @@ function compileFile(file, { tests = false, debug = false, small = false, source
     sourceMapUrl,
     ...(small && { optimize: "size" }),
   });
+  warn(result.warnings, file);
   const meta = {
     source: basename(file),
     neededEnv: result.neededEnv,
@@ -106,6 +107,7 @@ function writeMeta(metaPath, meta) {
 }
 
 function report(error, inputFile) {
+  warn(error.warnings ?? [], inputFile);
   if (error.errors?.length > 1) {
     error.errors.forEach((e, i) => {
       if (i) console.error("");
@@ -115,6 +117,11 @@ function report(error, inputFile) {
     return;
   }
   reportOne(error, inputFile);
+}
+
+/** What compiles but is likely a mistake, on stderr as errors are. */
+function warn(warnings, inputFile) {
+  for (const { message, ...span } of warnings) reportOne({ message, detail: `warning: ${message}`, span: { ...span, file: span.file ?? resolve(inputFile) } }, inputFile);
 }
 
 function reportOne(error, inputFile) {

@@ -93,7 +93,9 @@ pub fn emit_expr(expr: Node, env: Env, st: St, expected: Type?) -> Type
     NullLit
       let n = if let e = expected then (if is_nullable(e) then e else t) else t
       emit_null(n, tools, body)
-    Ident => emit_ident(expr, t, env, st)
+    Ident
+      if t != Type.Void
+        emit_ident(expr, t, env, st)
     StringLit => emit_string(expr, env, st)
     ArrayNew
       let el = element_of(t)

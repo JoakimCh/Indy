@@ -3,7 +3,6 @@ struct P
 
 fn fail(why: string) -> string
   panic(why)
-  ""
 
 fn main()
   mut count = 0

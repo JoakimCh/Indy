@@ -60,7 +60,7 @@
           "match": "\\b(break|continue)\\s+([A-Za-z_]\\w*)",
           "captures": { "1": { "name": "keyword.control.indy" }, "2": { "name": "entity.name.label.indy" } }
         },
-        { "name": "keyword.control.indy", "match": "\\b(if|elif|else|while|for|in|by|match|return|break|continue|then)\\b" },
+        { "name": "keyword.control.indy", "match": "\\b(if|elif|else|while|for|in|by|match|return|break|continue|then|pass)\\b" },
         { "name": "keyword.operator.word.indy", "match": "\\b(and|or|not)\\b" },
         { "match": "\\b(extern)\\s+(async)\\b", "captures": { "1": { "name": "storage.modifier.indy" }, "2": { "name": "storage.modifier.indy" } } },
         { "name": "storage.modifier.indy", "match": "(?<=[0-9_]\\s)shared\\b" },

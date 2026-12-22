@@ -13,7 +13,7 @@ from node import Node, K, make, shallow_copy, replace_node, clone_tree, VariantR
 from ctx import Ctx, Note, Env, Hit, Target, err, err_type, attempt, rethrow, lookup_name, module_record, visible_member
 from suggest import did_you_mean, closest
 from check import option_arg, subscript_as_index, is_plain_literal, struct_instance, fill_args, in_struct_scope, TUPLE_MOST, unordered, hashable, enum_of, enum_type, operator_method, key_methods, index_method, function_value_type, type_from_expr, generic_function_value, no_text_error, can_stringify, method_key, find_method, variant_ref, std_variant_owner, qualify_std_variant, concrete_variant, name_leading_args, field_names, written_field_names, template_name
-from check_match import check_match, unify_branches, match_is_exhaustive, error_conversion, int_op_types, parse_target, check_mut_arg, check_index, lambda_type
+from check_match import check_match, covers_or_warns, unify_branches, match_is_exhaustive, error_conversion, int_op_types, parse_target, check_mut_arg, check_index, lambda_type
 from generics import infer_type_args, instantiate_function
 from rewrite import become, become_call, become_method_call, become_equals, become_not_eq, compare_by_cmp, array_to_set, array_to_list, array_to_list_call, index_to_type_args, range_to_slice, ident, int_lit, bool_lit, binary, unary, call, member
 from memories import named_memory, named_memory_method
@@ -662,7 +662,9 @@ fn check_expression(expr: Node, env: Env, ctx: Ctx, expected: Type?) -> Type
       for arm in expr.list
         values.push(arm.b ?? arm)
       let t = unify_branches(values, env, ctx, expected, expr.span, expr.list, subject)
-      if t != Type.Void and not match_is_exhaustive(expr.list, subject, ctx)
+      if t == Type.Void
+        covers_or_warns(expr, subject, ctx)
+      elif not match_is_exhaustive(expr.list, subject, ctx)
         err("this match gives a value, so it needs a `_ =>` arm for the cases the others miss", expr.span)
       return t
     _ => err("cannot type \{expr.kind}", expr.span)
@@ -687,6 +689,9 @@ fn check_ident(expr: Node, env: Env, ctx: Ctx, expected: Type?) -> Type
   if hit == Hit.NoHit and std_variant_owner(expr.name).len > 0
     qualify_std_variant(expr)
     return type_of(expr, env, ctx, expected)
+  # pass: nothing to do here, unless the program has a pass of its own.
+  if hit == Hit.NoHit and expr.name == "pass"
+    return Type.Void
   let hint = variant_hint(expr.name, ctx)
   err("undefined variable '\{expr.name}'\{if hint.len > 0 then hint else did_you_mean(expr.name, visible_names(env, ctx))}", expr.span)
   Type.Void
@@ -1078,7 +1083,6 @@ fn check_call(expr: Node, env: Env, ctx: Ctx, expected: Type?) -> Type
     Variant(r) => return check_variant_args(r, expr, env, ctx, expected)
     Closure(ft) => return check_closure_call(expr, ft, env, ctx)
     Func(f, receiver) => return check_func_call(expr, f, receiver, env, ctx, expected)
-  Type.Void
 
 fn literal_arg(a: Node) -> bool
   a.kind == K.IntLit or (a.kind == K.Unary and a.op == "-" and a.expr().kind == K.IntLit)
