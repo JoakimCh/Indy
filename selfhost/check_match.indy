@@ -54,27 +54,44 @@ pub fn check_match(node: Node, env: Env, ctx: Ctx) -> Type
 # An arm whose every pattern an arm before it takes, or after arms that
 # leave nothing.
 fn warn_of_dead_arms(arms: List[Node], subject: Type, ctx: Ctx)
-  let taken = List[Node]()
+  let end = first_dead_arm(arms, subject, ctx)
+  let taken = Set[string]()
   for i, arm in arms
-    if i > 0 and match_is_exhaustive(arms.slice(0, i), subject, ctx)
+    if i == end
       ctx.warn("this arm is never reached: the ones before it cover every \{type_name(subject)}", arm.span)
       return
     for p in arm.list
-      if taken.any(fn(q) => takes_all(q, p))
+      let key = pattern_key(p)
+      if key.len > 0 and taken.has(key)
         ctx.warn("this pattern is never reached: an arm before it takes the same values", span_or(p.span, arm.span))
-      if arm.a == None
-        taken.push(p)
+      if key.len > 0 and arm.a == None and p.list2.all(fn(x) => bare(x))
+        taken.add(key)
 
-# Whether pattern q surely takes all that p does.
-fn takes_all(q: Node, p: Node) -> bool
-  if q.kind != p.kind
-    return false
-  match q.kind
-    PInt => q.raw == p.raw
-    PString => q.text == p.text
-    PBool => q.flag == p.flag
-    PVariant => split_last(q.name).1 == split_last(p.name).1 and q.list2.all(fn(x) => bare(x))
-    _ => false
+# The first arm after arms that leave nothing, or -1. More arms never leave
+# more, so one look at all but the last says whether there is one, and a
+# binary search finds it: a match can have thousands.
+fn first_dead_arm(arms: List[Node], subject: Type, ctx: Ctx) -> i32
+  if arms.len < 2 or not match_is_exhaustive(arms.slice(0, arms.len - 1), subject, ctx)
+    return -1
+  mut lo = 1
+  mut hi = arms.len - 1
+  while lo < hi
+    let mid = (lo + hi) / 2
+    if match_is_exhaustive(arms.slice(0, mid), subject, ctx)
+      hi = mid
+    else
+      lo = mid + 1
+  lo
+
+# The same text for two patterns that ask for the same value or variant, and
+# "" for one that asks for something else.
+fn pattern_key(p: Node) -> string
+  match p.kind
+    PInt => "n\{p.raw}"
+    PString => "s\{p.text}"
+    PBool => "b\{p.flag}"
+    PVariant => "v" + split_last(p.name).1
+    _ => ""
 
 # Whether the match has an arm for every value; says which variants of an
 # enum it passes over in silence.
@@ -91,8 +108,14 @@ pub fn covers_or_warns(node: Node, subject: Type, ctx: Ctx) -> bool
 pub fn left_out(arms: List[Node], subject: Type, ctx: Ctx) -> List[string]
   let out = List[string]()
   let def = enum_of(subject, ctx) else return out
+  let named = Set[string]()
+  for arm in arms
+    for p in arm.list
+      if bare(p)
+        return out
+      named.add(split_last(p.name).1)
   for v in def.variants ?? List[VariantInfo]()
-    if not arms.any(fn(arm) => arm.list.any(fn(p) => bare(p) or split_last(p.name).1 == v.name))
+    if not named.has(v.name)
       out.push(v.name)
   out
 

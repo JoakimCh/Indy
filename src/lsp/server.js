@@ -76,9 +76,21 @@ function ownerName(type) {
   return String(type ?? "").replace(/\?$/, "").replace(/\[.*$/, "").replace(/^\$std\./, "").split(".").pop();
 }
 
+/** make(text), remembered for the last text asked about: one request asks often. */
+function lastOf(make) {
+  let last = null;
+  let value;
+  return (text) => {
+    if (text !== last) [value, last] = [make(text), text];
+    return value;
+  };
+}
+const linesOf = lastOf((text) => text.split(/\r\n?|\n/));
+const namesOf = lastOf(names);
+
 /** The identifier at a position, and whether a dot comes right before it. */
 function wordAt(text, line, character) {
-  const lineText = text.split(/\r\n?|\n/)[line] ?? "";
+  const lineText = linesOf(text)[line] ?? "";
   let start = character;
   let end = character;
   while (start > 0 && /\w/.test(lineText[start - 1])) start--;
@@ -210,7 +222,7 @@ export class IndyLanguageServer {
     const { word, start } = wordAt(text, position.line, position.character);
     const label = word && this.localAt(uri, position.line + 1, start + 1);
     if (label?.kind !== "label") return null;
-    return text.split(/\r\n?|\n/)[label.at[0][0] - 1].trim();
+    return linesOf(text)[label.at[0][0] - 1].trim();
   }
 
   /**
@@ -267,7 +279,7 @@ export class IndyLanguageServer {
     const { word, afterDot, qualifier, start } = wordAt(text, position.line, position.character);
     if (!word || KEYWORDS.includes(word)) return null;
     const symbols = this.index(uri);
-    const tokens = names(text);
+    const tokens = namesOf(text);
     const at = (u) => (t) => ({ uri: u, line: t.line, col: t.col });
     const line = position.line + 1;
 
@@ -280,7 +292,7 @@ export class IndyLanguageServer {
     const topLevel = (u, text, name) => {
       const { bindings, members } = u === uri ? this.localsOf(uri) : locals(text);
       const other = new Set([...bindings.filter((b) => b.name === name).flatMap((b) => b.at), ...members].map(([l, c]) => `${l}:${c}`));
-      return names(text).filter((t) => t.name === name && !t.afterDot && !other.has(`${t.line}:${t.col}`)).map(at(u));
+      return namesOf(text).filter((t) => t.name === name && !t.afterDot && !other.has(`${t.line}:${t.col}`)).map(at(u));
     };
 
     // geo.area, or area after from geo import area: the name in the imported
@@ -341,7 +353,7 @@ export class IndyLanguageServer {
   /** The signature of the call at a position, with the argument the cursor is at. */
   signatureHelp(uri, position) {
     const text = this.docs.get(uri) ?? "";
-    const before = text.split(/\r\n?|\n/).slice(0, position.line + 1);
+    const before = linesOf(text).slice(0, position.line + 1);
     before[position.line] = (before[position.line] ?? "").slice(0, position.character);
     const call = callBefore(before.join("\n"));
     if (!call) return null;

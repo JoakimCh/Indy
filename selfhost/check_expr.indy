@@ -1293,6 +1293,16 @@ fn check_func_call(expr: Node, template: FuncInfo, receiver: Node?, env: Env, ct
       become_call(expr, ident("$std.__tuple_hash\{elements.len}", expr.span), [args[0]].to_list())
       return type_of(expr, env, ctx, None)
     return Type.I32
+  elif kind == "keeps_hash"
+    # __keeps_hash(key): whether comparing two keys costs more than comparing
+    # their hashes, so that a Map keeps the hashes.
+    let kept = match type_of(args[0], env, ctx, None)
+      Str, Struct(_), Tuple(_) => true
+      _ => false
+    ctx.calls.remove(expr.id)
+    become(expr, K.BoolLit, expr.span)
+    expr.flag = kept
+    return Type.Bool
   elif kind == "same"
     # __same(a, b), for keys: a.eq(b) for a struct that has it, otherwise a == b.
     # NaN is the same key as NaN, or each one would be a new entry.

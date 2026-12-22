@@ -30,6 +30,7 @@ What is planned next, as a checklist. A box is ticked in the commit that finishe
 - [x] **Warnings.** A `Result` nobody looks at, a value that goes nowhere, code after `return`, an enum variant a `match` skips, an arm never reached, a struct that can never be made. `pass` says that nothing is to be done.
 - [x] **The playground runs a program in a worker**, so an endless loop leaves the page alone, and a Stop button ends it. A page preview still runs in the page.
 - [x] **Fifth round of probing.** `print` shows any struct, a test for null narrows a `mut` until it changes (so `while n != null` walks a chain), `for i, x in` works on your own iterators, `iter` can give a `List`, structs can be empty, `let (a, b): (i64, f64) = ...`, `[1, 2]` where a `List[i32]?` is wanted, and `to_map` and `group_by`.
+- [x] **Tests in half the time**: the suites share one process, so the compiler is made fast once for all of them. On the way: a match with thousands of arms checks in linear time, and a `Map` with string, struct or tuple keys keeps their hashes, which makes it about twice as fast.
 - [x] **Sixth round of probing.** `if let x = e and x > 3`, also in `while let`; `result ?? fallback`; `copy()` on `List`, `Map` and `Set`; `(fn(i32) -> i32)?`; a tuple with `null` in it where a `(A, B?)?` is wanted.
 - [x] **No unused types in an optimized module**: they are dropped after the optimizer is done.
 - [x] **A warning for stale arena slices**: one made before `arena_reset()` and used after it, within a function.
@@ -44,7 +45,6 @@ What is planned next, as a checklist. A box is ticked in the commit that finishe
 - [x] **Private fields.** A field named `_x` belongs to its struct's module.
 - [x] **Literals must fit.** `let n: i32 = 3000000000` is an error; hex still gives bits.
 - [x] **Third quirks review.** Where the new features and the old ones disagreed: `(a, b) = ...` now stores into fields and elements as well as locals; `assert_eq` takes any value `==` compares, tuples, lists and Options included; a const, a global and a default value can be a tuple of literals; and clearer errors for `break` inside a lambda, `by` after a range kept in a name, `for (k, v)` over a Map, and `let P(x, y)` on a `P?`. Struct patterns inside `Some(...)` in `match` are still not supported; `if let it = p` and then `let P(x, y) = it` does the same.
-- [ ] **On hold: loop hints, partial unrolling, and parallel assignment** for rotating state, such as `(a, b) = (b, a + b)`.
 
 ## Compiling Indy in Indy
 

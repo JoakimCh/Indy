@@ -195,6 +195,7 @@ pub fn builtin_table(wide_memory: bool) -> Builtins
   set(builtin("__try_call", "try_call", List[ParamInfo](), Type.Void))
   set(builtin("hash", "hash", List[ParamInfo](), Type.I32))
   set(builtin("__hash", "hash", List[ParamInfo](), Type.I32))
+  set(builtin("__keeps_hash", "keeps_hash", List[ParamInfo](), Type.Bool))
   set(builtin("__same", "same", List[ParamInfo](), Type.Bool))
   set(builtin("same", "identical", [untyped("a"), untyped("b")].to_list(), Type.Bool))
   set(builtin("__resize", "resize", List[ParamInfo](), None))

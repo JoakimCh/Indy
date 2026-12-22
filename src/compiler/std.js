@@ -671,7 +671,10 @@ pub fn List[T].to_str(self) -> string
 
 # A hash map that keeps keys in the order they were first set. Entries sit
 # in arrays in that order; _slots is an open-addressing table (linear
-# probing) of entry numbers + 1, with 0 for an empty slot.
+# probing) of entry numbers + 1, with 0 for an empty slot. Where keys take
+# time to compare (strings, structs, tuples), _hashes holds each entry's hash:
+# keys are compared only where the hashes are equal, and a table that grows
+# hashes nothing again.
 # m[key] calls get, m[key] = v calls set.
 
 pub struct Map[K, V]
@@ -680,6 +683,7 @@ pub struct Map[K, V]
   _alive: bool[] = []
   _count: i32 = 0
   _slots: i32[] = []
+  _hashes: i32[] = []
   len: i32 = 0
 
 # What a struct needs to be a Map key. A number, bool, string, or plain
@@ -691,8 +695,14 @@ pub interface Key
 # The slot holding key, or the empty slot where it would go.
 fn Map[K, V]._find(self, key: K) -> i32
   let mask = self._slots.len - 1
-  mut i = __hash(key) & mask
+  let h = __hash(key)
+  mut i = h & mask
   mut e = self._slots[i]
+  if __keeps_hash(key)
+    while e != 0 and not (self._hashes[e - 1] == h and __same(self._keys[e - 1], key))
+      i = (i + 1) & mask
+      e = self._slots[i]
+    return i
   while e != 0 and not __same(self._keys[e - 1], key)
     i = (i + 1) & mask
     e = self._slots[i]
@@ -704,15 +714,23 @@ fn Map[K, V]._entry(self, key: K) -> i32
     return -1
   self._slots[self._find(key)] - 1
 
+# The hash of entry e's key.
+fn Map[K, V]._hash_of(self, e: i32) -> i32
+  let key = self._keys[e]
+  if __keeps_hash(key) then self._hashes[e] else __hash(key)
+
 # Makes room for more entries, dropping removed ones.
 fn Map[K, V]._rebuild(self, key: K, value: V)
   let room = max(8, (self.len + 1) * 2)
   let keys = __resize(self._keys, room, key)
   let values = __resize(self._values, room, value)
   let alive = bool[room]
+  let hashes = i32[if __keeps_hash(key) then room else 0]
   mut n = 0
   for i in 0..self._count
     if self._alive[i]
+      if __keeps_hash(key)
+        hashes[n] = self._hashes[i]
       keys[n] = self._keys[i]
       values[n] = self._values[i]
       alive[n] = true
@@ -720,22 +738,33 @@ fn Map[K, V]._rebuild(self, key: K, value: V)
   self._keys = keys
   self._values = values
   self._alive = alive
+  self._hashes = hashes
   self._count = n
   mut size = 8
   while size * 3 < room * 4
     size *= 2
   self._slots = i32[size]
+  let mask = size - 1
   for e in 0..n
-    self._slots[self._find(keys[e])] = e + 1
+    # The keys all differ, so any empty slot will do.
+    mut i = self._hash_of(e) & mask
+    while self._slots[i] != 0
+      i = (i + 1) & mask
+    self._slots[i] = e + 1
 
 pub fn Map[K, V].set(self, key: K, value: V)
-  let e = self._entry(key)
-  if e >= 0
-    self._values[e] = value
-    return
+  mut slot = 0
+  if self._slots.len > 0
+    slot = self._find(key)
+    let e = self._slots[slot]
+    if e != 0
+      self._values[e - 1] = value
+      return
   if self._count == self._keys.len
     self._rebuild(key, value)
-  let slot = self._find(key)
+    slot = self._find(key)
+  if __keeps_hash(key)
+    self._hashes[self._count] = __hash(key)
   self._keys[self._count] = key
   self._values[self._count] = value
   self._alive[self._count] = true
@@ -791,7 +820,7 @@ pub fn Map[K, V].remove(self, key: K) -> bool
     let f = self._slots[j]
     if f == 0
       break
-    let home = __hash(self._keys[f - 1]) & mask
+    let home = self._hash_of(f - 1) & mask
     if ((j - home) & mask) >= ((j - i) & mask)
       self._slots[i] = f
       i = j

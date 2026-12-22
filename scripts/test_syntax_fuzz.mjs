@@ -36,7 +36,7 @@ import { readdirSync, readFileSync, writeFileSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { Worker, isMainThread, parentPort } from "node:worker_threads";
+import { Worker, parentPort, workerData } from "node:worker_threads";
 import { jobsFrom, ordered } from "./fuzz_pool.mjs";
 
 const KINDS = ["chars", "nesting", "huge", "tokens", "grammar"];
@@ -620,5 +620,6 @@ async function mainThread() {
   console.log(`all ${count} inputs compiled, formatted and served without a problem`);
 }
 
-if (isMainThread) await mainThread();
+// test_quick.mjs runs this whole file in a worker too, so a checker is told that it is one.
+if (!workerData?.checker) await mainThread();
 else await checkerThread();

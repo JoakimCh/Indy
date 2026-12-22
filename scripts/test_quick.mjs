@@ -11,11 +11,11 @@
  *   node scripts/test_quick.mjs --full          (what test_all runs: every seed)
  *   node scripts/test_quick.mjs --jobs 2        (two suites at a time; the default is one per core)
  */
-import { spawn } from "node:child_process";
 import { availableParallelism } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseArgs } from "node:util";
+import { inspect, parseArgs } from "node:util";
+import { Worker } from "node:worker_threads";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const { values, positionals } = parseArgs({ options: { jobs: { type: "string" }, full: { type: "boolean" } }, allowPositionals: true });
@@ -59,24 +59,30 @@ if (!chosen.length) {
   console.error(`no suite matches ${positionals.join(", ")}; the suites are ${SUITES.map(([name]) => name).join(", ")}`);
   process.exit(2);
 }
+process.chdir(root);
 const jobs = values.jobs ? Number(values.jobs) : availableParallelism();
 if (!Number.isInteger(jobs) || jobs < 1) {
   console.error(`--jobs takes a whole number of at least 1, not '${values.jobs}'`);
   process.exit(2);
 }
 
-function run([name, script, ...args]) {
+// Each suite is a thread of this process, not a process of its own: V8 then
+// makes fast code of the compiler once for all of them, which halves the
+// time. A suite still has its own globals, and its process.exit ends only it.
+function run([name, script, ...argv]) {
   return new Promise((resolve) => {
     const started = performance.now();
-    const child = spawn(process.execPath, [join(root, script), ...args], { cwd: root, stdio: ["ignore", "pipe", "pipe"] });
+    const worker = new Worker(join(root, script), { argv, stdout: true, stderr: true });
     let output = "";
-    child.stdout.on("data", (chunk) => (output += chunk));
-    child.stderr.on("data", (chunk) => (output += chunk));
-    child.on("close", (code, signal) => {
+    worker.stdout.on("data", (chunk) => (output += chunk));
+    worker.stderr.on("data", (chunk) => (output += chunk));
+    let thrown = "";
+    worker.on("error", (error) => (thrown = inspect(error)));
+    worker.on("exit", (code) => {
       const seconds = ((performance.now() - started) / 1000).toFixed(1);
-      const ok = code === 0;
+      const ok = code === 0 && !thrown;
       console.log(`${ok ? "ok  " : "FAIL"} ${name.padEnd(13)} ${seconds.padStart(5)} s`);
-      resolve({ name, ok, output: ok ? "" : `${output}${signal ? `\nterminated by ${signal}` : ""}` });
+      resolve({ name, ok, output: ok ? "" : `${output}${thrown}` });
     });
   });
 }

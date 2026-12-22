@@ -155,7 +155,7 @@ fn main()
 node scripts/test_all.mjs
 ```
 
-While you work, `node scripts/test_quick.mjs` (or `npm run test:quick`) runs every suite in about a third of the time: several at a time, one per core, with the three fuzzers on the first few dozen or hundred of their seeds. It prints a line per suite and the output of any that fail; `node scripts/test_quick.mjs lang optimizer` runs only the suites whose names hold one of the words. Run the full suite before a commit.
+While you work, `node scripts/test_quick.mjs` (or `npm run test:quick`) runs every suite with the three fuzzers on the first few dozen or hundred of their seeds. It prints a line per suite and the output of any that fail; `node scripts/test_quick.mjs lang optimizer` runs only the suites whose names hold one of the words. Run the full suite before a commit.
 
 The suite covers language behavior, compiler diagnostics, the Wasm encoder, host wiring, the CLI, the language server, the programs in the docs, random programs checked against a JavaScript twin, the playground page, the hash and cipher comparison, and every lab example. The playground check drives the page with jsdom, the one development dependency: run `npm install` once, or the check is skipped. CI installs it and runs every suite on each push and pull request.
 
