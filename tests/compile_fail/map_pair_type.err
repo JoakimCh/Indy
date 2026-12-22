@@ -1,0 +1,1 @@
+Map[string, i32] is made of pairs, (key, value): this is (string, string), not (string, i32)

@@ -1,0 +1,4 @@
+interface A
+  fn name(self) -> string => "x"
+pub fn main()
+  print(1)

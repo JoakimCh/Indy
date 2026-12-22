@@ -1,0 +1,45 @@
+# A list of pairs where a Map is wanted, and maps spread in a list.
+struct Topo
+  deps: Map[string, List[string]]
+  done: List[string] = []
+  open: Set[string] = []
+  seen: Map[string, i32] = []
+
+fn Topo.visit(self, name: string) -> bool
+  if name in self.done
+    return true
+  if name in self.open
+    return false
+  self.open.add(name)
+  for d in self.deps.get_or(name, [])
+    if not self.visit(d)
+      return false
+  self.open.remove(name)
+  self.done.push(name)
+  true
+
+fn total(prices: Map[string, i64]) -> i64 => prices.values().sum()
+fn f(m: Map[string, i32]?) -> i32 => if let x = m then x.len else -1
+
+pub fn main()
+  let t = Topo([("app", ["lib", "log"]), ("lib", ["core"]), ("log", ["core"])])
+  print(t.visit("app"))
+  print(t.done)
+  print(total([("tea", 3), ("milk", 2)]))
+  let none: Map[string, i32] = []
+  print(none)
+  let base: Map[string, i32] = [("a", 1), ("b", 2)]
+  let more: Map[string, i32] = [..base, ("b", 20), ("c", 30)]
+  print(more)
+  print([..base, ("z", 0)])
+  print(f([("q", 1)]))
+  print(f(null))
+  let ps = [("x", 1)].to_list()
+  let m2: Map[string, i32] = [..ps]
+  print(m2)
+  let nested: Map[i32, Map[i32, string]] = [(1, [(2, "deep")])]
+  print(nested[1][2])
+  mut late: Map[string, i32] = []
+  late = [("now", 1)]
+  print(late)
+  print(late == [("now", 1)])

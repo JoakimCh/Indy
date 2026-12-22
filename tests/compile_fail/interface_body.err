@@ -1,0 +1,1 @@
+an interface says what methods a type must have, not what they do: each type writes its own body

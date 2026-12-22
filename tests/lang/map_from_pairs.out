@@ -1,0 +1,12 @@
+true
+[core, lib, log, app]
+5
+{}
+{a: 1, b: 20, c: 30}
+[(a, 1), (b, 2), (z, 0)]
+1
+-1
+{x: 1}
+deep
+{now: 1}
+true

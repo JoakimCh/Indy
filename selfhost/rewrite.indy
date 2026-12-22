@@ -78,6 +78,23 @@ pub fn array_to_set(n: Node) -> Node
   become_call(n, member(object, "to_set", span), [])
   object
 
+# [("a", 1)] where a Map is wanted: the List of pairs, then to_map().
+pub fn array_to_map(n: Node) -> Node
+  let span = n.span
+  let object = make(K.ArrayLit, span)
+  object.list = n.list
+  become_call(n, member(object, "to_map", span), [as_it_is(span)])
+  object
+
+# fn(p) => p
+pub fn as_it_is(span: Span) -> Node
+  let param = make(K.Param, span)
+  param.name = "p"
+  let out = make(K.Lambda, span)
+  out.list = [param]
+  out.a = ident("p", span)
+  out
+
 # [1, 2, 3] where a List is wanted: List(_items: [1, 2, 3], len: 3).
 pub fn array_to_list(n: Node, list_name: string) -> Node
   let span = n.span

@@ -1,0 +1,8 @@
+# Braces, colons and quotes in the strings and characters of a \{value}.
+fn is(c: i32, d: i32) -> string => if c == d then "same" else "other"
+
+pub fn main()
+  let c = '{'
+  print("\{is(c, '{')} \{is('}', c)} \{is('"', '\'')} \{is('\\', '\u{7d}')}")
+  print("\{"}" + "{"}|\{"a\{"}{" + "b"}c"}|\{c == ':'}|\{"x:y"}|\{"\"}"}")
+  print("\{'}':x} \{c:<5}| \{"it's {" + "}":>8}")

@@ -855,6 +855,17 @@ fn Env.check_array_lit(self, expr: Node, expected: Type?) -> Type
     let object = array_to_set(expr)
     self.type_of(object, list)
     return self.type_of(expr, expected)
+  if tpl == "$std.Map"
+    let Struct(map_name) = context else return Type.Void
+    # [("a", 1), ("b", 2)] where a Map is wanted.
+    let pair = Type.Tuple(ctx.struct_of(map_name).type_args)
+    for e in expr.list
+      let given = self.type_of(e, pair)
+      if not is_assignable(given, pair)
+        err("\{type_name(context)} is made of pairs, (key, value): this is \{type_name(given)}, not \{type_name(pair)}", e.span)
+    let object = array_to_map(expr)
+    self.type_of(object, ctx.instantiate(ctx.struct_of("$std.List"), [pair], expr.span))
+    return self.type_of(expr, expected)
   if tpl == "$std.List"
     let Struct(list_name) = context else return Type.Void
     # [1, 2, 3] where a List is wanted builds one: List(items: [1, 2, 3], len: 3).
@@ -864,7 +875,7 @@ fn Env.check_array_lit(self, expr: Node, expected: Type?) -> Type
     element
   else
     if expr.list.len == 0
-      err("empty array literal needs a type context", expr.span)
+      err("nothing says what [] holds: write List[i32](), or the type, as in let xs: List[i32] = []", expr.span)
     self.type_of(expr.list[0])
   if el == Type.Void
     err("array elements must produce a value", expr.span)
@@ -884,11 +895,14 @@ fn Env.check_spread_list(self, expr: Node, expected: Type?) -> Type
   if let Array(element, _) = context
     el = element
     to = "to_array"
-  elif template_name(context, ctx) in ["$std.List", "$std.Set"]
-    if let Struct(name) = context
-      el = ctx.struct_of(name).type_args[0]
+  elif template_name(context, ctx) in ["$std.List", "$std.Set", "$std.Map"] and let Struct(name) = context
+    let args = ctx.struct_of(name).type_args
+    el = args[0]
     if template_name(context, ctx) == "$std.Set"
       to = "to_set"
+    if template_name(context, ctx) == "$std.Map"
+      el = Type.Tuple(args)
+      to = "to_map"
   else
     # What the first spread list holds, which 0 or null beside it can be too.
     for e in expr.list
@@ -913,6 +927,8 @@ fn Env.check_spread_list(self, expr: Node, expected: Type?) -> Type
         method = "__and_array"
       elif template_name(t, ctx) == "$std.Set"
         value = call(member(value, "values", e.span), [], e.span)
+      elif template_name(t, ctx) == "$std.Map"
+        value = call(member(value, "entries", e.span), [], e.span)
       elif t == Type.Struct("$std.Range")
         value = call(member(value, "to_list", e.span), [], e.span)
     else
@@ -923,7 +939,7 @@ fn Env.check_spread_list(self, expr: Node, expected: Type?) -> Type
     callee.internal = true
     made = call(callee, [value], e.span)
   if to.len > 0
-    made = call(member(made, to, expr.span), [], expr.span)
+    made = call(member(made, to, expr.span), if to == "to_map" then [as_it_is(expr.span)] else [], expr.span)
   replace_node(expr, made)
   ctx.expr_types.remove(expr.id)
   self.type_of(expr, expected)
@@ -937,9 +953,11 @@ fn Env.spread_element(self, e: Node, want: Type?) -> Type
     return element
   if template_name(t, ctx) in ["$std.List", "$std.Set"] and let Struct(name) = t
     return ctx.struct_of(name).type_args[0]
+  if template_name(t, ctx) == "$std.Map" and let Struct(name) = t
+    return Type.Tuple(ctx.struct_of(name).type_args)
   if t == Type.Struct("$std.Range")
     return Type.I32
-  err("..xs in a list takes a List, an array, a Set or a range, not \{type_name(t)}", e.expr().span)
+  err("..xs in a list takes a List, an array, a Set, a Map or a range, not \{type_name(t)}", e.expr().span)
   Type.Void
 
 fn base_label(expr: Node) -> string

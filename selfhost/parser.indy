@@ -1,7 +1,7 @@
 # The parser of Indy. Recursive descent over the tokens of lexer.indy, making
 # the tree of ast.indy. Each parse function gives null when it fails, and `?`
 # passes that up: the first error of an item is kept in the Parser.
-from lexer import Kind, Tokens, lex, lex_from
+from lexer import Kind, Tokens, lex, lex_from, end_of_quoted
 from ast import *
 
 # How deeply code may nest: brackets, operators in a row, a chain of calls
@@ -426,12 +426,9 @@ fn split_format(text: string) -> (string, Format?)
       depth += 1
     elif c in [')', ']', '}']
       depth -= 1
-    elif c == '"'
-      i += 1
-      while i < n and text[i] != '"'
-        if text[i] == '\\'
-          i += 1
-        i += 1
+    elif c in ['"', '\'']
+      i = end_of_quoted(text, i)
+      continue
     elif c == ':' and depth == 0
       at = i
     i += 1
@@ -2206,6 +2203,8 @@ fn Parser.parse_interface(self) -> StructDef?
     if self.at(Kind.ARROW)
       self.advance()
       result = self.parse_type()?
+    if self.at(Kind.FATARROW) or (self.at(Kind.NEWLINE) and self.next_is(Kind.INDENT))
+      return self.fail_at("an interface says what methods a type must have, not what they do: each type writes its own body", self.pos)
     self.expect(Kind.NEWLINE, "expected the end of the line after the method")?
     methods.push(InterfaceMethod(self.name(mname), params, result, self.span(fn_tok)))
     self.skip_newlines()

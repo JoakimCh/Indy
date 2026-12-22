@@ -1381,7 +1381,14 @@ print(ages["Ada"])       # 37
 print(ages)              # {Ada: 37, Linus: 21}
 ```
 
-`List[i32]()` makes an empty list; `List`, `Map` and `Set` take no values in their parentheses. `..xs` puts all the values of a list, an array, a `Set` or a range in a new list: `[first, ..rest]`, `[..a, 0, ..b]`. `[1, 2, 3]` makes a list wherever a `List` is expected, so `let xs: List[i32] = [1, 2, 3]` and `total([1, 2])` with `fn total(xs: List[i32])` both work. An array has the methods of `List` that keep its length, without becoming one: `[3, 1, 2].map(f)`, `arr.sum()`, `arr.sort()`, `arr.contains(x)`. `map`, `filter`, and others that give new values give a `List`. An array already made becomes a list with `arr.to_list()`, which copies its values, so changing one does not change the other. `xs[i]` and `xs[i] = v` check `i` against `xs.len` and stop the program with a message when it is outside, as an array does.
+A list of pairs where a `Map` is expected makes one, and `..` puts another map's pairs in it, as a list or a `Set` does with its values:
+
+```text
+let prices: Map[string, i32] = [("tea", 3), ("milk", 2)]
+let sale: Map[string, i32] = [..prices, ("tea", 1)]
+```
+
+`List[i32]()` makes an empty list; `List`, `Map` and `Set` take no values in their parentheses. `..xs` puts all the values of a list, an array, a `Set` or a range, or the pairs of a `Map`, in a new list: `[first, ..rest]`, `[..a, 0, ..b]`. `[1, 2, 3]` makes a list wherever a `List` is expected, so `let xs: List[i32] = [1, 2, 3]` and `total([1, 2])` with `fn total(xs: List[i32])` both work. An array has the methods of `List` that keep its length, without becoming one: `[3, 1, 2].map(f)`, `arr.sum()`, `arr.sort()`, `arr.contains(x)`. `map`, `filter`, and others that give new values give a `List`. An array already made becomes a list with `arr.to_list()`, which copies its values, so changing one does not change the other. `xs[i]` and `xs[i] = v` check `i` against `xs.len` and stop the program with a message when it is outside, as an array does.
 
 | List | What it does |
 |---|---|

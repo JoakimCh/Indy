@@ -174,6 +174,56 @@ fn foreign_character(c: i32) -> string
     '$', '@' => ": it has no meaning in Indy"
     _ => ""
 
+# Where the value of a "\{value}" ends that starts at i: at its }, or at the
+# end of the source without one. A } in a string or a character of the value
+# is not it.
+fn end_of_value(src: string, i: i32, nested: i32) -> i32
+  mut k = i
+  mut depth = 1
+  while k < src.len
+    match src[k]
+      '{' => depth += 1
+      '}'
+        depth -= 1
+        if depth == 0
+          return k
+      '"', '\''
+        k = end_of_quoted(src, k, nested)
+        continue
+      _ => pass
+    k += 1
+  k
+
+# Past the string or character that starts with the quote at i.
+pub fn end_of_quoted(src: string, i: i32, nested: i32 = 0) -> i32
+  if src[i] == '\''
+    # 'a' or '\n'; a quote that starts neither is passed over alone.
+    if src.at(i + 1) == '\\'
+      mut k = i + 3
+      while k < i + 12 and src.at(k) != '\''
+        k += 1
+      return if src.at(k) == '\'' then k + 1 else i + 1
+    return if src.at(i + 2) == '\'' then i + 3 else i + 1
+  # Strings in values in strings, deeper than the parser goes.
+  if nested > 256
+    return src.len
+  mut k = i + 1
+  while k < src.len and src[k] != '"'
+    if src[k] != '\\'
+      k += 1
+    elif src.at(k + 1) == '{'
+      k = end_of_value(src, k + 2, nested + 1) + 1
+    else
+      k += 2
+  min(k + 1, src.len)
+
+# Whether a { stands where a value goes: after =, (, [, a comma or a colon.
+fn holds_value(src: string, i: i32) -> bool
+  mut k = i - 1
+  while src.at(k) == ' '
+    k -= 1
+  src.at(k) in ['=', '(', '[', ',', ':']
+
 # Each takes -1, what s.at(i) gives past the end, as no character.
 fn is_digit(c: i32) -> bool => c in ['0'..='9']
 
@@ -414,20 +464,13 @@ pub fn lex_from(source: string, first_line: i32, first_col: i32, fragment: bool,
           t.part_line.push(line)
           t.part_col.push(i - line_at + 1)
           let start = i
-          mut depth = 1
-          mut stop = n
-          while i < n and depth > 0
-            let d = src[i]
-            i += 1
-            if d == '\n'
+          let stop = end_of_value(src, i, 0)
+          while i < stop
+            if src[i] == '\n'
               line += 1
-              line_at = i
-            elif d == '{'
-              depth += 1
-            elif d == '}'
-              depth -= 1
-              if depth == 0
-                stop = i - 1
+              line_at = i + 1
+            i += 1
+          i = min(stop + 1, n)
           t.part_text.push(src[start..stop])
           run = i
         elif c == '\\'
@@ -688,7 +731,8 @@ pub fn lex_from(source: string, first_line: i32, first_col: i32, fragment: bool,
         else
           kind = Kind.CARET
     if kind == Kind.EOF
-      return t.fail("unexpected character '\{src[i..i + 1]}'\{foreign_character(src.at(i))}", start_line, start_col)
+      let hint = if src.at(i) == '{' and holds_value(src, i) then ": a Map is made of pairs, [(key, value)], where its type is known, and a struct is Name(field: value)" else foreign_character(src.at(i))
+      return t.fail("unexpected character '\{src[i..i + 1]}'\{hint}", start_line, start_col)
     if kind in [Kind.RPAREN, Kind.RBRACK] and delims.len > 0
       if delims.last() == ch
         delims.pop()

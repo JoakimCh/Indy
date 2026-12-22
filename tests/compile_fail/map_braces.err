@@ -1,0 +1,1 @@
+unexpected character '{': a Map is made of pairs, [(key, value)], where its type is known, and a struct is Name(field: value)
