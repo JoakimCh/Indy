@@ -17,6 +17,7 @@ from check import check_bounds
 from heaps import Heaps
 from state import Tools, tables_home
 from passes import run_passes
+from unused_types import drop_unused_types
 from lower import lower_function, adapter, host_wasm_param, host_wasm_result
 
 # The imports every module may use; those it uses are kept.
@@ -277,6 +278,8 @@ pub fn lower_module(program: Program, ctx: Ctx, optimize: bool, small: bool) -> 
       m.globals.push(global_of(v))
   m.globals.extend(table_globals)
   m.heap_types = heaps.types
+  if optimize
+    drop_unused_types(m)
   Lowered(m, errors, roots)
 
 # With `extern async fn`, a call can suspend the whole Wasm stack until a

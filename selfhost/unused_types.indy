@@ -1,0 +1,98 @@
+# Drops the heap types nothing in the finished module names: those of an
+# interface nobody uses, of a struct the optimizer took apart, of a lambda
+# it copied into its caller. The rest keep their order and get new numbers.
+from types import Type, heap_type_key
+from ops import Imm, op_imm
+from ir import X, Ins, HeapType, Literal, Module
+from assemble import heap_type_indices, referenced_types
+
+struct Live
+  heap: Map[string, i32]
+  used: List[bool]
+  # Used, but what they name is not marked yet.
+  work: List[i32] = List[i32]()
+
+fn Live.mark(self, idx: i32)
+  if idx >= 0 and idx < self.used.len and not self.used[idx]
+    self.used[idx] = true
+    self.work.push(idx)
+
+fn Live.mark_type(self, t: Type)
+  if let Tuple(elements) = t
+    for e in elements
+      self.mark_type(e)
+    return
+  let key = heap_type_key(t)
+  if key.len > 0
+    if let idx = self.heap.find(key)
+      self.mark(idx)
+
+fn Live.mark_types(self, ts: List[Type])
+  for t in ts
+    self.mark_type(t)
+
+# How many of an instruction's a and b are heap types: 0, 1 or 2.
+fn type_operands(ins: Ins) -> i32
+  match op_imm(ins.op)
+    TYPE, TYPE_FIELD, TYPE_ARITY, CAST, REF_NULL => 1
+    ARRAY_COPY => 2
+    _ => 0
+
+pub fn drop_unused_types(m: Module)
+  let count = m.heap_types.len
+  if count == 0
+    return
+  let live = Live(heap_type_indices(m.heap_types), [false].to_list().repeat(count))
+  for im in m.imports
+    live.mark_types(im.params)
+    live.mark_types(im.results)
+  for tag in m.tags
+    live.mark_types(tag.params)
+  for g in m.globals
+    live.mark_type(g.ty)
+    if let t = g.store_type
+      live.mark_type(t)
+    if let LArray(_, _, _, idx) = g.literal
+      live.mark(idx)
+  for f in m.functions
+    live.mark_types(f.params)
+    live.mark_type(f.return_type)
+    live.mark_types(f.extra_results)
+    if let key = f.sig_key
+      if let idx = live.heap.find(key)
+        live.mark(idx)
+    for l in f.locals
+      live.mark_type(l.ty)
+    for ins in f.body
+      let n = type_operands(ins)
+      if n > 0
+        live.mark(ins.a)
+      if n > 1
+        live.mark(ins.b)
+      if let Ty(t) = ins.x
+        live.mark_type(t)
+  while live.work.len > 0
+    let h = m.heap_types[live.work.pop()]
+    live.mark(h.supertype)
+    live.mark_types(referenced_types(h))
+  if live.used.all(fn(u) => u)
+    return
+  # Each type's new number.
+  let moved = List[i32]()
+  let kept = List[HeapType]()
+  for i, h in m.heap_types
+    moved.push(kept.len)
+    if live.used[i]
+      kept.push(h)
+  for h in kept
+    if h.supertype >= 0
+      h.supertype = moved[h.supertype]
+  m.heap_types = kept
+  for g in m.globals
+    if let LArray(element, ints, floats, idx) = g.literal
+      g.literal = Literal.LArray(element, ints, floats, moved[idx])
+  for f in m.functions
+    for i, ins in f.body
+      let n = type_operands(ins)
+      if n > 0 and ins.a >= 0
+        f.body[i] = Ins(ins.op, moved[ins.a], if n > 1 then moved[ins.b] else ins.b, ins.x, ins.pos)

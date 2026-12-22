@@ -107,7 +107,7 @@ fn heap_def(out: Bytes, ht: HeapType, heap: Map[string, i32])
 
 # The heap types a heap type names: its fields, its parameters and results,
 # or its element.
-fn referenced_types(ht: HeapType) -> List[Type]
+pub fn referenced_types(ht: HeapType) -> List[Type]
   match ht.kind
     STRUCT => ht.fields.map[Type](fn(f) => f.ty)
     FUNC
