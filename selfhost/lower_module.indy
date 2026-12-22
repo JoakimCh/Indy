@@ -2,16 +2,14 @@
 # the imports, exports, memories and globals around them.
 from ast import Span, FnDef, span_line, span_col, in_library
 import ast
-from types import Type, type_name, unwrap_nullable, repr_type, is_numeric, kind_name, wasm_kind
+from types import Type, type_name, wasm_kind
 from ir import *
 from memories import TABLES_MEMORY
 import ins
 from ops import *
 from link import Program
-from analyze import VarInfo, MemInfo
-from builtins import FuncInfo
-from node import Node
-from ctx import Ctx, FnNode, CheckError, err, attempt, rethrow, fn_node_of
+from analyze import VarInfo
+from ctx import Ctx, FnNode, CheckError, err, attempt, rethrow
 from check import check_bounds
 from heaps import Heaps
 from state import Tools, tables_home
@@ -195,7 +193,7 @@ pub fn lower_module(program: Program, ctx: Ctx, optimize: bool, small: bool) -> 
       exports.push(Export(name, "func", func_index[export_as.get_or(name, name)]))
   for name in tools.extra_exports
     exports.push(Export(name, "func", func_index[name]))
-  if let mem = ctx.main_memory
+  if ctx.main_memory != null
     exports.push(Export("memory", "memory", 0))
   # Each named memory is exported under its name, for JavaScript to read.
   for _, mem in ctx.memories

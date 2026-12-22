@@ -1,5 +1,5 @@
 # What a function is to the checker, and the built-in functions.
-from ast import Span, FnDef
+from ast import FnDef
 import ast
 from types import Type
 from simd import SimdSpec, SIMD_BUILTINS

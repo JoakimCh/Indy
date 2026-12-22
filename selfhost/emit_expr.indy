@@ -2,7 +2,7 @@
 # that branches count.
 from ast import Span
 from types import *
-from ir import Ins, Literal
+from ir import Ins
 import ins
 from ins import Code
 from ops import OP_BR, OP_RETURN, OP_LOCAL_SET, OP_LOCAL_GET, OP_STRUCT_GET
@@ -167,7 +167,6 @@ pub fn emit_expr(expr: Node, env: Env, st: St, expected: Type? = null) -> Type
 
 fn emit_ident(expr: Node, t: Type, env: Env, st: St)
   let body = st.body
-  let ctx = st.ctx
   let tools = st.tools
   let hit = env.lookup(expr.name)
   if let Const(c) = hit
@@ -352,7 +351,6 @@ fn emit_member(expr: Node, t: Type, env: Env, st: St)
 
 fn emit_index(expr: Node, env: Env, st: St)
   let body = st.body
-  let ctx = st.ctx
   let tools = st.tools
   let object = expr.object()
   let obj_t = env.type_of(object)
@@ -418,7 +416,6 @@ fn emit_call(expr: Node, t: Type, env: Env, st: St, expected: Type?)
 
 fn emit_func_call(expr: Node, f: FuncInfo, receiver: Node?, t: Type, env: Env, st: St, expected: Type?)
   let body = st.body
-  let ctx = st.ctx
   let tools = st.tools
   let name = f.name
   let args = expr.list
@@ -863,7 +860,7 @@ fn emit_if_expr(expr: Node, t: Type, env: Env, st: St)
   let body = st.body
   let result: Type? = if t == Type.Void then null else t
   let yes = expr.then_node()
-  if let r = result and let no = expr.else_node()
+  if result != null and let no = expr.else_node()
     if st.tools.optimize and is_cheap(yes, 0) and is_cheap(no, 0) and (is_numeric(t) or t == Type.Bool)
       # Both sides are cheap and cannot trap: compute both, pick one.
       emit_expr(yes, env, st, t)

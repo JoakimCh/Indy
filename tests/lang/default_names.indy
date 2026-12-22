@@ -1,0 +1,43 @@
+# A parameter's default can be a const or a variant. Its names are those of
+# the module the function is in, whatever they mean at the call.
+module geo
+  pub enum Kind
+    Round
+    Flat
+
+  const SIDE = 4
+  const AT = (1, "x")
+
+  pub fn make(k: Kind = Kind.Flat, n: i32 = SIDE, at: (i32, string) = AT) -> string
+    "\{k} \{n} \{at}"
+
+  pub fn wide[T](x: T, n: i32 = SIDE) -> string => "\{x} \{n}"
+
+enum Kind
+  Other
+  Way(n: i32)
+
+const SIDE = 9
+const LIMIT: i64 = 5
+const DOWN = -3
+
+struct P
+  x: i32
+
+fn P.up(self, k: geo.Kind = geo.Kind.Round, by: i32? = SIDE) -> string => "\{self.x} \{k} \{by}"
+
+fn f(a: i64 = LIMIT, b: i32 = DOWN, t: (Kind, i32) = (Kind.Other, SIDE), r: f64 = PI) -> string => "\{a} \{b} \{t} \{r:.2}"
+
+fn main()
+  let SIDE = 100
+  print(geo.make())                # Flat 4 (1, x)
+  print(geo.make(n: SIDE))         # Flat 100 (1, x)
+  print(geo.wide("q"))             # q 4
+  print(P(1).up())                 # 1 Round Some(9)
+  print(f())                       # 5 -3 (Other, 9) 3.14
+  print(f(b: 1, t: (Kind.Way(2), 3)))
+  # A struct in a list written out, made on the spot or not.
+  print(P(1) in [P(2), P(1)])      # true
+  print(P(1) not in [P(2), P(1)])  # false
+  let p = P(2)
+  print(p in [P(2)])               # true

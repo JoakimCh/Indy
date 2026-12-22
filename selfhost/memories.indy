@@ -6,7 +6,7 @@ from ast import Span
 from types import Type
 from builtins import FuncInfo, ParamInfo
 from analyze import MemInfo
-from ctx import Ctx, Env, err
+from ctx import Env, Ctx, err
 
 # The library module that makes a named memory's slices.
 pub fn memory_module_name(name: string) -> string => "$mem_\{name}"

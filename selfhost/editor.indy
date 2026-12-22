@@ -60,7 +60,7 @@ fn struct_kind(s: StructDef) -> string
   if s.methods != null then "interface" elif s.variants != null then "enum" else "struct"
 
 fn struct_signature(s: StructDef) -> string
-  mut out = "\{struct_kind(s)} \{s.name}\{type_params_text(s.type_params, s.bounds)}\n"
+  let out = "\{struct_kind(s)} \{s.name}\{type_params_text(s.type_params, s.bounds)}\n"
   let lines = List[string]()
   if let methods = s.methods
     for m in methods

@@ -11,10 +11,10 @@ from builtins import FuncInfo
 from tables import StructInfo
 from check import option_arg, enum_of, index_method, no_value_hint
 from check_expr import no_field, library_struct, private_field, private_message, all_digits, store_value_type
-from check_match import as_block, covers_or_warns, is_catch_all, free_names, not_a_tuple
+from check_match import as_block, covers_or_warns, free_names, not_a_tuple
 from rewrite import become, become_method_call, int_lit
 from suggest import did_you_mean
-from state import St, Tools, LoopInfo, TailPlan
+from state import St, LoopInfo, TailPlan
 from emit_expr import *
 from emit_enums import emit_arm_test, emit_jump_match, jump_table, with_arm, with_tested_arm
 from emit_loops import (

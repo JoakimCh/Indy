@@ -1,5 +1,5 @@
 # Where each local name of a source is bound and used, for the language
-# server: variables, parameters, names bound by patterns, loop labels and
+# server and for the warnings about names nobody uses (unused.indy): variables, parameters, names bound by patterns, loop labels and
 # type parameters. The tree is walked with its scopes, so two names spelled
 # the same are kept apart when they are two variables.
 import ast
@@ -45,11 +45,24 @@ pub fn names_of(source: string) -> List[Written]
 # A name bound in a function: a "local", a "label" or a "type" parameter.
 # at holds line << 32 | col of each place it is written, where it is bound
 # first; until is the last line of its scope.
-struct Binding
+pub struct Binding
   name: string
   kind: string
   until: i32
+  span: Span
   at: List[i64] = []
+  # How it is bound: Let, Mut (a let or mut of one name), Part (a name a
+  # pattern gives), or Other.
+  role: Role = Role.Other
+  # Whether its value is ever asked for, and whether it is ever changed.
+  read: bool = false
+  changed: bool = false
+
+pub enum Role
+  Let
+  Mut
+  Part
+  Other
 
 # A parameter of a function, and an argument with a label: f(size: 3)
 # writes the name of f's size. of is the function's name, or .m for a call
@@ -63,7 +76,7 @@ struct Owned
   of: string
   binding: Binding
 
-struct Scopes
+pub struct Scopes
   names: List[Written]
   bindings: List[Binding] = []
   # The bindings in scope, the innermost last.
@@ -75,6 +88,8 @@ struct Scopes
   members: List[i64] = []
   labels: List[Labeled] = []
   params_of: List[Owned] = []
+  # Every name in the code, whatever it names.
+  seen: Set[string] = Set()
 
 fn place(line: i32, col: i32) -> i64 => i64(line) << 32 | i64(col)
 
@@ -99,23 +114,62 @@ fn Scopes.find(self, name: string, from: Span) -> i64
     lo += 1
   start
 
-fn Scopes.bind(self, name: string, kind: string, from: Span)
+# A name of the program: geo.Box is a geo and a Box.
+pub fn Scopes.see(self, name: string)
+  if name.contains(".")
+    for part in name.split(".")
+      self.seen.add(part)
+  else
+    self.seen.add(name)
+
+fn Scopes.bind(self, name: string, kind: string, from: Span, role: Role)
   # _ binds nothing, and a name with a dot is one the parser made.
   if name == "_" or name.contains(".") or span_line(from) == 0
     return
-  let b = Binding(name, kind, self.end)
+  let b = Binding(name, kind, self.end, from, role: role)
   b.at.push(self.find(name, from))
   self.bindings.push(b)
   self.live.push(b)
 
 fn Scopes.use_name(self, name: string, kind: string, at: Span)
+  self.see(name)
+  if let b = self.bound(name, kind)
+    b.at.push(place_of(at))
+    b.read = true
+
+# The binding a name means here.
+fn Scopes.bound(self, name: string, kind: string) -> Binding?
   mut i = self.live.len - 1
   while i >= 0
     let b = self.live[i]
     if b.name == name and b.kind == kind
-      b.at.push(place_of(at))
-      return
+      return b
     i -= 1
+  null
+
+# What an assignment stores into: a name there is changed, not read.
+fn Scopes.target(self, e: Expr)
+  match e
+    Ident(name, _, s)
+      self.see(name)
+      if let b = self.bound(name, "local")
+        b.at.push(place_of(s))
+        b.changed = true
+    TupleLit(elements, _)
+      for x in elements
+        self.target(x)
+    _
+      self.expr(e)
+      self.change(e)
+
+# The name a place such as t.0 or xs[i].x starts from may have to be a mut.
+fn Scopes.change(self, e: Expr)
+  match e
+    Ident(name, _, _)
+      if let b = self.bound(name, "local")
+        b.changed = true
+    Member(object, _, _), Index(object, _, _) => self.change(object)
+    _ => pass
 
 fn Scopes.leave(self, mark: i32)
   while self.live.len > mark
@@ -178,7 +232,8 @@ fn Scopes.expr(self, e: Expr)
       self.labels_of(callee, args)
       self.maybe_types(type_args)
       self.exprs(args)
-    StructNew(_, args, type_args, base, _, _)
+    StructNew(name, args, type_args, base, _, _)
+      self.see(name)
       self.maybe_types(type_args)
       self.maybe(base)
       self.exprs(args)
@@ -189,7 +244,10 @@ fn Scopes.expr(self, e: Expr)
       self.expr(object)
       self.maybe(start)
       self.maybe(end)
-    Member(object, _, _) => self.expr(object)
+    GlobalRef(name, _) => self.see(name)
+    Member(object, name, _)
+      self.see(name)
+      self.expr(object)
     Binary(_, left, right, _)
       self.expr(left)
       self.expr(right)
@@ -227,8 +285,12 @@ fn Scopes.expr(self, e: Expr)
       self.member(name, s)
       self.expr(value)
     SpreadArg(value, _) => self.expr(value)
-    MutArg(target, _) => self.expr(target)
-    FieldAt(object, _, _, _, _) => self.expr(object)
+    MutArg(target, _)
+      self.expr(target)
+      self.change(target)
+    FieldAt(object, type_name, _, _, _)
+      self.see(type_name)
+      self.expr(object)
     Leave(st, _) => self.stmt(st, self.end)
     Do(b, _) => self.block(b, self.end)
     _ => return
@@ -249,7 +311,7 @@ fn Scopes.join_labels(self)
     mut found: Binding? = null
     mut count = 0
     for p in self.params_of
-      if p.binding.name == l.name and (p.of == l.of or (l.of.starts_with(".") and p.of.ends_with(l.of)))
+      if p.binding.name == l.name and (p.of == l.of or (l.of.starts_with(".") and (p.of.ends_with(l.of) or p.of == l.of[1..])))
         found = p.binding
         count += 1
     if let b = found and count == 1
@@ -263,7 +325,8 @@ fn Scopes.params(self, params: List[Param])
     # A method's self has a type nobody wrote.
     if p.name != "self"
       self.maybe_type(p.ty)
-    self.bind(p.name, "local", p.span)
+    self.maybe(p.value)
+    self.bind(p.name, "local", p.span, Role.Other)
 
 # ---- Patterns
 
@@ -280,7 +343,9 @@ fn Scopes.pattern(self, p: Pattern, mark: i32)
       if rest.len > 0
         self.bind_or_join(rest, s, mark)
     Bind(name, s), IfLet(name, s) => self.bind_or_join(name, s, mark)
-    Variant(_, bindings, sub, s)
+    Is(name, _) => self.see(name)
+    Variant(name, bindings, sub, s)
+      self.see(name)
       if let names = bindings
         for i in 0..names.len
           let inner: Pattern? = if let subs = sub and i < subs.len then subs[i] else null
@@ -295,7 +360,7 @@ fn Scopes.bind_or_join(self, name: string, s: Span, mark: i32)
     if self.live[i].name == name and self.live[i].kind == "local"
       self.live[i].at.push(self.find(name, s))
       return
-  self.bind(name, "local", s)
+  self.bind(name, "local", s, Role.Part)
 
 fn Scopes.arms(self, arms: List[Arm], end: i32)
   for i in 0..arms.len
@@ -338,18 +403,18 @@ fn until_else(otherwise: Stmt?, then_block: Block, end: i32) -> i32
 
 fn Scopes.stmt(self, st: Stmt, end: i32)
   match st
-    Let(name, names, ty, init, _, name_span, _, s)
+    Let(name, names, ty, init, mutable, name_span, loop_tuple, s)
       self.maybe_type(ty)
       self.expr(init)
       if let n = name
-        self.bind(n, "local", name_span)
+        self.bind(n, "local", name_span, if mutable then Role.Mut else Role.Let)
       for n in names ?? []
-        self.bind(n, "local", s)
+        self.bind(n, "local", s, if loop_tuple then Role.Other else Role.Part)
     Assign(target, value, _)
-      self.expr(target)
+      self.target(target)
       self.expr(value)
     Update(target, _, value, _)
-      self.expr(target)
+      self.target(target)
       self.maybe(value)
     Return(value, _) => self.maybe(value)
     ExprStmt(e, _)
@@ -368,7 +433,7 @@ fn Scopes.stmt(self, st: Stmt, end: i32)
       let mark = self.live.len
       let outer = self.end
       self.end = until_else(else_block, then_block, end)
-      self.bind(name, "local", s)
+      self.bind(name, "local", s, Role.Part)
       self.block(then_block, self.end)
       self.leave(mark)
       self.end = outer
@@ -395,8 +460,8 @@ fn Scopes.stmt(self, st: Stmt, end: i32)
       let outer = self.end
       self.end = end
       if index.len > 0
-        self.bind(index, "local", s)
-      self.bind(name, "local", s)
+        self.bind(index, "local", s, Role.Other)
+      self.bind(name, "local", s, Role.Other)
       self.block(body, end)
       self.end = outer
       self.leave(mark)
@@ -411,14 +476,14 @@ fn Scopes.label(self, name: string, at: Span, end: i32)
     return
   let outer = self.end
   self.end = end
-  self.bind(name, "label", at)
+  self.bind(name, "label", at, Role.Other)
   self.end = outer
 
 # ---- Items
 
 fn Scopes.type_params(self, names: List[string]?, from: Span)
   for n in names ?? []
-    self.bind(n, "type", from)
+    self.bind(n, "type", from, Role.Other)
 
 fn Scopes.bounds(self, bounds: List[ast.Bound]?)
   for b in bounds ?? []
@@ -449,7 +514,7 @@ fn Scopes.structure(self, s: StructDef)
       self.params(m.params)
       self.maybe_type(m.result)
       if let b = m.body
-        self.bind("self", "local", m.span)
+        self.bind("self", "local", m.span, Role.Other)
         self.block(b, self.end)
       self.leave(inner)
   else
@@ -491,7 +556,7 @@ fn starts_of(items: Items, out: List[i32])
     out.push(span_line(m.span))
     starts_of(m.items, out)
 
-fn Scopes.items(self, items: Items, starts: List[i32], last: i32)
+pub fn Scopes.items(self, items: Items, starts: List[i32], last: i32)
   for f in items.funcs
     if not f.made
       self.item_from(f.span, starts, last)
@@ -516,7 +581,7 @@ fn Scopes.items(self, items: Items, starts: List[i32], last: i32)
     self.items(m.items, starts, last)
 
 fn places_json(places: List[i64]) -> string
-  mut seen = Set[i64]()
+  let seen = Set[i64]()
   let out = List[string]()
   for p in places
     if seen.add(p)

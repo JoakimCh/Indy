@@ -3,10 +3,9 @@
 #
 # The linker leaves the tree as written, so a name is resolved through the
 # map of names its module knows (link.indy).
-from ast import Span, Expr, FnDef, StructDef, InterfaceMethod, Bound, in_library
+from ast import Span, Expr, StructDef, InterfaceMethod, Bound, in_library
 import ast
 from types import *
-from simd import SimdSpec
 from suggest import did_you_mean, foreign_type
 
 pub struct FieldInfo

@@ -8,7 +8,7 @@
 # each lambda's body is put where it is called.
 from types import Type
 from node import Node, K, make
-from ctx import Env, Ctx, Hit, Target, fn_node_of
+from ctx import Env, Ctx, Target, fn_node_of
 from builtins import FuncInfo, ParamInfo
 from state import St
 from parser import parse

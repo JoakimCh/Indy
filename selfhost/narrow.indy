@@ -13,10 +13,10 @@
 # changes, and what wants the Option still reads n.
 from ast import Span
 from node import Node, K, make, clone_tree, let_cond, replace_node
-from ctx import Env, Ctx
 from check import option_arg, find_method
 from check_match import lets_of
 from rewrite import become, bool_lit
+from ctx import Env
 
 # Whether e names a local that holds a T?.
 fn Env.optional(self, e: Node) -> bool

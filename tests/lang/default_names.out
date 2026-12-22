@@ -1,0 +1,9 @@
+Flat 4 (1, x)
+Flat 100 (1, x)
+q 4
+1 Round Some(9)
+5 -3 (Other, 9) 3.14
+5 1 (Way(2), 3) 3.14
+true
+false
+true

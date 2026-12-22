@@ -2,8 +2,8 @@
 # interface nobody uses, of a struct the optimizer took apart, of a lambda
 # it copied into its caller. The rest keep their order and get new numbers.
 from types import Type, heap_type_key
-from ops import Imm, op_imm
-from ir import X, Ins, HeapType, Literal, Module
+from ops import op_imm
+from ir import Ins, HeapType, Literal, Module
 from assemble import heap_type_indices, referenced_types
 
 struct Live

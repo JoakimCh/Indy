@@ -2,12 +2,12 @@
 # module around them.
 from ast import Span
 from types import *
-from ir import Ins, Func, Local, Import
-import ins
-from node import Node, K, make
+from ir import Func, Import
+from node import Node, K
 from ctx import *
 from builtins import FuncInfo
-from state import St, Tools, LocalInfo, LoopInfo, InlineReturn, InlineLambda, Scope, TailPlan
+from check import settle_default
+from state import St, Tools, LoopInfo, InlineReturn, InlineLambda, Scope
 from emit_expr import (
   emit_expr, captured_mut_names, add_value_local, set_value_local, unbox_tuple,
   func_params, func_ret, lambda_block,
@@ -85,8 +85,10 @@ pub fn lower_function_once(f: FnNode, ctx: Ctx, tools: Tools, boxed_names: Set[s
     if i < st.locals.len then st.locals[i].span else 0
   # A tuple parameter is one Wasm parameter per value, as a tuple local is.
   let param_types = List[Type]()
-  for p in f.params
+  for i, p in f.params
     param_types.push(param_type(p, ctx))
+    if let d = p.a
+      settle_default(d, param_types[i], f.module_name, ctx)
   for i, p in f.params
     let t = param_types[i]
     if let Tuple(es) = t

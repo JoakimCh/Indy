@@ -372,14 +372,24 @@ fn compound_op(k: Kind) -> string
     Kind.USHR_EQ => ">>>="
     _ => ""
 
-fn is_literal_default(e: Expr) -> bool
+# What a parameter's default can be, as far as its form goes. Whether a name
+# in it is a const or a variant is seen later (settle_default).
+fn is_default(e: Expr) -> bool
   match e
     Int(_, _, _), Float(_, _), Bool(_, _), Null(_) => true
     Str(parts, _) => parts.all(fn(p) => is_text(p))
     Unary(op, inner, _) => op == "-" and is_number_literal(inner)
     ArrayLit(elements, _) => elements.len == 0
-    Ident(name, _, _) => name == "None"
-    TupleLit(elements, _) => elements.all(fn(x) => is_literal_default(x))
+    Ident(_, type_args, _) => type_args == null
+    Member(object, _, _) => is_path(object)
+    TupleLit(elements, _) => elements.all(fn(x) => is_default(x))
+    _ => false
+
+# E, or geo.E.
+fn is_path(e: Expr) -> bool
+  match e
+    Ident(_, type_args, _) => type_args == null
+    Member(object, _, _) => object is Ident
     _ => false
 
 fn is_text(p: Part) -> bool => p is Text
@@ -1923,7 +1933,7 @@ fn Parser.parse_stmt(self, out: List[Stmt]) -> i32?
     return 0
   let start = self.pos
   if kind in [Kind.PLUSPLUS, Kind.MINUSMINUS]
-    let op = self.advance()
+    self.advance()
     let target = self.parse_expr()?
     self.end_statement("expected the end of the line")?
     out.push(Stmt.Update(target, if kind == Kind.PLUSPLUS then "++" else "--", null, self.span(start)))
@@ -2410,8 +2420,8 @@ fn Parser.parse_signature(self) -> Signature?
         param.value = value
         if mutable
           return self.fail_at("a mut parameter cannot have a default value", eq)
-        if not is_literal_default(value)
-          return self.fail_at("a default value must be a literal: a number, string, bool, null, None, [], or a tuple of these", eq)
+        if not is_default(value)
+          return self.fail_at(NOT_A_DEFAULT, eq)
       elif params.any(fn(p) => p.value != null)
         return self.fail_at("'\{pn}' comes after a parameter with a default, so it needs one too", pname)
       params.push(param)

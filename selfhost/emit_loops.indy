@@ -2,9 +2,8 @@
 # Maps and Sets, with hoisting and unrolling.
 from ast import Span
 from types import Type, type_name, conversion_hint, is_linear_view, storage_stride, storage_value_type
-import ins
 from node import Node, K, make
-from ctx import Ctx, Env, Hit, err
+from ctx import Env, Ctx, err
 from check import enum_of, index_method, option_arg, no_value_hint
 from check_expr import is_wide_char, WIDE_CHAR
 from rewrite import become_method_call, member, bool_lit
@@ -115,7 +114,6 @@ fn hoist_parts(e: Node) -> List[Node]
 fn hoist_expr(e: Node?, h: Hoisting, st: St)
   let Some(expr) = e else return
   let env = st.env
-  let ctx = st.ctx
   if expr.kind == K.Call and expr.callee().kind == K.Ident and not h.assigned.has(expr.callee().name)
     if let Func(f) = env.lookup(expr.callee().name)
       let args = expr.args()

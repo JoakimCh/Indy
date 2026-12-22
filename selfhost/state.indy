@@ -4,9 +4,9 @@
 from ast import Span
 from types import Type, wasm_kind
 from ins import Code
-from ir import Ins, Func, Local, Import, Literal
+from ir import Ins, Func, Local, Import
 from node import Node
-from ctx import Ctx, Env, FnNode, no_declaration, err
+from ctx import Ctx, Env, no_declaration
 from analyze import ConstInfo, ConstTable
 from memories import TABLES_MEMORY
 from heaps import Heaps

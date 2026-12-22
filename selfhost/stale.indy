@@ -10,7 +10,6 @@
 # program can have an arena_f32 of its own, so the names say what is what. It
 # says nothing where it cannot be sure: a slice that a function was given, a
 # reset inside an if, or one in a function that is called.
-from ast import Span
 from node import Node, K
 from ctx import Ctx
 from narrow import parts

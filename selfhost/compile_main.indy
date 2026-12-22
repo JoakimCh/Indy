@@ -17,6 +17,7 @@ from link import Program
 from format import format_source
 from editor import outline, written_names
 from scopes import scopes_json, call_json, params_json
+from unused import warn_of_unused
 
 extern fn read_file(path: string) -> string?
 extern fn library_source(name: string) -> string
@@ -213,6 +214,8 @@ export fn compile_program(source: string, file: string, with_tests: bool, lib_di
       if not taken.has(at(e))
         all.push(e)
   if all.len == 0
+    warn_of_unused(items, program, ctx)
+    warnings.sort_by(fn(x, y) => x.span < y.span)
     for f in program.funcs
       if f.test_name != null
         tests.push(f)

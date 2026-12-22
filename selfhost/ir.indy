@@ -1,6 +1,5 @@
 # The back end's instructions, and the module they make.
 from types import Type
-from ops import Imm, op_imm
 
 # Where in the source an instruction comes from.
 pub struct Pos

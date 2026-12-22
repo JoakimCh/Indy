@@ -1,12 +1,11 @@
 # Wasm that turns values into text: print, str, interpolation, and its
 # formats.
 from ast import Format
-from types import Type, type_name, is_numeric, as_nullable, kind_name
-import ins
+from types import Type, type_name, is_numeric, as_nullable
 from node import Node, K
-from ctx import Ctx, Env, err
+from ctx import Env, err
 from check import can_stringify, no_text_error, to_str_method, shown_fields
-from state import St, Tools
+from state import St
 from emit_expr import emit_expr, unbox_tuple, elements_of, element_of, struct_name
 from emit_enums import emit_enum_tag, enum_heap, load_variant_field
 from emit_stmt import std_call

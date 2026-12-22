@@ -1,7 +1,7 @@
 # A module's IR as WebAssembly text: for reading what the compiler made, not
 # for assembling again.
 from types import Type, type_name, repr_type, tuple_box_name, closure_name
-from ir import Module, Func, Ins, X, HeapKind, HeapType, Literal
+from ir import Module, Func, Ins, X, HeapKind, HeapType
 from ops import Imm, op_name, op_imm, op_id, OP_PREFIX
 from assemble import heap_type_indices, heap_type_groups, json_string
 from memories import TABLES_MEMORY

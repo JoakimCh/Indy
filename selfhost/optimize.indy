@@ -2,9 +2,9 @@
 # callers, structs that never leave a function become locals, multiplying
 # by a constant becomes shifts, and a function that returns a small struct
 # it has just made returns the numbers instead.
-from types import Type, as_nullable, unwrap_nullable, null_rep_inner, ref_needs_init, is_ref_type
+from types import Type, as_nullable, ref_needs_init, is_ref_type
 from ops import *
-from ir import Pos, X, Ins, Field, HeapKind, HeapType, Local, Func
+from ir import X, Ins, HeapKind, HeapType, Local, Func
 from cleanup import opens, is_local, x_int, x_ints, int_ins, cleanup_function
 
 fn non_null() -> Ins => Ins(OP_REF_AS_NON_NULL)

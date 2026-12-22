@@ -277,7 +277,7 @@ greet("cy", times: 2)                # greeting "Hello"
 greet(times: 2, name: "dee")
 ```
 
-A default must be a literal: a number, a string without `\{...}`, `true` or `false`, `null`, `None`, `[]` (a new empty list each call), or a tuple of these, such as `at: (i32, i32) = (0, 0)`. The default is put in at each call that leaves the value out, so it costs no more than writing it there. Methods and generic functions take defaults and names too. A `mut` parameter cannot have a default and is always passed in order.
+A default is a literal (a string without `\{...}`), a `const`, a variant without values such as `Color.Red`, `null`, `None`, `[]` (a new empty list each call), or a tuple of these, such as `at: (i32, i32) = (0, 0)`. Its names mean what they mean where the function is written. The default is put in at each call that leaves the value out, so it costs no more than writing it there. Methods and generic functions take defaults and names too. A `mut` parameter cannot have a default and is always passed in order.
 
 `fn main` is the entry point. It is exported to the host. Other functions stay inside the program unless you mark them `export fn`. The host (JavaScript, or `indy.mjs run`) can call an exported function by name.
 
@@ -2628,6 +2628,10 @@ Some code compiles but is likely a mistake. The compiler says so and makes the m
 | this match does nothing for Green | A `match` on an enum with no arm for that variant. Add one, or `_ => pass`. |
 | this arm is never reached | The arms before it take every value it could. |
 | 'samples' is from before arena_reset() | A slice or view made before the reset, and used after it. Its memory is handed out again, so it may hold something else. The compiler sees this within one function; a slice kept in a struct or global is yours to watch. |
+| 'total' is never used | A name for a value nothing reads. Remove it, or write `_` in its place: `let _ = f()`, `Circle(_)`. Loop variables and parameters are left alone, and so is a name that starts with `_`. |
+| 'total' is set, but nothing reads it | Every line with it only stores into it. |
+| 'n' never changes | It is a `mut` that could be a `let`. |
+| the function 'area' is never used | Nothing in the file uses a function, struct, enum, type, const, variable or import, and it is not `pub` or `export`. |
 | no Node can be made | A struct whose field needs another of the same struct first. Write `next: Node?`. |
 
 ## Mistakes the compiler names directly

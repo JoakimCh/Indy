@@ -1,0 +1,72 @@
+# Warns about names that do nothing: a value nobody reads, a mut nobody
+# changes, and private functions, types, constants and imports nobody uses.
+# It goes by the names as written, so where two things share a name, a use of
+# one counts for both.
+from ast import Items, Span
+from ctx import Ctx
+from link import Program
+from scopes import Scopes, Binding, Role
+
+pub fn warn_of_unused(entry: Items, program: Program, ctx: Ctx)
+  look_at(entry, ctx, starts_somewhere(entry))
+  for m in program.modules
+    if not m.name.starts_with("$")
+      look_at(m.items, ctx, true)
+
+# Whether something outside can call into a file. In one without a main, an
+# export or a pub, nothing is used yet.
+fn starts_somewhere(items: Items) -> bool
+  items.funcs.any(fn(f) => f.exported or f.is_pub or f.name == "main")
+
+fn look_at(items: Items, ctx: Ctx, items_too: bool)
+  let s = Scopes([])
+  s.items(items, [], 0)
+  for b in s.bindings
+    if b.kind == "local" and b.role != Role.Other and not b.name.starts_with("_")
+      if let message = trouble(b)
+        ctx.warn(message, b.span)
+  if not items_too
+    return
+  # fn Box.area uses Box.
+  for f in items.funcs
+    if let owner = f.method_of
+      s.see(owner)
+  for f in items.funcs
+    if not (f.exported or f.is_pub or f.global_ns or f.made or f.name == "main" or f.method_of != null or f.test_name != null)
+      s.unused("function", f.short_name, f.span, ctx)
+  for d in items.structs
+    # A type has the default methods of an interface without naming it.
+    let gives = (d.methods ?? []).any(fn(m) => m.body != null)
+    if not (d.is_pub or d.global_ns or gives)
+      s.unused(if d.variants != null then "enum" elif d.methods != null then "interface" else "struct", d.name, d.span, ctx)
+  for a in items.aliases
+    if not a.is_pub
+      s.unused("type", a.name, a.span, ctx)
+  for c in items.consts
+    if not (c.is_pub or c.global_ns)
+      s.unused("const", c.name, c.span, ctx)
+  for v in items.vars
+    if not (v.is_pub or v.global_ns)
+      s.unused("mut", v.name, v.span, ctx)
+  for i in items.imports
+    if i.all
+      continue
+    if let names = i.names
+      for k, name in names
+        s.unused("import", name, i.name_spans[k], ctx)
+    else
+      s.unused("import", i.alias, i.span, ctx)
+
+fn trouble(b: Binding) -> string?
+  if not b.read
+    if b.changed
+      return "'\{b.name}' is set, but nothing reads it: remove it"
+    return "'\{b.name}' is never used; \{if b.role == Role.Part then "write _ in its place" else "remove it, or name it _"}"
+  if b.role == Role.Mut and not b.changed
+    return "'\{b.name}' never changes: make it a let"
+  null
+
+fn Scopes.unused(self, kind: string, name: string, span: Span, ctx: Ctx)
+  let short = name[name.find_last(".") + 1..]
+  if not short.starts_with("_") and not self.seen.has(short)
+    ctx.warn("the \{kind} '\{short}' is never used", span)

@@ -2,7 +2,7 @@
 # an optimized build), then dropping the library functions nothing calls,
 # then tail calls.
 from ops import OP_CALL
-from ir import X, Func, Module
+from ir import Func, Module
 from optimize import optimize_functions
 from tail_calls import use_tail_calls
 

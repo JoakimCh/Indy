@@ -1,7 +1,7 @@
 # The module's Wasm heap types, made as the code first needs them, and the
 # strings it interns. The order types are made in is their index in the module.
 from types import Type, type_name, unwrap_nullable, repr_type, tuple_box_name, closure_name, flat_types
-from tables import StructInfo, FieldInfo, VariantInfo
+from tables import FieldInfo, VariantInfo
 from ir import HeapType, HeapKind, Field
 from ctx import Ctx
 

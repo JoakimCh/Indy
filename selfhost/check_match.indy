@@ -4,7 +4,7 @@
 # calls share (number builtins, parsing, mut arguments, indexes).
 from ast import Span, span_of, span_line, span_col, span_file
 from types import *
-from tables import StructInfo, VariantInfo
+from tables import VariantInfo
 from builtins import FuncInfo, ParamInfo
 from analyze import is_assignable
 from node import Node, K, make, shallow_copy
@@ -40,7 +40,7 @@ pub fn Env.check_match(self, node: Node) -> Type
   let arms = node.arms()
   if not is_enum and arms.len > 0 and arms[0].patterns().len > 0 and arms[0].patterns()[0].kind == K.PVariant and arms[0].patterns()[0].flag2
     err("if let expects an Option or a nullable value, got \{type_name(subject)}\{self.find_hint(subject_expr)}", subject_expr.span)
-  if not matchable(subject) and not is_enum and not is_tuple and item_type(subject, ctx) == null
+  if not node.membership and not matchable(subject) and not is_enum and not is_tuple and item_type(subject, ctx) == null
     err("match works on integers, bool, string, enums, tuples, lists and arrays, not \{type_name(subject)}", subject_expr.span)
   node.rtype = subject
   for arm in node.arms()

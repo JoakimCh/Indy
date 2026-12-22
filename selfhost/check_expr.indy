@@ -50,7 +50,7 @@ pub fn Env.type_of(self, expr: Node, expected: Type? = null) -> Type
     ctx.expr_types[expr.id] = checked
   if let t = checked.find(key)
     return t
-  mut t = self.check_expression(expr, expected)
+  let t = self.check_expression(expr, expected)
   # A Circle where a Shape is wanted, or a Shape?.
   if let want = expected
     let into = option_arg(want, ctx) ?? want
@@ -1842,7 +1842,7 @@ fn Env.check_comparison(self, expr: Node, lt: Type, rt: Type, expected: Type?) -
       become_not_eq(expr)
     return self.type_of(expr, expected)
   let equality = op in ["==", "!="]
-  if let Struct(sname) = lt and enum_of(lt, ctx) != null and not equality
+  if lt is Struct and enum_of(lt, ctx) != null and not equality
     err("\{type_name(lt)} values support only == and !=; use match to look inside", expr.span)
   if equality
     if let Struct(sname) = lt and ctx.struct_of(sname).interface

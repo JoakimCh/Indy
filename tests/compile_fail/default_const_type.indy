@@ -1,0 +1,7 @@
+const K = 1.5
+
+fn f(b: i32 = K)
+  print(b)
+
+fn main()
+  f(1)

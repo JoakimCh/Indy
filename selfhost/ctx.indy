@@ -5,8 +5,8 @@
 # and panics, and attempt catches the panic: a panic with no error recorded is
 # a bug in the compiler, and goes on up.
 import ast
-from ast import Span, FnDef, span_file, span_line, span_col, in_library
-from types import Type, type_name, unwrap_nullable
+from ast import Span, FnDef, span_file, span_line, in_library
+from types import Type
 from tables import Tables, StructInfo
 from builtins import FuncInfo
 from analyze import Analysis, ConstInfo, VarInfo, ModuleInfo, GlobalNames, MemInfo

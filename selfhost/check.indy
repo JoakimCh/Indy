@@ -2,14 +2,14 @@
 # operators that call methods, interface bounds, lambdas' types, text,
 # variants and calls.
 import ast
-from ast import Span, FieldDef
+from ast import Span, FieldDef, NOT_A_DEFAULT
 from types import *
 from tables import StructInfo, FieldInfo, VariantInfo
-from builtins import FuncInfo, ParamInfo
-from analyze import is_assignable
-from node import Node, K, make, shallow_copy, replace_node, clone_tree, VariantRef, expr_node
+from builtins import FuncInfo
+from node import Node, K, make, clone_tree, expr_node, replace_node, VariantRef
 from ctx import *
 from suggest import did_you_mean
+from analyze import is_assignable
 from generics import infer_type_args, instantiate_function, generic_method, Template
 
 # T, when t is an Option[T] (which T? also is).
@@ -99,7 +99,7 @@ pub fn written_field_names(fields: List[FieldDef]) -> List[string]
 pub fn Env.subscript_as_index(self, expr: Node)
   if expr.kind != K.ArrayNew
     return
-  let Named(name, args, tspan) = expr.ty ?? ast.Type.Tuple([], 0) else return
+  let Named(name, _, tspan) = expr.ty ?? ast.Type.Tuple([], 0) else return
   if is_builtin_type_name(name) or self.ctx.is_type_name(name)
     return
   let is_value = match self.lookup(name)
@@ -220,19 +220,71 @@ pub fn fill_args(expr: Node, f: FuncInfo?, receiver: bool, ctx: Ctx)
     let d = p.a else
       err("missing value for '\{p.name}' in this call to \{label}", expr.span)
       return
+    settle_default(d, param_type_of(info, if receiver then j + 1 else j), node.module_name, ctx)
     filled.push(clone_tree(d))
   expr.list = filled
   expr.args_filled = true
+
+# The type of a parameter, when it does not depend on the call.
+pub fn param_type_of(f: FuncInfo, i: i32) -> Type?
+  if f.generic or i >= f.params.len then null else f.params[i].ty
+
+# A parameter's default goes into each call that leaves it out, where its
+# names may mean something else. So they are looked up once, in the
+# function's own module: a const becomes its value, and a variant is noted.
+pub fn settle_default(d: Node, want: Type?, module_name: string, ctx: Ctx)
+  match d.kind
+    TupleLit
+      for i, x in d.list
+        let part: Type? = if let Tuple(es) = want ?? Type.Void and i < es.len then es[i] else null
+        settle_default(x, part, module_name, ctx)
+    Ident, Member
+      if d.vref != null or (d.kind == K.Ident and d.name == "None")
+        return
+      in_module[bool](module_name, ctx, fn(env) => env.settle_name(d, want))
+    _ => pass
+
+fn Env.settle_name(self, d: Node, want: Type?) -> bool
+  let ctx = self.ctx
+  if let v = self.variant_ref(d)
+    if v.template != null or v.variant == null or v.fields.len > 0
+      err(NOT_A_DEFAULT, d.span)
+    if let variant = v.variant and variant.fields.len > 0
+      err(NOT_A_DEFAULT, d.span)
+    d.vref = v
+    let t = self.type_of(d, want)
+    if let w = want and not is_assignable(t, option_arg(w, ctx) ?? w)
+      err("the default \{type_name(t)}.\{d.name} is \{type_name(t)}, not \{type_name(w)}", d.span)
+    return true
+  mut hit = Hit.NoHit
+  if d.kind == K.Ident
+    hit = self.lookup(d.name)
+  elif d.object().kind == K.Ident and let m = self.module_named(d.object().name)
+    hit = visible_member(m, d.name, ctx, d.span)
+  let Const(c) = hit else return err_bool(NOT_A_DEFAULT, d.span)
+  if c.table != null
+    err(NOT_A_DEFAULT, d.span)
+  if let t = want and not is_assignable(c.ty, option_arg(t, ctx) ?? t)
+    err("the default \{c.short_name} is \{type_name(c.ty)}, not \{type_name(t)}", d.span)
+  let value = expr_node(c.init)
+  value.span = d.span
+  replace_node(d, value)
+  true
 
 # Runs f where a struct's field defaults are read: its module, its type
 # parameters, and no locals.
 pub fn in_struct_scope[T](def: StructInfo, ctx: Ctx, f: fn(Env) -> T) -> T
   let saved_scope = ctx.scope
-  let saved_module = ctx.current_module
   ctx.scope = def.scope
-  ctx.current_module = if def.module_name.len > 0 then def.module_name else ctx.entry_module
+  let restore = fn()
+    ctx.scope = saved_scope
+  guarded(fn() => in_module(def.module_name, ctx, f), restore)
+
+# Runs f where the names are a module's own, with no locals.
+fn in_module[T](name: string, ctx: Ctx, f: fn(Env) -> T) -> T
+  let saved_module = ctx.current_module
+  ctx.current_module = if name.len > 0 then name else ctx.entry_module
   let result = attempt(fn() => f(Env(ctx, null, Map(), fn(name: string) => 0)))
-  ctx.scope = saved_scope
   ctx.current_module = saved_module
   if let Err(e) = result
     rethrow(e)

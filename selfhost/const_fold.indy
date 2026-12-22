@@ -51,8 +51,6 @@ fn finite(v: f64) -> bool => v - v == 0.0
 
 pub fn float_value(text: string) -> f64 => text.replace("_", "").parse_f64().unwrap_or(0.0)
 
-fn span_of(e: Expr) -> Span => e.span
-
 fn Folder.evaluate(self, expr: Expr, want: Type?, tuples: bool) -> Folded
   match expr
     TupleLit(elements, span)

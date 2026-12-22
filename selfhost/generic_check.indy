@@ -3,11 +3,11 @@
 # to what its interfaces promise. A `T` without interfaces may be
 # anything, so an error about it counts only if it comes for every type
 # tried in its place.
-from ast import FnDef, Span, span_line, span_col
+from ast import FnDef, span_line, span_col
 import ast
 from types import Type
 from tables import StructInfo
-from node import Node, K, make, param_nodes
+from node import K, make, param_nodes
 from ctx import Ctx, FnNode, CheckError, attempt
 from builtins import FuncInfo
 from generics import make_info, instantiate_function

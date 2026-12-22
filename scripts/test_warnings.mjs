@@ -184,6 +184,67 @@ warns("a slice from the round before", arena(`  let a = arena_i32(4)
     break
 `), [[7, /'a' is from before/]]);
 
+warns("names nothing uses", `from geo import area
+module geo
+  pub fn area(n: i32) -> i32 => n
+  fn hidden() -> i32 => 2
+enum E
+  A(x: i32, y: i32)
+  B
+struct Idle
+  x: i32
+const K = 3
+fn helper() -> i32 => 1
+fn bump(mut n: i32)
+  n += 1
+interface Loud
+  fn shout(self) -> string => "AH"
+fn i32.half(self) -> i32 => self / 2
+fn main()
+  let a = 1
+  mut b = 2
+  mut c = 3
+  print(c)
+  b = 4
+  mut d = 3
+  bump(mut d)
+  match E.A(1, 2)
+    A(x, y) => print(x)
+    B => pass
+  let (p, q) = (1, 2)
+  print(q)
+  for i in 0..2
+    print("x")
+  mut t = (1, 2)
+  t.0 = 4
+  print(t)
+  if let z = Some(3)
+    print("z")
+  let _spare = 1
+  let _ = helped()
+  mut n = 0
+  let add = fn(k: i32) => n += k
+  add(3)
+  print(n)
+fn helped() -> i32 => 4.half()
+`, [[1, /import 'area' is never used/], [4, /function 'hidden' is never used/], [8, /struct 'Idle' is never used/], [10, /const 'K' is never used/],
+  [11, /function 'helper' is never used/], [18, /'a' is never used; remove it, or name it _/], [19, /'b' is set, but nothing reads it/], [20, /'c' never changes/],
+  [26, /'y' is never used; write _ in its place/], [28, /'p' is never used/], [35, /'z' is never used/]]);
+warns("a file with nothing to start it has nothing unused", `const SIDE = 3
+fn area(n: i32) -> i32
+  let twice = n * 2
+  n * n
+`, [[3, /'twice' is never used/]]);
+warns("a const only a default or a type names", `const SIDE = 3
+struct Box
+  w: i32 = SIDE
+type Boxes = List[Box]
+fn area(n: i32 = SIDE) -> i32 => n
+fn main()
+  let bs: Boxes = List()
+  print(bs.len + area())
+`, []);
+
 // They do on purpose what a warning is about.
 const ALLOWED = ["tests/lang/function_results.indy", "tests/lang/match_table.indy"];
 const list = execFileSync("git", ["ls-files", "--cached", "--others", "--exclude-standard", "examples/*.indy", "tests/lang/*.indy", "tests/modules/*.indy", "lib/*.indy"], { cwd: root, encoding: "utf8" });
@@ -197,7 +258,9 @@ for (const file of [...list.trim().split("\n"), "selfhost/compile_main.indy"]) {
   } catch (e) {
     warnings = e.warnings ?? [];
   }
-  for (const w of warnings) found.push(`${w.file ?? file}:${w.line}: ${w.message}`);
+  // A test may name what it does not use: that is not what it is about.
+  const all = file.startsWith("tests/") ? warnings.filter((w) => !/ is never used| never changes/.test(w.message)) : warnings;
+  for (const w of all) found.push(`${w.file ?? file}:${w.line}: ${w.message}`);
 }
 assert.deepEqual(found, [], found.join("\n"));
 console.log("the warnings are as expected");

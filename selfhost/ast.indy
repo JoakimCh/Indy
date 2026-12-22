@@ -22,6 +22,8 @@ pub fn span_col(s: Span) -> i32 => i32(s >> 18) & 0x3_FFFF
 
 pub fn span_end(s: Span) -> i32 => i32(s) & 0x3_FFFF
 
+pub const NOT_A_DEFAULT = "a default value must be a literal, a const, an enum's variant without values, null, None, [], or a tuple of these"
+
 # A type as written. A Named type's args are empty when none are written.
 pub enum Type
   Named(name: string, args: List[Type], span: Span)

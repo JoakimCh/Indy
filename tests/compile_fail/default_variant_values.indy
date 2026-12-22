@@ -1,0 +1,8 @@
+enum E
+  A(n: i32)
+
+fn f(b: E = E.A)
+  print(b)
+
+fn main()
+  f(E.A(1))
