@@ -1,0 +1,19 @@
+# A T and a T? given for one type parameter make it T?, in either order.
+fn either[T](x, other: T, yes: bool) -> T => if yes then x else other
+
+fn last_of[T](xs: T[], y: T) -> T => y
+
+fn main()
+  let name: string? = "a"
+  let none: string? = null
+  print(either("b", name, true))
+  print(either(name, "b", true))
+  print(either("b", none, false) ?? "nothing")
+  let n = 5
+  let m: i32? = 7
+  print("\{either(n, m, true)} \{either(m, n, true)}")
+  let pair: (i32, string)? = (1, "z")
+  print(either((2, "y"), pair, true))
+  print(last_of(["b"], name))
+  assert_eq("a", name)
+  assert_eq(name, "a")

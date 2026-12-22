@@ -16,7 +16,8 @@ from node import Node, K, make, clone_tree, let_cond, replace_node
 from check import option_arg, find_method
 from check_match import lets_of
 from rewrite import become, bool_lit
-from ctx import Ctx, Env
+from ctx import Ctx, Env, attempt
+from types import Type, type_equals
 
 # Whether e names a local that holds a T?.
 fn Env.optional(self, e: Node) -> bool
@@ -118,35 +119,58 @@ fn wants_option(n, p: Node, inner: Set[string]) -> bool
 fn is_copy(n: Node) -> bool => n.kind == K.Let and n.flag and n.ty == null
 
 # Marks each `mut m = name` in stmts whose m the code after it only treats as
-# a value, m += 1, so that m is one.
-fn mark_copies(stmts: List[Node], name: string)
+# a value, m += 1, so that m is one. t is the type of the value in name.
+fn Env.mark_copies(self, stmts: List[Node], name: string, t: Type)
   for i, s in stmts
     if is_copy(s) and let from = s.a and from.kind == K.Ident and from.name == name
-      s.implicit = not stmts[i + 1..].any(fn(x) => maybe_missing(x, s.name))
-    mark_inside(s, name)
+      # The code after reads both as values.
+      let before = [name, s.name].to_list().map(fn(x) => (x, self.types.find(x)))
+      self.types[name] = t
+      self.types[s.name] = t
+      s.implicit = not stmts[i + 1..].any(fn(x) => self.maybe_missing(x, s.name, t))
+      for (x, old) in before
+        if let known = old
+          self.types[x] = known
+        else
+          self.types.remove(x)
+    self.mark_inside(s, name, t)
 
-fn mark_inside(n: Node, name: string)
+fn Env.mark_inside(self, n: Node, name: string, t: Type)
   for p in parts(n)
     if p.kind == K.Block
-      mark_copies(p.list, name)
+      self.mark_copies(p.list, name, t)
     else
-      mark_inside(p, name)
+      self.mark_inside(p, name, t)
 
-# Whether code tests m for null, uses it as an Option, or gives it a value
-# that may be one: any but a number, a text or a sum.
-fn maybe_missing(n: Node, m: string) -> bool
+# Whether code tests m for null, uses it as an Option, or gives it a T?.
+fn Env.maybe_missing(self, n: Node, m: string, t: Type) -> bool
   if n.kind == K.Assign and let target = n.a and let value = n.b
-    if target.kind == K.TupleLit and names_it(target, m)
-      return true
-    if target.kind == K.Ident and target.name == m
-      let sure = value.kind in [K.IntLit, K.FloatLit, K.StringLit, K.BoolLit] or (value.kind == K.Binary and value.op != "??")
-      return not sure or maybe_missing(value, m)
+    if target.kind == K.TupleLit
+      for i, place in target.list
+        if place.kind == K.Ident and place.name == m and self.gives_missing(value, i, t)
+          return true
+    elif target.kind == K.Ident and target.name == m
+      return self.gives_missing(value, -1, t) or self.maybe_missing(value, m, t)
   for p in parts(n)
     if p.kind == K.Ident and p.name == m and n.kind != K.Update and wants_option(n, p, Set[string]())
       return true
-    if maybe_missing(p, m)
+    if self.maybe_missing(p, m, t)
       return true
   false
+
+# Whether a value, or its part at when it is a tuple, is a T? and not a T.
+# Where it cannot be told, since the value uses a name declared further on,
+# it is taken for a T, unless it has a null.
+fn Env.gives_missing(self, value: Node, at: i32, t: Type) -> bool
+  if value.kind == K.TupleLit and at >= 0 and at < value.list.len
+    return self.gives_missing(value.list[at], -1, t)
+  if is_null(value)
+    return true
+  let Ok(whole) = attempt(fn() => self.type_of(clone_tree(value))) else return has_null(value)
+  let given = if at < 0 then whole else (if let Tuple(parts) = whole and at < parts.len then parts[at] else Type.Void)
+  if let inner = option_arg(given, self.ctx) then type_equals(inner, t) else false
+
+fn has_null(n: Node) -> bool => is_null(n) or parts(n).any(has_null)
 
 # Whether code uses name as an Option anywhere.
 fn uses_option(n: Node, name: string, inner: Set[string]) -> bool
@@ -262,7 +286,8 @@ fn Env.inside_name(self, stmts: List[Node], guard: Node?, name: string) -> strin
     if changes(g, name)
       return ""
     all.push(g)
-  mark_copies(all, name)
+  if let t = option_arg(self.types.find(name), self.ctx)
+    self.mark_copies(all, name, t)
   if not all.any(fn(s) => changes(s, name) or uses_option(s, name, inner))
     return name
   if all.any(fn(s) => holds_apart(s, name))

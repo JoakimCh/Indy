@@ -1421,6 +1421,9 @@ fn Parser.parse_suffixes(self, first: Expr) -> Expr?
   mut e = first
   while true
     let kind = self.kind(self.pos)
+    # A lambda's body just ended: what follows is a line of its own.
+    if self.kind(self.pos - 1) == Kind.DEDENT and kind in [Kind.LPAREN, Kind.LBRACK]
+      break
     if kind in [Kind.QUESTION, Kind.LPAREN, Kind.LBRACK, Kind.DOT]
       self.deeper(self.pos)?
     if kind == Kind.QUESTION
@@ -1483,7 +1486,7 @@ fn Parser.level_here(self) -> i32
   if kind == Kind.IN or (kind == Kind.NOT and self.next_is(Kind.IN)) or self.at_word("is")
     return IN_LEVEL
   # `a and let b = c` is for parse_cond.
-  if self.at_and_let()
+  if self.at_and_let() or (kind == Kind.MINUS and self.kind(self.pos - 1) == Kind.DEDENT)
     return 0
   binary_level(kind)
 

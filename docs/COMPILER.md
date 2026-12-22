@@ -100,4 +100,15 @@ Six fuzzers run a few seeds with every test. After a change to the part each one
 
 Keep a small test for each bug they find.
 
+[`optimized_cases.mjs`](../scripts/optimized_cases.mjs) lists small programs with the instructions the optimizer must get rid of. An optimization that stops working still gives right answers, so only this notices. A new one gets a program there.
+
+#### Looking for bugs
+
+A line that runs is not a line that is checked, so no single tool is enough:
+
+1. A new language feature gets tests, a form in `fuzz_wraps.mjs`, and one in `fuzz_program.mjs` if it can give a wrong result.
+2. After a larger change to a part of the compiler, run `plant_bugs.mjs` on its files.
+3. For what it lists, write small programs by hand that reach the line, and put ordinary code in unusual places. This finds the worst bugs.
+4. When a hand-written program finds a bug, ask which fuzzer should have found it, and give that one the form it lacked.
+
 [`plant_bugs.mjs`](../scripts/plant_bugs.mjs) tests the tests. It puts small bugs in the compiler, one at a time, and lists those that no test or fuzz program notices: `--files narrow,unpack` looks at the parts you name. Some only make code slower. For the others, write a test, or give a fuzzer a form that reaches the line.

@@ -1,0 +1,60 @@
+# mut b = m, with an m known to be there, is a plain value unless b is given a T?.
+struct Node
+  value: i32
+  next: Node?
+
+fn plus(k: i32) -> i32 => k + 1
+fn maybe(k: i32) -> i32? => if k > 1 then k else null
+fn two() -> (i32, i32) => (8, 9)
+fn adder(k: i32) -> fn(i32) -> i32 => fn(x) => x + k
+
+fn values(m: i32?)
+  if m == null
+    return
+  let c = 2, xs = [5]
+  mut a = m, b = m, d = m, e = m
+  a = plus(3)
+  b = if c > 1 then xs[0] else c
+  (d, _) = (max(d, c), 1)
+  (e, a) = (a, e)
+  print("\{a * 2} \{b * 2} \{d * 2} \{e * 2}")
+
+fn shared(m: i32?)
+  if m == null
+    return
+  mut a = adder(m)(2), b = m
+  let up = fn(k: i32) -> i32
+    a = a * 3 + k
+    a
+  (a, b) = (b, up(1))
+  print("\{a + 1} \{b + 1}")
+
+fn optional(m: i32?)
+  if m == null
+    return
+  mut a = m, b = m, c = m
+  a = maybe(1)
+  b = null
+  c = if m > 1 then null else 3
+  print("\{a} \{b} \{c}")
+
+fn sum(list: Node?) -> i32
+  if list == null
+    return 0
+  mut n = list, out = 0
+  while n != null
+    out += n.value
+    n = n.next
+  out
+
+fn main()
+  values(4)
+  shared(4)
+  optional(4)
+  print(sum(Node(1, Node(2, null))))
+  # A plain value in a tuple becomes the T? a place wants.
+  mut n: i32? = null, s: string? = null
+  (n, _) = two()
+  print(n)
+  (s, n) = ("x", null)
+  print("\{s} \{n}")

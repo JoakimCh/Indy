@@ -2,7 +2,7 @@
 /**
  * Tests the tests. It plants one small bug at a time in the compiler (drops a
  * condition, turns < into <=, leaves a statement out), builds that compiler in
- * memory, and compares what it makes of the fuzzer's programs and of tests/
+ * memory, and compares what it makes of the fuzzers' programs and of tests/
  * with what the real one makes. A bug nothing notices is a place to look: it
  * may be harmless, as when it only makes code slower, or a check no test needs.
  *
@@ -127,16 +127,28 @@ if (isMainThread) {
   const real = await import("../src/compiler/index.js");
   const { loadCompiler } = await import("../src/compiler/compiler.js");
   const { Program } = await import("./fuzz_program.mjs");
+  const { shortfall } = await import("./optimized_cases.mjs");
+  const { structProgram } = await import("./fuzz_structs.mjs");
+  const { casesOf, programOf } = await import("./fuzz_wraps.mjs");
   const run = async ({ bytes, neededEnv }) => {
     const lines = [];
     try {
-      runMain(await instantiateIndy(bytes, (s) => lines.push(String(s)), neededEnv));
+      const print = (s) => {
+        // Some struct programs would print for ever.
+        if (lines.push(String(s)) > 3000) throw new Error("enough");
+      };
+      runMain(await instantiateIndy(bytes, print, neededEnv));
     } catch (error) {
       lines.push(`stopped: ${error.message}`);
     }
     return lines.join("\n");
   };
-  const sources = Array.from({ length: workerData.programs }, (_, k) => ({ name: `fuzz program ${k + 1}`, source: new Program(k + 1).build().indy, options: {} }));
+  const sources = [];
+  for (let seed = 1; seed <= workerData.programs; seed++) {
+    sources.push({ name: `fuzz program ${seed}`, source: new Program(seed).build().indy, options: {} });
+    if (seed % 2) sources.push({ name: `struct program ${seed}`, source: structProgram(seed), options: {} });
+    if (seed % 4 === 1) sources.push({ name: `wrap program ${seed}`, source: programOf(casesOf(seed)), options: {} });
+  }
   for (const dir of ["lang", "compile_fail"]) {
     for (const name of readdirSync(join(root, "tests", dir))) {
       const file = join(root, "tests", dir, name);
@@ -171,6 +183,11 @@ if (isMainThread) {
     } catch {
       parentPort.postMessage({ unbuilt: true });
       return;
+    }
+    try {
+      if (shortfall(compiler.compile)) return parentPort.postMessage({ by: "optimized_cases" });
+    } catch {
+      return parentPort.postMessage({ by: "optimized_cases" });
     }
     let changed = 0;
     for (const p of sources) {

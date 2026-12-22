@@ -1026,6 +1026,39 @@ pub fn not_mutable(name: string, st: St) -> string
     return "'\{name}' is a parameter, which cannot be assigned; copy it to change it: mut \{name} = \{name}"
   "'\{name}' is not mutable — did you mean `mut \{name}`?"
 
+# (xs[i], xs[j]) = (xs[j], xs[i]): the values into hidden locals first,
+# then each place in turn, as one assignment each.
+fn set_places(stmt: Node, st: St, cx: Cx)
+  let targets = stmt.target().list
+  let value = stmt.b.unwrap()
+  # Each place's type, for the values' hint, from a copy: reading xs[i]
+  # turns it into a call to get, and the place itself is set later.
+  let types = List[Type]()
+  let names = List[string]()
+  mut every = true
+  let n = st.locals.len
+  for i, tg in targets
+    if tg.kind == K.Ident and tg.name == "_"
+      every = false
+      names.push("_")
+    else
+      types.push(st.ty(clone_tree(tg)))
+      names.push("tuple.\{n}.\{i}")
+  let l = make(K.Let, stmt.span)
+  l.names = names
+  l.a = value
+  if every
+    l.rtype = Type.Tuple(types)
+  emit_stmt(l, st, cx)
+  for i, tg in targets
+    if names[i] != "_"
+      let a = make(K.Assign, tg.span)
+      a.a = tg
+      let id = make(K.Ident, tg.span)
+      id.name = names[i]
+      a.b = id
+      emit_stmt(a, st, cx)
+
 # `(a, b) = (b, a)`: the right side is computed in full, then stored.
 fn emit_tuple_assign(stmt: Node, st: St, cx: Cx)
   let env = st.env
@@ -1037,39 +1070,10 @@ fn emit_tuple_assign(stmt: Node, st: St, cx: Cx)
     if tg.kind != K.Ident or env.global_target(tg)
       all_idents = false
   if not all_idents
-    # (xs[i], xs[j]) = (xs[j], xs[i]): the values into hidden locals first,
-    # then each place in turn, as one assignment each.
     for tg in targets
       if tg.kind not in [K.Ident, K.Member, K.Index, K.GlobalRef]
         err("each place in (a, b) = ... must be a mut variable, a field, an element or _", tg.span)
-    # Each place's type, for the values' hint, from a copy: reading xs[i]
-    # turns it into a call to get, and the place itself is set later.
-    let types = List[Type]()
-    let names = List[string]()
-    mut every = true
-    let n = st.locals.len
-    for i, tg in targets
-      if tg.kind == K.Ident and tg.name == "_"
-        every = false
-        names.push("_")
-      else
-        types.push(st.ty(clone_tree(tg)))
-        names.push("tuple.\{n}.\{i}")
-    let l = make(K.Let, stmt.span)
-    l.names = names
-    l.a = value
-    if every
-      l.rtype = Type.Tuple(types)
-    emit_stmt(l, st, cx)
-    for i, tg in targets
-      if names[i] != "_"
-        let a = make(K.Assign, tg.span)
-        a.a = tg
-        let id = make(K.Ident, tg.span)
-        id.name = names[i]
-        a.b = id
-        emit_stmt(a, st, cx)
-    return
+    return set_places(stmt, st, cx)
   let types = List[Type?]()
   mut every = true
   for tg in targets
@@ -1093,6 +1097,9 @@ fn emit_tuple_assign(stmt: Node, st: St, cx: Cx)
     err("assigning \{targets.len} places needs a tuple of \{targets.len} values, got \{type_name(vt)}", value.span)
   for i, t in types
     if let x = t and not is_assignable(es[i], x)
+      # A T for a T? is converted on its own.
+      if let inner = option_arg(x, st.ctx) and is_assignable(es[i], inner)
+        return set_places(stmt, st, cx)
       err("assign type mismatch: \{type_name(es[i])} into \{type_name(x)}", targets[i].span)
   st.emit(value, hint ?? vt)
   mut i = targets.len - 1
@@ -1121,18 +1128,6 @@ fn emit_tuple_assign(stmt: Node, st: St, cx: Cx)
     else
       body.op("drop")
     i -= 1
-
-# The type both sides of assert_eq share.
-pub fn Env.assert_eq_type(self, expr: Node) -> Type
-  if expr.list.len != 2
-    err("assert_eq takes the actual value and the expected one", expr.span)
-  mut t = self.type_of(expr.list[0])
-  let other = self.type_of(expr.list[1], t)
-  if t == Type.I32 and is_int(other) and expr.list[0].kind == K.IntLit
-    t = other
-  if not type_equals(t, other)
-    err("assert_eq compares two values of one type, got \{type_name(t)} and \{type_name(other)}\{conversion_hint(other, t)}", expr.span)
-  t
 
 # A number, bool, string or plain enum: assert_eq compares these in place.
 pub fn plain_assert_type(t: Type) -> bool

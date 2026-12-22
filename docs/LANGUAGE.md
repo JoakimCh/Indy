@@ -1763,7 +1763,7 @@ fn main()
   print(largest[u32]([1, 4000000000]))   # 4000000000
 ```
 
-Indy works out `T` from the arguments, and from the type the result goes into. When it cannot, write the types yourself: `largest[u32](...)`. A plain whole number like `200` takes the type the other values settle on, so for `fn bigger[T](a: T, b: T) -> T` with `n: i64`, `bigger(n, 200)` uses `i64`.
+Indy works out `T` from the arguments, and from the type the result goes into. When it cannot, write the types yourself: `largest[u32](...)`. A plain whole number like `200` takes the type the other values settle on, so for `fn bigger[T](a: T, b: T) -> T` with `n: i64`, `bigger(n, 200)` uses `i64`. A string and a `string?` make `T` a `string?`.
 
 A struct can have type parameters too, and so can its methods. A method can also have type parameters of its own, after its name: `fn List[T].map[U](self, f: fn(T) -> U) -> List[U]`. The names in front of the dot are the method's own: `fn Stack[E].peek(self) -> E` is the same as writing it with `T`. A method of a struct without type parameters can have its own too. A parser can keep its first error and give back `null` as whatever its caller returns:
 
@@ -2216,7 +2216,7 @@ fn total(first: Node?) -> i32
   sum
 ```
 
-Where code uses `n` as a `T?` anyway, with `n.unwrap()` or `n ?? 0`, it still is one there. `mut m = n` makes `m` a `T?` only if the code after it may take the value away, with `m = null`, a call or a test for `null`. A test on a field, `if a.next != null`, does not narrow, since any call could change the field; use `if let next = a.next`. Nor is a `mut` that a lambda kept in a variable changes, for the same reason.
+Where code uses `n` as a `T?` anyway, with `n.unwrap()` or `n ?? 0`, it still is one there. `mut m = n` makes `m` a `T?` only if the code after it tests `m` for `null` or gives it a `T?`, such as `m = null`; to choose, write the type: `mut m: i32? = n`. A test on a field, `if a.next != null`, does not narrow, since any call could change the field; use `if let next = a.next`. Nor is a `mut` that a lambda kept in a variable changes, for the same reason.
 
 When one side of an `if` or `match` that gives a value is `null` or a bare `None`, the others' `T` becomes a `T?`: `if found then n else null` and `if found then n else None` are both an `i32?`. The values of an array join the same way: `[null, 4]` is an `i32?[]`.
 

@@ -812,7 +812,7 @@ struct Arm
   # The locals a loop writes, for a loop's arm.
   loop_writes: Set[i32]? = null
 
-# After `const c; local.set L`, or `local.get P; local.set L` where nothing
+# After `const c; local.set L` (or local.tee), or `local.get P; local.set L` where nothing
 # writes P (a parameter, say), a read of L further on in the same arm is
 # that constant or that read of P, up to the next write of L. A loop that
 # writes L ends the search before it: its next pass would read the new value.
@@ -825,7 +825,7 @@ fn forward_locals(f: Func) -> bool
   mut candidates = 0
   for s in 1..body.len
     let set = body[s]
-    if set.op != OP_LOCAL_SET or set.a < params or candidate[set.a] != 0
+    if (set.op != OP_LOCAL_SET and set.op != OP_LOCAL_TEE) or set.a < params or candidate[set.a] != 0
       continue
     let before = body[s - 1].op
     if before == OP_I32_CONST or before == OP_I64_CONST or before == OP_LOCAL_GET
@@ -888,7 +888,7 @@ fn forward_locals(f: Func) -> bool
       continue
     let k = seen[local]
     seen[local] += 1
-    if set.op != OP_LOCAL_SET or local < params or s == 0
+    if set.op == OP_LOCAL_GET or local < params or s == 0
       continue
     let source = replace.get_or(s - 1, body[s - 1])
     let constant = source.op == OP_I32_CONST or source.op == OP_I64_CONST

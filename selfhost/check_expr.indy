@@ -1548,14 +1548,7 @@ fn Env.check_func_call(self, expr: Node, template: FuncInfo, receiver: Node?, ex
       err("the panic handler must be \{type_name(handler)}, got \{type_name(on_panic)}", args[1].span)
     return ret
   elif kind == "assert_eq"
-    if args.len != 2
-      err("assert_eq takes the actual value and the expected one", expr.span)
-    mut t = self.type_of(args[0])
-    let other = self.type_of(args[1], t)
-    if t == Type.I32 and is_int(other) and args[0].kind == K.IntLit
-      t = other
-    if not type_equals(t, other)
-      err("assert_eq compares two values of one type, got \{type_name(t)} and \{type_name(other)}\{conversion_hint(other, t)}", expr.span)
+    self.assert_eq_type(expr)
     return Type.Void
   elif kind == "assert"
     if args.len < 1 or args.len > 2
@@ -1917,3 +1910,17 @@ fn Env.check_comparison(self, expr: Node, lt, rt: Type, expected: Type?) -> Type
       err("\{type_name(lt)} has no order for \{op}; give it a cmp(self, other: \{type_name(lt)}) -> i32 method (see Ord)", expr.span)
     err("reference values support only == and !=", expr.span)
   Type.Bool
+
+# The type both sides of assert_eq share.
+pub fn Env.assert_eq_type(self, expr: Node) -> Type
+  if expr.list.len != 2
+    err("assert_eq takes the actual value and the expected one", expr.span)
+  mut t = self.type_of(expr.list[0])
+  let other = self.type_of(expr.list[1], t)
+  if t == Type.I32 and is_int(other) and expr.list[0].kind == K.IntLit
+    t = other
+  if let inner = option_arg(other, self.ctx) and type_equals(inner, t)
+    t = other
+  if not type_equals(t, other)
+    err("assert_eq compares two values of one type, got \{type_name(t)} and \{type_name(other)}\{conversion_hint(other, t)}", expr.span)
+  t

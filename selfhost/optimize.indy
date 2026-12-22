@@ -2,7 +2,7 @@
 # callers, structs that never leave a function become locals, multiplying
 # by a constant becomes shifts, and a function that returns a small struct
 # it has just made returns the numbers instead.
-from types import Type, as_nullable, ref_needs_init, is_ref_type
+from types import Type, as_nullable, ref_needs_init, is_ref_type, flat_types
 from ops import *
 from ir import X, Ins, HeapKind, HeapType, Local, Func, Import
 from cleanup import opens, is_local, x_int, x_ints, int_ins, cleanup_function
@@ -113,12 +113,14 @@ struct Callee
   params: i32
   body: List[Ins]
   all_locals: List[Local]
-  return_type: Type
+  results: List[Type]
   single: bool = false
   loop_only: bool = false
 
 fn callee_of(f: Func) -> Callee
-  Callee(f.name, f.params.len, f.body, f.all_locals[0..f.all_locals.len], f.return_type)
+  let results = flat_types([f.return_type])
+  results.extend(f.extra_results)
+  Callee(f.name, f.params.len, f.body, f.all_locals[0..f.all_locals.len], results)
 
 fn calls_itself(f: Func) -> bool
   f.body.any(fn(ins) => ins.op == OP_CALL and x_name(ins) == f.name)
@@ -126,9 +128,7 @@ fn calls_itself(f: Func) -> bool
 fn has_loop(body: List[Ins]) -> bool => body.any(fn(ins) => ins.op == OP_LOOP)
 
 fn inlinable(f: Func) -> bool
-  if f.body.len == 0 or f.opaque or f.extra_results.len > 0
-    return false
-  if f.return_type is Tuple
+  if f.body.len == 0 or f.opaque
     return false
   not calls_itself(f) and zero_inits(f.body, f.params.len, f.all_locals, identity(f.all_locals.len)) != null
 
@@ -222,8 +222,14 @@ fn expand_inline(caller: Func, callee: Callee) -> List[Ins]
   let not_null = Set[i32]()
   for loc in callee.all_locals
     map.push(alloc(caller, loc.ty, not_null))
-  let ret_local = if callee.return_type == Type.Void then -1 else alloc(caller, callee.return_type, not_null)
+  # Where each result waits for the end of the copy.
+  let results = List[i32]()
+  for t in callee.results
+    results.push(alloc(caller, t, not_null))
   let seq = List[Ins]()
+  let keep_results = fn()
+    for k in 1..=results.len
+      seq.push(Ins(OP_LOCAL_SET, results[results.len - k]))
   mut i = callee.params - 1
   while i >= 0
     seq.push(Ins(OP_LOCAL_SET, map[i]))
@@ -239,8 +245,7 @@ fn expand_inline(caller: Func, callee: Callee) -> List[Ins]
       depth -= 1
       seq.push(ins)
     elif ins.op == OP_RETURN
-      if ret_local >= 0
-        seq.push(Ins(OP_LOCAL_SET, ret_local))
+      keep_results()
       seq.push(Ins(OP_BR, depth - 1, ins.b))
     elif is_local(ins.op)
       seq.push(ins.with_a(map[ins.a]))
@@ -250,12 +255,11 @@ fn expand_inline(caller: Func, callee: Callee) -> List[Ins]
       seq.push(ins)
   # A body may also end with its value on the stack, not in a return.
   # (After a return the code is unreachable, where this set is still valid.)
-  if ret_local >= 0
-    seq.push(Ins(OP_LOCAL_SET, ret_local))
+  keep_results()
   seq.push(Ins(OP_END))
-  if ret_local >= 0
-    seq.push(Ins(OP_LOCAL_GET, ret_local))
-    if not_null.has(ret_local)
+  for r in results
+    seq.push(Ins(OP_LOCAL_GET, r))
+    if not_null.has(r)
       seq.push(non_null())
   seq
 

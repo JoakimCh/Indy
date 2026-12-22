@@ -114,6 +114,12 @@ fn Unifier.unify(self, node: ast.Type, t: Type, soft: bool)
     Named(name, args, _)
       if name in self.params and args.len == 0
         if let bound = self.bindings.find(name)
+          # A T and a T? are both a T?.
+          if let inner = option_arg(bound, self.ctx) and type_equals(inner, t)
+            return
+          if not soft and let inner = option_arg(t, self.ctx) and type_equals(inner, bound)
+            self.bindings[name] = t
+            return
           if not type_equals(bound, t) and not soft
             err("\{self.label}: \{name} cannot be both \{type_name(bound)} and \{type_name(t)}; give the values one type", self.span)
         elif t != Type.Void

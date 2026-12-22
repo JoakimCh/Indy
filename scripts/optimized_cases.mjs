@@ -1,0 +1,153 @@
+/**
+ * What the optimizer must do, not only leave right: small programs, each with
+ * instructions that the plain build has and the optimized one must not. A part
+ * of the optimizer that stops working still gives right answers, so nothing
+ * else notices.
+ */
+const POINT = "struct P\n  x: f64\n  y: f64\n\n";
+export const CASES = [
+  {
+    name: "structs passed to a function",
+    source: `${POINT}fn far(a, b: P) -> f64
+  mut n = a.x
+  for i in 0..9
+    n = n * b.x + a.y / b.y + sqrt(n)
+    if n > 100.0
+      n -= a.x * b.y - sqrt(a.y)
+  n
+
+export fn run(n: f64) -> f64 => far(P(n, 1.0), P(2.0, n)) + far(P(3.0, n), P(n, n))`,
+    gone: ["struct.new", "struct.get"],
+  },
+  {
+    name: "a struct that changes in a loop",
+    source: `${POINT}export fn run(n: f64) -> f64
+  mut p = P(n, 0.0)
+  for i in 0..100
+    p = P(p.y + 1.0, p.x * 0.5)
+  p.x + p.y`,
+    gone: ["struct.new", "struct.get"],
+  },
+  {
+    name: "a struct from either side of an if",
+    source: `${POINT}export fn run(n: f64) -> f64
+  mut p = P(n, 0.0)
+  for i in 0..100
+    p = if p.x > 5.0 then P(p.y, 1.0) else P(p.x + 1.0, p.y)
+  p.x + p.y`,
+    gone: ["struct.new", "struct.get"],
+  },
+  {
+    name: "a struct a function returns",
+    source: `${POINT}fn next(p: P, k: f64) -> P
+  mut n = k
+  for i in 0..9
+    n = n * 1.5 + sqrt(n)
+    if n > 100.0
+      n -= p.x * p.y - sqrt(p.y)
+  P(p.y + n, p.x)
+
+export fn run(n: f64) -> f64
+  mut p = P(n, 0.0)
+  for i in 0..100
+    p = next(next(p, n), 2.0)
+  p.x + p.y`,
+    gone: ["struct.new", "struct.get"],
+  },
+  {
+    name: "struct operators",
+    source: `${POINT}fn P.add(self, o: P) -> P => P(self.x + o.x, self.y + o.y)
+fn P.scale(self, k: f64) -> P => P(self.x * k, self.y * k)
+
+export fn run(n: f64) -> f64
+  mut p = P(n, 0.0)
+  let v = P(0.5, 0.25)
+  for i in 0..100
+    p += v.scale(n) + p.scale(0.5)
+  p.x + p.y`,
+    gone: ["struct.new", "struct.get", "call "],
+  },
+  {
+    name: "an optional number",
+    source: `fn half(n: i32) -> i32? => if n % 2 == 0 then n / 2 else null
+
+export fn run(n: i32) -> i32
+  mut sum = 0
+  for i in 0..n
+    sum += half(i) ?? 7
+  sum`,
+    gone: ["struct.new", "call "],
+  },
+  {
+    name: "a tuple",
+    source: `fn both(a, b: i32) -> (i32, i32) => (b, a + b)
+
+export fn run(n: i32) -> i32
+  mut a = 0, b = 1
+  for i in 0..n
+    (a, b) = both(a, b)
+  a`,
+    gone: ["call "],
+  },
+  {
+    name: "lambdas given to library methods",
+    source: `export fn run(n: i32) -> i32
+  let k = n * 3
+  let xs = [n, 2, 3].to_list()
+  xs.map(fn(x) => x * k).filter(fn(x) => x > n).sum()`,
+    gone: ["call_ref", "ref.func"],
+  },
+  {
+    name: "a call to itself at the end",
+    source: `fn down(n, sum: i32) -> i32
+  if n == 0
+    return sum
+  down(n - 1, sum + n)
+
+export fn run(n: i32) -> i32 => down(n, 0)`,
+    gone: ["return_call"],
+  },
+  {
+    name: "a rotate",
+    source: "export fn run(n: i32) -> i32 => (n << 7) | (n >>> 25)",
+    gone: ["i32.shl", "i32.shr_u", "i32.or"],
+  },
+  {
+    name: "numbers known when compiling",
+    source: `export fn run() -> i32
+  let a = 6
+  let b = a * 7
+  if b == 42 then b + 1 else a - b`,
+    gone: ["i32.mul", "i32.add", "i32.sub", "if"],
+  },
+  {
+    name: "multiplying and dividing by a power of two",
+    source: `export fn run(n: i32) -> i32
+  mut sum = 0
+  for i in 0..n
+    sum += i * 8 + i / 4 + i % 16
+  sum`,
+    gone: ["i32.mul", "i32.div_s", "i32.rem_s"],
+  },
+  {
+    name: "a value that nothing reads",
+    source: `export fn run(n: i32) -> i32
+  let waste = n * n
+  let _ = waste
+  n + 1`,
+    gone: ["i32.mul"],
+  },
+];
+
+/** The first way that compile falls short of a case, or null. */
+export function shortfall(compile, only) {
+  for (const { name, source, gone } of only ? [only] : CASES) {
+    const [plain, best] = [false, true].map((optimize) => compile(`${source}\n`, { optimize }).wat.split("\n").map((l) => l.trim()));
+    for (const op of gone) {
+      const has = (lines) => lines.some((l) => l.startsWith(op) || l.includes(`(${op}`));
+      if (!has(plain)) return `${name}: the plain build has no ${op.trim()}, so this checks nothing`;
+      if (has(best)) return `${name}: the optimized build still has ${op.trim()}`;
+    }
+  }
+  return null;
+}
