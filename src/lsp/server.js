@@ -26,6 +26,8 @@ const KEYWORDS = [
   "not", "then", "pass", "import", "module", "pub", "export", "extern", "inline", "test", "memory", "memory64", "global",
 ];
 
+const TYPES = ["i32", "i64", "u32", "u64", "f32", "f64", "bool", "string", "Extern", "i8x16", "i16x8", "i32x4", "i64x2", "f32x4", "f64x2"];
+
 const BUILTINS = {
   // Looked up by names from the program: no toString or __proto__ inherited.
   __proto__: null,
@@ -56,14 +58,16 @@ let stdSymbols = null;
 function standardSymbols() {
   if (stdSymbols) return stdSymbols;
   try {
-    stdSymbols = symbolsIn(STD_SOURCE, null).symbols.filter((s) => s.pub).map((s) => {
-      // string_find is s.find(...).
-      if (s.kind === "function" && s.name.startsWith("string_")) {
-        const name = s.name.slice("string_".length);
-        return { ...s, name, kind: "method", owner: "string", member: true, detail: s.detail.replace(/^fn string_\w+\(s: string,? ?/, `fn string.${name}(self, `).replace("(self, )", "(self)") };
-      }
-      return s;
-    }).filter((s) => !s.name.startsWith("_") && !s.name.startsWith("hash_"));
+    stdSymbols = symbolsIn(STD_SOURCE, null).symbols.filter((s) => s.pub).flatMap((s) => {
+      if (s.name.startsWith("_")) return [];
+      if (s.kind !== "function") return [s];
+      // string_find is s.find(...). No program can call it by its own name,
+      // nor any other function of the library.
+      const [, type, name = s.name] = s.name.match(/^(string|bool|[iu]32|[iu]64|f32|f64)_(\w+)$/) ?? [];
+      const [head, first] = s.detail.match(/^fn \w+\(\w+: (\w+)(?:, )?/) ?? [];
+      if (!type || first !== type) return [];
+      return [{ ...s, name, kind: "method", owner: type, member: true, detail: s.detail.replace(head, `fn ${type}.${name}(self, `).replace("(self, )", "(self)") }];
+    });
   } catch {
     stdSymbols = [];
   }
@@ -610,6 +614,7 @@ export class IndyLanguageServer {
         } else {
           for (const b of this.localsInScope(uri, pos)) if (b.kind !== "label") push(b.name, b.kind === "type" ? 25 : 6, this.localType(uri, b)?.type);
           for (const k of KEYWORDS) push(k, 14);
+          for (const t of TYPES) push(t, 25);
           for (const [name, [detail]] of Object.entries(BUILTINS)) push(name, 3, detail);
           for (const s of all) if (!s.member && !s.name.includes(".")) push(s.name, s.kind === "function" ? 3 : s.kind === "struct" ? 22 : 6, s.detail.split("\n")[0]);
         }

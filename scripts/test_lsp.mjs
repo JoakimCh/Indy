@@ -139,6 +139,10 @@ try {
   const items = await request("textDocument/completion", { textDocument: { uri }, position: { line: 16, character: 11 } });
   assert(items.some((i) => i.label === "filter"));
   assert(!items.some((i) => i.label === "size" || i.label === "x"));
+  // The library's functions are methods to a program: i32_eq is not offered, and i32 is.
+  const names = (await request("textDocument/completion", { textDocument: { uri }, position: { line: 0, character: 0 } })).map((i) => i.label);
+  for (const name of ["i32", "string", "List", "print", "match"]) assert(names.includes(name), name);
+  assert.deepEqual(names.filter((n) => /^(i32|f64|bool|strings?|hash|parse)_/.test(n)), []);
   const pointItems = await request("textDocument/completion", { textDocument: { uri }, position: { line: 13, character: 10 } });
   assert.deepEqual(pointItems.map((i) => i.label).sort(), ["size", "x", "y"]);
 

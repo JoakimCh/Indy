@@ -46,6 +46,10 @@ export function mountAssist(editor) {
   list.setAttribute("role", "listbox");
   let items = [];
   let chosen = 0;
+  // What was typed when the list was closed or shown: an answer that comes
+  // after Escape opens nothing, and Enter takes nothing from an old list.
+  let closedAt = -1;
+  let shownAt = -1;
 
   const closeList = () => (list.hidden = true);
 
@@ -85,7 +89,7 @@ export function mountAssist(editor) {
     if (!inCode(textarea.value.slice(0, textarea.selectionStart)) || (!forced && (naming || (!dot && word.length < 2)))) return closeList();
     const asked = version;
     const found = await ask("completion", { position: at });
-    if (asked !== version || document.activeElement !== textarea) return;
+    if (asked !== version || (!forced && closedAt === version) || document.activeElement !== textarea) return;
     const lower = word.toLowerCase();
     items = (found ?? [])
       .filter((it) => it.label.toLowerCase().includes(lower))
@@ -106,6 +110,7 @@ export function mountAssist(editor) {
       return row;
     }));
     list.hidden = false;
+    shownAt = version;
     put(list, editor.pointOf({ line: at.line, character: at.character - word.length }), true);
     choose(0);
   }
@@ -130,8 +135,9 @@ export function mountAssist(editor) {
       complete(true);
     } else if (e.key === "Escape") {
       closeList();
+      closedAt = version;
       tip.hidden = true;
-    } else if (!list.hidden && !e.ctrlKey && !e.metaKey) {
+    } else if (!list.hidden && shownAt === version && !e.ctrlKey && !e.metaKey) {
       const does = { ArrowDown: () => choose(chosen + 1), ArrowUp: () => choose(chosen - 1), Enter: () => accept(chosen), Tab: () => accept(chosen) }[e.key];
       if (!does) return;
       e.preventDefault();
