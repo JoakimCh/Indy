@@ -478,7 +478,7 @@ panic: index out of range at shop.indy:20
 panic: division by zero at shop.indy:31
 ```
 
-The place is the line in your code, even when the stop came from inside a library method such as `xs[i]` on a `List` or `o.unwrap()`. Mistakes Wasm itself catches (an index past the end of an array, a division by zero, a conversion that does not fit, too much recursion) are told the same way. The lines come from a source map, kept out of the `.wasm` so it stays as small as it can be. `indy run`, `indy test`, and the playground keep the map in memory. `indy compile` and `indy build` write it next to the module, as `game.wasm.map`. See [HOST.md](HOST.md#where-an-error-happened) for using it from a page, and for browser DevTools.
+The place is the line in your code, even when the stop came from inside a library method such as `xs[i]` on a `List` or `o.unwrap()`. Mistakes Wasm itself catches (an index past the end of an array, a division by zero, too much recursion) are told the same way. The lines come from a source map, kept out of the `.wasm` so it stays as small as it can be. `indy run`, `indy test`, and the playground keep the map in memory. `indy compile` and `indy build` write it next to the module, as `game.wasm.map`. See [HOST.md](HOST.md#where-an-error-happened) for using it from a page, and for browser DevTools.
 
 `assert_eq(actual, expected)` compares two values of one type with `==` and says both when they differ: `expected 5, got 4 at tests.indy:8`. That works for numbers, bools, strings and enums, and for tuples, `List`, `Map`, `Set` and Options of them: `assert_eq(xs.find(k), Some((1, 2)))`. A struct compares as `==` compares it, and needs a `to_str` method for the message.
 
@@ -496,7 +496,7 @@ fn main()
 
 This prints `8`, then `skipped: "x" is not an i32`.
 
-It catches `panic`, failed asserts, the panics of library methods (a `List` index out of range, `unwrap` of `None`), and an error thrown by JavaScript code that `f` calls through an `extern fn`. It does not catch a trap: an index past the end of an array, a division by zero, a conversion that does not fit, or too much recursion. Wasm stops the whole call for those, and the host gets the error. Nothing is undone when a panic is caught: what `f` changed before it panicked stays changed. `f` must give a value; write `fn() -> i32` and a body if it needs more than one line.
+It catches `panic`, failed asserts, the panics of library methods (a `List` index out of range, `unwrap` of `None`), and an error thrown by JavaScript code that `f` calls through an `extern fn`. It does not catch a trap: an index past the end of an array, a division by zero, or too much recursion. Wasm stops the whole call for those, and the host gets the error. Nothing is undone when a panic is caught: what `f` changed before it panicked stays changed. `f` must give a value; write `fn() -> i32` and a body if it needs more than one line.
 
 A panic that nothing catches reaches the host as an `IndyPanic`, and the instance keeps working: the host can call it again. See [HOST.md](HOST.md#default-env).
 
@@ -974,7 +974,7 @@ So `1 & 1 == 1` means `(1 & 1) == 1`, `2 << 1 + 1` means `2 << (1 + 1)`, and `no
 
 ### Bits
 
-These operators are for `i32` and `i64` only. They work on the bits of the number, not on bools. `and` / `or` stay the boolean operators. The bitwise ones are symbols.
+These operators are for `i32`, `i64`, `u32` and `u64`. They work on the bits of the number, not on bools. `and` / `or` stay the boolean operators. The bitwise ones are symbols.
 
 | Operator | Meaning |
 |---|---|
