@@ -410,7 +410,7 @@ button.on_click = fn()
   clicks += 1
 ```
 
-A struct field can hold a function, and `fn()?` is a function that might be missing:
+A struct field can hold a function, and `fn()?` is a function that might be missing. When it gives something, put it in parentheses, `(fn(i32) -> i32)?`, since `fn(i32) -> i32?` is a function that gives an `i32?`:
 
 ```text
 struct Button
@@ -724,6 +724,15 @@ It is a `match` with two arms: the pattern, and anything else. A bare name, as i
 ```text
 if let n = count then total += n else misses += 1
 ```
+
+After `and` comes a condition that may use the names. The block runs when the value matches and the condition holds:
+
+```text
+if let u = user and u.age >= 18
+  print("\{u.name} may enter")
+```
+
+It works in `while let` and with `then` too. To test two values at once, match a tuple: `if let (Some(a), Some(b)) = (x, y)`.
 
 A block `if` takes `elif let` as well:
 
@@ -1304,6 +1313,7 @@ print(ages)              # {Ada: 37, Linus: 21}
 | `xs.sort_by_key(key)` | sorts by `key(x)`, smallest first, working out each key once. Equal keys keep their order. |
 | `xs + ys` | a new `List` of the values of `xs`, then those of `ys` |
 | `xs.extend(ys)` | adds the values of `ys` at the end of `xs` |
+| `xs.copy()` | a new `List` of the same values; `let ys = xs` is the same list under two names |
 | `xs.take(n)`, `xs.skip(n)` | a new `List` of the first `n` values, or of all but the first `n` |
 | `xs.repeat(n)` | a new `List` of the values `n` times over: `[0].to_list().repeat(8)` |
 | `xs.swap(i, j)` | swaps the values at `i` and `j` |
@@ -1332,6 +1342,7 @@ A `Map` remembers the order keys were first set in. Printing it, `m.keys()`, and
 | `m.keys()`, `m.values()` | a `List` of the keys or the values |
 | `m.entries()` | a `List` of pairs `(key, value)` |
 | `m.clear()` | removes every key |
+| `m.copy()` | a new `Map` with the same keys and values |
 | `m.update(k, start, f)` | sets the value for `k` to `f` of the value there, or of `start` when `k` is not there, and gives the new value: `counts.update(word, 0, fn(n) => n + 1)` |
 
 `for k in m` visits each key, and `for k, v in m` each key with its value, in the same order (`for k, (a, b) in m` when the values are pairs). Changing values inside the loop is fine; adding or removing keys there can make the loop skip or repeat a key.
@@ -1372,6 +1383,7 @@ for v in seen
 | `s.remove(v)` | takes `v` out; `true` if it was there |
 | `s.clear()` | removes every value |
 | `s.values()` | a `List` of the values |
+| `s.copy()` | a new `Set` of the same values |
 | `s.union(t)`, `s.intersect(t)`, `s.difference(t)` | a new `Set` of the values in either, in both, or in `s` but not `t` |
 
 All three are written in Indy, as generic structs (see [Generics](#generics)). A `List[i32]` keeps its values in an `i32[]` that it replaces with a bigger one when full, so `push` is quick on average. A `Map` is a hash table: finding a key takes about the same time however many keys there are.
@@ -1950,7 +1962,7 @@ You cannot read a field or index through a `T?`. `n.value` is an error when `n` 
 
 `if let x = n` runs the indented block only when `n` is present. Inside that block, `x` has type `Node`, not `Node?`.
 
-`a ?? b` is the value inside `a` when `a` is present, and evaluates `b` otherwise. If `b` is a `T?` too, so is the result. A fallback that is a plain `T` gives you a plain `T`.
+`a ?? b` is the value inside `a` when `a` is present, and evaluates `b` otherwise. If `b` is a `T?` too, so is the result. A fallback that is a plain `T` gives you a plain `T`. After a `Result`, `??` gives the fallback in place of the error: `text.parse_i32() ?? 0`.
 
 ```text
 let leaf: Node? = null

@@ -1,0 +1,5 @@
+fn main()
+  let a: i32? = 1
+  let b: i32? = 2
+  if let x = a and let y = b
+    print(x)

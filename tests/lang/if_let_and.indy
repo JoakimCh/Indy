@@ -1,0 +1,77 @@
+struct Cfg
+  name: string
+  size: i32 = 1
+
+enum Shape
+  Circle(r: i32)
+  Rect(w: i32, h: i32)
+
+fn find(xs: List[i32], v: i32) -> i32?
+  for x in xs
+    if x == v
+      return x
+  null
+
+fn named(c: Cfg?) -> string
+  if let x = c and x.size > 3 and x.name != ""
+    "big \{x.name}"
+  elif let x = c
+    "small \{x.name}"
+  else
+    "none"
+
+fn main()
+  let xs = [1, 5, 9].to_list()
+  if let x = find(xs, 5) and x > 3
+    print(x)
+  else
+    print("no")
+  if let x = find(xs, 1) and x > 3
+    print(x)
+  else
+    print("no")
+  if let x = find(xs, 7) and x > 3
+    print(x)
+  print(named(Cfg("a", 5)))
+  print(named(Cfg("b")))
+  print(named(null))
+  print(if let Circle(r) = Shape.Circle(4) and r > 3 then r else 0)
+  print(if let Rect(w, h) = Shape.Rect(2, 3) and w == h then w else -1)
+  if let x = find(xs, 9) and x > 8 then print("nine") else print("other")
+  while let x = find(xs, xs[0]) and xs.len > 1
+    print(xs.remove(0))
+  print(xs.len)
+  let empty: i32? = null
+  if let x = empty ?? find([4].to_list(), 4) and x == 4
+    print("four")
+  # In parentheses it is one value.
+  if let true = (xs.len == 0 and false)
+    print("never")
+  let p = Cfg("p", 2)
+  let copy = Cfg(..p, size: 3)
+  print("\{p} \{copy}")
+
+test "?? after a Result"
+  assert_eq("12".parse_i32() ?? -1, 12)
+  assert_eq("x".parse_i32() ?? -1, -1)
+  let r = "x".parse_i32() ?? "7".parse_i32()
+  assert_eq(r, Ok(7))
+  let wide: i64 = "x".parse_i64() ?? 3
+  assert_eq(wide, i64(3))
+
+test "copies are apart"
+  let xs = [1, 2].to_list()
+  let ys = xs.copy()
+  ys.push(3)
+  assert_eq(xs.len, 2)
+  let m = Map[string, i32]()
+  m["a"] = 1
+  m["b"] = 2
+  m.remove("a")
+  let n = m.copy()
+  n["c"] = 3
+  assert_eq("\{m} \{n}", "{b: 2} {b: 2, c: 3}")
+  let s = xs.to_set()
+  let t = s.copy()
+  t.add(5)
+  assert_eq("\{s} \{t}", "{1, 2} {1, 2, 5}")

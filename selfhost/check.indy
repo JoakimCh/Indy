@@ -22,6 +22,15 @@ pub fn option_arg(t: Type?, ctx: Ctx) -> Type?
           return def.type_args[0]
   None
 
+# The T of a Result[T, E].
+pub fn result_arg(t: Type?, ctx: Ctx) -> Type?
+  if let Struct(name) = t ?? Type.Void
+    if let def = ctx.structs.find(name)
+      if let tpl = def.template
+        if tpl.name == "$std.Result"
+          return def.type_args[0]
+  None
+
 pub fn is_option(t: Type?, ctx: Ctx) -> bool
   option_arg(t, ctx) != None
 

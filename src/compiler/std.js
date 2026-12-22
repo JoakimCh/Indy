@@ -968,6 +968,20 @@ pub fn List[T].slice(self, start: i32, end: i32) -> List[T]
     out.push(self._items[i])
   out
 
+# A new List of the same values.
+pub fn List[T].copy(self) -> List[T]
+  self.slice(0, self.len)
+
+pub fn Map[K, V].copy(self) -> Map[K, V]
+  let out = Map[K, V]()
+  for i in 0..self._count
+    if self._alive[i]
+      out.set(self._keys[i], self._values[i])
+  out
+
+pub fn Set[T].copy(self) -> Set[T]
+  Set[T](self._m.copy())
+
 pub fn List[T].slice_from(self, start: i32) -> List[T]
   self.slice(start, self.len)
 

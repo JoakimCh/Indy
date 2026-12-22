@@ -202,10 +202,11 @@ fn struct_text(name: string, key: bool) -> string
   # $param:3:T is the stand-in for a type parameter T while its function is checked.
   if name.starts_with("$param:")
     return if key then name else name[name.find_from(":", 7) + 1..]
-  # Option[T] is written T?, except around a function type, where ? would be
-  # read as part of its result.
-  if name.starts_with("$std.Option[") and not name.starts_with("$std.Option[fn(")
-    return shown_name(name["$std.Option[".len..name.len - 1], key) + "?"
+  # Option[T] is written T?, and around a function type (fn() -> i32)?, where
+  # a bare ? would be read as part of its result.
+  if name.starts_with("$std.Option[")
+    let inner = shown_name(name["$std.Option[".len..name.len - 1], key)
+    return if inner.starts_with("fn(") then "(\{inner})?" else inner + "?"
   shown_name(if name.starts_with("$std.") then name[5..] else name, key)
 
 # A name with the stand-ins of type parameters shown as the parameters.

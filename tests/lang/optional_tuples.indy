@@ -1,0 +1,32 @@
+fn g(n: i32) -> (i32, string?)?
+  if n == 0
+    return (n, null)
+  if n == 1
+    return null
+  (n, "a")
+fn h(n: i32) -> Result[(i64, f64, i32?), string]
+  if n == 0
+    return Ok((1, 2.0, null))
+  Err("x")
+fn k() -> (i64, string?)?
+  (3, null)
+struct P
+  at: (i64, i32?)?
+fn main()
+  print(g(0))
+  print(g(1))
+  print(g(2))
+  print(h(0))
+  print(k())
+  print(P((4, null)))
+  let f: (fn(i32) -> i32)? = fn(x) => x + 1
+  if let go = f
+    print(go(2))
+  let gs: List[(fn(i32) -> i32)?] = [f, null]
+  print(gs.len)
+  let hs: (fn() -> i32)[] = [fn() => 4]
+  print(hs[0]())
+  let n: (i32) = 4
+  print(n)
+  let b: (i64, i32?)? = if true then (5, null) else null
+  print(b)

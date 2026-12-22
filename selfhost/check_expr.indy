@@ -12,7 +12,7 @@ from analyze import is_assignable
 from node import Node, K, make, shallow_copy, replace_node, clone_tree, VariantRef, expr_node
 from ctx import Ctx, Note, Env, Hit, Target, err, err_type, attempt, rethrow, lookup_name, module_record, visible_member
 from suggest import did_you_mean, closest, foreign_name
-from check import option_arg, subscript_as_index, is_plain_literal, struct_instance, fill_args, in_struct_scope, TUPLE_MOST, unordered, hashable, enum_of, enum_type, operator_method, key_methods, index_method, function_value_type, type_from_expr, generic_function_value, no_text_error, can_stringify, method_key, find_method, variant_ref, std_variant_owner, qualify_std_variant, concrete_variant, name_leading_args, field_names, written_field_names, template_name
+from check import option_arg, result_arg, subscript_as_index, is_plain_literal, struct_instance, fill_args, in_struct_scope, TUPLE_MOST, unordered, hashable, enum_of, enum_type, operator_method, key_methods, index_method, function_value_type, type_from_expr, generic_function_value, no_text_error, can_stringify, method_key, find_method, variant_ref, std_variant_owner, qualify_std_variant, concrete_variant, name_leading_args, field_names, written_field_names, template_name
 from check_match import check_match, covers_or_warns, left_out, unify_branches, match_is_exhaustive, error_conversion, int_op_types, parse_target, check_mut_arg, check_index, lambda_type
 from generics import infer_type_args, instantiate_function
 from narrow import narrow_if_expr, narrow_logic
@@ -269,6 +269,11 @@ fn member_hint(name: string, t: Type, ctx: Ctx) -> string
   let fields = type_field_names(t, ctx)
   if let hit = closest(name, member_names(t, ctx))
     return if hit in fields then "; did you mean .\{hit}?" else "; did you mean .\{hit}()?"
+  if name in ["copy", "clone", "dup", "with"]
+    if let Struct(n) = t
+      let d = ctx.struct_of(n)
+      if d.variants == None and not n.starts_with("$")
+        return "; \{d.short_name}(..p) is a copy of p, and \{d.short_name}(..p, field: value) one with a change"
   # xs.map(...) on an array: List has it.
   if let Array(_, _) = t
     if let table = ctx.generic_methods.find("$std.List")
@@ -674,7 +679,8 @@ fn check_expression(expr: Node, env: Env, ctx: Ctx, expected: Type?) -> Type
       if not type_equals(len_t, Type.I32)
         err("array length must be i32", expr.length().span)
       return Type.Array(el, false)
-    Lambda => return lambda_type(expr, env, ctx, expected)
+    # Where a (fn(i32) -> i32)? is wanted, the function is what is in it.
+    Lambda => return lambda_type(expr, env, ctx, option_arg(expected, ctx) ?? expected)
     Try => return check_try(expr, env, ctx)
     ArrayLit => return check_array_lit(expr, env, ctx, expected)
     StructNew => return check_struct_new(expr, env, ctx, expected)
@@ -744,9 +750,11 @@ fn check_expression(expr: Node, env: Env, ctx: Ctx, expected: Type?) -> Type
     MutArg => err("mut arguments are only for functions with mut parameters", expr.span)
     TupleLit
       let elements = List[Type]()
+      # Where a (A, B)? is wanted, the tuple is what is in it.
+      let wanted = option_arg(expected, ctx) ?? expected ?? Type.Void
       for i, e in expr.list
         mut hint: Type? = None
-        if let Tuple(want) = expected ?? Type.Void
+        if let Tuple(want) = wanted
           if want.len == expr.list.len
             hint = want[i]
         let t = type_of(e, env, ctx, hint)
@@ -1478,18 +1486,21 @@ fn check_binary(expr: Node, env: Env, ctx: Ctx, expected: Type?) -> Type
   let op = expr.op
   if op == "??"
     let left_type = type_of(expr.left(), env, ctx, None)
-    if let inner = option_arg(left_type, ctx)
+    let of_result = result_arg(left_type, ctx)
+    let tag = if of_result != None then "Ok" else "Some"
+    if let inner = of_result.or_else(fn() => option_arg(left_type, ctx))
       # a ?? b: the value in a, or else b, evaluated only then. When b is
-      # itself a T?, so is the result. The hidden name is the one the
+      # itself a T? (or, after a Result, a Result), so is the result. The hidden name is the one the
       # JavaScript checker makes, the size of a WeakMap it has none of.
       let name = "$orundefined"
       let span = expr.span
-      let right_hint: Type? = if expected != None and option_arg(expected, ctx) != None then expected else inner
+      let whole = expected != None and (if of_result != None then result_arg(expected, ctx) else option_arg(expected, ctx)) != None
+      let right_hint: Type? = if whole then expected else inner
       let right_type = type_of(expr.right(), env, ctx, right_hint)
-      let keep_some = option_arg(right_type, ctx) != None
-      let keep = if keep_some then call(ident("Some", span), [ident(name, span)].to_list(), span) else ident(name, span)
+      let keep_some = (if of_result != None then result_arg(right_type, ctx) else option_arg(right_type, ctx)) != None
+      let keep = if keep_some then call(ident(tag, span), [ident(name, span)].to_list(), span) else ident(name, span)
       let some = make(K.PVariant, span)
-      some.name = "Some"
+      some.name = tag
       some.names = [name].to_list()
       let first = make(K.Arm, span)
       first.list = [some].to_list()

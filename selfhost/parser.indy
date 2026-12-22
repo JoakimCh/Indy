@@ -211,6 +211,10 @@ fn Parser.foreign(self, k: i32) -> string
     return "a choice between two values is written `if a then b else c`, with the condition first"
   if kind == Kind.IDENT and before == Kind.IDENT and self.name(k - 1) == "new"
     return "a struct is made without new: \{self.name(k)}(...)"
+  if kind == Kind.LET and before == Kind.AND
+    return "two values are tested together as a tuple: if let (Some(a), Some(b)) = (x, y)"
+  if kind == Kind.NEWLINE and before == Kind.FATARROW
+    return "a function of several lines has no =>: write fn(x) or fn(x: i32) -> i32, and its lines indented under it"
   if kind == Kind.IDENT and self.name(k) == "do"
     return "the line ends here, without do; the body is indented under it"
   # The first token of the line, or for a line indented too far, of the one
@@ -402,9 +406,9 @@ fn block_of(st: Stmt) -> Block
 
 # The two arms of an if let: the pattern, then anything else. A match
 # expression's arms have values, a statement's have bodies.
-fn if_let_arms(pattern: Pattern, yes: Expr?, no: Expr?, yes_body: Stmt?, no_body: Stmt?, s: Span) -> List[Arm]
+fn if_let_arms(pattern: Pattern, guard: Expr?, yes: Expr?, no: Expr?, yes_body: Stmt?, no_body: Stmt?, s: Span) -> List[Arm]
   let arms = List[Arm]()
-  arms.push(Arm(one_pattern(pattern), null, yes, yes_body, s))
+  arms.push(Arm(one_pattern(pattern), guard, yes, yes_body, s))
   arms.push(Arm(one_pattern(Pattern.Wildcard), null, no, no_body, s))
   arms
 
@@ -540,7 +544,8 @@ fn Parser.parse_type_here(self) -> Type?
       return Type.Nullable(ty, self.span(q))
     return ty
   if self.at(Kind.LPAREN)
-    # (i32, string): a tuple of values.
+    # (i32, string): a tuple of values. Around one type, the parentheses only
+    # say what a suffix belongs to: (fn(i32) -> i32)?.
     let start = self.advance()
     let elements = List[Type]()
     elements.push(self.parse_type()?)
@@ -549,7 +554,7 @@ fn Parser.parse_type_here(self) -> Type?
       elements.push(self.parse_type()?)
     self.expect(Kind.RPAREN, "expected ) after the tuple's types")?
     if elements.len < 2
-      return self.fail_at("a tuple type has two or more types: (i32, i32)", start)
+      return self.type_suffixes(elements[0], start)
     return self.type_suffixes(Type.Tuple(elements, self.span(start)), start)
   let t = self.expect(Kind.IDENT, "expected type")?
   mut name = self.name(t)
@@ -910,7 +915,7 @@ fn Parser.if_expr_rest(self, start: i32) -> Expr?
 # `if let` already read: `P = value then a else b`, a match with two arms.
 # A bare name, as in `if let x = value`, is the pattern Some(x).
 fn Parser.if_let_expr(self, start: i32) -> Expr?
-  let (pattern, subject) = self.if_let_head("an if let inside an expression is written `if let P = value then a else b`")?
+  let (pattern, subject, guard) = self.if_let_head("an if let inside an expression is written `if let P = value then a else b`")?
   let yes = self.parse_expr()?
   mut otherwise: Expr? = null
   if self.at(Kind.ELIF)
@@ -922,11 +927,11 @@ fn Parser.if_let_expr(self, start: i32) -> Expr?
   else
     return self.fail_at("an if let that gives a value needs an else", self.pos)
   let s = self.span(start)
-  Expr.MatchExpr(subject, if_let_arms(pattern, yes, otherwise, null, null, s), s)
+  Expr.MatchExpr(subject, if_let_arms(pattern, guard, yes, otherwise, null, null, s), s)
 
 # After `if let`: the pattern, `=`, and the value; with a message, also the
 # `then` that follows on the same line.
-fn Parser.if_let_head(self, need_then: string) -> (Pattern, Expr)?
+fn Parser.if_let_head(self, need_then: string) -> (Pattern, Expr, Expr?)?
   self.advance()
   mut pattern: Pattern? = null
   if self.at(Kind.IDENT) and self.next_is(Kind.EQ)
@@ -935,12 +940,52 @@ fn Parser.if_let_head(self, need_then: string) -> (Pattern, Expr)?
   else
     pattern = self.parse_pattern()?
   self.expect(Kind.EQ, "expected = in if let")?
-  let subject = self.parse_expr()?
+  let (subject, guard) = self.guarded_value()?
   if need_then.len > 0
     if not self.at_word("then")
       return self.fail_at(need_then, self.pos)
     self.advance()
-  (pattern ?? Pattern.Wildcard, subject)
+  (pattern ?? Pattern.Wildcard, subject, guard)
+
+# The value of an if let, and the condition after its first `and`, which
+# may use the names the pattern gives: if let x = find(k) and x > 3. A value
+# in parentheses is one value.
+fn Parser.guarded_value(self) -> (Expr, Expr?)?
+  let open = self.pos
+  let e = self.parse_expr()?
+  let whole: Expr? = null
+  if self.at_parens(open, self.pos)
+    return (e, whole)
+  split_and(e)
+
+# Whether the tokens from start up to end are one pair of parentheses.
+fn Parser.at_parens(self, start: i32, end: i32) -> bool
+  if self.kind(start) != Kind.LPAREN
+    return false
+  mut depth = 0
+  for k in start..end
+    let kind = self.kind(k)
+    if kind in [Kind.LPAREN, Kind.LBRACK]
+      depth += 1
+    elif kind in [Kind.RPAREN, Kind.RBRACK]
+      depth -= 1
+      if depth == 0
+        return k == end - 1
+  false
+
+# `a and b and c` as a, and `b and c`. The fallback of ?? takes all that
+# follows it, so an `and` in it is the condition too.
+fn split_and(e: Expr) -> (Expr, Expr?)
+  if let Binary(op, left, right, s) = e
+    if op == "and"
+      let (first, rest) = split_and(left)
+      if let r = rest
+        return (first, Expr.Binary("and", r, right, s))
+      return (first, right)
+    if op == "??"
+      let (first, rest) = split_and(right)
+      return (Expr.Binary("??", left, first, s), rest)
+  (e, null)
 
 # One pattern of a match arm.
 fn Parser.parse_pattern(self) -> Pattern?
@@ -1319,7 +1364,7 @@ fn let_else_stmt(le: LetElse, rest: List[Stmt]) -> Stmt
   let then_block = Block(rest, if rest.len > 0 then stmt_span(rest[0]) else le.span)
   if le.name.len > 0
     return Stmt.IfLet(le.name, le.subject, then_block, Stmt.Body(le.else_block), le.span)
-  Stmt.Match(le.subject, if_let_arms(le.pattern, null, null, Stmt.Body(then_block), Stmt.Body(le.else_block), le.span), le.span)
+  Stmt.Match(le.subject, if_let_arms(le.pattern, null, null, null, Stmt.Body(then_block), Stmt.Body(le.else_block), le.span), le.span)
 
 # Whether the let here is `let P = value else ...`: its line has an else
 # that no `if` on it takes.
@@ -1342,7 +1387,7 @@ fn Parser.let_else_ahead(self) -> bool
 fn Parser.parse_let_else(self, out: List[Stmt]) -> i32?
   let start = self.pos
   let name = if self.next_is(Kind.IDENT) and self.kind(self.pos + 2) == Kind.EQ then self.name(self.pos + 1) else ""
-  let (pattern, subject) = self.if_let_head("")?
+  let (pattern, subject, guard) = self.if_let_head("")?
   let else_at = self.pos
   self.expect(Kind.ELSE, "expected else")?
   mut else_block = Block(List[Stmt](), self.span(start))
@@ -1533,7 +1578,7 @@ fn Parser.parse_inline_if(self, start: i32) -> Stmt?
 # `if let P = value then a else b` on one line, as a statement: a match
 # with two arms. With a value on both sides it is a match expression.
 fn Parser.inline_if_let(self, start: i32) -> Stmt?
-  let (pattern, subject) = self.if_let_head("expected then")?
+  let (pattern, subject, guard) = self.if_let_head("expected then")?
   let yes = self.parse_inline_stmt()?
   let (otherwise, ok) = self.inline_else()
   if not ok
@@ -1542,9 +1587,9 @@ fn Parser.inline_if_let(self, start: i32) -> Stmt?
   let yes_expr = stmt_expr(yes)
   let no_expr = if let o = otherwise then stmt_expr(o) else null
   if yes_expr != null and no_expr != null
-    return Stmt.ExprStmt(Expr.MatchExpr(subject, if_let_arms(pattern, yes_expr, no_expr, null, null, s), s), s)
+    return Stmt.ExprStmt(Expr.MatchExpr(subject, if_let_arms(pattern, guard, yes_expr, no_expr, null, null, s), s), s)
   let no = if let o = otherwise then block_of(o) else Block(List[Stmt](), s)
-  Stmt.Match(subject, if_let_arms(pattern, null, null, Stmt.Body(block_of(yes)), Stmt.Body(no), s), s)
+  Stmt.Match(subject, if_let_arms(pattern, guard, null, null, Stmt.Body(block_of(yes)), Stmt.Body(no), s), s)
 
 # The `elif ...` or `else ...` of a one-line if, if there is one, and
 # whether it parsed.
@@ -1721,23 +1766,26 @@ fn Parser.if_let_stmt(self, start: i32) -> Stmt?
   let s = self.span(start)
   if not (self.next_is(Kind.IDENT) and self.kind(self.pos + 2) == Kind.EQ)
     # if let Some(x) = value: a match with one arm and else.
-    let (pattern, subject) = self.if_let_head("")?
+    let (pattern, subject, guard) = self.if_let_head("")?
     self.expect(Kind.NEWLINE, "expected the end of the line after if let")?
     let then_block = self.parse_block()?
     let (else_chain, ok) = self.else_chain_under(start)
     if not ok
       return null
     let no = as_body(else_chain) ?? Stmt.Body(Block(List[Stmt](), s))
-    return Stmt.Match(subject, if_let_arms(pattern, null, null, Stmt.Body(then_block), no, s), s)
+    return Stmt.Match(subject, if_let_arms(pattern, guard, null, null, Stmt.Body(then_block), no, s), s)
   self.advance()
   let name = self.expect(Kind.IDENT, "expected name after if let")?
   self.expect(Kind.EQ, "expected = in if let")?
-  let init = self.parse_expr()?
+  let (init, guard) = self.guarded_value()?
   self.expect(Kind.NEWLINE, "expected the end of the line after if let")?
   let then_block = self.parse_block()?
   let (else_chain, ok) = self.else_chain_under(start)
   if not ok
     return null
+  if guard != null
+    let no = as_body(else_chain) ?? Stmt.Body(Block(List[Stmt](), s))
+    return Stmt.Match(init, if_let_arms(Pattern.IfLet(self.name(name), self.span(name)), guard, null, null, Stmt.Body(then_block), no, s), s)
   Stmt.IfLet(self.name(name), init, then_block, as_body(else_chain), s)
 
 # An elif after an if let, which is an if, as the block the if let's else is.
@@ -1793,12 +1841,14 @@ fn Parser.parse_while(self, out: List[Stmt]) -> i32?
     else
       pattern = self.parse_pattern()?
     self.expect(Kind.EQ, "expected = in while let")?
-    let init = self.parse_expr()?
+    let (init, guard) = self.guarded_value()?
+    if guard != null and name >= 0
+      pattern = Pattern.IfLet(self.name(name), self.span(name))
     self.expect(Kind.NEWLINE, "expected the end of the line after while let")?
     let body = self.parse_block()?
     let stop = block_of(Stmt.Break("", 0, s))
     stop.span = s
-    let step = if let p = pattern then Stmt.Match(init, if_let_arms(p, null, null, Stmt.Body(body), Stmt.Body(stop), s), s) else Stmt.IfLet(self.name(name), init, body, Stmt.Body(stop), s)
+    let step = if let p = pattern then Stmt.Match(init, if_let_arms(p, guard, null, null, Stmt.Body(body), Stmt.Body(stop), s), s) else Stmt.IfLet(self.name(name), init, body, Stmt.Body(stop), s)
     let loop_body = block_of(step)
     loop_body.span = s
     out.push(Stmt.While(Expr.Bool(true, s), loop_body, "", 0, s))
