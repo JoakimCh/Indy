@@ -42,7 +42,7 @@ const prose = (path) => readFileSync(path, "utf8").replace(/^```[\s\S]*?^```/gm,
 const anchors = (path) => new Set([...prose(path).matchAll(/^#+\s+(.*)$/gm)].map((m) => slug(m[1])));
 for (const name of ["README.md", ...readdirSync(join(root, "docs")).filter((n) => n.endsWith(".md")).map((n) => `docs/${n}`)]) {
   const path = join(root, name);
-  const text = prose(path).replace(/`[^`\n]*`(?!\])/g, (code) => " ".repeat(code.length));
+  const text = prose(path).replace(/`[^`\n]*`/g, (code) => " ".repeat(code.length));
   for (const m of text.matchAll(/\]\(([^)\s]+)\)/g)) {
     if (/^(https?|mailto):/.test(m[1])) continue;
     const [file, anchor] = m[1].split("#");
