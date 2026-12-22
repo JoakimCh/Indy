@@ -33,6 +33,8 @@ createServer(async (request, response) => {
     // As GitHub Pages does: the playground runs shared pages in an origin of their own.
     "Access-Control-Allow-Origin": "*",
     "Cross-Origin-Embedder-Policy": "require-corp",
+    // Without this, that origin of their own could not load stage.css here.
+    "Cross-Origin-Resource-Policy": "cross-origin",
     "Cache-Control": "no-cache",
   };
   try {
