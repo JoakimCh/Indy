@@ -1,0 +1,4 @@
+fn main()
+  print([1].map(fn(c) => match c
+    1 => 2
+    _ => 3))

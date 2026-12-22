@@ -273,8 +273,11 @@ fn member_hint(name: string, t: Type, ctx: Ctx) -> string
     if d.variants == null and not n.starts_with("$")
       return "; \{d.short_name}(..p) is a copy of p, and \{d.short_name}(..p, field: value) one with a change"
   # xs.map(...) on an array: List has it.
-  if t is Array and let table = ctx.generic_methods.find("$std.List") and table.has(name)
-    return "; an array's length is fixed: .to_list() copies it into a List, which has \{name}"
+  if t is Array and let table = ctx.generic_methods.find("$std.List")
+    if table.has(name)
+      return "; an array's length is fixed: .to_list() copies it into a List, which has \{name}"
+    if let hit = closest(name, table.keys())
+      return if grows(hit) then "; an array's length is fixed: .to_list() copies it into a List, which has \{hit}" else "; did you mean .\{hit}()?"
   ""
 
 # The methods and fields a value of this type has, for a hint.

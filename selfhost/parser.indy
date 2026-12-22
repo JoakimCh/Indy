@@ -980,10 +980,11 @@ fn Parser.block_branches(self) -> (Expr, Expr)?
   (yes, no)
 
 # An expression that ended with an indented block: the statement around it
-# still wants the end of its line, so the block's dedent becomes one.
+# still wants the end of its line, so the block's dedent becomes one. The
+# ( or [ around it only wants to close.
 fn Parser.end_as_line(self, start: i32)
   let d = self.pos - 1
-  if self.kind(d) != Kind.DEDENT
+  if self.kind(d) != Kind.DEDENT or self.kind(self.pos) in [Kind.RPAREN, Kind.RBRACK, Kind.COMMA]
     return
   self.t.kind[d] = Kind.NEWLINE
   self.t.line[d] = self.t.line[start]

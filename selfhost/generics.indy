@@ -279,6 +279,7 @@ pub fn instantiate_function(template: FuncInfo, bindings: Map[string, Type], ctx
   if let lowering = ctx.lowering and lowering.made_for != 0 and lowering.module_name == tnode.module_name
     made_for = lowering.made_for
   node.made_for = made_for
+  ctx.asks_at(made_for)
   node.owner_params = null
   let info = make_info(node, scope, ctx)
   info.type_scope = scope

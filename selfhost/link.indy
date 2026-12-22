@@ -221,10 +221,6 @@ struct Loaded
   alias: string
   items: Items
 
-# The library modules share one span file, for they are parsed once for
-# every compile.
-const LIBRARY_FILE = 255
-
 fn Linker.parse_text(self, source: string, file: i32) -> Items?
   let result = parse(source, file)
   if let items = result.items

@@ -1,0 +1,26 @@
+# A match inside ( ) or [ ], with its arms by indentation.
+fn f(a: i32, b: string) -> string => "\{a}\{b}"
+fn main()
+  print(f(match 3
+    3 => 1
+    _ => 2
+  , "x"))
+  let xs = [1, 2, 3].map(fn(c) => match c
+    1
+      let k = c * 10
+      k + 1
+    2 => match c + 1
+      3 => 33
+      _ => 0
+    _ => 5
+  )
+  print(xs)
+  let t = (match xs.len
+    3 => "three"
+    _ => "other"
+  )
+  print(t)
+  print([match 1
+    1 => 7
+    _ => 8
+  ])

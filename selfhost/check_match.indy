@@ -210,6 +210,8 @@ fn check_variant_pattern(p: Node, subject: Type, ctx: Ctx, span: Span)
     if v.name == name and found == null
       found = v
   let variant = found else
+    if name in ["Some", "None"]
+      err("this is a \{def.short_name}, which is never missing: match it without \{name}", at)
     err("\{def.short_name} has no variant '\{name}'. It has \{names.join(", ")}.", at)
     return
   if let bindings = p.names

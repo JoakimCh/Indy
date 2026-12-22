@@ -459,6 +459,16 @@ let words = [1, 20].map(fn(n)
 print(words)     # [2 is next, many]
 ```
 
+A `match` can be the value of a lambda, or any other argument, with its arms under it and the `)` on a line of its own:
+
+```text
+let names = codes.map(fn(c) => match c
+  0 => "ok"
+  1..10 => "busy"
+  _ => "error \{c}"
+)
+```
+
 Kept in a variable instead, such a lambda gives nothing unless it says what: `let f = fn(n: i32) -> string`.
 
 ### Recursion

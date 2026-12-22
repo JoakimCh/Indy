@@ -1,0 +1,5 @@
+enum T
+  A
+fn main()
+  if let Some(A) = T.A
+    print(1)

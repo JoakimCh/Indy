@@ -3,7 +3,7 @@
 #
 # The linker leaves the tree as written, so a name is resolved through the
 # map of names its module knows (link.indy).
-from ast import Span, Expr, FnDef, StructDef, InterfaceMethod, Bound
+from ast import Span, Expr, FnDef, StructDef, InterfaceMethod, Bound, in_library
 import ast
 from types import *
 from simd import SimdSpec
@@ -83,6 +83,8 @@ pub struct Tables
   clashes: Map[string, Map[string, string]] = Map[string, Map[string, string]]()
   bound_checks: List[BoundCheck] = []
   origin: Origin? = null
+  # Where the program's own code last asked for something of the library.
+  used_at: Span = 0
   error: string = ""
   span: Span = 0
 
@@ -280,12 +282,13 @@ pub fn Tables.instantiate(self, def: StructInfo, args: List[Type], at: Span) -> 
   if self.structs.has(name)
     return Type.Struct(name)
   # Interfaces are checked once every method is known.
+  let asked = if in_library(span) and self.used_at != 0 then self.used_at else span
   let via = if let o = origin then o.name else ""
   if let bounds = def.bounds
-    self.bound_checks.push(BoundCheck(bounds, def.type_params, args, span, def.short_name, via))
+    self.bound_checks.push(BoundCheck(bounds, def.type_params, args, asked, def.short_name, via))
   if def.name == "$std.Map" and let Struct(key_name) = key and not self.is_enum_struct(key_name)
     let key_bound = Bound("K", [ast.Type.Named("$std.Key", [], 0)])
-    self.bound_checks.push(BoundCheck([key_bound], def.type_params, args, span, "Map", via))
+    self.bound_checks.push(BoundCheck([key_bound], def.type_params, args, asked, "Map", via))
   let saved = self.origin
   if from_library and origin == null
     self.origin = Origin(span, "\{def.short_name}[\{label}]")

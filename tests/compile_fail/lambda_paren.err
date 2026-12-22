@@ -1,1 +1,1 @@
-a lambda with a block ends before ): put it on a line of its own
+a block inside ( ) or [ ] ends before the ): put it on a line of its own

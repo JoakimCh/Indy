@@ -70,6 +70,14 @@ pub fn closest(name: string, candidates: List[string]) -> string?
     if distance < best_distance
       best = c
       best_distance = distance
+  if best != null
+    return best
+  # max_by for max_by_key, sorted for sort: the closest in length.
+  for c in seen
+    if min(c.len, name.len) >= 4 and (c.starts_with(name) or name.starts_with(c))
+      if let b = best and abs(b.len - name.len) <= abs(c.len - name.len)
+        continue
+      best = c
   best
 
 # Types from other languages, and the Indy one.

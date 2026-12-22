@@ -394,6 +394,7 @@ fn emit_call(expr: Node, t: Type, env: Env, st: St, expected: Type?)
   let body = st.body
   let ctx = st.ctx
   let tools = st.tools
+  ctx.asks_at(expr.span)
   match target_of(expr, ctx)
     Closure(closure)
       let callee = expr.callee()

@@ -8,6 +8,13 @@ pub type Span = i64
 pub fn span_of(line: i32, col: i32, end_col: i32, file: i32 = 0) -> Span
   i64(file) << 56 | i64(line) << 36 | i64(col) << 18 | i64(end_col)
 
+# The library modules share one span file, for they are parsed once for
+# every compile.
+pub const LIBRARY_FILE = 255
+
+pub fn in_library(s: Span) -> bool
+  span_file(s) == LIBRARY_FILE
+
 pub fn span_file(s: Span) -> i32
   i32(s >> 56) & 0xFF
 

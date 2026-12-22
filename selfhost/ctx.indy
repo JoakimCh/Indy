@@ -5,7 +5,7 @@
 # and panics, and attempt catches the panic: a panic with no error recorded is
 # a bug in the compiler, and goes on up.
 import ast
-from ast import Span, FnDef, span_file, span_line, span_col
+from ast import Span, FnDef, span_file, span_line, span_col, in_library
 from types import Type, type_name, unwrap_nullable
 from tables import Tables, StructInfo
 from builtins import FuncInfo
@@ -193,10 +193,16 @@ pub struct Note
   owner: string = ""
   role: string = ""
 
+# Keeps where the program's own code last asked for something of the
+# library, for a mistake that only shows inside it.
+pub fn Ctx.asks_at(self, span: Span)
+  if span != 0 and not in_library(span)
+    self.tables.used_at = span
+
 # Says something about the program's own code, not the library's. Code
 # lowered twice, or into each of its callers, says it once.
 pub fn Ctx.warn(self, message: string, span: Span)
-  if span_line(span) > 0 and span_file(span) != 255 and self.warned.add("\{span} \{message}")
+  if span_line(span) > 0 and not in_library(span) and self.warned.add("\{span} \{message}")
     self.warnings.push(CheckError(message, span))
 
 pub fn Ctx.note(self, n: Note)
