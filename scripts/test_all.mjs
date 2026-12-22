@@ -44,6 +44,7 @@ run("scripts/test_lsp.mjs");
 run("scripts/test_format.mjs");
 run("scripts/test_docs.mjs");
 run("scripts/test_playground.mjs");
+run("scripts/test_playground.mjs", "--built");
 run("scripts/test_compare.mjs");
 run("scripts/smoke_all.mjs");
 console.log("\nall test suites passed");

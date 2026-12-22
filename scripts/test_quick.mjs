@@ -53,6 +53,7 @@ const SUITES = [
   ["format", "scripts/test_format.mjs"],
   ["docs", "scripts/test_docs.mjs"],
   ["playground", "scripts/test_playground.mjs"],
+  ["playground_wasm", "scripts/test_playground.mjs", "--built"],
   ["smoke", "scripts/smoke_all.mjs"],
 ];
 

@@ -1,4 +1,5 @@
-import { compile, instantiateIndy, runMain, describeError, sourceLocation } from "../src/indy.js";
+import { instantiateIndy, runMain, describeError, sourceLocation } from "../src/host.js";
+import { loadPlaygroundCompiler } from "./compiler.js";
 import { indyStdlib } from "../src/indy-stdlib.js";
 import { EXAMPLES, EXAMPLE_GROUPS, EMPTY_PAGE } from "./catalog.js";
 import { highlightIndy, highlightHtml, highlightWat, highlightHexDump, mountHighlighter } from "./highlight.js";
@@ -38,6 +39,12 @@ const indyHl = mountHighlighter(indyEl, highlightIndy);
 const pageHl = mountHighlighter(pageEl, highlightHtml);
 
 let lastErrorLoc = null;
+// Set before the first example is ready: nothing can compile until then.
+let compile = null;
+const compilerReady = loadPlaygroundCompiler().then((compiler) => {
+  compile = compiler.compile;
+  document.documentElement.dataset.compiler = compiler.name;
+});
 let lastCompile = null;
 let lastCompileSource = null;
 let wrapOn = false;
@@ -790,7 +797,7 @@ async function loadExample(id, { updateHistory = true, replace = false, forceBas
   let indy;
   let html;
   try {
-    [indy, html] = await Promise.all([loadText(`${base.href}.indy`), loadText(`${base.href}.html`)]);
+    [indy, html] = await Promise.all([loadText(`${base.href}.indy`), loadText(`${base.href}.html`), compilerReady]);
     if (load !== exampleLoad) return;
     if (indy == null) throw new Error(`missing examples/lab/${id}.indy`);
   } catch (error) {

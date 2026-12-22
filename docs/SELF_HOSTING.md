@@ -216,7 +216,9 @@ As whole processes, the median of several runs on this machine:
 | `examples/lab/hello.indy` | 156 ms | 188 ms |
 | `selfhost/compile_main.indy` | 1.4 s | 3.1 s |
 
-The language server still uses the JavaScript compiler, because hover and rename need the type of each expression (`typeInfo`), which the port does not report. So does the playground: it is served as plain files, and the module is a build product that is not in the repository.
+The language server still uses the JavaScript compiler, because hover and rename need the type of each expression (`typeInfo`), which the port does not report.
+
+The playground uses the Wasm compiler on the website, and the JavaScript one in a plain checkout, where the module is not there. [`scripts/build_site.mjs`](../scripts/build_site.mjs) builds the site: the repository's files and the module. [`pages.yml`](../.github/workflows/pages.yml) deploys it after the tests pass on `main`, once the repository's Pages source is set to "GitHub Actions". The example pages compile their own source through `src/indy.js`, with the JavaScript compiler.
 
 ## What stays in JavaScript
 

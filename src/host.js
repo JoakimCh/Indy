@@ -46,23 +46,18 @@ export function createImports(onPrint, neededEnv, extraEnv = {}, otherModules = 
 }
 
 export function neededEnvFromBytes(bytes) {
-  const mod = new WebAssembly.Module(bytes, COMPILE_OPTIONS);
-  return WebAssembly.Module.imports(mod)
+  return neededEnvOf(new WebAssembly.Module(bytes, COMPILE_OPTIONS));
+}
+
+function neededEnvOf(module) {
+  return WebAssembly.Module.imports(module)
     .filter((i) => i.module === "env" && i.kind === "function")
     .map((i) => i.name);
 }
 
 export async function instantiateIndy(bytes, onPrint, neededEnv, extraEnv = {}) {
-  let envNames = neededEnv;
-  if (!envNames) {
-    try {
-      envNames = neededEnvFromBytes(bytes);
-    } catch {
-      envNames = undefined;
-    }
-  }
-  const imports = createImports(onPrint, envNames, extraEnv, threadImports(bytes));
   const module = await compileModule(bytes);
+  const imports = createImports(onPrint, neededEnv ?? neededEnvOf(module), extraEnv, threadImports(bytes));
   const { instance, exports } = await instantiateModule(module, imports);
   imports.bindInstance(instance, exports);
   // With extern async fn, the exports that can wait return promises; the rest are as they were.

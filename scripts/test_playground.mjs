@@ -6,6 +6,9 @@
  *   npm install                     (once; or set JSDOM_PATH to a jsdom install)
  *   node scripts/test_playground.mjs
  *
+ * It runs with the JavaScript compiler, as a plain checkout does, and with
+ * --built, as the built site does, with the one built to Wasm.
+ *
  * Without jsdom the check says so and is skipped, unless INDY_REQUIRE_JSDOM is
  * set, as it is in CI: then a missing jsdom is a failure.
  */
@@ -14,6 +17,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { createRequire } from "node:module";
 import assert from "node:assert/strict";
+import { compilerBytes } from "./wasm_compiler.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -53,9 +57,11 @@ for (const name of ["window", "document", "location", "history", "localStorage",
   }
 }
 // The page reads its examples next to it: from disk here.
+const built = process.argv.includes("--built");
 const realFetch = globalThis.fetch;
 globalThis.fetch = async (url) => {
   const href = String(url);
+  if (built && href.endsWith("/indy-compiler.wasm")) return { ok: true, status: 200, arrayBuffer: async () => new Uint8Array(compilerBytes()).buffer };
   if (href.startsWith("file:")) {
     try {
       const text = readFileSync(fileURLToPath(href), "utf8");
@@ -83,6 +89,7 @@ const out = $("console-out");
 
 try {
   await until(() => !tests.disabled && indy.value.includes('test "double"'), "the testing example to load");
+  assert.equal(window.document.documentElement.dataset.compiler, built ? "wasm" : "js");
 
   // The example's tests pass.
   tests.click();
@@ -107,7 +114,7 @@ try {
   tests.click();
   await until(() => /no tests found/.test(out.textContent), "the empty run");
 
-  console.log("all playground checks passed");
+  console.log(`all playground checks passed${built ? " with the Wasm compiler" : ""}`);
   process.exit(0);
 } catch (error) {
   console.error("FAIL playground:", error.message);

@@ -55,7 +55,7 @@ A compiler written in Indy, built by the JavaScript one and then by itself. The 
 - [x] **Self-build:** `indy.wasm` builds itself, and the builds are identical: the JavaScript compiler's build of the Indy compiler, that build's build of itself, and the next (`scripts/test_selfhost_build.mjs`). Built to Wasm, it builds itself in about a second, twice as fast as the JavaScript compiler ([SELF_HOSTING.md](SELF_HOSTING.md#the-self-build)).
 - [ ] **The Wasm compiler as the default.** The JavaScript compiler stays as the reference the tests compare against.
   - [x] **The CLI** compiles with it, and `--js` with the JavaScript one ([SELF_HOSTING.md](SELF_HOSTING.md#the-wasm-compiler-in-use)).
-  - [ ] **The playground:** needs the built module among the files it is served with.
+  - [x] **The playground** compiles with it on the website, which a deploy step builds, and with the JavaScript one in a plain checkout.
   - [ ] **The language server:** needs the type of each expression from the port.
 - [x] **Fuzz programs through both compilers.** The differential and crash fuzzers' programs compiled by both, bytes or first errors compared ([SELF_HOSTING.md](SELF_HOSTING.md#fuzzing-both-compilers)).
 - [ ] **Records in linear memory.** A struct whose fields live at fixed offsets in memory, read and written as plain loads and stores through a typed address, instead of offsets worked out by hand: for flat, cache-friendly trees and tables with nothing for the garbage collector to do.

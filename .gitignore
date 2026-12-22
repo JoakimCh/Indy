@@ -4,6 +4,7 @@ dist/
 .DS_Store
 node_modules/
 .cache/
+_site/
 *.wasm.map
 fuzz-*.indy
 fuzz-*.js
