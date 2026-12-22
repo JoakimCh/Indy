@@ -1,5 +1,5 @@
 # Indy waits for JavaScript: fetch_text gives a promise, and the code reads
-# as if the file were already there. Needs JSPI (Chrome 137, Node 24).
+# as if the file were already there. Needs JSPI (Chrome 137, Node 26).
 extern async fn fetch_text(path: string) -> string
 extern async fn sleep(ms: i32)
 extern fn show(line: string)

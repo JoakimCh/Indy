@@ -1959,7 +1959,7 @@ memory 4..16        # 4 pages now, growable up to 16
 
 A page is 64 × 1024 bytes. The first number is at least 1. When you write `4..16`, the second number is the maximum and must be at least the first. Both numbers are limited to 65,536 pages. A program has at most one main `memory` line, in the file you compile, not in an imported file or a `module` block. [More memories](#more-memories) can sit beside it, each with a name.
 
-`memory64 1..N` makes the main memory 64-bit, for data past 4 GiB: then `load_*`, `store_*`, the atomics, `memory_size`, `memory_grow`, `memory_fill` and `memory_copy` take and give `i64` addresses, sizes and page counts, while the values stored stay as they are. Views, slices, the arena and so the vector loads hold 32-bit offsets, so a `memory64` main memory has none of them; use [a named memory](#more-memories) beside it for those. A `memory64` memory cannot be `shared` yet. Engines run `memory64` from Chrome 133, Firefox 134 and Node 24.
+`memory64 1..N` makes the main memory 64-bit, for data past 4 GiB: then `load_*`, `store_*`, the atomics, `memory_size`, `memory_grow`, `memory_fill` and `memory_copy` take and give `i64` addresses, sizes and page counts, while the values stored stay as they are. Views, slices, the arena and so the vector loads hold 32-bit offsets, so a `memory64` main memory has none of them; use [a named memory](#more-memories) beside it for those. A `memory64` memory cannot be `shared` yet. Engines run `memory64` from Chrome 133, Firefox 134 and Node 26.
 
 ```indy
 memory64 1..131072                 # up to 8 GiB
@@ -2340,7 +2340,7 @@ export fn tally(thread: i32, n: i32)
 
 A name cannot be one that a function, global or module in the file already has. A local variable of the same name hides the memory.
 
-Engines added these late. Multiple memories need Chrome 120, Firefox 125 or Node 24. `memory64` needs Chrome 133, Firefox 134 or Node 24. A program that declares neither runs where it did before.
+Engines added these late. Multiple memories need Chrome 120, Firefox 125 or Node 26. `memory64` needs Chrome 133, Firefox 134 or Node 26. A program that declares neither runs where it did before.
 
 ## Calling JavaScript, and being called
 
@@ -2383,7 +2383,7 @@ export fn word_count(url: string) -> i32
 
 An exported function that can reach such a call, directly or through other functions, returns a promise to JavaScript, so the caller writes `await word_count(url)`. Exports that cannot wait stay plain functions. A promise that rejects is a panic at the call, and `catch_panic` catches it.
 
-A function value that JavaScript calls, such as an event handler, can wait as well, and JavaScript then gets a promise from it. That goes by the function's type: if one function value of a type can wait, JavaScript gets a promise from every function value of that type. A global's starting value cannot wait, because the module starts before anything can be awaited: compute it in a function instead. This uses JavaScript Promise Integration, which Chrome 137 and Node 24 have and Firefox and Safari do not yet. On those a module with `extern async fn` fails to load with a message that says so. A module without one loads everywhere. [HOST.md](HOST.md#waiting-for-javascript) has the details.
+A function value that JavaScript calls, such as an event handler, can wait as well, and JavaScript then gets a promise from it. That goes by the function's type: if one function value of a type can wait, JavaScript gets a promise from every function value of that type. A global's starting value cannot wait, because the module starts before anything can be awaited: compute it in a function instead. This uses JavaScript Promise Integration, which Chrome 137 and Node 26 have and Firefox and Safari do not yet. On those a module with `extern async fn` fails to load with a message that says so. A module without one loads everywhere. [HOST.md](HOST.md#waiting-for-javascript) has the details.
 
 `export fn` is the opposite direction: JavaScript can call it. `fn main` is exported even without the keyword.
 

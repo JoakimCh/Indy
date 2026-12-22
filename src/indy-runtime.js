@@ -321,7 +321,7 @@ export function asyncInfo(module) {
 export function suspendingImports(imports, info) {
   if (!info) return imports;
   if (typeof WebAssembly.Suspending !== "function") {
-    throw new Error("this module uses extern async fn, which needs JavaScript Promise Integration (WebAssembly.Suspending): use Chrome 137 or newer, or Node 24 or newer");
+    throw new Error("this module uses extern async fn, which needs JavaScript Promise Integration (WebAssembly.Suspending): use Chrome 137 or newer, or Node 26 or newer");
   }
   for (const [module, name] of info.imports) {
     const fn = imports[module]?.[name];

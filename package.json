@@ -4,7 +4,7 @@
   "description": "Indy compiler, runtime, and tools. Nothing here is needed to use Indy; the dev dependencies let the test suite drive the playground page and print C modules as WAT.",
   "type": "module",
   "engines": {
-    "node": ">=24"
+    "node": ">=26"
   },
   "scripts": {
     "test": "node scripts/test_all.mjs",

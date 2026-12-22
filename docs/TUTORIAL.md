@@ -2,7 +2,7 @@
 
 This tutorial builds one small program, a reading list, one idea at a time. Each step is a whole program you can run. The [language guide](LANGUAGE.md) has every detail; this page is the path through it.
 
-You need Node.js 24 or newer and this repository. Save a step as `books.indy` and run it:
+You need Node.js 26 or newer and this repository. Save a step as `books.indy` and run it:
 
 ```bash
 node scripts/indy.mjs run books.indy
@@ -314,7 +314,7 @@ const books = await load("books.wasm", { fetch_text: async (url) => (await fetch
 console.log(await books.word_count("dune.txt"));
 ```
 
-This needs a browser with JavaScript Promise Integration, such as Chrome 137, or Node 24.
+This needs a browser with JavaScript Promise Integration, such as Chrome 137, or Node 26.
 
 ## Where next
 

@@ -147,7 +147,7 @@ console.log(await app.exports.word_count("notes.txt"));
 
 Each call to a wrapped export runs on its own stack, so calls can overlap: two `word_count` calls in a `Promise.all` each wait for their own fetch. The JavaScript side can still call the plain exports while one waits. They see memory and globals as the waiting call left them. `runMain` returns the promise when `main` can wait, and `indy run` awaits it. A thread pool's `run` awaits each worker's.
 
-Chrome 137 and Node 24 support JSPI; Firefox and Safari do not yet. Without it, loading a module that uses `extern async fn` fails with a message saying JSPI is needed, before anything runs. A module that does not use it carries no `indy.async` section, and loads as before. An Indy function value that JavaScript calls, such as an event handler, can wait too. It then gives JavaScript a promise. This goes by the function's type: when some function value of type `fn(string) -> string` can wait, every function value of that type gives JavaScript a promise, even one that does not wait. Function values of other types stay plain functions.
+Chrome 137 and Node 26 support JSPI; Firefox and Safari do not yet. Without it, loading a module that uses `extern async fn` fails with a message saying JSPI is needed, before anything runs. A module that does not use it carries no `indy.async` section, and loads as before. An Indy function value that JavaScript calls, such as an event handler, can wait too. It then gives JavaScript a promise. This goes by the function's type: when some function value of type `fn(string) -> string` can wait, every function value of that type gives JavaScript a promise, even one that does not wait. Function values of other types stay plain functions.
 
 ## Where an error happened
 

@@ -50,5 +50,5 @@ Steps 1, 2 and the lexer part of 5 together: compiling the tests and examples we
 ## Checking a step
 
 - `node scripts/check_same_output.mjs --programs 3000` must report every output the same.
-- `scripts/test_all.mjs` must pass on Node 24 and 26.
+- `scripts/test_all.mjs` must pass on Node 26.
 - Time with the best of 8 runs over the tests and examples. The machine is noisy, so a change of less than 2% is within the noise.

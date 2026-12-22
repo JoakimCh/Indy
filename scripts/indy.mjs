@@ -323,8 +323,8 @@ function formatFiles(files, { write, check }) {
 }
 
 async function main([cmd, ...args]) {
-  if (typeof process.versions.node === "string" && !process.versions.deno && !process.versions.bun && parseInt(process.versions.node, 10) < 24) {
-    console.error(`Indy needs Node.js 24 or newer; this is ${process.versions.node}.`);
+  if (typeof process.versions.node === "string" && !process.versions.deno && !process.versions.bun && parseInt(process.versions.node, 10) < 26) {
+    console.error(`Indy needs Node.js 26 or newer; this is ${process.versions.node}.`);
     return 1;
   }
   if (!cmd || cmd === "--help" || cmd === "-h") {
