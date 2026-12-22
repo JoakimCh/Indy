@@ -1103,12 +1103,50 @@ fn Parser.pattern_number(self) -> i64?
   if self.at(Kind.MINUS)
     self.advance()
     sign = -1
-  let n = self.expect(Kind.INT, "expected a match pattern: a number, a range, true, false, a string, or _")?
+  let n = self.expect(Kind.INT, "expected a match pattern: a number, a range, true, false, a string, [a, b], or _")?
   sign * self.t.value[n]
 
 # A name in a tuple or variant pattern that binds the value there.
 fn Parser.at_binding(self) -> bool
-  self.at(Kind.IDENT) and self.kind(self.pos + 1) in [Kind.COMMA, Kind.RPAREN] and not starts_capital(self.name(self.pos))
+  self.at(Kind.IDENT) and self.kind(self.pos + 1) in [Kind.COMMA, Kind.RPAREN, Kind.RBRACK] and not starts_capital(self.name(self.pos))
+
+# A pattern for one value of a tuple or list, where a name binds the value.
+fn Parser.parse_part(self) -> Pattern?
+  if self.at_binding() and self.name(self.pos) != "_"
+    let name = self.advance()
+    return Pattern.Bind(self.name(name), self.span(name))
+  self.parse_pattern()
+
+# [], [a, 0], [first, ..], [first, ..rest], [.., last].
+fn Parser.parse_list_pattern(self) -> Pattern?
+  let start = self.advance()
+  let elements = List[Pattern]()
+  mut rest_at = -1
+  mut rest = ""
+  # Where the name of the rest is, for editors.
+  mut at = self.span(start)
+  while not self.at(Kind.RBRACK)
+    if self.at(Kind.DOTDOT)
+      if rest_at >= 0
+        return self.fail_at("a list pattern has one ..: what is between two would be a guess", self.pos)
+      at = self.span(self.advance())
+      rest_at = elements.len
+      if self.at(Kind.IDENT)
+        let name = self.name(self.advance())
+        if name != "_"
+          rest = name
+    else
+      elements.push(self.parse_part()?)
+    if not self.at(Kind.COMMA)
+      break
+    self.advance()
+  self.expect(Kind.RBRACK, "expected ] after the list pattern")?
+  if elements.len > LIST_PATTERN_MOST
+    return self.fail_at("a list pattern has at most \{LIST_PATTERN_MOST} patterns", start)
+  Pattern.List(elements, rest_at, rest, at)
+
+# Whether a match covers every length takes time with the length.
+const LIST_PATTERN_MOST = 64
 
 fn Parser.parse_pattern_here(self) -> Pattern?
   let k = self.pos
@@ -1136,11 +1174,7 @@ fn Parser.parse_pattern_here(self) -> Pattern?
     let start = self.advance()
     let elements = List[Pattern]()
     while not self.at(Kind.RPAREN)
-      if self.at_binding() and self.name(self.pos) != "_"
-        let name = self.advance()
-        elements.push(Pattern.Bind(self.name(name), self.span(name)))
-      else
-        elements.push(self.parse_pattern()?)
+      elements.push(self.parse_part()?)
       if not self.at(Kind.COMMA)
         break
       self.advance()
@@ -1148,6 +1182,8 @@ fn Parser.parse_pattern_here(self) -> Pattern?
     if elements.len < 2
       return self.fail_at("a tuple pattern has two or more patterns: (a, 0)", start)
     return Pattern.Tuple(elements, self.span(start))
+  if kind == Kind.LBRACK
+    return self.parse_list_pattern()
   if kind == Kind.IDENT
     # An enum variant, optionally with names for its fields.
     let name = self.advance()
@@ -1177,7 +1213,7 @@ fn Parser.parse_pattern_here(self) -> Pattern?
       self.advance()
     self.expect(Kind.RPAREN, "expected )")?
     return Pattern.Variant(path, bindings, sub, self.span(name))
-  self.fail_at("expected a match pattern: a number, a range, true, false, a string, or _", k)
+  self.fail_at("expected a match pattern: a number, a range, true, false, a string, [a, b], or _", k)
 
 # Arms of a match. `pattern => expr` puts the arm on one line; a pattern
 # followed by an indented block is a statement arm, or where the match is a
@@ -1588,6 +1624,8 @@ fn Parser.at_let_pattern(self) -> bool
 fn Parser.parse_let_pattern(self) -> LetPattern?
   self.deeper(self.pos)?
   let start = self.pos
+  if self.at(Kind.LBRACK)
+    return self.no_list_pattern()
   mut result: LetPattern? = null
   if self.at(Kind.LPAREN)
     let parts = self.let_parts()?
@@ -1602,6 +1640,9 @@ fn Parser.parse_let_pattern(self) -> LetPattern?
       result = LetPattern.Name(self.name(name), name)
   self.depth -= 1
   result
+
+fn Parser.no_list_pattern[T](self) -> T?
+  self.fail_at("a list may have another length, so say what happens then: let [a, b] = xs else return", self.pos)
 
 fn Parser.let_parts(self) -> List[LetPattern]?
   self.expect(Kind.LPAREN, "expected (")?
@@ -1669,6 +1710,8 @@ fn Parser.parse_binding(self, mutable: bool, out: List[Stmt]) -> i32?
     self.end_statement("expected the end of the line after binding")?
     self.pattern_lets(pattern, ty, init, mutable, self.span(start), out)
     return 0
+  if self.at(Kind.LBRACK)
+    return self.no_list_pattern()
   let name = self.expect(Kind.IDENT, "expected name")?
   mut ty: Type? = null
   if self.at(Kind.COLON)

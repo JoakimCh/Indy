@@ -1,0 +1,87 @@
+# Patterns for lists and arrays: by length, by value, and with a rest.
+enum Tok
+  Num(v: i32)
+  Op(c: string)
+  Group(items: List[Tok])
+
+struct P
+  x: i32
+  y: i32
+
+fn sum(xs: List[i32]) -> i32
+  match xs
+    [] => 0
+    [x, ..rest] => x + sum(rest)
+
+fn kind(xs: List[i32]) -> string
+  match xs
+    [] => "none"
+    [0] => "zero"
+    [x] if x > 100 => "big \{x}"
+    [x] => "one \{x}"
+    [1, .., 1] => "ones around"
+    [a, b] => "two \{a} \{b}"
+    [first, .., last] => "\{first}..\{last}"
+
+fn ends(xs: i32[]) -> string
+  match xs
+    [a, ..mid, z] => "\{a} \{mid.len} \{z}"
+    [only] => "only \{only}"
+    [] => "empty"
+
+fn calc(ts: List[Tok]) -> i32
+  match ts
+    [Num(a)] => a
+    [Group(items)] => calc(items)
+    [Num(a), Op("+"), ..rest] => a + calc(rest)
+    [Num(a), Op("*"), Num(b), ..rest] => calc([Tok.Num(a * b), ..rest])
+    _ => -1
+
+fn pairs(xs: List[(string, i32)]) -> string
+  match xs
+    [(k, 0), ..] => "zero \{k}"
+    [(k, v), (k2, _)] => "\{k}=\{v},\{k2}"
+    [..all] => "n \{all.len}"
+
+fn city(line: string) -> string
+  match line.split(",")
+    ["city", ..] => "header"
+    [name, temp] => "\{name}: \{temp}"
+    _ => "bad"
+
+pub fn main()
+  print("\{sum([1, 2, 3, 4])}")
+  for xs in [List[i32](), [0], [5], [101], [1, 9, 1], [1, 1], [3, 4], [3, 4, 5]]
+    print(kind(xs))
+  print(ends([1, 2, 3, 4]))
+  print(ends([7]))
+  print("\{calc([Tok.Num(2), Tok.Op("*"), Tok.Num(3), Tok.Op("+"), Tok.Num(4)])} \{calc([Tok.Group([Tok.Num(8)])])} \{calc([])}")
+  print(pairs([("a", 0)]))
+  print(pairs([("a", 1), ("b", 2)]))
+  print(pairs([]))
+  print(city("Oslo,3"))
+  print(city("city,temp"))
+  print(city("x,y,z"))
+  let ps = [P(1, 2), P(3, 4)]
+  if let [p, q] = ps
+    print("\{p.x} \{q.y}")
+  let [a, b] = [10, 20].to_list() else return
+  print("\{a + b}")
+  let m: List[i32]? = [1, 2, 3]
+  match m
+    Some([x, ..r]) => print("\{x} \{r}")
+    Some([]) => print("empty")
+    None => print("none")
+  match (ps, 3)
+    ([.., l], n) => print("\{l.x} \{n}")
+    ([], _) => print("no")
+  match [[1, 2], [3]]
+    [[a, b], [c]] => print("\{a}\{b}\{c}")
+    _ => print("other")
+  let nn: List[i32?] = [null, 4]
+  match nn
+    [None, Some(v)], [Some(v), None] => print("v\{v}")
+    _ => print("?")
+  match ["a", "b"]
+    [x, ..], [.., x] => print(x)
+    [] => print("-")

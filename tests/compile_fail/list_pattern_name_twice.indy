@@ -1,0 +1,4 @@
+pub fn main()
+  match [1, 2]
+    [a, ..a] => print("x")
+    _ => pass

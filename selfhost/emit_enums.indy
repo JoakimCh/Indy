@@ -9,7 +9,8 @@ from ctx import Ctx, Env, err
 from tables import StructInfo, FieldInfo, VariantInfo
 from check import find_method
 from builtins import FuncInfo
-from check_match import is_catch_all, lets_of, typed_names
+from check_match import is_catch_all, item_type, lets_of, pattern_names, typed_names
+from rewrite import int_lit, member
 from state import St, Tools
 from emit_expr import *
 from emit_stmt import emit_return, save_binding, restore_binding, Binding
@@ -208,7 +209,105 @@ pub fn emit_pattern_test(p: Node, tmp: i32, subject: Type, st: St)
         body.else_()
         body.i32(0)
         body.end()
+    PList
+      # The length, and then each value against its pattern, as above.
+      let n = p.list.len
+      if n == 0 and p.raw >= 0
+        body.i32(1)
+        return
+      emit_list_len(tmp, subject, st)
+      body.i32(n)
+      body.op(if p.raw < 0 then "i32.eq" else "i32.ge_s")
+      let element = item_type(subject, st.ctx) ?? Type.Void
+      for i, q in p.list
+        if is_catch_all(q)
+          continue
+        let local = st.add_local("$item\{st.locals.len}", if ref_needs_init(element) then as_nullable(element) else element, true, 0)
+        q.local = local
+        body.if_(Type.I32)
+        load_list_item(p, i, tmp, subject, element, st)
+        body.set(local)
+        emit_pattern_test(q, local, element, st)
+        body.else_()
+        body.i32(0)
+        body.end()
     _ => err("unknown pattern", p.span)
+
+# Pushes the length of the List or array in local tmp.
+fn emit_list_len(tmp: i32, t: Type, st: St)
+  st.body.get(tmp)
+  if t is Array
+    st.body.op("array.len")
+  else
+    st.body.field("struct.get", st.tools.heaps.ensure_struct(struct_name(t)), LIST_LEN)
+
+# List's fields: _items and len.
+const LIST_ITEMS = 0
+const LIST_LEN = 1
+
+# Pushes the value of the List or array in tmp that belongs to p's pattern
+# i, counted from the end when it stands after the `..`. The test has said
+# that there is one.
+fn load_list_item(p: Node, i: i32, tmp: i32, t: Type, element: Type, st: St)
+  let body = st.body
+  body.get(tmp)
+  if not (t is Array)
+    body.field("struct.get", st.tools.heaps.ensure_struct(struct_name(t)), LIST_ITEMS)
+  if p.raw >= 0 and i64(i) >= p.raw
+    emit_list_len(tmp, t, st)
+    body.i32(p.list.len - i)
+    body.op("i32.sub")
+  else
+    body.i32(i)
+  body.typed("array.get", st.tools.heaps.ensure_array(element, false))
+  if ref_needs_init(element)
+    body.op("ref.as_non_null")
+
+# Binds the names of a list pattern that matched the List or array in tmp.
+# `..rest` is a new one, as rest = xs[a..b] makes it.
+fn bind_list_pattern(p: Node, tmp: i32, subject: Type, env: Env, st: St, restores: List[Restore])
+  let element = item_type(subject, st.ctx) ?? Type.Void
+  for i, q in p.list
+    if q.kind == K.PBind
+      restores.push(Restore(q.name, save_binding(st, q.name)))
+      let idx = add_value_local(st, q.name, element, false, 0)
+      load_list_item(p, i, tmp, subject, element, st)
+      unbox_tuple(element, st)
+      set_value_local(idx, element, st.body)
+      env.types[q.name] = element
+    elif pattern_names(q).len > 0
+      # One that needs no test, (a, b), has no local from it.
+      if is_catch_all(q)
+        q.local = st.add_local("$item\{st.locals.len}", if ref_needs_init(element) then as_nullable(element) else element, true, 0)
+        load_list_item(p, i, tmp, subject, element, st)
+        st.body.set(q.local)
+      bind_pattern(q, q.local, element, env, st, restores)
+  if p.name.len == 0
+    return
+  let list = make(K.Ident, p.span)
+  list.name = "$list"
+  let part = make(K.SliceRange, p.span)
+  part.a = list
+  part.b = int_lit(p.raw, p.span)
+  let after = p.list.len - i32(p.raw)
+  if after > 0
+    let whole = make(K.Ident, p.span)
+    whole.name = "$list"
+    let end = make(K.Binary, p.span)
+    end.op = "-"
+    end.a = member(whole, "len", p.span)
+    end.b = int_lit(i64(after), p.span)
+    part.c = end
+  let hidden = save_binding(st, "$list")
+  env.types["$list"] = subject
+  st.local_index["$list"] = tmp
+  let t = env.type_of(part)
+  emit_expr(part, env, st, t)
+  restore_binding(st, "$list", hidden)
+  restores.push(Restore(p.name, save_binding(st, p.name)))
+  let idx = add_value_local(st, p.name, subject, false, 0)
+  set_value_local(idx, subject, st.body)
+  env.types[p.name] = subject
 
 # The first of the locals that hold tuple t's values, one each: tmp itself,
 # or new ones if tmp holds the tuple as one box.
@@ -238,6 +337,8 @@ fn bind_tuple_pattern(p: Node, tmp: i32, subject: Type, env: Env, st: St, restor
       bind_copy(q.name, base + i, t, env, st, restores)
     elif q.kind == K.PTuple
       bind_tuple_pattern(q, base + i, t, env, st, restores)
+    elif q.kind == K.PList
+      bind_list_pattern(q, base + i, t, env, st, restores)
     elif q.kind == K.PVariant and (has_bindings(q) or q.flag)
       bind_variant_pattern(q, base + i, t, env, st, restores)
 
@@ -316,6 +417,8 @@ pub fn bind_variant_pattern(p: Node, tmp: i32, subject: Type, env: Env, st: St, 
       bind_variant_pattern(sub, local, field.ty, env, st, restores)
     if sub.kind == K.PTuple
       bind_tuple_pattern(sub, local, field.ty, env, st, restores)
+    if sub.kind == K.PList
+      bind_list_pattern(sub, local, field.ty, env, st, restores)
 
 # Runs f inside the scope of an arm: with the names its pattern binds, if any.
 pub fn with_arm[T](arm: Node, tmp: i32, subject: Type, env: Env, st: St, f: fn(Env) -> T) -> T
@@ -382,7 +485,7 @@ fn put_back(restores: List[Restore], st: St)
 
 fn bind_arm(arm: Node, tmp: i32, subject: Type, env: Env, st: St, restores: List[Restore])
   let last = arm.list.last()
-  let names = typed_names(last, subject)
+  let names = typed_names(last, subject, st.ctx)
   if arm.list.len == 1 or names.len == 0 or same_places(arm.list, subject, st.ctx)
     bind_pattern(last, tmp, subject, env, st, restores)
     return
@@ -446,6 +549,7 @@ fn same_places(patterns: List[Node], subject: Type, ctx: Ctx) -> bool
 fn bind_pattern(p: Node, tmp: i32, subject: Type, env: Env, st: St, restores: List[Restore])
   match p.kind
     PBind => bind_copy(p.name, tmp, subject, env, st, restores)
+    PList => bind_list_pattern(p, tmp, subject, env, st, restores)
     PTuple => bind_tuple_pattern(p, tmp, subject, env, st, restores)
     PVariant => bind_variant_pattern(p, tmp, subject, env, st, restores)
     _ => pass

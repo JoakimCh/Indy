@@ -367,4 +367,10 @@ async function main([cmd, ...args]) {
   }
 }
 
+// `indy run x.indy | head`: the reader has all it wants.
+process.stdout.on("error", (error) => {
+  if (error.code !== "EPIPE") throw error;
+  process.exit(0);
+});
+
 process.exitCode = await main(process.argv.slice(2));

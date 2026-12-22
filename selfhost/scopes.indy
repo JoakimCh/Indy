@@ -274,6 +274,11 @@ fn Scopes.pattern(self, p: Pattern, mark: i32)
     Tuple(elements, _)
       for q in elements
         self.pattern(q, mark)
+    List(elements, _, rest, s)
+      for q in elements
+        self.pattern(q, mark)
+      if rest.len > 0
+        self.bind_or_join(rest, s, mark)
     Bind(name, s), IfLet(name, s) => self.bind_or_join(name, s, mark)
     Variant(_, bindings, sub, s)
       if let names = bindings

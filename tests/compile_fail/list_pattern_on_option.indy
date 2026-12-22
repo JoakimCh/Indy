@@ -1,0 +1,5 @@
+pub fn main()
+  let m: List[i32]? = [1]
+  match m
+    [a] => print("x")
+    _ => pass

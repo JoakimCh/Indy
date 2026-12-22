@@ -745,15 +745,17 @@ export const featureMethods = {
   },
 
   // let v = match ...: over an i32 with numbers, ranges, alternatives,
-  // names and guards; over an Op with nested patterns; over text; or over a bool.
+  // names and guards; over an Op with nested patterns; over text; over a bool;
+  // or over a List or an array of up to four numbers.
   matchLet(scope, depth, flags) {
     const name = this.fresh("mv");
     const t = this.fresh("t");
     const label = this.fresh("L");
-    const kind = this.weighted([[3, () => "int"], [this.featureWeights.enums * 2, () => "op"], [1, () => "str"], [1, () => "bool"]]);
+    const kind = this.weighted([[3, () => "int"], [this.featureWeights.enums * 2, () => "op"], [1, () => "str"], [1, () => "bool"], [2, () => "list"]]);
     const arm = (pat, test, binds, guard) => {
       const armScope = { ...scope, ints: [...scope.ints], ops: [...scope.ops] };
-      for (const b of binds) (b.op ? armScope.ops : armScope.ints).push(b.op ? b.name : { name: b.name, mut: false });
+      for (const b of binds.filter((x) => x.list)) armScope.ints.push({ name: `${b.name}.len`, mut: false }, { name: `${b.name}.sum()`, mut: false });
+      for (const b of binds.filter((x) => !x.list)) (b.op ? armScope.ops : armScope.ints).push(b.op ? b.name : { name: b.name, mut: false });
       const g = guard ? this.bool(armScope, 1) : null;
       const opBind = binds.find((b) => b.op);
       const e = opBind && this.chance(0.5) ? { i: `eval(${opBind.name})`, j: `evalOp(${opBind.name})` } : this.int(armScope, 2);
@@ -779,6 +781,19 @@ export const featureMethods = {
       for (let n = 1 + this.below(3); n > 0; n--) {
         const words = [...new Set([this.below(4), this.below(4)])].slice(0, 1 + this.below(2));
         arm(words.map((w) => `"${w}"`).join(", "), words.map((w) => `${t} === "${w}"`).join(" || "), [], this.chance(0.2));
+      }
+      const e = this.int(scope, 2);
+      this.line(depth + 1, `_ => ${e.i}`, `${name} = ${e.j}; }`);
+    } else if (kind === "list") {
+      const vs = Array.from({ length: 4 }, () => this.int(scope, 1));
+      const n = this.int(scope, 2);
+      const cut = this.chance(0.7) ? { i: `[..${n.i} & 3]`, j: `.slice(0, ${n.j} & 3)` } : { i: "", j: "" };
+      const list = this.chance(0.5) ? ".to_list()" : "";
+      this.line(depth, `let ${name} = match [${vs.map((v) => v.i).join(", ")}]${list}${cut.i}`, `let ${name}; ${label}: { const ${t} = [${vs.map((v) => v.j).join(", ")}]${cut.j};`);
+      for (let k = 1 + this.below(4); k > 0; k--) {
+        const binds = [];
+        const p = this.listPattern(t, binds);
+        arm(p.i, p.test, binds, this.chance(0.2));
       }
       const e = this.int(scope, 2);
       this.line(depth + 1, `_ => ${e.i}`, `${name} = ${e.j}; }`);
@@ -828,6 +843,44 @@ export const featureMethods = {
       }
     }
     scope.ints.push({ name, mut: false });
+  },
+
+  // [a, 0, ..rest, 1..5]: numbers, ranges, names and _ for the first and last
+  // values, and perhaps a name for those between.
+  listPattern(t, binds) {
+    const n = this.below(4);
+    const rest = this.chance(0.6) ? this.below(n + 1) : -1;
+    const tests = [`${t}.length ${rest < 0 ? "===" : ">="} ${n}`];
+    const parts = [];
+    for (let i = 0; i <= n; i++) {
+      if (i === rest) {
+        const v = this.chance(0.5) ? this.fresh("n") : "";
+        parts.push(`..${v}`);
+        if (v) {
+          // Its length and its sum are numbers an arm can use.
+          const twin = `{ len: ${t}.length - ${n}, sum: () => ${t}.slice(${i}, ${t}.length - ${n - i}).reduce((x, y) => (x + y) | 0, 0) }`;
+          binds.push({ name: v, j: twin, op: false, list: true });
+        }
+      }
+      if (i === n) break;
+      const at = rest >= 0 && i >= rest ? `${t}[${t}.length - ${n - i}]` : `${t}[${i}]`;
+      const form = this.below(4);
+      if (form === 0) {
+        const k = this.pick(SMALL);
+        parts.push(String(k));
+        tests.push(`${at} === ${k}`);
+      } else if (form === 1) {
+        const lo = this.below(14) - 5;
+        const hi = lo + 1 + this.below(20);
+        parts.push(`${lo}..${hi}`);
+        tests.push(`${at} >= ${lo} && ${at} < ${hi}`);
+      } else if (form === 2) {
+        const v = this.fresh("n");
+        parts.push(v);
+        binds.push({ name: v, j: at, op: false });
+      } else parts.push("_");
+    }
+    return { i: `[${parts.join(", ")}]`, test: tests.join(" && ") };
   },
 
   // The end of a helper: its result, or a block if or match whose

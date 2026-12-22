@@ -1,0 +1,1 @@
+a list may have another length, so say what happens then: let [a, b] = xs else return

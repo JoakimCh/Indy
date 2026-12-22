@@ -128,7 +128,7 @@ fn own_names(n: Node, names: Names) -> Names
   out
 
 fn binds(n: Node, name: string) -> bool
-  if n.kind in [K.For, K.IfLet, K.PBind, K.Param] and n.name == name
+  if n.kind in [K.For, K.IfLet, K.PBind, K.PList, K.Param] and n.name == name
     return true
   if n.kind in [K.For, K.EachHeader] and n.text == name
     return true

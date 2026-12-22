@@ -1,0 +1,52 @@
+# List patterns in generic code, loops, lambdas, nested, and on consts.
+const TABLE: i32[] = [1, 2, 3]
+
+struct Box
+  xs: List[f64]
+fn first[T](xs: List[T]) -> T?
+  match xs
+    [x, ..] => x
+    [] => null
+fn rev[T](xs: List[T]) -> List[T]
+  match xs
+    [x, ..rest] => [..rev(rest), x]
+    [] => []
+fn merge(a: List[i32], b: List[i32]) -> List[i32]
+  match (a, b)
+    ([], ys) => ys
+    (xs, []) => xs
+    ([x, ..xs], [y, ..ys]) => if x <= y then [x, ..merge(xs, b)] else [y, ..merge(a, ys)]
+pub fn main()
+  print("\{first([3, 4])} \{first(["q"])} \{first(List[bool]())} \{first([(1, "z")])}")
+  print("\{rev([1, 2, 3])} \{rev([(1, 2), (3, 4)])}")
+  print("\{merge([1, 4, 9], [2, 3, 10])}")
+  let b = Box([1.5, 2.5])
+  let add = match b.xs
+    [p, ..q] => fn(k: f64) -> f64 => p + k + f64(q.len)
+    [] => fn(k: f64) -> f64 => k
+  print("\{add(1.0)}")
+  mut n = [1, 2, 3, 4, 5].to_list()
+  while let [a, b, ..rest] = n
+    print("\{a + b}")
+    n = rest
+  print("\{n}")
+  match [true, false]
+    [true, ..], [false] => print("t")
+    [false, _, ..] => print("f")
+    [] => print("e")
+  match [[1], [2, 3]]
+    [[..a], [..b]] => print("\{a} \{b}")
+    _ => pass
+  let all = [(1, "a"), (2, "b")]
+  if let [(n1, s1), (n2, s2)] = all and n1 < n2
+    print("\{n1}\{s1}\{n2}\{s2}")
+  match "a b c".split(" ")
+    [cmd, ..args] if cmd == "a" => print("\{cmd}: \{args.join("+")}")
+    _ => pass
+  match TABLE
+    [x, ..r] => print("\{x} \{r}")
+    [] => print("none")
+  let v = match TABLE
+    [_, y, ..] => y
+    [_], [] => 0
+  print(v)

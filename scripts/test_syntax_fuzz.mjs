@@ -397,6 +397,7 @@ class Maker {
   }
   pattern(depth = 2) {
     if (depth <= 0 || this.chance(0.4)) return this.pick(["_", "x", "0", "1..3", '"s"', "true", "None", "-1", "1, 2"]);
+    if (this.chance(0.3)) return `[${Array.from({ length: this.below(4) }, () => (this.chance(0.3) ? this.pick(["..", "..rest", "..x", "..0"]) : this.pattern(depth - 1))).join(", ")}${this.pick(["]", "]", "]", "]", "", ","])}`;
     return this.pick(["Some", "Ok", "Err", "Leaf", "Node", "E.A"]) + `(${this.pattern(depth - 1)})`;
   }
   // A statement or item, as lines without their indent: [relative indent, text].

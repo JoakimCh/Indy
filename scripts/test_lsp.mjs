@@ -247,6 +247,9 @@ try {
     "  match f",
     "    A(s) => print(s)",
     "  print(m + P(..P(1, 2), x: 3).x)",
+    "  match [1, 2, 3]",
+    "    [first, ..rest] => print(first + rest.len)",
+    "    [] => pass",
     "",
   ].join("\n");
   const patReady = nextNote("textDocument/publishDiagnostics", patUri);
@@ -264,6 +267,9 @@ try {
   assert.deepEqual(await refLines(14, 7), [[14, 7], [15, 32]]);
   assert.deepEqual(await refLines(22, 20), [[22, 19], [22, 60], [22, 69]]);
   assert.deepEqual(await refLines(22, 76), [[22, 38], [22, 52], [22, 75]]);
+  assert.match(await hoverText(27, 5), /first: i32/);
+  assert.match(await hoverText(27, 40), /rest: i32\[\]/);
+  assert.deepEqual(await refLines(27, 14), [[27, 14], [27, 37]]);
   // A loop label: hover shows its loop, and rename changes it and its continue.
   assert.match(await hoverText(19, 18), /outer: for i in 0\.\.3/);
   const outer = await request("textDocument/rename", { textDocument: { uri: patUri }, position: { line: 19, character: 18 }, newName: "rows" });

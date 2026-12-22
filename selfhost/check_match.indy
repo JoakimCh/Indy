@@ -9,7 +9,7 @@ from builtins import FuncInfo, ParamInfo
 from analyze import is_assignable
 from node import Node, K, make, shallow_copy
 from ctx import *
-from check import option_arg, enum_of, can_stringify
+from check import option_arg, enum_of, can_stringify, template_name
 from node import ErrorConversion
 from rewrite import become
 
@@ -22,6 +22,14 @@ fn matchable(t: Type) -> bool
     I32, U32, I64, U64, Bool, Str => true
     _ => false
 
+# The type of a List's or an array's values, or null.
+pub fn item_type(t: Type, ctx: Ctx) -> Type?
+  if let Array(element, _) = t
+    return element
+  if template_name(t, ctx) == "$std.List" and let Struct(name) = t
+    return ctx.struct_of(name).type_args[0]
+  null
+
 # Checks the subject, patterns, and guards of a match; gives the subject type.
 pub fn Env.check_match(self, node: Node) -> Type
   let ctx = self.ctx
@@ -29,16 +37,16 @@ pub fn Env.check_match(self, node: Node) -> Type
   let subject = self.type_of(subject_expr)
   let is_enum = enum_of(subject, ctx) != null
   let is_tuple = subject is Tuple
-  if not matchable(subject) and not is_enum and not is_tuple
+  if not matchable(subject) and not is_enum and not is_tuple and item_type(subject, ctx) == null
     let arms = node.arms()
     if arms.len > 0 and arms[0].patterns().len > 0 and arms[0].patterns()[0].kind == K.PVariant and arms[0].patterns()[0].flag2
       err("if let expects an Option or a nullable value, got \{type_name(subject)}", subject_expr.span)
-    err("match works on integers, bool, string, enums, and tuples, not \{type_name(subject)}", subject_expr.span)
+    err("match works on integers, bool, string, enums, tuples, lists and arrays, not \{type_name(subject)}", subject_expr.span)
   node.rtype = subject
   for arm in node.arms()
     for p in arm.patterns()
       check_pattern(p, subject, ctx, arm.span)
-    same_names(arm, subject)
+    same_names(arm, subject, ctx)
     if let guard = arm.a
       self.with_pattern(arm, subject, fn(e: Env) => e.check_guard(guard))
   warn_of_dead_arms(node.arms(), subject, ctx)
@@ -46,12 +54,12 @@ pub fn Env.check_match(self, node: Node) -> Type
 
 # The patterns of an arm that has several name the same values, of the same
 # types: the arm runs with those of the first that fits.
-fn same_names(arm: Node, subject: Type)
+fn same_names(arm: Node, subject: Type, ctx: Ctx)
   if arm.list.len < 2
     return
-  let first = names_in(arm.list[0], subject)
+  let first = names_in(arm.list[0], subject, ctx)
   for p in arm.list[1..]
-    let names = names_in(p, subject)
+    let names = names_in(p, subject, ctx)
     for name, t in first
       let Some(other) = names.find(name) else return missing_name(name, p, arm)
       if not type_equals(t, other)
@@ -60,9 +68,9 @@ fn same_names(arm: Node, subject: Type)
       if not first.has(name)
         missing_name(name, arm.list[0], arm)
 
-fn names_in(p: Node, subject: Type) -> Map[string, Type]
+fn names_in(p: Node, subject: Type, ctx: Ctx) -> Map[string, Type]
   let out = Map[string, Type]()
-  for (name, t) in typed_names(p, subject)
+  for (name, t) in typed_names(p, subject, ctx)
     out[name] = t
   out
 
@@ -108,6 +116,7 @@ fn pattern_key(p: Node) -> string
     PInt => "n\{p.raw}"
     PString => "s\{p.text}"
     PBool => "b\{p.flag}"
+    PList => if p.list.len == 0 and p.raw < 0 then "[]" else ""
     PVariant => "v" + split_last(p.name).1
     _ => ""
 
@@ -178,13 +187,23 @@ fn check_pattern(p: Node, subject: Type, ctx: Ctx, span: Span)
       let Tuple(elements) = subject else return
       for i, q in p.list
         check_pattern(q, elements[i], ctx, span)
-      let names = pattern_names(p)
-      let distinct = Set[string]()
-      for name in names
-        distinct.add(name)
-      if distinct.len != names.len
-        err("a pattern names each value once", span_or(p.span, span))
+      names_once(p, span)
+    PList
+      let element = item_type(subject, ctx) else
+        if let inner = option_arg(subject, ctx) and item_type(inner, ctx) != null
+          err("\{type_name(subject)} may be missing: match the list inside with Some([...])", span_or(p.span, span))
+        pattern_fail("list", p, subject, span)
+        return
+      for q in p.list
+        check_pattern(q, element, ctx, span)
+      names_once(p, span)
     _ => err("unknown pattern", span)
+
+fn names_once(p: Node, span: Span)
+  let distinct = Set[string]()
+  for name in pattern_names(p)
+    if not distinct.add(name)
+      err("a pattern names each value once", span_or(p.span, span))
 
 fn check_variant_pattern(p: Node, subject: Type, ctx: Ctx, span: Span)
   let at = span_or(p.span, span)
@@ -246,6 +265,11 @@ fn add_pattern_names(p: Node, out: List[string])
     PTuple
       for q in p.list
         add_pattern_names(q, out)
+    PList
+      for q in p.list
+        add_pattern_names(q, out)
+      if p.name.len > 0
+        out.push(p.name)
     PVariant
       for name in p.names ?? []
         if name != "_"
@@ -255,17 +279,22 @@ fn add_pattern_names(p: Node, out: List[string])
     _ => pass
 
 # The names a pattern binds with their types.
-pub fn typed_names(p: Node, t: Type) -> List[(string, Type)]
+pub fn typed_names(p: Node, t: Type, ctx: Ctx) -> List[(string, Type)]
   let out = List[(string, Type)]()
-  add_typed_names(p, t, out)
+  add_typed_names(p, t, ctx, out)
   out
 
-fn add_typed_names(q: Node, t: Type, out: List[(string, Type)])
+fn add_typed_names(q: Node, t: Type, ctx: Ctx, out: List[(string, Type)])
   if q.kind == K.PBind
     out.push((q.name, t))
   if q.kind == K.PTuple and let Tuple(elements) = t
     for i, e in q.list
-      add_typed_names(e, elements[i], out)
+      add_typed_names(e, elements[i], ctx, out)
+  if q.kind == K.PList and let element = item_type(t, ctx)
+    for e in q.list
+      add_typed_names(e, element, ctx, out)
+    if q.name.len > 0
+      out.push((q.name, t))
   if q.kind != K.PVariant
     return
   let variant = q.pvariant else return
@@ -274,7 +303,7 @@ fn add_typed_names(q: Node, t: Type, out: List[(string, Type)])
       out.push((name, variant.fields[i].ty))
   for i, sub in q.list2
     if sub.kind != K.Missing
-      add_typed_names(sub, variant.fields[i].ty, out)
+      add_typed_names(sub, variant.fields[i].ty, ctx, out)
 
 # Runs f with names set to their types in env, then puts env back.
 pub fn with_names[T](typed: List[(string, Type)], env: Env, f: fn(Env) -> T) -> T
@@ -295,21 +324,21 @@ pub fn with_names[T](typed: List[(string, Type)], env: Env, f: fn(Env) -> T) -> 
 # Runs f with the environment an arm's value sees: the names of its
 # pattern, and those of the lets in its guard, which has been checked.
 pub fn Env.with_arm[T](self, arm: Node, subject: Type, f: fn(Env) -> T) -> T
-  let typed = arm_names(arm, subject)
+  let typed = arm_names(arm, subject, self.ctx)
   for l in lets_of(arm.a)
     if not l.implicit
-      typed.extend(arm_names(l.list[0], l.rtype ?? Type.Void))
+      typed.extend(arm_names(l.list[0], l.rtype ?? Type.Void, self.ctx))
   if typed.len == 0 then f(self) else with_names(typed, self, f)
 
 # Runs f with the environment an arm's guard sees.
 fn Env.with_pattern[T](self, arm: Node, subject: Type, f: fn(Env) -> T) -> T
-  let typed = arm_names(arm, subject)
+  let typed = arm_names(arm, subject, self.ctx)
   if typed.len == 0 then f(self) else with_names(typed, self, f)
 
 # The value a lone name pattern names, or the fields a variant or tuple
 # pattern names. Each pattern of an arm names the same.
-fn arm_names(arm: Node, subject: Type) -> List[(string, Type)]
-  typed_names(arm.list[0], subject)
+fn arm_names(arm: Node, subject: Type, ctx: Ctx) -> List[(string, Type)]
+  typed_names(arm.list[0], subject, ctx)
 
 # The lets of a condition, in order: b and c of
 # `a and let b = x and let c = y and d`.
@@ -328,6 +357,8 @@ pub fn lets_of(cond: Node?) -> List[Node]
 pub fn is_catch_all(p: Node) -> bool
   if p.kind in [K.PWildcard, K.PBind]
     return true
+  if p.kind == K.PList
+    return p.list.len == 0 and p.raw >= 0
   if p.kind != K.PTuple
     return false
   p.list.all(fn(q) => is_catch_all(q))
@@ -354,11 +385,24 @@ fn catch_all_rows(rows: List[List[Node]]) -> List[List[Node]]
       out.push(rest_of(row))
   out
 
+# The patterns p has for the values of a list of a length, or null when it
+# fits none that long.
+fn values_of_length(p: Node, len: i32) -> List[Node]?
+  if p.kind != K.PList
+    return if bare(p) then [WILD].repeat(len) else null
+  let n = p.list.len
+  if len < n or (p.raw < 0 and len != n)
+    return null
+  if p.raw < 0
+    return p.list
+  let at = i32(p.raw)
+  [..p.list[..at], ..[WILD].repeat(len - n), ..p.list[at..]]
+
 # True if every value of the given types matches some row: each row is a
 # list of patterns, one per type. A column is split by variant (or true and
 # false) only when some row names one; otherwise only catch-alls cover it.
 fn covers(rows: List[List[Node]], types: List[Type], ctx: Ctx) -> bool
-  if types.len == 0
+  if types.len == 0 or rows.len == 0
     return rows.len > 0
   let t = types[0]
   let rest = types[1..]
@@ -378,6 +422,30 @@ fn covers(rows: List[List[Node]], types: List[Type], ctx: Ctx) -> bool
     all.extend(elements)
     all.extend(rest)
     return covers(spread, all, ctx)
+  if rows.any(fn(row) => row[0].kind == K.PList) and let element = item_type(t, ctx)
+    # Each length on its own, its values as columns, up to one that stands
+    # for all longer lists.
+    mut longest = 0
+    mut before = 0
+    mut after = 0
+    for row in rows
+      let p = row[0]
+      if p.kind != K.PList
+        continue
+      let n = p.list.len
+      if p.raw < 0
+        longest = max(longest, n + 1)
+      else
+        before = max(before, i32(p.raw))
+        after = max(after, n - i32(p.raw))
+    for len in 0..=max(longest, before + after)
+      let kept = List[List[Node]]()
+      for row in rows
+        if let values = values_of_length(row[0], len)
+          kept.push([..values, ..rest_of(row)])
+      if not covers(kept, [..[element].repeat(len), ..rest], ctx)
+        return false
+    return true
   let named = rows.any(fn(row) => row[0].kind == K.PVariant or row[0].kind == K.PBool)
   if not named
     return covers(catch_all_rows(rows), rest, ctx)

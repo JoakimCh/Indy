@@ -12,6 +12,7 @@ The compiler is the largest Indy program there is: 26,300 lines in `selfhost/`. 
 - **Leaving in place of a value:** `return`, `break` and `continue` in a `match` arm, an `if` that gives a value, and after `??`.
 - **`any`, `all`, `count` on `Set` and `Map`,** and `find` on `Set`.
 - **Patterns that name the same value:** `Struct(name), Enum(name) => name`.
+- **List patterns:** `[]`, `[a, 0]`, `[first, ..rest]`.
 - **Blocks as values:** the arms of `let x = match ...` and the branches of `let x = if ...` can be indented blocks.
 - **One-line functions:** `fn square(n: i32) -> i32 => n * n`.
 - **Methods on every type:** enums without values had none, and a generic method worked only on structs and enums with values.

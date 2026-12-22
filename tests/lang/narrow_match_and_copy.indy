@@ -1,0 +1,40 @@
+# Past a test for null, match n and mut m = n are about the value.
+fn g(n: i32) -> i32? => if n > 0 then n else null
+fn name(n: i32) -> string? => if n > 0 then "n\{n}" else null
+enum Sh
+  Circle(r: i32)
+  Dot
+fn sh(n: i32) -> Sh? => if n > 0 then Sh.Circle(n) else null
+pub fn main()
+  let n = g(3)
+  let s = name(2)
+  let c = sh(4)
+  if n == null or s == null or c == null
+    return
+  mut m = n
+  mut t = s
+  for i in 0..n
+    m = m * 2
+    t = t + "!"
+  print("\{m} \{t}")
+  match c
+    Circle(r) => print("\{r}")
+    Dot => print("dot")
+  mut o = n
+  while o != null
+    o = g(o - 1)
+  print(o == null)
+  match n
+    0 => print("zero")
+    1..5 => print("few")
+    _ => print("many")
+  print(match s
+    "n2" => "two"
+    _ => "other"
+  )
+  mut k = n
+  k = g(0)
+  print("\{k ?? 9}")
+  match n
+    Some(v) => print("still \{v}")
+    None => pass

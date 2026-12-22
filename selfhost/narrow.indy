@@ -73,14 +73,50 @@ fn wants_option(n: Node, p: Node, inner: Set[string]) -> bool
   let first = if let a = n.a then a.id == p.id else false
   match n.kind
     Member => first and n.name in option_methods() and not inner.has(n.name)
-    # mut m = n: m may be set to null later.
-    Let => first and n.flag and n.ty == null
+    # mut m = n: m may be set to null later. mark_copies says when it is not.
+    Let => first and is_copy(n) and not n.implicit
     Binary
       if n.op == "??"
         return first
       n.op in ["==", "!="] and optional_side(if first then n.b else n.a)
-    Try, Match, MatchExpr, IfLet, Assign, Update, MutArg => first
+    # match n with arms such as 0 or Circle(r) is about the value inside.
+    Match, MatchExpr => first and n.list.any(fn(arm) => arm.list.any(fn(q) => q.kind == K.PVariant and q.name in ["Some", "None"]))
+    Try, IfLet, Assign, Update, MutArg => first
     _ => false
+
+# mut m = n, without a type.
+fn is_copy(n: Node) -> bool => n.kind == K.Let and n.flag and n.ty == null
+
+# Marks each `mut m = name` in stmts whose m the code after it only treats as
+# a value, m += 1, so that m is one.
+fn mark_copies(stmts: List[Node], name: string)
+  for i, s in stmts
+    if is_copy(s) and let from = s.a and from.kind == K.Ident and from.name == name
+      s.implicit = not stmts[i + 1..].any(fn(x) => maybe_missing(x, s.name))
+    mark_inside(s, name)
+
+fn mark_inside(n: Node, name: string)
+  for p in parts(n)
+    if p.kind == K.Block
+      mark_copies(p.list, name)
+    else
+      mark_inside(p, name)
+
+# Whether code tests m for null, uses it as an Option, or gives it a value
+# that may be one: any but a number, a text or a sum.
+fn maybe_missing(n: Node, m: string) -> bool
+  if n.kind == K.Assign and let target = n.a and let value = n.b
+    if target.kind == K.TupleLit and names_it(target, m)
+      return true
+    if target.kind == K.Ident and target.name == m
+      let sure = value.kind in [K.IntLit, K.FloatLit, K.StringLit, K.BoolLit] or (value.kind == K.Binary and value.op != "??")
+      return not sure or maybe_missing(value, m)
+  for p in parts(n)
+    if p.kind == K.Ident and p.name == m and n.kind != K.Update and wants_option(n, p, Set[string]())
+      return true
+    if maybe_missing(p, m)
+      return true
+  false
 
 # Whether code uses name as an Option anywhere.
 fn uses_option(n: Node, name: string, inner: Set[string]) -> bool
@@ -123,7 +159,7 @@ fn changes(n: Node, name: string) -> bool
 fn holds_apart(n: Node, name: string) -> bool
   if n.kind == K.Lambda and names_it(n, name)
     return true
-  if n.kind in [K.Let, K.For, K.IfLet, K.PBind] and n.name == name
+  if n.kind in [K.Let, K.For, K.IfLet, K.PBind, K.PList] and n.name == name
     return true
   if n.kind == K.EachHeader and n.text == name
     return true
@@ -196,6 +232,7 @@ fn Env.inside_name(self, stmts: List[Node], guard: Node?, name: string) -> strin
     if changes(g, name)
       return ""
     all.push(g)
+  mark_copies(all, name)
   if not all.any(fn(s) => changes(s, name) or uses_option(s, name, inner))
     return name
   if all.any(fn(s) => holds_apart(s, name))

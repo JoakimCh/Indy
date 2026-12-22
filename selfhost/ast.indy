@@ -67,6 +67,9 @@ pub enum Pattern
   Int(value: i64)
   Range(lo: i64, hi: i64, inclusive: bool)
   Tuple(elements: List[Pattern], span: Span)
+  # [a, 0, ..rest, z]: rest_at is how many patterns stand before the `..`, or
+  # -1 without one; rest is its name, or "".
+  List(elements: List[Pattern], rest_at: i32, rest: string, span: Span)
   Bind(name: string, span: Span)
   # bindings is null for a variant written without ( ); sub holds the
   # patterns written in place of names, null where a name is.

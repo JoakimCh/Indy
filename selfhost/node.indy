@@ -71,6 +71,9 @@ pub enum K
   PInt
   PRange
   PTuple
+  # list: the patterns; raw: how many are before the `..`, or -1; name: what
+  # the `..` names, or "".
+  PList
   PBind
   PVariant
   # Where a list of sub-patterns has none.
@@ -504,6 +507,11 @@ pub fn pattern_node(p: Pattern) -> Node
       n.flag = inclusive
       return n
     Tuple(elements, s) => return with_list(make(K.PTuple, s), pattern_nodes(elements))
+    List(elements, rest_at, rest, s)
+      let n = with_list(make(K.PList, s), pattern_nodes(elements))
+      n.raw = i64(rest_at)
+      n.name = rest
+      return n
     Bind(name, s)
       let n = make(K.PBind, s)
       n.name = name

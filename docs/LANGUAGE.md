@@ -943,7 +943,7 @@ fn react(cmd: string)
     _ => print("unknown command")
 ```
 
-You can match an integer, a `bool`, a `string`, an enum (see [Enums](#enums)), or a tuple. Patterns:
+You can match an integer, a `bool`, a `string`, an enum (see [Enums](#enums)), a tuple, or a list or array. Patterns:
 
 | Pattern | Matches |
 |---|---|
@@ -955,6 +955,7 @@ You can match an integer, a `bool`, a `string`, an enum (see [Enums](#enums)), o
 | `_` | anything |
 | `n` | anything, and names the value `n` in that arm |
 | `(0, _)`, `(x, 0)`, `((a, b), c)` | a tuple whose values each fit their pattern |
+| `[]`, `[a, 0]`, `[first, ..rest]` | a list or array of that length whose values each fit; `..` stands for any number of values |
 
 Several patterns in one arm can name values, when each names the same ones with the same types. The first pattern that fits gives them:
 
@@ -985,6 +986,19 @@ fn fizz(n: i32) -> string
 
 `Some((x, y))` takes a tuple out of an Option, and `(name, Circle(r))` looks inside an enum in a tuple.
 
+A list pattern holds one pattern per value, for a `List` or an array. `..` once in it stands for the values left over, none included, and `..rest` names them as a new list:
+
+```text
+fn run(line: string) -> string
+  match line.split(" ")
+    ["add", a, b] => "\{a} and \{b}"
+    ["say", ..words] => words.join(" ")
+    [name, .., "now"] => "\{name}, at once"
+    _ => "what?"
+```
+
+`..rest` copies the values it names, so to walk a long list use a `for` loop, not a function that calls itself with `rest`. Taking a list apart outside a `match` needs an `else`, for lists of another length: `let [x, y] = parts else return`.
+
 When every arm uses `=>`, the match gives a value. It can be a function's last line, or the right side of a `let`. An arm can hold an indented block there too: its last line is then the value.
 
 ```text
@@ -1000,7 +1014,7 @@ let price = match item
   Gift => 0
 ```
 
-A match that gives a value must cover every case, so it needs a `_` arm, or both `true` and `false` for a `bool`, or every variant of an enum; for a tuple, every combination of its values' cases. A match used as a statement may skip cases; then nothing happens when no arm fits. On an enum the compiler [warns](#warnings) of the variants it skips, so that one added later is not forgotten: end with `_ => pass` to say the rest need nothing.
+A match that gives a value must cover every case, so it needs a `_` arm, or both `true` and `false` for a `bool`, or every variant of an enum; for a tuple, every combination of its values' cases; for a list, every length, as `[]` and `[first, ..rest]` do. A match used as a statement may skip cases; then nothing happens when no arm fits. On an enum the compiler [warns](#warnings) of the variants it skips, so that one added later is not forgotten: end with `_ => pass` to say the rest need nothing.
 
 An arm can leave instead of giving a value, with `return`, `break`, `continue` or `panic(...)`. So can a branch of an `if` that gives a value, and the right side of `??`:
 
@@ -2106,7 +2120,7 @@ fn total(first: Node?) -> i32
   sum
 ```
 
-Where code uses `n` as a `T?` anyway, with `n.unwrap()` or `n ?? 0`, it still is one there. A test on a field, `if a.next != null`, does not narrow, since any call could change the field; use `if let next = a.next`. A `mut` that a lambda also uses is not narrowed either, for the same reason.
+Where code uses `n` as a `T?` anyway, with `n.unwrap()` or `n ?? 0`, it still is one there. `mut m = n` makes `m` a `T?` only if the code after it may take the value away, with `m = null`, a call or a test for `null`. A test on a field, `if a.next != null`, does not narrow, since any call could change the field; use `if let next = a.next`. A `mut` that a lambda also uses is not narrowed either, for the same reason.
 
 When one side of an `if` or `match` that gives a value is `null` or a bare `None`, the others' `T` becomes a `T?`: `if found then n else null` and `if found then n else None` are both an `i32?`.
 

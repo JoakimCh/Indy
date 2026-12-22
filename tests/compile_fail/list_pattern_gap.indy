@@ -1,0 +1,5 @@
+pub fn main()
+  let s = match [1, 2]
+    [] => 0
+    [a, b] => a + b
+  print("\{s}")
