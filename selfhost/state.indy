@@ -198,6 +198,13 @@ pub struct TailPlan
   label_idx: i32 = 0
   params: List[Type] = []
 
+# A local's range before a test narrowed it, and whether the test showed
+# that it is not negative.
+pub struct Learned
+  local: i32
+  before: Range?
+  not_negative: bool
+
 pub struct Range
   min, max: i64
 
@@ -226,6 +233,8 @@ pub struct St
   # Those that the block just compiled found.
   placed_in_block: List[i32] = []
   range_locals: Map[i32, Range] = Map()
+  # What tests have said about locals, to forget at the end of their scope.
+  learned: List[Learned] = []
   self_name: string = ""
   # The names of for loops' own variables, which cannot be assigned.
   loop_vars: Set[string] = Set()

@@ -246,6 +246,31 @@ export fn run(n: i32)
     never: ["local.tee $x", "local.tee $y", "local.tee $z"],
   },
   {
+    name: "a table read that a test keeps in range",
+    source: `const K: i32[] = [10, 20, 30, 40]
+
+export fn run(d: i32) -> i32
+  if d < 0 or d >= 4
+    return -1
+  K[d]`,
+    gone: [],
+    never: ["select"],
+  },
+  {
+    name: "a loop that leaves at its end",
+    source: `memory 1
+
+export fn run(p: i32) -> i32
+  mut n = 0
+  while true
+    n += 1
+    if load_u8(p + n) == 0
+      break
+  n`,
+    gone: ["if", "br 0"],
+    times: { br_if: 1 },
+  },
+  {
     name: "a value that nothing reads",
     source: `export fn run(n: i32) -> i32
   let waste = n * n

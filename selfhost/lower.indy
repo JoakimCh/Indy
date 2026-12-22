@@ -4,7 +4,8 @@ from ast import Span
 from types import *
 from ir import Func, Import
 from node import Node, K
-from narrow import mark_shared_reads
+from narrow import mark_shared_reads, leaves
+from emit_memory import learn, unlearn
 from ctx import *
 from builtins import FuncInfo
 from check import settle_default
@@ -224,6 +225,7 @@ pub fn St.check_block(self, block: Node, expected_return: Type, bindings: List[s
   let declared = Set[string]()
   # The locals this block finds to be addresses inside the memory.
   let placed = List[i32]()
+  let known = self.learned.len
   mut terminates = false
   let stmts = block.list
   mut i = -1
@@ -240,10 +242,13 @@ pub fn St.check_block(self, block: Node, expected_return: Type, bindings: List[s
     let addresses = self.addresses_used(stmt)
     if emit_stmt(stmt, self, cx)
       terminates = true
+    if stmt.kind == K.If and stmt.c == null and leaves(stmt.then_node())
+      learn(stmt.cond(), false, env, self)
     for local in addresses
       if not self.address_locals.has(local)
         self.address_locals.add(local)
         placed.push(local)
+  unlearn(self, known)
   for local in placed
     self.address_locals.remove(local)
   self.placed_in_block = placed

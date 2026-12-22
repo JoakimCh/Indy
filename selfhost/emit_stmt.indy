@@ -22,7 +22,7 @@ from emit_loops import (
 )
 from emit_memory import (
   const_value, index_range, emit_mem_view_addr, emit_mem_view_store, emit_view_load_at,
-  emit_view_store_at, non_negative,
+  emit_view_store_at, non_negative, learn, unlearn,
 )
 from emit_text import emit_str
 
@@ -504,9 +504,14 @@ fn emit_stmt_code(stmt: Node, st: St, cx: Cx) -> bool
       st.push_label()
       # The last statement of a function can be an indented if: each
       # branch's last line then gives the function's result.
+      let known = st.learned.len
+      learn(cond, true, env, st)
       let then_returns = st.check_block(stmt.then_node(), cx.expected_return, [], cx.implicit_result)
+      unlearn(st, known)
       body.else_()
+      learn(cond, false, env, st)
       let else_returns = emit_else(stmt.else_node(), st, cx)
+      unlearn(st, known)
       body.end()
       st.pop_label()
       if cond.kind == K.BoolLit

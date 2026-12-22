@@ -1,0 +1,16 @@
+first stop stop 7 8 9 stop stop stop stop stop stop stop
+kept -1 -1 10 20 30 40 -1 -1 -1 -1 -1 -1
+kept_inside -2 -2 10 20 30 40 -2 -2 -2 -2 -2 -2
+moved -3 -3 -3 -3 -3 -3 -3 -3 12 41 -3 -3
+one_below -4 -4 stop 10 20 30 40 -4 -4 -4 -4 -4
+below_only -5 -5 stop 10 20 30 40 stop stop stop stop stop
+above_only stop stop 10 20 30 40 -6 -6 -6 -6 -6 -6
+otherwise stop stop -7 -7 -7 -7 stop stop stop stop stop stop
+after stop stop 10 20 30 40 -8 -8 -8 -8 -8 -8
+after_test stop stop 11 21 31 41 stop stop stop stop stop stop
+changed -9 -9 30 40 stop stop -9 -9 -9 -9 -9 -9
+byte_read 10 stop 10 20 30 40 stop stop stop stop stop stop
+not_equal -10 -10 10 20 -10 40 stop -10 -10 -10 -10 -10
+left 0 0 0 10 30 60 100 100 100 100 100 100
+after_loop stop stop 10 20 30 40 stop stop stop stop stop stop
+but_five -11 -11 10 20 30 40 -12 stop -12 -12 -12 -12

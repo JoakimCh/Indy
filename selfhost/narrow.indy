@@ -575,7 +575,7 @@ fn block_of(stmts: List[Node], span: Span) -> Node
   b
 
 # Whether a block surely does not go on to what follows it.
-fn leaves(block: Node) -> bool
+pub fn leaves(block: Node) -> bool
   if block.list.len == 0
     return false
   let last = block.list[block.list.len - 1]

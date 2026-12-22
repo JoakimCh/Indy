@@ -1,0 +1,122 @@
+# What a test says about an index: a read of a table that it keeps in range
+# needs no check, and any other still stops at the end of the table.
+memory 1
+
+# In front of K, so that a read before K would find something.
+const FIRST: i32[] = [7, 8, 9]
+const K: i32[] = [10, 20, 30, 40]
+
+fn first(d: i32) -> i32 => FIRST[d]
+
+fn kept(d: i32) -> i32
+  if d < 0 or d >= 4
+    return -1
+  K[d]
+
+fn kept_inside(d: i32) -> i32 => if d >= 0 and 4 > d then K[d] else -2
+
+fn moved(d: i32) -> i32
+  let e = d - 10
+  if not (e >= 0) or e > 3
+    return -3
+  K[e] + d % 4
+
+fn one_below(d: i32) -> i32
+  if d < 0 or d > 4
+    return -4
+  K[d - 1]
+
+fn below_only(d: i32) -> i32
+  if d < 0
+    return -5
+  K[d - 1]
+
+fn above_only(d: i32) -> i32
+  if d >= 4
+    return -6
+  K[d]
+
+fn otherwise(d: i32) -> i32
+  if d >= 0 and d < 4
+    return -7
+  else
+    return K[d]
+
+fn after(d: i32) -> i32
+  if d >= 0
+    if d >= 4
+      return -8
+    store_i32(0, d)
+  K[d]
+
+fn after_test(d: i32) -> i32
+  mut n = 0
+  if d >= 0 and d < 4
+    n = 1
+  K[d] + n
+
+fn changed(from: i32) -> i32
+  mut d = from
+  if d >= 0 and d < 4
+    d += 2
+    return K[d]
+  -9
+
+fn byte_read(d: i32) -> i32
+  store_i32(0, d)
+  let at = i32(load_u8(0))
+  K[at]
+
+fn not_equal(d: i32) -> i32
+  if d < 0 or d > 4 or d == 2
+    return -10
+  K[d]
+
+fn left(n: i32) -> i32
+  mut sum = 0
+  for i in 0..n
+    if i > 3
+      break
+    sum += K[i]
+  sum
+
+fn after_loop(d: i32) -> i32
+  for i in 0..2
+    if d < 0 or d >= 4
+      break
+    store_i32(0, i)
+  K[d]
+
+# Either half of an `and` that is false may be the false one.
+fn but_five(d: i32) -> i32
+  if d < 0
+    return -11
+  if d >= 4 and d != 5
+    return -12
+  K[d]
+
+fn show(name: string, f: fn(i32) -> i32)
+  mut line = name
+  for d in [-2147483648, -1, 0, 1, 2, 3, 4, 5, 10, 13, 14, 2147483647]
+    line += match catch_panic(fn() => f(d))
+      Ok(v) => " \{v}"
+      Err(_) => " stop"
+  print(line)
+
+export fn main()
+  show("first", first)
+  show("kept", kept)
+  show("kept_inside", kept_inside)
+  show("moved", moved)
+  show("one_below", one_below)
+  show("below_only", below_only)
+  show("above_only", above_only)
+  show("otherwise", otherwise)
+  show("after", after)
+  show("after_test", after_test)
+  show("changed", changed)
+  show("byte_read", byte_read)
+  show("not_equal", not_equal)
+  show("left", left)
+  show("after_loop", after_loop)
+  show("but_five", but_five)

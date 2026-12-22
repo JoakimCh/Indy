@@ -11,7 +11,7 @@ from analyze import ConstInfo, ConstTable
 from builtins import FuncInfo
 from simd import SimdSpec
 from memories import named_access
-from state import St, Range
+from state import St, Range, Learned
 from check_expr import store_value_type
 from emit_expr import emit_expr
 from emit_text import emit_str_of_top
@@ -614,6 +614,8 @@ pub fn index_range(expr: Node, env: Env, st: St) -> Range?
     if env.lookup(expr.name) != Hit.Local
       return null
     return st.range_locals.find(idx)
+  if expr.kind == K.Call
+    return small_load(expr, env)
   if expr.kind != K.Binary
     return null
   let a = index_range(expr.left(), env, st)
@@ -645,6 +647,106 @@ pub fn index_range(expr: Node, env: Env, st: St) -> Range?
         return Range(0, if x.max < y.min - 1 then x.max else y.min - 1)
       null
     _ => null
+
+# i32(bytes[i]) and i32(load_u8(p)): what fits in the bytes that are read.
+fn small_load(expr: Node, env: Env) -> Range?
+  let args = expr.args()
+  if expr.callee().kind != K.Ident or args.len != 1
+    return null
+  let Func(f) = env.lookup(expr.callee().name) else return null
+  if f.convert != Some(Type.I32)
+    return null
+  let from = args[0]
+  mut storage = ""
+  if from.kind == K.Index
+    storage = storage_of(env.type_of(from.object()))
+  elif from.kind == K.Call and from.callee().kind == K.Ident and let Func(load) = env.lookup(from.callee().name) and load.builtin == "memory" and load.name.starts_with("load_")
+    storage = load.name[5..]
+  match storage
+    "u8" => Range(0, 255)
+    "u16" => Range(0, 65535)
+    _ => null
+
+# Notes what a test says about the names in it, given how it came out:
+# after `if d < 0 or d >= 30` has returned, d is one of 0 to 29. Holds until
+# unlearn, and only for names whose value cannot change.
+pub fn learn(test: Node, holds: bool, env: Env, st: St)
+  if not st.tools.optimize
+    return
+  if test.kind == K.Unary and test.op == "not"
+    learn(test.expr(), not holds, env, st)
+    return
+  if test.kind != K.Binary
+    return
+  if test.op == (if holds then "and" else "or")
+    learn(test.left(), holds, env, st)
+    learn(test.right(), holds, env, st)
+    return
+  let op = if holds then test.op else opposite(test.op)
+  learn_side(test.left(), op, test.right(), env, st)
+  learn_side(test.right(), mirrored(op), test.left(), env, st)
+
+fn opposite(op: string) -> string
+  match op
+    "<" => ">="
+    ">=" => "<"
+    ">" => "<="
+    "<=" => ">"
+    "==" => "!="
+    "!=" => "=="
+    _ => ""
+
+fn mirrored(op: string) -> string
+  match op
+    "<" => ">"
+    ">" => "<"
+    "<=" => ">="
+    ">=" => "<="
+    _ => op
+
+fn learn_side(name: Node, op: string, other: Node, env: Env, st: St)
+  if name.kind != K.Ident or env.lookup(name.name) != Hit.Local or ((st.mutable_locals.find(name.name) ?? false) and not st.loop_vars.has(name.name))
+    return
+  let Some(local) = st.local_index.find(name.name) else return
+  if env.type_of(name) != Type.I32
+    return
+  let Some(k) = const_value(other, env, st) else return
+  let before = st.range_locals.find(local)
+  let was = before ?? Range(0 - TWO_31, TWO_31 - 1)
+  mut low = was.min, high = was.max
+  match op
+    "<" => high = min(high, k - 1)
+    "<=" => high = min(high, k)
+    ">" => low = max(low, k + 1)
+    ">=" => low = max(low, k)
+    "=="
+      low = max(low, k)
+      high = min(high, k)
+    "!="
+      if low == k
+        low += 1
+      elif high == k
+        high -= 1
+    _ => return
+  # A test that cannot come out this way says nothing: the code never runs.
+  if low > high or (low == was.min and high == was.max)
+    return
+  let shows = low >= 0 and not st.non_neg_locals.has(local)
+  st.learned.push(Learned(local, before, shows))
+  st.range_locals[local] = Range(low, high)
+  if shows
+    st.non_neg_locals.add(local)
+
+# Forgets what was learned since st.learned had this many entries.
+pub fn unlearn(st: St, count: i32)
+  while st.learned.len > count
+    let l = st.learned.pop()
+    if let r = l.before
+      st.range_locals[l.local] = r
+    else
+      st.range_locals.remove(l.local)
+    if l.not_negative
+      st.non_neg_locals.remove(l.local)
 
 # The table of a top-level const array named by expr, or None.
 pub fn Env.const_table_of(self, expr: Node) -> ConstTable?

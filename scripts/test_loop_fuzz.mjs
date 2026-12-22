@@ -44,10 +44,42 @@ function program(seed) {
     if (type === "u32") return pick([`u32(${n})`, `bytes[${at}]`, `bytes[${at}] + 1`]);
     return pick([n, `ints[${at}]`, `ints[${at}] + ${n}`, `ints[${at}] / ((${n}) | 1)`, `i32(bytes[${at}])`]);
   };
+  // A read of a table of 8, behind a test that keeps the index in it. Now and
+  // then the test is one off, and the read must stop the program.
+  const guarded = (scope, pad) => {
+    const d = `d${names++}`;
+    const off = next(12) === 0 ? 1 : 0;
+    const [low, high] = pick([[`${d} >= 0`, `${d} < ${8 + off}`], [`0 <= ${d}`, `${7 + off} >= ${d}`], [`${d} > -1`, `not (${d} > ${7 + off})`], [`(${d} > 0 or ${d} == 0)`, `${8 + off} > ${d}`]]);
+    const [under, over] = pick([[`${d} < 0`, `${d} >= ${8 + off}`], [`${d} <= -1`, `${7 + off} < ${d}`], [`not (${d} >= 0)`, `not (${d} < ${8 + off})`]]);
+    const read = `ints[${place(scope)}] = K[${d}] / ${1 + next(4)} + ${d} % 4`;
+    if (next(4) === 0) {
+      // Reads that look guarded and are not.
+      const at = pick([d, `${d} - 1`, `${d} + 1`]);
+      const bare = `ints[${place(scope)}] = K[${at}]`;
+      const from = pick([int(scope, 1), `i32(bytes[${place(scope)}])`, `(${int(scope, 2)}) & 7`]);
+      return pick([
+        [`${pad}let ${d} = ${from}`, `${pad}if ${low} and ${high}`, `${pad}  ${bare}`, `${pad}else`, `${pad}  ints[1] = ${d}`, ...(next(2) ? [`${pad}  ${bare}`] : [])],
+        [`${pad}let ${d} = ${from}`, `${pad}if ${low}`, `${pad}  if ${high}`, `${pad}    ints[1] += 1`, `${pad}  ${bare}`],
+        [`${pad}let ${d} = ${from}`, `${pad}if ${low} and ${high}`, `${pad}  ints[1] += 1`, `${pad}${bare}`],
+        [`${pad}mut ${d} = ${from}`, `${pad}if ${low} and ${high}`, `${pad}  ${d} += ${1 + next(3)}`, `${pad}  ${bare}`],
+      ]);
+    }
+    return [`${pad}let ${d} = ${pick([int(scope, 2), `(${int(scope, 2)}) & 15`, `i32(bytes[${place(scope)}]) - ${next(9)}`])}`].concat(
+      pick([
+        [`${pad}if ${low} and ${high}`, `${pad}  ${read}`],
+        [`${pad}if ${under} or ${over}`, `${pad}  ints[${d} & 7] = ${d}`, `${pad}else`, `${pad}  ${read}`],
+        [`${pad}if ${low}`, `${pad}  if ${high}`, `${pad}    ${read}`],
+        [`${pad}ints[${place(scope)}] = if ${low} and ${high} then K[${d}] else ${d}`],
+        [`${pad}if ${low} and ${high} and K[${d}] > ${next(9)}`, `${pad}  ints[3] = ${d}`],
+        [`${pad}ints[2] = guard(${d})`],
+      ]),
+    );
+  };
   const block = (scope, vars, indent, depth) => {
     const pad = "  ".repeat(indent);
     const inside = [...scope];
     const out = [];
+    if (next(4) === 0) out.push(...guarded(inside, pad));
     for (let i = 1 + next(depth > 0 ? 4 : 5); i > 0; i--) {
       const what = next(12);
       if (what < 3) {
@@ -77,10 +109,24 @@ function program(seed) {
   };
   return `memory 1
 
+# In front of K, so that a read before K finds something.
+const FIRST: i32[] = [77, 88, 99]
+const K: i32[] = [3, 1, 4, 1, 5, 9, 2, 6]
+
+fn first(d: i32) -> i32 => FIRST[d & 1]
+
+fn guard(d: i32) -> i32
+  if ${pick(["d < 0", "0 > d", "d <= -1", "not (d >= 0)"])}
+    return d % 5
+  let e = d ${pick(["- 0", "- 2", "+ 1", "* 1"])}
+  if ${pick(["e >= 8 or e < 0", "e < 0 or 7 < e", "not (e < 8 and e >= 0)"])}
+    return -1
+  K[e] + e / 2
+
 fn work(n, m, base: i32) -> i32
   # They overlap, so the order of reads and writes shows.
   let bytes = view_u8(1024 + base), ints = view_i32(1024 + base * 4), longs = view_i64(1536), floats = view_f64(2048 + base * 8)
-  mut a = 1, b = m
+  mut a = first(m), b = m
 ${block(["n", "m", "base", "a", "b"], ["a", "b"], 1, 3).join("\n")}
   for turn in 0..n
 ${block(["n", "m", "base", "a", "b", "turn"], ["a", "b"], 2, 2).join("\n")}
