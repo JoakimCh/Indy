@@ -1,0 +1,1 @@
+print takes 1 argument; put the values in one text: print("\{x} \{y}")

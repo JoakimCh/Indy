@@ -415,7 +415,7 @@ fn main()
   print(add5(10))                    # 15
 ```
 
-A lambda's parameter types come from where it is used: `apply` says it wants `fn(i32) -> i32`, so `x` is an `i32`. Where nothing says, write them: `let f = fn(x: i32) => x + 1`. The result type is worked out from the value after `=>`. A lambda with a body on its own lines gives nothing unless its type says it does, as in `fn(x: i32) -> i32` followed by the body.
+A lambda's parameter types come from where it is used: `apply` says it wants `fn(i32) -> i32`, so `x` is an `i32`. Where nothing says, write them: `let f = fn(x: i32) => x + 1`. The result type is worked out from the value after `=>`. After `=>` there can also be one assignment, `fn(x) => total += x`, and then the lambda gives nothing. A lambda with a body on its own lines gives nothing unless its type says it does, as in `fn(x: i32) -> i32` followed by the body.
 
 A parameter can take its value apart, as `let` and `for` do: a tuple with `fn((name, n))`, a struct with `fn(Point(x, y))`.
 
@@ -1422,6 +1422,7 @@ let sale: Map[string, i32] = [..prices, ("tea", 1)]
 | `xs.find_index(test)` | the index of the first value where `test(x)` is true, or `-1` |
 | `xs.any(test)`, `xs.all(test)` | whether `test(x)` is true for some value, or for every value |
 | `xs.count(test)` | how many values pass `test` |
+| `xs.filter_map(f)` | a new `List` of the values `f(x)` gives, without the missing ones: `words.filter_map(fn(w) => w.parse_i32().ok())` |
 | `xs.flat_map(f)` | a new `List` of the values of each list `f(x)` gives, one after another |
 | `xs.sum()` | the values added up; `0` for an empty list |
 | `xs.min()`, `xs.max()` | the smallest or largest value, by `<`. Stops the program on an empty list. |
@@ -1997,7 +1998,7 @@ fn main()
 
 Like every value of an enum, it cannot be set: make a new value instead.
 
-An enum without values is stored as a number, so it costs nothing, and `==` compares it. The variants are numbered from 0 in the order they are written: `i32(c)` gives the number, `Color(n)` the variant (a number with no variant stops the program), and `<`, `<=`, `>`, `>=` compare by it, so `level >= Level.Warn` asks for the later ones. An enum with values is a reference, like a struct, and `==` compares it whole, as above. Enums can be `pub` in a module, and used as `module.Enum.Variant`.
+An enum without values is stored as a number, so it costs nothing, and `==` compares it. The variants are numbered from 0 in the order they are written: `i32(c)` gives the number, `Color(n)` the variant (a number with no variant stops the program), and `<`, `<=`, `>`, `>=` compare by it, so `level >= Level.Warn` asks for the later ones. `Color.all()` is an array of the variants in that order: `for c in Color.all()`. An enum with values is a reference, like a struct, and `==` compares it whole, as above. Enums can be `pub` in a module, and used as `module.Enum.Variant`.
 
 An enum can take type parameters, as a struct can (see [Generics](#generics)):
 

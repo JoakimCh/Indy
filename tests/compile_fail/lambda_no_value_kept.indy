@@ -1,0 +1,5 @@
+pub fn main()
+  mut t = 0
+  let f: fn(i32) -> string = fn(x)
+    t += x
+  print(f(2))

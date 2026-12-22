@@ -1,0 +1,6 @@
+enum Day
+  Mon
+  Tue
+pub fn main()
+  for d in Day
+    print(d)

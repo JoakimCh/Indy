@@ -1,0 +1,5 @@
+enum Day
+  Mon
+  Tue(x: i32)
+pub fn main()
+  print(Day.all())

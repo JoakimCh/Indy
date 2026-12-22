@@ -1,0 +1,1 @@
+'Day' is a type, not a value; Day.all() gives its variants

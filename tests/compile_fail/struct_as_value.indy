@@ -1,0 +1,4 @@
+struct P
+  x: i32
+pub fn main()
+  print(P)

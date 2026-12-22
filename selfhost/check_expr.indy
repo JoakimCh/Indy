@@ -347,6 +347,39 @@ fn old_conversion(name: string) -> string
 fn grows(name: string) -> bool
   name in ["push", "pop", "clear", "truncate", "insert", "remove", "extend", "dedup"]
 
+# trim(s) for s.trim().
+fn Env.method_hint(self, expr: Node) -> string
+  let name = expr.callee().name
+  if expr.list.len == 0
+    return ""
+  let first = expr.list[0]
+  match attempt(fn() => self.type_of(first))
+    Ok(t) => if name in member_names(t, self.ctx) and not name in type_field_names(t, self.ctx) then "; it is a method: write \{if first.kind == K.Ident then first.name else "x"}.\{name}(\{if expr.list.len > 1 then "..." else ""})" else ""
+    Err(_) => ""
+
+# Color.all(): an array of an enum's variants, in the order they are written.
+fn Env.all_variants(self, expr: Node) -> Node?
+  let callee = expr.callee()
+  let obj = callee.object()
+  if callee.name != "all" or obj.type_args != null
+    return null
+  mut hit = Hit.NoHit
+  if obj.kind == K.Ident and not self.types.has(obj.name)
+    hit = self.lookup(obj.name)
+  elif obj.kind == K.Member and obj.object().kind == K.Ident and let mod = self.module_named(obj.object().name)
+    hit = visible_member(mod, obj.name, self.ctx, obj.span)
+  let Struct(name) = hit else return null
+  let def = self.ctx.structs.find(name) else return null
+  let variants = def.variants ?? []
+  if not def.unit_enum or variants.any(fn(v) => v.name == "all")
+    return null
+  if expr.list.len > 0
+    err("\{def.short_name}.all takes no arguments", expr.span)
+  let out = make(K.ArrayLit, expr.span)
+  for v in variants
+    out.list.push(member(clone_tree(obj), v.name, expr.span))
+  out
+
 # A method of List that leaves the list as it is.
 fn gives_list(name: string, ctx: Ctx) -> bool
   let table = ctx.generic_methods.find("$std.List") else return false
@@ -433,9 +466,11 @@ fn Env.resolve_call(self, expr: Node) -> Target
       let to = old_conversion(callee.name)
       if to.len > 0
         err("'\{callee.name}' is gone: write \{to}(x), which converts from any number type", callee.span)
-      let hint = foreign_name(callee.name) + variant_hint(callee.name, ctx) + ctx.clash(callee.name)
+      let hint = foreign_name(callee.name) + variant_hint(callee.name, ctx) + ctx.clash(callee.name) + self.method_hint(expr)
       err("unknown function '\{callee.name}'\{if hint.len > 0 then hint else did_you_mean(callee.name, self.visible_names())}", callee.span)
   elif callee.kind == K.Member
+    if let all = self.all_variants(expr)
+      return Target.Construct(all)
     if let v = self.variant_ref(callee)
       return Target.Variant(v)
     let obj = callee.object()
@@ -832,6 +867,8 @@ fn Env.check_ident(self, expr: Node, expected: Type?) -> Type
   # pass: nothing to do here, unless the program has a pass of its own.
   if hit == Hit.NoHit and expr.name == "pass"
     return Type.Void
+  if let Struct(n) = hit and let def = ctx.structs.find(n)
+    err("'\{expr.name}' is a type, not a value\{if def.unit_enum then "; \{expr.name}.all() gives its variants" else ""}", expr.span)
   let hint = foreign_name(expr.name) + variant_hint(expr.name, ctx) + ctx.clash(expr.name)
   err("undefined variable '\{expr.name}'\{if hint.len > 0 then hint else did_you_mean(expr.name, self.visible_names())}", expr.span)
   Type.Void
@@ -1484,7 +1521,8 @@ fn Env.check_func_call(self, expr: Node, template: FuncInfo, receiver: Node?, ex
           err("\{name} arg \{i} expects \{type_name(pt)}, got \{type_name(at)}\{conversion_hint(at, pt)}", a.span)
       return f.ret ?? Type.Void
     if args.len != 1
-      err("\{name} takes 1 argument", expr.span)
+      let hint = if name == "print" and args.len > 1 then "; put the values in one text: print(\"\\{x} \\{y}\")" else ""
+      err("\{name} takes 1 argument\{hint}", expr.span)
     let at = self.type_of(args[0])
     if name == "print"
       return Type.Void

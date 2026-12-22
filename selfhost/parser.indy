@@ -742,7 +742,13 @@ fn Parser.parse_lambda(self) -> Expr?
     result = self.parse_type()?
   if self.at(Kind.FATARROW)
     self.advance()
+    let from = self.pos
     mut value = self.parse_expr()?
+    if self.at(Kind.EQ) or self.at(Kind.PLUSPLUS) or self.at(Kind.MINUSMINUS) or compound_op(self.kind(self.pos)).len > 0
+      # fn(x) => count += x: a body of one statement.
+      self.pos = from
+      let st = self.parse_inline_stmt()?
+      return Expr.Lambda(params, result, null, Block([..takes, st], value.span), self.span(start))
     if takes.len > 0
       let at = value.span
       value = Expr.Do(Block([..takes, Stmt.ExprStmt(value, at)], at), at)

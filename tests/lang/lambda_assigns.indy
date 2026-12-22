@@ -1,0 +1,21 @@
+# A lambda whose body is one assignment.
+struct C
+  n: i32 = 0
+fn twice(f: fn())
+  f()
+  f()
+fn each2(f: fn((i32, i32)))
+  f((1, 2))
+pub fn main()
+  mut count = 0
+  twice(fn() => count += 1)
+  twice(fn() => count++)
+  let c = C()
+  twice(fn() => c.n = c.n + 5)
+  let xs = [0, 0].to_list()
+  (0..2).each(fn(i) => xs[i] = i * 3)
+  each2(fn((a, b)) => count += a * b)
+  let set = fn(x: i32) => count = x
+  print("\{count} \{c.n} \{xs}")
+  set(100)
+  print(count)

@@ -1,0 +1,3 @@
+pub fn main()
+  let s = " a "
+  print(trim(s))

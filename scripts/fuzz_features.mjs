@@ -1491,8 +1491,24 @@ export const featureMethods = {
   // range, a slice of it, or a print.
   listStatement(scope, depth, flags) {
     const xs = this.pick(scope.pushable);
-    const form = this.below(14);
-    if (form >= 10) {
+    const form = this.below(16);
+    if (form >= 14) {
+      // A lambda that changes a variable around it: in one line, or a block.
+      const sum = this.fresh("sum");
+      const v = this.fresh("k");
+      const k = this.below(9);
+      const other = this.pick(scope.lists);
+      this.line(depth, `mut ${sum} = ${k}`, `let ${sum} = ${k};`);
+      if (this.chance(0.6)) this.line(depth, `${other}.each(fn(${v}) => ${sum} += ${v} ^ ${k})`, `for (const ${v} of ${other}) ${sum} = (${sum} + (${v} ^ ${k})) | 0;`);
+      else {
+        const f = this.fresh("f");
+        this.line(depth, `let ${f} = fn(${v}: i32) => ${sum} = ${sum} * 3 + ${v}`, `const ${f} = (${v}) => { ${sum} = (Math.imul(${sum}, 3) + ${v}) | 0; };`);
+        this.line(depth, `${other}.each(${f})`, `for (const ${v} of ${other}) ${f}(${v});`);
+        this.line(depth, `${f}(${k})`, `${f}(${k});`);
+      }
+      if (!flags.inHelper) this.line(depth, `print(${sum})`, `print(${sum});`);
+      else this.line(depth, `${xs}.push(${sum})`, `${xs}.push(${sum});`);
+    } else if (form >= 10) {
       const f = this.pick(["swap", "extend", "dedup", "sort_by_key"]);
       if (f === "swap") {
         const i = this.int(scope, 2);

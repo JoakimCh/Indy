@@ -1,0 +1,20 @@
+# Color.all(): the variants of an enum without values.
+module cards
+  pub enum Suit
+    Hearts
+    Spades
+enum Day
+  Mon
+  Tue
+  Wed
+pub fn main()
+  for d in Day.all()
+    print(d)
+  print(Day.all().len)
+  print(cards.Suit.all())
+  print(Day.all().map(fn(d) => i32(d)))
+  let deck = cards.Suit.all().flat_map(fn(s) => (1..3).map(fn(n) => (s, n)))
+  print(deck)
+  print(Day.all() == [Day.Mon, Day.Tue, Day.Wed])
+  let last = Day.all()[2]
+  print(last)

@@ -159,7 +159,7 @@ pub fn lower_function_once(f: FnNode, ctx: Ctx, tools: Tools, boxed_names: Set[s
   # type checker happy when every branch already returned.
   if return_type != Type.Void
     if not terminates
-      err("function '\{if f.short_name.len > 0 then f.short_name else f.name}' can exit without returning \{type_name(return_type)}", f.span)
+      no_result(if f.short_name.len > 0 then f.short_name else f.name, return_type, f.span)
     body.op("unreachable")
   elif not terminates
     for index in st.mut_results
@@ -279,7 +279,8 @@ fn St.expand_body(self, name: string, block: Node, bindings: List[Bound], result
   let names = List[string]()
   for b in bindings
     names.push(b.name)
-  self.check_block(block, result_type, names, true)
+  if not self.check_block(block, result_type, names, true) and result_type != Type.Void
+    no_result(name, result_type, block.span)
   self.pop_label()
   self.body.end()
   self.env.types.clear()
@@ -360,6 +361,10 @@ fn St.bind_value(self, pname: string, pt: Type, arg: Node, name: string, lambda_
     return
   let index = self.bind_arg("$\{name}.\{pname}", pt, arg)
   bindings.push(Bound(pname, index, pt, false))
+
+fn no_result(name: string, wanted: Type, span: Span)
+  let what = if name == "lambda" then "this lambda" else "function '\{name}'"
+  err("\{what} can exit without returning \{type_name(wanted)}", span)
 
 # f(x) where f is a lambda passed to the function being expanded: the
 # lambda's body, with its parameters bound to the arguments, among the

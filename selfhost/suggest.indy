@@ -125,8 +125,8 @@ pub fn foreign_type(name: string) -> string
 pub fn foreign_name(name: string) -> string
   match name
     "range" => "; a range is written 0..n, as in for i in 0..n"
-    "int", "parseInt", "parse_int", "atoi", "Integer" => "; i32(x) converts a number, and parse_i32(text) reads one"
-    "float", "parseFloat", "parse_float", "double", "Number" => "; f64(x) converts a number, and parse_f64(text) reads one"
+    "int", "parseInt", "parse_int", "atoi", "Integer" => "; i32(x) converts a number, and text.parse_i32() reads one"
+    "float", "parseFloat", "parse_float", "double", "Number" => "; f64(x) converts a number, and text.parse_f64() reads one"
     "len", "sizeof" => "; a length is a field: xs.len"
     "String", "string" => "; str(x) gives a value as text"
     "char" => "; chr(n) gives the character with number n"

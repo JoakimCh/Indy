@@ -1185,6 +1185,15 @@ pub fn List[T].concat(self, other: List[T]) -> List[T]
   out
 
 # A new List of the values of f(x) for each value, one after another.
+# The values f gives, without the missing ones.
+pub fn List[T].filter_map[U](self, f: fn(T) -> Option[U]) -> List[U]
+  let out = List[U]()
+  for i in 0..self.len
+    match f(self._items[i])
+      Some(x) => out.push(x)
+      None => pass
+  out
+
 pub fn List[T].flat_map[U](self, f: fn(T) -> List[U]) -> List[U]
   let out = List[U]()
   for i in 0..self.len

@@ -1,0 +1,5 @@
+fn ap(f: fn(i32) -> string) -> string => f(1)
+pub fn main()
+  print(ap(fn(x)
+    print(x)
+  ))

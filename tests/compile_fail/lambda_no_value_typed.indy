@@ -1,0 +1,6 @@
+fn ap(f: fn(i32) -> i32) -> i32 => f(1)
+pub fn main()
+  mut t = 0
+  print(ap(fn(x) -> i32
+    t += x
+  ))
