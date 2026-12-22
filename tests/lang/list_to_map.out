@@ -1,0 +1,6 @@
+{one: 3, two: 3, three: 5, four: 4}
+{3: [one, two], 5: [three], 4: [four]}
+{a: 1, b: 2}
+o [one]
+t [two, three]
+f [four]

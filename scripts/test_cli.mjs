@@ -113,11 +113,11 @@ try {
   const stepRun = run("run", join(dir, "step.indy"));
   assert.equal(String(stepRun.stdout), "0\n3\n");
   assert.equal(stepRun.stderr, "panic: the step after by is 0 at step.indy:2\n");
-  // A struct key the map lacks is named by its type, since it has no text form.
+  // A key the map lacks is shown.
   writeFileSync(join(dir, "key.indy"), "struct K\n  a: i32\n\nfn K.hash(self) -> i32\n  self.a\n\nfn K.eq(self, other: K) -> bool\n  self.a == other.a\n\nfn main()\n  let m = Map[K, i32]()\n  m[K(1)] = 5\n  print(m[K(1)])\n  print(m[K(2)])\n");
   const keyRun = run("run", join(dir, "key.indy"));
   assert.equal(String(keyRun.stdout), "5\n");
-  assert.equal(keyRun.stderr, "panic: key (a K) is not in the map; m.find(key) and m.get_or(key, fallback) allow for a missing key at key.indy:14\n");
+  assert.equal(keyRun.stderr, "panic: key K(a: 2) is not in the map; m.find(key) and m.get_or(key, fallback) allow for a missing key at key.indy:14\n");
 
   // Each function's mistake is reported, not only the first.
   writeFileSync(join(dir, "two.indy"), "fn a() -> i32\n  nope\n\nfn main()\n  print(also_nope)\n");

@@ -1,0 +1,7 @@
+N(v: 1, next: Some(N(v: 2, next: None)))
+Box[f64](item: 1.5, tags: [a])
+Empty() A(N(v: 1, next: None))
+[N(v: 1, next: None)]
+(N(v: 1, next: None), 2)
+{1: N(v: 3, next: None)}
+Stack[string](items: [a])

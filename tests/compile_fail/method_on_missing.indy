@@ -1,0 +1,7 @@
+struct P
+  x: i32
+  q: P?
+fn P.go(self) -> i32
+  1
+fn main()
+  print(P(1, null).q.go())

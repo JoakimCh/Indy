@@ -88,7 +88,7 @@ pub fn covers_or_warns(node: Node, subject: Type, ctx: Ctx) -> bool
   false
 
 # The enum variants no arm mentions.
-fn left_out(arms: List[Node], subject: Type, ctx: Ctx) -> List[string]
+pub fn left_out(arms: List[Node], subject: Type, ctx: Ctx) -> List[string]
   let out = List[string]()
   let def = enum_of(subject, ctx) else return out
   for v in def.variants ?? List[VariantInfo]()

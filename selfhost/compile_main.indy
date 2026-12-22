@@ -246,7 +246,7 @@ export fn notes_json() -> string
   for n in notes
     let f = span_file(n.span)
     let file = if f < files.len and files[f].len > 0 then json_string(files[f]) else "null"
-    mut text = "{\"line\":\{span_line(n.span)},\"col\":\{span_col(n.span)},\"endCol\":\{span_end(n.span)},\"file\":\{file},\"name\":\{json_string(n.name)}"
+    mut text = "{\"line\":\{span_line(n.span)},\"col\":\{span_col(n.span)},\"endCol\":\{span_end(n.span)},\"file\":\{file},\"name\":\{json_string(n.name.replace("$here", ""))}"
     if n.ty.len > 0
       text += ",\"type\":" + json_string(n.ty)
     if n.signature.len > 0
@@ -307,7 +307,7 @@ export fn error_count() -> i32
   errors.len
 
 export fn error_message(i: i32) -> string
-  errors[i].message
+  errors[i].message.replace("$here", "")
 
 # The path of the file the error is in: "" for none.
 export fn error_file(i: i32) -> string

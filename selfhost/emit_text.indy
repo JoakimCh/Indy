@@ -5,7 +5,7 @@ from types import Type, type_name, is_numeric, as_nullable, kind_name
 import ins
 from node import Node, K
 from ctx import Ctx, Env, err
-from check import can_stringify, no_text_error, to_str_method
+from check import can_stringify, no_text_error, to_str_method, shown_fields
 from check_expr import type_of
 from state import St, Tools
 from emit_expr import emit_expr, unbox_tuple, elements_of, element_of, struct_name
@@ -51,8 +51,37 @@ pub fn emit_str_of_top(t: Type, st: St)
     _
       if let m = to_str_method(t, st.ctx)
         body.push(ins.call(m.name))
+      elif shown_fields(t, st.ctx) != None
+        let name = st.tools.helper("$str.\{struct_name(t)}", [t].to_list(), Type.Str, None, false, fn(h) => build_struct_str(h, t))
+        body.push(ins.call(name))
       else
         emit_enum_str(t, st)
+
+# `Point(x: 1, y: 2)`, as the struct is written.
+fn build_struct_str(h: St, t: Type)
+  let body = h.body
+  let def = h.ctx.struct_of(struct_name(t))
+  let type_idx = h.tools.heaps.ensure_struct(def.name)
+  mut before = "\{type_name(t)}("
+  for i, f in def.fields
+    if f.name.starts_with("_")
+      continue
+    body.push(ins.str(h.tools.heaps.intern("\{before}\{f.name}: ")))
+    if before != ", "
+      before = ", "
+    else
+      body.push(ins.call_import("wasm:js-string.concat"))
+    body.push(ins.get(0))
+    body.push(ins.field("struct.get", type_idx, i))
+    unbox_tuple(f.ty, h)
+    emit_str_of_top(f.ty, h)
+    body.push(ins.call_import("wasm:js-string.concat"))
+  if before == ", "
+    body.push(ins.str(h.tools.heaps.intern(")")))
+    body.push(ins.call_import("wasm:js-string.concat"))
+  else
+    body.push(ins.str(h.tools.heaps.intern("\{before})")))
+  body.push(ins.op("return"))
 
 # `[1, 2, 3]`: a call to a generated function.
 pub fn emit_array_str(t: Type, st: St)

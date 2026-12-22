@@ -29,6 +29,7 @@ What is planned next, as a checklist. A box is ticked in the commit that finishe
 - [x] **Fourth review, equality and panics.** `==` compares arrays and structs by what they hold, and `same(a, b)` asks whether they are one; `NaN` is one `Map` key; `catch_panic` catches traps too.
 - [x] **Warnings.** A `Result` nobody looks at, a value that goes nowhere, code after `return`, an enum variant a `match` skips, an arm never reached, a struct that can never be made. `pass` says that nothing is to be done.
 - [x] **The playground runs a program in a worker**, so an endless loop leaves the page alone, and a Stop button ends it. A page preview still runs in the page.
+- [x] **Fifth round of probing.** `print` shows any struct, a test for null narrows a `mut` until it changes (so `while n != null` walks a chain), `for i, x in` works on your own iterators, `iter` can give a `List`, structs can be empty, `let (a, b): (i64, f64) = ...`, `[1, 2]` where a `List[i32]?` is wanted, and `to_map` and `group_by`.
 - [x] **Every syntax error at once**, one for each function, struct or other item.
 - [x] **Interfaces as types**: a `List[Shape]` holds any value with `Shape`'s methods.
 - [x] **List's methods on arrays**: `arr.map(f)`, `arr.sort()`, all but those that change the length.

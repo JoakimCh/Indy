@@ -488,6 +488,16 @@ pub fn to_str_method(t: Type, ctx: Ctx) -> FuncInfo?
 # Why a call may give nothing: its function says no return type.
 pub const NO_VALUE_HINT = "; a function gives a value only when it names its type, as in fn twice(n: i32) -> i32"
 
+# The fields print shows of a struct with no to_str: all but the private
+# ones. None for a type that is no struct of the program's, and for an
+# interface, whose values can be of any type.
+pub fn shown_fields(t: Type, ctx: Ctx) -> List[FieldInfo]?
+  let Struct(name) = t else return None
+  let def = ctx.structs.find(name) else return None
+  if def.is_enum() or def.interface or def.module_name == "$std"
+    return None
+  Some(def.fields.filter(fn(f) => not f.name.starts_with("_")))
+
 fn library_args(t: Type, ctx: Ctx) -> List[Type]
   if let Struct(name) = t
     if let def = ctx.structs.find(name)
@@ -501,8 +511,18 @@ pub fn no_text_error(t: Type, ctx: Ctx) -> string
   if t == Type.Void
     return "this gives no value to turn into text\{NO_VALUE_HINT}"
   mut part = t
+  # The innermost struct around the part.
+  mut holder = ""
   while true
-    let parts = if let Tuple(elements) = part then elements else library_args(part, ctx)
+    mut parts = library_args(part, ctx)
+    if let Tuple(elements) = part
+      parts = elements
+    if let Array(element, _) = part
+      parts = [element].to_list()
+    if let fields = shown_fields(part, ctx)
+      parts = fields.map(fn(f) => f.ty)
+      if parts.any(fn(p) => not can_stringify(p, ctx, Set[string]()))
+        holder = type_name(part)
     mut inner: Type? = None
     for p in parts
       if not can_stringify(p, ctx, Set[string]())
@@ -514,7 +534,9 @@ pub fn no_text_error(t: Type, ctx: Ctx) -> string
   mut fix = ""
   if let Struct(_) = part
     if enum_of(part, ctx) == None
-      fix = "; give \{type_name(part)} a to_str(self) -> string method"
+      holder = type_name(part)
+  if holder.len > 0
+    fix = "; give \{holder} a to_str(self) -> string method"
   "cannot turn \{type_name(part)}\{where} into text\{fix}"
 
 # Whether print, str and "\{x}" can turn a value of type t into text.
@@ -534,6 +556,9 @@ pub fn can_stringify(t: Type, ctx: Ctx, seen: Set[string]) -> bool
       return false
   if to_str_method(t, ctx) != None
     return true
+  if let fields = shown_fields(t, ctx)
+    # A type inside itself is as printable as its other parts.
+    return not seen.add(type_name(t)) or fields.all(fn(f) => can_stringify(f.ty, ctx, seen))
   let info = enum_of(t, ctx) else return false
   if not seen.add(info.name)
     return true

@@ -6,8 +6,11 @@
 #     return 0              Some(n) => ... n + 1
 #   n + 1                   _ => return 0
 #
-# Code that goes on treating n as an Option, with n.unwrap() or n ?? 0, or
-# that assigns to it, keeps the test as it was written.
+# `while n != null` is `while true` around such a match, with a break in
+# the other arm. Where the code past the test goes on treating n as an
+# Option, with n.unwrap() or n ?? 0, or gives it a new value, the value
+# inside n gets a name of its own, n$here, for the code that runs before n
+# changes, and what wants the Option still reads n.
 from ast import Span
 from node import Node, K, make, clone_tree
 from ctx import Env, Ctx
@@ -63,31 +66,26 @@ fn inner_methods(name: string, env: Env, ctx: Ctx) -> Set[string]
 fn needs_option(n: Node, name: string, env: Env, ctx: Ctx) -> bool
   uses_option(n, name, inner_methods(name, env, ctx))
 
-# Whether code uses name as the Option it is, or gives it a new value.
+# Whether n uses its part p, a T?, as the Option it is, or gives it a new
+# value.
+fn wants_option(n: Node, p: Node, inner: Set[string]) -> bool
+  let first = if let a = n.a then a.id == p.id else false
+  match n.kind
+    Member => first and n.name in option_methods() and not inner.has(n.name)
+    # mut m = n: m may be set to null later.
+    Let => first and n.flag and n.ty == None
+    Binary
+      if n.op == "??"
+        return first
+      (n.op == "==" or n.op == "!=") and optional_side(if first then n.b else n.a)
+    Try, Match, MatchExpr, IfLet, Assign, Update, MutArg => first
+    _ => false
+
+# Whether code uses name as an Option anywhere.
 fn uses_option(n: Node, name: string, inner: Set[string]) -> bool
-  let it = fn(x: Node?) -> bool
-    if let e = x
-      return e.kind == K.Ident and e.name == name
-    false
-  if n.kind == K.Member and it(n.a) and n.name in option_methods() and not inner.has(n.name)
-    return true
-  # mut m = n: m may be set to null later.
-  if n.kind == K.Let and n.flag and n.ty == None and it(n.a)
-    return true
-  if n.kind == K.Binary and n.op == "??" and it(n.a)
-    return true
-  if n.kind == K.Binary and (n.op == "==" or n.op == "!=") and ((it(n.a) and optional_side(n.b)) or (it(n.b) and optional_side(n.a)))
-    return true
-  if n.kind in [K.Try, K.Match, K.MatchExpr, K.IfLet, K.Assign, K.Update, K.MutArg] and it(n.a)
-    return true
-  for part in [n.a, n.b, n.c]
-    if let p = part
-      if uses_option(p, name, inner)
-        return true
-  for p in n.list
-    if uses_option(p, name, inner)
+  for p in parts(n)
+    if p.kind == K.Ident and p.name == name and wants_option(n, p, inner)
       return true
-  for p in n.list2
     if uses_option(p, name, inner)
       return true
   false
@@ -95,6 +93,129 @@ fn uses_option(n: Node, name: string, inner: Set[string]) -> bool
 fn optional_side(x: Node?) -> bool
   let e = x else return false
   is_null(e) or (e.kind == K.Call and e.callee().kind == K.Ident and e.callee().name == "Some")
+
+# The parts of a node, in no order.
+fn parts(n: Node) -> List[Node]
+  let out = List[Node]()
+  for part in [n.a, n.b, n.c]
+    if let p = part
+      out.push(p)
+  out.extend(n.list)
+  out.extend(n.list2)
+  out
+
+fn names_it(n: Node, name: string) -> bool
+  (n.kind == K.Ident and n.name == name) or parts(n).any(fn(p) => names_it(p, name))
+
+# Whether code gives name a new value: name = x, (name, y) = pair, name += 1,
+# or f(mut name).
+fn changes(n: Node, name: string) -> bool
+  if n.kind in [K.Assign, K.Update, K.MutArg]
+    if let target = n.a
+      if target.kind == K.TupleLit and target.list.any(fn(t) => t.kind == K.Ident and t.name == name)
+        return true
+      if target.kind == K.Ident and target.name == name
+        return true
+  parts(n).any(fn(p) => changes(p, name))
+
+# Whether code has a variable of its own called name, or a lambda that uses
+# name: such a lambda sees each new value.
+fn holds_apart(n: Node, name: string) -> bool
+  if n.kind == K.Lambda and names_it(n, name)
+    return true
+  if n.kind in [K.Let, K.For, K.IfLet, K.PBind] and n.name == name
+    return true
+  if n.kind == K.EachHeader and n.text == name
+    return true
+  if (n.names ?? List[string]()).contains(name)
+    return true
+  parts(n).any(fn(p) => holds_apart(p, name))
+
+# Changes name to new_name where code reads the value inside it.
+fn give_name(n: Node, name: string, new_name: string, inner: Set[string])
+  for p in parts(n)
+    if p.kind == K.Ident and p.name == name
+      if not wants_option(n, p, inner)
+        p.name = new_name
+    else
+      give_name(p, name, new_name, inner)
+
+# Follows statements from where name is there, and puts in out the code
+# that runs before name gets a new value. Whether name is still as it was
+# past them.
+fn follow(stmts: List[Node], name: string, out: List[Node]) -> bool
+  for s in stmts
+    if not changes(s, name)
+      out.push(s)
+      continue
+    match s.kind
+      Assign
+        # n = n.next: the new value is made before n changes.
+        if let value = s.b
+          if not changes(value, name)
+            out.push(value)
+        return false
+      If
+        if changes(s.cond(), name)
+          return false
+        out.push(s.cond())
+        let yes = follow_branch(s.then_node(), name, out)
+        let no = if let other = s.c then follow_branch(other, name, out) else true
+        if not (yes and no)
+          return false
+      Match
+        if let subject = s.a
+          if changes(subject, name)
+            return false
+        mut whole = true
+        for arm in s.list
+          if let guard = arm.a
+            if changes(guard, name)
+              return false
+            out.push(guard)
+          if let body = arm.c
+            if not follow_branch(body, name, out)
+              whole = false
+        if not whole
+          return false
+      Block
+        if not follow(s.list, name, out)
+          return false
+      _ => return false
+  true
+
+# follow for a branch: one that leaves says nothing of what comes after it.
+fn follow_branch(b: Node, name: string, out: List[Node]) -> bool
+  let same = follow(stmts_of(b), name, out)
+  same or (b.kind == K.Block and leaves(b))
+
+# How stmts, and a guard before them, are to read the value inside name:
+# as name itself when nothing there needs the Option, else by a name of its
+# own, which the code that can is changed to; or "" when none can.
+fn inside_name(stmts: List[Node], guard: Node?, name: string, env: Env, ctx: Ctx) -> string
+  let inner = inner_methods(name, env, ctx)
+  let all = stmts.slice(0, stmts.len)
+  if let g = guard
+    if changes(g, name)
+      return ""
+    all.push(g)
+  if not all.any(fn(s) => changes(s, name) or uses_option(s, name, inner))
+    return name
+  if all.any(fn(s) => holds_apart(s, name))
+    return ""
+  let out = List[Node]()
+  follow(stmts, name, out)
+  if let g = guard
+    out.push(g)
+  let inside = "\{name}$here"
+  # In a block, so that a part that is the name alone changes too.
+  let holder = make(K.Block, 0)
+  holder.list = out
+  give_name(holder, name, inside, inner)
+  if names_it(holder, inside) then inside else ""
+
+fn stmts_of(n: Node) -> List[Node]
+  if n.kind == K.Block then n.list else [n].to_list()
 
 # The tests of a chain of `op`, in order.
 fn split(e: Node, op: string, out: List[Node])
@@ -132,11 +253,11 @@ fn arms(kind: K, name: string, guard: Node?, there: Node, gone: Node, span: Span
     second.c = gone
   [first, second].to_list()
 
-fn into_match(n: Node, kind: K, name: string, guard: Node?, there: Node, gone: Node)
+fn into_match(n: Node, kind: K, name: string, inside: string, guard: Node?, there: Node, gone: Node)
   let span = n.span
   let subject = make(K.Ident, span)
   subject.name = name
-  let made = arms(if kind == K.Match then K.MatchArm else K.Arm, name, guard, there, gone, span)
+  let made = arms(if kind == K.Match then K.MatchArm else K.Arm, inside, guard, there, gone, span)
   become(n, kind, span)
   n.a = subject
   n.list = made
@@ -169,7 +290,7 @@ pub fn narrow_logic(e: Node, env: Env, ctx: Ctx) -> bool
   let rest = join(without(tests, 0), e.op, e.span)
   if needs_option(rest, name, env, ctx)
     return false
-  into_match(e, K.MatchExpr, name, None, rest, bool_lit(e.op == "or", e.span))
+  into_match(e, K.MatchExpr, name, name, None, rest, bool_lit(e.op == "or", e.span))
   true
 
 # if n != null then n else 0, and if n == null then 0 else n.
@@ -183,9 +304,10 @@ fn narrow_branches(n: Node, kind: K, yes: Node, no: Node, env: Env, ctx: Ctx) ->
   if tests.len == 1
     if let found = null_test(tests[0], env, ctx)
       let inside = if found.there then yes else no
-      if needs_option(inside, found.name, env, ctx)
+      let by = inside_name(stmts_of(inside), None, found.name, env, ctx)
+      if by.len == 0
         return false
-      into_match(n, kind, found.name, None, inside, if found.there then no else yes)
+      into_match(n, kind, found.name, by, None, inside, if found.there then no else yes)
       return true
     return false
   if first_test(tests, true, env, ctx) != 0
@@ -193,7 +315,8 @@ fn narrow_branches(n: Node, kind: K, yes: Node, no: Node, env: Env, ctx: Ctx) ->
   let found = null_test(tests[0], env, ctx) else return false
   let name = found.name
   let rest = join(without(tests, 0), "and", n.span)
-  if needs_option(rest, name, env, ctx) or needs_option(yes, name, env, ctx)
+  let by = inside_name(stmts_of(yes), Some(rest), name, env, ctx)
+  if by.len == 0
     return false
   if kind == K.Match and is_empty(no)
     # A test in the arm, where one more may narrow in its turn.
@@ -202,9 +325,9 @@ fn narrow_branches(n: Node, kind: K, yes: Node, no: Node, env: Env, ctx: Ctx) ->
     inner.b = yes
     let block = make(K.Block, n.span)
     block.list = [inner].to_list()
-    into_match(n, kind, name, None, block, no)
+    into_match(n, kind, name, by, None, block, no)
   else
-    into_match(n, kind, name, Some(rest), yes, no)
+    into_match(n, kind, name, by, Some(rest), yes, no)
   true
 
 fn is_empty(n: Node) -> bool
@@ -214,6 +337,9 @@ fn is_empty(n: Node) -> bool
 # leaves when it is missing takes the rest of the block along.
 pub fn narrow_stmt(stmts: List[Node], i: i32, env: Env, ctx: Ctx)
   let stmt = stmts[i]
+  if stmt.kind == K.While
+    narrow_while(stmt, env, ctx)
+    return
   if stmt.kind != K.If
     return
   if let no = stmt.c
@@ -234,20 +360,46 @@ pub fn narrow_stmt(stmts: List[Node], i: i32, env: Env, ctx: Ctx)
   let found = null_test(tests[at], env, ctx) else return
   let name = found.name
   let rest = stmts.slice(i + 1, stmts.len)
-  if rest.any(fn(s) => needs_option(s, name, env, ctx))
+  if tests.len == 1
+    let by = inside_name(rest, None, name, env, ctx)
+    if by.len > 0
+      into_match(stmt, K.Match, name, by, None, block_of(rest, stmt.span), yes)
+      while stmts.len > i + 1
+        stmts.pop()
     return
-  if tests.len > 1
-    # if n == null or n > 9: the two tests one after the other, so that the
-    # second has n's value.
-    if at != 0 or needs_option(join(without(tests, 0), "or", stmt.span), name, env, ctx)
-      return
-    let second = make(K.If, stmt.span)
-    second.a = join(without(tests, 0), "or", stmt.span)
-    second.b = clone_tree(yes)
-    rest.insert(0, second)
-  into_match(stmt, K.Match, name, None, block_of(rest, stmt.span), yes)
+  # if n == null or n > 9: the two tests one after the other, so that the
+  # second has n's value.
+  if at != 0 or needs_option(join(without(tests, 0), "or", stmt.span), name, env, ctx)
+    return
+  let second = make(K.If, stmt.span)
+  second.a = join(without(tests, 0), "or", stmt.span)
+  second.b = clone_tree(yes)
+  rest.insert(0, second)
+  let by = inside_name(rest, None, name, env, ctx)
+  if by.len == 0
+    return
+  into_match(stmt, K.Match, name, by, None, block_of(rest, stmt.span), yes)
   while stmts.len > i + 1
     stmts.pop()
+
+# while n != null: the loop goes on until n is missing.
+fn narrow_while(loop: Node, env: Env, ctx: Ctx)
+  let tests = List[Node]()
+  split(loop.cond(), "and", tests)
+  if first_test(tests, true, env, ctx) != 0
+    return
+  let found = null_test(tests[0], env, ctx) else return
+  let guard = if tests.len > 1 then Some(join(without(tests, 0), "and", loop.span)) else None
+  let body = loop.b ?? loop
+  let by = inside_name(body.list, guard, found.name, env, ctx)
+  if by.len == 0
+    return
+  let step = make(K.Match, loop.span)
+  let stop = make(K.Block, loop.span)
+  stop.list.push(make(K.Break, loop.span))
+  into_match(step, K.Match, found.name, by, guard, body, stop)
+  loop.a = bool_lit(true, loop.span)
+  loop.b = block_of([step].to_list(), body.span)
 
 # if n != null with no else.
 fn narrow_branches_open(stmt: Node, env: Env, ctx: Ctx) -> bool

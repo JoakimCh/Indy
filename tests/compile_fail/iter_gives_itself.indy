@@ -1,0 +1,7 @@
+struct Bad
+  a: i32
+fn Bad.iter(self) -> Bad
+  self
+fn main()
+  for x in Bad(1)
+    print(x)

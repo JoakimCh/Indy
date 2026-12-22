@@ -1,0 +1,14 @@
+interface Greeter
+  fn hi(self, n: string) -> string
+struct Plain
+struct Loud
+fn Plain.hi(self, n: string) -> string
+  "hi \{n}"
+fn Loud.hi(self, n: string) -> string
+  "HI \{n.upper()}"
+fn main()
+  let gs: List[Greeter] = [Plain(), Loud()]
+  for i, g in gs
+    print("\{i} \{g.hi("bo")}")
+  print(Plain())
+  print(Plain() == Plain())

@@ -1,1 +1,0 @@
-cannot turn P in List[P] into text; give P a to_str(self) -> string method

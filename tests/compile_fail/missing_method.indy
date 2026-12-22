@@ -1,0 +1,6 @@
+struct P
+  x: i32
+fn P.move_by(self, d: i32)
+  self.x += d
+fn main()
+  P(1).mov_by(2)

@@ -1326,13 +1326,13 @@ fn Parser.let_parts(self) -> List[LetPattern]?
 # The lets that take init apart by a pattern. A tuple of names is one let;
 # anything deeper keeps init under a hidden name and takes each part from
 # it: a tuple's by .0, .1, a struct's by its fields in order.
-fn Parser.pattern_lets(self, pattern: LetPattern, init: Expr, mutable: bool, s: Span, out: List[Stmt])
+fn Parser.pattern_lets(self, pattern: LetPattern, ty: Type?, init: Expr, mutable: bool, s: Span, out: List[Stmt])
   let tok = let_tok(pattern)
   mut parts = List[LetPattern]()
   mut type_name = ""
   match pattern
     Name(name, _)
-      out.push(Stmt.Let(name, null, null, init, mutable, self.span(tok), false, s))
+      out.push(Stmt.Let(name, null, ty, init, mutable, self.span(tok), false, s))
       return
     Tuple(ps, _) => parts = ps
     Struct(t, ps, _)
@@ -1343,13 +1343,13 @@ fn Parser.pattern_lets(self, pattern: LetPattern, init: Expr, mutable: bool, s: 
     for p in parts
       if let LetPattern.Name(n, _) = p
         names.push(n)
-    out.push(Stmt.Let(null, names, null, init, mutable, 0, false, s))
+    out.push(Stmt.Let(null, names, ty, init, mutable, 0, false, s))
     return
   let hidden = "let.\{self.t.line[tok]}.\{self.t.col[tok]}"
   let at = self.span(tok)
   # The whole value is checked to be this struct, even when every part is _.
   let held = if type_name.len > 0 then Expr.FieldAt(init, type_name, parts.len, -1, at) else init
-  out.push(Stmt.Let(hidden, null, null, held, false, 0, false, s))
+  out.push(Stmt.Let(hidden, null, ty, held, false, 0, false, s))
   for i in 0..parts.len
     let p = parts[i]
     if let LetPattern.Name(n, _) = p
@@ -1358,7 +1358,7 @@ fn Parser.pattern_lets(self, pattern: LetPattern, init: Expr, mutable: bool, s: 
     let holder = Expr.Ident(hidden, null, at)
     let part_at = self.span(let_tok(p))
     let access = if type_name.len > 0 then Expr.FieldAt(holder, type_name, parts.len, i, part_at) else Expr.Member(holder, "\{i}", part_at)
-    self.pattern_lets(p, access, mutable, s, out)
+    self.pattern_lets(p, null, access, mutable, s, out)
 
 fn Parser.parse_binding(self, mutable: bool, out: List[Stmt]) -> i32?
   if not mutable and self.let_else_ahead()
@@ -1367,10 +1367,17 @@ fn Parser.parse_binding(self, mutable: bool, out: List[Stmt]) -> i32?
   if self.at_let_pattern()
     # let (q, r) = divmod(a, b), let ((a, b), c) = ..., let Point(x, y) = p
     let pattern = self.parse_let_pattern()?
+    # let (a, b): (i32, f64) = ...
+    mut ty: Type? = null
+    if self.at(Kind.COLON)
+      if let LetPattern.Struct(name, _, _) = pattern
+        return self.fail_at("\{name}(...) says the type already", self.pos)
+      self.advance()
+      ty = self.parse_type()?
     self.expect(Kind.EQ, "expected =")?
     let init = self.parse_value()?
     self.end_statement("expected newline after binding")?
-    self.pattern_lets(pattern, init, mutable, self.span(start), out)
+    self.pattern_lets(pattern, ty, init, mutable, self.span(start), out)
     return 0
   let name = self.expect(Kind.IDENT, "expected name")?
   mut ty: Type? = null
@@ -1742,7 +1749,7 @@ fn Parser.finish_for(self, value_name: string, tuple: LetPattern?, open: i32, he
   if let tp = tuple
     let s = self.span(open)
     let takes = List[Stmt]()
-    self.pattern_lets(tp, Expr.Ident(value_name, null, s), false, s, takes)
+    self.pattern_lets(tp, null, Expr.Ident(value_name, null, s), false, s, takes)
     takes[0] = loop_tuple(takes[0])
     for st in body.stmts
       takes.push(st)
@@ -1757,8 +1764,11 @@ fn Parser.parse_struct(self) -> StructDef?
   let name = self.expect(Kind.IDENT, "expected struct name")?
   let type_params = self.parse_type_params()?
   self.expect_kind(Kind.NEWLINE)?
-  self.expect_kind(Kind.INDENT)?
   let fields = List[FieldDef]()
+  if not self.at(Kind.INDENT)
+    # A struct with no fields: only its methods matter.
+    return StructDef(self.name(name), fields, self.span(start), type_params: some_names(type_params), bounds: self.take_bounds())
+  self.advance()
   self.skip_newlines()
   while not self.at(Kind.DEDENT) and not self.at(Kind.EOF)
     let fname = self.expect(Kind.IDENT, "expected field name")?

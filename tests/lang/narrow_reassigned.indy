@@ -1,0 +1,60 @@
+struct N
+  v: i32
+  sum: i32
+  next: N?
+fn find(n: N?, v: i32) -> N?
+  mut c = n
+  while c != null and c.v != v
+    c = c.next
+  c
+fn count(n: N?) -> i32
+  mut c = n
+  mut t = 0
+  while c != null
+    if c.v == 2
+      c = c.next
+      continue
+    t += c.v
+    c.sum = t
+    let nx = c.next
+    c = nx
+  t
+fn g(a: i32?) -> i32
+  mut x = a
+  if x == null
+    return -1
+  let y = x + 1
+  x = null
+  if x == null
+    return y
+  x
+fn lam(a: i32?) -> i32
+  mut x = a
+  if x == null
+    return -1
+  let f = fn() -> i32 => x ?? 100
+  x = null
+  f()
+fn br(a: i32?) -> i32
+  mut x = a
+  mut out = 0
+  if x != null
+    out = x * 2
+    x = x + 1
+    out += x ?? 50
+  else
+    x = 9
+  out + (x ?? 0)
+fn swap(a: i32?, b: i32?) -> i32
+  mut p = a
+  mut q = b
+  if p != null
+    (p, q) = (q, p + 1)
+  (p ?? 0) * 100 + (q ?? 0)
+fn main()
+  let l = N(1, 0, N(2, 0, N(3, 0, null)))
+  print(find(l, 2))
+  print(find(l, 7) == null)
+  print(count(l))
+  print(l)
+  print("\{g(4)} \{g(null)} \{lam(3)} \{br(3)} \{br(null)} \{swap(1, 2)}")

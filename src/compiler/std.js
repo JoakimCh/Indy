@@ -1141,6 +1141,28 @@ pub fn List[T].enumerate(self) -> List[(i32, T)]
     out.push((i, self._items[i]))
   out
 
+# A Map with the key and value f gives for each value, in order; a later
+# value with the same key takes the place of an earlier one.
+pub fn List[T].to_map[K, V](self, f: fn(T) -> (K, V)) -> Map[K, V]
+  let out = Map[K, V]()
+  for i in 0..self.len
+    let (k, v) = f(self._items[i])
+    out.set(k, v)
+  out
+
+# The values with the same key, in a List for each key, in the order the
+# keys first come.
+pub fn List[T].group_by[K](self, key: fn(T) -> K) -> Map[K, List[T]]
+  let out = Map[K, List[T]]()
+  for i in 0..self.len
+    let item = self._items[i]
+    let k = key(item)
+    if let there = out.find(k)
+      there.push(item)
+    else
+      out.set(k, [item])
+  out
+
 # m.update(k, fallback, f): sets the value for k to f of the value there,
 # or of fallback when k is not there, and gives the new value.
 pub fn Map[K, V].update(self, key: K, fallback: V, f: fn(V) -> V) -> V

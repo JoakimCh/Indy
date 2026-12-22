@@ -1,0 +1,5 @@
+Some(N(v: 2, sum: 0, next: Some(N(v: 3, sum: 0, next: None))))
+true
+4
+N(v: 1, sum: 1, next: Some(N(v: 2, sum: 0, next: Some(N(v: 3, sum: 4, next: None)))))
+5 -1 100 14 9 202

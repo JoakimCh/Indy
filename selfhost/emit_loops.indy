@@ -811,15 +811,20 @@ fn emit_for_next(stmt: Node, iter: Node, iter_t: Type, st: St, cx: Cx) -> bool
   mut t = iter_t
   if index_method(t, "next", ctx) == None
     let m = index_method(t, "iter", ctx) else return false
-    if m.params.len != 1
+    # Once: an iter that gives a value with an iter of its own is no end.
+    if m.params.len != 1 or header(stmt).internal
       return false
     source = become_method_call(make(K.Call, span), iter, "iter", List[Node]())
     t = type_of(source, st.env, ctx, None)
+    if index_method(t, "next", ctx) == None
+      # It gives a List, or anything else for walks.
+      header(stmt).a = source
+      header(stmt).internal = true
+      emit_for_each(stmt, st, cx)
+      return true
   let next = index_method(t, "next", ctx) else return false
   if next.params.len != 1 or option_arg(next.ret, ctx) == None
     return false
-  if index_name(stmt) != None
-    err("for over \{type_name(iter_t)} gives one value at a time: for x in it", span)
   let it = named(st, "$it", t, false, span)
   emit_expr(source, st.env, st, None)
   st.body.push(ins.set(it.index))
@@ -830,6 +835,22 @@ fn emit_for_next(stmt: Node, iter: Node, iter_t: Type, st: St, cx: Cx) -> bool
   step.a = become_method_call(make(K.Call, span), it.ident(), "next", List[Node]())
   step.b = stmt.right()
   step.c = stop
+  if let index = index_name(stmt)
+    # for i, x in it: a count kept beside it, read and raised first, so
+    # that continue needs nothing.
+    let count = named(st, "$n", Type.I32, true, span)
+    st.body.push(ins.i32c(0))
+    st.body.push(ins.set(count.index))
+    let take = make(K.Let, stmt.span)
+    take.name = index
+    take.a = count.ident()
+    let raise = make(K.Update, span)
+    raise.a = count.ident()
+    raise.op = "++"
+    let inner = make(K.Block, stmt.right().span)
+    inner.list = [take, raise].to_list()
+    inner.list.extend(stmt.right().list)
+    step.b = inner
   let block = make(K.Block, stmt.span)
   block.list.push(step)
   let loop = make(K.While, stmt.span)
@@ -869,7 +890,7 @@ fn emit_for_each_struct(stmt: Node, iter_t: Type, st: St, cx: Cx)
   let get = index_method(iter_t, "get", ctx)
   let get_ok = if let g = get then g.params.len == 2 else false
   if not has_len or not get_ok
-    err("for-in over \{type_name(iter_t)} needs a len: i32 field and a get(i: i32) method, or a next(self) -> T? method that gives null at the end", iter.span)
+    err("for-in over \{type_name(iter_t)} needs a len: i32 field and a get(i: i32) method, a next(self) -> T? method that gives null at the end, or an iter(self) that gives something for walks", iter.span)
   let span = iter.span
   let list = named(st, "$list", iter_t, false, span)
   let i = named(st, "$i", Type.I32, true, span)

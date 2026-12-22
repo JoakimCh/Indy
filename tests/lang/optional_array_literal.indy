@@ -1,0 +1,11 @@
+fn g(xs: List[i32]?) -> i32
+  if xs == null
+    return 0
+  xs.len
+fn main()
+  print(g([1, 2]))
+  print(g(null))
+  let d: List[i32?] = [1, null, 3]
+  print(d)
+  let c: i32[]? = [1]
+  print(c)

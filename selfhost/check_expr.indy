@@ -13,7 +13,7 @@ from node import Node, K, make, shallow_copy, replace_node, clone_tree, VariantR
 from ctx import Ctx, Note, Env, Hit, Target, err, err_type, attempt, rethrow, lookup_name, module_record, visible_member
 from suggest import did_you_mean, closest
 from check import option_arg, subscript_as_index, is_plain_literal, struct_instance, fill_args, in_struct_scope, TUPLE_MOST, unordered, hashable, enum_of, enum_type, operator_method, key_methods, index_method, function_value_type, type_from_expr, generic_function_value, no_text_error, can_stringify, method_key, find_method, variant_ref, std_variant_owner, qualify_std_variant, concrete_variant, name_leading_args, field_names, written_field_names, template_name
-from check_match import check_match, covers_or_warns, unify_branches, match_is_exhaustive, error_conversion, int_op_types, parse_target, check_mut_arg, check_index, lambda_type
+from check_match import check_match, covers_or_warns, left_out, unify_branches, match_is_exhaustive, error_conversion, int_op_types, parse_target, check_mut_arg, check_index, lambda_type
 from generics import infer_type_args, instantiate_function
 from narrow import narrow_if_expr, narrow_logic
 from rewrite import become, become_call, become_method_call, become_equals, become_not_eq, compare_by_cmp, array_to_set, array_to_list, array_to_list_call, index_to_type_args, range_to_slice, ident, int_lit, bool_lit, binary, unary, call, member
@@ -485,10 +485,10 @@ fn resolve_call(expr: Node, env: Env, ctx: Ctx) -> Target
       # s.len(): len is a field, read without parentheses.
       if callee.name in type_field_names(t, ctx)
         err("'\{callee.name}' is a field of \{type_name(t)}, not a method: write .\{callee.name} without parentheses", callee.span)
-      mut is_struct = false
-      if let Struct(_) = t
-        is_struct = true
-      if not is_struct and callee.name.len > 0
+      if callee.name.len > 0
+        if let inside = option_arg(t, ctx)
+          if member_names(inside, ctx).contains(callee.name)
+            err("\{type_name(t)} might be missing; reach .\{callee.name}() with if let or ?? first", callee.span)
         err("\{type_name(t)} has no method '\{callee.name}'\{member_hint(callee.name, t, ctx)}", callee.span)
   else
     # make_adder(2)(3), handlers[i](x): any value that is a function.
@@ -775,10 +775,25 @@ fn check_expression(expr: Node, env: Env, ctx: Ctx, expected: Type?) -> Type
       if t == Type.Void
         covers_or_warns(expr, subject, ctx)
       elif not match_is_exhaustive(expr.list, subject, ctx)
+        let missing = left_out(expr.list, subject, ctx)
+        if missing.len > 0
+          err("this match gives a value, but has no arm for \{first_few(missing)}; add one, or `_ =>` for the rest", expr.span)
         err("this match gives a value, so it needs a `_ =>` arm for the cases the others miss", expr.span)
       return t
     _ => err("cannot type \{expr.kind}", expr.span)
   Type.Void
+
+fn first_few(names: List[string]) -> string
+  if names.len > 6 then "\{names.slice(0, 5).join(", ")} and \{names.len - 5} more" else names.join(", ")
+
+pub fn no_field(name: string, t: Type, ctx: Ctx) -> string
+  mut hint = member_hint(name, t, ctx)
+  if hint.len == 0
+    if let Struct(s) = t
+      let names = visible_fields(ctx.structs.find(s), ctx).map(fn(f) => f.name).filter(fn(n) => not n.starts_with("_"))
+      if names.len > 0
+        hint = "; it has \{first_few(names)}"
+  "no field '\{name}' on \{type_name(t)}\{hint}"
 
 fn check_ident(expr: Node, env: Env, ctx: Ctx, expected: Type?) -> Type
   let hit = lookup_name(expr.name, env, ctx)
@@ -831,6 +846,9 @@ fn check_try(expr: Node, env: Env, ctx: Ctx) -> Type
 
 fn check_array_lit(expr: Node, env: Env, ctx: Ctx, expected: Type?) -> Type
   let context = unwrap_nullable(expected ?? Type.Void)
+  # A List[i32]? or i32[]? is wanted: the array is what is in it.
+  if let inside = option_arg(context, ctx)
+    return type_of(expr, env, ctx, inside)
   let tpl = template_name(context, ctx)
   if tpl == "$std.Set"
     let Struct(set_name) = context else return Type.Void
@@ -1131,7 +1149,7 @@ fn check_member(expr: Node, env: Env, ctx: Ctx, expected: Type?) -> Type
   if field == None and not library_struct(s, ctx) and private_field(s, expr.name, ctx) and expr.name in field_names(s.fields)
     err(private_message(s, expr.name), expr.span)
   let fi = field else
-    err("no field '\{expr.name}' on \{type_name(obj_t)}\{member_hint(expr.name, obj_t, ctx)}", expr.span)
+    err(no_field(expr.name, obj_t, ctx), expr.span)
     return Type.Void
   expr.member_of = type_name(obj_t)
   fi.ty

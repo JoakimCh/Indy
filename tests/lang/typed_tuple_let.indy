@@ -1,0 +1,20 @@
+fn main()
+  let ((a, b), c): ((f64, i32?), List[i32]) = ((1.0, 2), [3])
+  print("\{a} \{b} \{c}")
+  mut (d, e): (i64, i64) = (i64(1), 2)
+  d += 5
+  print(d)
+
+interface S
+  fn go(self) -> i32
+
+struct P
+  v: i32
+
+fn P.go(self) -> i32
+  self.v
+
+test "values in a tuple become what it says"
+  let (a, b): (S, S?) = (P(1), P(2))
+  assert_eq(a.go(), 1)
+  assert(b != null)

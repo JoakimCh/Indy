@@ -1,0 +1,52 @@
+# interface values capture, mutate through, in map, option chain
+interface Counter
+  fn inc(self, by: i32) -> i32
+  fn name(self) -> string
+
+struct A
+  n: i32
+fn A.inc(self, by: i32) -> i32
+  self.n += by
+  self.n
+fn A.name(self) -> string
+  "A"
+
+struct B[T]
+  xs: List[T]
+  n: i32
+fn B[T].inc(self, by: i32) -> i32
+  self.n += by * self.xs.len
+  self.n
+fn B[T].name(self) -> string
+  "B"
+
+fn pick(k: i32) -> Counter?
+  if k == 0
+    return A(1)
+  if k == 1
+    return B(["x", "y"].to_list(), 0)
+  null
+
+fn total(xs: List[Counter]) -> i32
+  xs.map(fn(c) => c.inc(1)).sum()
+
+fn main()
+  let a = A(5)
+  let xs: List[Counter] = [a, B([1.5].to_list(), 2)]
+  xs.push(a)
+  print(total(xs))
+  print(a.n)
+  let m = Map[string, Counter]()
+  m["k"] = a
+  print(m["k"].name())
+  for k in 0..3
+    if let c = pick(k)
+      print("\{c.name()} \{c.inc(3)}")
+    else
+      print("none")
+  let c = pick(1)
+  if c != null
+    print(c.name())
+  let f = fn(c: Counter) -> string => c.name()
+  print(f(a))
+  print(xs.map(fn(c) => c.name()).join(","))

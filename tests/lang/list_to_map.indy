@@ -1,0 +1,8 @@
+fn main()
+  let words = ["one", "two", "three", "four"].to_list()
+  print(words.to_map(fn(w) => (w, w.len)))
+  print(words.group_by(fn(w) => w.len))
+  print([("a", 1), ("b", 2)].to_map(fn(p) => p))
+  let g = words.group_by(fn(w) => w[0])
+  for k, v in g
+    print("\{chr(k)} \{v}")

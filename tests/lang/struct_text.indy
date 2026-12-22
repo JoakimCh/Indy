@@ -1,0 +1,24 @@
+struct N
+  v: i32
+  next: N?
+struct Box[T]
+  item: T
+  tags: List[string]
+  _secret: i32
+struct Empty
+enum E
+  A(n: N)
+  B
+fn main()
+  print(N(1, N(2, null)))
+  print(Box(1.5, ["a"].to_list(), 3))
+  print("\{Empty()} \{E.A(N(1, null))}")
+  print([N(1, null)].to_list())
+  print((N(1, null), 2))
+  let m = Map[i32, N]()
+  m[1] = N(3, null)
+  print(m)
+  print(Stack(["a"].to_list()))
+
+struct Stack[T]
+  items: List[T]

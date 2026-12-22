@@ -31,6 +31,8 @@ fn familiar() -> List[(string, string)]
     ("length", "len"),
     ("size", "len"),
     ("append", "push"),
+    ("fold", "reduce"),
+    ("includes", "contains"),
     ("add", "push"),
     ("toString", "str"),
     ("to_string", "str"),

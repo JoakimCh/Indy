@@ -2,7 +2,7 @@
 # expanded in place (src/compiler/emit-stmt.js). Checking a statement and
 # making its code are one step, as in the JavaScript compiler.
 from ast import Span, span_line, span_col
-from types import Type, type_name, type_equals, is_linear_view, is_numeric, is_int, is_wide, wasm_kind, kind_name, is_nullable, unwrap_nullable, as_nullable, ref_needs_init, conversion_hint, storage_value_type, has_null_rep
+from types import Type, type_name, type_equals, is_linear_view, is_numeric, is_float, is_int, is_wide, wasm_kind, kind_name, is_nullable, unwrap_nullable, as_nullable, ref_needs_init, conversion_hint, storage_value_type, has_null_rep
 from ir import Ins, Pos
 import ins
 from node import Node, K, make, shallow_copy, clone_tree
@@ -11,7 +11,7 @@ from analyze import is_assignable, VarInfo
 from builtins import FuncInfo
 from tables import StructInfo
 from check import option_arg, enum_of, subscript_as_index, index_method, NO_VALUE_HINT
-from check_expr import type_of, library_struct, private_field, private_message, all_digits, store_value_type
+from check_expr import type_of, no_field, library_struct, private_field, private_message, all_digits, store_value_type
 from check_match import check_match, covers_or_warns, is_catch_all, free_names, check_index
 from rewrite import become, become_method_call, int_lit
 from suggest import did_you_mean
@@ -187,7 +187,7 @@ pub fn bind_place(target: Node, env: Env, st: St) -> Place
     let s = ctx.struct_of(struct_name(obj_t))
     let field_idx = field_index(s, target.name)
     if field_idx < 0
-      err("no field '\{target.name}'", target.span)
+      err(no_field(target.name, obj_t, ctx), target.span)
     if s.is_enum()
       err(enum_value_set(s, target.name), target.span)
     if private_field(s, target.name, ctx)
@@ -555,7 +555,11 @@ fn emit_let(stmt: Node, st: St, cx: Cx)
   let init = stmt.init()
   if let names = stmt.names
     # let (q, r) = divmod(a, b)
-    let init_t = st.ty(init, stmt.rtype)
+    let wanted: Type? = if let ty = stmt.ty then ctx.resolve(ty) else stmt.rtype
+    let given = st.ty(init, wanted)
+    let init_t = wanted ?? given
+    if not is_assignable(given, init_t)
+      err("(\{names.join(", ")}) is declared \{type_name(init_t)}, but its value is \{type_name(given)}\{conversion_hint(given, init_t)}", stmt.span)
     let n = names.len
     let es = elements_of(init_t)
     if kind_name(init_t) != "tuple" or es.len != n
@@ -612,7 +616,9 @@ fn emit_let(stmt: Node, st: St, cx: Cx)
     mut list_hint = ""
     if struct_name(t).starts_with("$std.List[") and kind_name(init_t) == "array"
       list_hint = ". An array does not become a List by itself: \{if init.kind == K.Ident then init.name else "the array"}.to_list() copies it into one"
-    err("'\{name}' is declared \{type_name(t)}, but its value is \{type_name(init_t)}\{conversion_hint(init_t, t)}\{list_hint}", stmt.span)
+    let what = if name.contains(".") then "this value" else "'\{name}'"
+    let fix = if init.kind == K.IntLit and init.op == "" and is_float(t) then ". Write \{str(init.raw)}.0" else conversion_hint(init_t, t)
+    err("\{what} is declared \{type_name(t)}, but its value is \{type_name(init_t)}\{fix}\{list_hint}", stmt.span)
   st.emit(init, t)
   if stmt.flag and st.boxed_names.has(name) and kind_name(t) != "tuple"
     # A lambda uses this variable: keep it in a box both can reach.
@@ -753,7 +759,7 @@ fn emit_assign(stmt: Node, st: St, cx: Cx)
     let s = ctx.struct_of(struct_name(obj_t))
     let field_idx = field_index(s, target.name)
     if field_idx < 0
-      err("no field '\{target.name}'", stmt.span)
+      err(no_field(target.name, obj_t, ctx), stmt.span)
     if s.is_enum()
       err(enum_value_set(s, target.name), target.span)
     if library_struct(s, ctx)

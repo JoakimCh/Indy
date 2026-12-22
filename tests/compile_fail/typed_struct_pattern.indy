@@ -1,0 +1,4 @@
+fn main()
+  let P(a): P = P(1)
+struct P
+  x: i32

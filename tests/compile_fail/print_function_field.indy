@@ -1,0 +1,6 @@
+struct Btn
+  on: fn() -> i32
+struct W
+  b: Btn
+fn main()
+  print([W(Btn(fn() => 1))].to_list())

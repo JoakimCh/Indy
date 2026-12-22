@@ -1,0 +1,29 @@
+struct It
+  n: i32
+fn It.next(self) -> string?
+  if self.n == 0
+    return null
+  self.n -= 1
+  "x\{self.n}"
+struct Bag
+  xs: List[string]
+fn Bag.iter(self) -> List[string]
+  self.xs
+struct M
+  m: Map[string, i32]
+fn M.iter(self) -> Map[string, i32]
+  self.m
+struct Bad
+fn Bad.iter(self) -> Bad
+  self
+fn main()
+  for i, x in It(4)
+    if i == 1
+      continue
+    print("\{i} \{x}")
+  for x in Bag(["p", "q"].to_list())
+    print(x)
+  let m = M(Map[string, i32]())
+  m.m["k"] = 4
+  for k, v in m
+    print("\{k} \{v}")

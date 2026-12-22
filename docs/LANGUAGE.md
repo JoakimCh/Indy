@@ -335,6 +335,7 @@ fn divmod(a: i32, b: i32) -> (i32, i32)
   (a / b, a % b)
 
 let (q, r) = divmod(17, 5)    # q = 3, r = 2
+let (a, b): (i64, f64) = (1, 2.0)   # with a type
 let t = divmod(9, 4)
 print(t.0 + t.1)              # 3
 print(t)                      # (2, 1)
@@ -453,7 +454,7 @@ An optimized build also turns a function that returns a call to itself into a lo
 
 ### print and str
 
-`print(value)` writes one line. It accepts a string, a number, a bool, an enum, a tuple, a `List` or `Map` of those, or a struct with a `to_str` method. `str(value)` turns the same values into a string, which is what interpolation does for you.
+`print(value)` writes one line. It accepts a string, a number, a bool, an enum, a tuple, a struct, or an array, `List` or `Map` of those. A struct prints as it is written, `Point(x: 1, y: 2)`, without its private fields, or as its `to_str` method says. `str(value)` turns the same values into a string, which is what interpolation does for you.
 
 ```text
 print(3)
@@ -979,7 +980,7 @@ if not ready
   print("wait")
 ```
 
-`and` skips its right operand when the left is false. `or` skips its right operand when the left is true. Use `if let` to narrow a nullable binding before accessing its fields.
+`and` skips its right operand when the left is false. `or` skips its right operand when the left is true. So `n != null and n.value > 3` is safe.
 
 ### in
 
@@ -1311,6 +1312,8 @@ print(ages)              # {Ada: 37, Linus: 21}
 | `xs.join(sep)` | each value as text, with `sep` between: `[1, 2].to_list().join(", ")` is `"1, 2"` |
 | `xs.zip(ys)` | a new `List` of pairs `(xs[i], ys[i])`, as long as the shorter list |
 | `xs.enumerate()` | a new `List` of pairs `(i, xs[i])` |
+| `xs.to_map(f)` | a `Map` of the `(key, value)` that `f` gives for each value: `users.to_map(fn(u) => (u.id, u))` |
+| `xs.group_by(f)` | a `Map` from each key `f` gives to the `List` of the values with that key: `words.group_by(fn(w) => w.len)` |
 
 `for x in xs` visits each value; `for i, x in xs` also gives the index. The loop checks `xs.len` each time round, so values pushed inside the loop are visited too.
 
@@ -1440,7 +1443,7 @@ fn Grid.set(self, i: i32, value: i32)
   self.cells[i] = value
 ```
 
-`for x in v` works for a struct with a `len: i32` field and a `get(i: i32)` method. It also works for one with a `next(self) -> T?` method, which gives the next value each time and `null` at the end, and for one whose `iter(self)` gives such a struct:
+`for x in v` works for a struct with a `len: i32` field and a `get(i: i32)` method. It also works for one with a `next(self) -> T?` method, which gives the next value each time and `null` at the end, and for one whose `iter(self)` gives such a struct, a `List`, a `Map`, or anything else `for` walks. `for i, x in v` counts the values too:
 
 ```text
 struct Countdown
@@ -1463,7 +1466,7 @@ fn main()
 
 ## Structs
 
-A struct is a value with named fields.
+A struct is a value with named fields. It can have none: `struct Quiet` alone on its line.
 
 ```text
 struct Point
@@ -1530,7 +1533,7 @@ fn main()
 
 Mutating `self.x` changes the struct value the caller holds, because a struct is a reference. Replacing `self` itself (`self = Enemy(0.0, 0.0)`) only changes the parameter.
 
-`print`, `str`, and `"\{p}"` use a struct's `to_str` method if it has one:
+`print`, `str`, and `"\{p}"` show a struct as it is made, `Point(x: 1, y: 2)`. Give it a `to_str` method to show it another way:
 
 ```text
 fn Point.to_str(self) -> string
@@ -1966,13 +1969,25 @@ fn describe(name: string?, age: i32?) -> string
   name
 ```
 
-It works on a local or a parameter, with `and`, `or`, `not`, `is_some()`, `is_none()`, and in `if ... then ... else` too. It does not when the code that follows sets `n` again or uses it as a `T?`, with `n.unwrap()` or `n ?? 0`: there `n` stays what it was.
+It works on a local or a parameter, with `and`, `or`, `not`, `is_some()`, `is_none()`, and in `if ... then ... else` too. It lasts until `n` gets a new value, so a loop can walk a chain:
+
+```text
+fn total(first: Node?) -> i32
+  mut n = first
+  mut sum = 0
+  while n != null
+    sum += n.value
+    n = n.next      # n may be null again from here
+  sum
+```
+
+Where code uses `n` as a `T?` anyway, with `n.unwrap()` or `n ?? 0`, it still is one there. A test on a field, `if a.next != null`, does not narrow, since any call could change the field; use `if let next = a.next`. A `mut` that a lambda also uses is not narrowed either, for the same reason.
 
 When one side of an `if` or `match` that gives a value is `null` or a bare `None`, the others' `T` becomes a `T?`: `if found then n else null` and `if found then n else None` are both an `i32?`.
 
 A number literal where a `T?` of a number is wanted is that number, as it would be where the `T` is wanted: `return 0` in a function that returns `i64?` gives `Some` of the `i64` 0, and `let scale: f32? = 0.5` holds an `f32`.
 
-`== null` and `!= null` test presence, as `is_none()` and `is_some()` do. They do not unlock the fields. Follow them with `if let` when you need the value.
+`== null` and `!= null` test presence, as `is_none()` and `is_some()` do.
 
 A `T?` of a string, struct, array, function value, or `Extern` is stored as a reference that may be null, so it costs nothing over the `T`. A `T?` of a number is a small struct, unless the optimizer can keep it in locals. Only the reference kinds can cross to JavaScript, where a missing value is `null`.
 
