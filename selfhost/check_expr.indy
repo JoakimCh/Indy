@@ -1100,6 +1100,11 @@ fn Env.check_struct_new(self, expr: Node, expected: Type?) -> Type
     # Some(3): a variant of Option, written alone.
     become_method_call(expr, ident(std_variant_owner(name), expr.span), name, expr.list)
     return self.type_of(expr, expected)
+  if found_opt == null and expr.a == null and self.capital_value(expr.name)
+    # F(x) or HANDLERS[i](x), where the name is a value: a call.
+    expr.kind = K.Call
+    expr.a = ident(expr.name, expr.span)
+    return self.type_of(expr, expected)
   let found = found_opt else
     let hint = variant_hint(expr.name, ctx) + ctx.clash(expr.name)
     let names = List[string]()

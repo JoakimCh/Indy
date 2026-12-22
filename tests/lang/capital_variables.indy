@@ -1,0 +1,34 @@
+# A variable whose name starts with a capital works as any other: TABLE[i]
+# and F(x) look like a new array and a new struct, but are not.
+const LAST = 1
+
+fn dbl(x: i32) -> i32 => x * 2
+
+fn filled[T](x: T, n: i32) -> T[]
+  let out = T[n]
+  for i in 0..n
+    out[i] = x
+  out
+
+fn main()
+  # A lambda shares what changes later.
+  mut A = [1, 2]
+  let get = fn() => A[0]
+  A = [5, 6]
+  mut F = fn(x: i32) => x + 1
+  let call = fn() => F(1)
+  F = fn(x: i32) => x + 10
+  print("\{get()} \{call()}")
+
+  # A call, and an index followed by one.
+  let T = [F, dbl], i = 0
+  print("\{F(3)} \{T[i](4)} \{T[LAST](4)} \{T[i + 1](5)} \{filled(7, 2)}")
+
+  # Slices with an open end, and places to store to.
+  let XS = [1, 2, 3, 4], L = [8, 9].to_list()
+  print("\{XS[..2]} \{XS[2..]}")
+  (XS[0], L[1]) = (L[1], XS[0])
+  [1, 2].each(fn(k) => XS[k] = 0)
+  XS[3] += 1
+  XS[3]++
+  print("\{XS} \{L}")

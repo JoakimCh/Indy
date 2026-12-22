@@ -152,6 +152,7 @@ pub struct Place
 pub fn bind_place(target: Node, env: Env, st: St) -> Place
   let ctx = st.ctx
   let tools = st.tools
+  env.subscript_as_index(target)
   if env.global_target(target)
     let rec = env.assignable_var(target)
     return Place(PlaceKind.Global, rec.ty, var: rec)
@@ -1071,6 +1072,7 @@ fn emit_tuple_assign(stmt: Node, st: St, cx: Cx)
       all_idents = false
   if not all_idents
     for tg in targets
+      env.subscript_as_index(tg)
       if tg.kind not in [K.Ident, K.Member, K.Index, K.GlobalRef]
         err("each place in (a, b) = ... must be a mut variable, a field, an element or _", tg.span)
     return set_places(stmt, st, cx)

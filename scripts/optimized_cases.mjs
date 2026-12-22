@@ -1,6 +1,7 @@
 /**
  * What the optimizer must do, not only leave right: small programs, each with
- * instructions that the plain build has and the optimized one must not. A part
+ * instructions that the plain build has and the optimized one must not (gone),
+ * or that no build may have (never). A part
  * of the optimizer that stops working still gives right answers, so nothing
  * else notices.
  */
@@ -130,6 +131,65 @@ export fn run(n: i32) -> i32 => down(n, 0)`,
     gone: ["i32.mul", "i32.div_s", "i32.rem_s"],
   },
   {
+    name: "a slice read inside its length",
+    source: `memory 1
+
+export fn run() -> i32
+  let s = arena_i32(12)
+  mut sum = 0
+  for i in 0..s.len
+    sum += s[i]
+  for i in 0..s.len - 2
+    sum += s[i + 2]
+  for i in 0..s.len / 3
+    sum += s[i * 3 + 1]
+  sum`,
+    gone: ["call $$std.__slice_index_failed"],
+  },
+  {
+    name: "a table read inside its length",
+    source: `const T: i32[] = [3, 1, 4, 1, 5, 9, 2, 6]
+
+export fn run(n: i32) -> i32
+  let top = n >>> 29
+  mut sum = T[n & 7] + T[top]
+  for i in 0..80
+    sum = sum * n + T[i % 8]
+  sum`,
+    gone: [],
+    never: ["select", "i32.lt_u"],
+  },
+  {
+    name: "a short loop over a table",
+    source: `const T: i32[] = [3, 1, 4, 1]
+
+export fn run(n: i32) -> i32
+  mut sum = n
+  for i in 0..4
+    sum = sum * n + T[i]
+  sum`,
+    gone: ["loop"],
+  },
+  {
+    name: "an address with a constant part",
+    source: `memory 1
+
+export fn run(p: i32) -> i32
+  let v = view_i32(p)
+  let first = load_i32(p)
+  let x = v[0]
+  first + load_i32(p + 12) + x + v[2] + load_i32((p & 255) + 16)`,
+    gone: ["i32.const 12", "i32.const 16"],
+  },
+  {
+    name: "a test of a range",
+    source: `export fn run(n: i32) -> i32
+  if n >= 10 and n <= 20
+    return 1
+  0`,
+    gone: ["i32.ge_s", "i32.le_s"],
+  },
+  {
     name: "a value that nothing reads",
     source: `export fn run(n: i32) -> i32
   let waste = n * n
@@ -141,13 +201,14 @@ export fn run(n: i32) -> i32 => down(n, 0)`,
 
 /** The first way that compile falls short of a case, or null. */
 export function shortfall(compile, only) {
-  for (const { name, source, gone } of only ? [only] : CASES) {
+  for (const { name, source, gone, never = [] } of only ? [only] : CASES) {
     const [plain, best] = [false, true].map((optimize) => compile(`${source}\n`, { optimize }).wat.split("\n").map((l) => l.trim()));
     for (const op of gone) {
       const has = (lines) => lines.some((l) => l.startsWith(op) || l.includes(`(${op}`));
       if (!has(plain)) return `${name}: the plain build has no ${op.trim()}, so this checks nothing`;
       if (has(best)) return `${name}: the optimized build still has ${op.trim()}`;
     }
+    for (const op of never) if (best.some((l) => l.startsWith(op))) return `${name}: the optimized build has ${op}`;
   }
   return null;
 }

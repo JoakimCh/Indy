@@ -1398,7 +1398,7 @@ fn Parser.parse_subscript(self, object: Expr, array_type: Type?, array_span: Spa
   let bracket = self.expect_kind(Kind.LBRACK)?
   # xs[a..b], or with an end left open: xs[..b] from the start, xs[a..] to the end.
   mut first: Expr? = null
-  if not (self.at(Kind.DOTDOT) and array_type == null)
+  if not self.at(Kind.DOTDOT)
     first = self.parse_expr()?
   if self.at(Kind.DOTDOT)
     self.advance()

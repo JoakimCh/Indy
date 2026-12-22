@@ -113,7 +113,8 @@ fn computes_only(lambda: Node, env: Env, st: St) -> bool
 # literal, or a call that is not a conversion or a builtin that cannot
 # fail.
 fn may_panic(n: Node, ctx: Ctx) -> bool
-  if n.kind in [K.Index, K.SliceRange]
+  # K[i] is an ArrayNew until K is known to be a value.
+  if n.kind in [K.Index, K.SliceRange, K.ArrayNew]
     return true
   if n.kind == K.Binary and n.op in ["/", "%"]
     let k = n.right()

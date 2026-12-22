@@ -223,8 +223,10 @@ fn indexes_with(stmts: List[Node], names: Set[string], st: St) -> bool
 
 fn selects(n: Node?, names: Set[string], is_view: fn(string) -> bool, st: St) -> bool
   let Some(x) = n else return false
-  if x.kind == K.Index and mentions(x.b, names) and x.object().kind == K.Ident
-    if is_view(x.object().name) or st.env.const_table_of(x.object()) != null
+  st.env.subscript_as_index(x)
+  if x.kind == K.Index and mentions(x.b, names)
+    let of = x.object()
+    if (of.kind == K.Ident and is_view(of.name)) or st.env.const_table_of(of) != null
       return true
   if x.kind == K.Call and x.callee().kind == K.Ident and is_address_builtin(x.callee().name) and x.list.len > 0 and mentions(x.list[0], names)
     return true
@@ -297,6 +299,7 @@ fn try_unroll_range(stmt: Node, st: St, cx: Cx) -> bool
     return false
   let saved = save_binding(st, stmt.name)
   let idx = st.add_local(stmt.name, Type.I32, false, stmt.span)
+  st.loop_vars.add(stmt.name)
   env.types[stmt.name] = Type.I32
   let placed = List[i32]()
   for v in values

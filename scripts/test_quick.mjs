@@ -36,6 +36,7 @@ const SUITES = [
   ["compare", "scripts/test_compare.mjs"],
   ["optimizer", "scripts/test_optimizer.mjs"],
   ["optimized", "scripts/test_optimized.mjs"],
+  ["capitals", "scripts/test_capitals.mjs"],
   ["compile_fail", "scripts/test_compile_fail.mjs"],
   ["arena", "scripts/test_arena.mjs"],
   ["simd", "scripts/test_simd.mjs"],

@@ -626,6 +626,10 @@ pub fn index_range(expr: Node, env: Env, st: St) -> Range?
         if let x = r and (x.min >= 0 and (max < 0 or x.max < max))
           max = x.max
       return if max >= 0 then Some(Range(0, max)) else null
+    ">>>"
+      # The top bits of any value: x >>> 24 is one of 256.
+      if let k = b and a == null and k.min == k.max and k.min > 0 and k.min < 32 and env.type_of(expr) == Type.I32
+        return Range(0, (TWO_32 >> k.min) - 1)
   let Some(x) = a else return null
   let Some(y) = b else return null
   match expr.op

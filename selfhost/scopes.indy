@@ -179,7 +179,9 @@ fn Scopes.member(self, name: string, from: Span) => self.members.push(self.find(
 fn Scopes.type_here(self, t: ast.Type)
   match t
     Named(name, args, s)
-      self.use_name(name, "type", s)
+      # K[i], where K or i is a variable, is written as a type is.
+      let is_local = self.bound(name, "type") == null and self.bound(name, "local") != null
+      self.use_name(name, if is_local then "local" else "type", s)
       self.types(args)
     Array(element, _) => self.type_here(element)
     Nullable(inner, _) => self.type_here(inner)
@@ -229,8 +231,8 @@ fn Scopes.expr(self, e: Expr)
       self.labels_of(callee, args)
       self.maybe_types(type_args)
       self.exprs(args)
-    StructNew(name, args, type_args, base, _, _)
-      self.see(name)
+    StructNew(name, args, type_args, base, _, s)
+      self.use_name(name, "local", s)
       self.maybe_types(type_args)
       self.maybe(base)
       self.exprs(args)

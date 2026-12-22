@@ -94,18 +94,21 @@ pub fn written_field_names(fields: List[FieldDef]) -> List[string]
     out.push(f.name)
   out
 
+# Whether a capitalized name, which reads as a type, is a value here.
+pub fn Env.capital_value(self, name: string) -> bool
+  if is_builtin_type_name(name) or self.ctx.is_type_name(name)
+    return false
+  match self.lookup(name)
+    Local, Const(_), Var(_) => true
+    _ => false
+
 # K[i] parses as "new array of K" because a capitalized name usually is a
 # type. When K is a value (a const table or a local) it is indexing.
 pub fn Env.subscript_as_index(self, expr: Node)
   if expr.kind != K.ArrayNew
     return
   let Named(name, _, tspan) = expr.ty ?? ast.Type.Tuple([], 0) else return
-  if is_builtin_type_name(name) or self.ctx.is_type_name(name)
-    return
-  let is_value = match self.lookup(name)
-    Local, Const(_), Var(_) => true
-    _ => false
-  if not is_value
+  if not self.capital_value(name)
     return
   let index = expr.a
   expr.kind = K.Index

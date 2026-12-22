@@ -1154,9 +1154,7 @@ fn FreeWalk.opt(self, n: Node?, scope: Set[string])
 
 fn FreeWalk.walk(self, n: Node, scope: Set[string])
   match n.kind
-    Ident
-      if not scope.has(n.name) and self.seen.add(n.name)
-        self.order.push(n.name)
+    Ident => self.name(n.name, scope)
     Lambda
       let inner = copy_set(scope)
       for p in n.list
@@ -1173,6 +1171,10 @@ fn FreeWalk.walk(self, n: Node, scope: Set[string])
         self.arm(arm, scope)
     _ => self.any(n, scope)
 
+fn FreeWalk.name(self, name: string, scope: Set[string])
+  if not scope.has(name) and self.seen.add(name)
+    self.order.push(name)
+
 # Walks a node's children.
 fn FreeWalk.any(self, n: Node, scope: Set[string])
   match n.kind
@@ -1180,8 +1182,15 @@ fn FreeWalk.any(self, n: Node, scope: Set[string])
     Call
       self.opt(n.a, scope)
       self.each(n.list, scope)
+    # K[i] and F(x), where K and F may be a type or a value: a caller asks
+    # what each name is.
+    ArrayNew
+      if let t = n.ty and let Named(name, _, _) = t
+        self.name(name, scope)
+      self.opt(n.a, scope)
     # args, base
     StructNew
+      self.name(n.name, scope)
       self.each(n.list, scope)
       self.opt(n.a, scope)
     # value, items, collection
