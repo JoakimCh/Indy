@@ -1,0 +1,228 @@
+# Inflate (RFC 1951), as in zip, gzip and PNG. Twin of inflate.c.
+memory 34
+
+const KEY: i32 = 0
+const OUTPUT: i32 = 1118208
+const INPUT: i32 = 8192
+const INPUT_MAX = 1 << 20
+# The codes for literals and lengths, and those for distances. Each has a
+# table to look up codes of up to 10 bits in, symbol << 4 | length or 0; then
+# how many codes have each length, and the symbols by code.
+const LIT_CODES = 64
+const DIST_CODES = 2720
+const FAST_BITS = 10
+const COUNT_AT = 2048
+const SYMBOL_AT = 2080
+const LENGTHS = 5400
+
+const LEN_BASE: i32[] = [3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258]
+const LEN_EXTRA: i32[] = [0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0]
+const DIST_BASE: i32[] = [1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577]
+const DIST_EXTRA: i32[] = [0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13]
+const ORDER: i32[] = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15]
+
+# Between blocks: where to read on, the bits not used yet, lowest first, and
+# how many are counted.
+mut in_at = 0
+mut bit_buf: i64 = 0
+mut bit_count = 0
+
+export fn key_ptr() -> i32 => KEY
+
+export fn output_ptr() -> i32 => OUTPUT
+
+export fn input_ptr() -> i32 => INPUT
+
+fn refill(mut ip: i32, mut buf: i64, mut count: i32)
+  buf |= load_i64(ip) << i64(count)
+  ip += (63 - count) >> 3
+  count |= 56
+
+fn take(mut buf: i64, mut count: i32, n: i32) -> i32
+  let v = i32(buf) & ((1 << n) - 1)
+  buf >>>= i64(n)
+  count -= n
+  v
+
+# The next n bits, in between blocks.
+fn next_bits(n: i32) -> i32
+  mut ip = in_at, buf = bit_buf, count = bit_count
+  refill(mut ip, mut buf, mut count)
+  let v = take(mut buf, mut count, n)
+  (in_at, bit_buf, bit_count) = (ip, buf, count)
+  v
+
+fn build(codes, from_, n: i32)
+  let len = view_u8(from_)
+  let fast = view_u16(codes)
+  let count = view_u16(codes + COUNT_AT)
+  let symbol = view_u16(codes + SYMBOL_AT)
+  let next = i32[16], offset = i32[16]
+  memory_fill(codes, 0, SYMBOL_AT)
+  for i in 0..n
+    count[i32(len[i])] += 1
+  count[0] = 0
+  mut code = 0, at = 0
+  for i in 1..16
+    code = (code + i32(count[i - 1])) << 1
+    next[i] = code
+    offset[i] = at
+    at += i32(count[i])
+  for i in 0..n
+    let l = i32(len[i])
+    if l == 0
+      continue
+    symbol[offset[l]] = u32(i)
+    offset[l] += 1
+    let k = next[l]
+    next[l] += 1
+    if l > FAST_BITS
+      continue
+    mut r = 0
+    for j in 0..l
+      r |= ((k >> j) & 1) << (l - 1 - j)
+    while r < 1 << FAST_BITS
+      fast[r] = u32(i << 4 | l)
+      r += 1 << l
+
+# The length of the code at the start of buf and its symbol, bit by bit.
+fn decode_slow(buf: i64, codes: i32) -> (i32, i32)
+  let counts = view_u16(codes + COUNT_AT)
+  mut code = 0, first = 0, index = 0
+  for l in 1..16
+    code |= i32(buf >>> i64(l - 1)) & 1
+    let count = i32(counts[l])
+    if code - count < first
+      return (l, i32(view_u16(codes + SYMBOL_AT)[index + (code - first)]))
+    index += count
+    first = (first + count) << 1
+    code <<= 1
+  (0, -1)
+
+fn decode(mut buf: i64, mut count: i32, codes: i32) -> i32
+  let e = i32(view_u16(codes)[i32(buf) & ((1 << FAST_BITS) - 1)])
+  if e == 0
+    let (len, symbol) = decode_slow(buf, codes)
+    buf >>>= i64(len)
+    count -= len
+    return symbol
+  buf >>>= i64(e & 15)
+  count -= e & 15
+  e >> 4
+
+fn next_symbol(codes: i32) -> i32
+  mut ip = in_at, buf = bit_buf, count = bit_count
+  refill(mut ip, mut buf, mut count)
+  let symbol = decode(mut buf, mut count, codes)
+  (in_at, bit_buf, bit_count) = (ip, buf, count)
+  symbol
+
+# The symbols of one block, to its end. Gives where the output ends, or -1.
+fn block(output, start, limit: i32) -> i32
+  mut op = start
+  mut ip = in_at, buf = bit_buf, count = bit_count
+  while true
+    refill(mut ip, mut buf, mut count)
+    let sym = decode(mut buf, mut count, LIT_CODES)
+    if sym < 256
+      if sym < 0 or op >= limit
+        return -1
+      store_u8(op, u32(sym))
+      op += 1
+      continue
+    if sym == 256
+      break
+    let s = sym - 257
+    if s >= 29
+      return -1
+    let len = LEN_BASE[s] + take(mut buf, mut count, LEN_EXTRA[s])
+    let d = decode(mut buf, mut count, DIST_CODES)
+    if d < 0 or d >= 30
+      return -1
+    let dist = DIST_BASE[d] + take(mut buf, mut count, DIST_EXTRA[d])
+    if dist > op - output or len > limit - op
+      return -1
+    if dist >= 8
+      for i in 0..len by 8
+        store_i64(op + i, load_i64(op + i - dist))
+    else
+      for i in 0..len
+        store_u8(op + i, load_u8(op + i - dist))
+    op += len
+  (in_at, bit_buf, bit_count) = (ip, buf, count)
+  op
+
+fn fixed_codes()
+  let lengths = view_u8(LENGTHS)
+  for i in 0..288
+    lengths[i] = if i < 144 then 8 elif i < 256 then 9 elif i < 280 then 7 else 8
+  build(LIT_CODES, LENGTHS, 288)
+  for i in 0..30
+    lengths[i] = 5
+  build(DIST_CODES, LENGTHS, 30)
+
+fn read_codes() -> bool
+  let lengths = view_u8(LENGTHS)
+  let lits = next_bits(5) + 257, dists = next_bits(5) + 1, given = next_bits(4) + 4
+  memory_fill(LENGTHS, 0, 19)
+  for i in 0..given
+    lengths[ORDER[i]] = u32(next_bits(3))
+  build(LIT_CODES, LENGTHS, 19)
+  mut n = 0
+  while n < lits + dists
+    let sym = next_symbol(LIT_CODES)
+    if sym < 0
+      return false
+    if sym < 16
+      lengths[n] = u32(sym)
+      n += 1
+      continue
+    if sym == 16 and n == 0
+      return false
+    let value = if sym == 16 then lengths[n - 1] else 0
+    let times = match sym
+      16 => 3 + next_bits(2)
+      17 => 3 + next_bits(3)
+      _ => 11 + next_bits(7)
+    if n + times > lits + dists
+      return false
+    for _ in 0..times
+      lengths[n] = value
+      n += 1
+  build(DIST_CODES, LENGTHS + lits, dists)
+  build(LIT_CODES, LENGTHS, lits)
+  true
+
+fn inflate(input, output, cap: i32) -> i32
+  let limit = output + cap
+  mut op = output
+  in_at = input
+  bit_buf = 0
+  bit_count = 0
+  while true
+    let last = next_bits(1), kind = next_bits(2)
+    if kind == 0
+      # Stored: from the next whole byte, a length twice and the bytes.
+      let p = in_at - (bit_count >> 3)
+      let len = i32(load_u16(p))
+      if len > limit - op
+        return -1
+      memory_copy(op, p + 4, len)
+      op += len
+      in_at = p + 4 + len
+      bit_buf = 0
+      bit_count = 0
+    else
+      if kind == 1
+        fixed_codes()
+      elif kind == 3 or not read_codes()
+        return -1
+      op = block(output, op, limit)
+      if op < 0
+        return -1
+    if last == 1
+      break
+  op - output
+
+export fn run(_len: i32)
+  store_i32(OUTPUT, inflate(INPUT, OUTPUT + 16, INPUT_MAX))

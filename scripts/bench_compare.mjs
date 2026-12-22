@@ -15,16 +15,7 @@
  */
 import { writeDocSection } from "./doc_section.mjs";
 import { spawnSync } from "node:child_process";
-import {
-  CASES,
-  C_FLAGS,
-  INPUT_MAX,
-  hex,
-  loadC,
-  loadIndy,
-  testBytes,
-  testKey,
-} from "./compare/cases.mjs";
+import { C_FLAGS, CASES, INPUT_MAX, PROGRAMS, hex, jobOf, loadC, loadIndy, testKey } from "./compare/cases.mjs";
 
 const args = process.argv.slice(2);
 const option = (name) => {
@@ -52,7 +43,8 @@ if (!tiered && !process.execArgv.includes("--no-liftoff")) {
 }
 const size = Number(option("--size") ?? INPUT_MAX);
 const only = args.filter((a) => !a.startsWith("-"));
-const cases = only.length ? CASES.filter((c) => only.includes(c.name)) : CASES;
+const ALL = [...CASES, ...PROGRAMS];
+const cases = only.length ? ALL.filter((c) => only.includes(c.name)) : ALL;
 const mbps = (ms) => size / 1e6 / (ms / 1e3);
 
 function warm(mod, len) {
@@ -88,27 +80,27 @@ function measure(mods, len) {
   return best;
 }
 
-const data = testBytes(size);
 const rows = [];
 for (const c of cases) {
   const key = testKey(c);
-  const want = hex(c.ref(data, key));
+  const { input, arg, want: right } = jobOf(c, c.bench ?? size, key);
+  const want = hex(right);
   const mods = [];
   for (const b of BUILDS) {
     const mod = b.indy ? await loadIndy(c, b.options) : loadC(c, b.flags);
     if (!mod) continue;
-    if (hex(mod.digest(data, key)) !== want) {
+    if (hex(mod.digest(input, key, arg)) !== want) {
       console.error(
         `${c.name}: ${b.label} result does not match the reference`,
       );
       process.exit(1);
     }
-    mod.setInput(data);
+    mod.setInput(input);
     mods.push({ build: b, mod });
   }
   const times = measure(
     mods.map((m) => m.mod),
-    size,
+    arg,
   );
   const row = { c, ms: {}, bytes: {} };
   mods.forEach((m, i) => {
@@ -117,16 +109,17 @@ for (const c of cases) {
   });
   rows.push(row);
   console.log(
-    c.name.padEnd(10) +
-      BUILDS.map(
-        (b) =>
-          `  ${b.label} ${b.id in row.ms ? `${mbps(row.ms[b.id]).toFixed(0).padStart(5)} MB/s ${String(row.bytes[b.id]).padStart(5)} B` : "skipped"}`,
-      ).join(""),
+    c.name.padEnd(13) +
+      BUILDS.map((b) => {
+        if (!(b.id in row.ms)) return `  ${b.label} skipped`;
+        const speed = c.job ? `${row.ms[b.id].toFixed(3).padStart(7)} ms` : `${mbps(row.ms[b.id]).toFixed(0).padStart(5)} MB/s`;
+        return `  ${b.label} ${speed} ${String(row.bytes[b.id]).padStart(5)} B`;
+      }).join(""),
   );
 }
 
 /** Geometric mean of Indy's time (or bytes) over C's, for one pair of builds. */
-function ratio(field, indy, c) {
+function ratio(rows, field, indy, c) {
   const pairs = rows.filter((r) => indy in r[field] && c in r[field]);
   if (!pairs.length) return null;
   return Math.exp(
@@ -135,21 +128,25 @@ function ratio(field, indy, c) {
   );
 }
 const times = (x) => (x == null ? "—" : x.toFixed(2) + "×");
-console.log();
-for (const indy of ["fast", "small"]) {
-  console.log(
-    `Indy ${indy.padEnd(5)}` +
-      ["O3", "Os"]
-        .map(
-          (c) =>
-            `  time vs C -${c} ${times(ratio("ms", indy, c))}  bytes vs C -${c} ${times(ratio("bytes", indy, c))}`,
-        )
-        .join(""),
-  );
+const hashes = rows.filter((r) => !r.c.job);
+const programs = rows.filter((r) => r.c.job);
+for (const [title, group] of [["hashes and ciphers", hashes], ["programs", programs]]) {
+  if (!group.length) continue;
+  console.log(`\n${title}`);
+  for (const indy of ["fast", "small"]) {
+    console.log(
+      `Indy ${indy.padEnd(5)}` +
+        ["O3", "Os"]
+          .map(
+            (c) =>
+              `  time vs C -${c} ${times(ratio(group, "ms", indy, c))}  bytes vs C -${c} ${times(ratio(group, "bytes", indy, c))}`,
+          )
+          .join(""),
+    );
+  }
 }
 
 if (writePath) {
-  const haveC = rows.some((r) => "O3" in r.ms);
   /** One table row; the lowest value, and any within `slack` of it, in bold. */
   const cells = (r, field, show, slack) => {
     const values = BUILDS.map((b) => r[field][b.id]);
@@ -173,36 +170,33 @@ Before timing, every result must match the reference: \`node:crypto\`, \`zlib\`,
 
 Throughput in MB/s, higher is better. The fastest build of each kernel is in bold, with any build within 1% of it, which is within the noise.
 
-${head}`;
-  for (const r of rows)
-    md += `| ${r.c.title} | ${cells(
-      r,
-      "ms",
-      (ms) => mbps(ms).toFixed(0),
-      0.01,
-    )} |\n`;
-  md += `
-Module size in bytes, lower is better; the smallest build of each kernel is in bold.
+`;
+  const table = (group, field, show, slack) =>
+    head + group.map((r) => `| ${r.c.title} | ${cells(r, field, show, slack)} |\n`).join("");
+  const sizes = (group) => `
+Module size in bytes, lower is better; the smallest build of each is in bold.
 
-${head}`;
-  for (const r of rows)
-    md += `| ${r.c.title} | ${cells(
-      r,
-      "bytes",
-      (n) => n.toLocaleString("en-US"),
-      0,
-    )} |\n`;
-  if (haveC) {
-    md += `
-Each Indy build against each C build, as the geometric mean over the kernels of Indy's time, or bytes, divided by C's. 1.00× is a tie, and below 1.00× Indy is faster, or smaller.
+${table(group, "bytes", (n) => n.toLocaleString("en-US"), 0)}`;
+  const averages = (group) => {
+    if (!group.some((r) => "O3" in r.ms)) return "";
+    const line = (indy) =>
+      `| Indy ${indy} | ${["ms", "bytes"].flatMap((field) => ["O3", "Os"].map((c) => times(ratio(group, field, indy, c)))).join(" | ")} |\n`;
+    return `
+Each Indy build against each C build, as the geometric mean of Indy's time, or bytes, divided by C's. 1.00× is a tie, and below 1.00× Indy is faster, or smaller.
 
 | | Time vs C -O3 | Time vs C -Os | Bytes vs C -O3 | Bytes vs C -Os |
 |---|---:|---:|---:|---:|
+${line("fast")}${line("small")}`;
+  };
+  md += table(hashes, "ms", (ms) => mbps(ms).toFixed(0), 0.01) + sizes(hashes) + averages(hashes);
+  md += `
+### Programs against C
+
+The same four builds of programs of other kinds: copying bytes, reading bits, arithmetic with \`f64\`, comparing and swapping. Milliseconds per run, lower is better.
+
+${table(programs, "ms", (ms) => ms.toFixed(ms < 1 ? 3 : 2), 0.01)}${sizes(programs)}${averages(programs)}
+N-body is there twice. The first keeps the bodies in linear memory, as the C does; the second has an Indy struct for each, against the same C.
 `;
-    for (const indy of ["fast", "small"]) {
-      md += `| Indy ${indy} | ${times(ratio("ms", indy, "O3"))} | ${times(ratio("ms", indy, "Os"))} | ${times(ratio("bytes", indy, "O3"))} | ${times(ratio("bytes", indy, "Os"))} |\n`;
-    }
-  }
   md += `
 ### What lets Indy keep up
 
@@ -213,6 +207,7 @@ Each Indy kernel is written in plain Indy, and the C twin in plain portable C. N
 - **\`const\` arrays.** Round constants and S-boxes are immutable tables, stored in linear memory in the narrowest width that holds every entry, as C stores them. When the index is known, the entry is folded into a literal. When the compiler can prove the index in range, as with a loop counter or a masked value, the read is a single load; otherwise one compare guards it.
 - **\`mut\` parameters.** A quarter round or mixing step can update the caller's locals directly. An optimized build copies a small one into the call site, so 16 cipher words stay in Wasm locals instead of an array.
 - **Full unrolling.** A \`for\` loop with constant bounds is copied once per step when the counter selects a table entry, a view slot, or an address. Then table reads become literals and addresses become fixed instruction offsets.
+- **Unrolling as far as the variables rotate.** The rounds of a hash hand their variables on: \`h = g\`, \`g = f\` and so on. After as many rounds as there are variables, each is back in its place, so the body is copied that many times, the moves go away, and the loop stays. SHA-256 is as fast this way as unrolled in full, at half the size.
 - **Address folding.** A constant part of an address, such as \`base + 16\`, moves into the load or store instruction's offset. An index cut from a word, \`te[(x >> 16) & 255]\`, takes the entry size into its shift and mask, \`(x >> 14) & 1020\`, as Clang does.
 - **Bit algebra.** \`(a & b) ^ (a & c)\` reads \`a\` once, as \`a & (b ^ c)\`, which takes an operation out of every SHA-2 round and SHA-1's middle twenty.
 - **Rotated loops.** \`while\` and \`for\` test the condition at the bottom, which saves a branch per iteration.

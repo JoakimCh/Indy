@@ -1,0 +1,31 @@
+# How many letters must be changed, added or taken out to turn one text into
+# another. Twin of edit_distance.c.
+memory 50
+
+const KEY: i32 = 0
+const OUTPUT: i32 = 64
+const INPUT: i32 = 4096
+const ROW: i32 = 1056768
+
+export fn key_ptr() -> i32 => KEY
+
+export fn output_ptr() -> i32 => OUTPUT
+
+export fn input_ptr() -> i32 => INPUT
+
+export fn run(len: i32)
+  let n = len / 2
+  let a = view_u8(INPUT), b = view_u8(INPUT + n), row = view_i32(ROW)
+  for j in 0..=n
+    row[j] = j
+  for i in 0..n
+    mut corner = row[0], left = i + 1
+    row[0] = left
+    for j in 0..n
+      let up = row[j + 1]
+      let change = corner + (if a[i] != b[j] then 1 else 0)
+      let best = min(change, min(up, left) + 1)
+      row[j + 1] = best
+      left = best
+      corner = up
+  store_i32(OUTPUT, row[n])

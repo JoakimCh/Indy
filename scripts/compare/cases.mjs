@@ -5,7 +5,8 @@
  * Every kernel exports `memory`, `key_ptr()`, `input_ptr()`, `output_ptr()`,
  * and `run(len)`. The harness writes the key and `len` input bytes, calls
  * `run`, then reads a digest from the output buffer or, for a cipher, the
- * input buffer it encrypted in place.
+ * input buffer it encrypted in place. PROGRAMS are the same, but each says
+ * what its input is and what it passes to run.
  */
 import { spawnSync } from "node:child_process";
 import { createCipheriv, createHash } from "node:crypto";
@@ -15,6 +16,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import zlib from "node:zlib";
 import { compile, instantiateIndy } from "../../src/indy.js";
+import { compressLz4, editDistance, matmul, nbody, randomMatrices, randomNumbers, sampleText, similarTexts } from "./programs.mjs";
 
 export const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
 export const compareDir = join(root, "tests/compare");
@@ -165,6 +167,66 @@ export const CASES = [
   { name: "aes128ctr", title: "AES-128-CTR", inPlace: true, key: 32, ref: cipher("aes-128-ctr", 16) },
 ];
 
+const bytesOf = (array) => new Uint8Array(array.buffer, array.byteOffset, array.byteLength);
+
+/**
+ * Programs that are not hashes or ciphers. Each has the sizes to test at, the
+ * size to time, and job(n), which gives the input, what run is called with,
+ * and the right result. sized: the output starts with its length in bytes, and
+ * the data starts at byte 16. c names the C twin, if its name is another.
+ */
+export const PROGRAMS = [
+  {
+    name: "lz4", title: "LZ4 decompress, 1 MB of text", sized: true, bench: INPUT_MAX,
+    sizes: [0, 1, 5, 12, 13, 20, 100, 1000, 70000, INPUT_MAX],
+    job(n) {
+      const text = sampleText(n);
+      const input = compressLz4(text);
+      return { input, arg: input.length, want: text };
+    },
+  },
+  {
+    name: "inflate", title: "Inflate, 1 MB of text", sized: true, bench: INPUT_MAX,
+    // Below 100 a stored block, below 1000 the fixed codes.
+    sizes: [0, 1, 50, 99, 100, 500, 1000, 70000, INPUT_MAX],
+    job(n) {
+      const text = sampleText(n);
+      const input = zlib.deflateRawSync(text, n < 100 ? { level: 0 } : n < 1000 ? { strategy: zlib.constants.Z_FIXED } : {});
+      return { input, arg: input.length, want: text };
+    },
+  },
+  { name: "nbody", title: "N-body, 10,000 steps", digest: 16, bench: 10000, sizes: [0, 1, 1000], job: (n) => ({ input: new Uint8Array(0), arg: n, want: bytesOf(nbody(n)) }) },
+  { name: "nbody_structs", c: "nbody", title: "N-body with structs", digest: 16, bench: 10000, sizes: [0, 1, 1000], job: (n) => ({ input: new Uint8Array(0), arg: n, want: bytesOf(nbody(n)) }) },
+  {
+    name: "matmul", title: "Matrix multiply, 200 × 200", sized: true, bench: 200, sizes: [0, 1, 2, 3, 7, 64, 200],
+    job(n) {
+      const input = randomMatrices(n);
+      return { input: bytesOf(input), arg: n, want: bytesOf(matmul(input, n)) };
+    },
+  },
+  {
+    name: "quicksort", title: "Quicksort, 100,000 numbers", sized: true, bench: 100000, sizes: [0, 1, 2, 3, 16, 17, 18, 19, 40, 1000, 100000],
+    job(n) {
+      const input = randomNumbers(n);
+      return { input: bytesOf(input), arg: n, want: bytesOf(input.slice().sort()) };
+    },
+  },
+  {
+    name: "edit_distance", title: "Edit distance, 2 × 2,000 letters", digest: 4, bench: 4000, sizes: [0, 2, 4, 20, 500, 4000],
+    job(n) {
+      const input = similarTexts(n);
+      return { input, arg: n, want: u32le(editDistance(input)) };
+    },
+  },
+];
+
+/** The input for a case at a size, what to call run with, and the right result. */
+export function jobOf(c, n, key) {
+  if (c.job) return c.job(n);
+  const input = testBytes(INPUT_MAX).subarray(0, n);
+  return { input, arg: n, want: c.ref(input, key) };
+}
+
 /** A deterministic byte stream (xorshift32), so failures reproduce. */
 export function testBytes(length, seed = 0x9e3779b9) {
   const out = new Uint8Array(length);
@@ -212,14 +274,18 @@ function wrap(exports, c, kind) {
       exports.run(len);
     },
     result(len) {
+      if (c.sized) {
+        const size = new DataView(exports.memory.buffer).getInt32(output, true);
+        return bytes().slice(output + 16, output + 16 + size);
+      }
       const at = c.inPlace ? input : output;
       return bytes().slice(at, at + (c.inPlace ? len : c.digest));
     },
-    digest(data, key) {
+    digest(data, key, arg = data.length) {
       this.setKey(key);
       this.setInput(data);
-      this.run(data.length);
-      return this.result(data.length);
+      this.run(arg);
+      return this.result(arg);
     },
   };
 }
@@ -245,7 +311,7 @@ export function buildC(c, flags = C_FLAGS) {
     const out = join(dir, `${c.name}.wasm`);
     const r = spawnSync("clang", [
       "--target=wasm32-unknown-unknown", ...flags, "-nostdlib", "-ffreestanding",
-      "-Wl,--no-entry", "-o", out, join(compareDir, `${c.name}.c`),
+      "-Wl,--no-entry", "-o", out, join(compareDir, `${c.c ?? c.name}.c`),
     ], { encoding: "utf8" });
     if (r.error?.code === "ENOENT") return null;
     if (r.status !== 0) {

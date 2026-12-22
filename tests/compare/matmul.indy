@@ -1,0 +1,25 @@
+# Multiplies two n by n matrices of f64, row by row. Twin of matmul.c.
+memory 26
+
+const KEY: i32 = 0
+const OUTPUT: i32 = 1056768
+const INPUT: i32 = 4096
+
+export fn key_ptr() -> i32 => KEY
+
+export fn output_ptr() -> i32 => OUTPUT
+
+export fn input_ptr() -> i32 => INPUT
+
+export fn run(n: i32)
+  let a = view_f64(INPUT)
+  let b = view_f64(INPUT + n * n * 8)
+  let c = view_f64(OUTPUT + 16)
+  for i in 0..n
+    for j in 0..n
+      c[i * n + j] = 0.0
+    for k in 0..n
+      let x = a[i * n + k]
+      for j in 0..n
+        c[i * n + j] += x * b[k * n + j]
+  store_i32(OUTPUT, n * n * 8)

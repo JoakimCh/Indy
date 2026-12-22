@@ -1,0 +1,69 @@
+# Decompresses an LZ4 block. Twin of lz4.c.
+memory 34
+
+const KEY: i32 = 0
+const OUTPUT: i32 = 1114112
+const INPUT: i32 = 4096
+const INPUT_MAX = 1 << 20
+
+export fn key_ptr() -> i32 => KEY
+
+export fn output_ptr() -> i32 => OUTPUT
+
+export fn input_ptr() -> i32 => INPUT
+
+# Copies n bytes, 8 at a time: up to 7 more are written.
+fn copy8(to, from_, n: i32)
+  for i in 0..n by 8
+    store_i64(to + i, load_i64(from_ + i))
+
+# A length that goes on in the bytes at ip: each 255 has another after it.
+fn more(mut ip: i32, start: i32) -> i32
+  mut n = start
+  while true
+    let b = i32(load_u8(ip))
+    ip += 1
+    n += b
+    if b != 255
+      break
+  n
+
+fn decompress(input, len, output, cap: i32) -> i32
+  mut ip = input
+  mut op = output
+  let end = input + len
+  let limit = output + cap
+  while ip < end
+    let token = i32(load_u8(ip))
+    ip += 1
+    mut lit = token >> 4
+    if lit == 15
+      lit = more(mut ip, lit)
+    if lit > limit - op or lit > end - ip
+      return -1
+    copy8(op, ip, lit)
+    ip += lit
+    op += lit
+    # The last sequence is only literals.
+    if ip >= end
+      break
+    let offset = i32(load_u16(ip))
+    ip += 2
+    if offset == 0 or offset > op - output
+      return -1
+    mut match_len = token & 15
+    if match_len == 15
+      match_len = more(mut ip, match_len)
+    match_len += 4
+    if match_len > limit - op
+      return -1
+    if offset >= 8
+      copy8(op, op - offset, match_len)
+    else
+      for i in 0..match_len
+        store_u8(op + i, load_u8(op + i - offset))
+    op += match_len
+  op - output
+
+export fn run(len: i32)
+  store_i32(OUTPUT, decompress(INPUT, len, OUTPUT + 16, INPUT_MAX))

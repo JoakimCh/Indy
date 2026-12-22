@@ -8,15 +8,21 @@
 #define INDY_COMPARE_H
 
 typedef unsigned char u8;
+typedef unsigned short u16;
+typedef int i32;
+typedef double f64;
 typedef unsigned int u32;
 typedef unsigned long long u64;
 typedef unsigned long usize;
 
 #define EXPORT(name) __attribute__((export_name(#name)))
 #define INPUT_MAX (1 << 20)
+#ifndef OUTPUT_MAX
+#define OUTPUT_MAX 64
+#endif
 
 static u8 key_buf[64] __attribute__((aligned(16)));
-static u8 output_buf[64] __attribute__((aligned(16)));
+static u8 output_buf[OUTPUT_MAX] __attribute__((aligned(16)));
 static u8 input_buf[INPUT_MAX + 64] __attribute__((aligned(16)));
 
 EXPORT(key_ptr) int key_ptr(void) { return (int)(usize)key_buf; }

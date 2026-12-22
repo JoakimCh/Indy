@@ -1,0 +1,55 @@
+# Sorts n whole numbers: quicksort with the median of three, and insertion
+# sort for short stretches. Twin of quicksort.c.
+memory 34
+
+const KEY: i32 = 0
+const OUTPUT: i32 = 1056768
+const INPUT: i32 = 4096
+
+export fn key_ptr() -> i32 => KEY
+
+export fn output_ptr() -> i32 => OUTPUT
+
+export fn input_ptr() -> i32 => INPUT
+
+fn insertion(a: view_i32, lo, hi: i32)
+  for i in lo + 1..=hi
+    let v = a[i]
+    mut j = i - 1
+    while j >= lo and a[j] > v
+      a[j + 1] = a[j]
+      j -= 1
+    a[j + 1] = v
+
+fn median(a, b, c: i32) -> i32
+  if a < b
+    return if b < c then b elif a < c then c else a
+  if a < c then a elif b < c then c else b
+
+fn sort(a: view_i32, from_, to: i32)
+  mut lo = from_, hi = to
+  while hi - lo > 16
+    let pivot = median(a[lo], a[lo + ((hi - lo) >> 1)], a[hi])
+    mut i = lo, j = hi
+    while i <= j
+      while a[i] < pivot
+        i += 1
+      while a[j] > pivot
+        j -= 1
+      if i <= j
+        (a[i], a[j]) = (a[j], a[i])
+        i += 1
+        j -= 1
+    # The shorter side by a call, so the stack stays small.
+    if j - lo < hi - i
+      sort(a, lo, j)
+      lo = i
+    else
+      sort(a, i, hi)
+      hi = j
+  insertion(a, lo, hi)
+
+export fn run(n: i32)
+  memory_copy(OUTPUT + 16, INPUT, n * 4)
+  sort(view_i32(OUTPUT + 16), 0, n - 1)
+  store_i32(OUTPUT, n * 4)

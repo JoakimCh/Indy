@@ -10,8 +10,9 @@
  * The C column is skipped when clang or wasm-ld is not installed.
  */
 import {
-  CASES, INPUT_MAX, crc32, fnv1a32, hex, loadC, loadIndy, murmur3_32, siphash24, testBytes, testKey, toWat, watProblem, xxh32,
+  CASES, INPUT_MAX, PROGRAMS, crc32, fnv1a32, hex, jobOf, loadC, loadIndy, murmur3_32, siphash24, testKey, toWat, watProblem, xxh32,
 } from "./compare/cases.mjs";
+import { nbody } from "./compare/programs.mjs";
 
 // The JS references must match published vectors before they can judge anyone.
 function checkReferences() {
@@ -29,6 +30,8 @@ function checkReferences() {
   expect("xxh32('', 0)", xxh32(text(""), 0), 0x02cc5d05);
   expect("xxh32('abc', 0)", xxh32(text("abc"), 0), 0x32d153ff);
   expect("xxh32(fox, 0)", xxh32(text("Nobody inspects the spammish repetition"), 0), 0xe2293b2f);
+  expect("n-body energy at the start", nbody(0)[0].toFixed(9), "-0.169075164");
+  expect("n-body energy after 1000 steps", nbody(1000)[1].toFixed(9), "-0.169087605");
   const key = Uint8Array.from({ length: 16 }, (_, i) => i);
   const msg = Uint8Array.from({ length: 15 }, (_, i) => i);
   if (hex(siphash24(msg, key)) !== "e545be4961ca29a1") throw new Error("reference siphash24 vector");
@@ -42,13 +45,13 @@ const LENGTHS = [
 
 checkReferences();
 const only = process.argv.slice(2).filter((a) => !a.startsWith("-"));
-const cases = only.length ? CASES.filter((c) => only.includes(c.name)) : CASES;
+const ALL = [...CASES, ...PROGRAMS];
+const cases = only.length ? ALL.filter((c) => only.includes(c.name)) : ALL;
 if (only.length && cases.length !== only.length) {
-  console.error(`unknown case; choose from ${CASES.map((c) => c.name).join(", ")}`);
+  console.error(`unknown case; choose from ${ALL.map((c) => c.name).join(", ")}`);
   process.exit(1);
 }
 
-const data = testBytes(INPUT_MAX);
 let failed = 0;
 let cSkipped = false;
 for (const c of cases) {
@@ -83,18 +86,19 @@ for (const c of cases) {
     continue;
   }
   let bad = null;
-  for (const len of LENGTHS) {
-    const input = data.subarray(0, len);
-    const want = hex(c.ref(input, key));
+  const sizes = c.sizes ?? LENGTHS;
+  for (const len of sizes) {
+    const { input, arg, want: right } = jobOf(c, len, key);
+    const want = hex(right);
     for (const impl of impls) {
       let got;
       try {
-        got = hex(impl.digest(input, key));
+        got = hex(impl.digest(input, key, arg));
       } catch (e) {
         got = `trap: ${e.message}`;
       }
       if (got !== want) {
-        bad ??= `${impl.kind} at length ${len}:\n    want ${want.slice(0, 80)}\n    got  ${got.slice(0, 80)}`;
+        bad ??= `${impl.kind} at size ${len}:\n    want ${want.slice(0, 80)}\n    got  ${got.slice(0, 80)}`;
       }
     }
     if (bad) break;
@@ -103,7 +107,7 @@ for (const c of cases) {
     failed++;
     console.error(`FAIL ${c.name} ${bad}`);
   } else {
-    console.log(`OK  ${c.name.padEnd(10)} ${impls.map((m) => m.kind).join(", ")} match the reference at ${LENGTHS.length} lengths`);
+    console.log(`OK  ${c.name.padEnd(13)} ${impls.map((m) => m.kind).join(", ")} match the reference at ${sizes.length} sizes`);
   }
 }
 if (cSkipped) console.log("(C twins skipped: clang with wasm-ld is not installed)");
