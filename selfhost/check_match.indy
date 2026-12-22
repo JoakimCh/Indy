@@ -712,12 +712,7 @@ pub fn Env.unify_branches(self, all: List[Node], expected: Type?, span: Span, ar
       if e.kind == K.NullLit
         any_null = true
     # A null branch makes the others' T a T?, as T? is written: an Option[T].
-    if any_null and not is_nullable(pick) and option_arg(pick, ctx) == null
-      if let option = ctx.structs.find("$std.Option")
-        pick = ctx.instantiate(option, [pick], span)
-      elif can_be_nullable(pick)
-        pick = as_nullable(pick)
-    hint = pick
+    hint = if any_null then ctx.or_missing(pick, span) else pick
   mut result = hint ?? Type.Void
   for i, e in exprs
     let t = type_at(i, hint)
@@ -729,6 +724,14 @@ pub fn Env.unify_branches(self, all: List[Node], expected: Type?, span: Span, ar
     if not is_assignable(t, result)
       err("branches give different types: \{type_name(result)} and \{type_name(t)}\{conversion_hint(t, result)}", span_or(e.span, span))
   result
+
+# T? for a T, and a T? as it is.
+pub fn Ctx.or_missing(self, t: Type, span: Span) -> Type
+  if is_nullable(t) or option_arg(t, self) != null
+    return t
+  if let option = self.structs.find("$std.Option")
+    return self.instantiate(option, [t], span)
+  if can_be_nullable(t) then as_nullable(t) else t
 
 # Bool if the call's panic is the builtin panic, as lookupName finds it.
 fn Env.panic_type(self, e: Node) -> Type

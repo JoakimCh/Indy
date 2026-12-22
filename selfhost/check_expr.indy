@@ -955,7 +955,7 @@ fn Env.check_array_lit(self, expr: Node, expected: Type?) -> Type
   else
     if expr.list.len == 0
       err("nothing says what [] holds: write List[i32](), or the type, as in let xs: List[i32] = []", expr.span)
-    self.type_of(expr.list[0])
+    self.joined_element(expr)
   if el == Type.Void
     err("array elements must produce a value", expr.span)
   for e in expr.list
@@ -963,6 +963,29 @@ fn Env.check_array_lit(self, expr: Node, expected: Type?) -> Type
     if not is_assignable(given, el)
       err("array literal element type mismatch: \{type_name(given)} where \{type_name(el)} is expected\{conversion_hint(given, el)}", e.span)
   Type.Array(el, false)
+
+fn is_missing(e: Node) -> bool => e.kind == K.NullLit or (e.kind == K.Ident and e.name == "None")
+
+# What an array holds when nothing around it says: what its first value is,
+# or that or nothing (a T?) when another value is null or a T?.
+fn Env.joined_element(self, expr: Node) -> Type
+  let ctx = self.ctx
+  mut first = 0
+  while first < expr.list.len and is_missing(expr.list[first])
+    first += 1
+  if first == expr.list.len
+    return self.type_of(expr.list[0])
+  let el = self.type_of(expr.list[first])
+  if el == Type.Void or is_nullable(el) or option_arg(el, ctx) != null
+    return el
+  if expr.list.any(is_missing)
+    return ctx.or_missing(el, expr.span)
+  for i in first + 1..expr.list.len
+    let e = expr.list[i]
+    if e.kind in [K.Ident, K.Call, K.Member, K.Index] and let Ok(t) = attempt(fn() => self.type_of(e))
+      if is_nullable(t) or option_arg(t, ctx) != null
+        return t
+  el
 
 # [a, ..xs, b]: a new List, made value by value. xs is a List, an array,
 # a Set or a range.

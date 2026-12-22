@@ -2180,7 +2180,7 @@ fn total(first: Node?) -> i32
 
 Where code uses `n` as a `T?` anyway, with `n.unwrap()` or `n ?? 0`, it still is one there. `mut m = n` makes `m` a `T?` only if the code after it may take the value away, with `m = null`, a call or a test for `null`. A test on a field, `if a.next != null`, does not narrow, since any call could change the field; use `if let next = a.next`. A `mut` that a lambda also uses is not narrowed either, for the same reason.
 
-When one side of an `if` or `match` that gives a value is `null` or a bare `None`, the others' `T` becomes a `T?`: `if found then n else null` and `if found then n else None` are both an `i32?`.
+When one side of an `if` or `match` that gives a value is `null` or a bare `None`, the others' `T` becomes a `T?`: `if found then n else null` and `if found then n else None` are both an `i32?`. The values of an array join the same way: `[null, 4]` is an `i32?[]`.
 
 A number literal where a `T?` of a number is wanted is that number, as it would be where the `T` is wanted: `return 0` in a function that returns `i64?` gives `Some` of the `i64` 0, and `let scale: f32? = 0.5` holds an `f32`.
 

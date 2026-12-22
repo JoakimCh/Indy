@@ -1,0 +1,16 @@
+# null, None or a T? among an array's values makes it an array of T?.
+struct P
+  x: i32
+
+fn name(n: i32) -> string?
+  if n > 0 then "n\{n}" else null
+
+pub fn main()
+  print([null, 4])
+  print([4, null, None])
+  print([null, P(1)])
+  print(["x", name(1), name(0)])
+  let found = name(2)
+  print([null, found, "y"].len)
+  for v in [null, 2.5]
+    print(v ?? -1.0)

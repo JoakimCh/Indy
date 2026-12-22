@@ -1,0 +1,7 @@
+[None, Some(4)]
+[Some(4), None, None]
+[None, Some(P(x: 1))]
+[Some(x), Some(n1), None]
+3
+-1
+2.5

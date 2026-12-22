@@ -1,0 +1,51 @@
+# A loop over a short literal makes no array; its values are still made once, first.
+struct P
+  x: i32
+  y: i32
+
+enum Dir
+  UP
+  DOWN
+
+fn say(n: i32) -> i32
+  print("say \{n}")
+  n
+
+fn first(a: f64, b: f64, m: f64) -> f64?
+  for t in [a, b]
+    if t > m
+      return t
+  null
+
+pub fn main()
+  for x in [say(1), say(2), say(3), say(4)]
+    if x == 2
+      continue
+    if x == 4
+      break
+    print(x)
+  for x, i in [1.5, 2.5, 3.5]
+    print("\{x} \{i}")
+  for s in ["a", "b"]
+    print(s)
+  for p in [P(1, 2), P(3, 4), P(5, 6)]
+    print(p.x + p.y)
+  for q in [Some(4), null]
+    print(q)
+  for d in [Dir.DOWN, Dir.UP]
+    print(d)
+  for b in [true]
+    print(b)
+  for (a, b) in [(1, 2), (3, 4)]
+    print(a + b)
+  for u in [1.0, -2.0]
+    for v in [u, u * 2.0]
+      print(v)
+  for r in [[1, 2], [3]]
+    print(r.len)
+  mut k = 0
+  for z in [k, k + 1]
+    k = 9
+    print(z)
+  print(first(1.0, 5.0, 2.0))
+  print(first(1.0, 5.0, 9.0))

@@ -16,6 +16,8 @@ from emit_stmt import Cx, emit_stmt, save_binding, restore_binding
 # picks const-table entries or linear-memory slots. Those then become
 # literals and fixed offsets, as in Clang's output for the same loops.
 pub const UNROLL_MAX_TRIPS = 64
+# `for x in [a, b, c]` over up to this many values makes no array.
+const LOOSE_VALUES = 4
 pub const UNROLL_BUDGET = 8000
 # What a build that favors small code allows.
 const SMALL_UNROLL_BUDGET = 0
@@ -945,13 +947,22 @@ pub fn emit_for_each(stmt: Node, st: St, cx: Cx)
   let arr_t = if table_gid.len > 0 then Type.Array(element, true) else iter_t
   if is_text
     warn_of_wide_chars(stmt.right(), stmt.name, st.ctx)
-  let arr_local = st.add_local("$arr\{st.locals.len}", arr_t, false, 0)
+  # The values of a short literal, each in a local of its own.
+  let loose = List[i32]()
+  if st.tools.optimize and iter.kind == K.ArrayLit and iter.list.len in 1..=LOOSE_VALUES and element is not Tuple
+    for x in iter.list
+      emit_expr(x, env, st, element)
+      let at = st.add_local("$value\{st.locals.len}", element, false, 0)
+      body.set(at)
+      loose.push(at)
+  let arr_local = if loose.len > 0 then -1 else st.add_local("$arr\{st.locals.len}", arr_t, false, 0)
   let i_local = st.add_local("$i\{st.locals.len}", Type.I32, true, 0)
   if table_gid.len > 0
     body.global_get(table_gid)
-  else
+  elif loose.len == 0
     st.emit(iter)
-  body.set(arr_local)
+  if loose.len == 0
+    body.set(arr_local)
   body.i32(0)
   body.set(i_local)
   let idx_name = index_name(stmt)
@@ -969,20 +980,38 @@ pub fn emit_for_each(stmt: Node, st: St, cx: Cx)
   body.loop()
   st.push_label("loop")
   body.get(i_local)
-  body.get(arr_local)
-  if slice
-    emit_slice_length(st)
-  elif is_text
-    body.call_import("wasm:js-string.length")
+  if loose.len > 0
+    body.i32(loose.len)
   else
-    body.op("array.len")
+    body.get(arr_local)
+    if slice
+      emit_slice_length(st)
+    elif is_text
+      body.call_import("wasm:js-string.length")
+    else
+      body.op("array.len")
   body.op("i32.ge_s")
   body.br_if(1)
   if index_local >= 0
     body.get(i_local)
     body.set(index_local)
-  body.get(arr_local)
-  if slice
+  if arr_local >= 0
+    body.get(arr_local)
+  if loose.len > 0
+    # The first, or if i isn't 0 the second, or if it isn't 1 …
+    for at in loose
+      body.get(at)
+    mut k = loose.len - 2
+    while k >= 0
+      body.get(i_local)
+      if k == 0
+        body.op("i32.eqz")
+      else
+        body.i32(k)
+        body.op("i32.eq")
+      body.select(element)
+      k -= 1
+  elif slice
     body.op("i32.wrap_i64")
     body.get(i_local)
     body.i32(storage_stride(storage))
