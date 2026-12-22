@@ -32,6 +32,7 @@ export const FEATURE_INDY = [
   "fn part(n: i32) -> (i32, i32?)?", "  if n & 3 == 0 then null elif n & 3 == 1 then (n, null) else (n, n ^ 1)", "",
   "fn divmod(a: i32, b: i32) -> (i32, i32)", "  (a / b, a % b)", "",
   "fn scale(x: i32, k: i32 = 3, c: i32 = 1) -> i32", "  x * k + c", "",
+  "fn asked(mut x: i32, g: fn() -> i32, k: i32) -> i32", "  let old = g()", "  let up = fn(n: i32)", "    x = x * 3 + n", "  up(k)", "  [k, 1].to_list().each(up)", "  let now = if g() == old then 1 else 0", "  x += now", "  old ^ x", "",
   // Expanded into its callers, as it takes a lambda: each ? leaves only it.
   "fn tried(one: fn(i32) -> i32?, n, k: i32) -> i32?", "  mut", "    s = 0, i = 0", "  while i < 3", "    i += 1", "    one(i)?", "    if i > 1 and one(n ^ i)? > k", "      s += (if i == 2 then null else Some(k)) ?? one(s)?", "    s ^= i", "  s + n", "",
   // One generic function for numbers and for V, through Ord's > and V.cmp.
@@ -65,6 +66,12 @@ const helpers = {
     return new Map([...m].map(([k, v]) => [k, showList(v)]));
   },
   divmod: (a, b) => [div(a, b), (a % b) | 0],
+  asked: (x, g, k) => {
+    const old = g();
+    for (const n of [k, k, 1]) x = (Math.imul(x, 3) + n) | 0;
+    x = (x + (g() === old ? 1 : 0)) | 0;
+    return [old ^ x, x];
+  },
   tried: (one, n, k) => {
     let s = 0;
     for (let i = 1; i <= 3; i++) {
@@ -224,7 +231,7 @@ export const FEATURE_JS = Object.entries(helpers)
   .join("\n");
 
 // --focus names for these, and what each covers.
-export const FEATURE_AREAS = ["match", "enums", "tuples", "lists", "sets", "catch", "options", "membership"];
+export const FEATURE_AREAS = ["match", "enums", "tuples", "lists", "sets", "catch", "options", "membership", "shared"];
 
 // A scope a lambda's body sees: a lambda cannot capture a tuple.
 export const lambdaScope = (scope, names) => ({ ...scope, tuples: [], ints: [...scope.ints, ...names.map((name) => ({ name, mut: false }))] });
@@ -1161,6 +1168,50 @@ export const featureMethods = {
   },
 
   // A statement from the features above.
+  // Two variables that a loop changes every way there is: in lambdas called
+  // or expanded there, in a swap, through a mut parameter, and in the
+  // condition of a choice, with what the optimizer likes to move around them.
+  sharedStatement(scope, depth) {
+    const [a, b, s, w, up] = ["sa", "sb", "ss", "sw", "up"].map((p) => this.fresh(p));
+    const inner = copyScopeLite(scope);
+    inner.ints = [...inner.ints, ...[a, b, s, w].map((name) => ({ name, mut: false }))];
+    const e = (d = 1) => this.int(inner, d);
+    const x = this.int(scope, 2);
+    const y = this.int(scope, 2);
+    this.line(depth, `mut ${a} = ${x.i}, ${b} = ${y.i}, ${s} = 0, ${w} = 0`, `let ${a} = ${x.j}, ${b} = ${y.j}, ${s} = 0, ${w} = 0;`);
+    const kept = this.chance(0.6);
+    if (kept) {
+      const k = this.fresh("k");
+      const v = this.int(lambdaScope(inner, [k]), 1);
+      this.line(depth, `let ${up} = fn(${k}: i32) -> i32`, `const ${up} = (${k}) => {`);
+      this.line(depth + 1, `${a} = ${a} * 3 + ${k}`, `${a} = (Math.imul(${a}, 3) + ${k}) | 0;`);
+      this.line(depth + 1, v.i, `return ${v.j}; };`);
+    }
+    this.line(depth, `while ${w} < 3`, `while (${w} < 3) {`);
+    this.line(depth + 1, `${w} += 1`, `${w} = (${w} + 1) | 0;`);
+    const n = 2 + this.below(3);
+    for (let i = 0; i < n; i++) {
+      const form = this.below(7);
+      const v = e();
+      if (form === 0) this.line(depth + 1, `${s} = ${s} * 31 + i32(u32(${a}) % 1000)`, `${s} = (Math.imul(${s}, 31) + ((${a} >>> 0) % 1000)) | 0;`);
+      else if (form === 1) this.line(depth + 1, `${s} = ${s} ^ i32(f64(${a}) / 4.0)`, `${s} = ${s} ^ Math.trunc(${a} / 4);`);
+      else if (form === 2) this.line(depth + 1, `(${a}, ${b}) = (${b}, ${a} + ${v.i})`, `[${a}, ${b}] = [${b}, (${a} + ${v.j}) | 0];`);
+      else if (form === 3) {
+        const k = this.fresh("k");
+        this.line(depth + 1, `[1, ${v.i}].to_list().each(fn(${k})`, `for (const ${k} of [1, ${v.j}]) {`);
+        this.line(depth + 2, `${b} += ${k} ^ ${a}`, `${b} = (${b} + (${k} ^ ${a})) | 0; }`);
+        this.line(depth + 1, ")", "");
+      } else if (form === 4) this.line(depth + 1, `${s} += asked(mut ${a}, fn() => ${a} + ${b}, ${v.i})`, `{ const [r, x] = asked(${a}, () => (${a} + ${b}) | 0, ${v.j}); ${a} = x; ${s} = (${s} + r) | 0; }`);
+      else if (kept && form === 5) this.line(depth + 1, `${s} += if ${up}(${v.i}) > ${b} then ${a} else ${b} - ${a}`, `${s} = (${s} + (${up}(${v.j}) > ${b} ? ${a} : (${b} - ${a}) | 0)) | 0;`);
+      else if (kept) this.line(depth + 1, `${b} ^= select(${up}(${v.i}) > 0, ${a}, ${s})`, `{ const c = ${up}(${v.j}) > 0; ${b} = ${b} ^ (c ? ${a} : ${s}); }`);
+      else this.line(depth + 1, `${a} -= ${v.i}`, `${a} = (${a} - ${v.j}) | 0;`);
+    }
+    this.line(depth, "", "}");
+    this.indy.pop();
+    this.line(depth, `print("\\{${s}} \\{${a}} \\{${b}}")`, `print(${s} + " " + ${a} + " " + ${b});`);
+    return true;
+  },
+
   featureStatement(scope, depth, flags) {
     const W = this.featureWeights;
     const nest = depth < 3;
@@ -1168,6 +1219,7 @@ export const featureMethods = {
     const done = this.weighted([
       [W.match * 3, () => this.matchLet(scope, depth, flags)],
       [W.match, () => this.ifLet(scope, depth, flags)],
+      [nest ? W.shared * 2 : 0, () => this.sharedStatement(scope, depth)],
       [nest ? W.enums : 0, () => {
         // A statement match over a plain enum; arms may be missing.
         const x = this.int(scope, 2);
