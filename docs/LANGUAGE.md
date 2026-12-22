@@ -1007,6 +1007,18 @@ fn center(s: Shape) -> Point?
 
 An arm can add a condition with `if`: `n if n < 0 => "negative"`. The arm only matches when its pattern fits and the condition is `true`.
 
+A const's name stands for its value, also as an end of a range. It must start with a capital letter or name its module, as in `keys.UP`, since any other name takes the value and names it:
+
+```text
+const SPACE = ' ', LOW = 'a', HIGH = 'z'
+
+fn kind(c: i32) -> string
+  match c
+    SPACE => "space"
+    LOW..=HIGH => "letter"
+    other => "code \{other}"
+```
+
 A tuple pattern holds one pattern per value, and can hold any pattern: a number, a range, a name, `_`, a variant, another tuple. Matching a tuple made on the spot tests two values at once:
 
 ```text

@@ -69,6 +69,7 @@ pub enum K
   PBool
   PString
   PInt
+  # list: the two ends, while one is still a const's name.
   PRange
   PTuple
   # list: the patterns; raw: how many are before the `..`, or -1; name: what
@@ -510,6 +511,10 @@ pub fn pattern_node(p: Pattern) -> Node
       let n = make(K.PRange, 0)
       n.raw = lo
       n.raw2 = hi
+      n.flag = inclusive
+      return n
+    Between(lo, hi, inclusive, s)
+      let n = with_list(make(K.PRange, s), [pattern_node(lo), pattern_node(hi)])
       n.flag = inclusive
       return n
     Tuple(elements, s) => return with_list(make(K.PTuple, s), pattern_nodes(elements))

@@ -1205,6 +1205,26 @@ fn Parser.pattern_number(self) -> i64?
   let n = self.expect(Kind.INT, "expected a match pattern: a number, a range, true, false, a string, [a, b], or _")?
   sign * self.t.value[n]
 
+# A range from lo, once at its `..`. An end can be a const's name.
+fn Parser.parse_range_pattern(self, lo: Pattern, at: i32) -> Pattern?
+  let inclusive = self.kind(self.advance()) == Kind.DOTDOTEQ
+  if not self.at(Kind.IDENT)
+    let hi = self.pattern_number()?
+    if let Int(first) = lo
+      return Pattern.Range(first, hi, inclusive)
+    return Pattern.Between(lo, Pattern.Int(hi), inclusive, self.span(at))
+  let name = self.pos
+  let path = self.parse_path()?
+  Pattern.Between(lo, Pattern.Variant(path, null, null, self.span(name)), inclusive, self.span(at))
+
+# A name, or a module's: m.LIMIT.
+fn Parser.parse_path(self) -> string?
+  mut path = self.name(self.advance())
+  while self.at(Kind.DOT)
+    self.advance()
+    path = path + "." + self.name(self.expect(Kind.IDENT, "expected variant name")?)
+  path
+
 # A name in a tuple or variant pattern that binds the value there.
 fn Parser.at_binding(self) -> bool
   self.at(Kind.IDENT) and self.kind(self.pos + 1) in [Kind.COMMA, Kind.RPAREN, Kind.RBRACK] and not starts_capital(self.name(self.pos))
@@ -1264,9 +1284,7 @@ fn Parser.parse_pattern_here(self) -> Pattern?
   if kind in [Kind.INT, Kind.MINUS]
     let lo = self.pattern_number()?
     if self.at(Kind.DOTDOT) or self.at(Kind.DOTDOTEQ)
-      let inclusive = self.kind(self.advance()) == Kind.DOTDOTEQ
-      let hi = self.pattern_number()?
-      return Pattern.Range(lo, hi, inclusive)
+      return self.parse_range_pattern(Pattern.Int(lo), k)
     return Pattern.Int(lo)
   if kind == Kind.LPAREN
     # (x, 0): a tuple, each value against a pattern of its own; a name binds one.
@@ -1284,12 +1302,11 @@ fn Parser.parse_pattern_here(self) -> Pattern?
   if kind == Kind.LBRACK
     return self.parse_list_pattern()
   if kind == Kind.IDENT
-    # An enum variant, optionally with names for its fields.
-    let name = self.advance()
-    mut path = self.name(name)
-    while self.at(Kind.DOT)
-      self.advance()
-      path = path + "." + self.name(self.expect(Kind.IDENT, "expected variant name")?)
+    # An enum variant, optionally with names for its fields, or a const.
+    let name = self.pos
+    let path = self.parse_path()?
+    if self.at(Kind.DOTDOT) or self.at(Kind.DOTDOTEQ)
+      return self.parse_range_pattern(Pattern.Variant(path, null, null, self.span(name)), k)
     if not self.at(Kind.LPAREN)
       return Pattern.Variant(path, null, null, self.span(name))
     self.advance()

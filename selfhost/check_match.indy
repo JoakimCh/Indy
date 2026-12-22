@@ -178,6 +178,15 @@ fn check_pattern(p: Node, subject: Type, ctx: Ctx, span: Span)
     PRange
       if not is_int(subject)
         pattern_fail("range", p, subject, span)
+      for i, end in p.list
+        check_pattern(end, subject, ctx, span_or(p.span, span))
+        if end.kind != K.PInt
+          err("a range goes from one number to another; '\{end.name}' is not a const", span_or(end.span, span))
+        if i == 0
+          p.raw = end.raw
+        else
+          p.raw2 = end.raw
+      p.list.clear()
     PBool
       if subject != Type.Bool
         pattern_fail("true/false", p, subject, span)
@@ -187,8 +196,14 @@ fn check_pattern(p: Node, subject: Type, ctx: Ctx, span: Span)
     PVariant
       if p.raw == 1 and enum_of(subject, ctx) == null
         err("is asks which variant an enum value is, not \{type_name(subject)}", span_or(p.span, span))
+      if takes_const(p, subject, ctx, span)
+        return
       if enum_of(subject, ctx) == null and p.names == null and not p.name.contains(".")
         # A plain name matches anything and names the value.
+        if not starts_small(p.name) and p.name.at(0) != '_'
+          err("there is no const '\{p.name}'; a name for any value starts with a small letter", span_or(p.span, span))
+        if ctx.lookup(p.name) is Const
+          ctx.warn("'\{p.name}' takes any value here, and hides the const; a const in a pattern starts with a capital letter", span_or(p.span, span))
         p.kind = K.PBind
         return
       if other_name(p, subject, ctx)
@@ -216,6 +231,41 @@ fn check_pattern(p: Node, subject: Type, ctx: Ctx, span: Span)
         check_pattern(q, element, ctx, span)
       names_once(p, span)
     _ => err("unknown pattern", span)
+
+# A const's name in a pattern stands for its value, when it starts with a
+# capital letter or names its module: p becomes that value.
+fn takes_const(p: Node, subject: Type, ctx: Ctx, span: Span) -> bool
+  if p.names != null or p.flag2 or p.raw == 1 or enum_of(subject, ctx) != null
+    return false
+  let at = span_or(p.span, span)
+  let (prefix, name) = split_last(p.name)
+  let hit = if prefix.len == 0
+    if starts_small(name) then Hit.NoHit else ctx.lookup(name)
+  elif let mod = ctx.modules.find(prefix)
+    visible_member(mod, name, ctx, at)
+  else
+    Hit.NoHit
+  let Const(c) = hit else return false
+  if not type_equals(c.ty, subject)
+    err("'\{p.name}' is \{type_name(c.ty)}, and this matches \{type_name(subject)}", at)
+  match c.init
+    Int(value, _, _)
+      p.kind = K.PInt
+      p.raw = value
+    Unary("-", Int(value, _, _), _)
+      p.kind = K.PInt
+      p.raw = 0 - value
+    Bool(value, _)
+      p.kind = K.PBool
+      p.flag = value
+    Str([Text(value)], _)
+      p.kind = K.PString
+      p.text = value
+    Str([], _)
+      p.kind = K.PString
+      p.text = ""
+    _ => err("'\{p.name}' is \{type_name(c.ty)}, which a pattern cannot name; test it with if", at)
+  true
 
 # A plain name in a match on an enum that is not a variant's: it matches
 # anything too. Where variants are written in small letters it may as well be
