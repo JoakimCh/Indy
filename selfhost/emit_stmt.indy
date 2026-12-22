@@ -19,7 +19,6 @@ from emit_expr import *
 from emit_enums import emit_arm_test, emit_jump_match, jump_table, with_arm, with_tested_arm
 from emit_loops import (
   emit_for_each, emit_for_range, emit_plain_while, emit_rotated_while,
-  hoist_while_invariants,
 )
 from emit_memory import (
   const_value, index_range, emit_mem_view_addr, emit_mem_view_store, emit_view_load_at,
@@ -508,11 +507,9 @@ fn emit_stmt_code(stmt: Node, st: St, cx: Cx) -> bool
     IfLet => return emit_if_let(stmt, st, cx)
     While
       check_label(stmt, st)
-      let hoisted = if tools.optimize then hoist_while_invariants(stmt, st) else List[i32]()
       if st.ty(stmt.cond()) != Type.Bool
         err("while condition must be bool", stmt.cond().span)
       let l = if tools.optimize then emit_rotated_while(stmt, st, cx) else emit_plain_while(stmt, st, cx)
-      forget(hoisted, st)
       return stmt.cond().kind == K.BoolLit and stmt.cond().flag and not l.has_break
     For
       check_label(stmt, st)
@@ -535,10 +532,6 @@ fn warn_of_lost_value(e: Node, written: K, t: Type, ctx: Ctx)
     Binary, In, Unary, Ident, Member, Index, SliceRange, IntLit, FloatLit, BoolLit, StringLit, Interp, ArrayLit, TupleLit, Lambda, StructNew
       ctx.warn(if written == K.Binary and e.op == "==" then "this comparison does nothing; to store a value, write =" else "this value is not used", e.span)
     _ => return
-
-fn forget(hoisted: List[i32], st: St)
-  for id in hoisted
-    st.hoisted.remove(id)
 
 fn emit_let(stmt: Node, st: St, cx: Cx)
   let env = st.env

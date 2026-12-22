@@ -1,0 +1,91 @@
+# A conversion of a name in a loop may be worked out before it only when
+# nothing in the loop gives the name another value, however that is written.
+
+fn lambda_inlined() -> u32
+  mut v = 7, n = 0, s: u32 = 0
+  while n < 3
+    n += 1
+    s = s * 100 + u32(v)
+    [1, 2].to_list().each(fn(k)
+      v += k
+    )
+  s
+
+fn lambda_called() -> f64
+  mut v = 7, n = 0, s = 0.0
+  while n < 3
+    n += 1
+    s = s * 100.0 + f64(v)
+    let bump = fn()
+      v += 1
+    bump()
+    bump()
+  s
+
+fn lambda_from_outside() -> f64
+  mut v = 7, n = 0, s = 0.0
+  let bump = fn()
+    v += 1
+  while n < 3
+    n += 1
+    s = s * 100.0 + f64(v)
+    bump()
+  s
+
+fn swapped() -> f64
+  mut a = 1, b = 2, n = 0, s = 0.0
+  while n < 4
+    n += 1
+    s = s * 100.0 + f64(a)
+    (a, b) = (b, a + b)
+  s
+
+fn two(n: i32) -> (i32, i32) => (n * 2, n * 3)
+
+fn hidden_by_a_tuple() -> f64
+  let a = 50
+  mut n = 0, s = 0.0
+  while n < 3
+    n += 1
+    s = s * 100.0 + f64(a)
+    let (a, b) = two(n)
+    s = s * 100.0 + f64(a) + f64(b)
+  s
+
+fn hidden_by_a_parameter() -> f64
+  let x = 50
+  mut n = 0, s = 0.0
+  while n < 4
+    n += 1
+    s = s * 7.0 + [n, 2].to_list().map(fn(x) => f64(x))[0]
+  s + f64(x)
+
+fn nested(n: i32, k: i64) -> f64
+  mut s = 0.0
+  for i in 0..n
+    for j in 0..n
+      s += f64(i) * f64(n) + f64(j) * f64(k) + f64(f32(k))
+      if i == j
+        continue
+      s -= f64(u32(n))
+  s
+
+fn set_after(n: i32) -> f64
+  mut s = 0.0, k = 3
+  for i in 0..n
+    mut j = 0
+    while j < 2
+      s = s * 2.0 + f64(k)
+      j += 1
+    k += i
+  s
+
+fn main()
+  print(lambda_inlined())
+  print(lambda_called())
+  print(lambda_from_outside())
+  print(swapped())
+  print(hidden_by_a_tuple())
+  print(hidden_by_a_parameter())
+  print(nested(5, 3))
+  print(set_after(5))

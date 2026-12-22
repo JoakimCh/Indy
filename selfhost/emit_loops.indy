@@ -1,9 +1,9 @@
 # Wasm for loops: while, for over ranges, arrays, slices, strings, Lists,
-# Maps and Sets, with hoisting and unrolling.
+# Maps and Sets, with unrolling.
 from ast import Span
 from types import Type, type_name, conversion_hint, is_linear_view, storage_stride, storage_value_type
 from node import Node, K, make
-from ctx import Env, Ctx, err
+from ctx import Ctx, err
 from check import enum_of, index_method, option_arg, no_value_hint
 from check_expr import is_wide_char, WIDE_CHAR
 from rewrite import become_method_call, member, bool_lit
@@ -34,21 +34,6 @@ fn children(x: Node) -> List[Node]
   out.extend(x.list2)
   out
 
-# Names passed as `mut name` anywhere inside n, and those a block used as a
-# value sets.
-fn collect_mut_args(n: Node?, out: Set[string])
-  let Some(x) = n else return
-  if x.kind == K.IfExpr
-    for b in [x.b, x.c]
-      if let y = b and y.kind == K.Block
-        collect_assigned_here(y.list, out)
-  elif x.kind == K.Arm and let y = x.b and y.kind == K.Block
-    collect_assigned_here(y.list, out)
-  if x.kind == K.MutArg and x.target().kind == K.Ident
-    out.add(x.target().name)
-  for y in children(x)
-    collect_mut_args(y, out)
-
 # The statements of a block, or of the one statement an else holds.
 fn stmts_of(n: Node?) -> List[Node]
   let Some(x) = n else return []
@@ -62,118 +47,6 @@ fn then_block(s: Node) -> Node? => if s.kind in [K.If, K.IfLet] then s.b else nu
 fn else_block(s: Node) -> Node? => if s.kind in [K.If, K.IfLet] then s.c else null
 
 fn loop_body(s: Node) -> Node? => if s.kind in [K.While, K.For] then s.b else null
-
-pub fn collect_assigned(stmts: List[Node], out: Set[string])
-  for s in stmts
-    collect_mut_args(s, out)
-  collect_assigned_here(stmts, out)
-
-fn collect_assigned_here(stmts: List[Node], out: Set[string])
-  for s in stmts
-    if s.kind == K.Let and s.name.len > 0
-      out.add(s.name)
-    if s.kind in [K.Assign, K.Update] and s.target().kind == K.Ident
-      out.add(s.target().name)
-    if let b = loop_body(s)
-      collect_assigned_here(b.list, out)
-    if let b = then_block(s)
-      collect_assigned_here(b.list, out)
-    if let b = else_block(s)
-      collect_assigned_here(stmts_of(b), out)
-    if s.kind == K.Match
-      for arm in s.list
-        collect_assigned_here(stmts_of(arm.c), out)
-
-fn Env.expr_is_invariant(self, e: Node, assigned: Set[string]) -> bool
-  if e.kind in [K.IntLit, K.FloatLit]
-    return true
-  if e.kind != K.Ident or assigned.has(e.name)
-    return false
-  # Calls in the loop can change globals. Only locals and constants are safe.
-  match self.lookup(e.name)
-    Local, Const(_) => true
-    _ => false
-
-struct Hoisting
-  assigned: Set[string]
-  temps: Map[string, i32] = Map()
-  hoisted: List[i32] = []
-
-# The parts of an expression to look for hoistable reads in.
-fn hoist_parts(e: Node) -> List[Node]
-  let out = List[Node]()
-  let add = fn(n: Node?)
-    if let x = n
-      out.push(x)
-  match e.kind
-    Binary, Index
-      add(e.a)
-      add(e.b)
-    Unary, Try, Member, SliceRange, FieldAt, IfExpr, ArrayNew, In, LabeledArg, SpreadArg, Lambda => add(e.a)
-    _ => pass
-  out
-
-fn hoist_expr(e: Node?, h: Hoisting, st: St)
-  let Some(expr) = e else return
-  let env = st.env
-  if expr.kind == K.Call and expr.callee().kind == K.Ident and not h.assigned.has(expr.callee().name)
-    if let Func(f) = env.lookup(expr.callee().name)
-      let args = expr.args()
-      let all = args.all(fn(a) => env.expr_is_invariant(a, h.assigned))
-      if f.convert != null and args.len == 1 and all
-        let t = env.type_of(expr)
-        let arg = args[0]
-        let key = "\{f.name}:\{arg.kind}:\{arg.name}:\{arg.raw}:\{arg.num}"
-        # The same expression may be emitted again, in a loop copied out by
-        # unrolling: a temp from an earlier copy holds an old value.
-        st.hoisted.remove(expr.id)
-        let idx = if let known = h.temps.find(key)
-          known
-        else
-          let made = st.add_local("$hoist\{st.locals.len}", t, false, 0)
-          emit_expr(expr, env, st, t)
-          st.body.set(made)
-          h.temps[key] = made
-          made
-        st.hoisted[expr.id] = idx
-        h.hoisted.push(expr.id)
-        return
-  for part in hoist_parts(expr)
-    hoist_expr(part, h, st)
-  if expr.kind in [K.Call, K.StructNew]
-    for a in expr.list
-      hoist_expr(if a.kind == K.LabeledArg then a.a else Some(a), h, st)
-  if expr.kind in [K.ArrayLit, K.TupleLit]
-    for x in expr.list
-      hoist_expr(x, h, st)
-
-# The expressions of a statement itself, not of the blocks in it.
-fn stmt_parts(s: Node) -> List[Node]
-  let out = List[Node]()
-  match s.kind
-    ExprStmt, Let, Return, If, IfLet, Match
-      if let x = s.a
-        out.push(x)
-    Assign, Update
-      if let x = s.b
-        out.push(x)
-    _ => pass
-  out
-
-# Gives the ids of the expressions hoisted, to forget once the loop is
-# emitted.
-pub fn hoist_while_invariants(stmt: Node, st: St) -> List[i32]
-  let assigned = Set[string]()
-  let block = stmt.b.unwrap()
-  collect_assigned(block.list, assigned)
-  let h = Hoisting(assigned)
-  hoist_expr(stmt.cond(), h, st)
-  for s in block.list
-    if s.kind in [K.While, K.For]
-      continue
-    for part in stmt_parts(s)
-      hoist_expr(part, h, st)
-  h.hoisted
 
 pub fn emit_plain_while(stmt: Node, st: St, cx: Cx) -> LoopInfo
   let body = st.body
@@ -274,10 +147,6 @@ fn slice_range_of(stmt: Node, st: St) -> SliceFacts?
     return null
   let name = length.object().name
   if name == stmt.name or not is_slice(st.env.types.find(name)) or (st.mutable_locals.find(name) ?? false)
-    return null
-  let assigned = Set[string]()
-  collect_assigned(stmt.b.unwrap().list, assigned)
-  if assigned.has(stmt.name)
     return null
   let stride = if adjusts and end.op == "/" then adj else 1
   let max_offset = if adjusts and end.op == "/" then stride - 1 else adj
@@ -421,10 +290,6 @@ fn try_unroll_range(stmt: Node, st: St, cx: Cx) -> bool
   let block = stmt.b.unwrap()
   if exits_loop(block, null)
     return false
-  let assigned = Set[string]()
-  collect_assigned(block.list, assigned)
-  if assigned.has(stmt.name)
-    return false
   let budget = if st.tools.small then SMALL_UNROLL_BUDGET else UNROLL_BUDGET
   if ast_size(block, st, Set()) * i64(trips) > i64(budget)
     return false
@@ -473,12 +338,8 @@ pub fn emit_for_range(stmt: Node, st: St, cx: Cx)
   body.set(idx)
   let rotate = st.tools.optimize
   if rotate and non_negative(start, env, st)
-    # The counter runs from start up to end, so it stays non-negative
-    # unless the body assigns it.
-    let assigned = Set[string]()
-    collect_assigned(stmt.b.unwrap().list, assigned)
-    if not assigned.has(stmt.name)
-      st.non_neg_locals.add(idx)
+    # The counter runs from start up to end, so it stays non-negative.
+    st.non_neg_locals.add(idx)
   # A counter between two constants stays between them: K[i] needs no check.
   if let first = const_value(start, env, st) and let last = const_value(end, env, st) and first < last
     st.range_locals[idx] = Range(first, last - 1)
@@ -630,10 +491,8 @@ fn emit_stepped_range(stmt: Node, st: St, cx: Cx, step: i64)
   env.types[stmt.name] = Type.I32
   body.set(idx)
   if st.tools.optimize
-    let assigned = Set[string]()
-    collect_assigned(stmt.b.unwrap().list, assigned)
     let bound = if up then start else end
-    if not assigned.has(stmt.name) and non_negative(bound, env, st)
+    if non_negative(bound, env, st)
       st.non_neg_locals.add(idx)
   body.block(null)
   st.push_label()

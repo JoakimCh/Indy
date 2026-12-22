@@ -354,6 +354,70 @@ fn strength_reduce(f: Func)
     i += 1
   f.body = out
 
+# ---- Conversions out of loops
+#
+# f64(n) in a loop that never sets n is worked out once, before the
+# outermost loop that can do without.
+
+fn is_costly_conversion(op: i32) -> bool
+  op in [OP_F32_CONVERT_I32_S, OP_F32_CONVERT_I32_U, OP_F32_CONVERT_I64_S, OP_F32_CONVERT_I64_U, OP_F64_CONVERT_I32_S, OP_F64_CONVERT_I32_U, OP_F64_CONVERT_I64_S, OP_F64_CONVERT_I64_U]
+
+fn hoist_conversions(f: Func)
+  let body = f.body
+  if not has_loop(body) or not body.any(fn(ins) => is_costly_conversion(ins.op))
+    return
+  # Where each local is last set, by what is before: a loop sets n when one
+  # of n's sets is inside it.
+  let sets = Map[i32, List[i32]]()
+  let ends = Map[i32, i32]()
+  let open = List[i32]()
+  for i, ins in body
+    if ins.op in [OP_BLOCK, OP_LOOP, OP_IF, OP_TRY_TABLE]
+      open.push(i)
+    elif ins.op == OP_END and open.len > 0
+      ends[open.pop()] = i
+    elif ins.op in [OP_LOCAL_SET, OP_LOCAL_TEE]
+      if not sets.has(ins.a)
+        sets[ins.a] = List()
+      sets[ins.a].push(i)
+  # What goes before each loop, the local a loop has for a conversion, and
+  # where that local is read instead.
+  let before = Map[i32, List[Ins]]()
+  let made = Map[(i32, i32, i32), i32]()
+  let reads = Map[i32, i32]()
+  let loops = List[i32]()
+  for i, ins in body
+    while loops.len > 0 and ends[loops[loops.len - 1]] < i
+      loops.pop()
+    if ins.op == OP_LOOP
+      loops.push(i)
+    if ins.op != OP_LOCAL_GET or loops.len == 0 or not is_costly_conversion(op_at(body, i + 1))
+      continue
+    let conversion = body[i + 1]
+    let set_at = sets.find(ins.a) ?? List[i32]()
+    let outermost = loops.find(fn(start) => not set_at.any(fn(at) => at > start and at < ends[start]))
+    let Some(start) = outermost else continue
+    let key = (start, ins.a, conversion.op)
+    if not made.has(key)
+      made[key] = f.all_locals.len
+      let t = if conversion.op < OP_F64_CONVERT_I32_S then Type.F32 else Type.F64
+      f.all_locals.push(Local("$hoist\{made[key]}", t))
+      if not before.has(start)
+        before[start] = List()
+      before[start].extend([ins, conversion, Ins(OP_LOCAL_SET, made[key])])
+    reads[i] = made[key]
+  if made.len == 0
+    return
+  let out = List[Ins]()
+  for i, ins in body
+    if let more = before.find(i)
+      out.extend(more)
+    if let local = reads.find(i)
+      out.push(Ins(OP_LOCAL_GET, local))
+    elif not reads.has(i - 1)
+      out.push(ins)
+  f.body = out
+
 # ---- Scalar replacement
 #
 # Structs that never leave the function become locals, one per field. A
@@ -800,6 +864,8 @@ pub fn optimize_functions(functions: List[Func], heap_types: List[HeapType], imp
     scalar_replace(f, heap_types)
   for f in open
     strength_reduce(f)
+    if not small
+      hoist_conversions(f)
   for f in open
     cleanup_function(f, true, true)
   # Once cleanup has put each returned struct.new right before its return.
