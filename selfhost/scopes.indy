@@ -34,7 +34,7 @@ fn names_from(source: string, line: i32, col: i32, out: List[Written])
     if kind != Kind.IDENT
       continue
     let after_dot = k > 0 and t.kind[k - 1] == Kind.DOT
-    let qualifier = if after_dot and k > 1 and t.kind[k - 2] == Kind.IDENT then Some(t.name(k - 2)) else None
+    let qualifier = if after_dot and k > 1 and t.kind[k - 2] == Kind.IDENT then Some(t.name(k - 2)) else null
     out.push(Written(t.name(k), line + t.line[k] - 1, if t.line[k] == 1 then col + t.col[k] - 1 else t.col[k], after_dot, qualifier))
 
 pub fn names_of(source: string) -> List[Written]

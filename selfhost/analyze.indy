@@ -31,7 +31,7 @@ pub struct ConstInfo
   is_pub: bool
   module_name: string
   # A const array of numbers: an immutable global.
-  table: ConstTable? = None
+  table: ConstTable? = null
   table_gid: string = ""
 
 pub struct VarInfo
@@ -44,7 +44,7 @@ pub struct VarInfo
   module_name: string
   literal: Literal
   # Held as a nullable reference until its init runs, and checked on read.
-  store_type: Type? = None
+  store_type: Type? = null
   non_null_read: bool = false
 
 pub struct MemInfo
@@ -74,7 +74,7 @@ pub struct Analysis
   tables: Tables
   funcs: Map[string, FuncInfo] = Map()
   consts: Map[string, ConstInfo] = Map()
-  main_memory: MemInfo? = None
+  main_memory: MemInfo? = null
   memories: Map[string, MemInfo] = Map()
   modules: Map[string, ModuleInfo] = Map()
   global_names: GlobalNames = GlobalNames()
@@ -91,7 +91,7 @@ pub fn Analysis.failed(self) -> bool
   self.tables.failed()
 
 pub fn Analysis.resolve(self, t: ast.Type, mod_name: string) -> Type
-  self.tables.resolve(t, mod_name, None)
+  self.tables.resolve(t, mod_name, null)
 
 fn short_of(short: string, name: string) -> string
   if short.len > 0 then short else name
@@ -240,7 +240,7 @@ fn Analysis.resolve_fields(self)
 struct ConstFolding
   a: Analysis
   list: List[ConstDef]
-  folder: Folder = Folder(fn(e) => None)
+  folder: Folder = Folder(fn(e) => null)
   done: Map[i32, Folded] = Map()
   active: Set[i32] = Set()
 
@@ -253,20 +253,20 @@ fn ConstFolding.fold_const(self, i: i32) -> Folded?
   let c = self.list[i]
   if self.active.has(i)
     self.folder.fail("const '\{short_of(c.short_name, c.name)}' depends on itself", c.span)
-    return None
+    return null
   if c.init is ArrayLit
-    return None
+    return null
   self.active.add(i)
-  let annotated = if let t = c.ty then self.a.resolve(t, c.module_name) else None
+  let annotated = if let t = c.ty then self.a.resolve(t, c.module_name) else null
   let saved = self.folder.lookup
   self.folder.lookup = self.lookup_from(c.module_name)
   let (folded, _) = self.folder.fold(c.init, annotated, true)
   self.folder.lookup = saved
   if self.folder.failed()
-    return None
+    return null
   if let t = annotated and not is_assignable(folded.ty, t)
     self.folder.fail("const type \{type_name(t)} != init \{type_name(folded.ty)}", c.span)
-    return None
+    return null
   let result = Folded(annotated ?? folded.ty, folded.value, folded.literal)
   self.active.remove(i)
   self.done[i] = result
@@ -294,7 +294,7 @@ fn ConstFolding.lookup(self, expr: Expr, mod_name: string) -> Folded?
             break
     _ => pass
   if found < 0
-    return None
+    return null
   self.fold_const(found)
 
 fn ConstFolding.global_const(self, name: string) -> i32
@@ -327,12 +327,12 @@ fn Analysis.add_consts(self, program: Program, folding: ConstFolding)
       return
     if self.consts.has(c.name)
       self.fail("duplicate const '\{c.name}'", c.span)
-    let annotated = if let t = c.ty then self.resolve(t, c.module_name) else None
-    mut table: ConstTable? = None
+    let annotated = if let t = c.ty then self.resolve(t, c.module_name) else null
+    mut table: ConstTable? = null
     mut init = c.init
     mut init_type = Type.I32
     if let ArrayLit(elements, span) = c.init
-      let element_want = if let t = annotated then (if let Array(e, _) = t then e else None) else None
+      let element_want = if let t = annotated then (if let Array(e, _) = t then e else null) else null
       let folded = List[Expr]()
       for e in elements
         let (_, node) = folding.fold(e, element_want, c.module_name, false)
@@ -376,7 +376,7 @@ fn Analysis.const_table(self, init: Expr, annotated: Type?, span: Span) -> Const
     if elements.len == 0
       self.fail("empty const array needs a type", span)
       return ConstTable(Type.I32, Type.I32, [])
-    element = self.type_of_const_init(elements[0], None)
+    element = self.type_of_const_init(elements[0], null)
   if not is_numeric(element)
     self.fail("const arrays hold number literals, not \{type_name(element)}", span)
   if elements.len > 10000
@@ -474,7 +474,7 @@ pub fn is_reserved_global(name: string) -> bool
 # function, builds a struct or array, or is null. Mistakes in a const
 # expression, such as dividing by zero, are still reported.
 fn Analysis.needs_runtime_init(self, v: VarDef, folding: ConstFolding) -> bool
-  let annotated = if let t = v.ty then self.resolve(t, v.module_name) else None
+  let annotated = if let t = v.ty then self.resolve(t, v.module_name) else null
   if annotated != null and v.init is Null
     return true
   folding.fold(v.init, annotated, v.module_name, false)
@@ -490,12 +490,12 @@ fn Analysis.needs_runtime_init(self, v: VarDef, folding: ConstFolding) -> bool
 # The type of a global's init that is a tuple of consts, or None.
 fn tuple_of_consts(v: VarDef, folding: ConstFolding) -> Type?
   if v.init is TupleLit
-    let (folded, _) = folding.fold(v.init, None, v.module_name, true)
+    let (folded, _) = folding.fold(v.init, null, v.module_name, true)
     if folding.folder.failed()
       folding.folder.error = ""
-      return None
+      return null
     return folded.ty
-  None
+  null
 
 struct Runtime
   inferred: List[Type?] = List[Type?]()
@@ -508,7 +508,7 @@ fn Analysis.runtime_inits(self, program: Program, folding: ConstFolding) -> Runt
   let r = Runtime()
   mut count = 0
   for v in program.vars
-    r.inferred.push(None)
+    r.inferred.push(null)
     r.init.push(false)
   for i, v in program.vars
     if self.failed()
@@ -524,11 +524,11 @@ fn Analysis.runtime_inits(self, program: Program, folding: ConstFolding) -> Runt
         let short = short_of(v.short_name, v.name)
         self.fail("write the type of '\{short}', which starts from a computed value: mut \{short}: Type = ...", v.span)
         return r
-    let target = if v.global_ns then Expr.GlobalRef(v.short_name, v.span) else Expr.Ident(short_of(v.short_name, v.name), None, v.span)
+    let target = if v.global_ns then Expr.GlobalRef(v.short_name, v.span) else Expr.Ident(short_of(v.short_name, v.name), null, v.span)
     let name = "$init.\{count}"
     count += 1
     let body = Block([Stmt.Assign(target, v.init, v.span)], v.span)
-    let f = FnDef(name, name, None, [], None, body, v.span, module_name: v.module_name, global_init: true)
+    let f = FnDef(name, name, null, [], null, body, v.span, module_name: v.module_name, global_init: true)
     r.init[i] = true
     program.funcs.push(f)
   r
@@ -820,8 +820,8 @@ fn Analysis.add_generics(self, program: Program)
     params.extend(f.type_params ?? [])
     let ps = List[ParamInfo]()
     for p in f.params
-      ps.push(ParamInfo(p.name, None, p.mutable, p.ty))
-    let info = FuncInfo(f.name, ps, None, node: f, generic: true, type_params: params, short_name: label, module_name: f.module_name, is_pub: f.is_pub, method_of: f.method_of, inline: f.is_inline)
+      ps.push(ParamInfo(p.name, null, p.mutable, p.ty))
+    let info = FuncInfo(f.name, ps, null, node: f, generic: true, type_params: params, short_name: label, module_name: f.module_name, is_pub: f.is_pub, method_of: f.method_of, inline: f.is_inline)
     if f.owner_params != null or f.method_of != null
       # fn Stack[T].push, or fn Parser.fail[T]: a method of a plain struct
       # with type parameters of its own.
@@ -869,12 +869,12 @@ fn Analysis.add_function(self, f: FnDef)
   for p in f.params
     if not names.add(p.name)
       self.fail("duplicate parameter '\{p.name}'", p.span)
-    let t = if let written = p.ty then self.tables.resolve(written, mod_name, None) else Type.I32
+    let t = if let written = p.ty then self.tables.resolve(written, mod_name, null) else Type.I32
     if p.mutable and t is Tuple
       self.fail("a mut parameter cannot be a tuple; return the new tuple instead", p.span)
     params.push(ParamInfo(p.name, t, p.mutable))
   let has_mut = params.any(.mutable)
-  let ret = if let r = f.result then self.tables.resolve(r, mod_name, None) else Type.Void
+  let ret = if let r = f.result then self.tables.resolve(r, mod_name, null) else Type.Void
   let exported = f.exported or f.short_name == "main" or f.name == "main"
   if has_mut and (exported or f.is_extern)
     self.fail("\{if f.is_extern then "extern" else "exported"} fn '\{label}' cannot take mut parameters", f.span)
@@ -979,7 +979,7 @@ fn Analysis.add_vars(self, program: Program, folding: ConstFolding, runtime: Run
     if self.failed()
       return
     let annotated = if let t = v.ty then self.resolve(t, v.module_name) else runtime.inferred[i]
-    mut folded: (Folded, Expr)? = None
+    mut folded: (Folded, Expr)? = null
     if not runtime.init[i]
       folded = folding.fold(v.init, annotated, v.module_name, false)
       folding.raise()

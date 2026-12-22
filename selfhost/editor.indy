@@ -114,7 +114,7 @@ fn Outline.items(self, items: Items, pre: string)
     self.add(if method then short else pre + short, if method then "method" else "function", f.method_of, fn_signature(f), self.comment(f.span), f.span, f.is_pub, method)
   for s in items.structs
     let short = s.name
-    self.add(pre + short, struct_kind(s), None, struct_signature(s), self.comment(s.span), s.span, s.is_pub, false)
+    self.add(pre + short, struct_kind(s), null, struct_signature(s), self.comment(s.span), s.span, s.is_pub, false)
     if s.variants == null and s.methods == null
       for f in s.fields
         if not f.name.starts_with("_")
@@ -123,11 +123,11 @@ fn Outline.items(self, items: Items, pre: string)
       let types = v.fields.map(fn(f) => type_text(f.ty)).join(", ")
       self.add(v.name, "variant", short, "\{short}.\{v.name}\{if v.fields.len > 0 then "(\{types})" else ""}", "", v.span, s.is_pub, true)
   for a in items.aliases
-    self.add(pre + a.name, "type", None, "type \{a.name} = \{type_text(a.ty)}", self.comment(a.span), a.span, true, false)
+    self.add(pre + a.name, "type", null, "type \{a.name} = \{type_text(a.ty)}", self.comment(a.span), a.span, true, false)
   for c in items.consts
-    self.add(pre + c.name, "const", None, "const \{c.name}\{typed(c.ty)}", self.comment(c.span), c.span, c.is_pub, false)
+    self.add(pre + c.name, "const", null, "const \{c.name}\{typed(c.ty)}", self.comment(c.span), c.span, c.is_pub, false)
   for v in items.vars
-    self.add(pre + v.name, "variable", None, "mut \{v.name}\{typed(v.ty)}", self.comment(v.span), v.span, v.is_pub, false)
+    self.add(pre + v.name, "variable", null, "mut \{v.name}\{typed(v.ty)}", self.comment(v.span), v.span, v.is_pub, false)
 
 # { complete, symbols: [...], imports: [{ name, alias, names }] } for a
 # source. With a mistake in it, complete is false, and its other items are
@@ -138,7 +138,7 @@ pub fn outline(source: string) -> string
   let o = Outline(source.replace("\r\n", "\n").replace("\r", "\n").split("\n").to_list())
   o.items(items, "")
   for m in items.modules
-    o.add(m.name, "module", None, "module \{m.name}", "", m.span, true, false)
+    o.add(m.name, "module", null, "module \{m.name}", "", m.span, true, false)
     o.items(m.items, m.name + ".")
   let imports = items.imports.map(fn(i) => "{\"name\":\{json_string(i.name)},\"alias\":\{json_string(i.alias)},\"names\":[\{(i.names ?? []).map(fn(n) => json_string(n)).join(",")}],\"all\":\{i.all}}")
   "{\"complete\":\{parsed.items != null},\"symbols\":[\{o.out.join(",")}],\"imports\":[\{imports.join(",")}]}"

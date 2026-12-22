@@ -99,7 +99,7 @@ pub fn Tools.helper(self, name: string, params: List[Type], ret: Type, sig_key: 
   if self.generated.has(name)
     return name
   self.generated.add(name)
-  let h = St(self.ctx, self, Env(self.ctx, None, Map(), no_declaration))
+  let h = St(self.ctx, self, Env(self.ctx, null, Map(), no_declaration))
   for i, t in params
     h.locals.push(LocalInfo("p\{i}", t, false, 0))
   let f = Func(name, params, ret, sig_key: sig_key, opaque: opaque)
@@ -114,8 +114,8 @@ pub fn Tools.helper(self, name: string, params: List[Type], ret: Type, sig_key: 
 # arrays. The first call for a table gives it its place.
 pub fn Tools.table_address(self, c: ConstInfo) -> TableLayout?
   if self.table_home.len == 0
-    return None
-  let Some(table) = c.table else return None
+    return null
+  let Some(table) = c.table else return null
   if let known = self.table_layouts.find(c.table_gid)
     return known
   let layout = table_layout(table)
@@ -157,7 +157,7 @@ pub struct LoopInfo
   continue_idx: i32
   has_break: bool = false
   # A loop over a slice's indices: what it proves about them.
-  slice_range: SliceFacts? = None
+  slice_range: SliceFacts? = null
 
 # Inside `for i in 0..s.len by k` (and the like), s[i * k + c] is in s for
 # every c up to max_offset.
@@ -216,7 +216,7 @@ pub struct St
   # Expressions already in a local, by node id.
   hoisted: Map[i32, i32] = Map()
   # fnState:
-  inline_return: InlineReturn? = None
+  inline_return: InlineReturn? = null
   inlining: List[string] = []
   # Locals whose value is known at compile time, that are never negative,
   # and that stay in a known range.
@@ -236,7 +236,7 @@ pub struct St
   # The boxed names a closure made here holds on to.
   captured_boxes: Set[string] = Set()
   inline_lambdas: Map[i32, InlineLambda] = Map()
-  tail: TailPlan? = None
+  tail: TailPlan? = null
   # The locals unbox_tuple set, with the tuple's type: a box just taken
   # apart is the tuple itself (see box_tuple).
   unboxed: Map[i32, i32] = Map()

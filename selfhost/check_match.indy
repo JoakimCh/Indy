@@ -27,7 +27,7 @@ pub fn Env.check_match(self, node: Node) -> Type
   let ctx = self.ctx
   let subject_expr = node.subject()
   let subject = self.type_of(subject_expr)
-  let is_enum = enum_of(subject, ctx) != None
+  let is_enum = enum_of(subject, ctx) != null
   let is_tuple = subject is Tuple
   if not matchable(subject) and not is_enum and not is_tuple
     let arms = node.arms()
@@ -60,7 +60,7 @@ fn warn_of_dead_arms(arms: List[Node], subject: Type, ctx: Ctx)
       let key = pattern_key(p)
       if key.len > 0 and taken.has(key)
         ctx.warn("this pattern is never reached: an arm before it takes the same values", span_or(p.span, arm.span))
-      if key.len > 0 and arm.a == None and p.list2.all(fn(x) => bare(x))
+      if key.len > 0 and arm.a == null and p.list2.all(fn(x) => bare(x))
         taken.add(key)
 
 # The first arm after arms that leave nothing, or -1. More arms never leave
@@ -139,9 +139,9 @@ fn check_pattern(p: Node, subject: Type, ctx: Ctx, span: Span)
       if subject != Type.Str
         pattern_fail("string", p, subject, span)
     PVariant
-      if p.raw == 1 and enum_of(subject, ctx) == None
+      if p.raw == 1 and enum_of(subject, ctx) == null
         err("is asks which variant an enum value is, not \{type_name(subject)}", span_or(p.span, span))
-      if enum_of(subject, ctx) == None and p.names == None and not p.name.contains(".")
+      if enum_of(subject, ctx) == null and p.names == null and not p.name.contains(".")
         # A plain name matches anything and names the value.
         p.kind = K.PBind
         return
@@ -180,11 +180,11 @@ fn check_variant_pattern(p: Node, subject: Type, ctx: Ctx, span: Span)
   let tpl_short = if let t = def.template then t.short_name else ""
   if prefix.len > 0 and prefix != def.short_name and prefix != def.name and not def.name.ends_with(".\{prefix}") and prefix != tpl_short
     err("'\{p.name}' is not a \{def.short_name}", at)
-  mut found: VariantInfo? = None
+  mut found: VariantInfo? = null
   let names = List[string]()
   for v in info.variants ?? []
     names.push(v.name)
-    if v.name == name and found == None
+    if v.name == name and found == null
       found = v
   let variant = found else
     err("\{def.short_name} has no variant '\{name}'. It has \{names.join(", ")}.", at)
@@ -293,7 +293,7 @@ pub fn lets_of(cond: Node?) -> List[Node]
   let out = List[Node]()
   mut at = cond
   while let c = at
-    at = None
+    at = null
     if c.kind == K.Binary and c.op == "and"
       at = c.b
     elif c.kind == K.MatchExpr and c.flag2
@@ -311,7 +311,7 @@ pub fn is_catch_all(p: Node) -> bool
 pub fn match_is_exhaustive(arms: List[Node], subject: Type, ctx: Ctx) -> bool
   let rows = List[List[Node]]()
   for arm in arms
-    if arm.a != None
+    if arm.a != null
       continue
     for p in arm.list
       rows.push([p])
@@ -441,13 +441,13 @@ pub fn Env.unify_branches(self, all: List[Node], expected: Type?, span: Span, ar
     exprs.push(all[i])
   let type_at = fn(i: i32, hint: Type?) -> Type
     scoped(kept[i], fn(e: Env) => e.type_of(exprs[i], hint))
-  mut hint: Type? = None
+  mut hint: Type? = null
   if let e = expected and e != Type.Void
     hint = e
-  if hint == None
+  if hint == null
     # A branch that cannot be typed alone (a bare None or Err) takes its
     # type from the others.
-    mut unsure: CheckError? = None
+    mut unsure: CheckError? = null
     # A bare None, like null, makes the others' T a T?.
     mut bare_none = false
     let types = List[Type]()
@@ -456,13 +456,13 @@ pub fn Env.unify_branches(self, all: List[Node], expected: Type?, span: Span, ar
         continue
       # Checking a bare None names it Option.None in place.
       let none = e.kind == K.Ident and e.name == "None"
-      match attempt(fn() => type_at(i, None))
+      match attempt(fn() => type_at(i, null))
         Ok(t)
           types.push(t)
         Err(error)
           if not error.message.starts_with("cannot tell which")
             rethrow(error)
-          if unsure == None
+          if unsure == null
             unsure = error
           if none
             bare_none = true
@@ -482,7 +482,7 @@ pub fn Env.unify_branches(self, all: List[Node], expected: Type?, span: Span, ar
         break
     if not chosen
       for t in types
-        if is_nullable(t) or option_arg(t, ctx) != None
+        if is_nullable(t) or option_arg(t, ctx) != null
           pick = t
           break
     mut any_null = bare_none
@@ -490,7 +490,7 @@ pub fn Env.unify_branches(self, all: List[Node], expected: Type?, span: Span, ar
       if e.kind == K.NullLit
         any_null = true
     # A null branch makes the others' T a T?, as T? is written: an Option[T].
-    if any_null and not is_nullable(pick) and option_arg(pick, ctx) == None
+    if any_null and not is_nullable(pick) and option_arg(pick, ctx) == null
       if let option = ctx.structs.find("$std.Option")
         pick = ctx.instantiate(option, [pick], span)
       elif can_be_nullable(pick)
@@ -523,7 +523,7 @@ fn Env.join_std_variants(self, exprs: List[Node], type_at: fn(i32, Type?) -> Typ
   mut owner = ""
   for e in exprs
     if e.kind == K.NullLit
-      return None
+      return null
     let callee = if e.kind == K.Call then e.callee() else e
     mut name = ""
     if callee.kind == K.Ident
@@ -532,19 +532,19 @@ fn Env.join_std_variants(self, exprs: List[Node], type_at: fn(i32, Type?) -> Typ
       name = callee.name
     let from = if callee.kind == K.Member then callee.object().name else std_owner(name)
     if std_owner(name).len == 0 or std_owner(name) != from or (owner.len > 0 and owner != from)
-      return None
+      return null
     owner = from
     if e.kind != K.Call
       continue
     if e.list.len != 1 or e.list[0].kind == K.LabeledArg
-      return None
+      return null
     let param = if name == "Err" then "E" else "T"
     if not found.has(param)
       found[param] = self.type_of(e.list[0])
-  let template = ctx.structs.find("$std.\{owner}") else return None
+  let template = ctx.structs.find("$std.\{owner}") else return null
   let args = List[Type]()
   for p in template.type_params
-    let t = found.find(p) else return None
+    let t = found.find(p) else return null
     args.push(t)
   Some(ctx.instantiate(template, args, exprs[0].span))
 
@@ -552,11 +552,11 @@ fn Env.join_std_variants(self, exprs: List[Node], type_at: fn(i32, Type?) -> Typ
 # the one variant of the enum to that holds just a from. None if neither.
 pub fn error_conversion(from: Type, to: Type, ctx: Ctx) -> ErrorConversion?
   if to == Type.Str and can_stringify(from, ctx, Set())
-    return ErrorConversion(true, None)
-  let info = enum_of(to, ctx) else return None
+    return ErrorConversion(true, null)
+  let info = enum_of(to, ctx) else return null
   if to is not Struct
-    return None
-  mut fit: VariantInfo? = None
+    return null
+  mut fit: VariantInfo? = null
   mut count = 0
   for v in info.variants ?? []
     if v.fields.len == 1 and type_equals(v.fields[0].ty, from)
@@ -564,7 +564,7 @@ pub fn error_conversion(from: Type, to: Type, ctx: Ctx) -> ErrorConversion?
       count += 1
   if count == 1
     return ErrorConversion(false, fit)
-  None
+  null
 
 # ---- calls ----
 
@@ -603,7 +603,7 @@ pub fn Env.int_op_types(self, expr: Node, f: FuncInfo, expected: Type?) -> IntOp
     what = "numbers or bools"
   elif let op = f.int_op
     what = if op.float then "f32 or f64" elif op.numeric then "numbers" else "integers"
-  mut context: Type? = None
+  mut context: Type? = null
   if let e = expected and accepts(f, e)
     context = e
   mut width = self.type_of(values[0], context)
@@ -646,7 +646,7 @@ pub fn Env.parse_target(self, expr: Node, f: FuncInfo) -> Type?
   if parser.len == 0
     if expr.list.len == 2
       err("\{f.name}(text, fallback) needs text, not \{type_name(self.type_of(expr.list[0]))}", expr.list[0].span)
-    return None
+    return null
   if expr.list.len == 2
     let fallback = self.type_of(expr.list[1], convert)
     if not type_equals(fallback, convert)
@@ -678,7 +678,7 @@ pub fn Env.check_index(self, index: Node)
 # what is expected.
 pub fn Env.lambda_type(self, expr: Node, expected: Type?) -> Type
   let ctx = self.ctx
-  mut want: List[Type]? = None
+  mut want: List[Type]? = null
   mut want_ret = Type.Infer
   mut want_type = Type.Void
   if let e = expected and let Func(ps, r) = unwrap_nullable(e)
@@ -701,12 +701,12 @@ pub fn Env.lambda_type(self, expr: Node, expected: Type?) -> Type
       if p.name.starts_with("$")
         err(".name alone stands for fn(x) => x.name only where a function is wanted; here, write the lambda", span_or(p.span, expr.span))
       err("give '\{p.name}' a type, as in fn(\{p.name}: i32) => ...; nothing here says what it is", span_or(p.span, expr.span))
-  mut ret: Type? = None
+  mut ret: Type? = null
   if let r = expr.ty
     ret = ctx.resolve(r)
-  elif want != None and want_ret != Type.Infer
+  elif want != null and want_ret != Type.Infer
     ret = want_ret
-  if let r = ret and want != None and want_ret != Type.Infer and not type_equals(r, want_ret)
+  if let r = ret and want != null and want_ret != Type.Infer and not type_equals(r, want_ret)
     err("this lambda gives \{type_name(r)}, but \{type_name(want_type)} is expected here", expr.span)
   let scope = Map[string, Type]()
   for k, v in self.types
@@ -715,16 +715,16 @@ pub fn Env.lambda_type(self, expr: Node, expected: Type?) -> Type
     scope[p.name] = types[i]
   let inner = self.with_types(ret, scope)
   if let value = expr.a
-    let hint: Type? = if let r = ret then (if r != Type.Void then r else None) else None
+    let hint: Type? = if let r = ret then (if r != Type.Void then r else null) else null
     let vt = inner.type_of(value, hint)
     if let r = ret
       if r != Type.Void and not is_assignable(vt, r)
         err("this lambda should give \{type_name(r)}, but its value is \{type_name(vt)}\{conversion_hint(vt, r)}", value.span)
     else
       ret = vt
-  elif ret == None
+  elif ret == null
     # The call around it asks what the lambda gives: its body tells.
-    if want != None and want_ret == Type.Infer
+    if want != null and want_ret == Type.Infer
       ret = inner.block_gives(expr.right().list, true)
     ret = ret ?? Type.Void
   Type.Func(types, ret ?? Type.Void)
@@ -746,29 +746,29 @@ fn Env.block_gives(self, stmts: List[Node], tail: bool) -> Type?
     if let t = inner.stmt_gives(s, last)
       return Some(t)
     i += 1
-  None
+  null
 
 fn Env.known_type(self, e: Node) -> Type?
   match attempt(fn() => self.type_of(e))
-    Ok(t) => if t == Type.Void or t == Type.Infer then None else Some(t)
+    Ok(t) => if t == Type.Void or t == Type.Infer then null else Some(t)
     Err(error)
       # A bare null or None: another return may say what is missing.
       if e.kind == K.NullLit or error.message.starts_with("cannot tell which")
-        return None
+        return null
       rethrow(error)
-      None
+      null
 
 fn Env.stmt_gives(self, s: Node, last: bool) -> Type?
   let ctx = self.ctx
   match s.kind
     Return
-      let e = s.a else return None
+      let e = s.a else return null
       return self.known_type(e)
     ExprStmt
-      return if last then self.known_type(s.expr()) else None
+      return if last then self.known_type(s.expr()) else null
     Let
-      let written = if let w = s.ty then attempt(fn() => ctx.resolve(w)).ok() else None
-      let t = written ?? self.known_type(s.init()) else return None
+      let written = if let w = s.ty then attempt(fn() => ctx.resolve(w)).ok() else null
+      let t = written ?? self.known_type(s.init()) else return null
       if let names = s.names
         if let Tuple(parts) = t
           for j, n in names
@@ -790,15 +790,15 @@ fn Env.stmt_gives(self, s: Node, last: bool) -> Type?
       if let no = s.c
         return self.block_gives(stmts_in(no), last)
     Match
-      let subject = self.known_type(s.subject()) else return None
+      let subject = self.known_type(s.subject()) else return null
       self.check_match(s)
       for arm in s.list
         let body = arm.c else continue
         if let t = self.with_arm(arm, subject, fn(e) => e.block_gives(stmts_in(body), last))
           return Some(t)
     While, Block => return self.block_gives(if s.kind == K.Block then s.list else s.right().list, false)
-    _ => return None
-  None
+    _ => return null
+  null
 
 fn stmts_in(n: Node) -> List[Node]
   if n.kind == K.Block then n.list else [n]

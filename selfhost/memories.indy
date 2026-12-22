@@ -34,14 +34,14 @@ pub fn named_access(w: string) -> Access?
     "u64" => Some(Access("i64.load", "i64.store", 3, Type.U64))
     "f32" => Some(Access("f32.load", "f32.store", 2, Type.F32))
     "f64" => Some(Access("f64.load", "f64.store", 3, Type.F64))
-    _ => None
+    _ => null
 
 fn is_slice_storage(s: string) -> bool
   s in ["i8", "u8", "i16", "u16", "i32", "u32", "i64", "u64", "f32", "f64"]
 
 # The named memory a name refers to, unless a local of that name hides it.
 pub fn Env.memory_named(self, name: string) -> MemInfo?
-  if self.types.has(name) then None else self.ctx.memories.find(name)
+  if self.types.has(name) then null else self.ctx.memories.find(name)
 
 fn record(mem_info: MemInfo, method: string, params: List[ParamInfo], ret: Type) -> FuncInfo
   FuncInfo("\{mem_info.name}.\{method}", params, ret, builtin: "memory", named: true)
@@ -81,7 +81,7 @@ pub fn named_memory_method(mem_info: MemInfo, method: string, ctx: Ctx, span: Sp
     "fill" => return record(mem_info, method, [p("dst", addr), p("byte", Type.I32), p("n", addr)], Type.Void)
     "copy" => return record(mem_info, method, [p("dst", addr), p("src", addr), p("n", addr)], Type.Void)
   if method in ["copy_in", "copy_out"]
-    if ctx.main_memory == None
+    if ctx.main_memory == null
       err("\{mem_info.name}.\{method} copies to or from the main memory, so it needs a `memory N` line too", span)
     # Between two memories the count has the narrower address type.
     let wide_main = if let m = ctx.main_memory then m.wide else false

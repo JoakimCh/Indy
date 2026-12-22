@@ -97,7 +97,7 @@ fn zero_inits(body: List[Ins], params: i32, all_locals: List[Local], map: List[i
     elif kind == "f64"
       out.push(Ins(OP_F64_CONST, x: X.Num(0.0)))
     else
-      return None
+      return null
     out.push(Ins(OP_LOCAL_SET, map[local]))
   out
 
@@ -309,7 +309,7 @@ fn mul_by_const(kind: string, k: i64, s: Scratch) -> List[Ins]?
       v = v >> 1
       sh += 1
     if sh >= bits
-      return None
+      return null
     out.push(con(kind, i64(sh)))
     out.push(op_of(kind, OP_I32_SHL, OP_I64_SHL))
     return out
@@ -332,7 +332,7 @@ fn mul_by_const(kind: string, k: i64, s: Scratch) -> List[Ins]?
       out.push(Ins(OP_LOCAL_GET, local))
       out.push(op_of(kind, OP_I32_SUB, OP_I64_SUB))
       return out
-  None
+  null
 
 fn strength_reduce(f: Func)
   let s = Scratch(f)

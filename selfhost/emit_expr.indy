@@ -247,7 +247,7 @@ fn emit_struct_new(expr: Node, t: Type, env: Env, st: St)
     base = st.add_local("$base\{st.locals.len}", t, false, 0)
     body.set(base)
   for i, f in s.fields
-    mut arg: Node? = None
+    mut arg: Node? = null
     if labeled
       for a in expr.list
         if a.name == f.name
@@ -363,7 +363,7 @@ fn emit_index(expr: Node, env: Env, st: St)
         body.push(literal_ins(table.element, table.values[i32(i)]))
         return
   if let c = env.const_of(object) and c.table_gid.len > 0
-    if st.tools.table_address(c) != None
+    if st.tools.table_address(c) != null
       emit_table_read(expr, c, env, st)
       return
     # Where the tables cannot live in memory 0: the array, which is read-only.
@@ -464,7 +464,7 @@ fn emit_func_call(expr: Node, f: FuncInfo, receiver: Node?, t: Type, env: Env, s
   if kind == "assert"
     emit_expr(args[0], env, st)
     body.op("i32.eqz")
-    body.if_(None)
+    body.if_(null)
     if args.len > 1
       emit_expr(args[1], env, st, Type.Str)
     else
@@ -523,7 +523,7 @@ fn emit_func_call(expr: Node, f: FuncInfo, receiver: Node?, t: Type, env: Env, s
       if let local = st.local_index.find(arg.target().name) and st.boxed_locals.has(local)
         err("'\{arg.target().name}' is used by a lambda, so it cannot be passed as mut; copy it into another local first", arg.span)
   if expands_at_call(f, st)
-    st.expand_inline(f, expr, receiver, None)
+    st.expand_inline(f, expr, receiver, null)
     return
   if fuse_pipeline(f, expr, receiver, env, st)
     return
@@ -598,7 +598,7 @@ fn emit_resize(expr: Node, env: Env, st: St, expected: Type?)
   body.get(src)
   body.op("array.len")
   body.op("i32.lt_s")
-  body.select(None)
+  body.select(null)
   body.array_copy(type_idx, type_idx)
   body.get(dst)
   body.op("ref.as_non_null")
@@ -615,7 +615,7 @@ fn emit_try_call(expr: Node, t: Type, env: Env, st: St)
   # needs to know a call can jump to it.
   let can_wait = st.tools.imports.any(.waits)
   let build = if can_wait then fn(h: St) => build_try(h, run_t, panic_t) else fn(h: St) => build_attempt(h, run_t, panic_t)
-  st.body.call(st.tools.helper("$try:\{type_name(t)}", params, t, None, can_wait, build))
+  st.body.call(st.tools.helper("$try:\{type_name(t)}", params, t, null, can_wait, build))
 
 # JavaScript makes the call and catches what stops it, a trap as well as a
 # panic. It is handed a closure that gives any value as an externref, so one
@@ -639,7 +639,7 @@ fn build_attempt(h: St, run_t: Type, panic_t: Type)
   code.call_import("indy:panic.attempt")
   code.tee(given)
   code.op("ref.is_null")
-  code.if_(None)
+  code.if_(null)
   code.get(1)
   code.op("ref.as_non_null")
   code.call_import("indy:panic.caught")
@@ -718,7 +718,7 @@ fn emit_assert_eq_call(expr: Node, env: Env, st: St)
   else
     body.op("\{wasm_kind(vt)}.eq")
   body.op("i32.eqz")
-  body.if_(None)
+  body.if_(null)
   body.str(st.tools.heaps.intern("expected "))
   body.get(wanted)
   emit_str_of_top(vt, st)
@@ -735,7 +735,7 @@ fn emit_assert_eq_call(expr: Node, env: Env, st: St)
 fn emit_unary(expr: Node, t: Type, env: Env, st: St)
   let body = st.body
   let op = expr.op
-  let inner_expected: Type? = if op in ["-", "~"] and is_numeric(t) then t else None
+  let inner_expected: Type? = if op in ["-", "~"] and is_numeric(t) then t else null
   if op == "-" and is_int(t)
     let inner = expr.expr()
     if inner.kind == K.IntLit
@@ -847,11 +847,11 @@ fn emit_binary(expr: Node, t: Type, env: Env, st: St, expected: Type?)
 fn hinted(x: Type) -> Type?
   if is_numeric(x) or kind_name(x) == "struct"
     return x
-  None
+  null
 
 fn emit_if_expr(expr: Node, t: Type, env: Env, st: St)
   let body = st.body
-  let result: Type? = if t == Type.Void then None else t
+  let result: Type? = if t == Type.Void then null else t
   let yes = expr.then_node()
   if let r = result and let no = expr.else_node()
     if st.tools.optimize and is_cheap(yes, 0) and is_cheap(no, 0) and (is_numeric(t) or t == Type.Bool)
@@ -874,11 +874,11 @@ fn emit_if_expr(expr: Node, t: Type, env: Env, st: St)
 fn emit_match_expr(expr: Node, t: Type, env: Env, st: St)
   let body = st.body
   let subject = expr.rtype ?? Type.Void
-  let result: Type? = if t == Type.Void then None else t
+  let result: Type? = if t == Type.Void then null else t
   let tmp = add_value_local(st, "$match\{st.locals.len}", subject, true, 0)
   emit_expr(expr.subject(), env, st)
   set_value_local(tmp, subject, body)
-  if expr.list.len == 2 and expr.list[0].a == null and gives_bool(expr.list[0], None) and is_wildcard(expr.list[1])
+  if expr.list.len == 2 and expr.list[0].a == null and gives_bool(expr.list[0], null) and is_wildcard(expr.list[1])
     let yes = gives_bool(expr.list[0], true)
     if gives_bool(expr.list[1], not yes)
       # Whether the value fits: the test of the first arm.
@@ -906,7 +906,7 @@ fn emit_match_expr(expr: Node, t: Type, env: Env, st: St)
       # block: value, unless a test leaves for what follows the inner block.
       body.block(result)
       st.push_label("match")
-      body.block(None)
+      body.block(null)
       st.push_label("arm")
       with_tested_arm(arm, tmp, subject, st.label_stack.len - 1, env, st, fn(e) => emit_expr(arm.b.unwrap(), e, st, result))
       body.br(1)
@@ -1137,7 +1137,7 @@ pub fn Env.convert_source(self, expr: Node, f: FuncInfo) -> Type
   let arg = expr.list[0]
   let literal = arg.kind == K.IntLit or (arg.kind == K.Unary and arg.op == "-" and arg.expr().kind == K.IntLit)
   let to = f.convert ?? Type.I32
-  let hint: Type? = if literal then (if is_int(to) then to else Type.I64) else None
+  let hint: Type? = if literal then (if is_int(to) then to else Type.I64) else null
   # u32(-1) asks for the bits of -1.
   if arg.kind == K.Unary
     arg.conversion = true
@@ -1220,17 +1220,17 @@ fn swap64(body: Code, x: i32, mask: i64, shift: i64)
 # as the conversion instruction would.
 fn float_of_literal(arg: Node, t: Type) -> f64?
   if t != Type.F32 and t != Type.F64
-    return None
+    return null
   let negative = arg.kind == K.Unary and arg.op == "-"
   let lit = if negative then arg.expr() else arg
   if lit.kind == K.FloatLit
     return if negative then -lit.num else lit.num
   if lit.kind != K.IntLit
-    return None
+    return null
   # Integers negate before converting, so -0 is 0.0.
   let n = u64(lit.raw)
   if n > u64(1) << 53
-    return None
+    return null
   let v = f64(n)
   if negative then 0.0 - v else v
 
@@ -1266,8 +1266,8 @@ pub fn emit_const_value(init: ast.Expr, t: Type, c: ConstInfo?, tools: Tools, bo
       if ts.len != elements.len
         err("bad const", s)
       for i, e in elements
-        emit_const_value(e, ts[i], None, tools, body)
-        box_tuple(ts[i], tools, body, None)
+        emit_const_value(e, ts[i], null, tools, body)
+        box_tuple(ts[i], tools, body, null)
     _ => err("bad const", init.span)
 
 fn const_bits(magnitude: i64, written: string, t: Type, negative: bool, span: Span) -> i64
@@ -1300,7 +1300,7 @@ pub fn emit_null_coalesce(expr: Node, env: Env, st: St, result_t: Type)
   body.set(tmp)
   body.get(tmp)
   body.op("ref.is_null")
-  body.if_(None)
+  body.if_(null)
   emit_expr(expr.right(), env, st, null_t)
   body.set(out)
   body.else_()
@@ -1381,7 +1381,7 @@ pub fn emit_lambda(expr: Node, ft: Type, env: Env, st: St)
     q.rtype = fps[i]
     params.push(q)
   let ret = func_ret(ft)
-  let code = FnNode(name, "lambda", ctx.current_module, None, params, None, lambda_block(expr), expr.span, None, lambda: LambdaInfo(closure_idx, captures), sig_key: "sig:\{type_name(ft)}", type_scope: ctx.scope, ret_type: if ret == Type.Void then None else ret)
+  let code = FnNode(name, "lambda", ctx.current_module, null, params, null, lambda_block(expr), expr.span, null, lambda: LambdaInfo(closure_idx, captures), sig_key: "sig:\{type_name(ft)}", type_scope: ctx.scope, ret_type: if ret == Type.Void then null else ret)
   ctx.pending.push(code)
   body.ref_func(name)
   for i, c in captures
@@ -1440,7 +1440,7 @@ fn table_copy(element: Type, tools: Tools) -> string
   let from = tools.heaps.ensure_array(element, true)
   let to = tools.heaps.ensure_array(element, false)
   let params = [Type.Array(element, true)].to_list()
-  tools.helper("$const.copy:\{type_name(element)}", params, Type.Array(element, false), None, false, fn(h) => build_table_copy(h, element, from, to))
+  tools.helper("$const.copy:\{type_name(element)}", params, Type.Array(element, false), null, false, fn(h) => build_table_copy(h, element, from, to))
 
 fn build_table_copy(h: St, element: Type, from: i32, to: i32)
   let copy = h.add_local("copy", Type.Array(element, false), false, 0)

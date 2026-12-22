@@ -7,10 +7,10 @@ from simd import SimdSpec, SIMD_BUILTINS
 pub struct ParamInfo
   name: string
   # None for a builtin that takes any type there.
-  ty: Type? = None
+  ty: Type? = null
   mutable: bool = false
   # A generic function's parameter, as written.
-  written: ast.Type? = None
+  written: ast.Type? = null
 
 # min, rotl, sqrt: an operation on numbers, by name.
 pub struct IntOp
@@ -28,13 +28,13 @@ pub struct FuncInfo
   # str, typed, assert, assert_eq, try_call, hash, same, resize, convert,
   # int_op, select, memory, arena or simd.
   builtin: string = ""
-  convert: Type? = None
-  int_op: IntOp? = None
+  convert: Type? = null
+  int_op: IntOp? = null
   # An arena builtin's function in the arena module.
   arena: string = ""
   any_slice: bool = false
-  simd: SimdSpec? = None
-  node: FnDef? = None
+  simd: SimdSpec? = null
+  node: FnDef? = null
   generic: bool = false
   type_params: List[string] = []
   instances: Map[string, FuncInfo] = Map()
@@ -47,17 +47,17 @@ pub struct FuncInfo
   global_ns: bool = false
   module_name: string = ""
   short_name: string = ""
-  method_of: string? = None
+  method_of: string? = null
   inline: bool = false
   has_mut: bool = false
   # A copy of a generic function: the types its type parameters name, and
   # the name of the template it was made from.
-  type_scope: Map[string, Type]? = None
+  type_scope: Map[string, Type]? = null
   instance_of: string = ""
   # A method of a generic struct with type parameters of its own: the
   # struct's type arguments, and the method's template.
-  owner_bindings: Map[string, Type]? = None
-  method_template: FuncInfo? = None
+  owner_bindings: Map[string, Type]? = null
+  method_template: FuncInfo? = null
   # A named memory's method (named in the JS compiler).
   named: bool = false
 
@@ -197,7 +197,7 @@ pub fn builtin_table(wide_memory: bool) -> Builtins
   set(builtin("__keeps_hash", "keeps_hash", [], Type.Bool))
   set(builtin("__same", "same", [], Type.Bool))
   set(builtin("same", "identical", [untyped("a"), untyped("b")], Type.Bool))
-  set(builtin("__resize", "resize", [], None))
+  set(builtin("__resize", "resize", [], null))
   # f64(n), u32(x): convert any number to the named type.
   for name in number_type_names()
     let t = number_type(name)
@@ -208,10 +208,10 @@ pub fn builtin_table(wide_memory: bool) -> Builtins
     let params = List[ParamInfo]()
     for i in 0..op.arity
       params.push(untyped("a\{i}"))
-    let f = builtin(name, "int_op", params, None)
+    let f = builtin(name, "int_op", params, null)
     f.int_op = op
     set(f)
-  set(builtin("select", "select", [param("cond", Type.Bool), untyped("a"), untyped("b")], None))
+  set(builtin("select", "select", [param("cond", Type.Bool), untyped("a"), untyped("b")], null))
   for f in memory_builtins()
     set(if wide_memory then widen(f) else f)
   let arena = Set[string]()

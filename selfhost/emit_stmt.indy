@@ -105,7 +105,7 @@ fn Env.global_target(self, target: Node) -> bool
 
 pub fn Env.assignable_var(self, target: Node) -> VarInfo
   let ctx = self.ctx
-  mut rec: VarInfo? = None
+  mut rec: VarInfo? = null
   if target.kind == K.GlobalRef
     rec = ctx.global_ns.vars.find(target.name)
   elif target.kind == K.Ident
@@ -140,8 +140,8 @@ pub struct Place
   index: i32 = -1
   type_idx: i32 = 0
   field: i32 = 0
-  var: VarInfo? = None
-  target: Node? = None
+  var: VarInfo? = null
+  target: Node? = null
   view: Type = Type.Void
   obj: i32 = -1
   idx: i32 = -1
@@ -292,7 +292,7 @@ pub fn emit_index_update(stmt: Node, obj_t: Type, env: Env, st: St)
   let target = stmt.target()
   let object = hold(target.object(), obj_t, env, st)
   let getter = index_method(obj_t, "get", ctx)
-  mut key_type: Type? = None
+  mut key_type: Type? = null
   if let g = getter and g.params.len > 1
     key_type = g.params[1].ty
   let kt = key_type ?? env.type_of(target.index())
@@ -399,7 +399,7 @@ pub fn emit_update(stmt: Node, env: Env, st: St)
   elif stmt.op == "+=" and pt == Type.Str
     emit_str(value, env, st)
   else
-    emit_expr(value, env, st, if is_numeric(pt) then pt else None)
+    emit_expr(value, env, st, if is_numeric(pt) then pt else null)
   if pt == Type.Str
     body.call_import("wasm:js-string.concat")
   elif bin == "%" and (pt == Type.F64 or pt == Type.F32)
@@ -466,7 +466,7 @@ fn emit_stmt_code(stmt: Node, st: St, cx: Cx) -> bool
         return false
       let e = stmt.expr()
       let written = e.kind
-      let t = st.ty(e, if cx.implicit_result then cx.expected_return else None)
+      let t = st.ty(e, if cx.implicit_result then cx.expected_return else null)
       if cx.implicit_result and is_assignable(t, cx.expected_return)
         if emit_tail_return(e, st, cx)
           return true
@@ -480,7 +480,7 @@ fn emit_stmt_code(stmt: Node, st: St, cx: Cx) -> bool
         err("this function gives \{type_name(cx.expected_return)}, but its last line is \{type_name(t)}\{conversion_hint(t, cx.expected_return)}", e.span)
       if t != Type.Void
         warn_of_lost_value(e, written, t, ctx)
-      st.emit(e, if cx.implicit_result then cx.expected_return else None)
+      st.emit(e, if cx.implicit_result then cx.expected_return else null)
       if let Tuple(es) = t
         for _ in 0..es.len
           body.op("drop")
@@ -495,7 +495,7 @@ fn emit_stmt_code(stmt: Node, st: St, cx: Cx) -> bool
       if st.ty(cond) != Type.Bool
         err("if condition must be bool", cond.span)
       st.emit(cond)
-      body.if_(None)
+      body.if_(null)
       st.push_label("if")
       # The last statement of a function can be an indented if: each
       # branch's last line then gives the function's result.
@@ -808,7 +808,7 @@ fn emit_if_let(stmt: Node, st: St, cx: Cx) -> bool
   body.get(tmp)
   body.op("ref.is_null")
   body.op("i32.eqz")
-  body.if_(None)
+  body.if_(null)
   st.push_label("if")
   let saved = save_binding(st, stmt.name)
   let bind_storage = if ref_needs_init(inner) then as_nullable(inner) else inner
@@ -835,9 +835,9 @@ fn emit_match(stmt: Node, st: St, cx: Cx) -> bool
   if let plan = jump_table(stmt.list, subject, ctx)
     let all = Flag(true)
     # (Every arm is emitted, whatever the ones before did.)
-    emit_jump_match(plan, tmp, subject, None, st, fn(arm) => arm_block(arm, tmp, subject, st, cx, all))
+    emit_jump_match(plan, tmp, subject, null, st, fn(arm) => arm_block(arm, tmp, subject, st, cx, all))
     return covers_or_warns(stmt, subject, ctx) and all.on
-  body.block(None)
+  body.block(null)
   st.push_label("match")
   let all = Flag(true)
   for arm in stmt.list
@@ -846,7 +846,7 @@ fn emit_match(stmt: Node, st: St, cx: Cx) -> bool
       body.br(0)
       break
     if arm.a != null
-      body.block(None)
+      body.block(null)
       st.push_label("arm")
       let returns = with_tested_arm(arm, tmp, subject, st.label_stack.len - 1, env, st, fn(e) => arm_body(arm, st, cx))
       all.on = all.on and returns
@@ -856,7 +856,7 @@ fn emit_match(stmt: Node, st: St, cx: Cx) -> bool
       st.pop_label()
       continue
     emit_arm_test(arm, tmp, subject, st)
-    body.if_(None)
+    body.if_(null)
     st.push_label("if")
     arm_block(arm, tmp, subject, st, cx, all)
     # exit match
@@ -915,22 +915,22 @@ fn passes_lambda(arg: Node, st: St) -> bool
 
 pub fn inlinable_lambdas(f: FuncInfo, call: Node, receiver: Node?, st: St) -> Set[string]?
   if not st.tools.optimize or f.is_extern or f.builtin.len > 0
-    return None
-  let Some(node) = st.ctx.node_of(f) else return None
+    return null
+  let Some(node) = st.ctx.node_of(f) else return null
   let any = call.list.any(fn(arg) => passes_lambda(arg, st))
   if not any
-    return None
+    return null
   if st.self_name == f.name or f.name in st.inlining
-    return None
+    return null
   if node_count_of(f, st) > (if st.tools.small then SMALL_LAMBDA_EXPAND_NODES else LAMBDA_EXPAND_MAX_NODES)
-    return None
+    return null
   let offset = if receiver != null then 1 else 0
   let names = Set[string]()
   for i, arg in call.list
     let param = f.params[i + offset]
     if passes_lambda(arg, st) and not param.mutable and kind_name(param.ty ?? Type.Void) == "func" and only_called(node.body, param.name)
       names.add(param.name)
-  if names.len > 0 then names else None
+  if names.len > 0 then names else null
 
 # How big a function's body is, as countNodes counts it.
 fn node_count_of(f: FuncInfo, st: St) -> i32
@@ -1060,14 +1060,14 @@ fn emit_tuple_assign(stmt: Node, st: St, cx: Cx)
   mut every = true
   for tg in targets
     if tg.name == "_"
-      types.push(None)
+      types.push(null)
       every = false
       continue
     let Some(t) = env.types.find(tg.name) else return err(undeclared(tg.name, env), tg.span)
     if not (st.mutable_locals.find(tg.name) ?? false)
       err(not_mutable(tg.name, st), tg.span)
     types.push(t)
-  mut hint: Type? = None
+  mut hint: Type? = null
   if every
     let ts = List[Type]()
     for t in types
@@ -1225,15 +1225,15 @@ pub fn acc_identity(op: string) -> i64
     _ => 0
 
 pub fn self_call_of(expr: Node?, self_info: FuncInfo, ctx: Ctx) -> Node?
-  let Some(e) = expr else return None
+  let Some(e) = expr else return null
   if e.kind != K.Call or e.callee().kind != K.Ident
-    return None
-  let Func(f) = ctx.lookup(e.callee().name) else return None
+    return null
+  let Func(f) = ctx.lookup(e.callee().name) else return null
   if f.name != self_info.name
-    return None
+    return null
   for a in e.list
     if a.kind == K.MutArg
-      return None
+      return null
   e
 
 # Only literals, names, and arithmetic: nothing a call could change or observe.
@@ -1262,27 +1262,27 @@ pub fn has_mut_arg(n: Node) -> bool
 # literals, which the call cannot change.
 pub struct TailShape
   call: Node
-  other: Node? = None
+  other: Node? = null
   op: string = ""
 
 pub fn tail_shape(expr: Node, self_info: FuncInfo, ctx: Ctx) -> TailShape?
   if let c = self_call_of(expr, self_info, ctx)
     return TailShape(c)
   if expr.kind != K.Binary or acc_op(expr.op).len == 0
-    return None
+    return null
   if let right = self_call_of(expr.right(), self_info, ctx)
     return TailShape(right, other: expr.left(), op: expr.op)
   if let left = self_call_of(expr.left(), self_info, ctx) and is_plain_value(expr.right()) and not has_mut_arg(left)
     return TailShape(left, other: expr.right(), op: expr.op)
-  None
+  null
 
 pub fn plan_tail_recursion(params: List[Node], body: Node, module_name: string, self_info: FuncInfo?, return_type: Type, ctx: Ctx) -> TailPlan?
-  let Some(info) = self_info else return None
+  let Some(info) = self_info else return null
   if return_type == Type.Void
-    return None
+    return null
   for p in params
     if p.flag
-      return None
+      return null
   let saved = ctx.current_module
   ctx.current_module = if module_name.len > 0 then module_name else ctx.entry_module
   let shapes = List[TailShape?]()
@@ -1296,10 +1296,10 @@ pub fn plan_tail_recursion(params: List[Node], body: Node, module_name: string, 
       if x.op.len > 0 and not (x.op in ops)
         ops.push(x.op)
   if found == 0 or ops.len > 1
-    return None
+    return null
   let op = if ops.len > 0 then ops[0] else ""
   if op.len > 0 and not is_int(return_type)
-    return None
+    return null
   TailPlan(info, op, if op.len > 0 then "\{wasm_kind(return_type)}.\{acc_op(op)}" else "")
 
 fn visit_tails(stmts: List[Node], last: bool, info: FuncInfo, ctx: Ctx, shapes: List[TailShape?])
@@ -1353,7 +1353,7 @@ pub fn emit_tail_return(expr: Node, st: St, cx: Cx) -> bool
       return false
     st.ty(expr, cx.expected_return)
     st.emit(expr.cond())
-    body.if_(None)
+    body.if_(null)
     st.push_label("if")
     tail_side(expr.then_node(), st, cx)
     body.else_()
@@ -1404,7 +1404,7 @@ pub fn emit_branched_return(expr: Node, st: St, cx: Cx) -> bool
     return false
   let body = st.body
   st.emit(expr.cond())
-  body.if_(None)
+  body.if_(null)
   st.push_label("if")
   branched_side(expr.then_node(), st, cx)
   body.else_()

@@ -91,7 +91,7 @@ pub fn emit_array_slice(expr: Node, t: Type, env: Env, st: St)
   body.op("array.len")
   body.op("i32.gt_u")
   body.op("i32.or")
-  body.if_(None)
+  body.if_(null)
   let text = fn(value: string) => body.str(tools.heaps.intern(value))
   let concat = fn() => body.call_import("wasm:js-string.concat")
   let num = fn(index: i32)
@@ -159,7 +159,7 @@ pub fn emit_slice_range(expr: Node, t: Type, env: Env, st: St)
   emit_slice_length_to(body)
   body.op("i32.gt_u")
   body.op("i32.or")
-  body.if_(None)
+  body.if_(null)
   body.get(start)
   body.get(end)
   body.get(slice)
@@ -191,11 +191,11 @@ pub fn emit_slice_range(expr: Node, t: Type, env: Env, st: St)
   body.end()
 
 fn non_negative_literal(expr: Node?) -> i64?
-  let Some(e) = expr else return None
+  let Some(e) = expr else return null
   if e.kind != K.IntLit
-    return None
+    return null
   let value = wrap32(e.raw)
-  if value >= 0 then Some(value) else None
+  if value >= 0 then Some(value) else null
 
 struct Access
   counter: Node
@@ -206,24 +206,24 @@ struct Access
 # the access needs no check.
 fn proven_slice_access(slice: Node, index: Node, st: St, width: i32) -> Access?
   if slice.kind != K.Ident
-    return None
+    return null
   let has_offset = index.kind == K.Binary and index.op == "+"
   let offset = if has_offset then non_negative_literal(index.right()) else Some(i64(0))
   let base = if has_offset then index.left() else index
   let has_stride = base.kind == K.Binary and base.op == "*"
   let stride = if has_stride then non_negative_literal(base.right()) else Some(i64(1))
   let counter = if has_stride then base.left() else base
-  let Some(off) = offset else return None
-  let Some(k) = stride else return None
+  let Some(off) = offset else return null
+  let Some(k) = stride else return null
   if counter.kind != K.Ident
-    return None
+    return null
   let slice_local = st.local_index.find(slice.name) ?? -2
   let index_local = st.local_index.find(counter.name) ?? -2
   for l in st.loops
     if let r = l.slice_range
       if r.slice_local == slice_local and r.index_local == index_local and r.stride == k and off + i64(width) - 1 <= r.max_offset
         return Access(counter, k, off)
-  None
+  null
 
 fn wrap32(v: i64) -> i64
   i64(i32(v))
@@ -236,40 +236,40 @@ pub fn const_value(expr: Node, env: Env, st: St) -> i64?
       # A literal past 32 bits belongs to an i64 or u64: no i32 value.
       if u64(expr.raw) < u64(TWO_32)
         return wrap32(expr.raw)
-      return None
+      return null
     Unary
-      let Some(v) = const_value(expr.expr(), env, st) else return None
+      let Some(v) = const_value(expr.expr(), env, st) else return null
       if expr.op == "-"
         return wrap32(0 - v)
       if expr.op == "~"
         return i64(~i32(v))
-      return None
+      return null
     Ident, Member, GlobalRef
-      mut c: ConstInfo? = None
+      mut c: ConstInfo? = null
       if expr.kind == K.Ident
         match env.lookup(expr.name)
           Local
-            let Some(idx) = st.local_index.find(expr.name) else return None
+            let Some(idx) = st.local_index.find(expr.name) else return null
             return st.const_locals.find(idx)
           Const(found) => c = found
-          _ => return None
+          _ => return null
       elif expr.kind == K.GlobalRef
         c = ctx.global_ns.consts.find(expr.name)
       elif expr.object().kind == K.Ident and let m = env.module_named(expr.object().name)
         c = m.consts.find(expr.name)
-      let Some(k) = c else return None
+      let Some(k) = c else return null
       if k.ty != Type.I32
-        return None
+        return null
       match k.init
         Int(value, _, _) => return wrap32(value)
         Unary(op, inner, _)
           if op == "-" and let Int(value, _, _) = inner
             return wrap32(0 - value)
-          return None
-        _ => return None
+          return null
+        _ => return null
     Binary
-      let Some(a) = const_value(expr.left(), env, st) else return None
-      let Some(b) = const_value(expr.right(), env, st) else return None
+      let Some(a) = const_value(expr.left(), env, st) else return null
+      let Some(b) = const_value(expr.right(), env, st) else return null
       let x = i32(a)
       let y = i32(b)
       match expr.op
@@ -282,24 +282,24 @@ pub fn const_value(expr: Node, env: Env, st: St) -> i64?
         "&" => return i64(x & y)
         "|" => return i64(x | y)
         "^" => return i64(x ^ y)
-        _ => return None
+        _ => return null
     Index
-      let Some(table) = env.const_table_of(expr.object()) else return None
+      let Some(table) = env.const_table_of(expr.object()) else return null
       if table.element != Type.I32
-        return None
-      let Some(i) = const_value(expr.index(), env, st) else return None
+        return null
+      let Some(i) = const_value(expr.index(), env, st) else return null
       if i >= 0 and i < i64(table.values.len) and let LI32(v) = table.values[i32(i)]
         return v
-      return None
+      return null
     Call
       let callee = expr.callee()
       if callee.kind != K.Ident or expr.args().len != 1
-        return None
-      let Func(f) = env.lookup(callee.name) else return None
+        return null
+      let Func(f) = env.lookup(callee.name) else return null
       if f.builtin != "memory" or not f.name.starts_with("view_")
-        return None
+        return null
       return const_value(expr.args()[0], env, st)
-    _ => return None
+    _ => return null
 
 fn bit_op(op: string) -> string
   match op
@@ -327,16 +327,16 @@ struct Shared
 fn Env.shared_operand(self, expr: Node) -> Shared?
   let inner = distributes(expr.op)
   if inner.len == 0
-    return None
+    return null
   let left = expr.left()
   let right = expr.right()
   if left.kind != K.Binary or left.op != inner or right.kind != K.Binary or right.op != inner
-    return None
+    return null
   for (x, y) in [(left.left(), left.right()), (left.right(), left.left())]
     for (x2, z) in [(right.left(), right.right()), (right.right(), right.left())]
       if same_expr(x, x2) and self.is_pure(x)
         return Shared(x, y, z, inner)
-  None
+  null
 
 # Rewrites for integer expressions that the operators spell out the long
 # way, applied in optimized builds:
@@ -390,7 +390,7 @@ pub fn emit_scaled_field(index: Node, s: i32, env: Env, st: St) -> bool
   mut field = index.left()
   mut mask = index.right()
   mut m = int_constant(mask, Type.I32, env, st)
-  if m == None
+  if m == null
     field = index.right()
     mask = index.left()
     m = int_constant(mask, Type.I32, env, st)
@@ -419,8 +419,8 @@ pub fn emit_scaled_field(index: Node, s: i32, env: Env, st: St) -> bool
 # A small integer constant (below 2^31), or None.
 pub fn int_constant(expr: Node, t: Type, env: Env, st: St) -> i64?
   if expr.kind == K.IntLit
-    return if u64(expr.raw) < u64(TWO_31) then Some(expr.raw) else None
-  if is_wide(t) then None else const_value(expr, env, st)
+    return if u64(expr.raw) < u64(TWO_31) then Some(expr.raw) else null
+  if is_wide(t) then null else const_value(expr, env, st)
 
 # Reading expr twice gives the same value and has no other effect.
 pub fn Env.is_pure(self, expr: Node) -> bool
@@ -434,7 +434,7 @@ pub fn Env.is_pure(self, expr: Node) -> bool
       if expr.callee().kind != K.Ident
         return false
       let Func(f) = self.lookup(expr.callee().name) else return false
-      if f.int_op == None and f.convert == None
+      if f.int_op == null and f.convert == null
         return false
       expr.args().all(fn(a) => self.is_pure(a))
     _ => false
@@ -452,7 +452,7 @@ pub fn same_expr(a: Node, b: Node) -> bool
 fn same_opt(a: Node?, b: Node?) -> bool
   match a
     Some(x) => if let y = b then same_expr(x, y) else false
-    None => b == None
+    None => b == null
 
 fn same_list(a: List[Node], b: List[Node]) -> bool
   if a.len != b.len
@@ -477,7 +477,7 @@ fn logical_right(e: Node, t: Type) -> bool
 # |, because for a shift of 0 both halves are x.
 fn rotate_idiom(expr: Node, t: Type, env: Env, st: St) -> Rotate?
   if expr.op not in ["|", "^", "+"]
-    return None
+    return null
   let width: i64 = if is_wide(t) then 64 else 32
   mut shl = expr.left()
   mut shr = expr.right()
@@ -485,22 +485,22 @@ fn rotate_idiom(expr: Node, t: Type, env: Env, st: St) -> Rotate?
     shl = expr.right()
     shr = expr.left()
   if shl.kind != K.Binary or shl.op != "<<" or not logical_right(shr, t)
-    return None
+    return null
   if not same_expr(shl.left(), shr.left()) or not env.is_pure(shl.left())
-    return None
+    return null
   let a = int_constant(shl.right(), t, env, st)
   let b = int_constant(shr.right(), t, env, st)
   if let x = a and let y = b
     if x < 1 or y < 1 or x + y != width
-      return None
-    return Rotate(shl.left(), "rotl", None, x)
+      return null
+    return Rotate(shl.left(), "rotl", null, x)
   if expr.op != "|"
-    return None
+    return null
   if complement(shr.right(), shl.right(), width, t, env, st)
     return Rotate(shl.left(), "rotl", shl.right())
   if complement(shl.right(), shr.right(), width, t, env, st)
     return Rotate(shl.left(), "rotr", shr.right())
-  None
+  null
 
 # `width - n`, or `-n & (width - 1)`.
 fn complement(e: Node, n: Node, width: i64, t: Type, env: Env, st: St) -> bool
@@ -576,7 +576,7 @@ fn wide_constant(e: Node, wide: bool, env: Env, st: St) -> i64?
     return const_value(e, env, st)
   if e.kind == K.IntLit and u64(e.raw) < u64(TWO_31)
     return e.raw
-  None
+  null
 
 # K[i] for a const table K and an index known only at run time: a load from
 # the memory const tables live in. An index the code around it does not
@@ -607,11 +607,11 @@ pub fn emit_table_read(expr: Node, c: ConstInfo, env: Env, st: St)
     body.get(at)
     body.i32(i32(length))
     body.op("i32.lt_u")
-    body.select(None)
+    body.select(null)
   body.mem(layout.load, layout.offset, layout.shift, m)
 
 fn fits(r: Range) -> Range?
-  if r.min >= 0 - TWO_31 and r.max < TWO_31 then Some(r) else None
+  if r.min >= 0 - TWO_31 and r.max < TWO_31 then Some(r) else null
 
 # The smallest and largest values an i32 index can have, or None if not
 # known: constants, counters of `for` ranges with constant bounds that the
@@ -620,12 +620,12 @@ pub fn index_range(expr: Node, env: Env, st: St) -> Range?
   if let k = const_value(expr, env, st)
     return Range(k, k)
   if expr.kind == K.Ident
-    let Some(idx) = st.local_index.find(expr.name) else return None
+    let Some(idx) = st.local_index.find(expr.name) else return null
     if env.lookup(expr.name) != Hit.Local
-      return None
+      return null
     return st.range_locals.find(idx)
   if expr.kind != K.Binary
-    return None
+    return null
   let a = index_range(expr.left(), env, st)
   let b = index_range(expr.right(), env, st)
   match expr.op
@@ -635,28 +635,28 @@ pub fn index_range(expr: Node, env: Env, st: St) -> Range?
       for r in [a, b]
         if let x = r and (x.min >= 0 and (max < 0 or x.max < max))
           max = x.max
-      return if max >= 0 then Some(Range(0, max)) else None
-  let Some(x) = a else return None
-  let Some(y) = b else return None
+      return if max >= 0 then Some(Range(0, max)) else null
+  let Some(x) = a else return null
+  let Some(y) = b else return null
   match expr.op
     "+" => fits(Range(x.min + y.min, x.max + y.max))
     "-" => fits(Range(x.min - y.max, x.max - y.min))
-    "*" => if x.min >= 0 and y.min >= 0 then fits(Range(x.min * y.min, x.max * y.max)) else None
+    "*" => if x.min >= 0 and y.min >= 0 then fits(Range(x.min * y.min, x.max * y.max)) else null
     ">>", ">>>"
       if x.min >= 0 and y.min == y.max and y.min >= 0 and y.min < 32
         return Range(x.min >> y.min, x.max >> y.min)
-      None
+      null
     "%"
       if x.min >= 0 and y.min == y.max and y.min > 0
         return Range(0, if x.max < y.min - 1 then x.max else y.min - 1)
-      None
-    _ => None
+      null
+    _ => null
 
 # The table of a top-level const array named by expr, or None.
 pub fn Env.const_table_of(self, expr: Node) -> ConstTable?
   if let c = self.const_of(expr)
     return c.table
-  None
+  null
 
 # The top-level const named by expr, or None.
 pub fn Env.const_of(self, expr: Node) -> ConstInfo?
@@ -668,7 +668,7 @@ pub fn Env.const_of(self, expr: Node) -> ConstInfo?
   elif expr.kind == K.Member and expr.object().kind == K.Ident
     if let m = self.module_named(expr.object().name)
       return m.consts.find(expr.name)
-  None
+  null
 
 struct Split
   dyn: Node?
@@ -680,7 +680,7 @@ struct Split
 # address whose arithmetic wraps past 4 GiB traps instead of wrapping.
 fn split_address(expr: Node, env: Env, st: St) -> Split
   if let whole = const_value(expr, env, st) and whole >= 0
-    return Split(None, whole)
+    return Split(null, whole)
   if expr.kind == K.Binary and expr.op == "+"
     for (constant, rest) in [(expr.right(), expr.left()), (expr.left(), expr.right())]
       if let k = const_value(constant, env, st) and k >= 0
@@ -724,12 +724,12 @@ fn emit_mem_view_addr_w(view_t: Type, view_expr: Node, index_expr: Node, env: En
           emit_expr(d, env, st, Type.I32)
           body.i32(element_size)
           body.op("i32.mul")
-        if base.dyn != None
+        if base.dyn != null
           body.op("i32.add")
-      if base.dyn == None and index.dyn == None
+      if base.dyn == null and index.dyn == null
         body.i32(0)
       return i32(off)
-  let access = if is_slice(view_t) then proven_slice_access(view_expr, index_expr, st, width) else None
+  let access = if is_slice(view_t) then proven_slice_access(view_expr, index_expr, st, width) else null
   emit_expr(view_expr, env, st)
   mut stride: i64 = 1
   mut offset: i64 = 0
@@ -760,7 +760,7 @@ fn emit_mem_view_addr_w(view_t: Type, view_expr: Node, index_expr: Node, env: En
       body.op("i64.shr_s")
       body.op("i64.gt_u")
     # Outside the slice: a panic that says which index, then the trap.
-    body.if_(None)
+    body.if_(null)
     body.get(index)
     body.get(slice)
     emit_slice_length_to(body)
@@ -887,7 +887,7 @@ fn atomic_builtin(name: string) -> (string, i32)
     _ => ("", 0)
 
 fn value_hint(t: Type) -> Type?
-  if is_int(t) or t == Type.F32 then Some(t) else None
+  if is_int(t) or t == Type.F32 then Some(t) else null
 
 # scratch.load_i32(p) and the other methods of a named memory.
 fn emit_named_memory(f: FuncInfo, expr: Node, env: Env, st: St)
@@ -980,6 +980,6 @@ pub fn emit_memory_builtin(name: string, expr: Node, env: Env, st: St, f: FuncIn
     "memory_size" => body.memory_op("memory.size", Mem.First)
     "memory_grow", "memory_fill", "memory_copy"
       for i, a in args
-        emit_expr(a, env, st, if wide then f.params[i].ty else None)
+        emit_expr(a, env, st, if wide then f.params[i].ty else null)
       body.op(name.replace("_", "."))
     _ => err("unknown memory builtin \{name}", expr.span)

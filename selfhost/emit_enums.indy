@@ -40,14 +40,14 @@ pub fn jump_table(arms: List[Node], subject: Type, ctx: Ctx) -> JumpPlan?
   if kind in ["struct", "enum"] and let def = ctx.structs.find(struct_name(subject))
     is_enum = def.is_enum()
   if not is_enum and subject != Type.I32
-    return None
+    return null
   let first_keys = List[i64]()
   let first_arm = Map[i64, Node]()
   let winners = List[Node]()
-  mut catch_all: Node? = None
+  mut catch_all: Node? = null
   for arm in arms
     if arm.a != null
-      return None
+      return null
     if any_catch_all(arm.list)
       catch_all = arm
       break
@@ -61,13 +61,13 @@ pub fn jump_table(arms: List[Node], subject: Type, ctx: Ctx) -> JumpPlan?
       elif not is_enum and p.kind == K.PRange
         let hi = p.raw2 - (if p.flag then 0 else 1)
         if hi - p.raw > 256
-          return None
+          return null
         mut v = p.raw
         while v <= hi
           values.push(v)
           v += 1
       else
-        return None
+        return null
     mut wins = false
     for v in values
       if first_arm.has(v)
@@ -78,14 +78,14 @@ pub fn jump_table(arms: List[Node], subject: Type, ctx: Ctx) -> JumpPlan?
     if wins
       winners.push(arm)
   if winners.len < 3
-    return None
+    return null
   let min: i64 = if is_enum then 0 else first_keys.min()
   let max = first_keys.max()
   let size = max - min + 1
   # A table entry is a byte, a test about seven: holes are cheap, but a
   # table mostly of them still costs more than the tests it saves.
   if size > 1024 or size > 8 * i64(first_keys.len) + 16
-    return None
+    return null
   let entries = List[i32]()
   for i in 0..i32(size)
     if let arm = first_arm.find(min + i64(i))
@@ -109,10 +109,10 @@ pub fn emit_jump_match(plan: JumpPlan, tmp: i32, subject: Type, result: Type?, s
   body.block(result)
   st.push_label("match")
   if fallback
-    body.block(None)
+    body.block(null)
     st.push_label("block")
   for _ in 0..count
-    body.block(None)
+    body.block(null)
     st.push_label("block")
   if subject == Type.I32
     body.get(tmp)
@@ -409,7 +409,7 @@ pub fn emit_try(expr: Node, env: Env, st: St)
   emit_enum_tag(held, def, def_idx, body)
   body.i32(bad.tag)
   body.op("i32.eq")
-  body.if_(None)
+  body.if_(null)
   let ret_def = ctx.struct_of(struct_name(env.return_type ?? Type.Void))
   let ret_bad = (ret_def.variants ?? [])[1]
   if let rep = null_rep_of(ret_def.name)
@@ -471,7 +471,7 @@ pub fn emit_value_eq(t: Type, st: St)
   if let Struct(name) = t
     if let def = ctx.structs.find(name) and def.is_enum()
       let params = [as_nullable(t), as_nullable(t)].to_list()
-      let helper = st.tools.helper("$eq.\{name}", params, Type.Bool, None, false, fn(h) => emit_enum_eq_body(t, def, h))
+      let helper = st.tools.helper("$eq.\{name}", params, Type.Bool, null, false, fn(h) => emit_enum_eq_body(t, def, h))
       body.call(helper)
       return
     if let eq = eq_method(t, ctx)
@@ -484,7 +484,7 @@ pub fn emit_value_eq(t: Type, st: St)
     let missing = is_nullable(t)
     let params = [as_nullable(whole), as_nullable(whole)].to_list()
     let name = "$eq\{if missing then "?" else ""}.\{type_name(whole)}"
-    body.call(st.tools.helper(name, params, Type.Bool, None, false, fn(h) => emit_content_eq_body(whole, missing, h)))
+    body.call(st.tools.helper(name, params, Type.Bool, null, false, fn(h) => emit_content_eq_body(whole, missing, h)))
     return
   if let Tuple(es) = t
     # Two boxed tuples, as a variant holds them: equal when each value is.
@@ -518,14 +518,14 @@ pub fn emit_value_eq(t: Type, st: St)
 
 # A struct's own eq(self, other: Self) -> bool, which == uses.
 fn eq_method(t: Type, ctx: Ctx) -> FuncInfo?
-  let Some(eq) = find_method(t, "eq", ctx, 0) else return None
+  let Some(eq) = find_method(t, "eq", ctx, 0) else return null
   if eq.generic or eq.params.len != 2 or not type_equals(eq.params[1].ty ?? Type.Void, t) or eq.ret != Type.Bool
-    return None
+    return null
   Some(eq)
 
 # return `value` when the i32 on the stack is not 0.
 fn return_if(value: i32, body: Code)
-  body.if_(None)
+  body.if_(null)
   body.i32(value)
   body.op("return")
   body.end()
@@ -547,7 +547,7 @@ fn emit_content_eq_body(t: Type, missing: bool, st: St)
     return_if(0, body)
   if let Struct(name) = t
     let def = st.ctx.struct_of(name)
-    if def.is_enum() or eq_method(t, st.ctx) != None
+    if def.is_enum() or eq_method(t, st.ctx) != null
       body.get(0)
       body.op("ref.as_non_null")
       body.get(1)
@@ -578,7 +578,7 @@ fn emit_content_eq_body(t: Type, missing: bool, st: St)
     body.get(at)
     body.get(len)
     body.op("i32.lt_s")
-    body.if_(None)
+    body.if_(null)
     for x in [0, 1]
       body.get(x)
       body.get(at)
@@ -608,7 +608,7 @@ pub fn emit_enum_eq_body(t: Type, def: StructInfo, st: St)
     body.get(b)
     body.op("ref.is_null")
     body.op("i32.or")
-    body.if_(None)
+    body.if_(null)
     body.get(a)
     body.op("ref.is_null")
     body.get(b)
@@ -627,7 +627,7 @@ pub fn emit_enum_eq_body(t: Type, def: StructInfo, st: St)
   body.get(a)
   body.get(b)
   body.op("ref.eq")
-  body.if_(None)
+  body.if_(null)
   body.i32(1)
   body.op("return")
   body.end()
@@ -635,7 +635,7 @@ pub fn emit_enum_eq_body(t: Type, def: StructInfo, st: St)
     body.get(x)
     body.field("struct.get", type_idx, 0)
   body.op("i32.ne")
-  body.if_(None)
+  body.if_(null)
   body.i32(0)
   body.op("return")
   body.end()
@@ -646,13 +646,13 @@ pub fn emit_enum_eq_body(t: Type, def: StructInfo, st: St)
     body.field("struct.get", type_idx, 0)
     body.i32(v.tag)
     body.op("i32.eq")
-    body.if_(None)
+    body.if_(null)
     for f in v.fields
       load_variant_field(a, def, f, st.tools, body)
       load_variant_field(b, def, f, st.tools, body)
       emit_value_eq(f.ty, st)
       body.op("i32.eqz")
-      body.if_(None)
+      body.if_(null)
       body.i32(0)
       body.op("return")
       body.end()

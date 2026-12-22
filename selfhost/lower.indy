@@ -49,7 +49,7 @@ pub fn lower_function_body(f: FnNode, ctx: Ctx, tools: Tools) -> Func
   let lambda_count = ctx.lambda_count
   let pending = ctx.pending.len
   let report = Report()
-  let first = lower_function_once(f, ctx, tools, None, report)
+  let first = lower_function_once(f, ctx, tools, null, report)
   let boxed = report.boxed_names
   let all_captured = boxed.values().all(fn(name) => report.captured.has(name))
   if not tools.optimize or all_captured
@@ -77,9 +77,9 @@ pub fn lower_function_once(f: FnNode, ctx: Ctx, tools: Tools, boxed_names: Set[s
   ctx.current_module = if f.module_name.len > 0 then f.module_name else ctx.entry_module
   ctx.calls = Map()
   ctx.expr_types = Map[i32, Map[string, Type]]()
-  if ctx.main_memory != None
+  if ctx.main_memory != null
     warn_stale(f.body, ctx)
-  let env = Env(ctx, None, Map(), fn(name) => 0)
+  let env = Env(ctx, null, Map(), fn(name) => 0)
   let st = St(ctx, tools, env)
   # Where a local was declared, for a message about it.
   env.declaration_of = fn(name: string) -> Span
@@ -268,13 +268,13 @@ fn St.expand_body(self, name: string, block: Node, bindings: List[Bound], result
     self.mutable_locals[b.name] = b.mutable
   self.ctx.current_module = module_name
   let parts = if result_type == Type.Void then List[Type]() elif let Tuple(es) = result_type then es else [result_type]
-  mut result: List[i32]? = None
+  mut result: List[i32]? = null
   if result_type != Type.Void
     let r = List[i32]()
     for t in parts
       r.push(self.add_local("$\{name}.result\{self.locals.len}", if ref_needs_init(t) then as_nullable(t) else t, true, 0))
     result = r
-  self.body.block(None)
+  self.body.block(null)
   self.push_label("inline")
   self.inline_return = InlineReturn(self.label_stack.len - 1, result)
   let names = List[string]()
@@ -346,14 +346,14 @@ pub fn St.expand_inline(self, info: FuncInfo, call: Node, receiver: Node?, lambd
     bindings.push(Bound(param.name, index, pt, true))
   self.inlining.push(info.name)
   let module_name = if callee.module_name.len > 0 then callee.module_name else self.ctx.entry_module
-  self.expand_body(name, callee.body, bindings, info.ret ?? Type.Void, None, module_name, info.type_scope)
+  self.expand_body(name, callee.body, bindings, info.ret ?? Type.Void, null, module_name, info.type_scope)
   self.inlining.pop()
 
 fn St.bind_value(self, pname: string, pt: Type, arg: Node, name: string, lambda_params: Set[string]?, bindings: List[Bound])
   if let lp = lambda_params and lp.has(pname)
     # Never a value: each call of it becomes the lambda's body.
     let index = self.add_local("$\{name}.\{pname}\{self.locals.len}", Type.I32, true, 0)
-    mut passed_on: InlineLambda? = None
+    mut passed_on: InlineLambda? = null
     if arg.kind == K.Ident and let l = self.local_index.find(arg.name)
       passed_on = self.inline_lambdas.find(l)
     self.inline_lambdas[index] = passed_on ?? InlineLambda(arg, pt, self.scope_now())
@@ -435,7 +435,7 @@ fn to_js(tools: Tools, ft: Type, h: St)
   let params = List[Type]()
   params.push(Type.Extern)
   params.extend(func_params(ft))
-  let invoker = tools.helper("__indy_call:\{key}", params, func_ret(ft), None, false, fn(g) => build_invoker(g, ft))
+  let invoker = tools.helper("__indy_call:\{key}", params, func_ret(ft), null, false, fn(g) => build_invoker(g, ft))
   if not (invoker in tools.extra_exports)
     tools.extra_exports.push(invoker)
   # A JS function that came in goes back out as itself.
@@ -521,7 +521,7 @@ pub fn adapter(tools: Tools, f: FuncInfo, direction: string) -> string
     params.push(if out and is_func(t) then Type.Extern else t)
   let ret0 = f.ret ?? Type.Void
   let ret = if out and is_func(ret0) then Type.Extern else ret0
-  tools.helper("$\{direction}.\{f.name}", params, ret, None, false, fn(h) => build_adapter(h, f, out))
+  tools.helper("$\{direction}.\{f.name}", params, ret, null, false, fn(h) => build_adapter(h, f, out))
 
 fn build_adapter(h: St, f: FuncInfo, out: bool)
   let tools = h.tools

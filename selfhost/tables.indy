@@ -133,18 +133,18 @@ pub fn storage_bytes(s: string) -> i32
 pub fn named_view(name: string) -> (string, string, string)?
   let dot = name.find(".")
   if dot <= 0
-    return None
+    return null
   let mem = name[0..dot]
   let rest = name[dot + 1..]
   if not is_word(mem) or not (mem[0] < '0' or mem[0] > '9')
-    return None
+    return null
   let under = rest.find("_")
   if under < 0
-    return None
+    return null
   let kind = rest[0..under]
   let storage = rest[under + 1..]
   if kind not in ["view", "slice"] or not is_word(storage) or storage.len == 0
-    return None
+    return null
   (mem, kind, storage)
 
 fn is_word(s: string) -> bool
@@ -255,7 +255,7 @@ fn Tables.is_enum_struct(self, name: string) -> bool
 # fields with A and B replaced. Made once, then shared.
 pub fn Tables.instantiate(self, def: StructInfo, args: List[Type], at: Span) -> Type
   let from_library = def.module_name == "$std"
-  let origin = if from_library then self.origin else None
+  let origin = if from_library then self.origin else null
   mut span = at
   if let o = origin
     span = o.span

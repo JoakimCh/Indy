@@ -20,10 +20,10 @@ from rewrite import become, bool_lit
 
 # Whether e names a local that holds a T?.
 fn Env.optional(self, e: Node) -> bool
-  if e.kind != K.Ident or e.type_args != None
+  if e.kind != K.Ident or e.type_args != null
     return false
   let t = self.types.find(e.name) else return false
-  option_arg(t, self.ctx) != None
+  option_arg(t, self.ctx) != null
 
 struct NullTest
   name: string
@@ -46,7 +46,7 @@ fn Env.null_test(self, e: Node) -> NullTest?
     let m = e.callee()
     if m.name in ["is_some", "is_none"] and self.optional(m.object())
       return NullTest(m.object().name, m.name == "is_some")
-  None
+  null
 
 fn is_null(e: Node) -> bool
   e.kind == K.NullLit or (e.kind == K.Ident and e.name == "None")
@@ -61,7 +61,7 @@ fn Env.inner_methods(self, name: string) -> Set[string]
   let out = Set[string]()
   let t = option_arg(self.types.find(name), ctx) else return out
   for m in option_methods()
-    if find_method(t, m, ctx, 0) != None
+    if find_method(t, m, ctx, 0) != null
       out.add(m)
   out
 
@@ -75,7 +75,7 @@ fn wants_option(n: Node, p: Node, inner: Set[string]) -> bool
   match n.kind
     Member => first and n.name in option_methods() and not inner.has(n.name)
     # mut m = n: m may be set to null later.
-    Let => first and n.flag and n.ty == None
+    Let => first and n.flag and n.ty == null
     Binary
       if n.op == "??"
         return first
@@ -308,7 +308,7 @@ pub fn Env.narrow_logic(self, e: Node) -> bool
     replace_node(e, let_cond(subject, some, rest, e.span))
     e.implicit = true
     return true
-  into_match(e, K.MatchExpr, name, name, None, rest, bool_lit(e.op == "or", e.span))
+  into_match(e, K.MatchExpr, name, name, null, rest, bool_lit(e.op == "or", e.span))
   true
 
 # if n != null then n else 0, and if n == null then 0 else n.
@@ -345,10 +345,10 @@ fn Env.narrow_branches(self, n: Node, kind: K, yes: Node, no: Node) -> bool
   if tests.len == 1
     if let found = self.null_test(tests[0])
       let inside = if found.there then yes else no
-      let by = self.inside_name(stmts_of(inside), None, found.name)
+      let by = self.inside_name(stmts_of(inside), null, found.name)
       if by .len == 0
         return false
-      into_match(n, kind, found.name, by, None, inside, if found.there then no else yes)
+      into_match(n, kind, found.name, by, null, inside, if found.there then no else yes)
       return true
     return false
   if self.first_test(tests, true) != 0
@@ -366,7 +366,7 @@ fn Env.narrow_branches(self, n: Node, kind: K, yes: Node, no: Node) -> bool
     inner.b = yes
     let block = make(K.Block, n.span)
     block.list = [inner]
-    into_match(n, kind, name, by, None, block, no)
+    into_match(n, kind, name, by, null, block, no)
   else
     into_match(n, kind, name, by, Some(rest), yes, no)
   true
@@ -405,9 +405,9 @@ pub fn Env.narrow_stmt(self, stmts: List[Node], i: i32)
   let name = found.name
   let rest = stmts.slice(i + 1, stmts.len)
   if tests.len == 1
-    let by = self.inside_name(rest, None, name)
+    let by = self.inside_name(rest, null, name)
     if by .len > 0
-      into_match(stmt, K.Match, name, by, None, block_of(rest, stmt.span), yes)
+      into_match(stmt, K.Match, name, by, null, block_of(rest, stmt.span), yes)
       while stmts.len > i + 1
         stmts.pop()
     return
@@ -419,10 +419,10 @@ pub fn Env.narrow_stmt(self, stmts: List[Node], i: i32)
   second.a = join(without(tests, 0), "or", stmt.span)
   second.b = clone_tree(yes)
   rest.insert(0, second)
-  let by = self.inside_name(rest, None, name)
+  let by = self.inside_name(rest, null, name)
   if by .len == 0
     return
-  into_match(stmt, K.Match, name, by, None, block_of(rest, stmt.span), yes)
+  into_match(stmt, K.Match, name, by, null, block_of(rest, stmt.span), yes)
   while stmts.len > i + 1
     stmts.pop()
 
@@ -433,7 +433,7 @@ fn Env.narrow_while(self, loop: Node)
   if self.first_test(tests, true) != 0
     return
   let found = self.null_test(tests[0]) else return
-  let guard = if tests.len > 1 then Some(join(without(tests, 0), "and", loop.span)) else None
+  let guard = if tests.len > 1 then Some(join(without(tests, 0), "and", loop.span)) else null
   let body = loop.b.unwrap()
   let by = self.inside_name(body.list, guard, found.name)
   if by .len == 0

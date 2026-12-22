@@ -20,7 +20,7 @@ pub struct Template
   params: List[ast.Type]
   ret: ast.Type?
   module_name: string
-  owner_bindings: Map[string, Type]? = None
+  owner_bindings: Map[string, Type]? = null
 
 fn no_type() -> ast.Type
   ast.Type.Tuple([], 0)
@@ -40,7 +40,7 @@ pub fn infer_type_args(template: Template, args: List[Node], type_args: List[ast
       bindings[params[i]] = ctx.resolve(node)
     ctx.current_module = saved
     return bindings
-  let offset = if receiver != None then 1 else 0
+  let offset = if receiver != null then 1 else 0
   let formal = template.params
   if let owner = template.owner_bindings
     for k, v in owner
@@ -55,7 +55,7 @@ pub fn infer_type_args(template: Template, args: List[Node], type_args: List[ast
       # A field left out of a struct: no type to learn from (null in JS).
       if is_literal(arg) != pass or arg.kind in [K.MutArg, K.Lambda] or arg.generic_value or arg.kind == K.Missing
         continue
-      let hint = if pass then u.substitute(p) else None
+      let hint = if pass then u.substitute(p) else null
       u.unify(p, arg_type(i, hint), false)
   # Lambdas after that: their parameters' types come from what is known by
   # now, and their result can tell the rest (xs.map(fn(x) => str(x)) makes
@@ -67,7 +67,7 @@ pub fn infer_type_args(template: Template, args: List[Node], type_args: List[ast
     if arg.kind != K.Lambda and not arg.generic_value
       continue
     let node = if let Nullable(inner, _) = p then inner else p
-    mut hint: Type? = None
+    mut hint: Type? = null
     if let Func(fps, fret, _) = node
       let types = List[Type]()
       mut all = true
@@ -84,7 +84,7 @@ pub fn infer_type_args(template: Template, args: List[Node], type_args: List[ast
     u.unify(p, arg_type(i, hint), false)
   for i, arg in args
     if arg.kind == K.MutArg and i + offset < formal.len
-      u.unify(formal[i + offset], arg_type(i, None), false)
+      u.unify(formal[i + offset], arg_type(i, null), false)
   if let r = template.ret and let e = expected
     u.unify(r, e, true)
   let missing = List[string]()
@@ -127,7 +127,7 @@ fn Unifier.unify(self, node: ast.Type, t: Type, soft: bool)
           self.fail(node, t, soft)
           return
         let def = self.ctx.struct_of(sname)
-        if def.template == None
+        if def.template == null
           self.fail(node, t, soft)
           return
         for i, a in def.type_args
@@ -204,7 +204,7 @@ fn Unifier.substitute(self, node: ast.Type) -> Type?
   self.ctx.current_module = saved
   match result
     Ok(t) => t
-    Err(_) => None
+    Err(_) => null
 
 # The signature of a generic function's copy, with its types filled in.
 pub fn make_info(node: FnNode, scope: Map[string, Type], ctx: Ctx) -> FuncInfo
@@ -274,12 +274,12 @@ pub fn instantiate_function(template: FuncInfo, bindings: Map[string, Type], ctx
   else
     node.name = "\{template.name}[\{key}]"
     node.short_name = "\{template.short_name}[\{label}]"
-  node.type_params = None
+  node.type_params = null
   mut made_for = span
   if let lowering = ctx.lowering and lowering.made_for != 0 and lowering.module_name == tnode.module_name
     made_for = lowering.made_for
   node.made_for = made_for
-  node.owner_params = None
+  node.owner_params = null
   let info = make_info(node, scope, ctx)
   info.type_scope = scope
   info.instance_of = template.name
@@ -295,8 +295,8 @@ fn no_node(f: FuncInfo) -> FnNode
 
 # A method with type parameters of its own, of a type that has none.
 fn own_generic(key: string, name: string, ctx: Ctx) -> FuncInfo?
-  let table = ctx.generic_methods.find(key) else return None
-  let template = table.find(name) else return None
+  let table = ctx.generic_methods.find(key) else return null
+  let template = table.find(name) else return null
   let own = if let n = ctx.node_of(template) then n.type_params ?? List[string]() else List[string]()
   FuncInfo(..template, type_params: own, owner_bindings: Map[string, Type](), method_template: template)
 
@@ -305,9 +305,9 @@ fn own_generic(key: string, name: string, ctx: Ctx) -> FuncInfo?
 pub fn generic_method(key: string, name: string, ctx: Ctx, span: Span) -> FuncInfo?
   let def = ctx.structs.find(key) else return own_generic(key, name, ctx)
   let tpl = def.template else return own_generic(key, name, ctx)
-  let table = ctx.generic_methods.find(tpl.name) else return None
-  let template = table.find(name) else return None
-  let tnode = ctx.node_of(template) else return None
+  let table = ctx.generic_methods.find(tpl.name) else return null
+  let template = table.find(name) else return null
+  let tnode = ctx.node_of(template) else return null
   # The method may name the struct's type parameters its own way: fn
   # Box[U].get.
   let names = tnode.owner_params ?? tpl.type_params

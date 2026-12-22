@@ -101,34 +101,34 @@ pub struct Node
   # A let's loopTuple. On a MatchExpr: it is a `let P = value` of a
   # condition, whose names are there past it (check_match.indy's lets_of).
   flag2: bool = false
-  a: Node? = None
-  b: Node? = None
-  c: Node? = None
+  a: Node? = null
+  b: Node? = null
+  c: Node? = null
   list: List[Node] = []
   list2: List[Node] = []
   # A let's names, a variant pattern's bindings.
-  names: List[string]? = None
+  names: List[string]? = null
   # nameSpan, baseSpan, labelSpan.
   span2: Span = 0
   # A type as written: a let's, an array's element, a parameter's, a
   # lambda's result.
-  ty: ast.Type? = None
-  type_args: List[ast.Type]? = None
-  format: Format? = None
+  ty: ast.Type? = null
+  type_args: List[ast.Type]? = null
+  format: Format? = null
   # In: whether items were written (x in [..]) rather than a collection.
   has_items: bool = false
   # What checking learns, kept on the node:
   # a generic function used as a value (fnInstance),
-  fn_instance: FuncInfo? = None
+  fn_instance: FuncInfo? = null
   # the variant a member names ($variant), and a pattern's (variant),
-  vref: VariantRef? = None
-  pvariant: VariantInfo? = None
+  vref: VariantRef? = null
+  pvariant: VariantInfo? = null
   # how ? turns an error (convert),
-  convert: ErrorConversion? = None
+  convert: ErrorConversion? = null
   # the type whose field or variant a member is (memberOf),
   member_of: string = ""
   # a match's subject type, an EnumOf's type, a let's resolvedType or hint,
-  rtype: Type? = None
+  rtype: Type? = null
   # u32(-1): the unary asks for bits (conversion),
   conversion: bool = false
   # a name or call made by the compiler, which may reach private parts,
@@ -152,7 +152,7 @@ pub struct VariantRef
   name: string
   def: StructInfo?
   variant: VariantInfo?
-  template: StructInfo? = None
+  template: StructInfo? = null
   variant_name: string = ""
   fields: List[ast.FieldDef] = []
   span: Span = 0
@@ -293,7 +293,7 @@ pub fn shallow_copy(n: Node) -> Node
 fn copy_opt(n: Node?) -> Node?
   if let x = n
     return clone_tree(x)
-  None
+  null
 
 fn copy_list(xs: List[Node]) -> List[Node]
   let out = List[Node]()
@@ -476,7 +476,7 @@ fn two(kind: K, s: Span, x: Expr, y: Expr) -> Node
 fn opt_expr(e: Expr?) -> Node?
   if let x = e
     return expr_node(x)
-  None
+  null
 
 pub fn expr_nodes(es: List[Expr]) -> List[Node]
   let out = List[Node]()
@@ -570,7 +570,7 @@ pub fn block_node(b: Block) -> Node
 fn opt_stmt(st: Stmt?) -> Node?
   if let x = st
     return stmt_node(x)
-  None
+  null
 
 pub fn stmt_node(st: Stmt) -> Node
   match st

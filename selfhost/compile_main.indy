@@ -63,7 +63,7 @@ mut mark_index: Map[string, i32] = Map()
 mut env: List[string] = []
 mut exported: List[string] = []
 mut tests: List[FnDef] = []
-mut made: Module? = None
+mut made: Module? = null
 # What the next compile is asked for besides: the main memory shared, for
 # threads, and notes of what each name is, for an editor.
 mut want_shared: bool = false
@@ -76,7 +76,7 @@ mut warnings: List[CheckError] = []
 fn warn_of_endless_structs(ctx: Ctx)
   let told = Set[string]()
   for name, s in ctx.structs
-    if s.generic or s.interface or s.variants != None
+    if s.generic or s.interface or s.variants != null
       continue
     let path = List[StructInfo]()
     if needs(s, name, path, ctx, Set()) and not path.any(fn(p) => told.has(p.name))
@@ -119,7 +119,7 @@ fn needs(s: StructInfo, goal: string, path: List[StructInfo], ctx: Ctx, seen: Se
   for f in s.fields
     for name in inside(f.ty)
       let next = ctx.structs.find(name) else continue
-      if next.variants != None or not (name == goal or seen.add(name))
+      if next.variants != null or not (name == goal or seen.add(name))
         continue
       path.push(next)
       if name == goal or needs(next, goal, path, ctx, seen)
@@ -149,7 +149,7 @@ export fn compile_program(source: string, file: string, with_tests: bool, lib_di
   env = []
   exported = []
   tests = []
-  made = None
+  made = null
   mark_files = []
   mark_index = Map()
   notes = []
@@ -221,7 +221,7 @@ export fn compile_program(source: string, file: string, with_tests: bool, lib_di
   marks = []
   env = []
   exported = []
-  made = None
+  made = null
   # The same mistake found twice, in two copies of a generic function, is
   # kept once; the first in source order is the one reported.
   let seen = Set[string]()

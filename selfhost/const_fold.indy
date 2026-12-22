@@ -112,7 +112,7 @@ fn Folder.evaluate(self, expr: Expr, want: Type?, tuples: bool) -> Folded
 fn want_part(want: Type?, i: i32) -> Type?
   if let w = want and let Tuple(wanted) = w and i < wanted.len
     return wanted[i]
-  None
+  null
 
 fn Folder.cannot(self, span: Span, tuples: bool) -> Folded
   let tail = if tuples then ", or be a tuple of these" else ""
@@ -171,7 +171,7 @@ fn Folder.binary(self, op: string, left: Expr, right: Expr, span: Span, want: Ty
     return self.power(left, right, span, want)
   let compare = op in ["==", "!=", "<", "<=", ">", ">="]
   # Integer literals take the type of the other side.
-  let side_want = if compare then None else want
+  let side_want = if compare then null else want
   mut a = self.evaluate(left, side_want, false)
   if self.failed()
     return nothing()
@@ -316,7 +316,7 @@ fn number_type(name: string) -> Type?
     "u64" => Type.U64
     "f32" => Type.F32
     "f64" => Type.F64
-    _ => None
+    _ => null
 
 fn Folder.conversion(self, callee: Expr, args: List[Expr], span: Span) -> Folded
   let name = if let Ident(n, _, _) = callee then n else ""
@@ -330,8 +330,8 @@ fn Folder.conversion(self, callee: Expr, args: List[Expr], span: Span) -> Folded
   # sign that a u32 or u64 cannot have, u32(-1), gives its bits.
   let want: Type? = match args[0]
     Int(_, _, _) => if is_int(t) then t else Type.I64
-    Unary(_, _, _) => if is_wide(t) or is_float(t) then Type.I64 else None
-    _ => None
+    Unary(_, _, _) => if is_wide(t) or is_float(t) then Type.I64 else null
+    _ => null
   let a = self.evaluate(args[0], want, false)
   if self.failed()
     return nothing()

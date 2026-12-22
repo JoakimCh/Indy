@@ -61,7 +61,7 @@ pub fn closest(name: string, candidates: List[string]) -> string?
     if c.lower() == lower
       return c
   let limit = if name.len <= 3 then 1 elif name.len <= 6 then 2 else 3
-  mut best: string? = None
+  mut best: string? = null
   mut best_distance = limit + 1
   for c in seen
     if abs(c.len - name.len) > limit

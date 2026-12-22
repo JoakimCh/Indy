@@ -230,7 +230,7 @@ fn Linker.parse_text(self, source: string, file: i32) -> Items?
   if let items = result.items
     return items
   self.fail(result.error, span_of(result.line, result.col, result.col + 1, file))
-  None
+  null
 
 fn has_alias(seen: List[Loaded], alias: string) -> bool
   seen.any(fn(l) => l.alias == alias)
@@ -379,12 +379,12 @@ fn Linker.library(self, name: string) -> Module?
   let items = self.parse_text(self.options.library(name), LIBRARY_FILE)
   if let lib = items
     if not self.mangle(lib, name, first_line(), Map())
-      return None
+      return null
     let m = Module(name, lib, first_line())
     libraries[name] = m
     library_known[name] = self.known[name]
     return m
-  None
+  null
 
 fn Linker.add_library(self, modules: List[Module], name: string) -> bool
   if let m = self.library(name)
@@ -436,7 +436,7 @@ fn Linker.link_program(self, items: Items) -> Program?
   self.entry = entry
   if reserved(entry)
     self.fail("entry module cannot be named '\{entry}'", first_line())
-    return None
+    return null
   if options.tests
     items.funcs.extend(items.tests)
   let seen = List[Loaded]()
@@ -446,7 +446,7 @@ fn Linker.link_program(self, items: Items) -> Program?
   self.files.push(options.file)
   self.load_imports(items, options.file, stack, seen)
   if self.failed()
-    return None
+    return null
   self.name_all(items, entry, items, seen)
   for m in items.modules
     self.name_all(m.items, m.name, items, seen)
@@ -461,13 +461,13 @@ fn Linker.link_program(self, items: Items) -> Program?
       if s.is_pub and has_struct(items, s.short_name)
         shadowed[s.short_name] = s.name
   else
-    return None
+    return null
   for m in items.modules
     if m.name == entry
       self.fail("module '\{m.name}' clashes with the entry file", m.span)
-      return None
+      return null
     if not self.mangle(m.items, m.name, m.span, shadowed)
-      return None
+      return null
   let externs = Map[string, string]()
   for f in items.funcs
     if f.is_extern
@@ -477,20 +477,20 @@ fn Linker.link_program(self, items: Items) -> Program?
   for loaded in seen
     if module_block(items, loaded.alias) or has_module(modules, loaded.alias) or loaded.alias == entry
       self.fail("module '\{loaded.alias}' is declared more than once", first_line())
-      return None
+      return null
     if not self.mangle(loaded.items, loaded.alias, first_line(), shadowed)
-      return None
+      return null
     modules.push(Module(loaded.alias, loaded.items, first_line()))
   # The arena works in 32-bit offsets, so a memory64 main memory has none.
   if let mem = items.main_memory and not mem.wide and not self.add_library(modules, "$arena")
-    return None
+    return null
   # Each named 32-bit memory makes its slices in a small library of its own.
   for def in items.memories
     if not def.wide
       if not self.add_library(modules, "$mem_\{def.name ?? ""}")
-        return None
+        return null
   if not self.add_library(modules, "$std")
-    return None
+    return null
   let p = Program(entry, main_memory: items.main_memory, memories: items.memories, files: self.files)
   p.funcs.extend(items.funcs)
   p.structs.extend(items.structs)
@@ -499,7 +499,7 @@ fn Linker.link_program(self, items: Items) -> Program?
   p.vars.extend(items.vars)
   for m in modules
     if not self.take_items(m.items, p, externs)
-      return None
+      return null
   p.modules = modules
   p.known = self.known
   p.clashes = self.clashes
@@ -520,10 +520,10 @@ fn Linker.link_program(self, items: Items) -> Program?
       table_of(p.table, f.module_name).funcs[f.short_name] = f.name
   # from lexer import Kind, lex: lexer's Kind and lex are names of the importer too.
   if not self.import_names(p, entry, items.imports)
-    return None
+    return null
   for loaded in seen
     if not self.import_names(p, loaded.alias, loaded.items.imports)
-      return None
+      return null
   p
 
 fn has_struct(items: Items, name: string) -> bool

@@ -76,19 +76,19 @@ fn fold_i32(op: i32, a: i32, b: i32) -> i32?
     return rotr(a, b)
   if op == OP_I32_DIV_S
     if b == 0 or (a == MIN_I32 and b == -1)
-      return None
+      return null
     return a / b
   if op == OP_I32_REM_S
     if b == 0
-      return None
+      return null
     return if b == -1 then 0 else a % b
   if op == OP_I32_DIV_U
     if b == 0
-      return None
+      return null
     return i32(u32(a) / u32(b))
   if op == OP_I32_REM_U
     if b == 0
-      return None
+      return null
     return i32(u32(a) % u32(b))
   if op == OP_I32_EQ
     return bit(a == b)
@@ -110,7 +110,7 @@ fn fold_i32(op: i32, a: i32, b: i32) -> i32?
     return bit(u32(a) > u32(b))
   if op == OP_I32_GE_U
     return bit(u32(a) >= u32(b))
-  None
+  null
 
 fn is_binary_i32(op: i32) -> bool
   if op == OP_I32_ADD or op == OP_I32_SUB or op == OP_I32_MUL or op == OP_I32_AND or op == OP_I32_OR or op == OP_I32_XOR or op == OP_I32_SHL or op == OP_I32_SHR_S or op == OP_I32_SHR_U or op == OP_I32_ROTL or op == OP_I32_ROTR
@@ -150,21 +150,21 @@ fn fold_i64(op: i32, a: i64, b: i64) -> i64?
     return rotr(a, b)
   if op == OP_I64_DIV_U
     if b == 0
-      return None
+      return null
     return i64(u64(a) / u64(b))
   if op == OP_I64_REM_U
     if b == 0
-      return None
+      return null
     return i64(u64(a) % u64(b))
   if op == OP_I64_DIV_S
     if b == 0 or (a == MIN_I64 and b == -1)
-      return None
+      return null
     return a / b
   if op == OP_I64_REM_S
     if b == 0
-      return None
+      return null
     return if b == -1 then 0 else a % b
-  None
+  null
 
 fn compare_i64(op: i32, a: i64, b: i64) -> bool
   if op == OP_I64_EQ
@@ -204,7 +204,7 @@ fn identity_i32(op: i32) -> i32?
     return 1
   if op == OP_I32_AND
     return -1
-  None
+  null
 
 fn identity_i64(op: i32) -> i64?
   if op == OP_I64_ADD or op == OP_I64_SUB or op == OP_I64_OR or op == OP_I64_XOR or op == OP_I64_SHL or op == OP_I64_SHR_S or op == OP_I64_SHR_U or op == OP_I64_ROTL or op == OP_I64_ROTR
@@ -213,7 +213,7 @@ fn identity_i64(op: i32) -> i64?
     return 1
   if op == OP_I64_AND
     return -1
-  None
+  null
 
 # eqz after an integer comparison is the opposite comparison (not for
 # floats: NaN fails both a < b and a >= b), or -1.
@@ -468,7 +468,7 @@ fn peephole(body: List[Ins], dead: i32[]) -> List[Ins]?
         changed = true
       continue
     out.push(ins)
-  if changed then out else None
+  if changed then out else null
 
 # ---- Structure: a tree of block, loop and if nodes over the flat instructions.
 
@@ -522,21 +522,21 @@ fn to_tree(body: List[Ins]) -> Node?
     elif op == OP_ELSE
       let top = nodes[nodes.len - 1]
       if nodes.len == 1 or top.alt != null
-        return None
+        return null
       let alt = List[Item]()
       top.alt = alt
       top.else_ins = ins
       arms[arms.len - 1] = alt
     elif op == OP_END
       if nodes.len == 1
-        return None
+        return null
       let node = nodes.pop()
       arms.pop()
       node.end_ins = ins
     elif is_branch(op)
       let at = nodes.len - 1 - ins.a
       if at < 0 or at >= nodes.len
-        return None
+        return null
       let frame = nodes[at]
       frame.targets += 1
       items.push(Item.Branch(ins, frame))
@@ -546,7 +546,7 @@ fn to_tree(body: List[Ins]) -> Node?
       for d in x_ints(ins)
         let at = nodes.len - 1 - d
         if at < 0 or at >= nodes.len
-          return None
+          return null
         frames.push(nodes[at])
       for f in frames
         f.targets += 1
@@ -554,7 +554,7 @@ fn to_tree(body: List[Ins]) -> Node?
     else
       items.push(Item.Plain(ins))
   if nodes.len != 1
-    return None
+    return null
   root
 
 fn last_index_of(open: List[Node], node: Node) -> i32
@@ -603,7 +603,7 @@ fn flatten(root: Node) -> List[Ins]?
   let open = List[Node]()
   open.push(root)
   if not walk(root.arm, out, open)
-    return None
+    return null
   out
 
 # Code that is going away: its branches no longer count for their targets.
@@ -804,13 +804,13 @@ fn may_restructure(body: List[Ins]) -> bool
 # The body with its structure cleaned, or None when nothing changed.
 fn restructure(body: List[Ins]) -> List[Ins]?
   if not may_restructure(body)
-    return None
+    return null
   if let root = to_tree(body)
     let edits = Count()
     root.arm = clean_arm(root.arm, root, edits)
     if edits.n > 0
       return flatten(root)
-  None
+  null
 
 # One arm of forward_locals: the function's root (0), a construct's arm, or
 # an else arm.

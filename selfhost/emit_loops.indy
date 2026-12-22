@@ -53,13 +53,13 @@ fn stmts_of(n: Node?) -> List[Node]
 # A statement's then block, else block or body, as JavaScript's keys name
 # them: thenBlock and elseBlock of an if, body of a loop.
 fn then_block(s: Node) -> Node?
-  if s.kind in [K.If, K.IfLet] then s.b else None
+  if s.kind in [K.If, K.IfLet] then s.b else null
 
 fn else_block(s: Node) -> Node?
-  if s.kind in [K.If, K.IfLet] then s.c else None
+  if s.kind in [K.If, K.IfLet] then s.c else null
 
 fn loop_body(s: Node) -> Node?
-  if s.kind in [K.While, K.For] then s.b else None
+  if s.kind in [K.While, K.For] then s.b else null
 
 pub fn collect_assigned(stmts: List[Node], out: Set[string])
   for s in stmts
@@ -120,7 +120,7 @@ fn hoist_expr(e: Node?, h: Hoisting, st: St)
     if let Func(f) = env.lookup(expr.callee().name)
       let args = expr.args()
       let all = args.all(fn(a) => env.expr_is_invariant(a, h.assigned))
-      if f.convert != None and args.len == 1 and all
+      if f.convert != null and args.len == 1 and all
         let t = env.type_of(expr)
         let arg = args[0]
         let key = "\{f.name}:\{arg.kind}:\{arg.name}:\{arg.raw}:\{arg.num}"
@@ -180,7 +180,7 @@ pub fn emit_unrolled_while(stmt: Node, st: St, cx: Cx) -> bool
 
 pub fn emit_plain_while(stmt: Node, st: St, cx: Cx) -> LoopInfo
   let body = st.body
-  body.block(None)
+  body.block(null)
   st.push_label("break")
   body.loop()
   st.push_label("continue")
@@ -203,14 +203,14 @@ pub fn emit_plain_while(stmt: Node, st: St, cx: Cx) -> LoopInfo
 # block and reaches the test.
 pub fn emit_rotated_while(stmt: Node, st: St, cx: Cx) -> LoopInfo
   let body = st.body
-  body.block(None)
+  body.block(null)
   st.push_label("break")
   emit_expr(stmt.cond(), st.env, st)
   body.op("i32.eqz")
   body.br_if(0)
   body.loop()
   st.push_label("loop")
-  body.block(None)
+  body.block(null)
   st.push_label("continue")
   let l = LoopInfo(stmt.text, st.label_stack.len - 3, st.label_stack.len - 1)
   st.loops.push(l)
@@ -231,13 +231,13 @@ fn header(stmt: Node) -> Node
 
 fn index_name(stmt: Node) -> string?
   let h = header(stmt)
-  if h.kind == K.EachHeader and h.flag then Some(h.text) else None
+  if h.kind == K.EachHeader and h.flag then Some(h.text) else null
 
 # Branching out of the body on continue still runs the loop's increment.
 # extra: blocks opened between the loop and its body.
 fn emit_for_body(stmt: Node, st: St, cx: Cx, slice_range: SliceFacts?, extra: i32)
   let body = st.body
-  body.block(None)
+  body.block(null)
   st.push_label("continue")
   st.loops.push(LoopInfo(stmt.text, st.label_stack.len - 3 - extra, st.label_stack.len - 1, slice_range: slice_range))
   let bindings = [stmt.name].to_list()
@@ -249,11 +249,11 @@ fn emit_for_body(stmt: Node, st: St, cx: Cx, slice_range: SliceFacts?, extra: i3
   body.end()
 
 fn non_negative_literal(e: Node?) -> i64?
-  let Some(x) = e else return None
+  let Some(x) = e else return null
   if x.kind != K.IntLit or u64(x.raw) >= u64(2147483648)
-    return None
+    return null
   let v = i64(i32(x.raw))
-  if v >= 0 then Some(v) else None
+  if v >= 0 then Some(v) else null
 
 fn is_slice(t: Type?) -> bool
   match t
@@ -266,23 +266,23 @@ fn is_slice(t: Type?) -> bool
 fn slice_range_of(stmt: Node, st: St) -> SliceFacts?
   let h = header(stmt)
   let end = h.b.unwrap()
-  if not st.tools.optimize or non_negative_literal(h.a) == None
-    return None
+  if not st.tools.optimize or non_negative_literal(h.a) == null
+    return null
   let adjusts = end.kind == K.Binary and end.op in ["-", "/"]
   let adjustment = if adjusts then non_negative_literal(end.b) else Some(i64(0))
-  let Some(adj) = adjustment else return None
+  let Some(adj) = adjustment else return null
   if adjusts and end.op == "/" and adj == 0
-    return None
+    return null
   let length = if adjusts then end.left() else end
   if length.kind != K.Member or length.name != "len" or length.object().kind != K.Ident
-    return None
+    return null
   let name = length.object().name
   if name == stmt.name or not is_slice(st.env.types.find(name)) or (st.mutable_locals.find(name) ?? false)
-    return None
+    return null
   let assigned = Set[string]()
   collect_assigned(stmt.b.unwrap().list, assigned)
   if assigned.has(stmt.name)
-    return None
+    return null
   let stride = if adjusts and end.op == "/" then adj else 1
   let max_offset = if adjusts and end.op == "/" then stride - 1 else adj
   Some(SliceFacts(st.local_index.find(name) ?? -1, -1, stride, max_offset))
@@ -359,7 +359,7 @@ fn indexes_with(stmts: List[Node], names: Set[string], st: St) -> bool
 fn selects(n: Node?, names: Set[string], is_view: fn(string) -> bool, st: St) -> bool
   let Some(x) = n else return false
   if x.kind == K.Index and mentions(x.b, names) and x.object().kind == K.Ident
-    if is_view(x.object().name) or st.env.const_table_of(x.object()) != None
+    if is_view(x.object().name) or st.env.const_table_of(x.object()) != null
       return true
   if x.kind == K.Call and x.callee().kind == K.Ident and is_address_builtin(x.callee().name) and x.list.len > 0 and mentions(x.list[0], names)
     return true
@@ -382,7 +382,7 @@ fn visit_stmts(stmts: List[Node], views: Set[string], visit_expr: fn(Node?) -> b
       if visit_expr(p)
         return true
     for b in [then_block(s), else_block(s), loop_body(s)]
-      if b != None and visit_stmts(stmts_of(b), views, visit_expr)
+      if b != null and visit_stmts(stmts_of(b), views, visit_expr)
         return true
   false
 
@@ -398,7 +398,7 @@ fn add_counter_names(stmts: List[Node], names: Set[string])
     if s.kind == K.Let and s.name.len > 0 and not s.flag and mentions(s.a, names)
       names.add(s.name)
     for b in [then_block(s), else_block(s), loop_body(s)]
-      if b != None
+      if b != null
         add_counter_names(stmts_of(b), names)
 
 fn try_unroll_range(stmt: Node, st: St, cx: Cx) -> bool
@@ -423,7 +423,7 @@ fn try_unroll_range(stmt: Node, st: St, cx: Cx) -> bool
   if trips < 1
     return false
   let block = stmt.b.unwrap()
-  if exits_loop(block, None)
+  if exits_loop(block, null)
     return false
   let assigned = Set[string]()
   collect_assigned(block.list, assigned)
@@ -486,7 +486,7 @@ pub fn emit_for_range(stmt: Node, st: St, cx: Cx)
   # A counter between two constants stays between them: K[i] needs no check.
   if let first = const_value(start, env, st) and let last = const_value(end, env, st) and first < last
     st.range_locals[idx] = Range(first, last - 1)
-  body.block(None)
+  body.block(null)
   st.push_label("break")
   if rotate
     # Check once on entry, then at the bottom of each iteration.
@@ -552,7 +552,7 @@ fn emit_runtime_step_range(stmt: Node, st: St, cx: Cx)
   st.emit(h.c.unwrap())
   body.tee(step_local)
   body.op("i32.eqz")
-  body.if_(None)
+  body.if_(null)
   body.str(st.tools.heaps.intern("the step after by is 0"))
   body.call_import("env.__indy_panic")
   body.op("unreachable")
@@ -571,9 +571,9 @@ fn emit_runtime_step_range(stmt: Node, st: St, cx: Cx)
   body.get(step_local)
   body.op("i32.sub")
   body.get(up_local)
-  body.select(None)
+  body.select(null)
   body.set(size_local)
-  body.block(None)
+  body.block(null)
   st.push_label("break")
   # Skip the loop when the range is empty.
   body.get(idx)
@@ -583,11 +583,11 @@ fn emit_runtime_step_range(stmt: Node, st: St, cx: Cx)
   body.get(end_local)
   body.op(if inclusive then "i32.lt_s" else "i32.le_s")
   body.get(up_local)
-  body.select(None)
+  body.select(null)
   body.br_if(0)
   body.loop()
   st.push_label("loop")
-  emit_for_body(stmt, st, cx, None, 0)
+  emit_for_body(stmt, st, cx, null, 0)
   # Stop when the distance left is smaller than one step (or equal, when
   # the end itself is excluded).
   body.get(end_local)
@@ -597,7 +597,7 @@ fn emit_runtime_step_range(stmt: Node, st: St, cx: Cx)
   body.get(end_local)
   body.op("i32.sub")
   body.get(up_local)
-  body.select(None)
+  body.select(null)
   body.get(size_local)
   body.op(if inclusive then "i32.lt_u" else "i32.le_u")
   body.br_if(1)
@@ -639,7 +639,7 @@ fn emit_stepped_range(stmt: Node, st: St, cx: Cx, step: i64)
     let bound = if up then start else end
     if not assigned.has(stmt.name) and non_negative(bound, env, st)
       st.non_neg_locals.add(idx)
-  body.block(None)
+  body.block(null)
   st.push_label("break")
   # Skip the loop when the range is empty.
   body.get(idx)
@@ -648,7 +648,7 @@ fn emit_stepped_range(stmt: Node, st: St, cx: Cx, step: i64)
   body.br_if(0)
   body.loop()
   st.push_label("loop")
-  emit_for_body(stmt, st, cx, None, 0)
+  emit_for_body(stmt, st, cx, null, 0)
   # Stop when the distance left is smaller than one step (or equal, when
   # the end itself is excluded).
   body.get(if up then end_local else idx)
@@ -727,16 +727,16 @@ fn emit_for_each_map(stmt: Node, iter: Node, iter_t: Type, st: St, cx: Cx)
   # With two names the first is the key: for k, v in m.
   let value_name = index_name(stmt)
   let key_name = value_name ?? stmt.name
-  let real_value_name = if value_name != None then stmt.name else ""
+  let real_value_name = if value_name != null then stmt.name else ""
   let saved_key = save_binding(st, key_name)
-  let saved_value = if real_value_name.len > 0 then Some(save_binding(st, real_value_name)) else None
+  let saved_value = if real_value_name.len > 0 then Some(save_binding(st, real_value_name)) else null
   let key_local = add_value_local(st, key_name, key_t, false, stmt.span)
   st.mark_loop_var(key_name)
   mut value_local = -1
   if real_value_name.len > 0
     value_local = add_value_local(st, real_value_name, value_t, false, stmt.span)
     st.mark_loop_var(real_value_name)
-  body.block(None)
+  body.block(null)
   st.push_label("break")
   body.loop()
   st.push_label("loop")
@@ -745,7 +745,7 @@ fn emit_for_each_map(stmt: Node, iter: Node, iter_t: Type, st: St, cx: Cx)
   body.op("i32.ge_s")
   body.br_if(1)
   # A removed entry: on to the next.
-  body.block(None)
+  body.block(null)
   st.push_label("skip")
   emit(at("_alive"))
   body.op("i32.eqz")
@@ -758,7 +758,7 @@ fn emit_for_each_map(stmt: Node, iter: Node, iter_t: Type, st: St, cx: Cx)
   env.types[key_name] = key_t
   if real_value_name.len > 0
     env.types[real_value_name] = value_t
-  emit_for_body(stmt, st, cx, None, 1)
+  emit_for_body(stmt, st, cx, null, 1)
   body.end()
   st.pop_label()
   body.get(i.index)
@@ -781,21 +781,21 @@ fn emit_for_next(stmt: Node, iter: Node, iter_t: Type, st: St, cx: Cx) -> bool
   let span = iter.span
   mut source = iter
   mut t = iter_t
-  if index_method(t, "next", ctx) == None
+  if index_method(t, "next", ctx) == null
     let m = index_method(t, "iter", ctx) else return false
     # Once: an iter that gives a value with an iter of its own is no end.
     if m.params.len != 1 or header(stmt).internal
       return false
     source = become_method_call(make(K.Call, span), iter, "iter", [])
     t = st.env.type_of(source)
-    if index_method(t, "next", ctx) == None
+    if index_method(t, "next", ctx) == null
       # It gives a List, or anything else for walks.
       header(stmt).a = source
       header(stmt).internal = true
       emit_for_each(stmt, st, cx)
       return true
   let next = index_method(t, "next", ctx) else return false
-  if next.params.len != 1 or option_arg(next.ret, ctx) == None
+  if next.params.len != 1 or option_arg(next.ret, ctx) == null
     return false
   let it = named(st, "$it", t, false, span)
   emit_expr(source, st.env, st)
@@ -845,7 +845,7 @@ fn emit_for_each_struct(stmt: Node, iter_t: Type, st: St, cx: Cx)
       return
     if template.name == "$std.Set"
       # A Set's values are the keys of the Map inside it.
-      if index_name(stmt) != None
+      if index_name(stmt) != null
         err("for over a Set gives one value at a time: for v in s", iter.span)
       let inner = member(iter, "_m", iter.span)
       inner.internal = true
@@ -869,7 +869,7 @@ fn emit_for_each_struct(stmt: Node, iter_t: Type, st: St, cx: Cx)
   body.set(i.index)
   let idx_name = index_name(stmt)
   let saved_val = save_binding(st, stmt.name)
-  let saved_idx = if let n = idx_name then Some(save_binding(st, n)) else None
+  let saved_idx = if let n = idx_name then Some(save_binding(st, n)) else null
   let element = if let g = get then g.ret ?? Type.Void else Type.Void
   let val_local = add_value_local(st, stmt.name, element, false, stmt.span)
   st.mark_loop_var(stmt.name)
@@ -877,7 +877,7 @@ fn emit_for_each_struct(stmt: Node, iter_t: Type, st: St, cx: Cx)
   if let n = idx_name
     index_local = st.add_local(n, Type.I32, false, stmt.span)
     st.mark_loop_var(n)
-  body.block(None)
+  body.block(null)
   st.push_label("break")
   body.loop()
   st.push_label("loop")
@@ -896,7 +896,7 @@ fn emit_for_each_struct(stmt: Node, iter_t: Type, st: St, cx: Cx)
   env.types[stmt.name] = element
   if let n = idx_name
     env.types[n] = Type.I32
-  emit_for_body(stmt, st, cx, None, 0)
+  emit_for_body(stmt, st, cx, null, 0)
   body.get(i.index)
   body.i32(1)
   body.op("i32.add")
@@ -930,7 +930,7 @@ pub fn emit_for_each(stmt: Node, st: St, cx: Cx)
   let body = st.body
   let iter = header(stmt).a.unwrap()
   let iter_t = st.ty(iter)
-  if iter_t is Struct and enum_of(iter_t, st.ctx) == None
+  if iter_t is Struct and enum_of(iter_t, st.ctx) == null
     emit_for_each_struct(stmt, iter_t, st, cx)
     return
   mut storage = ""
@@ -962,7 +962,7 @@ pub fn emit_for_each(stmt: Node, st: St, cx: Cx)
   body.set(i_local)
   let idx_name = index_name(stmt)
   let saved_val = save_binding(st, stmt.name)
-  let saved_idx = if let n = idx_name then Some(save_binding(st, n)) else None
+  let saved_idx = if let n = idx_name then Some(save_binding(st, n)) else null
   let val_local = add_value_local(st, stmt.name, element, false, stmt.span)
   st.mark_loop_var(stmt.name)
   env.types[stmt.name] = element
@@ -970,7 +970,7 @@ pub fn emit_for_each(stmt: Node, st: St, cx: Cx)
   if let n = idx_name
     index_local = st.add_local(n, Type.I32, false, stmt.span)
     env.types[n] = Type.I32
-  body.block(None)
+  body.block(null)
   st.push_label("break")
   body.loop()
   st.push_label("loop")
@@ -1003,7 +1003,7 @@ pub fn emit_for_each(stmt: Node, st: St, cx: Cx)
     body.typed("array.get", st.tools.heaps.ensure_array(element, table_gid.len > 0))
     unbox_tuple(element, st)
   set_value_local(val_local, element, body)
-  emit_for_body(stmt, st, cx, None, 0)
+  emit_for_body(stmt, st, cx, null, 0)
   body.get(i_local)
   body.i32(1)
   body.op("i32.add")

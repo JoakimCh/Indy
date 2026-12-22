@@ -22,7 +22,7 @@ pub struct CheckError
   follow_on: bool = false
 
 # The error being thrown, between err and the attempt that catches it.
-pub mut thrown: CheckError? = None
+pub mut thrown: CheckError? = null
 
 # Stops checking with an error at span.
 pub fn err(message: string, span: Span)
@@ -60,7 +60,7 @@ pub fn guarded[T](f: fn() -> T, after: fn()) -> T
 # program goes on up.
 pub fn attempt[T](f: fn() -> T) -> Result[T, CheckError]
   let outer = thrown
-  thrown = None
+  thrown = null
   match catch_panic(f)
     Ok(v)
       thrown = outer
@@ -89,18 +89,18 @@ pub struct FnNode
   is_extern: bool = false
   is_pub: bool = false
   global_init: bool = false
-  type_params: List[string]? = None
-  owner_params: List[string]? = None
-  bounds: List[ast.Bound]? = None
+  type_params: List[string]? = null
+  owner_params: List[string]? = null
+  bounds: List[ast.Bound]? = null
   # Where a generic copy was asked for (madeFor), or 0.
   made_for: Span = 0
   # The closure a lambda's code reads its captures from.
-  lambda: LambdaInfo? = None
-  sig_key: string? = None
+  lambda: LambdaInfo? = null
+  sig_key: string? = null
   # A lambda's code: the type parameters in scope where it was written,
   # and its result type (its parameters' types are their nodes' rtype).
-  type_scope: Map[string, Type]? = None
-  ret_type: Type? = None
+  type_scope: Map[string, Type]? = null
+  ret_type: Type? = null
 
 # What a lambda's code needs: its closure's type and what it captured.
 pub struct LambdaInfo
@@ -155,11 +155,11 @@ pub struct Ctx
   entry_module: string
   current_module: string
   # The type parameters in scope (ctx.aliases beyond the program's own).
-  scope: Map[string, Type]? = None
+  scope: Map[string, Type]? = null
   # Copies of generic functions and lambdas' code, to be lowered.
   pending: List[FnNode] = []
   lambda_count: i32 = 0
-  lowering: FnNode? = None
+  lowering: FnNode? = null
   # Methods an interface asked for, by name: callable from any module.
   interface_methods: Set[string] = Set()
   failed_bounds: Set[string] = Set()
@@ -176,7 +176,7 @@ pub struct Ctx
   # The program's file paths, by the number spans carry.
   files: List[string] = []
   # What names turned out to be, for editors, when they asked.
-  notes: List[Note]? = None
+  notes: List[Note]? = null
   # What compiles but is likely a mistake, each said once.
   warnings: List[CheckError] = []
   warned: Set[string] = Set()
@@ -209,7 +209,7 @@ pub fn Ctx.note(self, n: Note)
 pub fn Ctx.file_of(self, span: Span) -> string?
   let i = span_file(span)
   if i >= self.files.len or self.files[i].len == 0
-    return None
+    return null
   let path = self.files[i]
   let cut = max(path.find_last("/"), path.find_last("\\"))
   path[cut + 1..]
@@ -233,7 +233,7 @@ pub fn Ctx.node_of(self, info: FuncInfo) -> FnNode?
     let n = fn_node_of(def)
     self.nodes[info.name] = n
     return n
-  None
+  null
 
 # The tree of a function of the program, made once.
 pub fn Ctx.node_of_def(self, f: FnDef) -> FnNode
@@ -318,13 +318,13 @@ pub fn Ctx.lookup(self, name: string) -> Hit
   if let f = self.funcs.find(name)
     # $std.name: a library function the compiler calls for a program; no
     # program can write the name. mod.$as_Shape is one too.
-    if f.builtin.len > 0 or f.is_extern or mod == None or name.starts_with("$std.") or name.contains("$as_")
+    if f.builtin.len > 0 or f.is_extern or mod == null or name.starts_with("$std.") or name.contains("$as_")
       return Hit.Func(f)
   Hit.NoHit
 
 # The module called name, unless a local hides it.
 pub fn Env.module_named(self, name: string) -> ModuleInfo?
-  if self.types.has(name) then None else self.ctx.modules.find(name)
+  if self.types.has(name) then null else self.ctx.modules.find(name)
 
 pub fn visible_member(mod: ModuleInfo, name: string, ctx: Ctx, span: Span) -> Hit
   let own = mod.name == ctx.current_module

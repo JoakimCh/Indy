@@ -193,7 +193,7 @@ pub fn lower_module(program: Program, ctx: Ctx, optimize: bool, small: bool) -> 
         LF64(x) => floats.push(x)
         _ => ints.push(0)
     let literal = Literal.LArray(wasm_kind(table.element), ints, floats, type_idx)
-    table_globals.push(Global(c.table_gid, false, Type.Array(table.element, true), None, literal))
+    table_globals.push(Global(c.table_gid, false, Type.Array(table.element, true), null, literal))
   let exports = List[Export]()
   for name in defined_order
     if ctx.funcs[name].exported
@@ -253,7 +253,7 @@ pub fn lower_module(program: Program, ctx: Ctx, optimize: bool, small: bool) -> 
   if try_tables
     m.tags.push(Tag("indy:panic", "tag", "indy:panic.tag", [Type.Externref]))
   m.exports = exports
-  m.start = if inits.len > 0 then "$start" else None
+  m.start = if inits.len > 0 then "$start" else null
   if let mem = ctx.main_memory
     # In the program's own memory, the tables take pages after the ones it declares.
     let extra = if tools.table_bytes.len > 0 and tools.table_home == "main" then table_pages else 0

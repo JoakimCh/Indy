@@ -36,11 +36,11 @@ fn sink_of(name: string) -> Sink?
     "any" => Sink(["g"], none, ["if g(v)", "  return true"], ["false"])
     "all" => Sink(["g"], none, ["if not g(v)", "  return false"], ["true"])
     "find" => Sink(["g"], none, ["if g(v)", "  return Some(v)"], ["None"])
-    _ => None
+    _ => null
 
 # "map" for List[i32].map[string], or "" when f is not a List method.
 fn list_method(f: FuncInfo, ctx: Ctx) -> string
-  if f.method_of == None or f.params.len == 0
+  if f.method_of == null or f.params.len == 0
     return ""
   let Some(Struct(name)) = f.params[0].ty else return ""
   let Some(s) = ctx.structs.find(name) else return ""
@@ -84,7 +84,7 @@ fn only_computes(n: Node, ctx: Ctx) -> bool
   if n.kind == K.Call
     let Some(t) = target_of(n, ctx) else return false
     if let Func(f, _) = t
-      let plain = not f.is_extern and (f.builtin.len > 0 or f.convert != None or from_std(f)) and not takes_function(f) and f.name not in ["print", "panic"]
+      let plain = not f.is_extern and (f.builtin.len > 0 or f.convert != null or from_std(f)) and not takes_function(f) and f.name not in ["print", "panic"]
       if not plain
         return false
     elif t is Closure
@@ -96,7 +96,7 @@ fn only_computes(n: Node, ctx: Ctx) -> bool
 # Running such lambdas in another order cannot be seen.
 fn computes_only(lambda: Node, env: Env, st: St) -> bool
   let Some(value) = lambda.a else return false
-  if lambda.b != None
+  if lambda.b != null
     return false
   for name in free_names(lambda)
     if st.mutable_locals.find(name) ?? false
@@ -122,7 +122,7 @@ fn may_panic(n: Node, ctx: Ctx) -> bool
       return true
   if n.kind == K.Call and let Some(Func(f, _)) = target_of(n, ctx)
     let touches = f.name.contains("load") or f.name.contains("store") or f.name.contains("atomic") or f.name.contains("memory")
-    let safe = f.convert != None or f.builtin == "convert" or (f.builtin.len > 0 and not touches)
+    let safe = f.convert != null or f.builtin == "convert" or (f.builtin.len > 0 and not touches)
     if not safe
       return true
   children(n).any(fn(y) => may_panic(y, ctx))

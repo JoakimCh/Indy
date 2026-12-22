@@ -67,7 +67,7 @@ fn walk_block(block: Node, names: Names, ctx: Ctx)
       for n in names.fresh
         names.stale.add(n)
       names.fresh.clear()
-    elif st.kind == K.Let and st.names == None
+    elif st.kind == K.Let and st.names == null
       look(st.init(), names, ctx)
       let arena = from_arena(st.init(), names)
       names.forget(st.name)
