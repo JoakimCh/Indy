@@ -222,6 +222,8 @@ pub fn St.check_block(self, block: Node, expected_return: Type, bindings: List[s
     local_snap[name] = self.local_index.find(name)
     mut_snap[name] = self.mutable_locals.find(name)
   let declared = Set[string]()
+  # The locals this block finds to be addresses inside the memory.
+  let placed = List[i32]()
   mut terminates = false
   let stmts = block.list
   mut i = -1
@@ -235,8 +237,16 @@ pub fn St.check_block(self, block: Node, expected_return: Type, bindings: List[s
       self.emit(stmt.expr(), value)
       break
     let cx = Cx(function_body and i == stmts.len - 1 and expected_return != Type.Void, declared, bindings, expected_return)
+    let addresses = self.addresses_used(stmt)
     if emit_stmt(stmt, self, cx)
       terminates = true
+    for local in addresses
+      if not self.address_locals.has(local)
+        self.address_locals.add(local)
+        placed.push(local)
+  for local in placed
+    self.address_locals.remove(local)
+  self.placed_in_block = placed
   let now = List[string]()
   for name, _ in env.types
     now.push(name)

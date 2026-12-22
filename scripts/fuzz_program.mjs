@@ -523,6 +523,16 @@ export class Program {
       if (form === 4) return { i: `(poke(TAB, ${x.i}) + TAB[0])`, j: `((poke(TAB, ${x.j}) + TAB[0]) | 0)` };
       return { i: "TAB.len", j: "8" };
     }
+    if (this.chance(kind === "view" ? 0.4 : 0.15) && /^(i32|view)$/.test(kind)) {
+      // Counted from an address further on, so that the index or a part of the address is often negative.
+      const k = this.pick([1, 4, 200, 255]);
+      const at = `mem.getInt32(1024 + ((${x.j} & 255) - ${k}) * 4, true)`;
+      const i = `(${x.i} & 255)`;
+      return {
+        i: this.pick([`view_i32(1024)[${i} - ${k}]`, `load_i32((${i} - ${k}) * 4 + 1024)`, `load_i32(1024 + (${i} - ${k}) * 4)`, `view_i32((${i} - ${k}) * 4)[256]`, `view_i32(${i} * 4 - ${k * 4} + 1000)[6]`]),
+        j: at,
+      };
+    }
     if (kind === "i32") return { i: `load_i32((${x.i} & 1023) * 4)`, j: `mem.getInt32((${x.j} & 1023) * 4, true)` };
     if (kind === "view" && this.chance(0.5)) {
       const k = this.pick([2, 10, 22, 23, 24, 24, 30, 30]);
@@ -1999,6 +2009,7 @@ export class Program {
       } else {
         const x = this.int(scope, 2);
         if (kind === "i32") this.line(depth, `store_i32((${a.i} & 1023) * 4, ${x.i})`, `mem.setInt32((${a.j} & 1023) * 4, ${x.j}, true);`);
+        else if (kind === "view" && this.chance(0.4)) this.line(depth, `view_i32(1024)[(${a.i} & 255) - 200] = ${x.i}`, `mem.setInt32(1024 + ((${a.j} & 255) - 200) * 4, ${x.j}, true);`);
         else if (kind === "view") this.line(depth, `view_i32(0)[${a.i} & 1023] = ${x.i}`, `mem.setInt32((${a.j} & 1023) * 4, ${x.j}, true);`);
         else {
           const setter = { u8: "Uint8", i8: "Int8", u16: "Uint16", i16: "Int16" }[kind];

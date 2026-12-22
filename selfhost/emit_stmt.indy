@@ -651,7 +651,7 @@ fn emit_let(stmt: Node, st: St, cx: Cx)
   if tools.optimize and not stmt.flag and (t == Type.I32 or kind_name(t) == "memview")
     if let value = const_value(init, env, st)
       st.const_locals[idx] = value
-  if tools.optimize and not stmt.flag and (t == Type.I32 or t == Type.I64) and non_negative(init, env, st)
+  if tools.optimize and not stmt.flag and (t == Type.I32 or t == Type.I64 or kind_name(t) == "memview") and non_negative(init, env, st)
     st.non_neg_locals.add(idx)
   # A let keeps the range of what it was bound to, as `let s = r * 16`
   # does for a counter r: then K[s + 15] can be proven in range.

@@ -549,6 +549,8 @@ pub fn non_negative(expr: Node, env: Env, st: St) -> bool
       let Func(f) = env.lookup(expr.callee().name) else return false
       if let op = f.int_op and op.op in ["clz", "ctz", "popcnt"]
         return true
+      if f.builtin == "memory" and f.name.starts_with("view_") and expr.args().len == 1
+        return non_negative(expr.args()[0], env, st)
       # i64(x) of a u32, or of an i32 or i64 that is never negative. Not
       # i32(x) of an i64: keeping the low 32 bits of 2^31 gives -2^31.
       if let to = f.convert and (expr.args().len == 1 and (to == Type.I64 or to == Type.I32))
@@ -664,8 +666,9 @@ struct Split
 
 # Splits an i32 address into a part computed at run time (None if none) and
 # a constant offset of at most 2^32 - 1, which goes into the load or store.
-# Only nonnegative constants move, the way Clang folds pointer offsets: an
-# address whose arithmetic wraps past 4 GiB traps instead of wrapping.
+# Wasm adds that offset without wrapping, so only nonnegative constants move,
+# and only when the rest is never negative: v[i - 1] at i = 0 is the
+# element before v.
 fn split_address(expr: Node, env: Env, st: St) -> Split
   if let whole = const_value(expr, env, st) and whole >= 0
     return Split(null, whole)
@@ -681,11 +684,62 @@ fn split_address(expr: Node, env: Env, st: St) -> Split
 
 const MAX_OFFSET: i64 = 4294967295
 
+# Whether part, of an address, is never negative, or is itself an address
+# the code before it used: with a negative one it would have stopped there.
+fn rises(part: Node?, env: Env, st: St) -> bool
+  let e = part else return true
+  st.address_locals.has(st.fixed_local(e)) or non_negative(e, env, st)
+
+# The local of a name that cannot change, or -1.
+fn St.fixed_local(self, e: Node) -> i32
+  if e.kind != K.Ident or self.env.lookup(e.name) != Hit.Local or (self.mutable_locals.find(e.name) ?? true)
+    return -1
+  self.local_index.find(e.name) ?? -1
+
+# The locals that a statement surely uses as an address: p for
+# let x = load_i32(p), s for s[0] += 1 with a memory view s.
+pub fn St.addresses_used(self, stmt: Node) -> List[i32]
+  let out = List[i32]()
+  if self.tools.optimize and stmt.kind in [K.Let, K.Assign, K.Update, K.ExprStmt]
+    self.find_addresses(stmt, out)
+  out
+
+fn St.find_addresses(self, n: Node, out: List[i32])
+  let env = self.env
+  let use_of = fn(address: Node)
+    let s = split_address(address, env, self)
+    if s.off == 0 and let d = s.dyn and self.fixed_local(d) >= 0
+      out.push(self.fixed_local(d))
+  match n.kind
+    Let, Assign, Update, ExprStmt => pass
+    Binary
+      if n.op in ["and", "or", "??"]
+        return
+    Unary => pass
+    Index
+      if n.object().kind == K.Ident and let View(_, _) = env.types.find(n.object().name) ?? Type.Void and const_value(n.index(), env, self) == Some(i64(0))
+        use_of(n.object())
+    Call
+      let callee = n.callee()
+      if callee.kind != K.Ident
+        return
+      let Func(f) = env.lookup(callee.name) else return
+      if f.builtin == "memory" and (f.name.starts_with("load_") or f.name.starts_with("store_")) and n.list.len > 0
+        use_of(n.list[0])
+      elif f.inline or f.has_mut
+        return
+    _ => return
+  for p in [n.a, n.b]
+    if let e = p
+      self.find_addresses(e, out)
+  for e in n.list
+    self.find_addresses(e, out)
+
 # Emits an address and gives the constant offset for the memory instruction.
 fn emit_address(expr: Node, env: Env, st: St) -> i32
   if st.tools.optimize
     let s = split_address(expr, env, st)
-    if s.off <= MAX_OFFSET
+    if s.off <= MAX_OFFSET and (s.off == 0 or rises(s.dyn, env, st))
       if let d = s.dyn
         emit_expr(d, env, st, Type.I32)
       else
@@ -704,7 +758,7 @@ fn emit_mem_view_addr_w(view_t: Type, view_expr, index_expr: Node, env: Env, st:
     let base = split_address(view_expr, env, st)
     let index = split_address(index_expr, env, st)
     let off = base.off + index.off * i64(element_size)
-    if off <= MAX_OFFSET
+    if off <= MAX_OFFSET and (off == 0 or (rises(base.dyn, env, st) and rises(index.dyn, env, st)))
       if let d = base.dyn
         emit_expr(d, env, st)
       if let d = index.dyn

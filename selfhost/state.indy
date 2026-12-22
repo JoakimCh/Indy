@@ -221,6 +221,10 @@ pub struct St
   # and that stay in a known range.
   const_locals: Map[i32, i64] = Map()
   non_neg_locals: Set[i32] = Set()
+  # Locals that something was read or written at: p past load_i32(p).
+  address_locals: Set[i32] = Set()
+  # Those that the block just compiled found.
+  placed_in_block: List[i32] = []
   range_locals: Map[i32, Range] = Map()
   self_name: string = ""
   # The names of for loops' own variables, which cannot be assigned.

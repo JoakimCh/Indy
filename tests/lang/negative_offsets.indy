@@ -1,0 +1,41 @@
+# An element before a view's start, and an address with a negative part, are
+# where the arithmetic says, in every build.
+memory 1
+
+fn before(n: i32)
+  let v = view_i32(16)
+  v[n - 2] = 6
+  let i = 0
+  print("\{v[i - 1]} \{v[-1]} \{load_i32(12)}")
+  print("\{load_i32((n - 2) * 4 + 16)} \{load_i32(n - 5 + 16)} \{view_i32(n * 16 - 20)[4]}")
+
+fn sum(s: view_i32, first: bool) -> i32
+  if first
+    let x = s[0]
+    return x + s[1]
+  s[3] + s[4]
+
+fn past(p: i32) -> i32
+  let a = view_i32(256)
+  for i in 1..4
+    a[i] = load_i32(p + 4 * i)
+  a[1] + a[3]
+
+fn guarded(p: i32) -> i32
+  let k = if p > 0 then load_i32(p) else 3
+  load_i32(p + 8) + k
+
+fn starts_outside(s: view_i32) -> i32
+  let x = s[0]
+  x + s[4]
+
+fn main()
+  before(1)
+  store_i32(0, 7)
+  store_i32(4, 77)
+  store_i32(8, 5)
+  print(sum(view_i32(-8), false))
+  print(sum(view_i32(4), true))
+  print(past(-4))
+  print(guarded(-4))
+  print(catch_panic(fn() => starts_outside(view_i32(-8))).is_err())

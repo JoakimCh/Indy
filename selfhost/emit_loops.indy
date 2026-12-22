@@ -298,11 +298,19 @@ fn try_unroll_range(stmt: Node, st: St, cx: Cx) -> bool
   let saved = save_binding(st, stmt.name)
   let idx = st.add_local(stmt.name, Type.I32, false, stmt.span)
   env.types[stmt.name] = Type.I32
+  let placed = List[i32]()
   for v in values
     st.body.i32(i32(v))
     st.body.set(idx)
     st.const_locals[idx] = v
     st.check_block(block, cx.expected_return, [stmt.name], false)
+    # The next copy runs after all of this one.
+    for local in st.placed_in_block
+      if not st.address_locals.has(local)
+        st.address_locals.add(local)
+        placed.push(local)
+  for local in placed
+    st.address_locals.remove(local)
   st.const_locals.remove(idx)
   restore_binding(st, stmt.name, saved)
   true
