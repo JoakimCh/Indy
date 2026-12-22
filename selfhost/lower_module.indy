@@ -35,6 +35,8 @@ fn base_imports() -> List[Import]
   out.push(Import("env", "__indy_frem32", [Type.F32, Type.F32].to_list(), [Type.F32].to_list()))
   # What a caught panic says: the "indy:panic" module comes with every host.
   out.push(Import("indy:panic", "message", [ext].to_list(), [Type.RefExtern].to_list()))
+  out.push(Import("indy:panic", "attempt", [Type.SigRef("fn() -> Extern"), ext].to_list(), [ext].to_list()))
+  out.push(Import("indy:panic", "caught", List[Type](), [Type.RefExtern].to_list()))
   out.push(Import("wasm:js-string", "concat", [ext, ext].to_list(), [Type.RefExtern].to_list()))
   out.push(Import("wasm:js-string", "equals", [ext, ext].to_list(), [Type.I32].to_list()))
   out.push(Import("wasm:js-string", "compare", [ext, ext].to_list(), [Type.I32].to_list()))

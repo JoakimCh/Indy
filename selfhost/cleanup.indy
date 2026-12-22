@@ -478,12 +478,17 @@ fn peephole(body: List[Ins], dead: i32[]) -> List[Ins]?
 # branches to it, so unwrapping a construct moves code without
 # renumbering anything.
 struct Node
+  # Its number in the function: == asks whether two are one construct.
+  id: i32
   head: Ins?
   arm: List[Item] = List[Item]()
   alt: List[Item]? = null
   else_ins: Ins? = null
   end_ins: Ins? = null
   targets: i32 = 0
+
+fn Node.eq(self, other: Node) -> bool
+  self.id == other.id
 
 # A branch becomes a leaf that points at the construct it leaves.
 enum Item
@@ -501,7 +506,8 @@ fn item_op(it: Item) -> i32
     Construct(_) => -1
 
 fn to_tree(body: List[Ins]) -> Node?
-  let root = Node(null)
+  let root = Node(0, null)
+  mut count = 0
   let nodes = List[Node]()
   let arms = List[List[Item]]()
   nodes.push(root)
@@ -510,7 +516,8 @@ fn to_tree(body: List[Ins]) -> Node?
     let items = arms[arms.len - 1]
     let op = ins.op
     if opens(op)
-      let node = Node(ins)
+      count += 1
+      let node = Node(count, ins)
       items.push(Item.Construct(node))
       nodes.push(node)
       arms.push(node.arm)

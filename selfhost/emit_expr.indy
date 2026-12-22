@@ -428,17 +428,23 @@ fn emit_func_call(expr: Node, f: FuncInfo, receiver: Node?, t: Type, env: Env, s
     if at == Type.Str
       body.push(std_call("hash_string"))
     elif at == Type.F64 or at == Type.F32
-      # 0.0 and -0.0 are equal, so they must hash the same: adding 0.0 makes -0.0 into 0.0.
       if at == Type.F32
         body.push(ins.op("f64.promote_f32"))
-      body.push(ins.f64c(0.0))
-      body.push(ins.op("f64.add"))
-      body.push(ins.op("i64.reinterpret_f64"))
-      body.push(std_call("hash_u64"))
+      body.push(std_call("hash_f64"))
     elif at == Type.I64 or at == Type.U64
       body.push(std_call("hash_u64"))
     else
       body.push(std_call("hash_u32"))
+    return
+  if kind == "identical"
+    # same(a, b): one struct, array or JavaScript value, or two.
+    let at = type_of(args[0], env, ctx, None)
+    emit_expr(args[0], env, st, at)
+    emit_expr(args[1], env, st, at)
+    if unwrap_nullable(at) == Type.Extern
+      body.push(ins.call_import("env.__indy_ref_eq"))
+    else
+      body.push(ins.op("ref.eq"))
     return
   if kind == "resize"
     emit_resize(expr, env, st, expected)
@@ -593,15 +599,68 @@ fn emit_resize(expr: Node, env: Env, st: St, expected: Type?)
   body.push(ins.op("ref.as_non_null"))
 
 fn emit_try_call(expr: Node, t: Type, env: Env, st: St)
-  # The try_table lives in a helper of its own, made after the optimizer
-  # has run, so no pass needs to know a call can jump to it.
   let run_t = Type.Func(List[Type](), t)
   let panic_t = Type.Func([Type.Str].to_list(), t)
   emit_expr(expr.list[0], env, st, run_t)
   emit_expr(expr.list[1], env, st, panic_t)
   let params = [run_t, panic_t].to_list()
-  let helper = st.tools.helper("$try:\{type_name(t)}", params, t, None, true, fn(h) => build_try(h, run_t, panic_t))
-  st.body.push(ins.call(helper))
+  # A program that can wait for a promise cannot have a JavaScript function
+  # on its stack while it does, so there Wasm catches, which lets traps by.
+  # That try_table lives in a helper the optimizer leaves alone, so no pass
+  # needs to know a call can jump to it.
+  let can_wait = st.tools.imports.any(fn(im) => im.waits)
+  let build = if can_wait then fn(h: St) => build_try(h, run_t, panic_t) else fn(h: St) => build_attempt(h, run_t, panic_t)
+  st.body.push(ins.call(st.tools.helper("$try:\{type_name(t)}", params, t, None, can_wait, build)))
+
+# JavaScript makes the call and catches what stops it, a trap as well as a
+# panic. It is handed a closure that gives any value as an externref, so one
+# import serves every type.
+fn build_attempt(h: St, run_t: Type, panic_t: Type)
+  let code = h.body
+  let heaps = h.tools.heaps
+  let plain = Type.Func(List[Type](), Type.Extern)
+  let on_panic = heaps.ensure_closure(panic_t)
+  let result = heaps.ensure_struct(struct_name(func_ret(run_t)))
+  let caller = heaps.ensure_lambda("$attempt:\{type_name(run_t)}", plain, [run_t].to_list(), false)
+  let call_it = h.tools.helper("$attempt.code:\{type_name(run_t)}", [plain].to_list(), Type.Extern, "sig:\{type_name(plain)}", false, fn(g) => build_attempt_code(g, caller, run_t))
+  let given = h.add_local("$given", Type.Externref, true, 0)
+  # The code to call, then the closure to call it with.
+  code.push(ins.ref_func(call_it))
+  code.push(ins.ref_func(call_it))
+  code.push(ins.get(0))
+  code.push(ins.op("ref.as_non_null"))
+  code.push(ins.typed("struct.new", caller))
+  code.push(ins.op("extern.convert_any"))
+  code.push(ins.call_import("indy:panic.attempt"))
+  code.push(ins.tee(given))
+  code.push(ins.op("ref.is_null"))
+  code.push(ins.if_(None))
+  code.push(ins.get(1))
+  code.push(ins.op("ref.as_non_null"))
+  code.push(ins.call_import("indy:panic.caught"))
+  code.push(ins.get(1))
+  code.push(ins.field("struct.get", on_panic.base, 0))
+  code.push(ins.typed("call_ref", on_panic.sig))
+  code.push(ins.op("return"))
+  code.push(ins.end())
+  code.push(ins.get(given))
+  code.push(ins.op("any.convert_extern"))
+  code.push(ins.cast("ref.cast", result, false))
+  code.push(ins.op("return"))
+
+fn build_attempt_code(g: St, caller: i32, run_t: Type)
+  let run = g.tools.heaps.ensure_closure(run_t)
+  let held = g.add_local("$run", as_nullable(run_t), true, 0)
+  g.body.push(ins.get(0))
+  g.body.push(ins.cast("ref.cast", caller, false))
+  g.body.push(ins.field("struct.get", caller, 1))
+  g.body.push(ins.tee(held))
+  g.body.push(ins.op("ref.as_non_null"))
+  g.body.push(ins.get(held))
+  g.body.push(ins.field("struct.get", run.base, 0))
+  g.body.push(ins.typed("call_ref", run.sig))
+  g.body.push(ins.op("extern.convert_any"))
+  g.body.push(ins.op("return"))
 
 fn build_try(h: St, run_t: Type, panic_t: Type)
   let code = h.body
@@ -767,7 +826,9 @@ fn emit_binary(expr: Node, t: Type, env: Env, st: St, expected: Type?)
         return
   if is_ref_type(lt)
     let kind = kind_name(unwrap_nullable(lt))
-    if kind == "struct" or kind == "array" or kind == "func"
+    if kind == "struct" or kind == "array"
+      emit_value_eq(if is_nullable(lt) then lt else rt, st)
+    elif kind == "func"
       body.push(ins.op("ref.eq"))
     elif kind == "string"
       # Strings go through the builtin the engine inlines; any other host

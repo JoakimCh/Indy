@@ -242,7 +242,7 @@ struct ConstFolding
 
 fn ConstFolding.index_of(self, c: ConstDef) -> i32
   for i, x in self.list
-    if x == c
+    if x.name == c.name and x.module_name == c.module_name and x.span == c.span
       return i
   -1
 

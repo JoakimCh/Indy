@@ -8,3 +8,14 @@ pop from an empty list
 read 4
 skipped: "x" is not an i32
 read -2
+Ok(2)
+Err(index out of range)
+Err(index out of range)
+Err(division by zero)
+Err(remainder by zero)
+Err(the array is too large)
+Err(too much recursion)
+true
+Ok((1, a))
+Ok(Some(2))
+Ok(Err(index out of range))

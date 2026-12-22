@@ -51,6 +51,7 @@ const TRAP_TEXT = [
   [/remainder by zero/i, "remainder by zero"],
   [/null/i, "a missing value (null) was used"],
   [/float unrepresentable|integer overflow/i, "the number does not fit the type it is converted to"],
+  [/array is too large|array size/i, "the array is too large"],
   [/unreachable/i, "reached code that should never run"],
   [/call stack|too much recursion/i, "too much recursion"],
 ];
@@ -172,14 +173,35 @@ export const indyEnv = {
   ...indyStrings,
 };
 
+/** What a caught error says: a panic's message, Indy's words for a trap, or a JavaScript error's own. */
+function errorWords(error) {
+  const why = String(error?.message ?? error);
+  if (!(error instanceof WebAssembly.RuntimeError || error instanceof RangeError)) return why;
+  return TRAP_TEXT.find(([pattern]) => pattern.test(why))?.[1] ?? why;
+}
+
+/** Why the last attempt gave nothing. Indy asks right after, before any other. */
+let caught = "";
+
 /**
- * The "indy:panic" import module, for catch_panic: the tag a try_table uses
- * to catch what JavaScript throws, and the words a caught error gives.
+ * The "indy:panic" import module, for catch_panic. `attempt` calls the Indy
+ * function and gives null when a panic or a trap stopped it. In a program
+ * with an `extern async fn` no JavaScript may be on the stack while it
+ * waits: there a try_table catches by the tag, and only what JavaScript
+ * throws, so a trap goes by.
  */
 export const panicImports = {
+  attempt(run, closure) {
+    try {
+      return run(closure);
+    } catch (error) {
+      caught = errorWords(error);
+      return null;
+    }
+  },
+  caught: () => caught,
   tag: globalThis.WebAssembly?.JSTag,
-  // A panic's message, or what an error thrown by JavaScript code says.
-  message: (error) => String(error?.message ?? error),
+  message: errorWords,
 };
 
 /**

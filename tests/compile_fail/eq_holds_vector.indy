@@ -1,0 +1,6 @@
+struct V
+  v: f32x4
+
+fn main()
+  let a = V(f32x4_splat(1.0))
+  print(a == a)

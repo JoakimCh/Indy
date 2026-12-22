@@ -27,3 +27,23 @@ fn main()
     match catch_panic(fn() => i32(text))
       Ok(n) => print("read \{n}")
       Err(why) => print("skipped: \{why}")
+  traps()
+
+fn deep(n: i32) -> i32
+  deep(n + 1) * deep(n + 2) + 1
+
+# What Wasm itself stops: caught the same way.
+fn traps()
+  let xs = [1, 2, 3]
+  let zero = xs.len - 3
+  for i in [1, 3, -1]
+    print(catch_panic(fn() => xs[i]))
+  print(catch_panic(fn() => 7 / zero))
+  print(catch_panic(fn() => 7 % zero))
+  print(catch_panic(fn() => i32[zero - 1].len))
+  print(catch_panic(fn() => deep(0)))
+  # Whatever the type.
+  print(catch_panic(fn() => P(x: xs[3])).is_err())
+  print(catch_panic(fn() => (xs[0], "a")))
+  print(catch_panic(fn() => Some(xs[1])))
+  print(catch_panic(fn() => catch_panic(fn() => xs[9])))

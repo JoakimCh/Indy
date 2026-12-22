@@ -22,7 +22,7 @@ This already covers the most common reasons to want pointers in the current exam
 
 Wasm threads share linear memory and nothing else: the GC heap, globals and tables stay with each instance. So Indy threads are instances of one module over one imported memory, and they talk through memory and atomics, with `slice_f32(offset, length)` to turn an offset another thread sent into a checked slice. A shared memory has to be imported, not made by the module, or each worker would make its own. Sharing GC objects between threads would need the shared-everything proposal, which no browser ships.
 
-A panic stays a JavaScript exception thrown by an import, rather than a Wasm `throw`: its stack is what gives the line number, and a host catches it like any error. `catch_panic` catches it from Wasm through `WebAssembly.JSTag`. Its `try_table` sits in a generated helper that the optimizer, the inliner and the tail-call pass leave alone, so none of them has to model a call that can jump to a handler.
+A panic stays a JavaScript exception thrown by an import, rather than a Wasm `throw`: its stack is what gives the line number, and a host catches it like any error. `catch_panic` calls its function through JavaScript, because Wasm has no way to catch a trap and JavaScript does. A program with an `extern async fn` cannot have a JavaScript frame on the stack while it waits, so there it catches from Wasm through `WebAssembly.JSTag`, and traps go by. That `try_table` sits in a generated helper that the optimizer, the inliner and the tail-call pass leave alone, so none of them has to model a call that can jump to a handler.
 
 ## What the benchmarks taught us
 

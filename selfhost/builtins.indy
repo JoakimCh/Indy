@@ -196,6 +196,7 @@ pub fn builtin_table(wide_memory: bool) -> Builtins
   set(builtin("hash", "hash", List[ParamInfo](), Type.I32))
   set(builtin("__hash", "hash", List[ParamInfo](), Type.I32))
   set(builtin("__same", "same", List[ParamInfo](), Type.Bool))
+  set(builtin("same", "identical", [untyped("a"), untyped("b")].to_list(), Type.Bool))
   set(builtin("__resize", "resize", List[ParamInfo](), None))
   # f64(n), u32(x): convert any number to the named type.
   for name in number_type_names()

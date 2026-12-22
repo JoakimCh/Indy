@@ -1,12 +1,13 @@
 # Wasm for enums: variants, tags, patterns in match and if let, equality,
 # and the ? operator (src/compiler/emit-enums.js).
-from types import Type, type_equals, is_wide, wasm_kind, kind_name, as_nullable, unwrap_nullable, ref_needs_init, is_ref_type, has_null_rep, null_rep_of
+from types import Type, type_equals, type_name, is_nullable, is_vector, is_wide, wasm_kind, kind_name, as_nullable, unwrap_nullable, ref_needs_init, is_ref_type, has_null_rep, null_rep_of
 from ir import Ins
 import ins
 from node import Node, K, make, VariantRef
 from ctx import Ctx, Env, err
 from tables import StructInfo, FieldInfo, VariantInfo
 from check import find_method
+from builtins import FuncInfo
 from check_expr import type_of
 from check_match import is_catch_all
 from state import St, Tools
@@ -447,10 +448,18 @@ pub fn emit_value_eq(t: Type, st: St)
         let helper = st.tools.helper("$eq.\{name}", params, Type.Bool, None, false, fn(h) => emit_enum_eq_body(t, def, h))
         body.push(ins.call(helper))
         return
-    if let eq = find_method(t, "eq", ctx, 0)
-      if not eq.generic and eq.params.len == 2 and type_equals(eq.params[1].ty ?? Type.Void, t) and eq.ret == Type.Bool
-        body.push(ins.call(eq.name))
-        return
+    if let eq = eq_method(t, ctx)
+      body.push(ins.call(eq.name))
+      return
+  # Structs and arrays by what they hold, in a helper for the type.
+  let whole = unwrap_nullable(t)
+  let kind = kind_name(whole)
+  if kind == "struct" or kind == "array"
+    let missing = is_nullable(t)
+    let params = [as_nullable(whole), as_nullable(whole)].to_list()
+    let name = "$eq\{if missing then "?" else ""}.\{type_name(whole)}"
+    body.push(ins.call(st.tools.helper(name, params, Type.Bool, None, false, fn(h) => emit_content_eq_body(whole, missing, h))))
+    return
   if let Tuple(es) = t
     # Two boxed tuples, as a variant holds them: equal when each value is.
     let type_idx = st.tools.heaps.ensure_tuple(t)
@@ -480,6 +489,86 @@ pub fn emit_value_eq(t: Type, st: St)
     body.push(ins.op("f64.eq"))
     return
   body.push(ins.op("\{if t == Type.Bool then "i32" else wasm_kind(t)}.eq"))
+
+# A struct's own eq(self, other: Self) -> bool, which == uses.
+fn eq_method(t: Type, ctx: Ctx) -> FuncInfo?
+  let Some(eq) = find_method(t, "eq", ctx, 0) else return None
+  if eq.generic or eq.params.len != 2 or not type_equals(eq.params[1].ty ?? Type.Void, t) or eq.ret != Type.Bool
+    return None
+  Some(eq)
+
+# return `value` when the i32 on the stack is not 0.
+fn return_if(value: i32, body: List[Ins])
+  body.push(ins.if_(None))
+  body.push(ins.i32c(value))
+  body.push(ins.op("return"))
+  body.push(ins.end())
+
+# Whether two structs, or two arrays, hold equal values. The same one twice
+# is equal without a look inside. missing: either may be null.
+fn emit_content_eq_body(t: Type, missing: bool, st: St)
+  let body = st.body
+  body.push(ins.get(0))
+  body.push(ins.get(1))
+  body.push(ins.op("ref.eq"))
+  return_if(1, body)
+  if missing
+    body.push(ins.get(0))
+    body.push(ins.op("ref.is_null"))
+    body.push(ins.get(1))
+    body.push(ins.op("ref.is_null"))
+    body.push(ins.op("i32.or"))
+    return_if(0, body)
+  if let Struct(name) = t
+    let def = st.ctx.struct_of(name)
+    if def.is_enum() or eq_method(t, st.ctx) != None
+      body.push(ins.get(0))
+      body.push(ins.op("ref.as_non_null"))
+      body.push(ins.get(1))
+      body.push(ins.op("ref.as_non_null"))
+      emit_value_eq(t, st)
+      body.push(ins.op("return"))
+      return
+    let type_idx = st.tools.heaps.ensure_struct(name)
+    for i, f in def.fields
+      for x in [0, 1]
+        body.push(ins.get(x))
+        body.push(ins.field("struct.get", type_idx, i))
+      emit_value_eq(f.ty, st)
+      body.push(ins.op("i32.eqz"))
+      return_if(0, body)
+  elif let Array(element, readonly) = t
+    let type_idx = st.tools.heaps.ensure_array(element, readonly)
+    let len = st.add_local("$len", Type.I32, true, 0)
+    let at = st.add_local("$at", Type.I32, true, 0)
+    body.push(ins.get(0))
+    body.push(ins.op("array.len"))
+    body.push(ins.tee(len))
+    body.push(ins.get(1))
+    body.push(ins.op("array.len"))
+    body.push(ins.op("i32.ne"))
+    return_if(0, body)
+    body.push(ins.loop())
+    body.push(ins.get(at))
+    body.push(ins.get(len))
+    body.push(ins.op("i32.lt_s"))
+    body.push(ins.if_(None))
+    for x in [0, 1]
+      body.push(ins.get(x))
+      body.push(ins.get(at))
+      body.push(ins.typed("array.get", type_idx))
+    emit_value_eq(element, st)
+    body.push(ins.op("i32.eqz"))
+    return_if(0, body)
+    body.push(ins.get(at))
+    body.push(ins.i32c(1))
+    body.push(ins.op("i32.add"))
+    body.push(ins.set(at))
+    body.push(ins.br(1))
+    body.push(ins.end())
+    body.push(ins.end())
+  body.push(ins.i32c(1))
+  body.push(ins.op("return"))
 
 pub fn emit_enum_eq_body(t: Type, def: StructInfo, st: St)
   let body = st.body
@@ -565,6 +654,10 @@ pub fn emit_enum_tag(tmp: i32, def: StructInfo, type_idx: i32, body: List[Ins])
 pub fn emit_zero(t: Type, tools: Tools, body: List[Ins])
   if is_ref_type(t) or kind_name(unwrap_nullable(t)) == "tuple"
     emit_null(as_nullable(t), tools, body)
+    return
+  if is_vector(t)
+    body.push(ins.i32c(0))
+    body.push(ins.op("i32x4.splat"))
     return
   let kind = if t == Type.Bool then "i32" else wasm_kind(t)
   body.push(ins.int_const("\{kind}.const", 0))

@@ -21,10 +21,10 @@
  * program, and that program is written to crash-<seed>.indy.
  */
 import { readFileSync, writeFileSync } from "node:fs";
+import { fork } from "node:child_process";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { Worker, parentPort, workerData } from "node:worker_threads";
 import { compile, IndyError } from "../src/compiler/index.js";
 import { compileOptions } from "../src/indy-runtime.js";
 import { mutant as mutateSeed } from "./fuzz_mutate.mjs";
@@ -35,6 +35,7 @@ const { values } = parseArgs({
     seeds: { type: "string" },
     start: { type: "string" },
     seed: { type: "string" },
+    runner: { type: "boolean" },
     jobs: { type: "string" },
   },
 });
@@ -106,13 +107,15 @@ let worker = null;
 const pending = new Map();
 let nextId = 1;
 
+// A process, not a thread: V8 cannot stop a thread in an endless tail call.
 function startWorker() {
-  worker = new Worker(fileURLToPath(import.meta.url), { workerData: { runner: true } });
+  worker = fork(fileURLToPath(import.meta.url), ["--runner"], { serialization: "advanced" });
   worker.on("message", ({ id, result }) => {
     pending.get(id)?.(result);
     pending.delete(id);
   });
   worker.unref();
+  worker.channel.unref();
 }
 
 /** What a build prints, and how it ends: { lines, end }, or null when it cannot be run here. */
@@ -123,7 +126,7 @@ function runBuild(bytes) {
     const timer = setTimeout(() => {
       // Too slow, or a loop that never ends: neither build is judged.
       pending.delete(id);
-      worker.terminate();
+      worker.kill("SIGKILL");
       worker = null;
       resolve({ timeout: true });
     }, RUN_TIMEOUT_MS);
@@ -131,13 +134,13 @@ function runBuild(bytes) {
       clearTimeout(timer);
       resolve(result);
     });
-    worker.postMessage({ id, bytes });
+    worker.send({ id, bytes });
   });
 }
 
-async function runnerThread() {
+async function runnerProcess() {
   const { instantiateIndy, runMain } = await import("../src/host.js");
-  parentPort.on("message", async ({ id, bytes }) => {
+  process.on("message", async ({ id, bytes }) => {
     const lines = [];
     let instance;
     try {
@@ -146,11 +149,11 @@ async function runnerThread() {
       });
     } catch {
       // A module that needs imports this host does not give.
-      parentPort.postMessage({ id, result: null });
+      process.send({ id, result: null });
       return;
     }
     if (typeof instance.exports?.main !== "function") {
-      parentPort.postMessage({ id, result: null });
+      process.send({ id, result: null });
       return;
     }
     let end = "returned";
@@ -159,7 +162,7 @@ async function runnerThread() {
     } catch (e) {
       end = `${e?.constructor?.name}: ${e?.message}`;
     }
-    parentPort.postMessage({ id, result: { lines, end } });
+    process.send({ id, result: { lines, end } });
   });
 }
 
@@ -199,7 +202,7 @@ async function mainThread() {
     const { path, problem } = await run(Number(values.seed), true);
     console.log(`(from ${relative(root, path)})`);
     console.log(problem ? `${problem.kind}: ${problem.message}\n  ${problem.frame ?? ""}` : "no problem");
-    worker?.terminate();
+    worker?.kill("SIGKILL");
     process.exit(problem ? 1 : 0);
   }
 
@@ -216,7 +219,7 @@ async function mainThread() {
     if (!prev || mutant.length < prev.mutant.length) found.set(key, { seed, path, mutant, problem, count: (prev?.count ?? 0) + 1 });
     else prev.count++;
   });
-  worker?.terminate();
+  worker?.kill("SIGKILL");
   for (const { seed, path, mutant, problem, count: n } of found.values()) {
     writeFileSync(`crash-${seed}.indy`, mutant);
     console.log(`FAIL seed ${seed} (${n}×, from ${relative(root, path)}, ${problem.optimize ? "optimized" : "unoptimized"}): ${problem.kind}: ${problem.message.split("\n")[0]}`);
@@ -240,5 +243,5 @@ async function checkSeed(seed) {
 }
 
 if (inWorker) serveSeeds(checkSeed);
-else if (workerData?.runner) await runnerThread();
+else if (values.runner) await runnerProcess();
 else await mainThread();

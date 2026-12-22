@@ -394,6 +394,17 @@ pub fn hash_u64(x: u64) -> i32
   h ^= h >> 33
   i32(h)
 
+# Equal numbers hash the same: adding 0.0 makes -0.0 into 0.0, and every NaN
+# is one key.
+pub fn hash_f64(x: f64) -> i32
+  if x != x then 0 else hash_u64(u64((x + 0.0).to_bits()))
+
+fn __same_f64(a: f64, b: f64) -> bool
+  a == b or (a != a and b != b)
+
+fn __same_f32(a: f32, b: f32) -> bool
+  a == b or (a != a and b != b)
+
 pub fn hash_string(s: string) -> i32
   mut h: u32 = 0x811c_9dc5
   for c in s
@@ -1641,6 +1652,7 @@ function tupleHelpers(most) {
     const type = `(${names.join(", ")})`;
     const at = (i) => [...Array(n).keys()].map(i);
     text += `\nfn __tuple_eq${n}${params}(a: ${type}, b: ${type}) -> bool\n  ${at((i) => `a.${i} == b.${i}`).join(" and ")}\n`;
+    text += `\nfn __tuple_same${n}${params}(a: ${type}, b: ${type}) -> bool\n  ${at((i) => `__same(a.${i}, b.${i})`).join(" and ")}\n`;
     text += `\nfn __tuple_cmp${n}${params}(a: ${type}, b: ${type}) -> i32\n`;
     for (const i of at((i) => i)) text += `  if a.${i} < b.${i}\n    return -1\n  if b.${i} < a.${i}\n    return 1\n`;
     text += "  0\n";

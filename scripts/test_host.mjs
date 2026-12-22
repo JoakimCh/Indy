@@ -243,13 +243,7 @@ export fn index(i: i32) -> i32
     assert(`an escaping panic reaches the host${label}`, caught?.name === "IndyPanic" && caught.message === "odd: 3", String(caught));
     assert(`the instance works after a panic${label}`, e.halve(8) === 4 && e.guarded(1) === "ok 2");
     assert(`catch_panic passes a good index${label}`, e.index(1) === 2);
-    let trap = null;
-    try {
-      e.index(7);
-    } catch (error) {
-      trap = error;
-    }
-    assert(`a trap is not caught by catch_panic${label}`, trap instanceof WebAssembly.RuntimeError, String(trap));
+    assert(`catch_panic catches a trap${label}`, e.index(7) === -1);
     assert(`the instance works after a trap${label}`, e.index(0) === 1);
   }
 }

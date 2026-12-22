@@ -1,0 +1,95 @@
+# == compares arrays and structs by what they hold; same(a, b) asks whether
+# they are one.
+struct Point
+  x: i32
+  y: i32
+
+struct Shape
+  name: string
+  at: Point
+  sides: f64[]
+  tag: string?
+  next: Shape?
+
+struct Loose
+  id: i32
+  note: string
+
+# With an eq of its own, == uses that.
+fn Loose.eq(self, other: Loose) -> bool
+  self.id == other.id
+
+struct Holder
+  item: Loose
+  many: List[Point]
+  pair: (i32, Point)
+
+enum Tree
+  Leaf(at: Point)
+  Fork(parts: Tree[])
+
+fn find[T](xs: List[T], x: T) -> i32
+  xs.index_of(x)
+
+test "arrays"
+  assert_eq([1, 2], [1, 2])
+  assert([1, 2] != [1, 3])
+  assert([1, 2] != [1])
+  assert_eq([[1.5], []], [[1.5], []])
+  assert_eq(["a", "b"], ["a", "b"])
+  assert_eq([(1, "a")], [(1, "a")])
+
+test "same"
+  let a = [1, 2]
+  let b = a
+  assert(same(a, b))
+  assert(not same(a, [1, 2]))
+  let p = Point(1, 2)
+  assert(same(p, p))
+  assert(not same(p, Point(1, 2)))
+
+test "a cycle, compared by identity"
+  let s = Shape("a", Point(1, 2), [1.0], None, None)
+  s.next = Some(s)
+  assert(same(s.next.unwrap(), s))
+  assert_eq(s == s, true)
+
+test "keys that are not numbers"
+  let nan = 0.0 / 0.0
+  let m = Map[f64, i32]()
+  m[nan] = 1
+  m[nan] = 2
+  m[-nan] = 3
+  assert_eq(m.len, 1)
+  assert_eq(m[nan], 3)
+  m[0.0] = 4
+  assert_eq(m[-0.0], 4)
+  let s = Set[(f32, i32)]()
+  s.add((f32(nan), 1))
+  s.add((f32(nan), 1))
+  assert_eq(s.len, 1)
+  assert(nan != nan)
+
+fn main()
+  let a = Shape("a", Point(1, 2), [1.0, 2.0], Some("t"), None)
+  let b = Shape("a", Point(1, 2), [1.0, 2.0], Some("t"), None)
+  print(a == b)
+  print(a == a.with_next(b))
+  b.at.y = 3
+  print(a == b)
+  print(Loose(1, "x") == Loose(1, "y"))
+  print(Holder(Loose(1, "x"), [Point(1, 1)], (1, Point(0, 0))) == Holder(Loose(1, "y"), [Point(1, 1)], (1, Point(0, 0))))
+  print(Tree.Fork([Tree.Leaf(Point(1, 2)), Tree.Fork([])]) == Tree.Fork([Tree.Leaf(Point(1, 2)), Tree.Fork([])]))
+  let p: Point? = Some(Point(1, 2))
+  let none: Point? = None
+  print(p == Some(Point(1, 2)))
+  print(p == Point(1, 2))
+  print(p == none)
+  print(none == none)
+  print(find([Point(1, 2), Point(3, 4)], Point(3, 4)))
+  print([Point(3, 4)].to_list().contains(Point(3, 4)))
+  let f = fn(x: i32) => x + 1
+  print(same(f, f))
+
+fn Shape.with_next(self, next: Shape) -> Shape
+  Shape(self.name, self.at, self.sides, self.tag, Some(next))

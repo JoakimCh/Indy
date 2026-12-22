@@ -1147,16 +1147,32 @@ fn check_func_call(expr: Node, template: FuncInfo, receiver: Node?, env: Env, ct
       return type_of(expr, env, ctx, None)
     return Type.I32
   elif kind == "same"
-    # __same(a, b): a.eq(b) for a struct that has it, otherwise a == b.
+    # __same(a, b), for keys: a.eq(b) for a struct that has it, otherwise a == b.
+    # NaN is the same key as NaN, or each one would be a new entry.
     let a = args[0]
     let b = args[1]
     let t = type_of(a, env, ctx, None)
     ctx.calls.remove(expr.id)
     if key_methods(t, ctx)
       become_method_call(expr, a, "eq", [b].to_list())
+    elif is_float(t)
+      become_call(expr, ident("$std.__same_\{kind_name(t)}", expr.span), [a, b].to_list())
+    elif let Tuple(elements) = t
+      become_call(expr, ident("$std.__tuple_same\{elements.len}", expr.span), [a, b].to_list())
     else
       become_equals(expr, a, b)
     return type_of(expr, env, ctx, None)
+  elif kind == "identical"
+    if args.len != 2
+      err("same takes two values", expr.span)
+    let t = type_of(args[0], env, ctx, None)
+    let other = type_of(args[1], env, ctx, t)
+    let what = kind_name(t)
+    if not (what == "struct" or what == "array" or what == "func" or what == "Extern") or enum_of(t, ctx) != None
+      err("same asks whether two names hold one struct, array or function value; compare \{type_name(t)} values with ==", expr.span)
+    if not type_equals(t, other)
+      err("same compares two values of one type, got \{type_name(t)} and \{type_name(other)}", expr.span)
+    return Type.Bool
   elif kind == "resize"
     if args.len != 3
       err("__resize takes an array, a length, and a fill value", expr.span)
@@ -1421,6 +1437,29 @@ fn check_binary(expr: Node, env: Env, ctx: Ctx, expected: Type?) -> Type
   err("unknown operator \{op}", expr.span)
   Type.Void
 
+# A vector type that == on a value of type t would meet, or None.
+fn vector_inside(t: Type, ctx: Ctx, seen: Set[string]) -> string?
+  match unwrap_nullable(t)
+    Vector(shape) => return Some(shape)
+    Array(element, _) => return vector_inside(element, ctx, seen)
+    Tuple(elements)
+      for e in elements
+        if let shape = vector_inside(e, ctx, seen)
+          return Some(shape)
+    Struct(name)
+      if not seen.add(name) or operator_method(t, t, "==", ctx).len > 0
+        return None
+      let def = ctx.struct_of(name)
+      for f in def.fields
+        if let shape = vector_inside(f.ty, ctx, seen)
+          return Some(shape)
+      for v in def.variants ?? List[VariantInfo]()
+        for f in v.fields
+          if let shape = vector_inside(f.ty, ctx, seen)
+            return Some(shape)
+    _ => return None
+  None
+
 fn check_comparison(expr: Node, lt: Type, rt: Type, env: Env, ctx: Ctx, expected: Type?) -> Type
   let op = expr.op
   if is_vector(lt) or is_vector(rt)
@@ -1476,6 +1515,9 @@ fn check_comparison(expr: Node, lt: Type, rt: Type, env: Env, ctx: Ctx, expected
   if let Struct(sname) = lt
     if enum_of(lt, ctx) != None and not equality
       err("\{type_name(lt)} values support only == and !=; use match to look inside", expr.span)
+  if equality
+    if let shape = vector_inside(lt, ctx, Set[string]())
+      err("\{type_name(lt)} values do not compare with \{op}: they hold \{shape}, which compares lane by lane", expr.span)
   if is_ref_type(lt) and not equality and not (lt == Type.Str and rt == Type.Str)
     if let Struct(lname) = lt
       if let d = ctx.structs.find(lname)

@@ -496,7 +496,7 @@ fn main()
 
 This prints `8`, then `skipped: "x" is not an i32`.
 
-It catches `panic`, failed asserts, the panics of library methods (a `List` index out of range, `unwrap` of `None`), and an error thrown by JavaScript code that `f` calls through an `extern fn`. It does not catch a trap: an index past the end of an array, a division by zero, or too much recursion. Wasm stops the whole call for those, and the host gets the error. Nothing is undone when a panic is caught: what `f` changed before it panicked stays changed. `f` must give a value; write `fn() -> i32` and a body if it needs more than one line.
+It catches everything that stops a program: `panic`, a failed assert, an index out of range, `unwrap` of `None`, a division by zero, too much recursion, and an error thrown by JavaScript code that `f` calls through an `extern fn`. One exception: in a program with an [`extern async fn`](#waiting-for-javascript-extern-async-fn), what Wasm itself stops (an index past the end of an array, a division by zero, too much recursion) goes past `catch_panic` to the host. Nothing is undone when a panic is caught: what `f` changed before it panicked stays changed. `f` must give a value; write `fn() -> i32` and a body if it needs more than one line.
 
 A panic that nothing catches reaches the host as an `IndyPanic`, and the instance keeps working: the host can call it again. See [HOST.md](HOST.md#default-env).
 
@@ -911,6 +911,21 @@ The two sides of `+ - * / %` must be the same numeric type. `"ab" + "c"` is the 
 ### Comparisons
 
 `==` equal, `!=` not equal, `<` `>` `<=` `>=` ordered.
+
+Everything compares by what it holds: strings by their text, arrays, `List`s, `Map`s and `Set`s by their elements, structs field by field, or by their [`eq`](#interfaces) when they have one. Function values and JavaScript values (`Extern`) have nothing to look into, and are equal when they are the same one.
+
+```indy
+fn main()
+  let a = [1, 2]
+  let b = [1, 2]
+  print(a == b)        # true
+  print(same(a, b))    # false
+  print(same(a, a))    # true
+```
+
+`same(a, b)` asks whether two names hold one array, struct or function value, so that a change through one shows in the other. Use it for structs that point back at each other, such as a tree whose nodes know their parent: comparing two of those with `==` would go round until the stack runs out.
+
+`NaN` equals nothing, itself included, as everywhere with floats. As a `Map` key or in a `Set` it is one key.
 
 The result is a `bool`. Compare values of the same type. Two `bool`s compare with `==` and `!=`; tuples compare value by value (see [Several results](#several-results)). `==` and `!=` can also compare a nullable value with a value of its inner type or with `null`. Strings compare by text, and `<` puts them in dictionary order. A `List`, `Map` or `Set` compares by what it holds: the same values in the same order for a `List`, the same keys with equal values for a `Map`, the same values for a `Set`, each compared with `==`. Other structs and arrays compare by identity, unless a struct has an `eq` method. An `Extern` value uses JavaScript strict equality. Reference types support equality comparisons.
 
@@ -1594,7 +1609,7 @@ interface Eq
   fn eq(self, other: Self) -> bool
 ```
 
-Numbers and `string` have `cmp` and `eq` already (`5.cmp(9)` is `-1`), and `bool` has `eq`. Give a struct `cmp` and it can use `<`, `<=`, `>`, and `>=`, and `xs.sort()` sorts a `List` of it. Give it `eq` and `==` and `!=` use it; without `eq`, `==` on two structs asks whether they are the same struct, not two equal ones.
+Numbers and `string` have `cmp` and `eq` already (`5.cmp(9)` is `-1`), and `bool` has `eq`. Give a struct `cmp` and it can use `<`, `<=`, `>`, and `>=`, and `xs.sort()` sorts a `List` of it. Give it `eq` and `==` and `!=` use it; without `eq`, `==` compares two structs field by field.
 
 ```text
 fn Version.cmp(self, other: Version) -> i32
@@ -1669,7 +1684,7 @@ match parsed
 
 The compiler checks nested patterns for missing cases too: `Some(Circle(_))` and `Some(Rect(_, _))` together cover `Some`.
 
-`==` and `!=` compare two enum values whole: the same variant with equal values. Numbers and text compare by value, a struct with an `eq` method by that method, and other structs by whether they are the same one. So `opt == None`, `r == Ok(3)`, and comparing two trees all work.
+`==` and `!=` compare two enum values whole: the same variant with equal values. The values inside compare as `==` compares them anywhere. So `opt == None`, `r == Ok(3)`, and comparing two trees all work.
 
 An enum can contain itself, which makes trees:
 

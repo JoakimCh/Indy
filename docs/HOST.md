@@ -43,7 +43,7 @@ A module imports only the ones it uses.
 
 A panic throws an `IndyPanic`; a trap (an index past the end of an array, a division by zero, too much recursion) throws a `WebAssembly.RuntimeError`. Either one unwinds the call cleanly, so the instance keeps working and the host can call it again. See [Where an error happened](#where-an-error-happened) for turning either into `panic: index out of range at game.indy:42`.
 
-A module that uses `catch_panic` imports the `"indy:panic"` module, which every loader here supplies as `panicImports` from `indy-runtime.js`: `tag` is `WebAssembly.JSTag`, through which a Wasm `try_table` catches what JavaScript throws, and `message(error)` gives a caught error's text. A panic is a JavaScript exception thrown by `__indy_panic`, so an error thrown by your own `extern fn` code is caught the same way. Traps are not: Wasm never lets code catch them.
+A module that uses `catch_panic` imports the `"indy:panic"` module, which every loader here supplies as `panicImports` from `indy-runtime.js`. `attempt(run, closure)` calls the Indy function in a JavaScript `try`, and `caught()` says what stopped it: a panic, an error thrown by your own `extern fn` code, or a trap, which only JavaScript can catch. A module with an `extern async fn` uses `tag` and `message` instead: `tag` is `WebAssembly.JSTag`, through which a Wasm `try_table` catches what JavaScript throws, because a call cannot wait for a promise with a JavaScript function on its stack. Traps are not caught there.
 
 Declare your own imports with `extern fn` in Indy; pass matching functions as `extraEnv` / `options.env`.
 
