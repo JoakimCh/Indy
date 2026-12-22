@@ -25,10 +25,7 @@ import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { Worker, parentPort, workerData } from "node:worker_threads";
-import { compile } from "../src/compiler/compile.js";
-import { LexError } from "../src/compiler/lexer.js";
-import { ParseError } from "../src/compiler/parser.js";
-import { TypeError as IndyTypeError } from "../src/compiler/types.js";
+import { compile, IndyError } from "../src/compiler/index.js";
 import { compileOptions } from "../src/indy-runtime.js";
 import { mutant as mutateSeed } from "./fuzz_mutate.mjs";
 import { inWorker, jobsFrom, runSeeds, serveSeeds } from "./fuzz_pool.mjs";
@@ -44,10 +41,10 @@ const { values } = parseArgs({
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 
-const userError = (e) => e instanceof LexError || e instanceof ParseError || e instanceof IndyTypeError;
+const userError = (e) => e instanceof IndyError;
 
 // How the changed programs fared, to see that many get past the parser.
-const tally = { compiled: 0, ran: 0, LexError: 0, ParseError: 0, TypeError: 0 };
+const tally = { compiled: 0, ran: 0, errors: 0 };
 
 /**
  * The program's two builds when it compiles to valid modules; null when it
@@ -65,7 +62,7 @@ function check(source, path) {
       }));
     } catch (e) {
       if (userError(e)) {
-        if (optimize) tally[e instanceof LexError ? "LexError" : e instanceof ParseError ? "ParseError" : "TypeError"]++;
+        if (optimize) tally.errors++;
         if (!/^\S*\d+:\d+: /.test(e.message) && !e.span) return { problem: { kind: "no location", message: e.message, frame: "", optimize } };
         // Without the optimizer the same program gives the same verdict.
         return null;
@@ -225,7 +222,7 @@ async function mainThread() {
     console.log(`FAIL seed ${seed} (${n}×, from ${relative(root, path)}, ${problem.optimize ? "optimized" : "unoptimized"}): ${problem.kind}: ${problem.message.split("\n")[0]}`);
     if (problem.frame) console.log(`  ${problem.frame}`);
   }
-  console.log(`compiled ${tally.compiled}, ran ${tally.ran} in both builds; lex errors ${tally.LexError}, parse errors ${tally.ParseError}, type errors ${tally.TypeError}`);
+  console.log(`compiled ${tally.compiled}, ran ${tally.ran} in both builds; ${tally.errors} gave an error`);
   if (found.size) {
     console.log(`\n${found.size} distinct compiler problems in ${count} programs`);
     process.exit(1);

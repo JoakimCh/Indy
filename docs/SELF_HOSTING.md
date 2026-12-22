@@ -1,6 +1,16 @@
 # Compiling Indy in Indy
 
-A plan for writing the compiler in Indy: why it could be faster than the JavaScript one, how its data would be laid out, what stays in JavaScript, the order to port it in, and what the language needs first. The whole compiler is ported now, and [it builds itself](#the-self-build): the JavaScript compiler and the Indy one make the same bytes for every test, example and selfhost file, the Indy compiler's own source included. The [roadmap](ROADMAP.md#compiling-indy-in-indy) ticks off each step.
+The Indy compiler is written in Indy. It lives in [`selfhost/`](../selfhost), and it is the only one that is developed. The JavaScript compiler it was ported from is archived in [`bootstrap/`](../bootstrap/README.md), for one job: a checkout has no built compiler in it, so the JavaScript one builds the Indy one, that build compiles the same source again, and the second module is what everything uses.
+
+- [`stages.js`](../src/compiler/stages.js) does those two steps, in about five seconds. In Node.js, [`build.js`](../src/compiler/build.js) keeps the result in `.cache/` until a source changes. In a browser, [`browser.js`](../src/compiler/browser.js) uses the module the website is served with, or in a plain checkout builds it in the page and keeps it in the browser's cache.
+- [`compiler.js`](../src/compiler/compiler.js) puts plain functions in front of the module: `compile`, `format`, and `outline` and `names` for the [language server](../src/lsp/server.js). [`index.js`](../src/compiler/index.js) is that, loaded and ready to import.
+- [`build_site.mjs`](../scripts/build_site.mjs) builds the website: the repository's files and the module. [`pages.yml`](../.github/workflows/pages.yml) deploys it after the tests pass on `main`, once the repository's Pages source is set to "GitHub Actions".
+- `scripts/test_selfhost_build.mjs` checks that the compiler builds itself into the same bytes.
+- `selfhost/` has to stay within the language the archived compiler knows, and mean the same in both.
+
+The rest of this page is how the port was planned and done, and what was measured on the way. `lexer.js`, `check-expressions.js` and the other JavaScript files it names are in `bootstrap/` now. While both compilers were developed, scripts compared them on every test, example and selfhost file and on tens of thousands of fuzzed programs, and they made the same bytes and the same errors; those scripts went when the JavaScript compiler was archived.
+
+The plan was: why it could be faster than the JavaScript one, how its data would be laid out, what stays in JavaScript, the order to port it in, and what the language needs first. The whole compiler is ported now, and [it builds itself](#the-self-build): the JavaScript compiler and the Indy one make the same bytes for every test, example and selfhost file, the Indy compiler's own source included. The [roadmap](ROADMAP.md#compiling-indy-in-indy) ticks off each step.
 
 ## Why it could be faster
 
@@ -25,7 +35,7 @@ The aim is a cold compile under 20 ms and a warm compile at least as fast as the
 
 ## The lexer experiment
 
-[`selfhost/lexer.indy`](../selfhost/lexer.indy) is `lexer.js` ported to Indy: about 650 lines, built into a 15 KB Wasm module. It is a module (`from lexer import Kind, Tokens, lex`); [`selfhost/lex_main.indy`](../selfhost/lex_main.indy) exports it to JavaScript for the tests. Tokens go into columns (kind, line, column, value, and where the token's text starts and stops in the source), names are numbered with `Names` (the keywords first, so a name's number tells whether it is one, and `Kind(number)` is its kind), and the operators are one `match` on the character, which compiles to a 95-entry `br_table`. `node scripts/test_selfhost.mjs` checks it against `lexer.js` on every `.indy` file in the repository and on six changed copies of each (cut short, or with a quote, a tab, a backslash or a bad escape swapped in), 5,516 sources in all: the same tokens, values and positions, or the same error at the same place.
+[`selfhost/lexer.indy`](../selfhost/lexer.indy) is `lexer.js` ported to Indy: about 650 lines, built into a 15 KB Wasm module. It is a module (`from lexer import Kind, Tokens, lex`); `selfhost/lex_main.indy` exports it to JavaScript for the tests. Tokens go into columns (kind, line, column, value, and where the token's text starts and stops in the source), names are numbered with `Names` (the keywords first, so a name's number tells whether it is one, and `Kind(number)` is its kind), and the operators are one `match` on the character, which compiles to a 95-entry `br_table`. `node scripts/test_selfhost.mjs` checks it against `lexer.js` on every `.indy` file in the repository and on six changed copies of each (cut short, or with a quote, a tab, a backslash or a bad escape swapped in), 5,516 sources in all: the same tokens, values and positions, or the same error at the same place.
 
 `node scripts/bench_lexer.mjs` lexes every file that lexes, joined into one 198 KB source of 69,858 tokens:
 
@@ -54,7 +64,7 @@ The port also stopped counting columns: a token's column is its offset minus the
 
 [`selfhost/parser.indy`](../selfhost/parser.indy) is `parser.js` ported to Indy, about 2,000 lines, making the tree of [`selfhost/ast.indy`](../selfhost/ast.indy): enums with data for types, patterns, expressions and statements (`Expr.Binary(op, left, right, span)`), structs for items, and a span packed in an `i64`: the file (8 bits, 0 for the entry file), the line (20), the column and the end column (18 each). Each parse function gives `null` when it fails and `?` passes that up, so the first error is the one reported and parsing stops there, as in `parser.js`. Where `parser.js` tries a reading and catches the error to try another (type arguments in `f[i32](x)`), the Indy parser saves its position and puts it back. A `match` used as a value ends with a dedent that the statement around it still wants as a newline; `parser.js` splices a token in, and the Indy parser turns the dedent it has just read into that newline.
 
-[`selfhost/parse_main.indy`](../selfhost/parse_main.indy) prints a tree as text, and `scripts/test_selfhost.mjs` prints the tree `parser.js` makes the same way: every key, sorted, without the ones that are null or false, so a missing field or a wrong span shows. Both parsers agree on every `.indy` file in the repository and on eight changed copies of each (cut short, or with a token such as `)`, `=>`, ` then ` or an indented new line put in): the same tree, or the same error at the same place. With the lexer's own copies that is 14,760 sources.
+`selfhost/parse_main.indy` prints a tree as text, and `scripts/test_selfhost.mjs` prints the tree `parser.js` makes the same way: every key, sorted, without the ones that are null or false, so a missing field or a wrong span shows. Both parsers agree on every `.indy` file in the repository and on eight changed copies of each (cut short, or with a token such as `)`, `=>`, ` then ` or an indented new line put in): the same tree, or the same error at the same place. With the lexer's own copies that is 14,760 sources.
 
 `node scripts/bench_parser.mjs` lexes and parses every file that parses, joined into one 301 KB source:
 
@@ -67,7 +77,7 @@ When the port was first done the Indy parser took 133 ms cold and 53 ms warm, a 
 
 ### What the parser asked for
 
-- **`from lexer import Kind, Tokens, lex`** names a module's items for use without the module's name. The lexer became a module, with [`lex_main.indy`](../selfhost/lex_main.indy) as the entry its tests use.
+- **`from lexer import Kind, Tokens, lex`** names a module's items for use without the module's name. The lexer became a module, with `lex_main.indy` as the entry its tests use.
 - **A plain struct's method can have type parameters of its own**, such as `fn Parser.fail[T](self, message: string) -> T?`, and a `T?` result takes `T` from where it goes: `return self.fail("expected )")` gives `null` as an `Expr?` in one function and as an `i32?` in the next.
 - **Values in order, then by name**, in a struct or variant: `Param(name, ty, span: s)` leaves out the fields with defaults in between.
 - **A fix**: `x?` on an `i32?` inside a function whose result is a reference took the value out as if it were a reference too, and the module did not validate.
@@ -89,7 +99,7 @@ In the language, a value every variant of an enum has, such as `Expr`'s `span`, 
 
 ## The formatter
 
-[`selfhost/format.indy`](../selfhost/format.indy) is `format.js` ported to Indy, about 180 lines, built with the lexer into an 18 KB module; [`selfhost/fmt_main.indy`](../selfhost/fmt_main.indy) exports it. `indy fmt` works on tokens and lines, not on the tree: it puts each statement that fits on one line back together with one space where the rules want one, and only re-indents the rest. To read a file indented with tabs, the lexer now takes a tab width (`lex(text, 2)`); without one a tab in an indent is still an error.
+[`selfhost/format.indy`](../selfhost/format.indy) is `format.js` ported to Indy, about 180 lines, built with the lexer into an 18 KB module; `selfhost/fmt_main.indy` exports it. `indy fmt` works on tokens and lines, not on the tree: it puts each statement that fits on one line back together with one space where the rules want one, and only re-indents the rest. To read a file indented with tabs, the lexer now takes a tab width (`lex(text, 2)`); without one a tab in an indent is still an error.
 
 `scripts/test_selfhost.mjs` formats every file both ways, and changed copies: the file indented with tabs, with doubled spaces after brackets and commas, with the spaces around operators taken out and `\r\n` line ends, with runs of blank lines, behind `# fmt: off`, behind `# fmt: off for now` (which is not that), and with spaces, tabs, comments, signs, `?` and strings over two lines put in at random places. The texts must be the same, or the errors the same. It needed nothing new from the language or the optimizer.
 
@@ -108,7 +118,7 @@ Most of the Indy formatter's time is the lexer. A fifth of that is `List.push`, 
 
 An instruction is a struct of an op number, two `i32` immediates and an enum for the rest (a constant, a name, a type, a list of depths), as in `ins.js`, rather than columns of numbers: the passes share instructions between bodies and compare them by identity, and a struct per instruction keeps their logic as it is. Columns can come later, once all of the back end is in Indy.
 
-To check it before anything in Indy makes instructions, [`asm_main.indy`](../selfhost/asm_main.indy) takes a module's IR one call at a time, types on a stack, and `scripts/test_selfhost_asm.mjs` hands it the JavaScript compiler's IR for every test, example and selfhost file, plainly and optimized, with the name section in the plain build. Both assemblers make the same bytes and the same line marks for all 888 builds.
+To check it before anything in Indy makes instructions, `asm_main.indy` takes a module's IR one call at a time, types on a stack, and `scripts/test_selfhost_asm.mjs` hands it the JavaScript compiler's IR for every test, example and selfhost file, plainly and optimized, with the name section in the plain build. Both assemblers make the same bytes and the same line marks for all 888 builds.
 
 ### What the assembler asked for
 
@@ -177,7 +187,7 @@ The JavaScript checker throws a `TypeError` and catches it where it tries one re
 
 [`lower_module.indy`](../selfhost/lower_module.indy) is `lower.js`'s driver: it lowers each function, then the library functions and generic copies they call, runs the IR passes and puts the module together. [`lower.indy`](../selfhost/lower.indy) lowers one function and expands inline functions and lambdas; [`state.indy`](../selfhost/state.indy) holds what one function's lowering knows (`state` and `fnState` in JavaScript) and what the module shares (`tools`), const tables' places in memory included. The emitters are [`emit_expr.indy`](../selfhost/emit_expr.indy), [`emit_stmt.indy`](../selfhost/emit_stmt.indy), [`emit_enums.indy`](../selfhost/emit_enums.indy), [`emit_text.indy`](../selfhost/emit_text.indy) [`emit_memory.indy`](../selfhost/emit_memory.indy) and [`emit_loops.indy`](../selfhost/emit_loops.indy), which unrolls and hoists as `emit-loops.js` does. [`fuse.indy`](../selfhost/fuse.indy) turns a list pipeline into one loop: like `fuse.js`, it writes the loop as Indy source, parses it with the ported parser and expands it at the call. [`lower.indy`](../selfhost/lower.indy) also makes the adapters for function values that cross the JavaScript boundary, and `lower_module.indy` finds the exports that can wait for an `extern async fn`. [`generic_check.indy`](../selfhost/generic_check.indy) checks each generic function's body once on its own, as `checkGenericBodies` does: in a fresh link and analysis of the program, with stand-in types for the type parameters that have only the methods their interfaces promise.
 
-`scripts/test_selfhost_compile.mjs` compiles each test, example and selfhost file with both compilers and compares the bytes, or the first error's position and text; a program that stops with "not yet" would count as skipped. The programs written inside `test_host.mjs` and `test_jspi.mjs` come too, for the boundary adapters and `extern async fn`. Where two modules differ, `--show` prints the first function that does, instruction by instruction, read by [`scripts/wasm_diff.mjs`](../scripts/wasm_diff.mjs) from the assembler's op table, since WABT cannot read GC types; where the type sections differ, it prints the types. `INDY_STACK=1` prints where the Indy compiler panicked, with function names. With `--all` it compares the plain, optimized and size-optimized builds of all 495 programs: 1485 builds, all the same, in about a minute on four cores.
+`scripts/test_selfhost_compile.mjs` compiles each test, example and selfhost file with both compilers and compares the bytes, or the first error's position and text; a program that stops with "not yet" would count as skipped. The programs written inside `test_host.mjs` and `test_jspi.mjs` come too, for the boundary adapters and `extern async fn`. Where two modules differ, `--show` prints the first function that does, instruction by instruction, read by `scripts/wasm_diff.mjs` from the assembler's op table, since WABT cannot read GC types; where the type sections differ, it prints the types. `INDY_STACK=1` prints where the Indy compiler panicked, with function names. With `--all` it compares the plain, optimized and size-optimized builds of all 495 programs: 1485 builds, all the same, in about a minute on four cores.
 
 Both compilers report the first error in source order, files first: the files in the order the errors first name them, then lines and columns. A JavaScript span has its file; the Indy parser puts a number for the file in its spans, 0 for the entry file, one more for each file imported, and one for all the library modules, which are parsed once for every compile.
 
@@ -205,20 +215,12 @@ Built to Wasm, the compiler builds itself in 1.0 to 1.3 seconds, where the JavaS
 
 ## The Wasm compiler in use
 
-The CLI compiles with the Wasm compiler. [`scripts/wasm_compiler.mjs`](../scripts/wasm_compiler.mjs) builds it with the JavaScript compiler the first time, about 4 seconds, and keeps it in `.cache/` under a hash of the sources it was made from, so a change to either compiler builds it again. `--js` (or `INDY_COMPILER=js`) compiles with the JavaScript compiler instead.
+`indy check` on Node.js 24, with the Indy compiler and with the JavaScript one it replaced:
 
-[`src/compiler/wasm-compiler.js`](../src/compiler/wasm-compiler.js) gives the module `compile.js`'s interface: the bytes, the source map, the env imports, the exports, the tests and the WAT ([`emit_wat.indy`](../selfhost/emit_wat.indy)), or every error with its file. `test_selfhost_compile.mjs` compares all of them, and `scripts/test_wasm_compiler.mjs` adds debug builds, test blocks and the CLI's own output with and without `--js`.
-
-As whole processes, the median of several runs on this machine:
-
-| `indy check` | Wasm compiler | `--js` |
+| | Indy | JavaScript |
 |---|---|---|
 | `examples/lab/hello.indy` | 156 ms | 188 ms |
 | `selfhost/compile_main.indy` | 1.4 s | 3.1 s |
-
-The language server still uses the JavaScript compiler, because hover and rename need the type of each expression (`typeInfo`), which the port does not report.
-
-The playground uses the Wasm compiler on the website, and the JavaScript one in a plain checkout, where the module is not there. [`scripts/build_site.mjs`](../scripts/build_site.mjs) builds the site: the repository's files and the module. [`pages.yml`](../.github/workflows/pages.yml) deploys it after the tests pass on `main`, once the repository's Pages source is set to "GitHub Actions". The example pages compile their own source through `src/indy.js`, with the JavaScript compiler.
 
 ## What stays in JavaScript
 

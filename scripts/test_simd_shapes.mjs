@@ -5,7 +5,7 @@
 // fills with edge values, and its result goes back to memory or is returned.
 import assert from "node:assert/strict";
 import { compile, instantiateIndy } from "../src/indy.js";
-import { SHAPES, MASKS, SIMD_BUILTINS } from "../src/compiler/simd.js";
+import { SHAPES, MASKS, SIMD_BUILTINS } from "../bootstrap/compiler/simd.js";
 
 const LANE_ARRAYS = {
   i8x16: [Int8Array, Uint8Array, 8],

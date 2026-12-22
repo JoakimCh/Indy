@@ -48,15 +48,11 @@ const TIMEOUT_MS = 30000;
 // --- the checks, in a worker so that a hang can be stopped --------------------
 
 async function checkerThread() {
-  const { compile } = await import("../src/compiler/compile.js");
-  const { LexError } = await import("../src/compiler/lexer.js");
-  const { ParseError } = await import("../src/compiler/parser.js");
-  const { TypeError: IndyTypeError } = await import("../src/compiler/types.js");
-  const { formatIndy } = await import("../src/compiler/format.js");
+  const { compile, format, IndyError } = await import("../src/compiler/index.js");
   const { IndyLanguageServer } = await import("../src/lsp/server.js");
   const { compileOptions } = await import("../src/indy-runtime.js");
 
-  const userError = (e) => e instanceof LexError || e instanceof ParseError || e instanceof IndyTypeError;
+  const userError = (e) => e instanceof IndyError;
   // Words that mean the compiler showed its own insides rather than the program's.
   const LEAK = /\bundefined\b(?! variable)|\bNaN\b|\[object |\$(std|param|arena|tmp)\b/;
   const frameOf = (e) => (e?.stack ?? "").split("\n").find((l) => /\/src\//.test(l))?.trim().replace(/:\d+:\d+\)?$/, "") ?? "";
@@ -108,7 +104,7 @@ async function checkerThread() {
   function checkFormat(source, compiled) {
     let once;
     try {
-      once = formatIndy(source);
+      once = format(source);
     } catch (e) {
       if (userError(e)) return null;
       return { kind: "formatter crash", message: `${e?.constructor?.name}: ${e?.message}`, frame: frameOf(e) };
@@ -116,7 +112,7 @@ async function checkerThread() {
     if (typeof once !== "string") return { kind: "formatter", message: `gave ${typeof once}` };
     let twice;
     try {
-      twice = formatIndy(once);
+      twice = format(once);
     } catch (e) {
       return { kind: "formatter rejects its own output", message: e?.message };
     }
@@ -464,7 +460,8 @@ async function mainThread() {
     console.error(`unknown kind '${values.kind}': choose from ${KINDS.join(", ")}`);
     process.exit(2);
   }
-  const { MAX_NESTING } = await import("../src/compiler/parser.js");
+  // As in selfhost/parser.indy.
+  const MAX_NESTING = 256;
   const { Program } = await import("./fuzz_program.mjs");
   const corpus = [...indyFiles(join(root, "tests")), ...indyFiles(join(root, "examples"))].sort().map((p) => readFileSync(p, "utf8"));
   const makeGenerated = (n) => new Program(n).build().indy;

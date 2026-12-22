@@ -10,7 +10,7 @@
  *   const { greet } = await load("./greet.wasm");
  */
 
-import { compile as compileSource } from "./compiler/compile.js";
+import { compile as compileSource } from "./compiler/index.js";
 import {
   COMPILE_OPTIONS,
   createImports,

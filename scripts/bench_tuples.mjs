@@ -7,7 +7,7 @@
  *
  *   node scripts/bench_tuples.mjs [n]       (default 200000)
  */
-import { compile } from "../src/compiler/compile.js";
+import { compile } from "../src/compiler/index.js";
 import { instantiateIndy } from "../src/indy.js";
 
 const SOURCE = `fn next(s: i32) -> i32

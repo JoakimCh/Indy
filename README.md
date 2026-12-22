@@ -37,7 +37,7 @@ node /path/to/Indy/scripts/indy.mjs fmt --check src &&
 node /path/to/Indy/scripts/indy.mjs test src
 ```
 
-Node.js 24 or newer, a recent Deno, or Chrome, Edge, or Firefox. Serve the repo over `http://` in the browser. A checkout needs no build step: the pages compile with the JavaScript version of the compiler, and the command line builds the Wasm one the first time it runs.
+Node.js 24 or newer, a recent Deno, or Chrome, Edge, or Firefox. Serve the repo over `http://` in the browser. A checkout needs no build step: the compiler is written in Indy, and the command line and the pages each build it the first time they run, which takes a few seconds ([how](docs/SELF_HOSTING.md)).
 
 ```bash
 python3 -m http.server 8877 --bind 127.0.0.1

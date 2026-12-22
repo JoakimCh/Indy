@@ -176,6 +176,25 @@ pub struct Ctx
   placeholder_count: i32 = 0
   # The program's file paths, by the number spans carry.
   files: List[string] = List[string]()
+  # What names turned out to be, for editors, when they asked.
+  notes: List[Note]? = None
+
+# What a name at a place in the program's own code turned out to be: its
+# type, or for a call its signature with the types filled in. role is
+# "field" or "variant" for one written in a constructor or a pattern, and
+# "let" or "typed" where a local is declared without a type or with one.
+pub struct Note
+  span: Span
+  name: string
+  ty: string = ""
+  signature: string = ""
+  owner: string = ""
+  role: string = ""
+
+pub fn Ctx.note(self, n: Note)
+  let notes = self.notes else return
+  if span_line(n.span) > 0 and self.current_module != "$std" and self.current_module != "$arena"
+    notes.push(n)
 
 # The name of the file a span is in, without its folders, or None: the
 # library's, or a source with no file.

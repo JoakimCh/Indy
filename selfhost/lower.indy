@@ -5,7 +5,7 @@ from types import Type, type_name, flat_types, is_wide, wasm_kind, kind_name, as
 from ir import Ins, Func, Local, Import
 import ins
 from node import Node, K, make
-from ctx import Ctx, Env, FnNode, CheckError, Target, err, attempt, rethrow
+from ctx import Ctx, Note, Env, FnNode, CheckError, Target, err, attempt, rethrow
 from builtins import FuncInfo
 from state import St, Tools, LocalInfo, LoopInfo, InlineReturn, InlineLambda, Scope, TailPlan
 from emit_expr import emit_expr, captured_mut_names, add_value_local, set_value_local, unbox_tuple, func_params, func_ret, lambda_block
@@ -97,6 +97,8 @@ pub fn lower_function_once(f: FnNode, ctx: Ctx, tools: Tools, boxed_names: Set[s
       st.mutable_locals[p.name] = false
     else
       st.add_local(p.name, t, p.flag, p.span)
+    if ctx.notes != null
+      ctx.note(Note(p.span, p.name, ty: type_name(t)))
   let param_count = st.locals.len
   let return_type = if let r = f.ret_type then r elif let ty = f.ret then ctx.resolve(ty) else Type.Void
   env.return_type = return_type

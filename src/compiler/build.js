@@ -1,24 +1,22 @@
 /**
- * The Indy compiler built to Wasm, for the CLI: selfhost/compile_main.indy
- * built by the JavaScript compiler the first time it is needed, and kept in
- * .cache/ under a hash of the sources it was built from, so a change to
- * either compiler builds it again.
+ * The Indy compiler in Node.js: built from selfhost/ the first time it is
+ * needed (stages.js), and kept in .cache/ under a hash of everything it was
+ * built from, so a change to any of that builds it again.
  */
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { compile } from "../src/compiler/compile.js";
-import { loadWasmCompiler } from "../src/compiler/wasm-compiler.js";
+import { loadCompiler } from "./compiler.js";
+import { buildCompiler } from "./stages.js";
 
-const root = fileURLToPath(new URL("..", import.meta.url));
-const cacheDir = join(root, ".cache");
+const root = fileURLToPath(new URL("../..", import.meta.url));
 const main = join(root, "selfhost", "compile_main.indy");
 
 /** A hash of everything the built compiler depends on. */
 function sourceHash() {
   const hash = createHash("sha256");
-  for (const dir of ["selfhost", "src/compiler", "src/wasm"]) {
+  for (const dir of ["selfhost", "src/compiler", "bootstrap/compiler", "bootstrap/wasm"]) {
     for (const name of readdirSync(join(root, dir)).sort()) {
       if (!/\.(indy|js)$/.test(name)) continue;
       hash.update(`${dir}/${name}\0`);
@@ -29,11 +27,12 @@ function sourceHash() {
 }
 
 /** The compiler's module bytes, built now if the cache has none for these sources. */
-export function compilerBytes() {
+export async function compilerBytes() {
+  const cacheDir = join(root, ".cache");
   const file = `indy-compiler-${sourceHash()}.wasm`;
   const path = join(cacheDir, file);
   if (existsSync(path)) return readFileSync(path);
-  const { bytes } = compile(readFileSync(main, "utf8"), { file: main, readFile: (p) => readFileSync(p, "utf8") });
+  const bytes = await buildCompiler(main, (p) => readFileSync(p, "utf8"));
   try {
     mkdirSync(cacheDir, { recursive: true });
     for (const old of readdirSync(cacheDir)) if (old !== file && /^indy-compiler-.*\.wasm$/.test(old)) rmSync(join(cacheDir, old), { force: true });
@@ -48,7 +47,4 @@ export function compilerBytes() {
   return bytes;
 }
 
-/** The Wasm compiler, ready to compile: { compile(source, options) }. */
-export async function loadCompiler() {
-  return loadWasmCompiler(compilerBytes());
-}
+export const loadBuiltCompiler = async () => loadCompiler(await compilerBytes());

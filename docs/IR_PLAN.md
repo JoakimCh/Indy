@@ -1,5 +1,7 @@
 # Plan: a faster intermediate representation
 
+This plan is about the JavaScript compiler, which is archived in [`bootstrap/`](../bootstrap/README.md); its paths are from before.
+
 The back end of the compiler works on a list of Wasm instructions per function. This plan replaces how those instructions are stored, in stages that each ship alone and leave the output byte for byte the same.
 
 ## Why

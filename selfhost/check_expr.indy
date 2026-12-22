@@ -10,7 +10,7 @@ from tables import StructInfo, FieldInfo, VariantInfo
 from builtins import FuncInfo, ParamInfo
 from analyze import is_assignable
 from node import Node, K, make, shallow_copy, replace_node, clone_tree, VariantRef, expr_node
-from ctx import Ctx, Env, Hit, Target, err, err_type, attempt, rethrow, lookup_name, module_record, visible_member
+from ctx import Ctx, Note, Env, Hit, Target, err, err_type, attempt, rethrow, lookup_name, module_record, visible_member
 from suggest import did_you_mean, closest
 from check import option_arg, subscript_as_index, is_plain_literal, struct_instance, fill_args, in_struct_scope, TUPLE_MOST, unordered, hashable, enum_of, enum_type, operator_method, key_methods, index_method, function_value_type, type_from_expr, generic_function_value, no_text_error, can_stringify, method_key, find_method, variant_ref, std_variant_owner, qualify_std_variant, concrete_variant, name_leading_args, field_names, written_field_names, template_name
 from check_match import check_match, unify_branches, match_is_exhaustive, error_conversion, int_op_types, parse_target, check_mut_arg, check_index, lambda_type
@@ -69,7 +69,22 @@ pub fn type_of(expr: Node, env: Env, ctx: Ctx, expected: Type?) -> Type
         ctx.expr_types.remove(expr.id)
         return type_of(expr, env, ctx, expected)
   checked[key] = t
+  if ctx.notes != null and expr.kind in [K.Ident, K.Member] and checked.len == 1
+    ctx.note(Note(expr.span, expr.name, ty: type_name(t), owner: expr.member_of))
   t
+
+# A function as it was called, with its types filled in:
+# fn List[i32].map[string](self, f: fn(i32) -> string) -> List[string].
+fn called_signature(f: FuncInfo, receiver: string) -> string
+  let parts = List[string]()
+  for i, p in f.params
+    if receiver.len > 0 and i == 0
+      parts.push("self")
+    else
+      parts.push("\{if p.mutable then "mut " else ""}\{p.name}: \{type_name(p.ty ?? Type.Void)}")
+  let short = if f.short_name.len > 0 then f.short_name else f.name
+  let ret = f.ret ?? Type.Void
+  "fn \{if receiver.len > 0 then receiver + "." else ""}\{if receiver.len > 0 then short.strip_prefix("string_") else short}(\{parts.join(", ")})\{if ret == Type.Void then "" else " -> " + type_name(ret)}"
 
 # A function as it was called, with its types filled in.
 fn instantiate_call(template: FuncInfo, expr: Node, env: Env, ctx: Ctx, expected: Type?, receiver: Node?) -> FuncInfo
@@ -331,6 +346,7 @@ fn resolve_call(expr: Node, env: Env, ctx: Ctx) -> Target
           if expr.list.len > 0
             err("to_list takes no arguments", expr.span)
           let list = ctx.instantiate(ctx.struct_of("$std.List"), [element].to_list(), expr.span)
+          ctx.note(Note(span_or(callee.span, expr.span), "to_list", signature: "fn \{type_name(t)}.to_list(self) -> \{type_name(list)}"))
           if let Struct(list_name) = list
             array_to_list_call(expr, list_name)
           return resolve_call(expr, env, ctx)
@@ -852,6 +868,8 @@ fn check_struct_new(expr: Node, env: Env, ctx: Ctx, expected: Type?) -> Type
           names.push(f.name)
         err("unknown field '\{a.name}'\{did_you_mean(a.name, names)}", a.span)
         return Type.Void
+      if not a.implicit
+        ctx.note(Note(a.span, a.name, ty: type_name(fi.ty), owner: type_name(Type.Struct(s.name)), role: "field"))
       let vt = type_of(a.value(), env, ctx, fi.ty)
       if not is_assignable(vt, fi.ty)
         err("field '\{a.name}' expects \{type_name(fi.ty)}, got \{type_name(vt)}", a.span)
@@ -1075,6 +1093,10 @@ fn check_func_call(expr: Node, template: FuncInfo, receiver: Node?, env: Env, ct
     err("\{if f.short_name.len > 0 then f.short_name else "this"} takes no type arguments", expr.span)
   let name = f.name
   let args = expr.list
+  if ctx.notes != null and f.params.all(fn(p) => p.ty != None)
+    let receiver_type = if let r = receiver then type_name(type_of(r, env, ctx, None)) else ""
+    let callee = expr.callee()
+    ctx.note(Note(span_or(callee.span, expr.span), callee.name, signature: called_signature(f, receiver_type), owner: receiver_type))
   for arg in args
     if arg.kind == K.LabeledArg
       err("argument labels are only for struct constructors", arg.span)

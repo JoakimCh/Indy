@@ -26,10 +26,10 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 // The revision's compiler, in a directory of its own.
 const old = mkdtempSync(join(tmpdir(), "indy-same-"));
 try {
-  const archive = execFileSync("git", ["archive", ref, "src", "lib"], { cwd: root, maxBuffer: 1 << 28 });
+  const archive = execFileSync("git", ["archive", ref], { cwd: root, maxBuffer: 1 << 28 });
   execFileSync("tar", ["-x", "-C", old], { input: archive });
-  const before = (await import(pathToFileURL(join(old, "src/compiler/compile.js")).href)).compile;
-  const after = (await import("../src/compiler/compile.js")).compile;
+  const before = (await import(pathToFileURL(join(old, "src/indy.js")).href)).compile;
+  const after = (await import("../src/compiler/index.js")).compile;
 
   const files = [];
   const walk = (dir) => {

@@ -10,7 +10,7 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
-import { compile } from "../src/compiler/compile.js";
+import { compile } from "../src/compiler/index.js";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const files = ["tests/lang", "examples/lab", "tests/compare"].flatMap((d) =>

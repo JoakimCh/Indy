@@ -18,9 +18,7 @@
 import { readFileSync, existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { compile } from "../compiler/compile.js";
-import { parseSource } from "../compiler/parser.js";
-import { formatIndy } from "../compiler/format.js";
+import { compile, format, outline } from "../compiler/index.js";
 import { STD_SOURCE } from "../compiler/std.js";
 import { namedMemoryMethods } from "../compiler/memories.js";
 import { identTokens, enclosingItem, declaredIn, callAt, parameterRanges } from "./analysis.js";
@@ -47,96 +45,13 @@ const BUILTINS = {
   Err: ["Result.Err(error: E)", "A Result that failed, with why."],
 };
 
-function typeText(node) {
-  if (!node) return "";
-  switch (node.kind) {
-    case "TypeNamed":
-      return node.args ? `${node.name}[${node.args.map(typeText).join(", ")}]` : node.name;
-    case "TypeArray":
-      return `${typeText(node.element)}[]`;
-    case "TypeNullable":
-      return `${typeText(node.inner)}?`;
-    case "TypeTuple":
-      return `(${node.elements.map(typeText).join(", ")})`;
-    case "TypeFn":
-      return `fn(${node.params.map(typeText).join(", ")})${node.returnType ? ` -> ${typeText(node.returnType)}` : ""}`;
-    default:
-      return "";
-  }
-}
-
-function typeParamText(params, bounds) {
-  if (!params?.length) return "";
-  return `[${params.map((p) => (bounds?.[p] ? `${p}: ${bounds[p].map(typeText).join(" + ")}` : p)).join(", ")}]`;
-}
-
-/** The comment lines right above line `line` (1-based), as text. */
-function commentAbove(lines, line) {
-  const out = [];
-  for (let i = line - 2; i >= 0; i--) {
-    const text = lines[i].trim();
-    if (!text.startsWith("#")) break;
-    out.unshift(text.replace(/^#\s?/, ""));
-  }
-  return out.join("\n");
-}
-
-function fnSignature(fn) {
-  const owner = fn.methodOf ? `${fn.methodOf.replace(/^\$std\./, "")}${fn.ownerParams ? `[${fn.ownerParams.join(", ")}]` : ""}.` : "";
-  const params = fn.params.map((p) => (p.name === "self" && fn.methodOf ? "self" : `${p.mutable ? "mut " : ""}${p.name}: ${typeText(p.type)}`));
-  const ret = fn.returnType ? ` -> ${typeText(fn.returnType)}` : "";
-  const short = fn.shortName ?? fn.name.split(".").pop();
-  return `fn ${owner}${short}${typeParamText(fn.typeParams, fn.typeBounds)}(${params.join(", ")})${ret}`;
-}
-
-function structSignature(s) {
-  const head = `${s.interface ? "interface" : s.variants ? "enum" : "struct"} ${s.shortName ?? s.name}${typeParamText(s.typeParams, s.typeBounds)}`;
-  if (s.interface) return `${head}\n${s.methods.map((m) => `  fn ${m.name}(${["self", ...m.params.map((p) => `${p.name}: ${typeText(p.type)}`)].join(", ")})${m.returnType ? ` -> ${typeText(m.returnType)}` : ""}`).join("\n")}`;
-  if (s.variants) return `${head}\n${s.variants.map((v) => `  ${v.name}${v.fields.length ? `(${v.fields.map((f) => (/^\d+$/.test(f.name) ? typeText(f.type) : `${f.name}: ${typeText(f.type)}`)).join(", ")})` : ""}`).join("\n")}`;
-  return `${head}\n${s.fields.filter((f) => !f.name.startsWith("_")).map((f) => `  ${f.name}: ${typeText(f.type)}`).join("\n")}`;
-}
-
-/**
- * The names a file declares: { name, kind, detail, doc, line, col, uri,
- * member }. `member` is set for what follows a dot: methods, fields, variants.
- */
-function indexProgram(program, text, uri, prefix = "") {
-  const lines = text.split(/\r\n?|\n/);
-  const symbols = [];
-  const at = (span) => ({ line: span?.line ?? 1, col: span?.col ?? 1 });
-  const add = (s) => symbols.push({ uri, ...s });
-  const items = (bucket, pre) => {
-    for (const fn of bucket.funcs ?? []) {
-      if (fn.testName) continue;
-      const short = fn.shortName ?? fn.name.split(".").pop();
-      const loc = at(fn.span);
-      const detail = fnSignature(fn);
-      const doc = commentAbove(lines, loc.line);
-      if (fn.methodOf) add({ name: short, kind: "method", owner: fn.methodOf, detail, doc, ...loc, member: true });
-      else add({ name: pre + short, kind: "function", detail, doc, ...loc });
-    }
-    for (const s of bucket.structs ?? []) {
-      const short = s.shortName ?? s.name;
-      const loc = at(s.span);
-      const doc = commentAbove(lines, loc.line);
-      add({ name: pre + short, kind: s.interface ? "interface" : s.variants ? "enum" : "struct", detail: structSignature(s), doc, ...loc });
-      for (const f of s.fields ?? []) {
-        if (!f.name.startsWith("_")) add({ name: f.name, kind: "field", owner: short, detail: `${short}.${f.name}: ${typeText(f.type)}`, doc: "", ...at(f.span), member: true });
-      }
-      for (const v of s.variants ?? []) {
-        add({ name: v.name, kind: "variant", owner: short, detail: `${short}.${v.name}${v.fields.length ? `(${v.fields.map((f) => typeText(f.type)).join(", ")})` : ""}`, doc: "", ...at(v.span), member: true });
-      }
-    }
-    for (const a of bucket.aliases ?? []) add({ name: pre + a.name, kind: "type", detail: `type ${a.name} = ${typeText(a.type)}`, doc: commentAbove(lines, at(a.span).line), ...at(a.span) });
-    for (const c of bucket.consts ?? []) add({ name: pre + c.name, kind: "const", detail: `const ${c.name}${c.type ? `: ${typeText(c.type)}` : ""}`, doc: commentAbove(lines, at(c.span).line), ...at(c.span) });
-    for (const v of bucket.vars ?? []) add({ name: pre + v.name, kind: "variable", detail: `mut ${v.name}${v.type ? `: ${typeText(v.type)}` : ""}`, doc: commentAbove(lines, at(v.span).line), ...at(v.span) });
-  };
-  items(program, prefix);
-  for (const mod of program.modules ?? []) {
-    add({ name: prefix + mod.name, kind: "module", detail: `module ${mod.name}`, doc: "", ...at(mod.span) });
-    items(mod, `${prefix}${mod.name}.`);
-  }
-  return symbols;
+/** What a source declares, as compiler.outline gives it, in a file; null when it does not parse. */
+function symbolsIn(text, uri, prefix = "") {
+  const found = outline(text);
+  if (!found) return null;
+  // A member follows a dot, whatever module its type is in.
+  const symbols = found.symbols.map((s) => ({ uri, ...s, name: s.member ? s.name : prefix + s.name }));
+  return { symbols, imports: found.imports };
 }
 
 /** List, Map, Option, Result, and string methods, from the standard library. */
@@ -144,9 +59,7 @@ let stdSymbols = null;
 function standardSymbols() {
   if (stdSymbols) return stdSymbols;
   try {
-    const program = parseSource(STD_SOURCE, null);
-    const pub = { ...program, funcs: program.funcs.filter((f) => f.pub), structs: program.structs.filter((s) => s.pub) };
-    stdSymbols = indexProgram(pub, STD_SOURCE, null).map((s) => {
+    stdSymbols = symbolsIn(STD_SOURCE, null).symbols.filter((s) => s.pub).map((s) => {
       // string_find is s.find(...).
       if (s.kind === "function" && s.name.startsWith("string_")) {
         const name = s.name.slice("string_".length);
@@ -212,22 +125,18 @@ export class IndyLanguageServer {
   /** Symbols of a document and of the files it imports. */
   index(uri) {
     const text = this.docs.get(uri) ?? "";
-    let program;
-    try {
-      program = parseSource(text, null);
-    } catch {
-      return this.symbols.get(uri) ?? [];
-    }
-    const symbols = indexProgram(program, text, uri);
+    const found = symbolsIn(text, uri);
+    if (!found) return this.symbols.get(uri) ?? [];
+    const { symbols } = found;
     if (uri.startsWith("file:")) {
       const dir = dirname(fileURLToPath(uri));
-      for (const im of program.imports ?? []) {
+      for (const im of found.imports) {
         const path = join(dir, `${im.name}.indy`);
         try {
           const other = this.textOf(path);
-          symbols.push(...indexProgram(parseSource(other, null), other, pathToFileURL(path).href, `${im.alias}.`));
+          symbols.push(...(symbolsIn(other, pathToFileURL(path).href, `${im.alias}.`)?.symbols ?? []));
         } catch {
-          // An import that does not parse yet: its names are left out.
+          // An import that cannot be read: its names are left out.
         }
       }
     }
@@ -667,7 +576,7 @@ export class IndyLanguageServer {
         const text = this.docs.get(params.textDocument.uri) ?? "";
         let formatted;
         try {
-          formatted = formatIndy(text);
+          formatted = format(text);
         } catch {
           return reply([]);
         }

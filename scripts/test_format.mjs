@@ -10,7 +10,7 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
-import { formatIndy } from "../src/compiler/format.js";
+import { format } from "../src/compiler/index.js";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const skip = new Set(["node_modules", ".git", "compile_fail", "dist"]);
@@ -29,9 +29,9 @@ const unformatted = [];
 for (const path of indyFiles(root)) {
   count++;
   const source = readFileSync(path, "utf8");
-  const formatted = formatIndy(source);
+  const formatted = format(source);
   if (formatted !== source) unformatted.push(relative(root, path));
-  else if (formatIndy(formatted) !== formatted) unformatted.push(`${relative(root, path)} (formatting it twice differs)`);
+  else if (format(formatted) !== formatted) unformatted.push(`${relative(root, path)} (formatting it twice differs)`);
 }
 if (unformatted.length) {
   console.error(`not formatted (run node scripts/indy.mjs fmt -w on them):\n  ${unformatted.join("\n  ")}`);

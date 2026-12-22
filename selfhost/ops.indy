@@ -1,6 +1,6 @@
-# The op table of src/wasm/ops.js, written by scripts/gen_selfhost_ops.mjs:
-# do not edit. An op's number is the same here and there, so an
-# instruction means the same in both compilers.
+# The op table: every Wasm instruction the compiler makes, with how it is
+# encoded, its immediates, what it takes from the stack and leaves there, and
+# what the optimizer may assume of it.
 
 # How an op's immediates are encoded and printed.
 pub enum Imm

@@ -1,8 +1,0 @@
-# The formatter (format.indy) for JavaScript. scripts/test_selfhost.mjs
-# and scripts/bench_format.mjs use it.
-from format import format_source
-
-# The formatted text, or "error line:col: message".
-export fn format_text(source: string) -> string
-  let f = format_source(source)
-  if f.error.len > 0 then "error \{f.line}:\{f.col}: \{f.error}" else f.text

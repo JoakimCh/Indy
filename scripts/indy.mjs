@@ -12,18 +12,13 @@ import { readFileSync, writeFileSync, mkdirSync, readdirSync, statSync } from "n
 import { dirname, basename, join, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { compile, COMPILE_OPTIONS, instantiateIndy, runMain, describeError } from "../src/indy.js";
-import { formatIndy } from "../src/compiler/format.js";
-
-// Every command that compiles takes --js: compile with the JavaScript
-// compiler, not the one built to Wasm.
-const js = { js: { type: "boolean" } };
+import { format } from "../src/compiler/index.js";
 
 const commandOptions = {
-  run: { ...js },
-  test: { filter: { type: "string" }, ...js },
-  check: { ...js },
+  run: {},
+  test: { filter: { type: "string" } },
+  check: {},
   compile: {
-    ...js,
     out: { type: "string", short: "o" },
     wat: { type: "boolean" },
     "no-meta": { type: "boolean" },
@@ -32,7 +27,7 @@ const commandOptions = {
     small: { type: "boolean" },
     stdout: { type: "boolean" },
   },
-  build: { "out-dir": { type: "string" }, "no-map": { type: "boolean" }, debug: { type: "boolean" }, small: { type: "boolean" }, ...js },
+  build: { "out-dir": { type: "string" }, "no-map": { type: "boolean" }, debug: { type: "boolean" }, small: { type: "boolean" } },
   fmt: {
     write: { type: "boolean", short: "w" },
     check: { type: "boolean" },
@@ -77,21 +72,17 @@ Commands:
       -w, --write             Write files in place
       --check                 Exit 1 if any file would change
 
-Every command that compiles uses the Indy compiler built to Wasm, which is
-built from selfhost/ the first time and kept in .cache/. --js compiles with
-the JavaScript compiler instead; both make the same bytes.
+The compiler is written in Indy. It is built from selfhost/ the first time,
+which takes a few seconds, and kept in .cache/.
 
 Meta JSON (optional; host loadWasm can use it without inspecting the module):
   { "neededEnv": ["print_str"], "exports": ["main", "..."], "bytes": 248 }
 `);
 }
 
-// The compiler in use: the Wasm one, unless --js.
-let compiler = { compile };
-
 function compileFile(file, { tests = false, debug = false, small = false, sourceMapUrl } = {}) {
   const source = readFileSync(file, "utf8");
-  const result = compiler.compile(source, {
+  const result = compile(source, {
     file: resolve(file),
     readFile: (p) => readFileSync(p, "utf8"),
     tests,
@@ -305,7 +296,7 @@ function formatFiles(files, { write, check }) {
   for (const file of files) {
     try {
       const before = readFileSync(file, "utf8");
-      const after = formatIndy(before);
+      const after = format(before);
       if (!check && !write) process.stdout.write(after);
       else if (before !== after) {
         if (check) {
@@ -355,10 +346,6 @@ async function main([cmd, ...args]) {
     const multiple = cmd === "check" || cmd === "fmt" || cmd === "test";
     if (!file || (!multiple && positionals.length !== 1)) {
       throw new Error(`'${cmd}' expects ${multiple ? "one or more input files or directories" : "one input file"}.`);
-    }
-    if (cmd !== "fmt" && !values.js && process.env.INDY_COMPILER !== "js") {
-      const { loadCompiler } = await import("./wasm_compiler.mjs");
-      compiler = await loadCompiler();
     }
     if (cmd === "check") return checkFiles(indyFiles(positionals));
     if (cmd === "fmt") return formatFiles(indyFiles(positionals), values);

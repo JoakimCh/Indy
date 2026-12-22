@@ -1,18 +1,20 @@
-# The compiler from source text to module bytes, for
-# scripts/test_selfhost_compile.mjs: what it makes of a program is compared
-# with what the JavaScript compiler makes.
+# The compiler as a module: what src/compiler/compiler.js calls. It compiles
+# a program and keeps what it made, or its errors, to be read piece by
+# piece; and it formats a source, and answers a language server.
 from ast import FnDef, span_of, span_file, span_line, span_col, span_end
 from parser import parse
 from link import LinkOptions, link
 from types import reset_types
 from analyze import analyze
-from ctx import make_ctx, CheckError, attempt
+from ctx import make_ctx, CheckError, Note, attempt
 from lower_module import lower_module
-from assemble import assemble, AssembleOptions
+from assemble import assemble, AssembleOptions, json_string
 from ir import LineMark, Module
 from emit_wat import emit_wat
 from generic_check import check_generic_bodies
 from link import Program
+from format import format_source
+from editor import outline, written_names
 
 extern fn read_file(path: string) -> string?
 extern fn library_source(name: string) -> string
@@ -63,11 +65,21 @@ mut env: List[string] = List[string]()
 mut exported: List[string] = List[string]()
 mut tests: List[FnDef] = List[FnDef]()
 mut made: Module? = None
+# What the next compile is asked for besides: the main memory shared, for
+# threads, and notes of what each name is, for an editor.
+mut want_shared: bool = false
+mut want_notes: bool = false
+mut notes: List[Note] = List[Note]()
 
 fn fail(e: CheckError, paths: List[string]) -> i32
   errors = [e].to_list()
   files = paths
   1
+
+# Asks the next compile for a shared main memory, or for notes.
+export fn ask(shared_memory: bool, with_notes: bool)
+  want_shared = shared_memory
+  want_notes = with_notes
 
 # Compiles a program, and gives how many errors it has: 0 when it made a
 # module. optimize: 0 none, 1 speed, 2 size. debug adds the name section,
@@ -84,17 +96,31 @@ export fn compile_program(source: string, file: string, with_tests: bool, lib_di
   made = None
   mark_files = List[string]()
   mark_index = Map[string, i32]()
+  notes = List[Note]()
+  let sharing = want_shared
+  let noting = want_notes
+  ask(false, false)
   let parsed = parse(source)
   let Some(items) = parsed.items else return fail(CheckError(parsed.error, span_of(parsed.line, parsed.col, parsed.col + 1)), files)
   let options = LinkOptions(file: file, tests: with_tests, lib_dir: lib_dir, read: fn(path) => read_file(path), library: fn(name) => library_source(name))
   let result = link(items, options)
   let Some(program) = result.program else return fail(CheckError(result.error, result.span), result.files)
   files = program.files
+  if sharing
+    # As if the program's memory line said shared.
+    if let m = program.main_memory
+      if m.max < 0
+        return fail(CheckError("sharedMemory needs a memory maximum: memory 1..N", m.span), files)
+      if m.wide
+        return fail(CheckError("sharedMemory: a memory64 memory cannot be shared yet", m.span), files)
+      m.shared = true
   let a = analyze(program)
   if a.failed()
     return fail(CheckError(a.tables.error, a.tables.span), files)
   let ctx = make_ctx(a)
   ctx.files = program.files
+  if noting
+    ctx.notes = notes
   # An error outside any one function stops the whole module.
   let known = List[CheckError]()
   match attempt(fn() => lower_module(program, ctx, optimize > 0, optimize == 2))
@@ -146,6 +172,42 @@ export fn compile_program(source: string, file: string, with_tests: bool, lib_di
       order.push(span_file(e.span))
   errors.sort_by(fn(x, y) => before(x, y, order))
   errors.len
+
+# The notes of the last compile: [{ line, col, endCol, file, name, ... }].
+export fn notes_json() -> string
+  let out = List[string]()
+  for n in notes
+    let f = span_file(n.span)
+    let file = if f < files.len and files[f].len > 0 then json_string(files[f]) else "null"
+    mut text = "{\"line\":\{span_line(n.span)},\"col\":\{span_col(n.span)},\"endCol\":\{span_end(n.span)},\"file\":\{file},\"name\":\{json_string(n.name)}"
+    if n.ty.len > 0
+      text += ",\"type\":" + json_string(n.ty)
+    if n.signature.len > 0
+      text += ",\"signature\":" + json_string(n.signature)
+    if n.owner.len > 0
+      text += ",\"owner\":" + json_string(n.owner)
+    if n.role == "field" or n.role == "variant"
+      text += ",\"\{n.role}\":true"
+    elif n.role.len > 0
+      text += ",\"decl\":" + json_string(n.role)
+    out.push(text + "}")
+  "[\{out.join(",")}]"
+
+# The names a source declares, or null when it does not parse.
+export fn outline_json(source: string) -> string?
+  outline(source)
+
+# Where each name is written in a source.
+export fn names_json(source: string) -> string
+  written_names(source)
+
+# The source formatted, or null with the error to read.
+export fn format_text(source: string) -> string?
+  let f = format_source(source)
+  if f.error.len > 0
+    fail(CheckError(f.error, span_of(f.line, f.col, f.col + 1)), [""].to_list())
+    return null
+  f.text
 
 # The last module made, as WebAssembly text; "" after an error.
 export fn wat_text() -> string

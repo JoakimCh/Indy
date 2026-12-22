@@ -1,4 +1,4 @@
-import { SLICE_STORAGES } from "./types.js";
+import { SLICE_STORAGES } from "./memories.js";
 
 export const ARENA_MODULE = "$arena";
 

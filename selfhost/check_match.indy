@@ -3,13 +3,13 @@
 # a match covers every value, the common type of if and match branches,
 # a lambda's type and the names it captures, and the small checks calls
 # share (number builtins, parsing, mut arguments, indexes).
-from ast import Span
+from ast import Span, span_of, span_line, span_col, span_file
 from types import Type, type_name, type_equals, unwrap_nullable, is_nullable, as_nullable, can_be_nullable, is_numeric, is_int, is_float, conversion_hint
 from tables import StructInfo, VariantInfo
 from builtins import FuncInfo, ParamInfo
 from analyze import is_assignable
 from node import Node, K, make
-from ctx import Ctx, Env, Hit, CheckError, err, err_type, attempt, rethrow, guarded, lookup_name
+from ctx import Ctx, Note, Env, Hit, CheckError, err, err_type, attempt, rethrow, guarded, lookup_name
 from check import option_arg, enum_of, can_stringify
 from check_expr import type_of
 from node import ErrorConversion
@@ -127,6 +127,10 @@ fn check_variant_pattern(p: Node, subject: Type, ctx: Ctx, span: Span)
     if bindings.len != n
       err("\{def.short_name}.\{name} has \{n} value\{if n == 1 then "" else "s"}; the pattern names \{bindings.len}", at)
   p.pvariant = variant
+  # For editors: which enum a variant written in a pattern belongs to.
+  if ctx.notes != null and span_line(p.span) > 0 and not p.flag2
+    let col = span_col(p.span) + (if prefix.len > 0 then prefix.len + 1 else 0)
+    ctx.note(Note(span_of(span_line(p.span), col, col + name.len, span_file(p.span)), name, owner: type_name(subject), role: "variant"))
   for i, sub in p.list2
     if sub.kind != K.Missing
       check_pattern(sub, variant.fields[i].ty, ctx, span)

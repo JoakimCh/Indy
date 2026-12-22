@@ -1,5 +1,7 @@
 # Plan: a faster front end
 
+This plan is about the JavaScript compiler, which is archived in [`bootstrap/`](../bootstrap/README.md); its paths are from before.
+
 [IR_PLAN.md](IR_PLAN.md) made the back end (the optimizer, cleanup, WAT printer and assembler) faster. This plan does the same for the front end, which reads the program, checks it and emits instructions, and for the garbage it makes. As in IR_PLAN, every step leaves the output byte for byte the same: `node scripts/check_same_output.mjs --programs 3000` compares the working tree with `HEAD` for every test and example and for 3000 generated programs, with and without the optimizer, source maps included.
 
 ## Where the time goes

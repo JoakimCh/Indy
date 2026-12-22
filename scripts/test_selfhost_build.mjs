@@ -1,43 +1,32 @@
 #!/usr/bin/env node
 /**
- * The self-build. The JavaScript compiler builds the Indy compiler
- * (selfhost/compile_main.indy) into stage 1; stage 1 builds the same
- * source into stage 2, and stage 2 builds it into stage 3. All three must
- * be the same bytes: the compiler written in Indy makes what the one
- * written in JavaScript makes, of itself too, and the module it makes
- * works.
+ * The self-build. The archived JavaScript compiler (bootstrap/) builds the
+ * Indy compiler, and that build builds the one everything uses. That one
+ * must build itself into the same bytes: it works on the biggest Indy
+ * program there is, and nothing it does depends on what built it.
  *
  *   node scripts/test_selfhost_build.mjs
  */
+import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { join } from "node:path";
-import { compileSelfhost } from "./test_selfhost.mjs";
-import { indyCompile, instantiateCompiler } from "./test_selfhost_compile.mjs";
-import { describeDifference } from "./wasm_diff.mjs";
+import { fileURLToPath } from "node:url";
+import { compilerBytes } from "../src/compiler/build.js";
+import { loadCompiler } from "../src/compiler/compiler.js";
 
-const root = new URL("..", import.meta.url).pathname;
-const path = join(root, "selfhost/compile_main.indy");
-const source = readFileSync(path, "utf8");
+const file = fileURLToPath(new URL("../selfhost/compile_main.indy", import.meta.url));
+const options = { file, readFile: (p) => readFileSync(p, "utf8") };
+const source = readFileSync(file, "utf8");
 
-const first = compileSelfhost("compile_main.indy");
-const stages = [first.bytes];
-let compiler = await instantiateCompiler(first.bytes, first.neededEnv);
-for (const stage of [2, 3]) {
-  const start = performance.now();
-  const made = indyCompile(compiler, source, path, true);
-  if (made.error) {
-    console.error(`stage ${stage - 1} could not build the compiler: ${made.error}`);
-    process.exit(1);
-  }
-  const previous = stages[stages.length - 1];
-  const same = previous.length === made.bytes.length && previous.every((b, i) => b === made.bytes[i]);
-  if (!same) {
-    console.error(`stage ${stage} differs from stage ${stage - 1}`);
-    console.error(describeDifference(previous, made.bytes));
-    process.exit(1);
-  }
-  console.log(`stage ${stage - 1} built stage ${stage} in ${((performance.now() - start) / 1000).toFixed(1)} s: ${made.bytes.length} bytes, the same as stage ${stage - 1}`);
-  stages.push(made.bytes);
-  compiler = await instantiateCompiler(made.bytes, first.neededEnv);
-}
-console.log("the self-build reaches a fixed point: the Indy compiler builds itself into the same bytes");
+const used = await compilerBytes();
+const compiler = await loadCompiler(used);
+const start = performance.now();
+const again = compiler.compile(source, options);
+const seconds = ((performance.now() - start) / 1000).toFixed(1);
+assert.ok(Buffer.from(used).equals(Buffer.from(again.bytes)), `the compiler builds itself into other bytes: ${again.bytes.length}, not ${used.length}`);
+
+// A result's WAT is its own after another compile, too.
+const one = compiler.compile("export fn one() -> i32\n  1\n");
+compiler.compile("export fn two() -> i32\n  2\n");
+assert.match(one.wat, /export "one"/);
+assert.throws(() => compiler.compile("fn main()\n  nope()\n"), /2:3: unknown function 'nope'/);
+console.log(`the compiler builds itself into the same ${used.length} bytes, in ${seconds} s`);

@@ -1,7 +1,14 @@
 import assert from "node:assert/strict";
 import Indy, { compile, instantiateIndy, COMPILE_OPTIONS } from "../src/indy.js";
 import { load } from "../src/indy-runtime.js";
-import { plain } from "../src/compiler/ins.js";
+
+/** The lines of one function in a module's text. */
+function linesOf(wat, name) {
+  const lines = wat.split("\n");
+  const start = lines.findIndex((l) => l.startsWith(`  (func $${name} `) || l === `  (func $${name}`);
+  const end = lines.indexOf("  )", start);
+  return lines.slice(start, end).map((l) => l.trim());
+}
 
 // A slice index or range outside the slice panics, saying what was asked for.
 const OUTSIDE = /is outside 0\.\.|are outside 0\.\./;
@@ -141,7 +148,7 @@ export fn preserve() -> f64
 `;
 for (const optimize of [true, false]) {
   const built = compile(doubles, { optimize });
-  assert(!built.ir.functions.some(({ name }) => name === "$arena.f32" || name === "$arena.subslice_f32"));
+  assert(!/\(func \S*arena\.(f32|subslice_f32)\b/.test(built.wat));
   const { exports: wasm } = await instantiateIndy(built.bytes);
   assert.equal(wasm.preserve(), 1.00000001);
 }
@@ -215,7 +222,7 @@ export fn negative_start()
 `;
 
 for (const optimize of [true, false]) {
-  const { bytes, neededEnv, ir } = compile(ranges, { optimize });
+  const { bytes, neededEnv, wat } = compile(ranges, { optimize });
   const trace = [];
   const { exports: wasm } = await instantiateIndy(bytes, null, neededEnv, {
     observe(i) { trace.push(i); return i; },
@@ -227,9 +234,9 @@ for (const optimize of [true, false]) {
     }
   }
   assert.equal(wasm.folded(), 9);
-  const fold = ir.functions.find(({ name }) => name === "folded").body.map(plain);
-  assert.equal(fold.some(({ op }) => op === "i32.ge_u"), !optimize);
-  assert.equal(fold.some(({ op, offset }) => op === "f32.store" && offset === 12), optimize);
+  const fold = linesOf(wat, "folded");
+  assert.equal(fold.includes("i32.ge_u"), !optimize);
+  assert.equal(fold.some((l) => l.startsWith("f32.store offset=12")), optimize);
   for (const [name, expected] of [
     ["wrong_lane", [0]], ["changed_slice", [0, 1]], ["other_slice", [0, 1]],
     ["shadowed_index", [7]], ["negative_start", [-1]],

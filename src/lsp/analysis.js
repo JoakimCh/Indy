@@ -2,43 +2,13 @@
  * What the language server reads from the text itself: where each name is
  * written, which names a function declares, and which call the cursor is in.
  */
-import { lex } from "../compiler/lexer.js";
+import { names } from "../compiler/index.js";
 
 /**
  * Every name written in the file, with 1-based line and col: { name, line,
  * col, afterDot, qualifier }. Names inside "\{...}" count too.
  */
-export function identTokens(text) {
-  const out = [];
-  const walk = (tokens, offset = null) => {
-    tokens.forEach((t, i) => {
-      if (t.kind === "STRING" && Array.isArray(t.value)) {
-        for (const part of t.value) {
-          if (part.kind !== "expr" || !part.origin) continue;
-          try {
-            walk(lex(part.value), part.origin);
-          } catch {
-            // A half-typed interpolation: its names are left out.
-          }
-        }
-        return;
-      }
-      if (t.kind !== "IDENT") return;
-      const prev = tokens[i - 1];
-      const afterDot = prev?.kind === "DOT";
-      const qualifier = afterDot && tokens[i - 2]?.kind === "IDENT" ? tokens[i - 2].value : null;
-      const line = offset ? offset.line + t.line - 1 : t.line;
-      const col = offset && t.line === 1 ? offset.col + t.col - 1 : t.col;
-      out.push({ name: t.value, line, col, afterDot, qualifier, next: tokens[i + 1]?.kind ?? null });
-    });
-  };
-  try {
-    walk(lex(text));
-  } catch {
-    // Text that does not lex yet has no names to offer.
-  }
-  return out;
-}
+export const identTokens = names;
 
 /**
  * The top-level item that holds a line: { start, end } lines (1-based,

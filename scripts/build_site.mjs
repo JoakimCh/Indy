@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 /**
  * Builds the website: every file of the repository, as the site has always
- * served them, and the Indy compiler built to Wasm, which the playground
- * compiles with when it is there.
+ * served them, and the Indy compiler built to Wasm, which the pages
+ * would otherwise build themselves.
  *
  *   node scripts/build_site.mjs [out-dir]      _site by default
  *
@@ -12,7 +12,7 @@ import { execFileSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { compilerBytes } from "./wasm_compiler.mjs";
+import { compilerBytes } from "../src/compiler/build.js";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const out = resolve(process.argv[2] ?? join(root, "_site"));
@@ -32,7 +32,7 @@ for (const file of files) {
   mkdirSync(dirname(join(out, file)), { recursive: true });
   cpSync(join(root, file), join(out, file));
 }
-const bytes = compilerBytes();
+const bytes = await compilerBytes();
 writeFileSync(join(out, "src/compiler/indy-compiler.wasm"), bytes);
 // GitHub Pages serves the files as they are.
 writeFileSync(join(out, MARK), "");

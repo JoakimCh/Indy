@@ -2,7 +2,14 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import Indy, { compile, instantiateIndy } from "../src/indy.js";
 import { createJsStep } from "../examples/lab/web_swarm.js";
-import { plain } from "../src/compiler/ins.js";
+
+/** The lines of one function in a module's text. */
+function linesOf(wat, name) {
+  const lines = wat.split("\n");
+  const start = lines.findIndex((l) => l.startsWith(`  (func $${name} `) || l === `  (func $${name}`);
+  const end = lines.indexOf("  )", start);
+  return lines.slice(start, end).map((l) => l.trim());
+}
 
 const operations = ["add", "sub", "mul", "div", "eq", "ne", "lt", "le", "gt", "ge"];
 const source = `
@@ -71,8 +78,8 @@ export fn tail(length: i32, at: i32) -> f32
 for (const optimize of [false, true]) {
   const compiled = compile(source, { optimize });
   assert.match(compiled.wat, /f32x4\.replace_lane 1/);
-  const instructions = compiled.ir.functions.find(({ name }) => name === "complete_groups").body.map(plain);
-  assert.equal(instructions.some(({ op }) => op === "i64.gt_u"), !optimize);
+  const instructions = linesOf(compiled.wat, "complete_groups");
+  assert.equal(instructions.includes("i64.gt_u"), !optimize);
   const { exports: wasm } = await instantiateIndy(compiled.bytes);
   assert.equal(wasm.reserve(), 1);
   for (const [op, apply] of scalar.entries()) {

@@ -1,21 +1,32 @@
 /**
- * The Indy compiler built to Wasm: selfhost/compile_main.indy, the compiler
- * written in Indy, made into a module. It gives what compile.js gives, the
- * same bytes and source map for every program, and throws the same errors.
+ * The Indy compiler: selfhost/compile_main.indy, written in Indy and built
+ * to Wasm, behind plain functions.
  *
- *   const compiler = await loadWasmCompiler(bytes);
- *   const { bytes, sourceMap, neededEnv, exports, tests, wat } = compiler.compile(source, options);
+ *   const { compile, format } = await loadCompiler(bytes);
+ *   const { bytes, sourceMap, neededEnv, exports, tests, wat } = compile(source, options);
  *
- * Options are compile.js's: file, readFile, tests, debug, sourceMapUrl and
- * optimize (false, true or "size"). typeInfo, capturePasses and
- * sharedMemory, which only the language server and the tests ask for, are
- * compile.js's alone, and so are the result's program and ir.
+ * Options for compile:
+ * - `file` and `readFile(path)`: the program's own path, and how to read the
+ *   files it imports;
+ * - `optimize`: false, true (the default) or "size";
+ * - `tests`: compile the test blocks too;
+ * - `debug`: add the standard name section (function and local names);
+ * - `sourceMapUrl`: add a sourceMappingURL section naming the map, so
+ *   browser DevTools finds it;
+ * - `sharedMemory`: build a program that says `memory 1..N` for threads, as
+ *   if it said `shared`;
+ * - `typeInfo`: an array to fill with what each name turned out to be, for
+ *   an editor.
+ *
+ * `sourceMap` says which line each piece of code came from; it is never
+ * inside `bytes`. A mistake in the program throws an IndyError, whose
+ * `errors` holds every mistake found.
  */
 import { instantiateIndy } from "../host.js";
 import { STD_SOURCE } from "./std.js";
 import { ARENA_SOURCE } from "./arena.js";
 import { memoryModuleSource } from "./memories.js";
-import { TypeError } from "./types.js";
+import { IndyError } from "./errors.js";
 import { buildSourceMap } from "./source-map.js";
 
 /** file: URL → path, without node:url, so the playground can load this module. */
@@ -33,7 +44,7 @@ const librarySource = (name) =>
 const baseName = (path) => String(path).split(/[\\/]/).pop();
 
 /** The compiler in a module's bytes, ready to compile. */
-export async function loadWasmCompiler(bytes) {
+export async function loadCompiler(bytes) {
   // The file reader of the compile under way.
   let read = null;
   const env = {
@@ -52,6 +63,21 @@ export async function loadWasmCompiler(bytes) {
   // from it while it is still the last, and compiled again after.
   let last = 0;
   const compiler = {
+    /** The source with its indentation and spacing tidied; throws an IndyError when it cannot be read. */
+    format(source) {
+      const text = indy.format_text(source);
+      if (text == null) throw errorsOf(indy, 1);
+      return text;
+    },
+    /** What a source declares, { symbols, imports }, or null when it does not parse. */
+    outline(source) {
+      const text = indy.outline_json(source);
+      return text == null ? null : JSON.parse(text);
+    },
+    /** Every name written in a source: [{ name, line, col, afterDot, qualifier }]. */
+    names(source) {
+      return JSON.parse(indy.names_json(source));
+    },
     compile(source, options = {}) {
       const mine = ++last;
       const result = compileWith(indy, source, options, (r) => (read = r));
@@ -74,11 +100,13 @@ function compileWith(indy, source, options, setReader) {
   }));
   const optimize = options.optimize === "size" ? 2 : options.optimize === false ? 0 : 1;
   let count;
+  indy.ask(!!options.sharedMemory, !!options.typeInfo);
   try {
     count = indy.compile_program(source, options.file ?? "", !!options.tests, LIB_DIR, optimize, !!options.debug, options.sourceMapUrl ?? "");
   } finally {
     setReader(null);
   }
+  if (options.typeInfo) for (const note of JSON.parse(indy.notes_json())) options.typeInfo.push(note);
   if (count > 0) throw errorsOf(indy, count);
   const n = indy.byte_count();
   const bytes = new Uint8Array(n);
@@ -98,14 +126,14 @@ function compileWith(indy, source, options, setReader) {
   return { bytes, sourceMap, neededEnv, exports, tests };
 }
 
-/** The errors of a compile, as compile.js throws them: the first, holding them all. */
+/** The errors of a compile, the first, holding them all. */
 function errorsOf(indy, count) {
   const errors = [];
   for (let i = 0; i < count; i++) {
     const line = indy.error_line(i);
     const file = indy.error_file(i);
     const span = line ? { line, col: indy.error_col(i), endCol: indy.error_end(i), ...(file && { file }) } : undefined;
-    errors.push(new TypeError(indy.error_message(i), span));
+    errors.push(new IndyError(indy.error_message(i), span));
   }
   errors[0].errors = errors;
   return errors[0];

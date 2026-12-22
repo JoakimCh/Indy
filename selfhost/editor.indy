@@ -1,0 +1,169 @@
+# What the language server (src/lsp/server.js) asks about a source: the names
+# it declares, with their signatures and the comments above them, and where
+# each name is written. Both as JSON.
+import ast
+from ast import Span, span_line, span_col, Param, FnDef, StructDef, Bound, Items
+from assemble import json_string
+from lexer import Kind, lex
+from parser import parse
+
+fn type_list(types: List[ast.Type]) -> string
+  types.map(fn(t) => type_text(t)).join(", ")
+
+# A type as written.
+pub fn type_text(t: ast.Type) -> string
+  match t
+    Named(name, args, _) => if args.len > 0 then "\{name}[\{type_list(args)}]" else name
+    Array(element, _) => type_text(element) + "[]"
+    Nullable(inner, _) => type_text(inner) + "?"
+    Func(params, result, _) => "fn(\{type_list(params)})\{result_text(result)}"
+    Tuple(elements, _) => "(\{type_list(elements)})"
+
+fn opt_type(t: ast.Type?) -> string
+  if let x = t then type_text(x) else ""
+
+fn result_text(t: ast.Type?) -> string
+  if let x = t then " -> " + type_text(x) else ""
+
+# ": i32", or "" for a type left out.
+fn typed(t: ast.Type?) -> string
+  if let x = t then ": " + type_text(x) else ""
+
+fn type_params_text(params: List[string]?, bounds: List[Bound]?) -> string
+  let ps = params else return ""
+  if ps.len == 0
+    return ""
+  let parts = List[string]()
+  for p in ps
+    mut part = p
+    for b in bounds ?? List[Bound]()
+      if b.name == p and b.types.len > 0
+        part = "\{p}: \{b.types.map(fn(t) => type_text(t)).join(" + ")}"
+    parts.push(part)
+  "[\{parts.join(", ")}]"
+
+fn params_text(params: List[Param], method: bool) -> string
+  let parts = List[string]()
+  for p in params
+    parts.push(if p.name == "self" and method then "self" else "\{if p.mutable then "mut " else ""}\{p.name}: \{opt_type(p.ty)}")
+  parts.join(", ")
+
+fn last_part(name: string) -> string
+  name[name.find_last(".") + 1..]
+
+fn without_std(name: string) -> string
+  name.strip_prefix("$std.")
+
+fn fn_signature(f: FnDef) -> string
+  mut owner = ""
+  if let m = f.method_of
+    owner = "\{without_std(m)}\{if let ps = f.owner_params then "[\{ps.join(", ")}]" else ""}."
+  "fn \{owner}\{last_part(f.name)}\{type_params_text(f.type_params, f.bounds)}(\{params_text(f.params, f.method_of != null)})\{result_text(f.result)}"
+
+fn is_index(name: string) -> bool
+  name.len > 0 and name[0].is_digit()
+
+fn struct_kind(s: StructDef) -> string
+  if s.methods != null then "interface" elif s.variants != null then "enum" else "struct"
+
+fn struct_signature(s: StructDef) -> string
+  mut out = "\{struct_kind(s)} \{s.name}\{type_params_text(s.type_params, s.bounds)}\n"
+  let lines = List[string]()
+  if let methods = s.methods
+    for m in methods
+      let rest = params_text(m.params, false)
+      lines.push("  fn \{m.name}(self\{if rest.len > 0 then ", " + rest else ""})\{result_text(m.result)}")
+  elif let variants = s.variants
+    for v in variants
+      let fields = v.fields.map(fn(f) => if is_index(f.name) then type_text(f.ty) else "\{f.name}: \{type_text(f.ty)}")
+      lines.push("  \{v.name}\{if fields.len > 0 then "(\{fields.join(", ")})" else ""}")
+  else
+    for f in s.fields
+      if not f.name.starts_with("_")
+        lines.push("  \{f.name}: \{type_text(f.ty)}")
+  out + lines.join("\n")
+
+struct Outline
+  lines: List[string]
+  out: List[string] = List[string]()
+
+# The comment lines right above a line, as text.
+fn Outline.comment(self, span: Span) -> string
+  let parts = List[string]()
+  mut i = max(span_line(span), 1) - 2
+  while i >= 0
+    let text = self.lines[i].trim()
+    if not text.starts_with("#")
+      break
+    let rest = text[1..]
+    parts.push(if rest.len > 0 and rest[0].is_space() then rest[1..] else rest)
+    i -= 1
+  parts.reverse()
+  parts.join("\n")
+
+fn Outline.add(self, name: string, kind: string, owner: string?, detail: string, doc: string, span: Span, shown: bool, member: bool)
+  let own = if let o = owner then ",\"owner\":" + json_string(o) else ""
+  self.out.push("{\"name\":\{json_string(name)},\"kind\":\"\{kind}\"\{own},\"detail\":\{json_string(detail)},\"doc\":\{json_string(doc)},\"line\":\{max(span_line(span), 1)},\"col\":\{max(span_col(span), 1)},\"pub\":\{shown},\"member\":\{member}}")
+
+fn Outline.items(self, items: Items, pre: string)
+  for f in items.funcs
+    if f.test_name != null
+      continue
+    let short = last_part(f.name)
+    let method = f.method_of != null
+    self.add(if method then short else pre + short, if method then "method" else "function", f.method_of, fn_signature(f), self.comment(f.span), f.span, f.is_pub, method)
+  for s in items.structs
+    let short = s.name
+    self.add(pre + short, struct_kind(s), None, struct_signature(s), self.comment(s.span), s.span, s.is_pub, false)
+    if s.variants == null and s.methods == null
+      for f in s.fields
+        if not f.name.starts_with("_")
+          self.add(f.name, "field", short, "\{short}.\{f.name}: \{type_text(f.ty)}", "", f.span, s.is_pub, true)
+    for v in s.variants ?? List[ast.Variant]()
+      let types = v.fields.map(fn(f) => type_text(f.ty)).join(", ")
+      self.add(v.name, "variant", short, "\{short}.\{v.name}\{if v.fields.len > 0 then "(\{types})" else ""}", "", v.span, s.is_pub, true)
+  for a in items.aliases
+    self.add(pre + a.name, "type", None, "type \{a.name} = \{type_text(a.ty)}", self.comment(a.span), a.span, true, false)
+  for c in items.consts
+    self.add(pre + c.name, "const", None, "const \{c.name}\{typed(c.ty)}", self.comment(c.span), c.span, c.is_pub, false)
+  for v in items.vars
+    self.add(pre + v.name, "variable", None, "mut \{v.name}\{typed(v.ty)}", self.comment(v.span), v.span, v.is_pub, false)
+
+# { symbols: [...], imports: [{ name, alias }] } for a source, or None when
+# it does not parse. A name in a module block is module.name.
+pub fn outline(source: string) -> string?
+  let Some(items) = parse(source).items else return null
+  let o = Outline(source.replace("\r\n", "\n").replace("\r", "\n").split("\n").to_list())
+  o.items(items, "")
+  for m in items.modules
+    o.add(m.name, "module", None, "module \{m.name}", "", m.span, true, false)
+    o.items(m.items, m.name + ".")
+  let imports = items.imports.map(fn(i) => "{\"name\":\{json_string(i.name)},\"alias\":\{json_string(i.alias)}}")
+  "{\"symbols\":[\{o.out.join(",")}],\"imports\":[\{imports.join(",")}]}"
+
+# The names of a piece of a source that starts at line:col, those inside
+# "\{...}" too. A piece that does not lex has none.
+fn names_from(source: string, line: i32, col: i32, out: List[string])
+  let t = lex(source)
+  if t.error.len > 0
+    return
+  for k in 0..t.kind.len
+    let kind = t.kind[k]
+    if kind == Kind.STRING
+      let at = i32(t.value[k])
+      let first = t.string_first[at]
+      for p in first..first + t.string_count[at]
+        if t.part_line[p] > 0
+          names_from(t.part_text[p], line + t.part_line[p] - 1, if t.part_line[p] == 1 then col + t.part_col[p] - 1 else t.part_col[p], out)
+      continue
+    if kind != Kind.IDENT
+      continue
+    let after_dot = k > 0 and t.kind[k - 1] == Kind.DOT
+    let qualifier = if after_dot and k > 1 and t.kind[k - 2] == Kind.IDENT then json_string(t.name(k - 2)) else "null"
+    out.push("{\"name\":\{json_string(t.name(k))},\"line\":\{line + t.line[k] - 1},\"col\":\{if t.line[k] == 1 then col + t.col[k] - 1 else t.col[k]},\"afterDot\":\{after_dot},\"qualifier\":\{qualifier}}")
+
+# Every name written in a source: [{ name, line, col, afterDot, qualifier }].
+pub fn written_names(source: string) -> string
+  let out = List[string]()
+  names_from(source, 1, 1, out)
+  "[\{out.join(",")}]"

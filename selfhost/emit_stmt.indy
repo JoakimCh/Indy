@@ -6,7 +6,7 @@ from types import Type, type_name, type_equals, is_linear_view, is_numeric, is_i
 from ir import Ins, Pos
 import ins
 from node import Node, K, make, shallow_copy, clone_tree
-from ctx import Ctx, Env, Hit, err, lookup_name, module_record, visible_member
+from ctx import Ctx, Note, Env, Hit, err, lookup_name, module_record, visible_member
 from analyze import is_assignable, VarInfo
 from builtins import FuncInfo
 from tables import StructInfo
@@ -557,6 +557,8 @@ fn emit_let(stmt: Node, st: St, cx: Cx)
   let annotation: Type? = if let ty = stmt.ty then ctx.resolve(ty) else stmt.rtype
   let init_t = st.ty(init, annotation)
   let t = annotation ?? init_t
+  if ctx.notes != null
+    ctx.note(Note(stmt.span2, name, ty: type_name(t), role: if stmt.ty == null then "let" else "typed"))
   if init_t == Type.Void
     err("initializer must produce a value\{if init.kind == K.Call then NO_VALUE_HINT else ""}", init.span)
   if stmt.ty != null and not is_assignable(init_t, t)

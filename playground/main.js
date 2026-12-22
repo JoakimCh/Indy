@@ -1,5 +1,4 @@
 import { instantiateIndy, runMain, describeError, sourceLocation } from "../src/host.js";
-import { loadPlaygroundCompiler } from "./compiler.js";
 import { indyStdlib } from "../src/indy-stdlib.js";
 import { EXAMPLES, EXAMPLE_GROUPS, EMPTY_PAGE } from "./catalog.js";
 import { highlightIndy, highlightHtml, highlightWat, highlightHexDump, mountHighlighter } from "./highlight.js";
@@ -41,9 +40,8 @@ const pageHl = mountHighlighter(pageEl, highlightHtml);
 let lastErrorLoc = null;
 // Set before the first example is ready: nothing can compile until then.
 let compile = null;
-const compilerReady = loadPlaygroundCompiler().then((compiler) => {
+const compilerReady = import("../src/compiler/index.js").then((compiler) => {
   compile = compiler.compile;
-  document.documentElement.dataset.compiler = compiler.name;
 });
 let lastCompile = null;
 let lastCompileSource = null;

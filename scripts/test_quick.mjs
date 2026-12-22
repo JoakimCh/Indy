@@ -8,6 +8,7 @@
  *
  *   node scripts/test_quick.mjs                 (everything, quickly)
  *   node scripts/test_quick.mjs lang optimizer  (only suites whose names hold one of these)
+ *   node scripts/test_quick.mjs --full          (what test_all runs: every seed)
  *   node scripts/test_quick.mjs --jobs 2        (two suites at a time; the default is one per core)
  */
 import { spawn } from "node:child_process";
@@ -17,7 +18,7 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
-const { values, positionals } = parseArgs({ options: { jobs: { type: "string" } }, allowPositionals: true });
+const { values, positionals } = parseArgs({ options: { jobs: { type: "string" }, full: { type: "boolean" } }, allowPositionals: true });
 
 // The fuzzers first: they are the longest, so they start while the rest run.
 // Each runs on one thread, since the suites already run side by side.
@@ -30,32 +31,26 @@ const SUITES = [
   ["compare", "scripts/test_compare.mjs"],
   ["optimizer", "scripts/test_optimizer.mjs"],
   ["compile_fail", "scripts/test_compile_fail.mjs"],
-  ["assemble", "scripts/test_assemble.mjs"],
   ["arena", "scripts/test_arena.mjs"],
   ["simd", "scripts/test_simd.mjs"],
   ["simd_shapes", "scripts/test_simd_shapes.mjs"],
   ["threads", "scripts/test_threads.mjs"],
   ["jspi", "scripts/test_jspi.mjs"],
   ["memories", "scripts/test_memories.mjs"],
-  ["selfhost", "scripts/test_selfhost.mjs"],
-  ["selfhost_asm", "scripts/test_selfhost_asm.mjs", "--quick"],
-  ["selfhost_passes", "scripts/test_selfhost_passes.mjs", "--quick"],
-  ["selfhost_link", "scripts/test_selfhost_link.mjs"],
-  ["selfhost_analyze", "scripts/test_selfhost_analyze.mjs"],
-  ["selfhost_compile", "scripts/test_selfhost_compile.mjs", "--all", "--strict", "--quick"],
-  ["selfhost_fuzz", "scripts/test_selfhost_compile.mjs", "--all", "--fuzz", "40"],
-  ["selfhost_mutants", "scripts/test_selfhost_compile.mjs", "--mutants", "200"],
   ["selfhost_build", "scripts/test_selfhost_build.mjs"],
-  ["wasm_compiler", "scripts/test_wasm_compiler.mjs"],
   ["generated", "scripts/test_generated.mjs"],
   ["host", "scripts/test_host.mjs"],
   ["lsp", "scripts/test_lsp.mjs"],
   ["format", "scripts/test_format.mjs"],
   ["docs", "scripts/test_docs.mjs"],
   ["playground", "scripts/test_playground.mjs"],
-  ["playground_wasm", "scripts/test_playground.mjs", "--built"],
   ["smoke", "scripts/smoke_all.mjs"],
 ];
+
+// The full run gives the fuzzers their whole fixed set.
+if (values.full) for (const suite of SUITES) if (suite.includes("--seeds")) suite.splice(suite.indexOf("--seeds"), 2);
+// The compiler is built once, before the suites that would each build it.
+await (await import("../src/compiler/build.js")).compilerBytes();
 
 const chosen = positionals.length ? SUITES.filter(([name]) => positionals.some((p) => name.includes(p))) : SUITES;
 if (!chosen.length) {
@@ -99,4 +94,4 @@ if (failed.length) {
   console.log(`\n${failed.length} of ${results.length} suites failed (${seconds} s): ${failed.map((r) => r.name).join(", ")}`);
   process.exit(1);
 }
-console.log(`\nall ${results.length} suites passed in ${seconds} s (quick run; node scripts/test_all.mjs is the full one)`);
+console.log(`\nall ${results.length} suites passed in ${seconds} s ${values.full ? "" : " (quick run; node scripts/test_all.mjs is the full one)"}`);
