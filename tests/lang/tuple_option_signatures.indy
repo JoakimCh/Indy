@@ -1,0 +1,31 @@
+# Functions that take the same and give a different tuple or null.
+struct E
+  n: i32
+fn a(k: i32) -> (E, E?)?
+  if k == 0
+    return null
+  let next = a(k - 1)
+  if let Some((e, _)) = next
+    return Some((E(e.n + 1), e))
+  Some((E(k), null))
+fn b(k: i32) -> (E, E)?
+  if k == 0
+    return null
+  let next = b(k - 1)
+  if let Some((e, f)) = next
+    return Some((E(e.n + f.n), e))
+  Some((E(k), E(2)))
+fn c(k: i32) -> (string, i32)?
+  if k == 0
+    return null
+  if let Some((s, n)) = c(k - 1)
+    return Some((s + "c", n + k))
+  Some(("", k))
+fn main()
+  for i in 0..4
+    if let Some((e, f)) = a(i)
+      print("\{e.n} \{if let x = f then x.n else -1}")
+    if let Some((e, f)) = b(i)
+      print("\{e.n} \{f.n}")
+    if let Some((s, n)) = c(i)
+      print("\{s} \{n}")

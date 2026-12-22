@@ -800,6 +800,7 @@ pub fn each_expr_type(e: Expr, visit: fn(ast.Type))
     MutArg(t, _) => each_expr_type(t, visit)
     FieldAt(o, _, _, _, _) => each_expr_type(o, visit)
     Leave(st, _) => each_stmt_type(st, visit)
+    Do(b, _) => each_block_type(b, visit)
     _ => pass
 
 # fn largest[T](...) and fn Stack[T].push(...) are templates: each use with

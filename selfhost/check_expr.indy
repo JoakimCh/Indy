@@ -755,6 +755,7 @@ fn Env.check_expression(self, expr: Node, expected: Type?) -> Type
       return self.unify_branches([expr.then_node(), other], expected, expr.span, null, Type.Void)
     # Where a branch's value would be: it gives none.
     Return, Break, Continue => return Type.Void
+    Block => return self.block_type(expr, expected)
     MatchExpr
       if self.narrow_chain(expr)
         ctx.expr_types.remove(expr.id)

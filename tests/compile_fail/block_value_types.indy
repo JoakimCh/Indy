@@ -1,0 +1,8 @@
+fn main()
+  let x = match 3
+    3
+      let y = 1
+      "a"
+    _
+      2
+  print(x)

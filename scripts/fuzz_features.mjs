@@ -698,9 +698,55 @@ export const featureMethods = {
     return { i: n, test: "true" };
   },
 
+  // An indented block that gives a value: some statements, then a value, which
+  // may be an if or match of such blocks. In the twin, name = value.
+  valueBlock(scope, depth, flags, name) {
+    const inner = { ...scope, ints: [...scope.ints], ops: [...scope.ops] };
+    this.block(inner, depth, this.below(3), flags);
+    const v = this.fresh("v");
+    const e = this.int(inner, 2);
+    this.line(depth, `let ${v} = ${e.i}`, `const ${v} = ${e.j};`);
+    inner.ints.push({ name: v, mut: false });
+    if (depth < 5 && this.chance(0.3)) this.valueIf(inner, depth, flags, name, "if");
+    else {
+      const last = this.int(inner, 2);
+      this.line(depth, last.i, `${name} = ${last.j};`);
+    }
+  },
+
+  valueIf(scope, depth, flags, name, start) {
+    const c = this.bool(scope, 2);
+    this.line(depth, `${start} ${c.i}`, `if (${c.j}) {`);
+    this.valueBlock(scope, depth + 1, flags, name);
+    if (this.chance(0.3)) {
+      const d = this.bool(scope, 2);
+      this.line(depth, `elif ${d.i}`, `} else if (${d.j}) {`);
+      this.valueBlock(scope, depth + 1, flags, name);
+    }
+    this.line(depth, "else", "} else {");
+    this.valueBlock(scope, depth + 1, flags, name);
+    this.line(depth, null, "}");
+  },
+
+  // let v = if c, with blocks; or x + if c, where x is read before them.
+  ifLet(scope, depth, flags) {
+    const name = this.fresh("iv");
+    const before = this.chance(0.3) ? this.int(scope, 2) : null;
+    if (before) {
+      const [b, v] = [this.fresh("b"), this.fresh("w")];
+      this.line(depth, null, `const ${b} = ${before.j}; let ${v};`);
+      this.valueIf(scope, depth, flags, v, `let ${name} = ${before.i} + if`);
+      this.line(depth, null, `const ${name} = (${b} + ${v}) | 0;`);
+    } else {
+      this.line(depth, null, `let ${name};`);
+      this.valueIf(scope, depth, flags, name, `let ${name} = if`);
+    }
+    scope.ints.push({ name, mut: false });
+  },
+
   // let v = match ...: over an i32 with numbers, ranges, alternatives,
   // names and guards; over an Op with nested patterns; over text; or over a bool.
-  matchLet(scope, depth) {
+  matchLet(scope, depth, flags) {
     const name = this.fresh("mv");
     const t = this.fresh("t");
     const label = this.fresh("L");
@@ -712,6 +758,12 @@ export const featureMethods = {
       const opBind = binds.find((b) => b.op);
       const e = opBind && this.chance(0.5) ? { i: `eval(${opBind.name})`, j: `evalOp(${opBind.name})` } : this.int(armScope, 2);
       const lets = binds.map((b) => `const ${b.name} = ${b.j}; `).join("");
+      if (this.chance(0.25)) {
+        this.line(depth + 1, `${pat}${g ? ` if ${g.i}` : ""}`, `if (${test}) { ${lets}if (${g ? g.j : "true"}) {`);
+        this.valueBlock(armScope, depth + 2, flags, name);
+        this.line(depth + 1, null, `break ${label}; } }`);
+        return;
+      }
       this.line(depth + 1, `${pat}${g ? ` if ${g.i}` : ""} => ${e.i}`, `if (${test}) { ${lets}if (${g ? g.j : "true"}) { ${name} = ${e.j}; break ${label}; } }`);
     };
     if (kind === "bool") {
@@ -1021,7 +1073,8 @@ export const featureMethods = {
     const nest = depth < 3;
     const muts = scope.ints.filter((v) => v.mut);
     const done = this.weighted([
-      [W.match * 3, () => this.matchLet(scope, depth)],
+      [W.match * 3, () => this.matchLet(scope, depth, flags)],
+      [W.match, () => this.ifLet(scope, depth, flags)],
       [nest ? W.enums : 0, () => {
         // A statement match over a plain enum; arms may be missing.
         const x = this.int(scope, 2);

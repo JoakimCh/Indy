@@ -7,10 +7,11 @@ from types import *
 from tables import StructInfo, VariantInfo
 from builtins import FuncInfo, ParamInfo
 from analyze import is_assignable
-from node import Node, K, make
+from node import Node, K, make, shallow_copy
 from ctx import *
 from check import option_arg, enum_of, can_stringify
 from node import ErrorConversion
+from rewrite import become
 
 fn span_or(a: Span, b: Span) -> Span
   if a != 0 then a else b
@@ -424,6 +425,101 @@ fn covers(rows: List[List[Node]], types: List[Type], ctx: Ctx) -> bool
 fn is_panic_call(e: Node) -> bool
   e.kind == K.Call and e.callee().kind == K.Ident and e.callee().name == "panic"
 
+# Whether a branch leaves, or panics in a block, instead of giving a value.
+pub fn gives_nothing(e: Node) -> bool
+  match e.kind
+    Return, Break, Continue => true
+    Block => e.list.len > 0 and gives_nothing(e.list[e.list.len - 1])
+    ExprStmt => is_panic_call(e.expr()) or gives_nothing(e.expr())
+    If, IfExpr, IfLet
+      let no = e.c else return false
+      gives_nothing(if e.kind == K.IfLet then e.right() else e.then_node()) and gives_nothing(no)
+    Match, MatchExpr => e.list.len > 0 and e.list.all(fn(arm) => gives_nothing(arm.b ?? arm.c ?? arm))
+    _ => false
+
+# The type of a block used as a value, which its last line gives. Its own
+# names hold in it alone.
+pub fn Env.block_type(self, block: Node, expected: Type?) -> Type
+  let scope = Map[string, Type]()
+  for k, v in self.types
+    scope[k] = v
+  let inner = self.with_types(self.return_type, scope)
+  let stmts = block.list
+  mut i = 0
+  while i < stmts.len
+    inner.narrow_stmt(stmts, i)
+    if i == stmts.len - 1
+      break
+    if stmts[i].kind == K.Let
+      inner.add_let(stmts[i])
+    i += 1
+  if stmts.len == 0
+    err("this if gives a value, so it needs an else", block.span)
+  let last = stmts[i]
+  statement_as_value(last)
+  if last.kind != K.ExprStmt
+    if gives_nothing(last)
+      return Type.Void
+    err("this block is used as a value, so its last line must give one", last.span)
+  let t = inner.type_of(last.expr(), expected)
+  if t == Type.Void and not gives_nothing(last)
+    err("this block is used as a value, so its last line must give one", last.span)
+  t
+
+# Gives the names of a let their types.
+fn Env.add_let(self, s: Node)
+  let t = if let w = s.ty then self.ctx.resolve(w) else s.rtype ?? self.type_of(s.init())
+  if let names = s.names
+    if let Tuple(parts) = t
+      for i, n in names
+        if i < parts.len
+          self.types[n] = parts[i]
+  else
+    self.types[s.name] = t
+
+# An if or match that ends a block used as a value, as the expression it is.
+fn statement_as_value(s: Node)
+  let e = shallow_copy(s)
+  match s.kind
+    If
+      e.kind = K.IfExpr
+      if let no = s.c
+        e.c = as_block(no)
+    IfLet
+      let some = make(K.PVariant, s.span)
+      some.name = "Some"
+      some.names = [s.name]
+      some.flag2 = true
+      let yes = make(K.Arm, s.span)
+      yes.list.push(some)
+      yes.b = s.b
+      let no = make(K.Arm, s.span)
+      no.list.push(make(K.PWildcard, 0))
+      no.b = as_block(s.c ?? make(K.Block, s.span))
+      e.kind = K.MatchExpr
+      e.name = ""
+      e.b = null
+      e.c = null
+      e.list = [yes, no]
+    Match
+      e.kind = K.MatchExpr
+      for arm in e.list
+        arm.kind = K.Arm
+        if let body = arm.c
+          arm.b = as_block(body)
+          arm.c = null
+    _ => return
+  become(s, K.ExprStmt, s.span)
+  s.a = e
+
+# A statement as a block of its own: an elif where a block is wanted.
+pub fn as_block(n: Node) -> Node
+  if n.kind == K.Block
+    return n
+  let b = make(K.Block, n.span)
+  b.list.push(n)
+  b
+
 fn std_owner(name: string) -> string
   match name
     "Some", "None" => "Option"
@@ -443,7 +539,7 @@ pub fn Env.unify_branches(self, all: List[Node], expected: Type?, span: Span, ar
   # checked on its own, and the others decide the type.
   let panics = List[bool]()
   for i, e in all
-    mut p = e.kind in [K.Return, K.Break, K.Continue]
+    mut p = gives_nothing(e)
     if is_panic_call(e)
       let found = scoped(i, fn(s: Env) => s.panic_type(e))
       p = found == Type.Bool

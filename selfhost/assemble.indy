@@ -154,6 +154,9 @@ fn sig_type_key(t: Type) -> string
     Array(element, readonly) => (if readonly then "constarray:" else "array:") + type_name(element)
     Nullable(inner) => "null:" + sig_type_key(inner)
     Func(_, _) => "func:" + type_name(r)
+    # A tuple in a type? is a struct of its own for each tuple type.
+    Tuple(_) => "tuple:" + type_name(r)
+    SigRef(key) => "sig:" + key
     _ => kind_of(r)
 
 fn kind_of(t: Type) -> string

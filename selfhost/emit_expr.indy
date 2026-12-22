@@ -153,6 +153,17 @@ pub fn emit_expr(expr: Node, env: Env, st: St, expected: Type? = null) -> Type
       let last = body.list.last()
       if last.op in [OP_BR, OP_RETURN]
         body.list[body.list.len - 1] = over_values(last)
+    Block
+      # A frame of its own: values of the expression around it may be on the
+      # stack, where the block's statements expect none.
+      let result: Type? = if t == Type.Void then null else t
+      body.block(result)
+      st.push_label("value")
+      st.check_block(expr, env.return_type ?? Type.Void, [], false, result)
+      body.end()
+      st.pop_label()
+      if result == null
+        body.op("unreachable")
     _ => err("cannot emit \{expr.kind}", expr.span)
   t
 

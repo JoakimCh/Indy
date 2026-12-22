@@ -11,7 +11,7 @@ from builtins import FuncInfo
 from tables import StructInfo
 from check import option_arg, enum_of, index_method, NO_VALUE_HINT
 from check_expr import no_field, library_struct, private_field, private_message, all_digits, store_value_type
-from check_match import covers_or_warns, is_catch_all, free_names
+from check_match import as_block, covers_or_warns, is_catch_all, free_names
 from rewrite import become, become_method_call, int_lit
 from suggest import did_you_mean
 from state import St, Tools, LoopInfo, TailPlan
@@ -1430,14 +1430,6 @@ pub fn emit_else(block: Node?, st: St, cx: Cx) -> bool
 fn enum_value_set(s: StructInfo, name: string) -> string
   let short = if let t = s.template then t.short_name else s.short_name
   "an enum's values cannot change: make a new \{short} with another \{name}"
-
-# A statement as a block of its own: an elif where a block is wanted.
-pub fn as_block(n: Node) -> Node
-  if n.kind == K.Block
-    return n
-  let b = make(K.Block, n.span)
-  b.list.push(n)
-  b
 
 # A name's binding, to put back once a scope that hid it ends.
 pub struct Binding

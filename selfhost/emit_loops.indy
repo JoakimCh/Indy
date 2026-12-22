@@ -35,9 +35,16 @@ fn children(x: Node) -> List[Node]
   out.extend(x.list2)
   out
 
-# Names passed as `mut name` anywhere inside n.
+# Names passed as `mut name` anywhere inside n, and those a block used as a
+# value sets.
 fn collect_mut_args(n: Node?, out: Set[string])
   let Some(x) = n else return
+  if x.kind == K.IfExpr
+    for b in [x.b, x.c]
+      if let y = b and y.kind == K.Block
+        collect_assigned_here(y.list, out)
+  elif x.kind == K.Arm and let y = x.b and y.kind == K.Block
+    collect_assigned_here(y.list, out)
   if x.kind == K.MutArg and x.target().kind == K.Ident
     out.add(x.target().name)
   for y in children(x)

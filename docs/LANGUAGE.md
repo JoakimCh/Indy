@@ -227,7 +227,14 @@ fn main()
 
 You can split parameters, arguments, array literals, and parenthesized expressions across lines. Indentation inside parentheses and brackets is for readability. Parameter lists, argument lists, and array literals can end with a trailing comma.
 
-The body is an indented block. The value of a function is either:
+The body is an indented block, or after `=>` one line:
+
+```text
+fn square(n: i32) -> i32 => n * n
+fn Counter.step(self) => self.n += 1
+```
+
+The value of a function is either:
 
 - the last expression in the function body, when its type matches `->`,
 - the last line of each branch, when the body ends in an indented `if`, `if let`, or `match`, or
@@ -716,7 +723,17 @@ let grade = if score >= 90 then "A" elif score >= 80 then "B" else "C"
 let sign = if n < 0 then -1 else 1
 ```
 
-An `if` that gives a value needs an `else`, and both sides must have the same type. On one line, each side can also be one simple statement:
+An `if` that gives a value needs an `else`, and both sides must have the same type. Each side can be an indented block, whose last line is the value:
+
+```text
+let fare = if age < 12
+  0
+else
+  let zones = count_zones(trip)
+  zones * 20
+```
+
+On one line, each side can also be one simple statement:
 
 ```text
 if i % 2 == 0 then continue
@@ -958,13 +975,19 @@ fn fizz(n: i32) -> string
 
 `Some((x, y))` takes a tuple out of an Option, and `(name, Circle(r))` looks inside an enum in a tuple.
 
-When every arm uses `=>`, the match gives a value. It can be a function's last line, or the right side of a `let`. A match whose arms hold indented blocks can also end a function: each arm's last line is then the result.
+When every arm uses `=>`, the match gives a value. It can be a function's last line, or the right side of a `let`. An arm can hold an indented block there too: its last line is then the value.
 
 ```text
 let label = match key
   "w", "up" => 0
   "s", "down" => 1
   _ => -1
+
+let price = match item
+  Book(pages)
+    let paper = pages * 2
+    paper + 500
+  Gift => 0
 ```
 
 A match that gives a value must cover every case, so it needs a `_` arm, or both `true` and `false` for a `bool`, or every variant of an enum; for a tuple, every combination of its values' cases. A match used as a statement may skip cases; then nothing happens when no arm fits. On an enum the compiler [warns](#warnings) of the variants it skips, so that one added later is not forgotten: end with `_ => pass` to say the rest need nothing.

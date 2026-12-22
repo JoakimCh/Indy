@@ -1,0 +1,4 @@
+fn main()
+  let x = if let n = Some(3)
+    n + 1
+  print(x)

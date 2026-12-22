@@ -112,6 +112,8 @@ pub enum Expr
   FieldAt(object: Expr, type_name: string, count: i32, index: i32, span: Span)
   # return x, break or continue where a branch's value would be.
   Leave(stmt: Stmt, span: Span)
+  # An indented block where a branch's value would be: its last line is the value.
+  Do(body: Block, span: Span)
 
 pub struct Block
   stmts: List[Stmt]

@@ -1,0 +1,112 @@
+# Indented blocks as values: arms of a match and branches of an if in a let,
+# and functions of one line.
+enum Op
+  Add(a: i32, b: i32)
+  Lit(n: i32)
+  Nope
+fn f(op: Op, lim: i32) -> i32
+  mut calls = 0
+  let x = match op
+    Add(a, b)
+      let s = a + b
+      calls += 1
+      if s > lim then lim else s
+    Lit(n) if n < 0
+      return -1
+    Lit(n) => n
+    Nope
+      panic("nope")
+  let y = if x > 10
+    let d = x - 10
+    calls += 1
+    d * 2
+  elif x == 5
+    for i in 0..3
+      calls += i
+    50
+  else
+    0
+  x * 100 + y * 10 + calls
+fn g(m: Map[string, i32], k: string) -> string
+  let v = if let n = m.find(k)
+    let t = n + 1
+    "\{t}"
+  elif k == "z"
+    "zed"
+  else
+    return "none"
+  v + "!"
+fn h(xs: List[i32?]) -> i32
+  mut sum = 0
+  for x in xs
+    sum = sum + if x == null
+      continue
+    else
+      let y = x ?? 0
+      match y
+        7
+          break
+        8, 9
+          let q = y * 2
+          q
+        _ => y
+  sum
+fn n(a: string?) -> i32
+  let r = match 3
+    3
+      if a == null
+        return -9
+      let l = a.len
+      l + 1
+    _ => 0
+  r
+fn o(b: bool) -> i32?
+  let r: i32? = if b
+    let k = 4
+    k
+  else
+    null
+  r
+fn nested(x: i32) -> f64
+  let z = match x
+    0
+      let a = if x == 0
+        let q = 1.5
+        q
+      else 2.0
+      a + 1.0
+    c
+      let l = [c, c + 1]
+      let (p, w) = (l[0], l[1])
+      f64(p * w)
+  z
+fn dbl(x: i32) -> i32 => x * 2
+fn say(s: string) => print(s)
+struct Ctr
+  n: i32 = 0
+fn Ctr.inc(self) => self.n += 1
+fn Ctr.pick(self) -> string => match self.n
+  1 => "one"
+  _ => "many"
+fn main()
+  print(f(Op.Add(1, 2), 20))
+  print(f(Op.Add(4, 1), 20))
+  print(f(Op.Add(40, 1), 20))
+  print(f(Op.Lit(-4), 20))
+  print(f(Op.Lit(4), 20))
+  let m = Map[string, i32]()
+  m["a"] = 1
+  print(g(m, "a") + g(m, "z") + g(m, "q"))
+  print(h([1, null, 8, 3, 7, 4]))
+  print(n("abc"))
+  print(n(null))
+  print(o(true))
+  print(o(false))
+  print(nested(0))
+  print(nested(5))
+  say("\{dbl(4)}")
+  let c = Ctr()
+  c.inc()
+  print(c.pick())
+  c.inc()
+  print(c.pick())

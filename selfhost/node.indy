@@ -452,6 +452,7 @@ pub fn expr_node(e: Expr) -> Node
       n.raw2 = i64(index)
       return n
     Leave(st, _) => return stmt_node(st)
+    Do(b, _) => return block_node(b)
 
 # `let pattern = value and rest` in a condition: a match that gives true or
 # false.

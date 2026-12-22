@@ -234,6 +234,7 @@ fn Scopes.expr(self, e: Expr)
     MutArg(target, _) => self.expr(target)
     FieldAt(object, _, _, _, _) => self.expr(object)
     Leave(st, _) => self.stmt(st, self.end)
+    Do(b, _) => self.block(b, self.end)
     _ => return
 
 fn Scopes.labels_of(self, callee: Expr, args: List[Expr])

@@ -276,7 +276,7 @@ export class Program {
   }
   // A line in both languages, at an indent depth.
   line(depth, indy, js) {
-    this.indy.push("  ".repeat(depth + this.base) + indy);
+    if (indy !== null) this.indy.push("  ".repeat(depth + this.base) + indy);
     if (js !== null) this.js.push("  ".repeat(depth) + js);
   }
 

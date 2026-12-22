@@ -189,6 +189,12 @@ fn wanted(kind: Kind) -> string
 
 # What to write in Indy where token k, or its line, is how other languages
 # write it, or "".
+fn Parser.on_line_of(self, k: i32, first: Kind) -> bool
+  mut i = k
+  while i > 0 and self.kind(i - 1) not in [Kind.NEWLINE, Kind.INDENT, Kind.DEDENT]
+    i -= 1
+  self.kind(i) == first
+
 fn Parser.foreign(self, k: i32) -> string
   let kind = self.kind(k)
   let before = self.kind(k - 1)
@@ -205,6 +211,8 @@ fn Parser.foreign(self, k: i32) -> string
     return "else if is written elif"
   if before == Kind.QUESTION
     return "a choice between two values is written `if a then b else c`"
+  if kind == Kind.IF and self.on_line_of(k, Kind.FOR)
+    return "a loop takes no condition: put `if not ... then continue` first in its body"
   if kind == Kind.IF and before != Kind.NEWLINE
     return "a choice between two values is written `if a then b else c`, with the condition first"
   if kind == Kind.IDENT and before == Kind.IDENT and self.name(k - 1) == "new"
@@ -839,14 +847,7 @@ fn Parser.parse_primary(self) -> Expr?
     let subject = self.parse_expr()?
     self.expect(Kind.NEWLINE, "expected the end of the line after match")?
     let arms = self.parse_match_arms(true)?
-    # The arms end with a dedent; the statement around this expression
-    # still wants its newline, so the dedent becomes one.
-    let d = self.pos - 1
-    self.t.kind[d] = Kind.NEWLINE
-    self.t.line[d] = self.t.line[start]
-    self.t.col[d] = self.t.col[start]
-    self.t.stop[d] = self.t.start[d]
-    self.pos = d
+    self.end_as_line(start)
     return Expr.MatchExpr(subject, arms, self.span(start))
   if kind == Kind.GLOBAL
     let g = self.advance()
@@ -950,11 +951,55 @@ fn Parser.parse_branch(self) -> Expr?
   self.depth -= 1
   Expr.Leave(st, self.span(start))
 
+fn Parser.at_block(self) -> bool
+  self.at(Kind.NEWLINE) and self.next_is(Kind.INDENT)
+
+# An indented block as a value.
+fn Parser.block_value(self) -> Expr?
+  self.expect(Kind.NEWLINE, "expected the end of the line")?
+  let body = self.parse_block()?
+  Expr.Do(body, body.span)
+
+# The blocks of an if used as a value, from the end of its first line.
+fn Parser.block_branches(self) -> (Expr, Expr)?
+  let start = self.pos - 1
+  let yes = self.block_value()?
+  self.skip_newlines()
+  if self.at(Kind.ELIF) or (self.at(Kind.ELSE) and self.next_is(Kind.IF))
+    let next = self.pos
+    self.pos += if self.at(Kind.ELIF) then 1 else 2
+    self.deeper(next)?
+    let no = self.if_expr_rest(next)?
+    self.depth -= 1
+    return (yes, no)
+  if not self.at(Kind.ELSE)
+    return self.fail_at("an if that gives a value needs an else", start)
+  self.advance()
+  let no = if self.at(Kind.NEWLINE) then self.block_value()? else self.parse_branch()?
+  self.end_as_line(start)
+  (yes, no)
+
+# An expression that ended with an indented block: the statement around it
+# still wants the end of its line, so the block's dedent becomes one.
+fn Parser.end_as_line(self, start: i32)
+  let d = self.pos - 1
+  if self.kind(d) != Kind.DEDENT
+    return
+  self.t.kind[d] = Kind.NEWLINE
+  self.t.line[d] = self.t.line[start]
+  self.t.col[d] = self.t.col[start]
+  self.t.stop[d] = self.t.start[d]
+  self.pos = d
+
 # `if` already read: `cond then a else b`, with `elif` as a shorthand.
 fn Parser.if_expr_rest(self, start: i32) -> Expr?
   if self.at(Kind.LET)
     return self.if_let_expr(start)
   let cond = self.parse_cond()?
+  if self.at_block()
+    let (yes, no) = self.block_branches()?
+    let s = self.span(start)
+    return if holds_let(cond) then Expr.MatchExpr(Expr.Bool(true, s), cond_arms(cond, yes, no, null, null, s), s) else Expr.IfExpr(cond, yes, no, s)
   if not self.at_word("then")
     return self.fail_at("an if inside an expression is written `if cond then a else b`", self.pos)
   self.advance()
@@ -976,7 +1021,14 @@ fn Parser.if_expr_rest(self, start: i32) -> Expr?
 # `if let` already read: `P = value then a else b`, a match with two arms.
 # A bare name, as in `if let x = value`, is the pattern Some(x).
 fn Parser.if_let_expr(self, start: i32) -> Expr?
-  let (pattern, subject, guard) = self.if_let_head("an if let inside an expression is written `if let P = value then a else b`")?
+  let (pattern, subject, guard) = self.if_let_head("")?
+  if self.at_block()
+    let (yes, no) = self.block_branches()?
+    let s = self.span(start)
+    return Expr.MatchExpr(subject, if_let_arms(pattern, guard, yes, no, null, null, s), s)
+  if not self.at_word("then")
+    return self.fail_at("an if let inside an expression is written `if let P = value then a else b`", self.pos)
+  self.advance()
   let yes = self.parse_branch()?
   mut otherwise: Expr? = null
   if self.at(Kind.ELIF)
@@ -1140,7 +1192,8 @@ fn Parser.parse_pattern_here(self) -> Pattern?
   self.fail_at("expected a match pattern: a number, a range, true, false, a string, or _", k)
 
 # Arms of a match. `pattern => expr` puts the arm on one line; a pattern
-# followed by an indented block is a statement arm.
+# followed by an indented block is a statement arm, or where the match is a
+# value, one whose last line is the value.
 fn Parser.parse_match_arms(self, expression_only: bool) -> List[Arm]?
   self.expect(Kind.INDENT, "expected match arms")?
   let arms = List[Arm]()
@@ -1179,9 +1232,12 @@ fn Parser.parse_match_arms(self, expression_only: bool) -> List[Arm]?
       if self.at(Kind.PIPE)
         return self.fail_at("an arm that matches several values separates them with commas: 2, 3 => ...", self.pos)
       if expression_only
-        self.expect(Kind.FATARROW, "expected => after the pattern")?
-      self.expect(Kind.NEWLINE, "expected => or a newline after match pattern")?
-      arms.push(Arm(patterns, guard, null, Stmt.Body(self.parse_block()?), s))
+        if not self.at(Kind.NEWLINE)
+          self.expect(Kind.FATARROW, "expected => after the pattern")?
+        arms.push(Arm(patterns, guard, self.block_value()?, null, s))
+      else
+        self.expect(Kind.NEWLINE, "expected => or a newline after match pattern")?
+        arms.push(Arm(patterns, guard, null, Stmt.Body(self.parse_block()?), s))
     self.skip_newlines()
   self.expect(Kind.DEDENT, "expected dedent after match")?
   arms
@@ -2332,11 +2388,23 @@ fn Parser.parse_signature(self) -> Signature?
 fn Parser.parse_fn(self, exported: bool, is_pub: bool, global_ns: bool, inline: bool) -> FnDef?
   let start = self.advance()
   let sig = self.parse_signature()?
-  self.expect_kind(Kind.NEWLINE)?
+  let body = if self.at(Kind.FATARROW) then self.line_body()? else self.body_block()?
   let exported_flag = exported or sig.name == "main"
   let full = if let owner = sig.method_of then "\{owner}.\{sig.name}" else sig.name
-  let body = self.parse_block()?
   FnDef(full, sig.name, sig.method_of, sig.params, sig.result, body, self.span(start), exported: exported_flag, is_pub: is_pub or exported_flag, global_ns: global_ns, is_inline: inline, type_params: some_names(sig.type_params), owner_params: some_names(sig.owner_params), bounds: sig.bounds)
+
+fn Parser.body_block(self) -> Block?
+  self.expect_kind(Kind.NEWLINE)?
+  self.parse_block()
+
+# fn double(x: i32) -> i32 => x * 2: a body of one line.
+fn Parser.line_body(self) -> Block?
+  let arrow = self.advance()
+  if self.at(Kind.NEWLINE)
+    return self.fail_at("a function of several lines has no =>: end the line after the result type, and indent the body under it", arrow)
+  let st = self.parse_inline_stmt()?
+  self.end_statement("expected the end of the line after the function's body")?
+  block_of(st)
 
 fn Parser.parse_extern(self, exported: bool) -> FnDef?
   let start = self.advance()

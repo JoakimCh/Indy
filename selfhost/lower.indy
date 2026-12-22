@@ -176,7 +176,9 @@ pub fn lower_function_once(f: FnNode, ctx: Ctx, tools: Tools, boxed_names: Set[s
 
 # Compile-time block scope: Wasm locals stay function-wide, but names
 # declared in this block must not leak to sibling blocks.
-pub fn St.check_block(self, block: Node, expected_return: Type, bindings: List[string], function_body: bool) -> bool
+# value is the type a block used as a value gives: its last line's value is
+# then left on the stack.
+pub fn St.check_block(self, block: Node, expected_return: Type, bindings: List[string], function_body: bool, value: Type? = null) -> bool
   let env = self.env
   let type_snap = Map[string, Type]()
   # Only the names in env.types are put back below, so only theirs are
@@ -199,6 +201,9 @@ pub fn St.check_block(self, block: Node, expected_return: Type, bindings: List[s
     let stmt = stmts[i]
     if i > 0 and (terminates or stmts[i - 1].kind == K.Break or stmts[i - 1].kind == K.Continue)
       self.ctx.warn("this never runs: the code before it does not go on", stmt.span)
+    if value != null and i == stmts.len - 1 and stmt.kind == K.ExprStmt
+      self.emit(stmt.expr(), value)
+      break
     let cx = Cx(function_body and i == stmts.len - 1 and expected_return != Type.Void, declared, expected_return)
     if emit_stmt(stmt, self, cx)
       terminates = true
