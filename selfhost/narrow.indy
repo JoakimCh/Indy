@@ -217,11 +217,21 @@ fn inside_name(stmts: List[Node], guard: Node?, name: string, env: Env, ctx: Ctx
 fn stmts_of(n: Node) -> List[Node]
   if n.kind == K.Block then n.list else [n].to_list()
 
-# The tests of a chain of `op`, in order.
+# The tests of a chain of `op`, in order. not (a or b) is not a and not b.
 fn split(e: Node, op: string, out: List[Node])
-  if e.kind == K.Binary and e.op == op
-    split(e.left(), op, out)
-    split(e.right(), op, out)
+  split_signed(e, op, false, out)
+
+fn split_signed(e: Node, op: string, negated: bool, out: List[Node])
+  if e.kind == K.Unary and e.op == "not"
+    split_signed(e.expr(), op, not negated, out)
+  elif e.kind == K.Binary and e.op == (if negated then (if op == "and" then "or" else "and") else op)
+    split_signed(e.left(), op, negated, out)
+    split_signed(e.right(), op, negated, out)
+  elif negated
+    let n = make(K.Unary, e.span)
+    n.op = "not"
+    n.a = e
+    out.push(n)
   else
     out.push(e)
 

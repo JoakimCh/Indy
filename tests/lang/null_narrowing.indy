@@ -142,3 +142,16 @@ fn main()
   main_n5()
   main_n6()
   main_ca()
+
+fn past_not(n: i32?, m: i32) -> i32
+  if not (n == null or m > 3)
+    return n * 10
+  if not (n != null and not (n < 0))
+    return -1
+  n + m
+
+test "not turns an or into an and"
+  assert_eq(past_not(4, 1), 40)
+  assert_eq(past_not(4, 5), 9)
+  assert_eq(past_not(-4, 5), -1)
+  assert_eq(past_not(null, 5), -1)

@@ -23,6 +23,13 @@ export const FEATURE_INDY = [
   "interface Score", "  fn score(self) -> i32", "",
   "fn V.score(self) -> i32", "  self.k * 3", "",
   "fn total[T: Score](xs: List[T]) -> i32", "  mut s = 0", "  for x in xs", "    s += x.score()", "  s", "",
+  "struct W", "  k: i32", "  note: string", "",
+  "fn W.score(self) -> i32", "  self.k - self.note.len", "",
+  "struct Link", "  v: i32", "  next: Link?", "",
+  "fn linked(n: i32) -> Link?", "  if n <= 0 then null else Link(n * 5, linked(n - 1))", "",
+  "struct Down", "  n: i32", "",
+  "fn Down.next(self) -> i32?", "  if self.n <= 0", "    return null", "  self.n -= 1", "  self.n", "",
+  "fn part(n: i32) -> (i32, i32?)?", "  if n & 3 == 0 then null elif n & 3 == 1 then (n, null) else (n, n ^ 1)", "",
   "fn divmod(a: i32, b: i32) -> (i32, i32)", "  (a / b, a % b)", "",
   "fn scale(x: i32, k: i32 = 3, c: i32 = 1) -> i32", "  x * k + c", "",
   // One generic function for numbers and for V, through Ord's > and V.cmp.
@@ -46,6 +53,15 @@ const helpers = {
   vEq: (a, b) => (a & 7) === (b & 7),
   total: (ks) => ks.reduce((s, k) => (s + Math.imul(k, 3)) | 0, 0),
   biggest: (xs, fallback, gt) => (xs.length ? xs.reduce((best, x) => (gt(x, best) ? x : best)) : fallback),
+  linked: (n) => (n <= 0 ? null : { v: n * 5, next: linked(n - 1) }),
+  showLink: (p) => (p === null ? "None" : "Some(Link(v: " + p.v + ", next: " + showLink(p.next) + "))"),
+  part: (n) => ((n & 3) === 0 ? null : (n & 3) === 1 ? [n, null] : [n, n ^ 1]),
+  showPart: (p) => (p === null ? "None" : "Some((" + p[0] + ", " + showOpt(p[1]) + "))"),
+  groupBy: (xs, f) => {
+    const m = new Map();
+    for (const x of xs) m.has(f(x)) ? m.get(f(x)).push(x) : m.set(f(x), [x]);
+    return new Map([...m].map(([k, v]) => [k, showList(v)]));
+  },
   divmod: (a, b) => [div(a, b), (a % b) | 0],
   scale: (x, k = 3, c = 1) => (Math.imul(x, k) + c) | 0,
   showList: (xs) => "[" + xs.join(", ") + "]",
@@ -1087,6 +1103,8 @@ export const featureMethods = {
         return true;
       }],
       [W.catch * 2, () => this.catchStatement(scope, depth, flags)],
+      [nest ? W.options * 3 : 0, () => this.missingStatement(scope, depth, flags)],
+      [W.enums * 2, () => this.structStatement(scope, depth, flags)],
       [W.enums, () => {
         // Sorting through V's cmp, which puts the largest first.
         if (!scope.lists.length) return false;
@@ -1123,6 +1141,153 @@ export const featureMethods = {
     ]);
     // A choice that found nothing to do writes an ordinary statement.
     if (done === false) this.statement(scope, depth, { ...flags, noFeature: true });
+  },
+
+  // Tests for null that narrow what they test, and if let with a condition.
+  missingStatement(scope, depth, flags) {
+    if (!this.maybes.length) return false;
+    const m = this.pick(this.maybes);
+    const e = this.int(scope, 2);
+    const n = this.fresh("mb");
+    const form = this.below(5);
+    // A break or continue in these bodies would skip what ends the loop.
+    const calm = { ...flags, inLoop: false, labels: [] };
+    const withInt = (name) => {
+      const inner = copyScopeLite(scope);
+      inner.ints = [...inner.ints, { name, mut: false }];
+      return inner;
+    };
+    const close = () => {
+      this.line(depth, "", "}");
+      this.indy.pop();
+    };
+    if (form === 0) {
+      // if let x = e and condition, with an else.
+      const c = this.bool(withInt(n), 1);
+      const t = this.fresh("t");
+      this.line(depth, `if let ${n} = ${m}(${e.i}) and (${c.i})`, `{ const ${n} = ${m}(${e.j}); if (${n} !== null && (${c.j})) {`);
+      this.block(withInt(n), depth + 1, 1 + this.below(2), flags);
+      this.line(depth, "else", "} else {");
+      this.block(copyScopeLite(scope), depth + 1, 1, flags);
+      this.line(depth, `let ${t} = if let ${n} = ${m}(${e.i}) and (${c.i}) then ${n} else 7`, `}} const ${t} = ((${n}) => (${n} !== null && (${c.j}) ? ${n} : 7))(${m}(${e.j}));`);
+      scope.ints.push({ name: t, mut: false });
+      return true;
+    }
+    if (form === 1) {
+      // A let that is there inside the if, for lambdas too.
+      const op = this.pick(["", " and", " or"]);
+      const c = this.bool(op === " and" ? withInt(n) : scope, 1);
+      this.line(depth, `let ${n} = ${m}(${e.i})`, `const ${n} = ${m}(${e.j});`);
+      if (op === " or") this.line(depth, `if not (${n} == null or (${c.i}))`, `if (!(${n} === null || (${c.j}))) {`);
+      else if (op) this.line(depth, `if ${n} != null and (${c.i})`, `if (${n} !== null && (${c.j})) {`);
+      else this.line(depth, `if ${n} != null`, `if (${n} !== null) {`);
+      this.block(withInt(n), depth + 1, 1 + this.below(2), flags);
+      close();
+      return true;
+    }
+    if (form === 2) {
+      // A mut that is there until it gets a new value.
+      const v = this.fresh("v");
+      const s = this.fresh("s");
+      const y = this.int(scope, 1);
+      const last = this.chance(0.5) ? "null" : `${m}(${y.i})`;
+      this.line(depth, `mut ${n} = ${m}(${e.i})`, `let ${n} = ${m}(${e.j});`);
+      this.line(depth, `mut ${s} = 0`, `let ${s} = 0;`);
+      this.line(depth, `if ${n} != null`, `if (${n} !== null) {`);
+      this.line(depth + 1, `let ${v} = ${n} ^ 3`, `const ${v} = ${n} ^ 3;`);
+      this.block(withInt(v), depth + 1, 1, flags);
+      this.line(depth + 1, `${s} = ${n} + ${v}`, `${s} = (${n} + ${v}) | 0;`);
+      this.line(depth + 1, `${n} = ${last}`, `${n} = ${last === "null" ? last : `${m}(${y.j})`};`);
+      this.line(depth + 1, `${s} += ${n} ?? 5`, `${s} = (${s} + orElse(${n}, 5)) | 0;`);
+      close();
+      scope.ints.push({ name: s, mut: false });
+      return true;
+    }
+    if (form === 3) {
+      // while n != null, counting down or along a chain.
+      const s = this.fresh("s");
+      const v = this.fresh("v");
+      const along = this.chance(0.5);
+      this.line(depth, `mut ${s} = 0`, `let ${s} = 0;`);
+      if (along) this.line(depth, `mut ${n} = linked((${e.i}) & 3)`, `let ${n} = linked((${e.j}) & 3);`);
+      else this.line(depth, `mut ${n}: i32? = (${e.i}) & 3`, `let ${n} = (${e.j}) & 3;`);
+      this.line(depth, `while ${n} != null`, `while (${n} !== null) {`);
+      this.line(depth + 1, `let ${v} = ${n}${along ? ".v" : ""}`, `const ${v} = ${n}${along ? ".v" : ""};`);
+      this.block(withInt(v), depth + 1, 1 + this.below(2), calm);
+      this.line(depth + 1, `${s} += ${n}${along ? ".v" : ""}`, `${s} = (${s} + ${n}${along ? ".v" : ""}) | 0;`);
+      if (along) this.line(depth + 1, `${n} = ${n}.next`, `${n} = ${n}.next;`);
+      else this.line(depth + 1, `${n} = if ${n} > 0 then ${n} - 1 else null`, `${n} = ${n} > 0 ? ${n} - 1 : null;`);
+      close();
+      scope.ints.push({ name: s, mut: false });
+      return true;
+    }
+    // Past `if n == null` that goes on with the loop.
+    const i = this.fresh("i");
+    this.line(depth, `for ${i} in 0..3`, `for (let ${i} = 0; ${i} < 3; ${i}++) {`);
+    this.line(depth + 1, `let ${n} = ${m}(${i} + (${e.i}))`, `const ${n} = ${m}((${i} + (${e.j})) | 0);`);
+    this.line(depth + 1, `if ${n} == null`, `if (${n} === null)`);
+    this.line(depth + 2, "continue", "continue;");
+    this.block(withInt(n), depth + 1, 1 + this.below(2), { ...flags, inLoop: true });
+    close();
+    return true;
+  },
+
+  // Values of an interface type, structs printed whole, a type's own
+  // iterator, copies, groups, and tuples that may be missing.
+  structStatement(scope, depth, flags) {
+    const form = this.below(6);
+    const e = this.int(scope, 2);
+    const f = this.int(scope, 2);
+    if (form === 0) {
+      const xs = this.fresh("ss");
+      const s = this.fresh("s");
+      const x = this.fresh("x");
+      this.line(depth, `let ${xs}: List[Score] = [V(${e.i}), W(${f.i}, "ab"), V(3)]`, `const ${xs} = [Math.imul(${e.j}, 3), ((${f.j}) - 2) | 0, 9];`);
+      const form2 = this.below(3);
+      if (form2 === 0) this.line(depth, `let ${s} = total(${xs})`, `const ${s} = ${xs}.reduce((a, b) => (a + b) | 0, 0);`);
+      else if (form2 === 1) this.line(depth, `let ${s} = ${xs}.map(fn(${x}) => ${x}.score()).max()`, `const ${s} = Math.max(...${xs});`);
+      else {
+        const c = this.bool(scope, 1);
+        this.line(depth, `let ${x}: Score = if ${c.i} then V(${f.i}) else W(${e.i}, "")`, `const ${x} = ${c.j} ? Math.imul(${f.j}, 3) : ${e.j};`);
+        this.line(depth, `let ${s} = ${x}.score() ^ ${xs}[1].score()`, `const ${s} = ${x} ^ ${xs}[1];`);
+      }
+      scope.ints.push({ name: s, mut: false });
+      return true;
+    }
+    if (form === 1) {
+      const i = this.fresh("i");
+      const x = this.fresh("x");
+      this.line(depth, `for ${i}, ${x} in Down((${e.i}) & 3)`, `for (let ${i} = 0, ${x} = ((${e.j}) & 3) - 1; ${x} >= 0; ${i}++, ${x}--) {`);
+      const inner = copyScopeLite(scope);
+      inner.ints = [...inner.ints, { name: i, mut: false }, { name: x, mut: false }];
+      this.block(inner, depth + 1, 1 + this.below(2), { ...flags, inLoop: true });
+      this.line(depth, "", "}");
+      this.indy.pop();
+      return true;
+    }
+    if (form === 2 && scope.lists.length) {
+      const xs = this.pick(scope.lists);
+      const ys = this.fresh("cp");
+      this.line(depth, `let ${ys} = ${xs}.copy()`, `const ${ys} = [...${xs}];`);
+      this.line(depth, `${ys}.push(${e.i})`, `${ys}.push(${e.j});`);
+      scope.lists.push(ys);
+      scope.pushable.push(ys);
+      return true;
+    }
+    if (flags.inHelper) return false;
+    if (form === 3 && scope.lists.length) {
+      const xs = this.pick(scope.lists);
+      const x = this.fresh("x");
+      if (this.chance(0.5)) this.line(depth, `print(${xs}.group_by(fn(${x}) => ${x} & 3))`, `print(showMap(groupBy(${xs}, (${x}) => ${x} & 3)));`);
+      else this.line(depth, `print(${xs}.to_map(fn(${x}) => (${x} & 7, ${x} ^ 1)))`, `print(showMap(new Map(${xs}.map((${x}) => [${x} & 7, ${x} ^ 1]))));`);
+      return true;
+    }
+    if (form === 4) {
+      this.line(depth, `print(part(${e.i}))`, `print(showPart(part(${e.j})));`);
+      return true;
+    }
+    this.line(depth, `print("\\{W(${e.i}, "q")} \\{linked((${f.i}) & 3)}")`, `print("W(k: " + (${e.j}) + ", note: q) " + showLink(linked((${f.j}) & 3)));`);
+    return true;
   },
 
   // A change to a List: pop, insert, remove, sort, reverse, an index out of

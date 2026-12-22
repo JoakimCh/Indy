@@ -11,7 +11,7 @@
  * loads and stores in linear memory, vectors of every shape, arena slices,
  * a module block that holds the helpers, and the language features of
  * fuzz_features.mjs (match, enums, tuples, List and Set methods, while let,
- * catch_panic). A few indices reach past the end on purpose: both sides
+ * catch_panic, tests for null that narrow, interface values, own iterators). A few indices reach past the end on purpose: both sides
  * then panic with the same message. The generator is in fuzz_program.mjs.
  *
  *   node scripts/test_fuzz.mjs                  (the fixed seeds CI runs)
