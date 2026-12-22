@@ -1,0 +1,20 @@
+# let at the top of a file: set once, by any expression.
+let squares: List[i32] = (1..=5).map(fn(x) => x * x)
+let total: i32 = squares.sum() + base()
+let small = 3
+mut count: i32 = 0
+mut last: string = ""
+global let shared: List[i32] = [total, small]
+
+fn base() -> i32
+  count += 1
+  100
+
+fn main()
+  print("\{squares} \{total} \{small} \{count}")
+  (count, last) = (count + 6, "set")
+  print("\{count} \{last}")
+  print(shared)
+  squares.push(36)
+  print(squares.len)
+  print("\{clamp(12, 0, 10)} \{clamp(-3, 0, 10)} \{clamp(5, 0, 10)} \{clamp(2.5, 0.0, 1.0)}")

@@ -1,0 +1,4 @@
+fn main()
+  let xs = [1].to_list()
+  while let x = xs.pop()
+    print(x)

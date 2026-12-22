@@ -92,6 +92,7 @@ pub fn int_ops() -> List[(string, IntOp)]
     ("swap_bytes", IntOp("bswap", 1)),
     ("min", IntOp("min", 2, numeric: true)),
     ("max", IntOp("max", 2, numeric: true)),
+    ("clamp", IntOp("clamp", 3, numeric: true)),
     ("abs", IntOp("abs", 1, numeric: true)),
     ("sqrt", IntOp("sqrt", 1, float: true)),
     ("floor", IntOp("floor", 1, float: true)),

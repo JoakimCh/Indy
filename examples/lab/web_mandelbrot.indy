@@ -1,74 +1,92 @@
-# Mandelbrot image in shared memory. The page pans and zooms, then calls render().
+# The Mandelbrot set. A point c of the plane is in it when z = z² + c,
+# from 0 and over and over, never leaves the circle of radius 2. How soon
+# another point leaves gives its color.
 
-memory 3
+memory 1..256
 
-const W: i32 = 240
-const H: i32 = 160
-const MAX: i32 = 64
-const ASPECT: f64 = f64(H) / f64(W)
+mut width: i32 = 0
+mut height: i32 = 0
+mut x: f64 = 0.0
+mut y: f64 = 0.0
+mut scale: f64 = 0.0          # how much of the plane the picture's height shows
 
-global mut cx: f64 = -0.5
-global mut cy: f64 = 0.0
-global mut scale: f64 = 3.2
+const DEEPEST = 0.0000000000001   # closer than this, an f64 cannot tell two pixels apart
 
-# -1..1 to a color byte 0..255
-fn byte(v: f64) -> u32
-  u32(floor(min(max((v + 1.0) * 0.5, 0.0), 1.0) * 255.0))
+export fn image_offset() -> i32 => 0
 
-# How many steps z = z^2 + c takes to leave the circle of radius 2.
-fn escape(cr: f64, ci: f64) -> i32
-  mut (zr, zi) = (0.0, 0.0)
-  for n in 0..MAX
-    (zr, zi) = (zr * zr - zi * zi + cr, 2.0 * zr * zi + ci)
-    if zr * zr + zi * zi > 4.0
-      return n
-  MAX
+export fn zoom() -> f64 => 2.6 / scale
 
-export fn width() -> i32
-  W
-
-export fn height() -> i32
-  H
-
-export fn pixel_offset() -> i32
-  0
+export fn resize(w: i32, h: i32)
+  (width, height) = (w, h)
+  let pages = (w * h * 4 + 65535) / 65536
+  if pages > memory_size()
+    memory_grow(pages - memory_size())
 
 export fn reset()
-  cx = -0.5
-  cy = 0.0
-  scale = 3.2
+  (x, y, scale) = (-0.65, 0.0, 2.6)
 
-export fn pan(dx: f64, dy: f64)
-  cx += dx * scale
-  cy += dy * scale * ASPECT
+# Places are from 0 to 1 across the picture and down it.
+export fn pan(right: f64, down: f64)
+  x += right * scale * aspect()
+  y += down * scale
 
-export fn zoom_at(px: f64, py: f64, factor: f64)
-  let cr = cx + (px - 0.5) * scale
-  let ci = cy + (py - 0.5) * scale * ASPECT
-  scale = min(max(scale * factor, 0.00000001), 8.0)
-  cx = cr - (px - 0.5) * scale
-  cy = ci - (py - 0.5) * scale * ASPECT
+export fn zoom_at(right: f64, down: f64, factor: f64)
+  let to = clamp(scale * factor, DEEPEST, 4.0)
+  x += (right - 0.5) * (scale - to) * aspect()
+  y += (down - 0.5) * (scale - to)
+  scale = to
 
-export fn render()
-  let px = view_u8(0)
-  for y in 0..H
-    for x in 0..W
-      let u = f64(x) / f64(W)
-      let v = f64(y) / f64(H)
-      let n = escape(cx + (u - 0.5) * scale, cy + (v - 0.5) * scale * ASPECT)
-      let o = (y * W + x) * 4
-      if n >= MAX
-        px[o] = 4
-        px[o + 1] = 4
-        px[o + 2] = 10
-      else
-        let t = f64(n) / f64(MAX)
-        px[o] = byte(sin(t * 9.0))
-        px[o + 1] = byte(sin(t * 9.0 + 2.1))
-        px[o + 2] = byte(sin(t * 9.0 + 4.2))
-      px[o + 3] = 255
+fn aspect() -> f64 => f64(width) / f64(height)
+
+# The deeper, the longer it takes to tell.
+fn patience() -> i32 => i32(120.0 + 45.0 * log2(2.6 / scale + 1.0))
+
+# How many steps c takes to leave, with a part of a step so that colors
+# meet smoothly, or -1 when it has not left after most.
+fn escape(cr: f64, ci: f64, most: i32) -> f64
+  # The big heart and the circle left of it, which would take longest.
+  let q = (cr - 0.25) ** 2.0 + ci * ci
+  if q * (q + cr - 0.25) < 0.25 * ci * ci or (cr + 1.0) ** 2.0 + ci * ci < 0.0625
+    return -1.0
+  mut (zr, zi) = (0.0, 0.0)
+  for n in 0..most
+    let (rr, ii) = (zr * zr, zi * zi)
+    if rr + ii > 256.0
+      return f64(n) + 4.0 - log2(log2(rr + ii))
+    zi = 2.0 * zr * zi + ci
+    zr = rr - ii + cr
+  -1.0
+
+fn wave(t: f64) -> u32 => u32(127.5 + 127.5 * cos(t))
+
+fn color(steps: f64) -> u32
+  if steps < 0.0
+    return 0xff0a0604
+  let t = sqrt(max(steps, 0.0)) * 0.9
+  # Red, green and blue from the low byte up.
+  wave(t + 3.6) | wave(t + 3.0) << 8 | wave(t + 2.2) << 16 | 0xff000000
+
+# Colors some rows, one look for each square of size by size pixels.
+export fn render(from: i32, to: i32, size: i32)
+  let image = view_u32(0)
+  let most = patience()
+  let pixel = scale / f64(height)
+  for row in from..min(to, height) by size
+    let ci = y + (f64(row) - f64(height) / 2.0) * pixel
+    for col in 0..width by size
+      let c = color(escape(x + (f64(col) - f64(width) / 2.0) * pixel, ci, most))
+      for down in row..min(row + size, height)
+        for right in col..min(col + size, width)
+          image[down * width + right] = c
 
 fn main()
+  resize(76, 24)
   reset()
-  render()
-  print("mandelbrot")
+  for row in 0..height
+    let ci = (f64(row) - 11.5) / 24.0 * 2.6
+    print((0..width).map(fn(col) => if escape((f64(col) - 50.0) / 24.0 * 1.3, ci, 200) < 0.0 then "#" else " ").join(""))
+
+test "the middle never leaves, and far points leave at once"
+  assert_eq(escape(0.0, 0.0, 1000), -1.0)
+  assert_eq(escape(-1.0, 0.0, 1000), -1.0)
+  assert(escape(2.0, 2.0, 1000) < 5.0)

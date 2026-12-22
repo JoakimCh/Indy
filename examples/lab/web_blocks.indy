@@ -1,0 +1,233 @@
+# Falling blocks. The rules are plain values and functions, which the tests
+# at the end check; draw() paints them as pixels for the page.
+
+memory 32
+
+const COLS = 10
+const ROWS = 20
+const CELL = 24                         # the size of a cell in pixels
+const PANEL = 6                         # the columns beside the board
+const WIDTH = (COLS + PANEL) * CELL
+const HEIGHT = ROWS * CELL
+
+enum Key
+  Left
+  Right
+  Turn
+  Down
+  Drop
+
+struct Piece
+  shape: i32
+  # Four (column, row) places around the piece's own middle.
+  cells: List[(i32, i32)]
+  x: i32 = COLS / 2 - 1
+  y: i32 = 1
+
+mut board: List[List[i32]] = List()     # rows of colors, 0 for an empty cell
+mut piece: Piece = make_piece(1)
+mut next: Piece = make_piece(2)
+mut bag: List[i32] = List()
+mut lines: i32 = 0
+mut points: i32 = 0
+mut over: bool = false
+mut wait: f64 = 0.0
+mut flash: f64 = 0.0
+mut seed: u32 = 1
+
+fn random(n: i32) -> i32
+  seed ^= seed << 13
+  seed ^= seed >> 17
+  seed ^= seed << 5
+  i32(seed % u32(n))
+
+fn make_piece(shape: i32) -> Piece
+  let cells = match shape
+    1 => [(-1, 0), (0, 0), (1, 0), (2, 0)]     # I
+    2 => [(0, 0), (1, 0), (0, 1), (1, 1)]      # O
+    3 => [(-1, 0), (0, 0), (1, 0), (0, 1)]     # T
+    4 => [(-1, 0), (0, 0), (1, 0), (1, 1)]     # J
+    5 => [(-1, 0), (0, 0), (1, 0), (-1, 1)]    # L
+    6 => [(0, 0), (1, 0), (-1, 1), (0, 1)]     # S
+    _ => [(-1, 0), (0, 0), (0, 1), (1, 1)]     # Z
+  Piece(shape, cells.to_list())
+
+# Every shape comes once before any comes again.
+fn deal() -> Piece
+  if bag.len == 0
+    bag = (1..=7).to_list()
+    for i in 1..bag.len
+      bag.swap(i, random(i + 1))
+  make_piece(bag.pop())
+
+fn empty_row() -> List[i32] => [0].to_list().repeat(COLS)
+
+export fn start(with: u32)
+  seed = with | 1
+  board = (0..ROWS).map(fn(_) => empty_row())
+  bag = List()
+  (piece, next) = (deal(), deal())
+  (lines, points, over, wait) = (0, 0, false, 0.0)
+
+fn Piece.places(self) -> List[(i32, i32)]
+  self.cells.map(fn(c) => (self.x + c.0, self.y + c.1))
+
+fn Piece.fits(self) -> bool
+  self.places().all(fn(p) => p.0 >= 0 and p.0 < COLS and p.1 < ROWS and (p.1 < 0 or board[p.1][p.0] == 0))
+
+fn Piece.moved(self, dx: i32, dy: i32) -> Piece => Piece(..self, x: self.x + dx, y: self.y + dy)
+
+# A quarter turn, a step aside when a wall is in the way.
+fn Piece.turned(self) -> Piece
+  if self.shape == 2
+    return self
+  let turned = Piece(..self, cells: self.cells.map(fn(c) => (-c.1, c.0)))
+  [0, 1, -1, 2, -2].map(fn(dx) => turned.moved(dx, 0)).find(.fits()) ?? self
+
+fn Piece.landed(self) -> Piece
+  mut at = self
+  while at.moved(0, 1).fits()
+    at = at.moved(0, 1)
+  at
+
+fn level() -> i32 => 1 + lines / 10
+
+# The piece becomes part of the board, full rows go, and the next one comes.
+fn settle()
+  for (x, y) in piece.places()
+    if y < 0
+      over = true
+      return
+    board[y][x] = piece.shape
+  let left = board.filter(fn(row) => row.contains(0))
+  let full = ROWS - left.len
+  if full > 0
+    flash = 1.0
+    lines += full
+    points += [0, 100, 300, 500, 800][full] * level()
+    board = (0..full).map(fn(_) => empty_row()).concat(left)
+  (piece, next) = (next, deal())
+  over = not piece.fits()
+
+fn go(to: Piece) -> bool
+  if to.fits()
+    piece = to
+    return true
+  false
+
+# From JavaScript a Key is its number: 0 for Left.
+export fn press(key: Key)
+  if over
+    return
+  match key
+    Left => go(piece.moved(-1, 0))
+    Right => go(piece.moved(1, 0))
+    Turn => go(piece.turned())
+    Down => points += if go(piece.moved(0, 1)) then 1 else 0
+    Drop
+      let to = piece.landed()
+      points += (to.y - piece.y) * 2
+      piece = to
+      settle()
+
+export fn tick(seconds: f64)
+  flash = max(0.0, flash - seconds * 3.0)
+  if over
+    return
+  wait += seconds
+  let pause = max(0.06, 0.8 * 0.82 ** f64(level() - 1))
+  if wait > pause
+    wait = 0.0
+    if not go(piece.moved(0, 1))
+      settle()
+
+export fn score() -> i32 => points
+export fn line_count() -> i32 => lines
+export fn is_over() -> bool => over
+export fn width() -> i32 => WIDTH
+export fn height() -> i32 => HEIGHT
+export fn image_offset() -> i32 => 0
+
+fn color_of(shape: i32) -> u32
+  match shape
+    1 => 0x5ad1e6
+    2 => 0xf2cf63
+    3 => 0xb78af0
+    4 => 0x6f93f5
+    5 => 0xf2a05f
+    6 => 0x74d68a
+    7 => 0xee7285
+    _ => 0x121924
+
+fn fill(x: i32, y: i32, w: i32, h: i32, color: u32, light: f64 = 1.0)
+  let image = view_u32(0)
+  let part = fn(shift: u32) => u32(min(f64((color >> shift) & 255) * light, 255.0))
+  # Pixels are red, green, blue, alpha from the low byte up.
+  let pixel = part(16) | part(8) << 8 | part(0) << 16 | 0xff000000
+  for row in max(y, 0)..min(y + h, HEIGHT)
+    for col in max(x, 0)..min(x + w, WIDTH)
+      image[row * WIDTH + col] = pixel
+
+fn block(x: i32, y: i32, shape: i32, light: f64 = 1.0)
+  let color = color_of(shape)
+  fill(x, y, CELL - 1, CELL - 1, color, light * 1.25)
+  fill(x + 2, y + 2, CELL - 3, CELL - 3, color, light * 0.65)
+  fill(x + 2, y + 2, CELL - 5, CELL - 5, color, light)
+
+export fn draw()
+  fill(0, 0, WIDTH, HEIGHT, 0x0b0e13)
+  for y, row in board
+    for x, shape in row
+      if shape == 0
+        fill(x * CELL, y * CELL, CELL - 1, CELL - 1, color_of(0), 1.0 + flash)
+      else
+        block(x * CELL, y * CELL, shape, if over then 0.4 else 1.0 + flash * 0.4)
+  if not over
+    # Where the piece would land, faintly.
+    for (x, y) in piece.landed().places()
+      block(x * CELL, y * CELL, piece.shape, 0.25)
+    for (x, y) in piece.places()
+      block(x * CELL, y * CELL, piece.shape)
+  for (x, y) in next.cells
+    block((COLS + 2 + x) * CELL + CELL / 2, (2 + y) * CELL, next.shape)
+
+test "a full row goes, and what is above it comes down"
+  start(3)
+  board[ROWS - 1] = [1].to_list().repeat(COLS)
+  board[ROWS - 1][4] = 0
+  board[ROWS - 2][0] = 5
+  # An I, stood on its end over the gap.
+  piece = make_piece(1).turned()
+  while piece.places()[0].0 != 4
+    press(if piece.places()[0].0 < 4 then Key.Right else Key.Left)
+  press(Key.Drop)
+  assert_eq(lines, 1)
+  assert_eq(board[ROWS - 1][0], 5)
+  assert_eq(board[ROWS - 1].count(fn(c) => c != 0), 2)
+
+test "four turns bring a piece back"
+  start(1)
+  for shape in 1..=7
+    let p = make_piece(shape).moved(0, 5)
+    assert_eq(p.turned().turned().turned().turned().places(), p.places())
+
+test "all seven shapes come before one comes again"
+  start(9)
+  bag = List()
+  assert_eq((0..7).map(fn(_) => deal().shape).to_set().len, 7)
+
+test "a game ends when the pile reaches the top"
+  start(5)
+  for _ in 0..100
+    press(Key.Drop)
+  assert(over)
+
+fn main()
+  start(7)
+  for i in 0..12
+    for _ in 0..(i * 7 % 9)
+      press(if i % 2 == 0 then Key.Left else Key.Right)
+    press(Key.Drop)
+  for row in board
+    print("|\{row.map(fn(c) => if c == 0 then " ." else "[]").join("")}|")
+  print("\{points} points")

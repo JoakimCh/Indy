@@ -333,7 +333,7 @@ async function main([cmd, ...args]) {
   }
   if (cmd === "lsp") {
     // The language server runs until the editor closes it.
-    const { startServer } = await import("../src/lsp/server.js");
+    const { startServer } = await import("../src/lsp/stdio.js");
     startServer();
     return new Promise(() => {});
   }

@@ -1,0 +1,54 @@
+enum Color
+  Red
+  Green
+fn Color.to_str(self) -> string => match self
+  Red => "röd"
+  Green => "grön"
+enum Shape
+  Dot
+  Circle(r: f64)
+  Pair(a: Shape, b: Shape)
+fn Shape.to_str(self) -> string
+  match self
+    Dot => "."
+    Circle(r) => "o\{r}"
+    Pair(a, b) => "<\{a} \{b}>"
+enum Tree[T]
+  Leaf(v: T)
+  Fork(l: Tree[T], r: Tree[T])
+fn Tree[T].to_str(self) -> string
+  match self
+    Leaf(v) => "\{v}"
+    Fork(l, r) => "[\{l} \{r}]"
+enum Plain
+  A(c: Color)
+struct Holder
+  c: Color
+  s: Shape
+interface Named
+  fn name(self) -> string
+  fn to_str(self) -> string => "I am \{self.name()}"
+enum Pet
+  Cat
+  Dog(n: i32)
+fn Pet.name(self) -> string => if self is Cat then "cat" else "dog"
+fn main()
+  print(Color.Green)
+  print(str(Shape.Pair(Shape.Dot, Shape.Circle(2.5))))
+  print("\{Tree.Fork(Tree.Leaf(1), Tree.Leaf(2))}")
+  print(Plain.A(Color.Red))
+  print(Holder(Color.Red, Shape.Dot))
+  print([Color.Red, Color.Green])
+  print((Color.Red, Shape.Circle(1.0)))
+  let o: Color? = Some(Color.Red)
+  print(o)
+  let q: Shape? = null
+  print(q)
+  let m = Map[Color, Shape]()
+  m[Color.Red] = Shape.Dot
+  print(m)
+  print("\{Color.Red:>6}|")
+  print(Pet.Cat)
+  print(Pet.Dog(3))
+  let r: Result[Shape, Color] = Err(Color.Green)
+  print(r)

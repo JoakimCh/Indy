@@ -1,0 +1,143 @@
+# Reads JSON into an enum, says where a mistake is, and writes it back
+# with tidy lines. Result and ? carry an error out of any depth.
+
+enum Json
+  Null
+  Bool(value: bool)
+  Number(value: f64)
+  Text(value: string)
+  Many(items: List[Json])
+  Object(fields: Map[string, Json])
+
+struct Reader
+  text: string
+  at: i32 = 0
+
+fn parse(text: string) -> Result[Json, string]
+  let r = Reader(text)
+  let value = r.value()?
+  r.skip_spaces()
+  if r.at < text.len then r.fail("there is more after the value") else Ok(value)
+
+fn Reader.fail[T](self, why: string) -> Result[T, string]
+  let before = self.text[0..self.at]
+  let line = before.split("\n").len
+  Err("line \{line}, column \{self.at - before.find_last("\n")}: \{why}")
+
+fn Reader.skip_spaces(self)
+  while self.at < self.text.len and self.text[self.at] in " \n\t\r"
+    self.at += 1
+
+# Steps over the text when it is next.
+fn Reader.take(self, next: string) -> bool
+  self.skip_spaces()
+  if not self.text.slice_from(self.at).starts_with(next)
+    return false
+  self.at += next.len
+  true
+
+fn Reader.need(self, next: string) -> Result[bool, string]
+  if self.take(next) then Ok(true) else self.fail("expected \{next}")
+
+fn Reader.value(self) -> Result[Json, string]
+  if self.take("null")
+    return Ok(Json.Null)
+  if self.take("true")
+    return Ok(Json.Bool(true))
+  if self.take("false")
+    return Ok(Json.Bool(false))
+  if self.take("\"")
+    return Ok(Json.Text(self.rest_of_string()?))
+  if self.take("[")
+    let items = List[Json]()
+    while not self.take("]")
+      if items.len > 0
+        self.need(",")?
+      items.push(self.value()?)
+    return Ok(Json.Many(items))
+  if self.take("{")
+    let fields = Map[string, Json]()
+    while not self.take("}")
+      if fields.len > 0
+        self.need(",")?
+      self.need("\"")?
+      let name = self.rest_of_string()?
+      self.need(":")?
+      fields[name] = self.value()?
+    return Ok(Json.Object(fields))
+  self.number()
+
+fn Reader.rest_of_string(self) -> Result[string, string]
+  mut out = ""
+  while self.at < self.text.len
+    let c = self.text[self.at]
+    self.at += 1
+    if c == '"'
+      return Ok(out)
+    if c == '\\' and self.at < self.text.len
+      out += match self.text[self.at]
+        'n' => "\n"
+        't' => "\t"
+        other => chr(other)
+      self.at += 1
+    else
+      out += chr(c)
+  self.fail("a string is never closed")
+
+fn Reader.number(self) -> Result[Json, string]
+  let start = self.at
+  while self.at < self.text.len and self.text[self.at] in "+-.eE0123456789"
+    self.at += 1
+  if let Ok(n) = self.text[start..self.at].parse_f64()
+    return Ok(Json.Number(n))
+  self.at = start
+  self.fail("expected a value")
+
+fn Json.write(self, indent: string = "") -> string
+  let inner = indent + "  "
+  match self
+    Null => "null"
+    Bool(b) => str(b)
+    Number(n) => str(n)
+    Text(s) => quoted(s)
+    Many([]) => "[]"
+    Many(items) => "[\n\{items.map(fn(v) => inner + v.write(inner)).join(",\n")}\n\{indent}]"
+    Object(fields) => "{\n\{fields.entries().map(fn(f) => "\{inner}\{quoted(f.0)}: \{f.1.write(inner)}").join(",\n")}\n\{indent}}"
+
+fn quoted(s: string) -> string
+  "\"\{s.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n")}\""
+
+# A field of a field of a field, when all of them are there.
+fn Json.at(self, path: string) -> Json?
+  mut here = self
+  for name in path.split(".")
+    let Object(fields) = here else return None
+    here = fields.find(name)?
+  Some(here)
+
+const ORDER = """
+{"id": 1042, "customer": {"name": "Ada \\"the Countess\\"", "address": {"city": "London"}},
+ "lines": [{"what": "gears", "count": 12, "price": 0.75}, {"what": "steam", "count": 1, "price": 3e2}],
+ "paid": true, "note": null, "tags": []}
+"""
+
+fn main()
+  match parse(ORDER)
+    Err(why) => print(why)
+    Ok(order)
+      print(order.write())
+      print("city: \{order.at("customer.address.city")}")
+      if let Many(lines) = order.at("lines").unwrap()
+        mut total = 0.0
+        for line in lines
+          if let (Number(n), Number(price)) = (line.at("count").unwrap(), line.at("price").unwrap())
+            total += n * price
+        print("total: \{total:.2}")
+  for bad in ["[1, 2", "{\"a\": 1,\n \"b\" 2}", "[1] 2", "nope"]
+    match parse(bad)
+      Ok(v) => print("fine: \{v}")
+      Err(why) => print(why)
+
+test "what is written reads back the same"
+  let order = parse(ORDER).unwrap()
+  assert(parse(order.write()).unwrap() == order)

@@ -76,11 +76,11 @@
     const child = player.contentWindow;
     assert(child.document.title === title, id + " opened the wrong preview");
     const pan = id === "web_mandelbrot";
-    if (pan) child.dispatchEvent(new child.KeyboardEvent("keydown", { key: "ArrowRight" }));
+    if (pan) child.dispatchEvent(new child.KeyboardEvent("keydown", { key: "ArrowRight", code: "ArrowRight" }));
     try {
       await waitFor(() => stats.draws.length >= 22, id + " rendered frames");
     } finally {
-      if (pan) child.dispatchEvent(new child.KeyboardEvent("keyup", { key: "ArrowRight" }));
+      if (pan) child.dispatchEvent(new child.KeyboardEvent("keyup", { key: "ArrowRight", code: "ArrowRight" }));
     }
     assert(stats.colors > 1, id + " canvas stayed blank");
     const steady = stats.draws.slice(6).map((time, i) => time - stats.draws[i + 5]);
@@ -114,7 +114,7 @@
   try {
     await runExample("web_life", "Indy life");
     await runExample("web_particles", "Indy particles");
-    const doc = await runExample("web_mandelbrot", "Indy mandelbrot");
+    const doc = await runExample("web_mandelbrot", "Indy Mandelbrot");
     await downloadCheck(doc);
     const edit = doc.querySelector("#source-indy");
     const original = edit.value;

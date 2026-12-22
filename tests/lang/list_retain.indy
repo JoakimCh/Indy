@@ -1,0 +1,14 @@
+# retain and try_pop on a List, and a character in a string.
+fn main()
+  let xs = (1..=6).to_list()
+  xs.retain(fn(x) => x % 2 == 0)
+  print(xs)
+  while let x = xs.try_pop()
+    print(x)
+  print(xs.try_pop())
+  let signs = "+-😀"
+  mut out = ""
+  for c in "a+b 😀".chars()
+    out += "\{c in "+-"} \{c not in signs}, "
+  print(out)
+  print("a" in signs)

@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Indy blocks</title>
+  <link rel="stylesheet" href="./stage.css" />
+  <style>
+    body { height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0.6rem; }
+    canvas { max-width: 96vw; max-height: calc(100vh - 7rem); touch-action: none; }
+    .words { position: static; padding: 0; background: none; text-align: center; }
+  </style>
+</head>
+<body>
+  <canvas id="c"></canvas>
+  <div class="words">
+    <output id="info"></output>
+    <p>Arrow keys move and turn, space drops. Or tap: left, right, the middle to turn, the bottom to drop.</p>
+  </div>
+  <script type="module">
+    import { load, show, everyFrame, pointer } from "./stage.js";
+
+    const canvas = document.getElementById("c");
+    const indy = await load("web_blocks");
+    const [LEFT, RIGHT, TURN, DOWN, DROP] = [0, 1, 2, 3, 4];
+    const start = () => indy.start((Math.random() * 2 ** 31) | 0);
+    const press = (key) => (indy.is_over() ? start() : indy.press(key));
+    start();
+
+    const KEYS = { ArrowLeft: LEFT, ArrowRight: RIGHT, ArrowUp: TURN, ArrowDown: DOWN, Space: DROP, KeyA: LEFT, KeyD: RIGHT, KeyW: TURN, KeyS: DOWN };
+    addEventListener("keydown", (e) => {
+      if (!(e.code in KEYS) || e.ctrlKey || e.metaKey) return;
+      e.preventDefault();
+      // Holding a key moves on; it does not drop the next piece too.
+      if (!e.repeat || KEYS[e.code] !== DROP) press(KEYS[e.code]);
+    });
+    canvas.addEventListener("pointerdown", (e) => {
+      focus();
+      const { x, y } = pointer(canvas, e);
+      press(y > 0.8 ? DROP : x < 0.22 ? LEFT : x > 0.42 ? RIGHT : TURN);
+    });
+
+    everyFrame((seconds) => {
+      indy.tick(seconds);
+      indy.draw();
+      show(canvas, indy, indy.image_offset(), indy.width(), indy.height());
+      document.getElementById("info").textContent = `${indy.score()} points · ${indy.line_count()} lines${indy.is_over() ? " · press a key for a new game" : ""}`;
+    });
+  </script>
+</body>
+</html>

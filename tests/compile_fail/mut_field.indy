@@ -1,0 +1,5 @@
+struct P
+  mut x: i32
+
+fn main()
+  print(P(1))

@@ -2,67 +2,51 @@
 <html lang="en">
 <head>
   <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Indy bounce</title>
-  <style>
-    body {
-      font-family: system-ui, sans-serif;
-      margin: 1.5rem;
-      background: #0a0e16;
-      color: #dbe4f0;
-    }
-    canvas {
-      display: block;
-      margin-top: 1rem;
-      border: 1px solid #2a3548;
-      border-radius: 8px;
-      background: #0b1220;
-    }
-  </style>
+  <link rel="stylesheet" href="./stage.css" />
 </head>
 <body>
-  <h1>Indy bounce</h1>
-  <p>Physics step in Indy · draw loop in JS · page compiles <code>.indy</code> live</p>
-  <canvas id="c" width="320" height="200"></canvas>
-
+  <canvas id="c" class="full"></canvas>
+  <div class="words">
+    <h1>Bounce</h1>
+    <p>Indy says where the ball goes next, and the page draws it. Click to throw it from there.</p>
+  </div>
   <script type="module">
-    import { compile, instantiateIndy } from "../../src/indy.js";
+    import { load } from "./stage.js";
 
-    const source =
-      globalThis.__INDY_SOURCE__ ??
-      (await fetch(new URL("./web_bounce.indy", import.meta.url)).then((r) => r.text()));
-
-    const { bytes, neededEnv } = compile(source);
-    const instance = await instantiateIndy(bytes, console.log, neededEnv);
-    const { next_v, next_p } = instance.exports;
-
+    const { next_v, next_p } = await load("web_bounce");
     const canvas = document.getElementById("c");
     const ctx = canvas.getContext("2d");
-    let x = 40;
-    let y = 30;
-    let vx = 3;
-    let vy = 2;
-    const loX = 8;
-    const hiX = canvas.width - 8;
-    const loY = 8;
-    const hiY = canvas.height - 8;
+    const R = 14;
+    let [x, y, vx, vy] = [40, 30, 5, 4];
 
-    function frame() {
-      vx = next_v(x, vx, loX, hiX);
-      x = next_p(x, vx, loX, hiX);
-      vy = next_v(y, vy, loY, hiY);
-      y = next_p(y, vy, loY, hiY);
+    function resize() {
+      canvas.width = innerWidth;
+      canvas.height = innerHeight;
+    }
+    resize();
+    addEventListener("resize", resize);
+    canvas.addEventListener("pointerdown", (e) => {
+      [x, y] = [e.clientX, e.clientY];
+      [vx, vy] = [3 + Math.random() * 8, -3 - Math.random() * 8].map(Math.round);
+    });
 
-      ctx.fillStyle = "#0b1220";
-      ctx.fillRect(0, 0, canvas.width, canvas.height);
-      ctx.beginPath();
-      ctx.arc(x, y, 8, 0, Math.PI * 2);
+    requestAnimationFrame(function frame() {
+      const { width, height } = canvas;
+      vx = next_v(x, vx, R, width - R);
+      x = next_p(x, vx, R, width - R);
+      vy = next_v(y, vy, R, height - R);
+      y = next_p(y, vy, R, height - R);
+      // The last frames fade away behind the ball.
+      ctx.fillStyle = "#0b0e1322";
+      ctx.fillRect(0, 0, width, height);
       ctx.fillStyle = "#6ee7b7";
+      ctx.beginPath();
+      ctx.arc(x, y, R, 0, Math.PI * 2);
       ctx.fill();
       requestAnimationFrame(frame);
-    }
-
-    console.log("compiled", bytes.length, "B · env", neededEnv);
-    requestAnimationFrame(frame);
+    });
   </script>
 </body>
 </html>

@@ -2,57 +2,31 @@
 <html lang="en">
 <head>
   <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Indy counter</title>
-  <style>
-    body {
-      font-family: Georgia, serif;
-      margin: 2.5rem;
-      background: #1a1520;
-      color: #f4eef8;
-    }
-    button {
-      font: inherit;
-      margin-right: 0.5rem;
-      padding: 0.5rem 0.9rem;
-      cursor: pointer;
-    }
-    #value {
-      font-size: 2rem;
-      color: #c4a1ff;
-    }
-  </style>
+  <link rel="stylesheet" href="./stage.css" />
+  <style>.value output { font-size: 3rem; }</style>
 </head>
 <body>
-  <h1>Counter</h1>
-  <p>Value: <strong id="value">0</strong></p>
-  <button type="button" id="inc">+1 via Indy</button>
-  <button type="button" id="inc5">+5 via Indy</button>
-
+  <main>
+    <h1>Counter</h1>
+    <p>Each button calls <code>add</code>, which the Indy program exports.</p>
+    <p class="value"><output id="value">0</output></p>
+    <button id="one">+1</button>
+    <button id="five">+5</button>
+  </main>
   <script type="module">
-    import { compile, instantiateIndy } from "../../src/indy.js";
+    import { load } from "./stage.js";
 
-    const source =
-      globalThis.__INDY_SOURCE__ ??
-      (await fetch(new URL("./web_counter.indy", import.meta.url)).then((r) => r.text()));
-
-    const { bytes, neededEnv } = compile(source);
-    const instance = await instantiateIndy(bytes, console.log, neededEnv);
-
-    let n = 0;
+    const indy = await load("web_counter");
     const value = document.getElementById("value");
-    function show() {
-      value.textContent = String(n);
+    let n = 0;
+    function add(k) {
+      n = indy.add(n, k);
+      value.textContent = n;
     }
-    document.getElementById("inc").addEventListener("click", () => {
-      n = instance.exports.add(n, 1);
-      show();
-    });
-    document.getElementById("inc5").addEventListener("click", () => {
-      n = instance.exports.add(n, 5);
-      show();
-    });
-    show();
-    console.log("compiled", bytes.length, "B · env", neededEnv);
+    document.getElementById("one").addEventListener("click", () => add(1));
+    document.getElementById("five").addEventListener("click", () => add(5));
   </script>
 </body>
 </html>

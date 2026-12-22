@@ -1,0 +1,245 @@
+# A maze to walk through, drawn the way the first 3D games were: one ray
+# for each column of the screen finds the wall there, and its distance says
+# how tall to draw it. Find every gem.
+
+memory 1..64
+
+const SIZE = 21            # cells each way; the maze digs the odd ones
+const GEMS = 8
+const REACH = 0.25         # how close to a wall you can stand
+const VIEW = 0.66          # half the width of what you see, one step ahead
+
+struct Spot
+  x: f64
+  y: f64
+
+fn Spot.add(self, b: Spot) -> Spot => Spot(self.x + b.x, self.y + b.y)
+fn Spot.sub(self, b: Spot) -> Spot => Spot(self.x - b.x, self.y - b.y)
+fn Spot.by(self, k: f64) -> Spot => Spot(self.x * k, self.y * k)
+fn Spot.len2(self) -> f64 => self.x * self.x + self.y * self.y
+
+enum Cell
+  Open
+  Wall(kind: i32)
+
+# What a ray found: how far away, which kind of wall, where on it from 0
+# to 1, and whether it is one of the darker sides.
+struct Sight
+  far: f64
+  kind: i32
+  along: f64
+  dark: bool
+
+mut width: i32 = 0
+mut height: i32 = 0
+mut cells: List[Cell] = List()
+mut gems: List[Spot] = List()
+mut me: Spot = Spot(1.5, 1.5)
+mut angle: f64 = 0.0
+mut time: f64 = 0.0
+mut seed: u32 = 1
+
+fn random(n: i32) -> i32
+  seed ^= seed << 13
+  seed ^= seed >> 17
+  seed ^= seed << 5
+  i32(seed % u32(n))
+
+fn cell(x: i32, y: i32) -> Cell
+  if x < 0 or y < 0 or x >= SIZE or y >= SIZE then Cell.Wall(0) else cells[y * SIZE + x]
+
+export fn new_maze(with: u32)
+  seed = with | 1
+  cells = List()
+  for i in 0..SIZE * SIZE
+    cells.push(Cell.Wall((i % SIZE / 7 + i / SIZE / 7) % 3))
+  # Dig from a cell to one two steps away that is still wall, and back up
+  # when there is none.
+  let path = [(1, 1)].to_list()
+  cells[SIZE + 1] = Cell.Open
+  while let [.., (x, y)] = path
+    let ways = [(2, 0), (-2, 0), (0, 2), (0, -2)].to_list().filter(fn(d) => can_dig(x + d.0, y + d.1))
+    if ways.len == 0
+      path.pop()
+      continue
+    let (dx, dy) = ways[random(ways.len)]
+    cells[(y + dy / 2) * SIZE + x + dx / 2] = Cell.Open
+    cells[(y + dy) * SIZE + x + dx] = Cell.Open
+    path.push((x + dx, y + dy))
+  # A few more openings, so that there is more than one way around.
+  for _ in 0..SIZE
+    let (x, y) = (1 + random(SIZE - 2), 1 + random(SIZE - 2))
+    if (x + y) % 2 == 1
+      cells[y * SIZE + x] = Cell.Open
+  gems = List()
+  while gems.len < GEMS
+    let at = Spot(f64(random(SIZE / 2) * 2) + 1.5, f64(random(SIZE / 2) * 2) + 1.5)
+    if (at - Spot(1.5, 1.5)).len2() > 9.0 and not gems.any(fn(g) => (g - at).len2() < 1.0)
+      gems.push(at)
+  me = Spot(1.5, 1.5)
+  angle = if cell(2, 1) is Open then 0.0 else PI / 2.0
+
+fn can_dig(x: i32, y: i32) -> bool
+  x > 0 and y > 0 and x < SIZE and y < SIZE and cell(x, y) is Wall
+
+export fn gems_left() -> i32 => gems.len
+export fn image_offset() -> i32 => width * 8
+
+export fn resize(w: i32, h: i32)
+  width = w
+  height = h
+  let pages = (image_offset() + w * h * 4 + 65535) / 65536
+  if pages > memory_size()
+    memory_grow(pages - memory_size())
+
+fn blocked(x: f64, y: f64) -> bool
+  for (dx, dy) in [(-REACH, -REACH), (REACH, -REACH), (-REACH, REACH), (REACH, REACH)]
+    if cell(i32(floor(x + dx)), i32(floor(y + dy))) is Wall
+      return true
+  false
+
+# Moves and turns: ahead and right are from -1 to 1.
+export fn walk(ahead: f64, right: f64, turn: f64, seconds: f64)
+  time += seconds
+  angle += turn
+  let way = Spot(cos(angle), sin(angle))
+  let step = (way.by(ahead) + Spot(-way.y, way.x).by(right)).by(seconds * 3.0)
+  # One direction at a time, so that you slide along a wall.
+  if not blocked(me.x + step.x, me.y)
+    me = Spot(..me, x: me.x + step.x)
+  if not blocked(me.x, me.y + step.y)
+    me = Spot(..me, y: me.y + step.y)
+  gems.retain(fn(g) => (g - me).len2() > 0.2)
+
+# From one grid line to the next, whichever way is nearer, until a wall.
+fn look(way: Spot) -> Sight
+  let (gap_x, gap_y) = (abs(1.0 / way.x), abs(1.0 / way.y))
+  let (step_x, step_y) = (if way.x < 0.0 then -1 else 1, if way.y < 0.0 then -1 else 1)
+  mut (x, y) = (i32(me.x), i32(me.y))
+  mut next_x = gap_x * (if way.x < 0.0 then me.x - f64(x) else f64(x) + 1.0 - me.x)
+  mut next_y = gap_y * (if way.y < 0.0 then me.y - f64(y) else f64(y) + 1.0 - me.y)
+  while true
+    let sideways = next_x < next_y
+    let far = min(next_x, next_y)
+    if sideways
+      next_x += gap_x
+      x += step_x
+    else
+      next_y += gap_y
+      y += step_y
+    if let Wall(kind) = cell(x, y)
+      let hit = if sideways then me.y + far * way.y else me.x + far * way.x
+      return Sight(far, kind, hit - floor(hit), sideways)
+
+# The brightness of a wall's stones at a point on it, from 0 to 1.
+fn stone(kind: i32, u: f64, v: f64) -> f64
+  let (across, down) = match kind
+    0 => (4.0, 8.0)
+    1 => (2.0, 4.0)
+    _ => (3.0, 3.0)
+  let row = floor(v * down)
+  # Every other row starts half a stone further.
+  let x = u * across + (if i32(row) % 2 == 0 then 0.0 else 0.5)
+  let (fx, fy) = (x - floor(x), v * down - row)
+  let edge = min(min(fx, 1.0 - fx) / across, min(fy, 1.0 - fy) / down) * 40.0
+  let shade = f64(hash(i32(floor(x)) % i32(across) * 31 + i32(row) * 7 + kind) & 63) / 255.0
+  clamp(edge, 0.35, 1.0) - shade
+
+fn put(image: view_u8, at: i32, light: f64, color: (f64, f64, f64))
+  let k = min(light, 1.0) * 255.0
+  image[at] = u32(k * color.0)
+  image[at + 1] = u32(k * color.1)
+  image[at + 2] = u32(k * color.2)
+  image[at + 3] = 255
+
+export fn draw()
+  let image = view_u8(image_offset())
+  let depth = view_f64(0)
+  let ahead = Spot(cos(angle), sin(angle))
+  let aspect = f64(width) / f64(height)
+  let side = Spot(-ahead.y, ahead.x).by(VIEW * aspect / 1.6)
+  let flicker = 1.0 + 0.06 * sin(time * 11.0) * sin(time * 7.3)
+  let tall = f64(height) * 0.9
+  for x in 0..width
+    let way = ahead + side.by(2.0 * (f64(x) + 0.5) / f64(width) - 1.0)
+    let sight = look(way)
+    depth[x] = sight.far
+    let wall = tall / sight.far
+    let top = (f64(height) - wall) / 2.0
+    let light = flicker * (if sight.dark then 0.75 else 1.0) / (1.0 + sight.far * sight.far * 0.09)
+    let color = match sight.kind
+      0 => (0.95, 0.62, 0.42)
+      1 => (0.55, 0.75, 0.95)
+      _ => (0.65, 0.9, 0.6)
+    for y in 0..height
+      let at = (y * width + x) * 4
+      let v = (f64(y) - top) / wall
+      if v >= 0.0 and v < 1.0
+        put(image, at, light * stone(sight.kind, sight.along, v), color)
+        continue
+      # The floor, or the ceiling: how far away it is follows from the row.
+      let far = tall / abs(2.0 * f64(y) - f64(height))
+      let there = me + way.by(far)
+      let square = (i32(floor(there.x * 2.0)) + i32(floor(there.y * 2.0))) % 2 == 0
+      let shine = flicker / (1.0 + far * far * 0.09)
+      if v < 0.0
+        put(image, at, shine * 0.25, (0.5, 0.5, 0.7))
+      else
+        put(image, at, shine * (if square then 0.42 else 0.32), (0.8, 0.75, 0.7))
+  for gem in gems.sorted_by(fn(a, b) => (b - me).len2() < (a - me).len2())
+    draw_gem(image, depth, gem, ahead, side)
+  draw_map(image)
+
+# A gem turns and floats in its cell. It is behind a wall in the columns
+# where the wall is nearer.
+fn draw_gem(image: view_u8, depth: view_f64, gem: Spot, ahead: Spot, side: Spot)
+  let to = gem - me
+  let far = to.x * ahead.x + to.y * ahead.y
+  if far < 0.1
+    return
+  let across = (to.x * side.x + to.y * side.y) / side.len2() / far
+  let size = f64(height) * 0.16 / far
+  let middle_x = (across + 1.0) * f64(width) / 2.0
+  let middle_y = f64(height) / 2.0 + size * (0.8 + 0.25 * sin(time * 2.0 + gem.x))
+  let turned = 0.45 + 0.35 * abs(cos(time * 1.5 + gem.y))
+  let light = 1.0 / (1.0 + far * far * 0.03)
+  for x in max(0, i32(middle_x - size))..min(width, i32(middle_x + size) + 1)
+    if depth[x] < far
+      continue
+    for y in max(0, i32(middle_y - size))..min(height, i32(middle_y + size) + 1)
+      let (u, v) = ((f64(x) - middle_x) / size / turned, (f64(y) - middle_y) / size)
+      if abs(u) + abs(v) < 1.0
+        let facet = if u < 0.0 then (if v < 0.0 then 1.0 else 0.65) elif v < 0.0 then 0.8 else 0.45
+        put(image, (y * width + x) * 4, light * facet, (0.45, 1.0, 0.85))
+
+# The maze from above, in a corner: walls, gems, and you.
+fn draw_map(image: view_u8)
+  let scale = max(2, min(width, height) / 90)
+  let left = width - SIZE * scale - 6
+  let square = fn(x: i32, y: i32, size: i32, color: (f64, f64, f64))
+    for j in y..y + size
+      for i in x..x + size
+        put(image, ((6 + j) * width + left + i) * 4, 1.0, color)
+  for y in 0..SIZE
+    for x in 0..SIZE
+      square(x * scale, y * scale, scale, if cell(x, y) is Wall then (0.35, 0.4, 0.5) else (0.05, 0.07, 0.1))
+  for g in gems
+    square(i32(g.x) * scale, i32(g.y) * scale, scale, (0.4, 1.0, 0.8))
+  square(i32(me.x * f64(scale)) - scale / 2, i32(me.y * f64(scale)) - scale / 2, scale, (1.0, 0.8, 0.3))
+
+test "every open cell can be reached"
+  for round in 1..6
+    new_maze(u32(round))
+    let seen = Set[i32]()
+    let next = [SIZE + 1].to_list()
+    while let at = next.try_pop()
+      if not (cells[at] is Wall or seen.has(at))
+        seen.add(at)
+        next.extend([at - 1, at + 1, at - SIZE, at + SIZE].to_list())
+    assert_eq(seen.len, cells.count(fn(c) => c is Open))
+    assert_eq(gems.len, GEMS)
+
+fn main()
+  new_maze(5)
+  for y in 0..SIZE
+    print((0..SIZE).map(fn(x) => if cell(x, y) is Wall then "██" else "  ").join(""))

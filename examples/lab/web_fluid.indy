@@ -1,0 +1,170 @@
+# A fluid that flows around the pointer. Each step carries the speed and
+# the ink along with the flow, then takes out what would press the fluid
+# together, so that it swirls instead (Jos Stam's "Stable Fluids").
+
+memory 1..256
+
+mut width: i32 = 0
+mut height: i32 = 0
+mut hue: f32 = 0.0
+
+# The numbers of a cell, each a sheet of f32s over the whole picture.
+const FLOW_X = 0
+const FLOW_Y = 1
+const PRESSURE = 2
+const SPREAD = 3
+const RED = 4
+const GREEN = 5
+const BLUE = 6
+const SPARE = 7
+const SHEETS = 8
+
+fn sheet(n: i32) -> view_f32 => view_f32(n * width * height * 4)
+
+export fn image_offset() -> i32 => SHEETS * width * height * 4
+
+export fn resize(w: i32, h: i32)
+  width = w
+  height = h
+  let pages = (w * h * (SHEETS + 1) * 4 + 65535) / 65536
+  if pages > memory_size()
+    memory_grow(pages - memory_size())
+  memory_fill(0, 0, image_offset())
+
+# The value of a sheet between its cells, from the four around the point.
+inline fn between(from: view_f32, x: f32, y: f32) -> f32
+  let cx = clamp(x, 0.5, f32(width) - 1.5)
+  let cy = clamp(y, 0.5, f32(height) - 1.5)
+  let (i, j) = (i32(cx), i32(cy))
+  let (s, t) = (cx - f32(i), cy - f32(j))
+  let at = j * width + i
+  let above = from[at] * (1.0 - s) + from[at + 1] * s
+  let below = from[at + width] * (1.0 - s) + from[at + width + 1] * s
+  above * (1.0 - t) + below * t
+
+# What is in each cell now was, a moment ago, upstream of it.
+fn carry(n: i32, seconds: f32, keep: f32)
+  let (vx, vy) = (sheet(FLOW_X), sheet(FLOW_Y))
+  let (now, before) = (sheet(n), sheet(SPARE))
+  memory_copy(SPARE * width * height * 4, n * width * height * 4, width * height * 4)
+  for y in 0..height
+    for x in 0..width
+      let at = y * width + x
+      now[at] = between(before, f32(x) - vx[at] * seconds, f32(y) - vy[at] * seconds) * keep
+
+fn carry_flow(seconds: f32)
+  let size = width * height * 4
+  # Both parts move by the flow as it was, which the pressure sheets hold meanwhile.
+  memory_copy(PRESSURE * size, FLOW_X * size, size)
+  memory_copy(SPREAD * size, FLOW_Y * size, size)
+  let (vx, vy) = (sheet(FLOW_X), sheet(FLOW_Y))
+  let (ox, oy) = (sheet(PRESSURE), sheet(SPREAD))
+  for y in 0..height
+    for x in 0..width
+      let at = y * width + x
+      let bx = f32(x) - ox[at] * seconds
+      let by = f32(y) - oy[at] * seconds
+      vx[at] = between(ox, bx, by) * 0.999
+      vy[at] = between(oy, bx, by) * 0.999
+
+# The pressure that would push each cell's extra fluid out, and the flow without it.
+fn balance(rounds: i32)
+  let (vx, vy) = (sheet(FLOW_X), sheet(FLOW_Y))
+  let (p, spread) = (sheet(PRESSURE), sheet(SPREAD))
+  memory_fill(PRESSURE * width * height * 4, 0, width * height * 4)
+  walls()
+  for y in 1..height - 1
+    for x in 1..width - 1
+      let at = y * width + x
+      spread[at] = (vx[at + 1] - vx[at - 1] + vy[at + width] - vy[at - width]) * 0.5
+  for _ in 0..rounds
+    for y in 1..height - 1
+      for x in 1..width - 1
+        let at = y * width + x
+        # Each round uses the values this round already has, and goes a bit too far on purpose.
+        let better = (p[at - 1] + p[at + 1] + p[at - width] + p[at + width] - spread[at]) * 0.25
+        p[at] += (better - p[at]) * 1.7
+  for y in 1..height - 1
+    for x in 1..width - 1
+      let at = y * width + x
+      vx[at] -= (p[at + 1] - p[at - 1]) * 0.5
+      vy[at] -= (p[at + width] - p[at - width]) * 0.5
+
+fn walls()
+  let (vx, vy) = (sheet(FLOW_X), sheet(FLOW_Y))
+  for x in 0..width
+    vy[x] = 0.0
+    vy[(height - 1) * width + x] = 0.0
+  for y in 0..height
+    vx[y * width] = 0.0
+    vx[y * width + width - 1] = 0.0
+
+# One of the three parts of a color of the rainbow.
+fn part(turn: f32) -> f32 => 0.5 + 0.5 * cos((hue + turn) * 6.2832)
+
+# Pushes the fluid at a place from 0 to 1 each way, and adds ink there.
+export fn stir(x: f32, y: f32, push_x: f32, push_y: f32)
+  let (px, py) = (x * f32(width), y * f32(height))
+  let reach = f32(min(width, height)) * 0.055
+  let (vx, vy) = (sheet(FLOW_X), sheet(FLOW_Y))
+  let inks = [(RED, part(0.0)), (GREEN, part(0.33)), (BLUE, part(0.67))]
+  hue += 0.004
+  let r = i32(reach * 3.0)
+  for j in max(1, i32(py) - r)..min(height - 1, i32(py) + r)
+    for i in max(1, i32(px) - r)..min(width - 1, i32(px) + r)
+      let (dx, dy) = (f32(i) - px, f32(j) - py)
+      let much = exp(-(dx * dx + dy * dy) / (reach * reach))
+      let at = j * width + i
+      vx[at] += push_x * f32(width) * much
+      vy[at] += push_y * f32(height) * much
+      for (ink, k) in inks
+        sheet(ink)[at] += k * much * 0.35
+
+export fn step(seconds: f32)
+  carry_flow(seconds)
+  balance(24)
+  for ink in [RED, GREEN, BLUE]
+    carry(ink, seconds, 0.992)
+  paint()
+
+fn paint()
+  let image = view_u8(image_offset())
+  let (r, g, b) = (sheet(RED), sheet(GREEN), sheet(BLUE))
+  for at in 0..width * height
+    image[at * 4] = byte(r[at])
+    image[at * 4 + 1] = byte(g[at])
+    image[at * 4 + 2] = byte(b[at])
+    image[at * 4 + 3] = 255
+
+# Thick ink glows toward white, and never goes past it.
+fn byte(ink: f32) -> u32 => u32(255.0 * ink / (ink + 0.45))
+
+test "ink moves with the flow and none appears"
+  resize(64, 64)
+  stir(0.3, 0.5, 0.5, 0.0)
+  let red = sheet(RED)
+  let middle = fn() -> f32
+    mut (sum, weighted): (f32, f32) = (0.0, 0.0)
+    for at in 0..64 * 64
+      sum += red[at]
+      weighted += red[at] * f32(at % 64)
+    weighted / sum
+  let before = middle()
+  for _ in 0..20
+    step(0.016)
+  assert(middle() > before + 1.0, "the ink went right, from \{before} to \{middle()}")
+  for at in 0..64 * 64
+    assert(red[at] >= 0.0 and red[at] < 1.0)
+
+fn main()
+  resize(64, 24)
+  stir(0.2, 0.5, 0.8, 0.1)
+  for _ in 0..30
+    step(0.016)
+  for y in 0..height by 2
+    print((0..width).map(fn(x) => letter(y * width + x)).join(""))
+
+fn letter(at: i32) -> string
+  let ink = sheet(RED)[at] + sheet(GREEN)[at] + sheet(BLUE)[at]
+  let i = i32(min(ink * 40.0, 9.0))
+  " .:-=+*#%@"[i..i + 1]

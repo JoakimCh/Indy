@@ -1,1 +1,1 @@
-expects scratch.slice_f32, got slice_f32
+parameter 's' is scratch.slice_f32, got slice_f32

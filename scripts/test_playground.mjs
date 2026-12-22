@@ -117,7 +117,7 @@ try {
   // A warning shows without stopping anything.
   indy.value = "fn main()\n  1 + 1\n  print(7)\n";
   $("btn-run").click();
-  await until(() => /Ran main/.test($("global-status").textContent), "the run with a warning");
+  await until(() => /Ran in/.test($("global-status").textContent), "the run with a warning");
   assert.equal(out.textContent, "7");
   assert.match($("indy-error").textContent, /^2:5: warning: this value is not used/);
 

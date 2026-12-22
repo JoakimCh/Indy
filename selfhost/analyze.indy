@@ -46,6 +46,8 @@ pub struct VarInfo
   # Held as a nullable reference until its init runs, and checked on read.
   store_type: Type? = null
   non_null_read: bool = false
+  # A let: only its start sets it.
+  fixed: bool = false
 
 pub struct MemInfo
   name: string
@@ -528,7 +530,7 @@ fn Analysis.runtime_inits(self, program: Program, folding: ConstFolding) -> Runt
       r.inferred[i] = tuple_of_consts(v, folding)
       if r.inferred[i] == null
         let short = short_of(v.short_name, v.name)
-        self.fail("write the type of '\{short}', which starts from a computed value: mut \{short}: Type = ...", v.span)
+        self.fail("write the type of '\{short}', which starts from a computed value: \{if v.fixed then "let" else "mut"} \{short}: Type = ...", v.span)
         return r
     let target = if v.global_ns then Expr.GlobalRef(v.short_name, v.span) else Expr.Ident(short_of(v.short_name, v.name), null, v.span)
     let name = "$init.\{count}"
@@ -999,7 +1001,8 @@ fn Analysis.add_vars(self, program: Program, folding: ConstFolding, runtime: Run
     if v.global_ns and is_reserved_global(v.short_name)
       self.fail("'\{v.short_name}' is reserved", v.span)
     let literal = if let Some((_, node)) = folded then self.literal_init(node, t, v.span) else zero_init(t)
-    let rec = VarInfo(v.gid, v.short_name, t, true, v.is_pub, v.global_ns, v.module_name, literal)
+    let rec = VarInfo(v.gid, v.short_name, t, not v.fixed or folded == null, v.is_pub, v.global_ns, v.module_name, literal)
+    rec.fixed = v.fixed
     if folded == null and is_non_null_ref(t)
       rec.store_type = as_nullable(t)
       rec.non_null_read = true

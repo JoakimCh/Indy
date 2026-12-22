@@ -47,7 +47,7 @@ fn look_at(items: Items, ctx: Ctx, items_too: bool)
       s.unused("const", c.name, c.span, ctx)
   for v in items.vars
     if not (v.is_pub or v.global_ns)
-      s.unused("mut", v.name, v.span, ctx)
+      s.unused(if v.fixed then "let" else "mut", v.name, v.span, ctx)
   for i in items.imports
     if i.all
       continue

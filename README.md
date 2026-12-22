@@ -2,9 +2,9 @@
 
 Indy is a programming language that compiles to WebAssembly. It reads like a small, tidy script, checks types before it runs, and makes modules that a web page loads with a small runtime and no npm packages. Use it for simulations, games, tools and pages.
 
-**[Open the playground](https://joakimch.github.io/Indy/playground/)** · [tutorial](docs/TUTORIAL.md) · [language guide](docs/LANGUAGE.md) · [examples](https://joakimch.github.io/Indy/examples/) · [swarm](https://joakimch.github.io/Indy/examples/lab/web_swarm.html) · [particles](https://joakimch.github.io/Indy/playground/?e=web_particles) · [spectrum](https://joakimch.github.io/Indy/playground/?e=web_spectrum)
+**[Open the playground](https://joakimch.github.io/Indy/playground/)** · [tutorial](docs/TUTORIAL.md) · [language guide](docs/LANGUAGE.md) · [examples](https://joakimch.github.io/Indy/examples/) · [swarm](https://joakimch.github.io/Indy/examples/lab/web_swarm.html) · [path tracer](https://joakimch.github.io/Indy/playground/?e=web_tracer) · [maze](https://joakimch.github.io/Indy/playground/?e=web_maze) · [fluid](https://joakimch.github.io/Indy/playground/?e=web_fluid) · [spectrum](https://joakimch.github.io/Indy/playground/?e=web_spectrum)
 
-![Indy playground running the particles example](docs/images/playground-particles.png)
+![The Indy playground running a path tracer](docs/images/playground.png)
 
 Status: **experimental**. The language still changes.
 

@@ -1,0 +1,196 @@
+# A path tracer: light bounces between spheres until it finds the sky or a
+# lamp. Each call to sample() adds one more ray to every pixel, so the
+# picture starts noisy and gets clearer while you watch.
+
+memory 1..64
+
+struct Vec
+  x: f64
+  y: f64
+  z: f64
+
+fn Vec.add(self, b: Vec) -> Vec => Vec(self.x + b.x, self.y + b.y, self.z + b.z)
+fn Vec.sub(self, b: Vec) -> Vec => Vec(self.x - b.x, self.y - b.y, self.z - b.z)
+fn Vec.mul(self, b: Vec) -> Vec => Vec(self.x * b.x, self.y * b.y, self.z * b.z)
+fn Vec.by(self, k: f64) -> Vec => Vec(self.x * k, self.y * k, self.z * k)
+fn Vec.dot(self, b: Vec) -> f64 => self.x * b.x + self.y * b.y + self.z * b.z
+fn Vec.unit(self) -> Vec => self.by(1.0 / sqrt(self.dot(self)))
+fn Vec.cross(self, b: Vec) -> Vec
+  Vec(self.y * b.z - self.z * b.y, self.z * b.x - self.x * b.z, self.x * b.y - self.y * b.x)
+
+enum Surface
+  Matte
+  Metal(blur: f64)
+  Glass
+  Lamp
+
+struct Ball
+  center: Vec
+  radius: f64
+  color: Vec
+  surface: Surface = Surface.Matte
+
+const GLASS = 1.5          # how much glass bends light
+const NEAR = 0.0001        # a ray does not hit the surface it leaves
+const BOUNCES = 8
+
+mut width: i32 = 0
+mut height: i32 = 0
+mut samples: i32 = 0
+mut turn: f64 = 0.6
+mut tilt: f64 = 0.25
+mut distance: f64 = 7.0
+let balls: List[Ball] = scene()
+mut seed: u32 = 1
+
+fn random() -> f64
+  seed ^= seed << 13
+  seed ^= seed >> 17
+  seed ^= seed << 5
+  f64(seed) / 4294967296.0
+
+# A direction with every way equally likely.
+fn anywhere() -> Vec
+  let z = random() * 2.0 - 1.0
+  let a = random() * 2.0 * PI
+  let r = sqrt(1.0 - z * z)
+  Vec(r * cos(a), r * sin(a), z)
+
+fn scene() -> List[Ball]
+  let all = [
+    Ball(Vec(0.0, -1000.0, 0.0), 1000.0, Vec(0.55, 0.55, 0.6)),
+    Ball(Vec(0.0, 1.0, 0.0), 1.0, Vec(1.0, 1.0, 1.0), Surface.Glass),
+    Ball(Vec(-2.2, 1.0, -0.6), 1.0, Vec(0.95, 0.75, 0.45), Surface.Metal(0.05)),
+    Ball(Vec(2.2, 1.0, -0.6), 1.0, Vec(0.25, 0.7, 0.55)),
+    Ball(Vec(0.0, 5.5, -3.0), 1.4, Vec(9.0, 7.5, 5.5), Surface.Lamp),
+  ].to_list()
+  # A ring of small ones, each its own color.
+  for i in 0..14
+    let a = f64(i) / 14.0 * 2.0 * PI
+    let color = Vec(0.5 + 0.45 * cos(a), 0.5 + 0.45 * cos(a + 2.1), 0.5 + 0.45 * cos(a + 4.2))
+    let surface = match i % 3
+      0 => Surface.Metal(0.3)
+      1 => Surface.Matte
+      _ => if i == 5 then Surface.Lamp else Surface.Glass
+    all.push(Ball(Vec(3.6 * cos(a), 0.32, 3.6 * sin(a)), 0.32, color, surface))
+  all
+
+# How far along the ray the ball is, if it is in the way.
+fn Ball.hit(self, from: Vec, way: Vec, limit: f64) -> f64?
+  let to = self.center - from
+  let middle = to.dot(way)
+  let inside = middle * middle - to.dot(to) + self.radius * self.radius
+  if inside < 0.0
+    return null
+  let half = sqrt(inside)
+  for t in [middle - half, middle + half]
+    if t > NEAR and t < limit
+      return t
+  null
+
+fn reflect(way: Vec, normal: Vec) -> Vec => way - normal.by(2.0 * way.dot(normal))
+
+# Through glass, or off it: more of the light turns back at a flat angle.
+fn through_glass(way: Vec, normal: Vec) -> Vec
+  let entering = way.dot(normal) < 0.0
+  let n = if entering then normal else normal.by(-1.0)
+  let ratio = if entering then 1.0 / GLASS else GLASS
+  let straight = -way.dot(n)
+  let k = 1.0 - ratio * ratio * (1.0 - straight * straight)
+  let base = (1.0 - GLASS) / (1.0 + GLASS)
+  let mirrored = base * base + (1.0 - base * base) * (1.0 - straight) ** 5.0
+  if k < 0.0 or random() < mirrored
+    return reflect(way, n)
+  (way.by(ratio) + n.by(ratio * straight - sqrt(k))).unit()
+
+fn sky(way: Vec) -> Vec
+  let t = 0.5 * (way.y + 1.0)
+  Vec(0.32, 0.3, 0.38).by(1.0 - t) + Vec(0.08, 0.14, 0.32).by(t)
+
+# The light that comes from this way.
+fn trace(from: Vec, way: Vec) -> Vec
+  mut at = from
+  mut to = way
+  mut left = Vec(1.0, 1.0, 1.0)
+  for _ in 0..BOUNCES
+    mut nearest = 1.0e9
+    mut found: Ball? = null
+    for ball in balls
+      if let t = ball.hit(at, to, nearest)
+        nearest = t
+        found = ball
+    let ball = found else return left * sky(to)
+    at = at + to.by(nearest)
+    let normal = (at - ball.center).by(1.0 / ball.radius)
+    left = left * ball.color
+    match ball.surface
+      Lamp => return left
+      Matte => to = (normal + anywhere().by(0.999)).unit()
+      Metal(blur) => to = (reflect(to, normal) + anywhere().by(blur)).unit()
+      Glass => to = through_glass(to, normal)
+  Vec(0.0, 0.0, 0.0)
+
+# The sums of the samples so far, three to a pixel, and after them the image.
+fn sums() -> view_f32 => view_f32(0)
+fn image_at() -> i32 => width * height * 12
+
+export fn image_offset() -> i32 => image_at()
+export fn sample_count() -> i32 => samples
+
+export fn resize(w: i32, h: i32)
+  width = w
+  height = h
+  let pages = (w * h * 16 + 65535) / 65536
+  if pages > memory_size()
+    memory_grow(pages - memory_size())
+  restart()
+
+fn restart()
+  samples = 0
+  memory_fill(0, 0, width * height * 12)
+
+export fn look(right: f64, up: f64, closer: f64)
+  turn += right
+  tilt = clamp(tilt + up, 0.03, 1.5)
+  distance = clamp(distance * closer, 3.0, 25.0)
+  restart()
+
+export fn sample()
+  let target = Vec(0.0, 0.8, 0.0)
+  let eye = target + Vec(cos(turn) * cos(tilt), sin(tilt), sin(turn) * cos(tilt)).by(distance)
+  let ahead = (target - eye).unit()
+  let right = ahead.cross(Vec(0.0, 1.0, 0.0)).unit()
+  let up = right.cross(ahead)
+  let zoom = 0.45 / f64(height) * 2.0
+  let sum = sums()
+  let image = view_u8(image_at())
+  samples += 1
+  seed = u32(samples) * 2654435761 | 1
+  mut i = 0
+  for y in 0..height
+    for x in 0..width
+      let across = (f64(x) + random() - f64(width) / 2.0) * zoom
+      let down = (f64(y) + random() - f64(height) / 2.0) * zoom
+      let light = trace(eye, (ahead + right.by(across) - up.by(down)).unit())
+      for part, k in [light.x, light.y, light.z]
+        sum[i * 3 + part] += f32(k)
+        # Brighter than white fades to white, and the eye sees dark steps best.
+        let mean = f64(sum[i * 3 + part]) / f64(samples)
+        image[i * 4 + part] = i32(min(sqrt(mean / (mean + 0.6) * 1.3), 1.0) * 255.0)
+      image[i * 4 + 3] = 255
+      i += 1
+
+fn main()
+  resize(48, 24)
+  for _ in 0..8
+    sample()
+  # The same picture, in letters.
+  let image = view_u8(image_at())
+  for y in 0..height
+    mut line = ""
+    for x in 0..width
+      let o = (y * width + x) * 4
+      let light = (image[o] + image[o + 1] + image[o + 2]) / 3
+      let step = i32(light * 9 / 255)
+      line += " .:-=+*#%@"[step..step + 1]
+    print(line)

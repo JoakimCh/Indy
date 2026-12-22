@@ -49,15 +49,17 @@ pub fn Env.check_match(self, node: Node) -> Type
     same_names(arm, subject, ctx)
     if let guard = arm.a
       self.with_pattern(arm, subject, fn(e: Env) => e.check_guard(guard))
-  warn_of_dead_arms(node.arms(), subject, ctx)
+  warn_of_dead_arms(node, subject, ctx)
   subject
 
 # if let x = m.get(k): a Map's get is for a key that is there.
 pub fn Env.find_hint(self, e: Node) -> string
   if type_name(self.type_of(e)).starts_with("Result[")
     return "; name what a Result holds: let Ok(x) = ... or let Err(e) = ..."
-  if e.kind != K.Call or e.callee().kind != K.Member or e.callee().name != "get"
+  if e.kind != K.Call or e.callee().kind != K.Member or e.callee().name not in ["get", "pop"]
     return ""
+  if e.callee().name == "pop"
+    return if type_name(self.type_of(e.callee().object())).starts_with("List[") then "; .try_pop() gives one, and .pop() stops the program when the list is empty" else ""
   if type_name(self.type_of(e.callee().object())).starts_with("Map[") then "; .find(key) gives one, and .get(key) stops the program when the key is missing" else ""
 
 # The patterns of an arm that has several name the same values, of the same
@@ -87,11 +89,16 @@ fn missing_name(name: string, p: Node, arm: Node)
 
 # An arm whose every pattern an arm before it takes, or after arms that
 # leave nothing.
-fn warn_of_dead_arms(arms: List[Node], subject: Type, ctx: Ctx)
+fn warn_of_dead_arms(node: Node, subject: Type, ctx: Ctx)
+  let arms = node.list
   let end = first_dead_arm(arms, subject, ctx)
   let taken = Set[string]()
   for i, arm in arms
     if i == end
+      # if let (a, b) = t: the arm for the rest is not one anyone wrote.
+      if arm.span == node.span and arm.list.all(fn(p) => is_catch_all(p))
+        ctx.warn("this pattern fits every \{type_name(subject)}, so there is nothing to test: write let ... = on a line of its own", node.span)
+        return
       ctx.warn("this arm is never reached: the ones before it cover every \{type_name(subject)}", arm.span)
       return
     for p in arm.list
@@ -246,6 +253,8 @@ fn check_variant_pattern(p: Node, subject: Type, ctx: Ctx, span: Span)
     if v.name == name and found == null
       found = v
   let variant = found else
+    if p.flag2 and def.short_name.starts_with("Result")
+      err("if let expects an Option or a nullable value, got \{type_name(subject)}; name what a Result holds: let Ok(x) = ... or let Err(e) = ...", at)
     if name in ["Some", "None"]
       err("this is a \{def.short_name}, which is never missing: match it without \{name}", at)
     err("\{def.short_name} has no variant '\{name}'. It has \{names.join(", ")}.", at)
@@ -797,7 +806,7 @@ fn accepts(f: FuncInfo, t: Type) -> bool
 
 # Width and result of a generic number builtin (rotl, clz, min, abs...)
 # or of select. The first value argument sets the width unless it is a
-# literal and the other one is wider.
+# literal and another one is wider.
 pub fn Env.int_op_types(self, expr: Node, f: FuncInfo, expected: Type?) -> IntOpTypes
   let name = f.name
   let select = f.builtin == "select"
@@ -820,8 +829,8 @@ pub fn Env.int_op_types(self, expr: Node, f: FuncInfo, expected: Type?) -> IntOp
   mut width = self.type_of(values[0], context)
   if not accepts(f, width)
     err("\{name} expects \{what}, got \{type_name(width)}", values[0].span)
-  if values.len == 2
-    let other = self.type_of(values[1], width)
+  for value in values[1..]
+    let other = self.type_of(value, width)
     if (width == Type.I32 and is_int(other) and other != Type.I32) or (width == Type.F64 and other == Type.F32)
       width = self.type_of(values[0], other)
     if not type_equals(width, other)

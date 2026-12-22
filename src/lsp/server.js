@@ -1,7 +1,8 @@
 /**
- * A language server for Indy, over stdio (the Language Server Protocol).
- *
- *   node scripts/indy.mjs lsp
+ * A language server for Indy (the Language Server Protocol). It takes and
+ * gives messages as objects, and runs anywhere: stdio.js connects it to an
+ * editor (node scripts/indy.mjs lsp), and playground/assist-worker.js to the
+ * playground's page.
  *
  * It gives editors:
  * - errors as you type, from the compiler itself;
@@ -15,9 +16,6 @@
  * - the parameters of the call being typed, and the types of let names;
  * - an outline of the file, and formatting (as indy fmt).
  */
-import { readFileSync, existsSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
 import { compile, format, outline, names, locals, callBefore, parameterRanges } from "../compiler/index.js";
 import { STD_SOURCE } from "../compiler/std.js";
 import { namedMemoryMethods } from "../compiler/memories.js";
@@ -111,9 +109,25 @@ function wordAt(text, line, character) {
   return { word, afterDot, qualifier, start, end };
 }
 
+/** Without files, a document stands alone: what it imports is not found. */
+const NO_FILES = {
+  pathOf: () => null,
+  uriOf: (path) => path,
+  beside: (path, name) => name,
+  exists: () => false,
+  read(path) {
+    throw new Error(`cannot read ${path}`);
+  },
+};
+
 export class IndyLanguageServer {
-  constructor(send) {
+  /**
+   * send(message) takes each answer and notice. files is how it reads what
+   * a document imports: see stdio.js.
+   */
+  constructor(send, files = NO_FILES) {
     this.send = send;
+    this.files = files;
     this.docs = new Map();
     this.symbols = new Map();
     this.timers = new Map();
@@ -131,9 +145,9 @@ export class IndyLanguageServer {
   }
 
   textOf(path) {
-    const uri = pathToFileURL(path).href;
+    const uri = this.files.uriOf(path);
     if (this.docs.has(uri)) return this.docs.get(uri);
-    return readFileSync(path, "utf8");
+    return this.files.read(path);
   }
 
   /** Symbols of a document and of the files it imports. */
@@ -147,12 +161,12 @@ export class IndyLanguageServer {
       const old = this.symbols.get(uri) ?? [];
       symbols.push(...old.filter((s) => !have.has(id(s)) && (s.uri === uri || !imports.length)));
     }
-    if (uri.startsWith("file:")) {
-      const dir = dirname(fileURLToPath(uri));
+    const here = this.files.pathOf(uri);
+    if (here) {
       for (const im of imports) {
-        const path = join(dir, `${im.name}.indy`);
+        const path = this.files.beside(here, `${im.name}.indy`);
         try {
-          const theirs = symbolsIn(this.textOf(path), pathToFileURL(path).href, `${im.alias}.`).symbols;
+          const theirs = symbolsIn(this.textOf(path), this.files.uriOf(path), `${im.alias}.`).symbols;
           symbols.push(...theirs);
           // from geo import area: area, without geo.
           for (const name of im.names) {
@@ -312,7 +326,7 @@ export class IndyLanguageServer {
       return [
         ...tokens.filter((t) => t.name === word && t.afterDot && t.qualifier === alias).map(at(uri)),
         ...(symbols.some((s) => s.name === word && s.uri === imported.uri && !s.member) ? topLevel(uri, text, word) : []),
-        ...topLevel(imported.uri, this.textOf(fileURLToPath(imported.uri)), word),
+        ...topLevel(imported.uri, this.textOf(this.files.pathOf(imported.uri)), word),
       ];
     }
 
@@ -415,7 +429,7 @@ export class IndyLanguageServer {
   check(uri) {
     const text = this.docs.get(uri);
     if (text === undefined) return;
-    const path = uri.startsWith("file:") ? fileURLToPath(uri) : null;
+    const path = this.files.pathOf(uri);
     const byUri = new Map([[uri, []]]);
     const typeInfo = [];
     try {
@@ -456,7 +470,7 @@ export class IndyLanguageServer {
       const line = Math.max(0, (span.line ?? 1) - 1);
       const col = Math.max(0, (span.col ?? 1) - 1);
       const end = Math.max(col + 1, (span.endCol ?? col + 2) - 1);
-      const errorUri = span.file && path && span.file !== path && existsSync(span.file) ? pathToFileURL(span.file).href : uri;
+      const errorUri = span.file && path && span.file !== path && this.files.exists(span.file) ? this.files.uriOf(span.file) : uri;
       const diagnostic = { range: { start: { line, character: col }, end: { line, character: end } }, severity: 1, source: "indy", message };
       if (errorUri === uri) byUri.get(uri).push(diagnostic);
       else {
@@ -497,9 +511,6 @@ export class IndyLanguageServer {
         return;
       case "shutdown":
         return reply(null);
-      case "exit":
-        process.exit(0);
-        return;
       case "textDocument/didOpen":
         this.docs.set(params.textDocument.uri, params.textDocument.text);
         this.check(params.textDocument.uri);
@@ -672,32 +683,4 @@ export class IndyLanguageServer {
         if (id !== undefined) this.send({ jsonrpc: "2.0", id, error: { code: -32601, message: `no method ${method}` } });
     }
   }
-}
-
-/** Runs the server on a pair of streams, as an editor starts it. */
-export function startServer(input = process.stdin, output = process.stdout) {
-  const server = new IndyLanguageServer((message) => {
-    const body = Buffer.from(JSON.stringify(message), "utf8");
-    output.write(`Content-Length: ${body.length}\r\n\r\n`);
-    output.write(body);
-  });
-  let buffer = Buffer.alloc(0);
-  input.on("data", (chunk) => {
-    buffer = Buffer.concat([buffer, chunk]);
-    for (;;) {
-      const headerEnd = buffer.indexOf("\r\n\r\n");
-      if (headerEnd < 0) return;
-      const header = buffer.subarray(0, headerEnd).toString("ascii");
-      const length = Number(/Content-Length: *(\d+)/i.exec(header)?.[1]);
-      if (buffer.length < headerEnd + 4 + length) return;
-      const body = buffer.subarray(headerEnd + 4, headerEnd + 4 + length).toString("utf8");
-      buffer = buffer.subarray(headerEnd + 4 + length);
-      try {
-        server.handle(JSON.parse(body));
-      } catch (error) {
-        process.stderr.write(`indy-lsp: ${error.stack ?? error}\n`);
-      }
-    }
-  });
-  return server;
 }

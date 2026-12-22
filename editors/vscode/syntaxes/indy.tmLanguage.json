@@ -14,9 +14,22 @@
   "repository": {
     "comment": { "name": "comment.line.number-sign.indy", "match": "#.*$" },
     "string": {
-      "name": "string.quoted.double.indy",
-      "begin": "\"",
-      "end": "\"",
+      "patterns": [
+        {
+          "name": "string.quoted.triple.indy",
+          "begin": "\"\"\"",
+          "end": "\"\"\"",
+          "patterns": [{ "include": "#string-parts" }]
+        },
+        {
+          "name": "string.quoted.double.indy",
+          "begin": "\"",
+          "end": "\"",
+          "patterns": [{ "include": "#string-parts" }]
+        }
+      ]
+    },
+    "string-parts": {
       "patterns": [
         {
           "name": "meta.interpolation.indy",

@@ -168,7 +168,7 @@ fn foreign_character(c: i32) -> string
   match c
     ';' => ": a statement ends with its line, so leave it out"
     '{', '}' => ": a block is the lines indented under its header, without { }"
-    '!' => ": write not x, and x != y for unequal"
+    '!' => ": write not x, and x != y for unequal; x.unwrap() takes the value out of an Option or a Result"
     '`' => ": text with values in it is \"\\{x} and \\{y}\""
     '\\' => ": a line goes on by itself inside ( ) and [ ]"
     '$', '@' => ": it has no meaning in Indy"
@@ -207,15 +207,48 @@ pub fn end_of_quoted(src: string, i: i32, nested: i32 = 0) -> i32
   # Strings in values in strings, deeper than the parser goes.
   if nested > 256
     return src.len
-  mut k = i + 1
-  while k < src.len and src[k] != '"'
+  let block = three_quotes(src, i)
+  let size = if block then 3 else 1
+  mut k = i + size
+  while k < src.len and not (src[k] == '"' and (not block or three_quotes(src, k)))
     if src[k] != '\\'
       k += 1
     elif src.at(k + 1) == '{'
       k = end_of_value(src, k + 2, nested + 1) + 1
     else
       k += 2
-  min(k + 1, src.len)
+  min(k + size, src.len)
+
+# Whether """ starts at i, which opens or closes text of several lines.
+pub fn three_quotes(src: string, i: i32) -> bool
+  src.at(i) == '"' and src.at(i + 1) == '"' and src.at(i + 2) == '"'
+
+# Where the parts of a """ text are: its first character, its end, and the
+# end of its closing quotes. margin is the spaces before those, which each
+# line starts with and which are not part of the text.
+struct Block
+  start: i32
+  stop: i32
+  end: i32
+  margin: string
+
+# The """ text that opens at i, or what is wrong with it.
+fn block_at(src: string, i: i32) -> Result[Block, string]
+  mut start = i + 3
+  while src.at(start) in [' ', '\t']
+    start += 1
+  if src.at(start) not in ['\n', -1]
+    return Err("the text of a \"\"\" string starts on the next line")
+  start += 1
+  let end = end_of_quoted(src, i)
+  if end < start + 3 or not three_quotes(src, end - 3)
+    return Err("unterminated string")
+  mut line = end - 3
+  while src[line - 1] in [' ', '\t']
+    line -= 1
+  if src[line - 1] != '\n'
+    return Err("the closing \"\"\" goes on a line of its own; three quotes in the text are \\\"\"\"")
+  Ok(Block(start, max(line - 1, start), end, src[line..end - 3]))
 
 # Whether a { stands where a value goes: after =, (, [, a comma or a colon.
 fn holds_value(src: string, i: i32) -> bool
@@ -289,6 +322,16 @@ fn ends_with_lambda_header(kinds: List[Kind], from: i32) -> bool
     if kinds[j] == Kind.FATARROW
       return false
   true
+
+const OUT_OF_MARGIN = "a line of the text starts left of the closing \"\"\", whose place says how much indentation is not part of the text"
+
+# Past the margin of a line of a """ text at i, or -1 when it has another. A
+# line with nothing on it needs none.
+fn past_margin(src: string, i: i32, margin: string) -> i32
+  mut k = 0
+  while k < margin.len and src.at(i + k) == margin[k]
+    k += 1
+  if k == margin.len or src.at(i + k) == '\n' then i + k else -1
 
 # After a backslash at src[i - 1]: the code point of \n \t \r \0 \\ \" \'
 # or \u{hex}, or -1 with the error in t. Moves i past it. The backslash is
@@ -450,8 +493,22 @@ pub fn lex_from(source: string, first_line: i32, first_col: i32, fragment: bool,
       i += 1
       let first_part = t.part_text.len
       mut buf = ""
+      mut block: Block? = null
+      if next == '"' and three_quotes(src, token_start)
+        match block_at(src, token_start)
+          Err(why) => return t.fail(why, start_line, start_col)
+          Ok(b)
+            block = b
+            i = b.start
+            line += 1
+            line_at = i
+            if i < b.stop or b.start < b.end - 3 - b.margin.len
+              i = past_margin(src, i, b.margin)
+              if i < 0
+                return t.fail(OUT_OF_MARGIN, line, 1)
       mut run = i
-      while i < n and src[i] != '"'
+      let stop_at = if let b = block then b.stop else n
+      while i < stop_at and (block != null or src[i] != '"')
         let c = src[i]
         if c == '\\' and src.at(i + 1) == '{'
           buf = buf + src[run..i]
@@ -486,7 +543,18 @@ pub fn lex_from(source: string, first_line: i32, first_col: i32, fragment: bool,
           if c == '\n'
             line += 1
             line_at = i
+            if let b = block
+              buf = buf + src[run..i]
+              i = past_margin(src, i, b.margin)
+              if i < 0
+                return t.fail(OUT_OF_MARGIN, line, 1)
+              run = i
       buf = buf + src[run..i]
+      if let b = block
+        if i < b.end - 3 - b.margin.len
+          line += 1
+          line_at = i + 1
+        i = b.end - 1
       if i >= n
         return t.fail("unterminated string", start_line, start_col)
       i += 1

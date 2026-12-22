@@ -341,6 +341,11 @@ export class Program {
       const f = this.pick(["min", "max", "abs"]);
       const x = a();
       if (f === "abs") return { i: `abs(${x.i})`, j: `(Math.abs(${x.j}) | 0)` };
+      if (this.chance(0.2)) {
+        const [low, high] = [-this.below(100), this.below(100)];
+        return { i: `clamp(${x.i}, ${low}, ${high})`, j: `Math.min(Math.max(${x.j}, ${low}), ${high})` };
+      }
+      if (this.chance(0.1)) return { i: `(if 97 + (${x.i} & 15) in "fkbn" then 1 else 0)`, j: `("fkbn".includes(String.fromCharCode(97 + (${x.j} & 15))) ? 1 : 0)` };
       const y = a();
       return { i: `${f}(${x.i}, ${y.i})`, j: `Math.${f}(${x.j}, ${y.j})` };
     }

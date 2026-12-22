@@ -3,45 +3,20 @@
 <head>
   <meta charset="utf-8" />
   <title>Indy life</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <link rel="stylesheet" href="./stage.css" />
   <style>
-    body {
-      margin: 0;
-      min-height: 100vh;
-      font-family: system-ui, sans-serif;
-      color: #e7f6ee;
-      background: #0c1410;
-    }
-    header { padding: 1.25rem 1.5rem 0.25rem; }
-    h1 { margin: 0; font-size: 1.6rem; }
-    a { color: #8ee8b8; }
-    p { margin: 0.4rem 0 0; opacity: 0.8; }
-    .controls { display: flex; gap: 0.75rem; align-items: center; padding: 0.8rem 1.5rem 1rem; }
-    button {
-      border: 0; border-radius: 6px; padding: 0.5rem 0.9rem;
-      background: #3ecf8e; color: #062016; font-weight: 650; cursor: pointer;
-    }
-    canvas {
-      display: block;
-      margin: 0 1.5rem 1.5rem;
-      width: min(768px, calc(100% - 3rem));
-      height: auto;
-      image-rendering: pixelated;
-      background: #080c0a;
-      cursor: crosshair;
-      box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.06);
-    }
+    canvas { display: block; width: min(100%, calc((100vh - 9.5rem) * 1.5)); image-rendering: pixelated; cursor: crosshair; }
   </style>
 </head>
 <body>
-  <header>
+  <main>
     <h1>Life</h1>
-    <p>Indy runs the rules and writes the pixels. Click a cell to flip it. <a href="../index.html">All examples</a></p>
-  </header>
-  <div class="controls">
+    <p>Indy runs the rules and writes the pixels. Click a cell to flip it.</p>
     <button id="seed" type="button">New seed</button>
     <button id="pause" type="button">Pause</button>
-  </div>
-  <canvas id="c" width="96" height="64"></canvas>
+    <canvas id="c" width="96" height="64"></canvas>
+  </main>
   <script type="module">
     import { compile, instantiateIndy, runMain } from "../../src/indy.js";
     import { memViews } from "../../src/indy-memory.js";

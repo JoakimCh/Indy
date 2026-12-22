@@ -486,11 +486,9 @@ pub fn generic_function_value(template: FuncInfo, expr: Node, ctx: Ctx, expected
   let bindings = infer_type_args(ctx.template_of(template), args, null, null, expr.span, ctx, fn(i: i32, hint: Type?) => want_params[i], fn(a: Node) => false, ret)
   instantiate_function(template, bindings, ctx, expr.span)
 
-# A struct's to_str(self) -> string method, which print and str use.
+# A struct's or an enum's to_str(self) -> string, which print and str use.
 pub fn to_str_method(t: Type, ctx: Ctx) -> FuncInfo?
-  if t is not Struct
-    return null
-  if enum_of(t, ctx) != null
+  if not (t is Struct or t is Enum)
     return null
   let m = find_method(t, "to_str", ctx, 0) else return null
   if m.params.len == 1 and m.ret == Type.Str
@@ -508,7 +506,7 @@ pub fn no_value_hint(e: Node) -> string
   if callee.kind == K.Member and callee.name in ["sort", "sort_by", "sort_by_key", "reverse"]
     let copy = if callee.name == "reverse" then "reversed" else "sorted\{callee.name[4..]}"
     return "; .\{callee.name}() changes the list itself and gives nothing back; .\{copy}() gives a new one"
-  if callee.kind == K.Member and callee.name in ["shuffle", "dedup", "push", "insert", "clear", "extend", "swap", "fill"]
+  if callee.kind == K.Member and callee.name in ["shuffle", "dedup", "retain", "push", "insert", "clear", "extend", "swap", "fill"]
     return "; .\{callee.name}() changes what it is called on and gives nothing back: call it on a line of its own first"
   NO_VALUE_HINT
 

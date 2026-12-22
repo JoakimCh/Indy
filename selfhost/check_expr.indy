@@ -345,7 +345,7 @@ fn old_conversion(name: string) -> string
 
 # List's methods that change its length: an array's is fixed.
 fn grows(name: string) -> bool
-  name in ["push", "pop", "clear", "truncate", "insert", "remove", "extend", "dedup"]
+  name in ["push", "pop", "clear", "truncate", "insert", "remove", "extend", "dedup", "retain", "try_pop"]
 
 # trim(s) for s.trim().
 fn Env.method_hint(self, expr: Node) -> string
@@ -618,6 +618,14 @@ fn is_plain_read(e: Node) -> bool
     Member => is_plain_read(e.object())
     _ => false
 
+# The characters of a string literal, as their numbers.
+fn char_codes(e: Node) -> List[i32]
+  let out = List[i32]()
+  for part in e.list
+    for c in part.text.chars()
+      out.push(c)
+  out
+
 # x in [a, lo..=hi] becomes x == a or (x >= lo and x <= hi), testing each
 # in turn; x in xs becomes xs.contains(x), or xs.has(x) for a Map or Set.
 # An x that is not a plain read is matched once to a hidden name first, and
@@ -744,6 +752,14 @@ fn Env.check_expression(self, expr: Node, expected: Type?) -> Type
         let tpl = template_name(ct, ctx)
         if tpl in ["$std.Set", "$std.Map"]
           method = "has"
+        if ct == Type.Str and self.type_of(expr.value()) == Type.I32
+          # c in "+-": whether the string has the character c.
+          let span = collection.span
+          if collection.kind == K.StringLit and collection.list.all(fn(p) => p.kind == K.Text)
+            expr.b = null
+            expr.list = char_codes(collection).map(fn(c) => int_lit(i64(c), span))
+          else
+            expr.b = call(ident("$std.__chars_of", span), [collection], span)
       rewrite_in(expr, method)
       ctx.expr_types.remove(expr.id)
       return self.type_of(expr, expected)
@@ -780,11 +796,11 @@ fn Env.check_expression(self, expr: Node, expected: Type?) -> Type
       let is_array = object is Array
       if expr.c == null and not is_array
         err("this slice needs an end: s[a..b]", expr.span)
-      mut bad = self.type_of(expr.b.unwrap()) != Type.I32
-      if let end = expr.c and not bad
-        bad = self.type_of(end) != Type.I32
-      if bad
-        err("slice range bounds must be i32", expr.span)
+      for bound in [expr.b, expr.c]
+        let b = bound else continue
+        let t = self.type_of(b)
+        if t != Type.I32
+          err("a slice goes from one i32 to another, not \{type_name(t)}\{conversion_hint(t, Type.I32)}", span_or(b.span, expr.span))
       return object
     Call => return self.check_call(expr, expected)
     Unary => return self.check_unary(expr, expected)
@@ -1333,7 +1349,7 @@ fn Env.check_closure_call(self, expr: Node, ft: Type) -> Type
       err("a function value takes plain values", a.span)
     let at = self.type_of(a, params[i])
     if not is_assignable(at, params[i])
-      err("arg \{i} expects \{type_name(params[i])}, got \{type_name(at)}\{conversion_hint(at, params[i])}", a.span)
+      err("value \{i + 1} of this call is \{type_name(params[i])}, got \{type_name(at)}\{conversion_hint(at, params[i])}", a.span)
   ret
 
 fn Env.check_call(self, expr: Node, expected: Type?) -> Type
@@ -1523,7 +1539,7 @@ fn Env.check_func_call(self, expr: Node, template: FuncInfo, receiver: Node?, ex
         # the same.
         let same_bits = store and is_int(at) and is_int(pt) and wasm_kind(at) == wasm_kind(pt)
         if not is_assignable(at, pt) and not same_bits
-          err("\{name} arg \{i} expects \{type_name(pt)}, got \{type_name(at)}\{conversion_hint(at, pt)}", a.span)
+          err("the \{f.params[i].name} of \{name} is \{type_name(pt)}, got \{type_name(at)}\{conversion_hint(at, pt)}", a.span)
       return f.ret ?? Type.Void
     if args.len != 1
       let hint = if name == "print" and args.len > 1 then "; put the values in one text: print(\"\\{x} \\{y}\")" else ""
@@ -1561,7 +1577,7 @@ fn Env.check_func_call(self, expr: Node, template: FuncInfo, receiver: Node?, ex
     let pt = p.ty ?? Type.Void
     let at = self.type_of(a, pt)
     if not is_assignable(at, pt) and not (f.any_slice and is_slice(at)) and not fits_simd(f, at, i)
-      err("arg \{i} expects \{type_name(pt)}, got \{type_name(at)}\{conversion_hint(at, pt)}", a.span)
+      err("parameter '\{p.name}' is \{type_name(pt)}, got \{type_name(at)}\{conversion_hint(at, pt)}", a.span)
   f.ret ?? Type.Void
 
 fn is_slice(t: Type) -> bool

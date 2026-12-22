@@ -243,6 +243,8 @@ pub struct VarDef
   short_name: string = ""
   # The global's id: module.name, or the name in the global namespace.
   gid: string = ""
+  # let, not mut: nothing sets it after the start.
+  fixed: bool = false
 
 # max is -1 when not given.
 pub struct MemoryDef

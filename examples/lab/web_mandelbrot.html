@@ -2,154 +2,109 @@
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <title>Indy mandelbrot</title>
-  <style>
-    body {
-      margin: 0;
-      min-height: 100vh;
-      font-family: system-ui, sans-serif;
-      color: #eee9ff;
-      background: #100e16;
-    }
-    header { padding: 1.25rem 1.5rem 0.25rem; }
-    h1 { margin: 0; font-size: 1.6rem; }
-    a { color: #c4b5fd; }
-    p { margin: 0.4rem 0 0; opacity: 0.8; max-width: 40rem; }
-    .controls { display: flex; gap: 0.75rem; align-items: center; padding: 0.8rem 1.5rem 1rem; }
-    button {
-      border: 0; border-radius: 6px; padding: 0.5rem 0.9rem;
-      background: #a78bfa; color: #1a1030; font-weight: 650; cursor: pointer;
-    }
-    #status { font-variant-numeric: tabular-nums; opacity: 0.75; }
-    canvas {
-      display: block;
-      margin: 0 1.5rem 1.5rem;
-      width: min(960px, calc(100% - 3rem));
-      height: auto;
-      background: #07060c;
-      cursor: grab;
-      border-radius: 8px;
-      box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.08);
-    }
-    canvas:active { cursor: grabbing; }
-  </style>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Indy Mandelbrot</title>
+  <link rel="stylesheet" href="./stage.css" />
+  <style>canvas { cursor: grab; } canvas:active { cursor: grabbing; }</style>
 </head>
 <body>
-  <header>
+  <canvas id="c" class="full"></canvas>
+  <div class="words">
     <h1>Mandelbrot</h1>
-    <p>
-      Indy colors every pixel. Drag to move. Point and scroll to zoom.
-      Arrow keys move. <kbd>+</kbd> and <kbd>-</kbd> zoom. <kbd>R</kbd> resets.
-      <a href="../index.html">All examples</a>
-    </p>
-  </header>
-  <div class="controls">
-    <button id="reset" type="button">Reset</button>
-    <span id="status">rendering…</span>
+    <p>Scroll to zoom in, drag or use the arrow keys to move, double-click to dive. <output id="info"></output></p>
+    <button id="reset">Start over</button>
   </div>
-  <canvas id="c" width="240" height="160" tabindex="0"></canvas>
   <script type="module">
-    import { compile, instantiateIndy, runMain } from "../../src/indy.js";
-    import { indyStdlib } from "../../src/indy-stdlib.js";
-    import { memViews } from "../../src/indy-memory.js";
+    import { load, show, everyFrame, pointer, sizeFor } from "./stage.js";
 
     const canvas = document.getElementById("c");
-    const ctx = canvas.getContext("2d");
-    const status = document.getElementById("status");
-    const source =
-      globalThis.__INDY_SOURCE__ ??
-      (await fetch(new URL("./web_mandelbrot.indy", import.meta.url)).then((r) => r.text()));
-    const { bytes, neededEnv } = compile(source);
-    const instance = await instantiateIndy(bytes, console.log, neededEnv, indyStdlib);
-    if (typeof instance.exports.main === "function") runMain(instance);
+    const indy = await load("web_mandelbrot");
+    let width, height;
 
-    const mem = memViews(instance.exports);
-    const api = instance.exports;
-    const w = api.width();
-    const h = api.height();
-    const pix = api.pixel_offset();
-    const img = ctx.createImageData(w, h);
-    const keys = new Set();
-    let dragging = false;
-    let last = null;
-    let pointer = { x: 0.5, y: 0.5 };
-    let raf = 0;
-
-    function point(e) {
-      const r = canvas.getBoundingClientRect();
-      pointer = {
-        x: Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)),
-        y: Math.min(1, Math.max(0, (e.clientY - r.top) / r.height)),
-      };
+    // A change draws a coarse picture at once. The frames after it fill in
+    // the pixels, as many rows as each has time for.
+    let row = 0;
+    let coarse = true;
+    const changed = () => {
+      row = 0;
+      coarse = true;
+    };
+    function resize() {
+      [width, height] = sizeFor(600000);
+      indy.resize(width, height);
+      changed();
     }
+    resize();
+    indy.reset();
+    addEventListener("resize", resize);
 
-    function draw() {
-      const t0 = performance.now();
-      mem.refresh();
-      api.render();
-      img.data.set(mem.u8.subarray(pix, pix + w * h * 4));
-      ctx.putImageData(img, 0, 0);
-      const ms = Math.round(performance.now() - t0);
-      status.textContent = `rendered in ${ms} ms`;
-    }
-
-    function pump() {
-      let moved = false;
-      const step = 0.04;
-      if (keys.has("ArrowLeft")) { api.pan(-step, 0); moved = true; }
-      if (keys.has("ArrowRight")) { api.pan(step, 0); moved = true; }
-      if (keys.has("ArrowUp")) { api.pan(0, -step); moved = true; }
-      if (keys.has("ArrowDown")) { api.pan(0, step); moved = true; }
-      if (keys.has("+") || keys.has("=")) { api.zoom_at(pointer.x, pointer.y, 0.9); moved = true; }
-      if (keys.has("-") || keys.has("_")) { api.zoom_at(pointer.x, pointer.y, 1 / 0.9); moved = true; }
-      if (moved) draw();
-      raf = requestAnimationFrame(pump);
-    }
-
+    const zoom = (at, factor) => {
+      indy.zoom_at(at.x, at.y, factor);
+      changed();
+    };
+    const fingers = new Map();
     canvas.addEventListener("pointerdown", (e) => {
-      canvas.focus();
-      dragging = true;
-      last = { x: e.clientX, y: e.clientY };
-      point(e);
       canvas.setPointerCapture(e.pointerId);
+      fingers.set(e.pointerId, pointer(canvas, e));
     });
     canvas.addEventListener("pointermove", (e) => {
-      point(e);
-      if (!dragging || !last) return;
-      const r = canvas.getBoundingClientRect();
-      api.pan(-(e.clientX - last.x) / r.width, -(e.clientY - last.y) / r.height);
-      last = { x: e.clientX, y: e.clientY };
-      draw();
+      const from = fingers.get(e.pointerId);
+      if (!from) return;
+      const to = pointer(canvas, e);
+      const other = [...fingers].find(([id]) => id !== e.pointerId)?.[1];
+      if (other) {
+        // Two fingers: closer together or further apart.
+        const apart = (p) => Math.hypot(p.x - other.x, p.y - other.y);
+        zoom({ x: (to.x + other.x) / 2, y: (to.y + other.y) / 2 }, apart(from) / Math.max(apart(to), 0.01));
+      } else {
+        indy.pan(from.x - to.x, from.y - to.y);
+        changed();
+      }
+      fingers.set(e.pointerId, to);
     });
-    canvas.addEventListener("pointerup", () => { dragging = false; last = null; });
-    canvas.addEventListener("pointercancel", () => { dragging = false; last = null; });
+    for (const end of ["pointerup", "pointercancel"]) canvas.addEventListener(end, (e) => fingers.delete(e.pointerId));
     canvas.addEventListener("wheel", (e) => {
       e.preventDefault();
-      point(e);
-      const factor = e.deltaY > 0 ? 1.18 : 0.85;
-      api.zoom_at(pointer.x, pointer.y, factor);
-      draw();
+      zoom(pointer(canvas, e), Math.exp(e.deltaY * 0.002));
     }, { passive: false });
-
-    window.addEventListener("keydown", (e) => {
-      if (e.key === "r" || e.key === "R") {
-        api.reset();
-        draw();
-        return;
-      }
-      if ("ArrowLeftArrowRightArrowUpArrowDown+-=_".includes(e.key) || e.key === "+" || e.key === "-" || e.key === "=") {
-        e.preventDefault();
-        keys.add(e.key);
-      }
-    });
-    window.addEventListener("keyup", (e) => keys.delete(e.key));
+    let dive = null;
+    canvas.addEventListener("dblclick", (e) => (dive = { at: pointer(canvas, e), left: 60 }));
     document.getElementById("reset").addEventListener("click", () => {
-      api.reset();
-      draw();
+      dive = null;
+      indy.reset();
+      changed();
     });
 
-    draw();
-    raf = requestAnimationFrame(pump);
+    const down = new Set();
+    addEventListener("keydown", (e) => {
+      if (!e.key.startsWith("Arrow")) return;
+      e.preventDefault();
+      down.add(e.key);
+    });
+    addEventListener("keyup", (e) => down.delete(e.key));
+    addEventListener("blur", () => down.clear());
+
+    everyFrame((seconds) => {
+      if (down.size) {
+        const way = (more, less) => (down.has(more) - down.has(less)) * seconds * 0.6;
+        indy.pan(way("ArrowRight", "ArrowLeft"), way("ArrowDown", "ArrowUp"));
+        changed();
+      }
+      if (dive) {
+        zoom(dive.at, 0.95);
+        if (--dive.left === 0) dive = null;
+      }
+      if (row >= height) return;
+      const start = performance.now();
+      if (coarse) {
+        indy.render(0, height, 5);
+        coarse = false;
+      }
+      while (row < height && performance.now() - start < 12) indy.render(row, (row += 4), 1);
+      show(canvas, indy, indy.image_offset(), width, height);
+      const times = indy.zoom();
+      document.getElementById("info").textContent = `${times < 1e6 ? Math.round(times).toLocaleString("en") : times.toExponential(1)}×`;
+    });
   </script>
 </body>
 </html>

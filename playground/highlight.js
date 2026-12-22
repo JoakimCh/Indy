@@ -38,6 +38,7 @@ const INDENT_KW = new Set([
   "interface",
   "then",
   "by",
+  "is",
 ]);
 
 const INDENT_TYPES = new Set([
@@ -87,6 +88,7 @@ function contextualKeyword(word, s, i) {
   const line = s.slice(s.lastIndexOf("\n", i - 1) + 1, i);
   if (word === "async") return /^\s*extern\s+$/.test(line);
   if (word === "from") return line === "" && /^from\s+\w+\s+import\b/.test(s.slice(i));
+  if (word === "test") return line === "" && s[i + 4] === " " && s[i + 5] === '"';
   if (word === "shared") return /^\s*memory\b/.test(line);
   return false;
 }
@@ -101,82 +103,105 @@ function span(cls, text) {
 
 /** Highlight Indy source → HTML (escaped). */
 export function highlightIndy(source) {
-  let out = "";
-  let i = 0;
-  const s = source;
+  const out = indyCode(source, 0, false).out;
+  // Keep a trailing newline so the highlight layer matches textarea scroll height.
+  return out.endsWith("\n") ? out : out + "\n";
+}
 
+const NUMBER = /0[xX][0-9a-fA-F_]+|0[bB][01_]+|0[oO][0-7_]+|(?:\d[\d_]*(?:\.(?!\.)\d[\d_]*)?|\.\d+)(?:[eE][+-]?\d+)?/y;
+const WORD = /[A-Za-z_]\w*/y;
+// 'a', '\n' or '\u{1F600}'.
+const CHARACTER = /'(?:\\u\{[^}\n]*\}|\\.|[^'\\\n]{1,2})'/y;
+
+/** Code from i on: to the end, or in a string's \{...} to the } that closes it. */
+function indyCode(s, i, inString) {
+  let out = "";
+  let depth = 0;
+  const take = (regex) => {
+    regex.lastIndex = i;
+    return regex.exec(s)?.[0];
+  };
   while (i < s.length) {
     const ch = s[i];
-
+    let text;
+    if (inString && (ch === "\n" || (ch === "}" && depth === 0))) break;
     if (ch === "#") {
-      let j = i + 1;
-      while (j < s.length && s[j] !== "\n") j++;
-      out += span("comment", s.slice(i, j));
-      i = j;
+      const end = s.indexOf("\n", i);
+      text = s.slice(i, end < 0 ? s.length : end);
+      out += span("comment", text);
+    } else if (ch === '"') {
+      const string = indyString(s, i);
+      out += string.out;
+      i = string.end;
       continue;
+    } else if ((text = take(CHARACTER)) || (!/[\w.]/.test(s[i - 1] ?? "") && (text = take(NUMBER)))) {
+      out += span("number", text);
+    } else if ((text = take(WORD))) {
+      const after = s[i + text.length];
+      const member = s[i - 1] === "." && s[i - 2] !== ".";
+      if (!member && (INDENT_KW.has(text) || contextualKeyword(text, s, i))) out += span("kw", text);
+      // A capital starts a type, unless all of it is capitals: that is a const.
+      else if (INDENT_TYPES.has(text) || /^[A-Z](?:\w*[a-z]\w*)?$/.test(text)) out += span("type", text);
+      else if (after === "(") out += span("fn", text);
+      else if (/^[A-Z][A-Z0-9_]+$/.test(text)) out += span("number", text);
+      else if (text === "self") out += span("self", text);
+      else out += esc(text);
+    } else {
+      if (ch === "{") depth++;
+      if (ch === "}") depth--;
+      text = ch;
+      out += esc(ch);
     }
-
-    if (ch === "'") {
-      // A character literal: 'a' or '\n'.
-      const m = /^'(\\.|[^'\\\n]{1,2})'/u.exec(s.slice(i));
-      if (m) {
-        out += span("number", m[0]);
-        i += m[0].length;
-        continue;
-      }
-    }
-
-    if (ch === '"') {
-      let j = i + 1;
-      while (j < s.length) {
-        if (s[j] === "\\") {
-          j += 2;
-          continue;
-        }
-        if (s[j] === '"') {
-          j++;
-          break;
-        }
-        j++;
-      }
-      out += span("string", s.slice(i, j));
-      i = j;
-      continue;
-    }
-
-    if (/[0-9]/.test(ch) || (ch === "." && /[0-9]/.test(s[i + 1] ?? ""))) {
-      let j = i;
-      if (ch === "0" && /[xXbBoO]/.test(s[i + 1] ?? "")) {
-        j += 2;
-        while (j < s.length && /[0-9a-fA-F_]/.test(s[j])) j++;
-      } else {
-        while (j < s.length && /[0-9._]/.test(s[j])) j++;
-      }
-      out += span("number", s.slice(i, j));
-      i = j;
-      continue;
-    }
-
-    if (/[A-Za-z_]/.test(ch)) {
-      let j = i + 1;
-      while (j < s.length && /[A-Za-z0-9_]/.test(s[j])) j++;
-      const word = s.slice(i, j);
-      if (INDENT_KW.has(word) || contextualKeyword(word, s, i)) out += span("kw", word);
-      else if (INDENT_TYPES.has(word)) out += span("type", word);
-      else if (j < s.length && s[j] === "(") out += span("fn", word);
-      else out += esc(word);
-      i = j;
-      continue;
-    }
-
-    out += esc(ch);
-    i++;
+    i += text.length;
   }
-
-  // Keep a trailing newline so the highlight layer matches textarea scroll height.
-  if (!out.endsWith("\n")) out += "\n";
-  return out;
+  return { out, end: i };
 }
+
+/** A string from its first quote, with the code in it colored as code. */
+function indyString(s, i) {
+  let out = "";
+  let from = i;
+  // Text between """ and """ goes over several lines.
+  const quotes = s.startsWith('"""', i) ? '"""' : '"';
+  i += quotes.length;
+  while (i < s.length && !s.startsWith(quotes, i) && (quotes.length > 1 || s[i] !== "\n")) {
+    if (s[i] === "\\" && s[i + 1] === "{") {
+      const code = indyCode(s, i + 2, true);
+      out += span("string", s.slice(from, i)) + span("esc", "\\{") + code.out;
+      i = code.end;
+      from = i;
+      if (s[i] === "}") {
+        out += span("esc", "}");
+        from = ++i;
+      }
+    } else i += s[i] === "\\" ? 2 : 1;
+  }
+  if (s.startsWith(quotes, i)) i += quotes.length;
+  return { out: out + span("string", s.slice(from, i)), end: i };
+}
+
+const JS = new RegExp([
+  "(?<comment>\\/\\/.*|\\/\\*[^]*?\\*\\/)",
+  "(?<string>\"(?:\\\\.|[^\"\\\\\\n])*\"|'(?:\\\\.|[^'\\\\\\n])*'|`(?:\\\\[^]|[^`\\\\])*`)",
+  "(?<kw>\\b(?:import|from|export|const|let|function|return|if|else|for|while|of|in|new|await|async|typeof|class|extends|this|true|false|null|undefined|try|catch|finally|throw|switch|case|break|continue|default)\\b)",
+  "(?<number>\\b(?:0x[0-9a-f]+|\\d[\\d_]*(?:\\.\\d+)?(?:e[+-]?\\d+)?)\\b)",
+  "(?<fn>[A-Za-z_$][\\w$]*(?=\\())",
+].join("|"), "gi");
+const CSS = /(?<comment>\/\*[^]*?\*\/)|(?<string>"[^"\n]*"|'[^'\n]*')|(?<type>(?<=^|[{};]\s*|\n)[^{};\n]+(?=\{))|(?<kw>[\w-]+(?=\s*:))|(?<number>#[0-9a-fA-F]{3,8}\b|-?\b\d*\.?\d+(?:[a-z]+|%)?)/g;
+
+/** Colors what a pattern's named groups find, by their names. */
+function highlightWith(pattern, text) {
+  let out = "";
+  let from = 0;
+  for (const m of text.matchAll(pattern)) {
+    out += esc(text.slice(from, m.index)) + span(Object.keys(m.groups).find((g) => m.groups[g] !== undefined), m[0]);
+    from = m.index + m[0].length;
+  }
+  return out + esc(text.slice(from));
+}
+
+const highlightJs = (text) => highlightWith(JS, text);
+const highlightCss = (text) => highlightWith(CSS, text);
 
 /** Very light HTML highlighter for the Page panel. */
 export function highlightHtml(source) {
@@ -218,12 +243,17 @@ export function highlightHtml(source) {
         out += esc(s[k]);
         k++;
       }
+      const body = /^<(script|style)\b/i.exec(s.slice(i, i + 8))?.[1].toLowerCase();
       i = j;
+      if (body) {
+        const close = s.toLowerCase().indexOf(`</${body}`, i);
+        const stop = close < 0 ? s.length : close;
+        out += body === "script" ? highlightJs(s.slice(i, stop)) : highlightCss(s.slice(i, stop));
+        i = stop;
+      }
       continue;
     }
 
-    // Outside tags: still escape, tint JS-ish keywords lightly inside script bodies is hard —
-    // leave plain escaped text.
     let j = i + 1;
     while (j < s.length && s[j] !== "<") j++;
     out += esc(s.slice(i, j));
@@ -307,40 +337,4 @@ export function highlightHexDump(text) {
     })
     .join("\n");
   return out.endsWith("\n") ? out : out + "\n";
-}
-
-/**
- * Wire a transparent textarea over a highlight <pre>.
- * @returns {{ refresh: () => void }}
- */
-export function mountHighlighter(textarea, highlightFn) {
-  const shell = document.createElement("div");
-  shell.className = "code-shell";
-  const hl = document.createElement("pre");
-  hl.className = "code-hl";
-  hl.setAttribute("aria-hidden", "true");
-
-  const parent = textarea.parentNode;
-  parent.insertBefore(shell, textarea);
-  shell.appendChild(hl);
-  shell.appendChild(textarea);
-  textarea.classList.add("code-input");
-
-  const refresh = () => {
-    hl.innerHTML = highlightFn(textarea.value);
-  };
-
-  const syncScroll = () => {
-    hl.scrollTop = textarea.scrollTop;
-    hl.scrollLeft = textarea.scrollLeft;
-  };
-
-  textarea.addEventListener("input", () => {
-    refresh();
-    syncScroll();
-  });
-  textarea.addEventListener("scroll", syncScroll);
-
-  refresh();
-  return { refresh, shell, hl };
 }

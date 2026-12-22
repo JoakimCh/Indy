@@ -113,7 +113,7 @@ assert.throws(() => compile("export fn run(x: f32x4) -> i32\n  1\n"), /cannot cr
 assert.throws(() => compile("fn f(i: i32) -> f32\n  f32x4_extract_lane(f32x4_splat(1.0), i)\n"), /lane must be an integer literal/);
 assert.throws(() => compile("fn f() -> f32\n  f32x4_extract_lane(f32x4_splat(1.0), 4)\n"), /lane must be an integer literal/);
 assert.throws(() => compile("fn f() -> bool\n  f32x4_splat(1.0) == f32x4_splat(1.0)\n"), /use f32x4 comparison functions/);
-assert.throws(() => compile("fn f()\n  let x = f32x4_splat(1.0)\n  f32x4_select(x, x, x)\n"), /expects mask32x4/);
+assert.throws(() => compile("fn f()\n  let x = f32x4_splat(1.0)\n  f32x4_select(x, x, x)\n"), /is mask32x4/);
 assert.equal((await Indy("export fn f() -> f32\n  f32x4_extract_lane(f32x4_splat(1.25), 2)\n")).f(), 1.25);
 const shorthand = await Indy(`export fn f() -> f32
   let a = f32x4_splat(1.5)

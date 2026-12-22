@@ -40,6 +40,18 @@ pub fn string_find_last(s: string, part: string) -> i32
 pub fn string_contains(s: string, part: string) -> bool
   __indy_str_index_of(s, part, 0) >= 0
 
+# c in s, for the number of a character.
+pub struct __Chars
+  s: string
+
+pub fn __chars_of(s: string) -> __Chars => __Chars(s)
+
+pub fn __Chars.contains(self, c: i32) -> bool
+  for i in 0..self.s.len
+    if self.s[i] == c
+      return true
+  c > 0xFFFF and self.s.contains(chr(c))
+
 pub fn string_starts_with(s: string, part: string) -> bool
   part.len <= s.len and __substring(s, 0, part.len) == part
 
@@ -486,6 +498,12 @@ pub fn List[T].pop(self) -> T
     panic("pop from an empty list")
   self.len -= 1
   self._items[self.len]
+
+pub fn List[T].try_pop(self) -> Option[T]
+  if self.len == 0
+    return None
+  self.len -= 1
+  Some(self._items[self.len])
 
 pub fn List[T].get(self, i: i32) -> T
   if u32(i) >= u32(self.len)
@@ -1199,6 +1217,16 @@ pub fn List[T].flat_map[U](self, f: fn(T) -> List[U]) -> List[U]
   for i in 0..self.len
     out.extend(f(self._items[i]))
   out
+
+# Removes the values keep says no to.
+pub fn List[T].retain(self, keep: fn(T) -> bool)
+  mut kept = 0
+  for i in 0..self.len
+    let x = self._items[i]
+    if keep(x)
+      self._items[kept] = x
+      kept += 1
+  self.len = kept
 
 # Removes each value equal to the one before it, so a sorted list keeps
 # one of each.

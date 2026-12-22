@@ -3,7 +3,9 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="description" content="Write Indy, a small language that compiles to WebAssembly, and run it here in the browser." />
   <title>Indy · playground</title>
+  <link rel="icon" href="./icon.svg" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet" />
@@ -12,100 +14,68 @@
 <body>
   <div class="app">
     <header class="top">
-      <div class="brand">
-        <h1>Indy</h1>
-        <p>Playground</p>
+      <h1>Indy</h1>
+      <button type="button" id="example-button" aria-haspopup="dialog" aria-expanded="false" aria-controls="example-browser">Examples</button>
+      <div class="actions" role="group" aria-label="Run">
+        <button type="button" id="btn-run" class="primary" title="Run (Ctrl+Enter)" disabled>Run</button>
+        <button type="button" id="btn-stop" class="danger" title="Stop the program" hidden>Stop</button>
+        <button type="button" id="btn-test" class="ghost" title="Run the test blocks" disabled>Tests</button>
+        <button type="button" id="btn-format" class="ghost" title="Format the code (Ctrl+S)">Format</button>
+        <button type="button" id="btn-revert" class="ghost" title="Undo every change to this example">Revert</button>
+        <button type="button" id="btn-share" class="ghost" title="Copy a link to this program">Share</button>
       </div>
-      <div class="actions">
-        <div class="run-group" role="group" aria-label="Run">
-          <button type="button" id="btn-run" class="primary" title="Run (Ctrl+Enter)" disabled>Run</button>
-          <button type="button" id="btn-run-alt" class="ghost" title="Alternate run (Ctrl+Shift+Enter)" disabled>Page</button>
-          <button type="button" id="btn-test" class="ghost" title="Run the test blocks" disabled>Tests</button>
-          <button type="button" id="btn-stop" class="danger" title="Stop the program" hidden>Stop</button>
-        </div>
-        <div class="example-pick">
-          <button type="button" id="example-button" aria-haspopup="dialog" aria-expanded="false" aria-controls="example-browser">Examples</button>
-          <div id="example-browser" class="example-browser" hidden role="dialog" aria-label="Examples">
-            <input id="example-search" type="search" placeholder="Search" aria-label="Search examples" />
-            <div id="example-list" class="example-list"></div>
-          </div>
-        </div>
-        <div class="toggles" role="group" aria-label="Editor options">
-          <button type="button" id="btn-wrap" class="ghost" aria-pressed="false" title="Toggle soft wrap">Wrap</button>
-          <button type="button" id="btn-revert" class="ghost" title="Reload current example (discard edits)">Revert</button>
-          <button type="button" id="btn-reset-layout" class="ghost" title="Reset panel sizes to defaults">Reset panes</button>
-        </div>
-        <label class="mobile-focus">
-          <span class="sr-only">Focus panel</span>
-          <select id="focus-panel" aria-label="Focus panel">
-            <option value="indy">Indy</option>
-            <option value="page">Page</option>
-            <option value="out">WAT / Hex</option>
-            <option value="console">Console</option>
-          </select>
-        </label>
+      <nav>
+        <a href="https://github.com/JoakimCh/Indy/blob/main/docs/TUTORIAL.md">Tutorial</a>
+        <a href="https://github.com/JoakimCh/Indy/blob/main/docs/LANGUAGE.md">Guide</a>
+        <a href="https://github.com/JoakimCh/Indy">GitHub</a>
+      </nav>
+      <div id="example-browser" class="example-browser" hidden role="dialog" aria-label="Examples">
+        <input id="example-search" type="search" placeholder="Search the examples" aria-label="Search examples" />
+        <div id="example-list" class="example-list"></div>
       </div>
     </header>
 
     <main class="workspace" id="workspace">
-      <div class="row top-row" id="top-row">
-        <section class="panel editor-panel" id="panel-indy" data-panel="indy">
-          <div class="panel-head">
-            <span class="panel-title">Indy</span>
-            <span id="indy-status" class="panel-meta" aria-live="polite"></span>
+      <div class="column" id="column-code">
+        <section class="panel source-panel" aria-label="Source">
+          <div class="panel-head" role="tablist" aria-label="Source">
+            <button type="button" class="tab" data-tab="source:indy" role="tab">Indy</button>
+            <button type="button" class="tab" data-tab="source:page" role="tab" title="The HTML page that loads the program">Page</button>
+            <span id="source-status" class="panel-meta"></span>
           </div>
           <div id="indy-error" class="error-banner" hidden role="alert"></div>
-          <textarea id="source-indy" spellcheck="false" aria-label="Indy source"></textarea>
+          <div class="view" data-view="source:indy"><textarea id="source-indy" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="Indy source"></textarea></div>
+          <div class="view" data-view="source:page" hidden><textarea id="source-page" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="HTML page"></textarea></div>
         </section>
 
-        <div class="split v" id="split-v-top" role="separator" aria-orientation="vertical" aria-label="Resize Indy and Page" tabindex="0"></div>
+        <div class="split h" id="split-h" role="separator" aria-orientation="horizontal" aria-label="Resize source and WebAssembly" tabindex="0"></div>
 
-        <section class="panel web-panel" id="panel-page" data-panel="page">
-          <div class="panel-head">
-            <span class="panel-title">Page</span>
-            <span class="panel-hint">HTML · compile + load</span>
-            <span id="page-status" class="panel-meta" aria-live="polite"></span>
-          </div>
-          <textarea id="source-page" class="web-editor" spellcheck="false" aria-label="HTML page"></textarea>
-        </section>
-      </div>
-
-      <div class="split h" id="split-h" role="separator" aria-orientation="horizontal" aria-label="Resize editors and output" tabindex="0"></div>
-
-      <div class="row bottom-row" id="bottom-row">
-        <section class="panel out-panel" id="panel-out" data-panel="out">
-          <div class="panel-head tabs" role="tablist" aria-label="Compile output">
-            <button type="button" class="tab active" data-out-tab="wat" role="tab" aria-selected="true">WAT</button>
-            <button type="button" class="tab" data-out-tab="hex" role="tab" aria-selected="false">Hex · ASCII</button>
-            <button type="button" id="btn-copy-wat" class="ghost tiny" title="Copy WAT">Copy</button>
-            <button type="button" id="btn-dl-wasm" class="ghost tiny icon-btn" title="Download .wasm" disabled aria-label="Download .wasm">
-              <svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M8 1.5a.75.75 0 0 1 .75.75v6.19l2.22-2.22a.75.75 0 1 1 1.06 1.06l-3.5 3.5a.75.75 0 0 1-1.06 0l-3.5-3.5a.75.75 0 0 1 1.06-1.06l2.22 2.22V2.25A.75.75 0 0 1 8 1.5Zm-4.5 9a.75.75 0 0 1 .75.75v1.5h7.5v-1.5a.75.75 0 0 1 1.5 0v2.25a.75.75 0 0 1-.75.75h-9a.75.75 0 0 1-.75-.75V11.25a.75.75 0 0 1 .75-.75Z"/></svg>
-              Wasm
-            </button>
+        <section class="panel wasm-panel" aria-label="WebAssembly">
+          <div class="panel-head" role="tablist" aria-label="WebAssembly">
+            <button type="button" class="tab" data-tab="wasm:wat" role="tab" title="The WebAssembly this compiles to, as text">WAT</button>
+            <button type="button" class="tab" data-tab="wasm:hex" role="tab" title="The module's bytes">Hex</button>
             <span id="byte-len" class="panel-meta"></span>
+            <button type="button" id="btn-copy-wat" class="ghost tiny">Copy</button>
+            <button type="button" id="btn-dl-wasm" class="ghost tiny" title="Download the .wasm file" disabled>Download</button>
           </div>
-          <pre id="wat-out" class="out hl-out" aria-label="WAT output"></pre>
-          <pre id="hex-out" class="out hex-dump hl-out" aria-label="Bytecode hex and ASCII" hidden></pre>
-        </section>
-
-        <div class="split v" id="split-v-bottom" role="separator" aria-orientation="vertical" aria-label="Resize WAT and Console" tabindex="0"></div>
-
-        <section class="panel console-panel" id="panel-console">
-          <div class="panel-head tabs" role="tablist" aria-label="Output">
-            <button type="button" class="tab active" data-view-tab="console" role="tab" aria-selected="true">Console</button>
-            <button type="button" class="tab" data-view-tab="preview" role="tab" aria-selected="false">Preview</button>
-            <button type="button" id="btn-clear-console" class="ghost tiny" title="Clear console">Clear</button>
-          </div>
-          <pre id="console-out" class="out" aria-label="Console"></pre>
-          <iframe id="preview" class="preview" title="Page preview" hidden></iframe>
+          <pre id="wat-out" class="out view" data-view="wasm:wat" aria-label="WAT output"></pre>
+          <pre id="hex-out" class="out view" data-view="wasm:hex" aria-label="Bytes" hidden></pre>
         </section>
       </div>
-    </main>
 
-    <footer class="status-bar">
-      <span id="global-status">Ready</span>
-      <span class="status-end" id="keymap-hint">Tab indents · Ctrl+Enter run · Ctrl+Shift+Enter other · Ctrl+B compile · drag edges to resize</span>
-    </footer>
+      <div class="split v" id="split-v" role="separator" aria-orientation="vertical" aria-label="Resize code and result" tabindex="0"></div>
+
+      <section class="panel result-panel" aria-label="Result">
+        <div class="panel-head" role="tablist" aria-label="Result">
+          <button type="button" class="tab" data-tab="result:console" role="tab">Console</button>
+          <button type="button" class="tab" data-tab="result:preview" role="tab">Preview</button>
+          <span id="global-status" class="panel-meta" aria-live="polite">Loading…</span>
+          <button type="button" id="btn-fullscreen" class="ghost tiny" title="Show the page on the whole screen" hidden>Full screen</button>
+        </div>
+        <pre id="console-out" class="out view" data-view="result:console" aria-label="Console" tabindex="0"></pre>
+        <iframe id="preview" class="preview view" data-view="result:preview" title="Page preview" allow="fullscreen; microphone; autoplay" hidden></iframe>
+      </section>
+    </main>
   </div>
   <script type="module" src="./main.js"></script>
 </body>

@@ -21,8 +21,7 @@ async function builtHere() {
   // seed, which seed.json holds a hash of.
   const own = await Promise.all(["src/compiler/std.js", "src/compiler/arena.js", "src/compiler/memories.js", "src/compiler/compiler.js", "bootstrap/seed.json"].map((path) => text(root + path)));
   const key = `${root}indy-compiler-${await digest([...sources.entries(), ...own].flat().join("\0"))}.wasm`;
-  // Only a secure page has a cache.
-  const cache = await globalThis.caches?.open("indy-compiler").catch(() => null);
+  const cache = await openCache();
   const kept = await cache?.match(key);
   if (kept) return new Uint8Array(await kept.arrayBuffer());
   const [wasm, library] = await Promise.all([get(`${root}bootstrap/indy.wasm`).then((r) => r.arrayBuffer()), text(`${root}bootstrap/std.indy`)]);
@@ -32,6 +31,15 @@ async function builtHere() {
     await cache.put(key, new Response(bytes));
   }
   return bytes;
+}
+
+/** Null where there is none: a page that is not secure, or in a sandbox, where asking throws. */
+async function openCache() {
+  try {
+    return (await globalThis.caches?.open("indy-compiler")) ?? null;
+  } catch {
+    return null;
+  }
 }
 
 /** A file and the files it imports, by URL. */

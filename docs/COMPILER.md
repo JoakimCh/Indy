@@ -72,7 +72,7 @@ The build for small code (`--small`) runs the same passes with tighter limits: i
 
 ## The language server
 
-[`src/lsp/server.js`](../src/lsp/server.js) speaks the protocol. What it knows about a program comes from the compiler: errors and types from a normal compile that takes notes, the outline from [`editor.indy`](../selfhost/editor.indy), and where each local name is used from [`scopes.indy`](../selfhost/scopes.indy).
+[`src/lsp/server.js`](../src/lsp/server.js) speaks the protocol. It needs nothing from Node: [`stdio.js`](../src/lsp/stdio.js) runs it for editors, and the playground runs it in a worker. What it knows about a program comes from the compiler: errors and types from a normal compile that takes notes, the outline from [`editor.indy`](../selfhost/editor.indy), and where each local name is used from [`scopes.indy`](../selfhost/scopes.indy).
 
 ## Testing a change
 

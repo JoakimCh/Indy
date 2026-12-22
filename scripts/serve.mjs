@@ -30,6 +30,8 @@ createServer(async (request, response) => {
   const headers = {
     // Together these make the page cross-origin isolated.
     "Cross-Origin-Opener-Policy": "same-origin",
+    // As GitHub Pages does: the playground runs shared pages in an origin of their own.
+    "Access-Control-Allow-Origin": "*",
     "Cross-Origin-Embedder-Policy": "require-corp",
     "Cache-Control": "no-cache",
   };

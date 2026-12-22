@@ -1,0 +1,30 @@
+# Text between """ and """: the place of the closing quotes is the margin.
+const PAGE = """
+<p class="x">
+  one
+</p>
+"""
+
+fn main()
+  print(PAGE)
+  let name = "Ann"
+  print("""
+    hello \{name}
+
+      indented, "quoted", \"""
+    \{[1, 2].map(fn(x) => "<\{x}>").join("""
+      , 
+      """)}
+    a\tb \u{1F600}
+    """)
+  print("[\{"""
+    """}] [\{"""
+
+    """}]")
+  print("""
+    abc
+    """.len)
+  let indent = """
+      two in
+    """
+  print(indent)

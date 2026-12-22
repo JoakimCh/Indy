@@ -2143,6 +2143,8 @@ fn Parser.parse_struct(self) -> StructDef?
   self.advance()
   self.skip_newlines()
   while not self.at(Kind.DEDENT) and not self.at(Kind.EOF)
+    if self.at(Kind.MUT) or self.at(Kind.LET)
+      return self.fail_at("a field is written name: type, and can always be set: drop \{self.written(self.pos)}", self.pos)
     let fname = self.expect(Kind.IDENT, "expected field name")?
     self.expect_kind(Kind.COLON)?
     let ftype = self.parse_type()?
@@ -2321,6 +2323,7 @@ fn Parser.parse_const(self, is_pub: bool, global_ns: bool) -> ConstDef?
   ConstDef(self.name(name), ty, init, self.span(start), is_pub, global_ns)
 
 fn Parser.parse_var(self, is_pub: bool, global_ns: bool) -> VarDef?
+  let fixed = self.at(Kind.LET)
   let start = self.advance()
   let name = self.expect(Kind.IDENT, "expected variable name")?
   mut ty: Type? = null
@@ -2330,7 +2333,7 @@ fn Parser.parse_var(self, is_pub: bool, global_ns: bool) -> VarDef?
   self.expect(Kind.EQ, "expected =")?
   let init = self.parse_expr()?
   self.expect(Kind.NEWLINE, "expected the end of the line after variable")?
-  VarDef(self.name(name), ty, init, self.span(start), is_pub, global_ns)
+  VarDef(self.name(name), ty, init, self.span(start), is_pub, global_ns, fixed: fixed)
 
 fn Parser.parse_memory(self) -> MemoryDef?
   # `memory64 1..N` and `memory64 big 1..N`: a memory whose addresses are i64.
@@ -2566,7 +2569,7 @@ fn Parser.go_on_after_error(self, start: i32) -> bool
   true
 
 fn Parser.starts_item(self) -> bool
-  if self.kind(self.pos) in [Kind.PUB, Kind.GLOBAL, Kind.IMPORT, Kind.MODULE, Kind.MUT, Kind.STRUCT, Kind.TYPE, Kind.CONST, Kind.MEMORY, Kind.EXPORT, Kind.EXTERN, Kind.FN]
+  if self.kind(self.pos) in [Kind.PUB, Kind.GLOBAL, Kind.IMPORT, Kind.MODULE, Kind.MUT, Kind.LET, Kind.STRUCT, Kind.TYPE, Kind.CONST, Kind.MEMORY, Kind.EXPORT, Kind.EXTERN, Kind.FN]
     return true
   self.at(Kind.IDENT) and self.name(self.pos) in ["enum", "interface", "test", "from", "inline", "memory64"] and self.kind(self.pos + 1) != Kind.EQ
 
@@ -2608,7 +2611,7 @@ fn Parser.parse_item(self, items: Items, nested: bool) -> i32?
       return self.fail_at("module belongs at the top of the entry file", self.pos)
     items.modules.push(self.parse_module()?)
     return 0
-  if self.at(Kind.MUT)
+  if self.at(Kind.MUT) or self.at(Kind.LET)
     items.vars.push(self.parse_var(is_pub, global_ns)?)
     return 0
   let is_enum = self.at_word("enum") and self.next_is(Kind.IDENT)
@@ -2676,8 +2679,8 @@ fn Parser.parse_item(self, items: Items, nested: bool) -> i32?
     items.funcs.push(self.parse_fn(false, is_pub, global_ns, true)?)
     return 0
   if global_ns and self.at(Kind.IDENT)
-    return self.fail_at("a global is written global mut \{self.name(self.pos)} = ..., or global const for one that never changes", self.pos)
-  self.fail_at("expected import, module, struct, type, const, mut, memory, extern, export, or fn, got \{self.written(self.pos)}", self.pos)
+    return self.fail_at("a global is written global mut \{self.name(self.pos)} = ..., or global let for one that never changes", self.pos)
+  self.fail_at("expected import, module, struct, type, const, let, mut, memory, extern, export, or fn, got \{self.written(self.pos)}", self.pos)
 
 fn Parser.parse_program(self) -> Items?
   self.skip_newlines()

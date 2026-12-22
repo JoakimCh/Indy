@@ -1,0 +1,45 @@
+# Welcome to Indy: it reads like a script, has types, and compiles to
+# WebAssembly. Change something and press Ctrl+Enter. The panel below shows
+# the module it becomes, and Examples above has games, fluids and more.
+
+struct Planet
+  name: string
+  radius: f64            # in km
+  moons: i32 = 0
+
+enum Verdict
+  Tiny
+  Rocky(earths: f64)
+  Giant(earths: f64)
+
+fn Planet.volume(self) -> f64 => 4.0 / 3.0 * PI * self.radius ** 3.0
+
+fn judge(p: Planet, earth: Planet) -> Verdict
+  let size = p.volume() / earth.volume()
+  if size < 0.1 then Verdict.Tiny elif size < 10.0 then Verdict.Rocky(size) else Verdict.Giant(size)
+
+fn main()
+  let earth = Planet("Earth", 6371.0, moons: 1)
+  let planets = [
+    Planet("Mercury", 2440.0),
+    earth,
+    Planet("Mars", 3390.0, moons: 2),
+    Planet("Jupiter", 69911.0, moons: 95),
+    Planet("Neptune", 24622.0, moons: 16),
+  ]
+
+  for p in planets
+    let about = match judge(p, earth)
+      Tiny => "tiny"
+      Rocky(n) => "rocky, \{n:.2} Earths"
+      Giant(n) => "a giant, \{n:.0} Earths"
+    print("\{p.name:<8} \{about}")
+
+  # Lists have what you expect, and types are found for you.
+  let moony = planets.filter(fn(p) => p.moons > 1).map(.name)
+  print("many moons: \{moony.join(", ")}")
+  print("moons in all: \{planets.map(.moons).sum()}")
+
+  # What may be missing is an Option, so it cannot be forgotten.
+  let found = planets.find(fn(p) => p.name == "Pluto")
+  print(if let p = found then "found \{p.name}" else "no Pluto here")

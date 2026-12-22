@@ -103,7 +103,8 @@ fn Env.global_target(self, target: Node) -> bool
     return false
   target.kind == K.Member and target.object().kind == K.Ident and self.module_named(target.object().name) != null
 
-pub fn Env.assignable_var(self, target: Node) -> VarInfo
+# The variable of a module that target names. Only its own start sets a let.
+pub fn Env.assignable_var(self, target: Node, start: bool = false) -> VarInfo
   let ctx = self.ctx
   mut rec: VarInfo? = null
   if target.kind == K.GlobalRef
@@ -116,8 +117,8 @@ pub fn Env.assignable_var(self, target: Node) -> VarInfo
       if let Var(v) = visible_member(m, target.name, ctx, target.span)
         rec = v
   let Some(v) = rec else return no_var(target)
-  if not v.mutable
-    err("cannot assign to '\{if target.kind == K.GlobalRef then "global." else ""}\{target.name}'", target.span)
+  if v.fixed and not start
+    err("'\{v.short_name}' is a let, which keeps its value: make it a mut to change it", target.span)
   v
 
 fn no_var(target: Node) -> VarInfo
@@ -296,7 +297,7 @@ pub fn emit_index_update(stmt: Node, obj_t: Type, env: Env, st: St)
   # The key is held in a local first, so check it here, as the get call would.
   let key_given = env.type_of(target.index(), kt)
   if not is_assignable(key_given, kt)
-    err("arg 0 expects \{type_name(kt)}, got \{type_name(key_given)}\{conversion_hint(key_given, kt)}", target.index().span)
+    err("parameter 'key' is \{type_name(kt)}, got \{type_name(key_given)}\{conversion_hint(key_given, kt)}", target.index().span)
   let key = hold(target.index(), kt, env, st)
   let current = become_method_call(make(K.Call, stmt.span), object, "get", [key])
   let op = if stmt.op == "++" then "+" elif stmt.op == "--" then "-" else stmt.op[0..stmt.op.len - 1]
@@ -680,7 +681,7 @@ fn emit_assign(stmt: Node, st: St, cx: Cx)
       return
   env.subscript_as_index(target)
   if env.global_target(target)
-    let rec = env.assignable_var(target)
+    let rec = env.assignable_var(target, st.self_name.starts_with("$init."))
     let vt = st.ty(value, rec.ty)
     type_mismatch(vt, rec.ty, stmt.span, "assign")
     st.emit(value, rec.ty)
@@ -1019,14 +1020,14 @@ fn emit_tuple_assign(stmt: Node, st: St, cx: Cx)
   let value = stmt.b.unwrap()
   mut all_idents = true
   for tg in targets
-    if tg.kind != K.Ident
+    if tg.kind != K.Ident or env.global_target(tg)
       all_idents = false
   if not all_idents
     # (xs[i], xs[j]) = (xs[j], xs[i]): the values into hidden locals first,
     # then each place in turn, as one assignment each.
     for tg in targets
-      if tg.kind not in [K.Ident, K.Member, K.Index]
-        err("each place in (a, b) = ... must be a mut local, a field, an element or _", tg.span)
+      if tg.kind not in [K.Ident, K.Member, K.Index, K.GlobalRef]
+        err("each place in (a, b) = ... must be a mut variable, a field, an element or _", tg.span)
     # Each place's type, for the values' hint, from a copy: reading xs[i]
     # turns it into a call to get, and the place itself is set later.
     let types = List[Type]()

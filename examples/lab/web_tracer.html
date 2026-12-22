@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Indy path tracer</title>
+  <link rel="stylesheet" href="./stage.css" />
+</head>
+<body>
+  <canvas id="c" class="full"></canvas>
+  <div class="words">
+    <h1>Path tracer</h1>
+    <p>Drag to look around, scroll to move closer. <output id="info"></output></p>
+  </div>
+  <script type="module">
+    import { load, show, everyFrame, sizeFor } from "./stage.js";
+
+    const canvas = document.getElementById("c");
+    const indy = await load("web_tracer");
+    let width, height;
+
+    function resize() {
+      [width, height] = sizeFor(160000);
+      indy.resize(width, height);
+    }
+    resize();
+    addEventListener("resize", resize);
+
+    canvas.addEventListener("pointerdown", (e) => canvas.setPointerCapture(e.pointerId));
+    canvas.addEventListener("pointermove", (e) => {
+      if (e.buttons) indy.look(e.movementX * 0.006, e.movementY * 0.006, 1);
+    });
+    canvas.addEventListener("wheel", (e) => {
+      e.preventDefault();
+      indy.look(0, 0, Math.exp(e.deltaY * 0.001));
+    }, { passive: false });
+
+    everyFrame(() => {
+      if (indy.sample_count() >= 1000) return;
+      const start = performance.now();
+      // As many rounds as fit in a frame.
+      do indy.sample(); while (performance.now() - start < 8 && indy.sample_count() < 1000);
+      show(canvas, indy, indy.image_offset(), width, height);
+      document.getElementById("info").textContent = `${indy.sample_count()} rays per pixel`;
+    });
+  </script>
+</body>
+</html>

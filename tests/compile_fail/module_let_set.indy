@@ -1,0 +1,7 @@
+let n: i32 = f()
+
+fn f() -> i32 => 3
+
+fn main()
+  n = 4
+  print(n)

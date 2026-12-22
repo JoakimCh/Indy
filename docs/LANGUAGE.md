@@ -588,7 +588,7 @@ fn main()
 
 `math.add` is the function `add` that belongs to `math`. `hidden` has no `pub`, so only code inside `math` can call it. `math.hidden` from `main` is an error.
 
-`pub` applies to `fn`, `const`, `mut`, `struct`, `enum`, `interface`, and `type`. A `pub struct Point` is named `math.Point` from outside the module, including in types and constructors: `let p: math.Point = math.Point(1, 2)`.
+`pub` applies to `fn`, `const`, `let`, `mut`, `struct`, `enum`, `interface`, and `type`. A `pub struct Point` is named `math.Point` from outside the module, including in types and constructors: `let p: math.Point = math.Point(1, 2)`.
 
 Inside `math`, you still write `add` and `Point`. The dot is for everyone else.
 
@@ -605,7 +605,7 @@ module math
 
 `main` reads and writes that as `math.ticks`. The same works at the top of the entry file, outside any module.
 
-A variable like this can start from any value. A literal or a [const expression](#let-mut-and-const) is in place before the program starts. Anything else, such as a struct, an array, a list, a function value, `null`, or what a function returns, is worked out when the module loads, before `main` or any exported function runs, in the order the variables are written. Write the type of such a variable:
+A variable like this can start from any value. A literal or a [const expression](#let-mut-and-const) is in place before the program starts. Anything else, such as a struct, an array, a list, a function value, `null`, or what a function returns, is worked out when the module loads, before `main` or any exported function runs, in the order the variables are written. Write the type of such a variable. With `let` in place of `mut`, nothing can set it again:
 
 ```text
 struct Player
@@ -614,7 +614,7 @@ struct Player
 mut current: Player? = null
 mut roster: List[string] = List()
 mut scale: fn(f64) -> f64 = fn(x) => x * 2.0
-mut limit: i32 = default_limit()
+let limit: i32 = default_limit()
 ```
 
 A starting value that reads a variable written further down sees that variable before it is set: zero for a number, `null` for a `T?` of a string, struct, array, or function value, and a trap for a string, struct, array, or function value that cannot be missing. Put a variable after the ones it reads.
@@ -697,6 +697,7 @@ Every other field of a `pub` struct can be read and set anywhere.
 ```text
 global mut score: i32 = 0
 global const MAX: i32 = 100
+global let names: List[string] = ["Ann", "Bo"]
 
 fn main()
   score += 1
@@ -1110,7 +1111,7 @@ if kind not in [Kind.Space, Kind.Comment]
   tokens.push(kind)
 ```
 
-Any other right side is asked: `x in xs` is `xs.contains(x)` for a `List`, an array or a string (`"ell" in "hello"`), and `xs.has(x)` for a `Map` (its keys) or a `Set`. A range written alone, `i in 0..n`, tests its bounds; with `by` it asks the range.
+Any other right side is asked: `x in xs` is `xs.contains(x)` for a `List`, an array or a string (`"ell" in "hello"`), and `xs.has(x)` for a `Map` (its keys) or a `Set`. A string can be asked for one character too, and with a literal that is the comparisons again: `c in " \t\n"`. A range written alone, `i in 0..n`, tests its bounds; with `by` it asks the range.
 
 In an optimized build, a test of one name against two constants, such as `c >= 'a' and c <= 'z'`, is a single unsigned comparison, and comparisons of names join without branches, so a character class like the one above has no jumps.
 
@@ -1182,7 +1183,7 @@ Two more rewrites save an instruction each, so the plain form costs nothing. `(a
 
 `select(c, a, b)` is `a` when `c` is true and `b` otherwise. It is the same choice as an `if` that gives a value, but it evaluates both `a` and `b` and then picks one, without a branch. That is faster in a tight loop when the condition is unpredictable. Use `if` when one side is expensive or has an effect.
 
-`min(a, b)`, `max(a, b)`, and `abs(x)` work on every number type, `f64` and `f32` included. They compare `u32` and `u64` as unsigned. `abs` of the smallest `i32` is itself, because its positive value does not fit.
+`min(a, b)`, `max(a, b)`, and `abs(x)` work on every number type, `f64` and `f32` included. They compare `u32` and `u64` as unsigned. `abs` of the smallest `i32` is itself, because its positive value does not fit. `clamp(x, low, high)` keeps `x` between two values: it is `min(max(x, low), high)`.
 
 `sqrt(x)`, `floor(x)`, `ceil(x)`, `trunc(x)`, and `round(x)` take an `f64` or an `f32` and give the same type, and each is one WebAssembly instruction. `trunc` drops the fraction, so `trunc(-1.7)` is `-1.0`. `round` goes to the nearest whole number, and a half goes to the even one: `round(2.5)` is `2.0` and `round(3.5)` is `4.0`. The rest of the usual math has no instruction, so each calls JavaScript's `Math`. They need no declaration and take an `f64` or an `f32` too; an `f32` is worked out as an `f64` and rounded back:
 
@@ -1254,6 +1255,16 @@ A string is written in double quotes. Inside a string:
 | `\{expr}` | the value of `expr`, turned into text |
 
 Any other letter after a backslash is an error.
+
+Text of several lines starts on the line after a `"""` and ends on the line before another. The spaces before the closing quotes are how much of the indentation is not part of the text, so the text can be indented with the code around it. The line end before them is not part of it either. Quotes need no backslash there; the other sequences mean the same.
+
+```text
+fn page(title: string) -> string
+  """
+    <h1 class="big">\{title}</h1>
+      <p>indented by two</p>
+    """
+```
 
 `+` joins strings. If either side is a string, the other becomes text as `print` shows it: `"n=" + 3`, `"at " + p`.
 
@@ -1398,7 +1409,8 @@ let sale: Map[string, i32] = [..prices, ("tea", 1)]
 |---|---|
 | `xs.len` | the number of values. It changes as you add and remove; you cannot set it. |
 | `xs.push(v)` | adds `v` at the end |
-| `xs.pop()` | removes the last value and returns it |
+| `xs.pop()` | removes the last value and returns it. The list must have one. |
+| `xs.try_pop()` | the same as a `T?`, which is `None` when the list is empty: `while let x = todo.try_pop()` |
 | `xs[i]`, `xs.get(i)` | the value at `i` |
 | `xs[i] = v`, `xs.set(i, v)` | replaces the value at `i` |
 | `xs.first()`, `xs.last()` | the first or last value |
@@ -1437,6 +1449,7 @@ let sale: Map[string, i32] = [..prices, ("tea", 1)]
 | `xs.take_while(test)`, `xs.skip_while(test)` | a new `List` of the values before the first that fails `test`, or of those from it on |
 | `xs.repeat(n)` | a new `List` of the values `n` times over: `[0].to_list().repeat(8)` |
 | `xs.swap(i, j)` | swaps the values at `i` and `j` |
+| `xs.retain(keep)` | removes the values `keep` says no to: `xs.retain(fn(x) => x > 0)` |
 | `xs.dedup()` | removes each value equal to the one before it, so a sorted list keeps one of each |
 | `xs.binary_search(v)` | in a list sorted with `<`, an index where `v` is, or `-1` |
 | `xs.join(sep)` | each value as text, with `sep` between: `[1, 2].to_list().join(", ")` is `"1, 2"` |
@@ -1685,7 +1698,7 @@ fn main()
 
 Mutating `self.x` changes the struct value the caller holds, because a struct is a reference. Replacing `self` itself (`self = Enemy(0.0, 0.0)`) only changes the parameter.
 
-`print`, `str`, and `"\{p}"` show a struct as it is made, `Point(x: 1, y: 2)`. Give it a `to_str` method to show it another way:
+`print`, `str`, and `"\{p}"` show a struct as it is made, `Point(x: 1, y: 2)`. Give it a `to_str` method to show it another way. An enum can have one too.
 
 ```text
 fn Point.to_str(self) -> string

@@ -496,6 +496,14 @@ fn emit_func_call(expr: Node, f: FuncInfo, receiver: Node?, t: Type, env: Env, s
       if narrow
         body.op("f32.demote_f64")
       return
+    if op.op == "clamp"
+      # The larger of x and low, then the smaller of that and high.
+      emit_expr(args[0], env, st, width)
+      emit_expr(args[1], env, st, width)
+      emit_int_op("max", width, st)
+      emit_expr(args[2], env, st, width)
+      emit_int_op("min", width, st)
+      return
     for arg in args
       emit_expr(arg, env, st, width)
     emit_int_op(op.op, width, st)

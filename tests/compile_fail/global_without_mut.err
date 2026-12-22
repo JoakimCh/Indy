@@ -1,1 +1,1 @@
-a global is written global mut memo = ..., or global const for one that never changes
+a global is written global mut memo = ..., or global let for one that never changes

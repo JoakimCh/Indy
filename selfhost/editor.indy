@@ -123,7 +123,7 @@ fn Outline.items(self, items: Items, pre: string)
   for c in items.consts
     self.add(pre + c.name, "const", null, "const \{c.name}\{typed(c.ty)}", self.comment(c.span), c.span, c.is_pub, false)
   for v in items.vars
-    self.add(pre + v.name, "variable", null, "mut \{v.name}\{typed(v.ty)}", self.comment(v.span), v.span, v.is_pub, false)
+    self.add(pre + v.name, "variable", null, "\{if v.fixed then "let" else "mut"} \{v.name}\{typed(v.ty)}", self.comment(v.span), v.span, v.is_pub, false)
 
 # { complete, symbols: [...], imports: [{ name, alias, names }] } for a
 # source. With a mistake in it, complete is false, and its other items are

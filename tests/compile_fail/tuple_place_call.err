@@ -1,1 +1,1 @@
-each place in (a, b) = ... must be a mut local, a field, an element or _
+each place in (a, b) = ... must be a mut variable, a field, an element or _

@@ -1,1 +1,1 @@
-big.load_f64 arg 0 expects i64
+the ptr of big.load_f64 is i64, got i32. Convert with i64(...)

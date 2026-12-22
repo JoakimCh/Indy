@@ -6,7 +6,7 @@
 # Text is never reordered or rewrapped. A line keeps its own spacing when it
 # has a comment, or when its statement goes on over more lines (an open
 # bracket, a string over several lines): only its indent changes.
-from lexer import Kind, Tokens, lex
+from lexer import Kind, Tokens, lex, three_quotes
 
 # The formatted text, or the lexer's error and where it is.
 pub struct Formatted
@@ -60,6 +60,10 @@ pub fn format_source(source: string) -> Formatted
   let block_start = [-1].repeat(count)
   let string_start = [false].repeat(count)
   let string_more = [false].repeat(count)
+  # Per line of a """ text: the line it opens on, whose indent it follows,
+  # and the spaces before its closing quotes.
+  let block_line = [0].repeat(count)
+  let margin = [0].repeat(count)
   let first_token = [-1].repeat(count)
   let last_token = [-1].repeat(count)
   let line_end = [0].repeat(count)
@@ -95,12 +99,17 @@ pub fn format_source(source: string) -> Formatted
           string_start[line] = true
           for more in line + 1..=end_line
             string_more[more] = true
+            if three_quotes(text, t.start[k])
+              block_line[more] = line
+              margin[more] = lines[end_line - 1].len - trim_spaces_start(lines[end_line - 1]).len
   let out = List[string]()
+  # How many columns right each line went.
+  let moved_by = [0].repeat(count)
   for index in 0..lines.len
     let line = lines[index]
     let number = index + 1
     if string_more[number]
-      out.push(line)
+      out.push(if block_line[number] > 0 then moved(line, moved_by[block_line[number]], margin[number]) else line)
       continue
     let trimmed = if string_start[number] then line else trim_spaces_end(line)
     if trimmed.len == 0
@@ -113,10 +122,22 @@ pub fn format_source(source: string) -> Formatted
       out.push(trimmed)
       continue
     let body = if first_token[number] >= 0 and not line.contains("#") then respace(t, line, first_token[number], last_token[number], line_end[number]) else trim_spaces_start(trimmed)
+    moved_by[number] = indent * 2 - (line.len - trim_spaces_start(line).len)
     out.push("  ".repeat(indent) + body)
   while out.len > 0 and out.last() == ""
     out.pop()
   Formatted(text: out.join("\n") + "\n")
+
+# A line of a """ text, moved as far as the line it opens on, but not past
+# its margin. A blank line, and one with a tab there, stays.
+fn moved(line: string, by: i32, margin: i32) -> string
+  if by >= 0
+    return if line.trim() == "" then line else " ".repeat(by) + line
+  let cut = min(-by, margin)
+  for i in 0..cut
+    if line.at(i) != ' '
+      return line
+  line[cut..]
 
 fn is_binary(k: Kind) -> bool
   k in [Kind.PLUS, Kind.STAR, Kind.STARSTAR, Kind.SLASH, Kind.PERCENT, Kind.EQEQ, Kind.NE, Kind.LT, Kind.GT, Kind.LE, Kind.GE, Kind.EQ, Kind.PLUS_EQ, Kind.MINUS_EQ, Kind.STAR_EQ, Kind.SLASH_EQ, Kind.PERCENT_EQ, Kind.AMP_EQ, Kind.PIPE_EQ, Kind.CARET_EQ, Kind.SHL_EQ, Kind.SHR_EQ, Kind.USHR_EQ, Kind.AMP, Kind.PIPE, Kind.CARET, Kind.SHL, Kind.SHR, Kind.USHR, Kind.QQ, Kind.ARROW, Kind.FATARROW]
@@ -150,7 +171,7 @@ fn respace(t: Tokens, line: string, first: i32, last: i32, end: i32) -> string
   for k in first + 1..=last
     let prev = t.kind[k - 1]
     let kind = t.kind[k]
-    let word = prev == Kind.IDENT and t.name(k - 1) in ["then", "by"]
+    let word = prev == Kind.IDENT and t.name(k - 1) in ["then", "by"] and (k < 2 or t.kind[k - 2] != Kind.DOT)
     let is_sign = is_prefix(kind) and (before_sign(prev) or word)
     mut gap = " "
     # .name and ..xs where a value starts.

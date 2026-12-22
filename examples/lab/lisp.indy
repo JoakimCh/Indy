@@ -1,0 +1,135 @@
+# A tiny Lisp: a reader, an evaluator, and functions that remember where
+# they were made. An enum holds every kind of value, and match takes them
+# apart.
+
+enum Value
+  Number(n: f64)
+  Truth(yes: bool)
+  Name(name: string)
+  Many(items: List[Value])
+  Builtin(name: string)
+  Lambda(params: List[string], body: Value, home: Scope)
+
+# The names that mean something here, and the scope around this one.
+struct Scope
+  names: Map[string, Value] = Map()
+  around: Scope? = null
+
+fn Scope.find(self, name: string) -> Value?
+  if let v = self.names.find(name)
+    return Some(v)
+  if let s = self.around then s.find(name) else None
+
+fn Value.to_str(self) -> string
+  match self
+    Number(n) => "\{n}"
+    Truth(yes) => if yes then "#t" else "#f"
+    Name(name) => name
+    Many(items) => "(\{items.map(.to_str()).join(" ")})"
+    Builtin(name) => "<\{name}>"
+    Lambda(params, _, _) => "<lambda of \{params.len}>"
+
+# --- reading ---
+
+struct Reader
+  words: List[string]
+  at: i32 = 0
+
+fn read(source: string) -> Result[Value, string]
+  let spaced = source.replace("(", " ( ").replace(")", " ) ").replace("\n", " ")
+  let r = Reader(spaced.split(" ").to_list().filter(fn(w) => w != ""))
+  let value = r.value()?
+  if r.at < r.words.len then Err("'\{r.words[r.at]}' is left over") else Ok(value)
+
+fn Reader.value(self) -> Result[Value, string]
+  if self.at == self.words.len
+    return Err("the program ends too soon")
+  let word = self.words[self.at]
+  self.at += 1
+  match word
+    "("
+      let items = List[Value]()
+      while self.at < self.words.len and self.words[self.at] != ")"
+        items.push(self.value()?)
+      if self.at == self.words.len
+        return Err("a ( is never closed")
+      self.at += 1
+      Ok(Value.Many(items))
+    ")" => Err("a ) closes nothing")
+    "#t" => Ok(Value.Truth(true))
+    "#f" => Ok(Value.Truth(false))
+    _ => Ok(if let Ok(n) = word.parse_f64() then Value.Number(n) else Value.Name(word))
+
+# --- running ---
+
+fn Value.eval(self, scope: Scope) -> Result[Value, string]
+  match self
+    Name(name) => scope.find(name).ok_or("'\{name}' means nothing here")
+    Many([Name("if"), test, yes, no]) => (if test.eval(scope)? == Value.Truth(false) then no else yes).eval(scope)
+    Many([Name("define"), Name(name), value])
+      let v = value.eval(scope)?
+      scope.names[name] = v
+      Ok(v)
+    Many([Name("lambda"), Many(params), body]) => Ok(Value.Lambda(params.map(.to_str()), body, scope))
+    Many([Name("begin"), ..steps])
+      mut last = Value.Truth(false)
+      for step in steps
+        last = step.eval(scope)?
+      Ok(last)
+    Many([first, ..rest])
+      let f = first.eval(scope)?
+      let args = List[Value]()
+      for arg in rest
+        args.push(arg.eval(scope)?)
+      f.call(args)
+    _ => Ok(self)
+
+fn Value.call(self, args: List[Value]) -> Result[Value, string]
+  match self
+    Builtin(name) => builtin(name, args)
+    Lambda(params, body, home)
+      if params.len != args.len
+        return Err("a lambda of \{params.len} got \{args.len}")
+      let inside = Scope(around: home)
+      for i, name in params
+        inside.names[name] = args[i]
+      body.eval(inside)
+    _ => Err("\{self} is not something to call")
+
+fn builtin(name: string, args: List[Value]) -> Result[Value, string]
+  match (name, args)
+    ("+", [Number(a), Number(b)]) => Ok(Value.Number(a + b))
+    ("-", [Number(a), Number(b)]) => Ok(Value.Number(a - b))
+    ("*", [Number(a), Number(b)]) => Ok(Value.Number(a * b))
+    ("<", [Number(a), Number(b)]) => Ok(Value.Truth(a < b))
+    ("=", [a, b]) => Ok(Value.Truth(a == b))
+    ("list", _) => Ok(Value.Many(args))
+    ("map", [f, Many(items)])
+      let out = List[Value]()
+      for item in items
+        out.push(f.call([item])?)
+      Ok(Value.Many(out))
+    _ => Err("\{name} cannot take \{Value.Many(args)}")
+
+fn run(source: string) -> Result[Value, string]
+  let top = Scope()
+  for name in ["+", "-", "*", "<", "=", "list", "map"]
+    top.names[name] = Value.Builtin(name)
+  read(source)?.eval(top)
+
+fn show(source: string)
+  match run(source)
+    Ok(v) => print("\{source}\n  => \{v}")
+    Err(why) => print("\{source}\n  !! \{why}")
+
+fn main()
+  show("(+ 1 (* 2 3))")
+  show("((lambda (x) (* x x)) 12)")
+  show("(begin (define fact (lambda (n) (if (< n 2) 1 (* n (fact (- n 1)))))) (map fact (list 1 5 10 20)))")
+  show("(begin (define adder (lambda (n) (lambda (x) (+ x n)))) (map (adder 100) (list 1 2 3)))")
+  show("(+ 1 (oops 2))")
+  show("(+ 1 (2)")
+  show("(+ 1 #t)")
+
+test "closures keep the scope they were made in"
+  assert_eq(str(run("(begin (define n 1) (define f (lambda (x) (+ x n))) (define g (lambda (n) (f 10))) (g 5))")), "Ok(11)")

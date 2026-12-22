@@ -5,7 +5,7 @@
  *
  * The page sends one job: { bytes, neededEnv, sourceMap, tests }, tests being
  * the test blocks to run, or absent to run main. Back come { lines } as the
- * program prints, then one of { done: true, result }, { done: true, passed,
+ * program prints, then one of { done: true, result, ms }, { done: true, passed,
  * failed } and { done: true, error }.
  */
 import { instantiateIndy, runMain, describeError, sourceLocation } from "../src/host.js";
@@ -38,11 +38,14 @@ export async function runProgram({ bytes, neededEnv, sourceMap, tests }, send) {
     flush();
     send({ done: true, ...end });
   };
+  let ms;
   try {
     const instance = await instantiateIndy(bytes, print, neededEnv, indyStdlib);
     if (!tests) {
+      const start = performance.now();
       const result = await runMain(instance);
-      return finish({ result: result === undefined ? undefined : String(result) });
+      ms = performance.now() - start;
+      return finish({ result: result === undefined ? undefined : String(result), ms });
     }
     let failed = 0;
     for (const test of tests) {
@@ -67,7 +70,9 @@ let worker = null;
 export function startProgram(job, receive) {
   stopProgram();
   if (typeof Worker !== "function") {
-    runProgram(job, receive);
+    const mine = {};
+    worker = mine;
+    runProgram(job, (message) => worker === mine && receive(message));
     return;
   }
   const mine = new Worker(new URL("./run-worker.js", import.meta.url), { type: "module" });
@@ -78,6 +83,6 @@ export function startProgram(job, receive) {
 }
 
 export function stopProgram() {
-  worker?.terminate();
+  worker?.terminate?.();
   worker = null;
 }

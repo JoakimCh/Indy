@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Indy maze</title>
+  <link rel="stylesheet" href="./stage.css" />
+</head>
+<body>
+  <canvas id="c" class="full"></canvas>
+  <div class="words">
+    <h1>Maze</h1>
+    <p>Arrow keys or WASD to walk, drag to turn. <output id="info"></output></p>
+  </div>
+  <script type="module">
+    import { load, show, everyFrame, sizeFor } from "./stage.js";
+
+    const canvas = document.getElementById("c");
+    const info = document.getElementById("info");
+    const indy = await load("web_maze");
+    let width, height;
+    let found = 0;
+
+    function resize() {
+      [width, height] = sizeFor(250000);
+      indy.resize(width, height);
+    }
+    resize();
+    addEventListener("resize", resize);
+
+    const start = () => indy.new_maze((Math.random() * 2 ** 31) | 0);
+    start();
+    const all = indy.gems_left();
+
+    // Which keys are down, by where they are on the keyboard.
+    const down = new Set();
+    addEventListener("keydown", (e) => {
+      if (e.ctrlKey || e.metaKey) return;
+      down.add(e.code);
+      if (e.code.startsWith("Arrow")) e.preventDefault();
+    });
+    addEventListener("keyup", (e) => down.delete(e.code));
+    addEventListener("blur", () => down.clear());
+    const held = (...codes) => (codes.some((c) => down.has(c)) ? 1 : 0);
+
+    // A drag turns, and a finger held still walks.
+    let turn = 0;
+    let touching = false;
+    canvas.addEventListener("pointerdown", (e) => {
+      canvas.setPointerCapture(e.pointerId);
+      focus();
+      touching = e.pointerType === "touch";
+    });
+    canvas.addEventListener("pointermove", (e) => {
+      if (e.buttons) turn += e.movementX * 0.006;
+    });
+    canvas.addEventListener("pointerup", () => (touching = false));
+
+    everyFrame((seconds) => {
+      const ahead = held("ArrowUp", "KeyW") - held("ArrowDown", "KeyS") || (touching ? 1 : 0);
+      const right = held("KeyD") - held("KeyA");
+      turn += (held("ArrowRight") - held("ArrowLeft")) * 2.6 * seconds;
+      indy.walk(ahead, right, turn, seconds);
+      turn = 0;
+      indy.draw();
+      show(canvas, indy, indy.image_offset(), width, height);
+      if (indy.gems_left() === 0) {
+        found++;
+        start();
+      }
+      info.textContent = `${all - indy.gems_left()} of ${all} gems${found ? `, ${found} maze${found > 1 ? "s" : ""} done` : ""}`;
+    });
+  </script>
+</body>
+</html>
