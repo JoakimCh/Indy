@@ -15,6 +15,7 @@ from suggest import did_you_mean, closest
 from check import option_arg, subscript_as_index, is_plain_literal, struct_instance, fill_args, in_struct_scope, TUPLE_MOST, unordered, hashable, enum_of, enum_type, operator_method, key_methods, index_method, function_value_type, type_from_expr, generic_function_value, no_text_error, can_stringify, method_key, find_method, variant_ref, std_variant_owner, qualify_std_variant, concrete_variant, name_leading_args, field_names, written_field_names, template_name
 from check_match import check_match, covers_or_warns, unify_branches, match_is_exhaustive, error_conversion, int_op_types, parse_target, check_mut_arg, check_index, lambda_type
 from generics import infer_type_args, instantiate_function
+from narrow import narrow_if_expr, narrow_logic
 from rewrite import become, become_call, become_method_call, become_equals, become_not_eq, compare_by_cmp, array_to_set, array_to_list, array_to_list_call, index_to_type_args, range_to_slice, ident, int_lit, bool_lit, binary, unary, call, member
 from memories import named_memory, named_memory_method
 from simd import vector_operator
@@ -208,14 +209,21 @@ pub fn library_struct(s: StructInfo?, ctx: Ctx) -> bool
   let x = s else return false
   x.module_name.starts_with("$") and not ctx.current_module.starts_with("$")
 
-# The fields code here may read: a library struct's _fields are its own.
+# Whether a field is out of reach here: a _name belongs to the struct's module.
+pub fn private_field(s: StructInfo, name: string, ctx: Ctx) -> bool
+  if not name.starts_with("_") or s.module_name.len == 0 or s.module_name == ctx.current_module
+    return false
+  not (s.module_name.starts_with("$") and ctx.current_module.starts_with("$"))
+
+pub fn private_message(s: StructInfo, name: string) -> string
+  "'\{name}' is private to module \{s.module_name}: a field whose name starts with _ is its module's own"
+
+# The fields code here may read.
 fn visible_fields(s: StructInfo?, ctx: Ctx) -> List[FieldInfo]
   let x = s else return List[FieldInfo]()
-  if not library_struct(s, ctx)
-    return x.fields
   let out = List[FieldInfo]()
   for f in x.fields
-    if not f.name.starts_with("_")
+    if not private_field(x, f.name, ctx)
       out.push(f)
   out
 
@@ -648,6 +656,9 @@ fn check_expression(expr: Node, env: Env, ctx: Ctx, expected: Type?) -> Type
         elements.push(t)
       return Type.Tuple(elements)
     IfExpr
+      if narrow_if_expr(expr, env, ctx)
+        ctx.expr_types.remove(expr.id)
+        return check_expression(expr, env, ctx, expected)
       if type_of(expr.cond(), env, ctx, None) != Type.Bool
         err("if condition must be bool", expr.cond().span)
       let other = expr.c else
@@ -857,6 +868,11 @@ fn check_struct_new(expr: Node, env: Env, ctx: Ctx, expected: Type?) -> Type
   let positional = positional_count == args.len
   if not labeled and not positional
     err("mix of labeled and positional args", expr.span)
+  if not expr.internal
+    for i, a in args
+      let name = if a.kind == K.LabeledArg then a.name else s.fields[i].name
+      if private_field(s, name, ctx)
+        err(private_message(s, name), a.span)
   let given = Set[string]()
   if labeled
     for a in args
@@ -1013,6 +1029,8 @@ fn check_member(expr: Node, env: Env, ctx: Ctx, expected: Type?) -> Type
     if let table = ctx.methods.find(sname)
       if table.has(expr.name)
         err("'\{expr.name}' is a method; call it with parentheses", expr.span)
+  if field == None and not library_struct(s, ctx) and private_field(s, expr.name, ctx) and expr.name in field_names(s.fields)
+    err(private_message(s, expr.name), expr.span)
   let fi = field else
     err("no field '\{expr.name}' on \{type_name(obj_t)}\{member_hint(expr.name, obj_t, ctx)}", expr.span)
     return Type.Void
@@ -1406,6 +1424,9 @@ fn check_binary(expr: Node, env: Env, ctx: Ctx, expected: Type?) -> Type
       err("** raises a number to a power, not \{type_name(bt)}", expr.span)
     ctx.expr_types.remove(expr.id)
     return type_of(expr, env, ctx, expected)
+  if (op == "and" or op == "or") and narrow_logic(expr, env, ctx)
+    ctx.expr_types.remove(expr.id)
+    return check_expression(expr, env, ctx, expected)
   let sides = binary_types(expr, env, ctx, expected)
   let lt = sides.left
   let rt = sides.right
@@ -1464,12 +1485,44 @@ fn vector_inside(t: Type, ctx: Ctx, seen: Set[string]) -> string?
     _ => return None
   None
 
+# s[i] == '😀': s[i] is one UTF-16 unit, and that character is two.
+fn warn_of_wide_char(expr: Node, ctx: Ctx)
+  let l = expr.left()
+  let r = expr.right()
+  if is_unit(l, ctx) and is_wide_char(r)
+    ctx.warn(WIDE_CHAR, r.span)
+  elif is_unit(r, ctx) and is_wide_char(l)
+    ctx.warn(WIDE_CHAR, l.span)
+
+pub const WIDE_CHAR = "this is never equal: the character takes two of a string's units, and this reads one; s.chars() gives whole characters"
+
+pub fn is_wide_char(e: Node) -> bool
+  e.kind == K.IntLit and e.op == "'" and e.raw > 0xFFFF
+
+fn is_unit(e: Node, ctx: Ctx) -> bool
+  if e.kind != K.Index
+    return false
+  let known = ctx.expr_types.find(e.object().id) else return false
+  known.find("") == Some(Type.Str)
+
 fn check_comparison(expr: Node, lt: Type, rt: Type, env: Env, ctx: Ctx, expected: Type?) -> Type
   let op = expr.op
   if is_vector(lt) or is_vector(rt)
     let shape = if is_vector(lt) then kind_name(lt) else kind_name(rt)
     err("use \{shape} comparison functions for vectors, such as \{shape}_eq and \{shape}_lt", expr.span)
   let loose = (is_nullable(lt) and type_equals(unwrap_nullable(lt), rt)) or (is_nullable(rt) and type_equals(unwrap_nullable(rt), lt))
+  # x == maybe: a T is Some of itself here, as it is wherever a T? is wanted.
+  if op == "==" or op == "!="
+    let some = fn(e: Node) => call(ident("Some", e.span), [e].to_list(), e.span)
+    if option_arg(rt, ctx) == Some(lt)
+      expr.a = some(expr.left())
+      ctx.expr_types.remove(expr.id)
+      return type_of(expr, env, ctx, expected)
+    if option_arg(lt, ctx) == Some(rt)
+      expr.b = some(expr.right())
+      ctx.expr_types.remove(expr.id)
+      return type_of(expr, env, ctx, expected)
+    warn_of_wide_char(expr, ctx)
   if not type_equals(lt, rt) and not loose
     # 1 < x < 10: the first comparison gives a bool.
     let left = expr.left()

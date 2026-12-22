@@ -17,7 +17,7 @@ fn main()
     print(i32(i64(9007199254740992)))
     print(i32(i64(9007199254740993)))
     break
-  print(i32(i64(18446744073709551615)))
+  print(i32(i64(0xFFFF_FFFF_FFFF_FFFF)))
   match i64(9007199254740993)
     0
       print("wrong bits")

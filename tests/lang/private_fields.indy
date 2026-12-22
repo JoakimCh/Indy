@@ -1,0 +1,19 @@
+module bank
+  pub struct Account
+    owner: string
+    _balance: i32 = 0
+
+  pub fn open(o: string, n: i32) -> Account
+    Account(o, n)
+
+  pub fn Account.balance(self) -> i32
+    self._balance
+
+  pub fn Account.add(self, n: i32)
+    self._balance += n
+
+fn main()
+  let a = bank.open("x", 3)
+  a.add(4)
+  let b = bank.Account("me")
+  print("\{a.balance()} \{b.owner} \{a == b}")

@@ -1,0 +1,144 @@
+# After a test for null, the name is the value itself.
+struct P
+  x: i32
+
+fn f_n1(n: i32?) -> i32
+  if n == null
+    return 0
+  n + 1
+
+fn main_n1()
+  print(f_n1(3))
+  print(f_n1(null))
+
+fn f_n2(n: string?) -> i32
+  if n != null
+    return n.len
+  0
+
+fn main_n2()
+  print(f_n2("abc"))
+  print(f_n2(null))
+
+fn f_n3(n: i32?) -> i32
+  if n == null or n > 9
+    return -1
+  n * 2
+
+fn g_n3(n: i32?) -> bool
+  n != null and n > 3
+
+fn h_n3(n: i32?) -> bool
+  n == null or n > 3
+
+fn k_n3(n: i32?) -> i32
+  if n != null then n else 7
+
+fn main_n3()
+  print("\{f_n3(null)} \{f_n3(10)} \{f_n3(4)}")
+  print("\{g_n3(null)} \{g_n3(3)} \{g_n3(4)}")
+  print("\{h_n3(null)} \{h_n3(3)} \{h_n3(4)}")
+  print("\{k_n3(null)} \{k_n3(3)}")
+
+fn f_n4(a: i32?, b: i32?) -> i32
+  if a != null and b != null
+    return a + b
+  if a != null and a > 5
+    return a
+  elif b != null
+    return -b
+  0
+
+fn main_n4()
+  print("\{f_n4(1, 2)} \{f_n4(9, null)} \{f_n4(null, 4)} \{f_n4(1, null)}")
+
+fn f_n5(p: P?, q: i32?) -> i32
+  mut total = 0
+  for i in 0..3
+    if q == null
+      continue
+    total += q
+  if p.is_none()
+    panic("no p")
+  total + p.x
+
+fn main_n5()
+  print(f_n5(P(5), 2))
+  mut n: i32? = 4
+  while n != null
+    n = if n.unwrap() > 0 then Some(n.unwrap() - 1) else None
+  print(n == null)
+  let m: i32? = 3
+  if m != null
+    mut c = m
+    c = null
+    print(c == null)
+  if m != null
+    let z: i32? = m
+    print(m == z)
+  let get = fn() -> i32
+    if m == null
+      return 0
+    m
+  print(get())
+
+fn f_n6(n: i32?, m: i32?) -> bool
+  if n == null
+    return false
+  n == m
+
+fn main_n6()
+  print(f_n6(3, 3))
+  print(f_n6(3, null))
+
+fn total_ca(xs: List[i32]?) -> i32
+  if xs == null
+    return 0
+  xs.map(fn(x) => x * 2).sum()
+
+fn plus_ca(n: i32?) -> i32?
+  if n == null
+    return null
+  n.map(fn(x) => x + 1)
+
+fn id_ca[T](x: T?) -> T?
+  x
+
+fn big_ca(n: i32?, d: i32) -> i32
+  if n == null
+    return d
+  if n == 0
+    return d
+  big_ca(n - 1, d + 1)
+
+fn two_ca(a: i32?, b: string?) -> string
+  if a == null or b == null
+    return "none"
+  "\{a + 1}\{b.len}"
+
+fn main_ca()
+  let l: List[i32] = [1, 2]
+  print(total_ca(l))
+  print(plus_ca(3))
+  let k: i32? = 5
+  if k != null
+    print(id_ca(k))
+    mut m = k
+    m = null
+    print(m)
+  print(big_ca(1000000, 0))
+  print(two_ca(1, "abc"))
+  print(two_ca(1, null))
+  let q = k != null and k > 4 and k < 6
+  print(q)
+  if not (k == null)
+    print(k + 1)
+
+fn main()
+  main_n1()
+  main_n2()
+  main_n3()
+  main_n4()
+  main_n5()
+  main_n6()
+  main_ca()

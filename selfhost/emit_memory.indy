@@ -14,7 +14,7 @@ from simd import SimdSpec
 from memories import named_access
 from state import St, Range, TableLayout, SliceFacts
 from check_expr import type_of, store_value_type
-from emit_expr import emit_expr, literal_bits
+from emit_expr import emit_expr
 from emit_text import emit_str_of_top
 from emit_stmt import std_call
 
@@ -196,7 +196,7 @@ fn non_negative_literal(expr: Node?) -> i64?
   let Some(e) = expr else return None
   if e.kind != K.IntLit
     return None
-  let value = literal_bits(e, Type.I32, false)
+  let value = wrap32(e.raw)
   if value >= 0 then Some(value) else None
 
 struct Access
@@ -237,7 +237,7 @@ pub fn const_value(expr: Node, env: Env, st: St) -> i64?
     IntLit
       # A literal past 32 bits belongs to an i64 or u64: no i32 value.
       if u64(expr.raw) < u64(TWO_32)
-        return literal_bits(expr, Type.I32, false)
+        return wrap32(expr.raw)
       return None
     Unary
       let Some(v) = const_value(expr.expr(), env, st) else return None
@@ -264,10 +264,10 @@ pub fn const_value(expr: Node, env: Env, st: St) -> i64?
       if k.ty != Type.I32
         return None
       match k.init
-        Int(value, _) => return wrap32(value)
+        Int(value, _, _) => return wrap32(value)
         Unary(op, inner, _)
           if op == "-"
-            if let Int(value, _) = inner
+            if let Int(value, _, _) = inner
               return wrap32(0 - value)
           return None
         _ => return None

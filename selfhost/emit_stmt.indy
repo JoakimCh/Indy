@@ -11,7 +11,7 @@ from analyze import is_assignable, VarInfo
 from builtins import FuncInfo
 from tables import StructInfo
 from check import option_arg, enum_of, subscript_as_index, index_method, NO_VALUE_HINT
-from check_expr import type_of, library_struct, all_digits, store_value_type
+from check_expr import type_of, library_struct, private_field, private_message, all_digits, store_value_type
 from check_match import check_match, covers_or_warns, is_catch_all, free_names, check_index
 from rewrite import become, become_method_call, int_lit
 from suggest import did_you_mean
@@ -190,6 +190,8 @@ pub fn bind_place(target: Node, env: Env, st: St) -> Place
       err("no field '\{target.name}'", target.span)
     if s.is_enum()
       err(enum_value_set(s, target.name), target.span)
+    if private_field(s, target.name, ctx)
+      err(private_message(s, target.name), target.span)
     let type_idx = tools.heaps.ensure_struct(struct_name(obj_t))
     tools.heaps.types[type_idx].fields[field_idx].mutable = true
     return Place(PlaceKind.Field, s.fields[field_idx].ty, type_idx: type_idx, field: field_idx, target: target, view: obj_t)
@@ -728,6 +730,8 @@ fn emit_assign(stmt: Node, st: St, cx: Cx)
     if library_struct(s, ctx)
       let short = if let tpl = s.template then tpl.short_name else s.short_name
       err("\{short}'s \{target.name} cannot be set; change a \{short} through its methods", stmt.span)
+    if private_field(s, target.name, ctx)
+      err(private_message(s, target.name), target.span)
     let type_idx = tools.heaps.ensure_struct(struct_name(obj_t))
     tools.heaps.types[type_idx].fields[field_idx].mutable = true
     let ft = s.fields[field_idx].ty

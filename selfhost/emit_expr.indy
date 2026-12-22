@@ -1,7 +1,7 @@
 # Wasm for expressions: values, operators, calls, lambdas, and the labels
 # that branches count (src/compiler/emit-expr.js).
 from ast import Span
-from types import Type, type_name, type_equals, flat_types, is_linear_view, is_numeric, is_vector, is_int, is_unsigned, is_wide, wasm_kind, kind_name, is_nullable, unwrap_nullable, as_nullable, ref_needs_init, is_ref_type, repr_type
+from types import Type, type_name, type_equals, flat_types, is_linear_view, is_numeric, is_vector, is_int, is_unsigned, is_wide, literal_misfit, wasm_kind, kind_name, is_nullable, unwrap_nullable, as_nullable, ref_needs_init, is_ref_type, repr_type
 from ir import Ins, Literal
 import ins
 from ops import OP_LOCAL_SET, OP_LOCAL_GET, OP_STRUCT_GET
@@ -55,8 +55,9 @@ pub fn func_ret(t: Type) -> Type
 # The bits of an integer literal of type t: a 32-bit one sign-extended.
 pub fn literal_bits(n: Node, t: Type, negative: bool) -> i64
   let magnitude = n.raw
-  if not is_wide(t) and u64(magnitude) >= u64(1) << 32
-    err("\{u64(magnitude)} does not fit in 32 bits, so it cannot be \{type_name(t)}; for a bigger number make it an i64: let n: i64 = \{u64(magnitude)}", n.span)
+  let misfit = literal_misfit(magnitude, n.op, t, negative)
+  if misfit.len > 0
+    err(misfit, n.span)
   let value = if negative then 0 - magnitude else magnitude
   if is_wide(t) then value else i64(i32(value))
 
@@ -1220,7 +1221,7 @@ pub fn emit_const_value(init: ast.Expr, t: Type, c: ConstInfo?, tools: Tools, bo
       body.push(ins.call(table_copy(element_of(k.ty), tools)))
       return
   match init
-    Int(value, s) => body.push(int_ins(t, const_bits(value, t, false, s)))
+    Int(value, written, s) => body.push(int_ins(t, const_bits(value, written, t, false, s)))
     Float(text, _) => body.push(float_ins(t, float_text(text)))
     Bool(value, _) => body.push(ins.i32c(if value then 1 else 0))
     Str(parts, _)
@@ -1233,7 +1234,7 @@ pub fn emit_const_value(init: ast.Expr, t: Type, c: ConstInfo?, tools: Tools, bo
       if op != "-"
         err("bad const", s)
       match inner
-        Int(value, at) => body.push(int_ins(t, const_bits(value, t, true, at)))
+        Int(value, written, at) => body.push(int_ins(t, const_bits(value, written, t, true, at)))
         Float(text, _) => body.push(float_ins(t, -float_text(text)))
         _ => err("bad const", s)
     TupleLit(elements, s)
@@ -1247,9 +1248,10 @@ pub fn emit_const_value(init: ast.Expr, t: Type, c: ConstInfo?, tools: Tools, bo
         box_tuple(ts[i], tools, body, None)
     _ => err("bad const", init.span)
 
-fn const_bits(magnitude: i64, t: Type, negative: bool, span: Span) -> i64
+fn const_bits(magnitude: i64, written: string, t: Type, negative: bool, span: Span) -> i64
   let n = make(K.IntLit, span)
   n.raw = magnitude
+  n.op = written
   literal_bits(n, t, negative)
 
 fn float_text(text: string) -> f64

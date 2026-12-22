@@ -1,0 +1,7 @@
+module bank
+  pub struct Account
+    owner: string
+    _balance: i32 = 0
+
+fn main()
+  print(bank.Account("x")._balance)

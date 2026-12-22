@@ -102,6 +102,14 @@ struct Fine
 fn main()
   print(1)
 `, [[1, /no A can be made: its field b needs a B, which needs an A/]]);
+warns("a character that is two units", `fn main()
+  for c in "a😀"
+    if c == '😀'
+      print(1)
+  let s = "😀"
+  print(s[0] == '😀')
+  print(s.chars()[0] == '😀')
+`, [[3, /takes two of a string's units/], [6, /takes two of a string's units/]]);
 warns("a generic function, once for all its copies", `fn show[T](x: T)
   1 + 1
   print(x)

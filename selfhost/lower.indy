@@ -9,6 +9,7 @@ from ctx import Ctx, Note, Env, FnNode, CheckError, Target, err, attempt, rethro
 from builtins import FuncInfo
 from state import St, Tools, LocalInfo, LoopInfo, InlineReturn, InlineLambda, Scope, TailPlan
 from emit_expr import emit_expr, captured_mut_names, add_value_local, set_value_local, unbox_tuple, func_params, func_ret, lambda_block
+from narrow import narrow_stmt
 from emit_stmt import Cx, emit_stmt, plan_tail_recursion, acc_identity, not_mutable
 
 # A parameter's type: as written, or as the compiler gave it.
@@ -193,7 +194,11 @@ pub fn St.check_block(self, block: Node, expected_return: Type, bindings: List[s
     declared.add(b)
   mut terminates = false
   let stmts = block.list
-  for i, stmt in stmts
+  mut i = -1
+  while i + 1 < stmts.len
+    i += 1
+    narrow_stmt(stmts, i, env, self.ctx)
+    let stmt = stmts[i]
     if i > 0 and (terminates or stmts[i - 1].kind == K.Break or stmts[i - 1].kind == K.Continue)
       self.ctx.warn("this never runs: the code before it does not go on", stmt.span)
     let cx = Cx(function_body and i == stmts.len - 1 and expected_return != Type.Void, declared, expected_return)

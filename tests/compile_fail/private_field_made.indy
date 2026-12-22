@@ -1,0 +1,8 @@
+module bank
+  pub struct Account
+    owner: string
+    _balance: i32 = 0
+
+fn main()
+  let a = bank.Account("x", 5)
+  print(a.owner)

@@ -153,6 +153,14 @@ pub fn Tokens.end_col(self, k: i32) -> i32
   let width = self.stop[k] - self.start[k]
   self.col[k] + (if width > 0 then width else 1)
 
+# How the INT at k is written: "'" for 'a', "x" for 0xff, 0b11 and 0o7, or "".
+pub fn Tokens.written(self, k: i32) -> string
+  let at = self.start[k]
+  let first = self.src.at(at)
+  if first == '\''
+    return "'"
+  if first == '0' and (self.src.at(at + 1) | 0x20) in ['x', 'b', 'o'] then "x" else ""
+
 fn Tokens.fail(self, message: string, line: i32, col: i32) -> Tokens
   self.error = message
   self.error_line = line
@@ -467,6 +475,7 @@ pub fn lex_from(source: string, first_line: i32, first_col: i32, fragment: bool,
     if is_digit(ch) or (ch == '.' and is_digit(next))
       let start = i
       mut value: i64 = 0
+      mut too_big = false
       mut is_float = false
       mut underscores = false
       # Digits, with _ allowed between two of them.
@@ -474,7 +483,11 @@ pub fn lex_from(source: string, first_line: i32, first_col: i32, fragment: bool,
         if src[i] == '_'
           underscores = true
         else
-          value = value * 10 + i64(src[i] - '0')
+          let digit = i64(src[i] - '0')
+          # The most a u64 holds is 18446744073709551615.
+          if u64(value) > 1844674407370955161 or (u64(value) == 1844674407370955161 and digit > 5)
+            too_big = true
+          value = value * 10 + digit
         i += 1
       if src.at(i) == '.' and is_digit(src.at(i + 1))
         is_float = true
@@ -497,6 +510,9 @@ pub fn lex_from(source: string, first_line: i32, first_col: i32, fragment: bool,
         t.push(Kind.FLOAT, start_line, start_col, i64(t.floats.len), token_start, i)
         t.floats.push(raw)
       else
+        if too_big
+          let shown = src[start..i]
+          return t.fail("\{shown} does not fit in 64 bits, the most a whole number has; write \{shown}.0 for an f64", start_line, start_col)
         t.push(Kind.INT, start_line, start_col, value, token_start, i)
       continue
 

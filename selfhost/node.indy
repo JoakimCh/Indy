@@ -85,6 +85,7 @@ pub struct Node
   span: Span
   id: i32
   name: string = ""
+  # An operator, or how an integer literal is written (ast.Expr.Int).
   op: string = ""
   # FieldAt's type name, a string pattern's or text part's value, a loop
   # label, a for loop's index name.
@@ -318,9 +319,10 @@ fn with_list(n: Node, xs: List[Node]) -> Node
 # The parser's tree as nodes.
 pub fn expr_node(e: Expr) -> Node
   match e
-    Int(value, s)
+    Int(value, written, s)
       let n = make(K.IntLit, s)
       n.raw = value
+      n.op = written
       return n
     Float(text, s)
       let n = make(K.FloatLit, s)

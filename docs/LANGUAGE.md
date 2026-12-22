@@ -81,7 +81,7 @@ A whole-number literal such as `1` or `42` has type `i32`. A literal with a deci
 
 Number types do not convert into each other automatically. An integer literal defaults to `i32` and can take its type from the surrounding expression. For example, `let mask: i64 = 1 << (30 + 10)` evaluates the integer expression at 64 bits. With an `i64` variable `x`, both `x + 1` and `1 + x` use an `i64` literal. The same goes for `u32` and `u64`: with a `u32` variable `h`, `h * 33` multiplies by a `u32` literal. Values whose types are already declared keep their types. Use `i64(some_i32)` to widen an existing `i32`.
 
-A literal gives its bits to a signed and an unsigned type alike: `4294967295` as an `i32` is `-1`, and as a `u32` it is `4294967295`. A literal too big for 32 bits cannot be an `i32` or `u32`, and one too big for 64 bits cannot be anything: `let n = 99999999999` is an error that asks for `let n: i64 = 99999999999`.
+A literal must be a number its type has. `let n = 3000000000` is an error, since the most an `i32` holds is 2147483647: write `let n: i64 = 3000000000`, or make it a `u32`. A literal in hexadecimal, binary, or octal gives bits instead, to a signed and an unsigned type alike: `0xFFFF_FFFF` as an `i32` is `-1`, and as a `u32` it is `4294967295`.
 
 ### Unsigned numbers
 
@@ -610,6 +610,30 @@ fn main()
   print(geo.area(Box(1, 4)))   # 4
 ```
 
+### Private fields
+
+A field whose name starts with `_` belongs to its struct's module. Other modules cannot read it, set it, or give it a value when they make the struct, so give it a default, or a `pub` function that makes one:
+
+```text
+module bank
+  pub struct Account
+    owner: string
+    _balance: i32 = 0
+
+  pub fn Account.add(self, amount: i32)
+    self._balance += amount
+
+  pub fn Account.balance(self) -> i32
+    self._balance
+
+fn main()
+  let a = bank.Account("Ann")
+  a.add(5)
+  print(a.balance())   # 5
+```
+
+Every other field of a `pub` struct can be read and set anywhere.
+
 ### The global namespace
 
 `global` is one bag of names that every module can see without an import. You do not write a prefix for the common case.
@@ -1135,7 +1159,7 @@ A character's number has methods that sort it: `c.is_digit()`, `c.is_alpha()` (a
 | `s[i]` | the unit at `i`, an `i32`. Past the end stops the program. |
 | `s.at(i)` | the unit at `i`, or `-1` past either end: for looking ahead, `s.at(i + 1) == '='` |
 | `s[a..b]` | the text from `a` up to but not including `b`. `s[a..]` goes to the end and `s[..b]` starts at `0`. |
-| `for c in s` | each unit in turn, as an `i32` |
+| `for c in s` | each unit in turn, as an `i32`. An emoji is two units, so `c == '😀'` is never true, and gives a warning; loop over `s.chars()` for whole characters. |
 | `s.find(part)` | first index of `part`, or `-1` |
 | `s.find_from(part, i)` | first index at or after `i`, or `-1` |
 | `s.find_last(part)` | last index, or `-1` |
@@ -1845,7 +1869,7 @@ fn tip(n: Node?) -> i32
     -1
 ```
 
-You cannot read a field or index through a `T?`. `n.value` is an error when `n` has type `Node?`. Two tools narrow it:
+You cannot read a field or index through a `T?`. `n.value` is an error when `n` has type `Node?`. Three tools narrow it:
 
 `if let x = n` runs the indented block only when `n` is present. Inside that block, `x` has type `Node`, not `Node?`.
 
@@ -1856,6 +1880,19 @@ let leaf: Node? = null
 let a = Node(1, leaf)
 print((leaf ?? a).value)     # 1
 ```
+
+A test for `null` narrows `n` itself. Inside `if n != null`, and after an `if n == null` that returns, breaks, continues, or panics, `n` is the value itself:
+
+```text
+fn describe(name: string?, age: i32?) -> string
+  if name == null
+    return "nobody"
+  if age != null and age > 17
+    return "\{name}, \{age + 1} next year"
+  name
+```
+
+It works on a local or a parameter, with `and`, `or`, `not`, `is_some()`, `is_none()`, and in `if ... then ... else` too. It does not when the code that follows sets `n` again or uses it as a `T?`, with `n.unwrap()` or `n ?? 0`: there `n` stays what it was.
 
 When one side of an `if` or `match` that gives a value is `null` or a bare `None`, the others' `T` becomes a `T?`: `if found then n else null` and `if found then n else None` are both an `i32?`.
 

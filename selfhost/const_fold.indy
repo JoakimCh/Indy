@@ -4,7 +4,7 @@
 # conversions such as f64(N). The result is a literal node, so every later
 # pass sees a const exactly as if its value had been written out.
 from ast import Span, Expr, Part
-from types import Type, type_name, type_equals, is_int, is_unsigned, is_wide, is_float
+from types import Type, type_name, type_equals, is_int, is_unsigned, is_wide, is_float, literal_misfit
 
 # A folded value. An integer keeps its bits as the type has them: an i32 or
 # a u32 is sign- or zero-extended, a u64 is its bits.
@@ -76,8 +76,11 @@ fn Folder.evaluate(self, expr: Expr, want: Type?, tuples: bool) -> Folded
         parts.push(p)
         types.push(p.ty)
       Folded(Type.Tuple(types), Value.Tuple(parts))
-    Int(value, _)
+    Int(value, written, s)
       let t = if let w = want then (if is_int(w) then w else Type.I32) else Type.I32
+      let misfit = literal_misfit(value, written, t, false)
+      if misfit.len > 0
+        return self.fail(misfit, s)
       Folded(t, Value.Int(wrap(value, t)), true)
     Float(text, _)
       # A float literal is an f32 when one is wanted, and an f64 otherwise.
@@ -121,7 +124,15 @@ fn Folder.cannot(self, span: Span, tuples: bool) -> Folded
   self.fail("a const can only use literals, other consts, operators, and number conversions\{tail}", span)
 
 fn Folder.unary(self, op: string, inner: Expr, span: Span, want: Type?) -> Folded
-  let a = self.evaluate(inner, want, false)
+  mut number = inner
+  if op == "-"
+    if let Int(value, written, s) = inner
+      let t = if let w = want then (if is_int(w) then w else Type.I32) else Type.I32
+      let misfit = literal_misfit(value, written, t, true)
+      if misfit.len > 0
+        return self.fail(misfit, s)
+      number = Expr.Int(value, "x", s)
+  let a = self.evaluate(number, want, false)
   if self.failed()
     return nothing()
   if op == "not"
@@ -323,7 +334,13 @@ fn Folder.conversion(self, callee: Expr, args: List[Expr], span: Span) -> Folded
   let t = target ?? Type.I32
   if args.len != 1
     return self.fail("\{name}(...) takes one value", span)
-  let a = self.evaluate(args[0], None, false)
+  # A literal is read at the target type, or at 64 bits for a float; any
+  # sign that a u32 or u64 cannot have, u32(-1), gives its bits.
+  let want: Type? = match args[0]
+    Int(_, _, _) => if is_int(t) then t else Type.I64
+    Unary(_, _, _) => if is_wide(t) or is_float(t) then Type.I64 else None
+    _ => None
+  let a = self.evaluate(args[0], want, false)
   if self.failed()
     return nothing()
   if is_float(t)
@@ -358,8 +375,8 @@ pub fn literal_node(f: Folded, span: Span) -> Expr
       Expr.TupleLit(elements, span)
     Int(bits)
       if bits < 0 and f.ty != Type.U64
-        return Expr.Unary("-", Expr.Int(0 - bits, span), span)
-      Expr.Int(bits, span)
+        return Expr.Unary("-", Expr.Int(0 - bits, "x", span), span)
+      Expr.Int(bits, "x", span)
     Float(v)
       if v.to_bits() < 0
         return Expr.Unary("-", Expr.Float(str(-v), span), span)

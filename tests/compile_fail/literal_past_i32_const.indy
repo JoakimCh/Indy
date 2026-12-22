@@ -1,0 +1,4 @@
+const N = -2147483649
+
+fn main()
+  print(N)

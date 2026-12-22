@@ -79,7 +79,9 @@ pub enum Pattern
 # An expression. Spread is only ever inside a StructNew's arguments while
 # they are read; FieldAt takes a let pattern apart.
 pub enum Expr
-  Int(value: i64, span: Span)
+  # written: "" for a plain number, "'" for a character, "x" for a number in
+  # hex, binary or octal, which gives bits.
+  Int(value: i64, written: string, span: Span)
   Float(text: string, span: Span)
   Bool(value: bool, span: Span)
   Null(span: Span)

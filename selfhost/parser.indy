@@ -232,7 +232,7 @@ fn compound_op(k: Kind) -> string
 
 fn is_literal_default(e: Expr) -> bool
   match e
-    Int(_, _) => true
+    Int(_, _, _) => true
     Float(_, _) => true
     Bool(_, _) => true
     Null(_) => true
@@ -250,7 +250,7 @@ fn is_text(p: Part) -> bool
 
 fn is_number_literal(e: Expr) -> bool
   match e
-    Int(_, _) => true
+    Int(_, _, _) => true
     Float(_, _) => true
     _ => false
 
@@ -650,7 +650,7 @@ fn Parser.parse_primary(self) -> Expr?
     return self.parse_lambda()
   if kind == Kind.INT
     self.advance()
-    return Expr.Int(self.t.value[k], self.span(k))
+    return Expr.Int(self.t.value[k], self.t.written(k), self.span(k))
   if kind == Kind.FLOAT
     self.advance()
     return Expr.Float(self.t.floats[i32(self.t.value[k])], self.span(k))

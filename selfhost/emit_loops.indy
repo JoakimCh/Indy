@@ -6,7 +6,7 @@ import ins
 from node import Node, K, make
 from ctx import Ctx, Env, Hit, err, lookup_name
 from check import enum_of, index_method
-from check_expr import type_of
+from check_expr import type_of, is_wide_char, WIDE_CHAR
 from rewrite import become_method_call, member
 from state import St, LoopInfo, SliceFacts, Range
 from emit_expr import emit_expr, add_value_local, set_value_local, unbox_tuple
@@ -881,6 +881,21 @@ fn emit_for_each_struct(stmt: Node, iter_t: Type, st: St, cx: Cx)
     if let s = saved_idx
       restore_binding(st, n, s)
 
+# for c in s gives units: c == '😀' is never true.
+fn warn_of_wide_chars(n: Node, name: string, ctx: Ctx)
+  if n.kind == K.Binary and (n.op == "==" or n.op == "!=")
+    let l = n.left()
+    let r = n.right()
+    if l.kind == K.Ident and l.name == name and is_wide_char(r)
+      ctx.warn(WIDE_CHAR, r.span)
+    if r.kind == K.Ident and r.name == name and is_wide_char(l)
+      ctx.warn(WIDE_CHAR, l.span)
+  for part in [n.a, n.b, n.c]
+    if let p = part
+      warn_of_wide_chars(p, name, ctx)
+  for p in n.list
+    warn_of_wide_chars(p, name, ctx)
+
 pub fn emit_for_each(stmt: Node, st: St, cx: Cx)
   let env = st.env
   let body = st.body
@@ -907,6 +922,8 @@ pub fn emit_for_each(stmt: Node, st: St, cx: Cx)
     if let c = const_of(iter, env, st.ctx)
       table_gid = c.table_gid
   let arr_t = if table_gid.len > 0 then Type.Array(element, true) else iter_t
+  if is_text
+    warn_of_wide_chars(stmt.right(), stmt.name, st.ctx)
   let arr_local = st.add_local("$arr\{st.locals.len}", arr_t, false, 0)
   let i_local = st.add_local("$i\{st.locals.len}", Type.I32, true, 0)
   if table_gid.len > 0
