@@ -89,12 +89,15 @@ The build for small code (`--small`) runs the same passes with tighter limits: i
 
 A program in `tests/lang` has a `.out` file with what it prints, and one in `tests/compile_fail` has a `.err` file with its error. [`test_selfhost_build.mjs`](../scripts/test_selfhost_build.mjs) checks that the compiler, built by itself once more, comes out as the same bytes.
 
-Four fuzzers run a few seeds with every test. After a change to the part each one covers, give it more: `--seeds 3000`, and, except for the struct one, `--jobs N` for more threads.
+Six fuzzers run a few seeds with every test. After a change to the part each one covers, give it more: `--seeds 3000`, and, except for the struct one, `--jobs N` for more threads.
 
 - [`test_fuzz.mjs`](../scripts/test_fuzz.mjs) writes random programs in Indy and in JavaScript. The plain, optimized and small builds must all print what the JavaScript does. `--focus match,tuples` gives more of those.
 - [`test_struct_fuzz.mjs`](../scripts/test_struct_fuzz.mjs) writes programs that pass small structs around, which the optimizer takes apart. All three builds must print the same.
 - [`test_wrap_fuzz.mjs`](../scripts/test_wrap_fuzz.mjs) puts a value through constructs that must give it back: `[v][0]`, a field, a map, a lambda, a loop, nested at random, for every kind of type. It finds what does not work in some place, where the others find wrong results. A new expression or statement gets a form here.
+- [`test_const_fuzz.mjs`](../scripts/test_const_fuzz.mjs) writes an expression as a `const` and over variables. What the compiler works out must be what the program computes.
 - [`test_crash_fuzz.mjs`](../scripts/test_crash_fuzz.mjs) breaks real programs in small ways. Each must give an error with a line and column, or a module that works.
 - [`test_syntax_fuzz.mjs`](../scripts/test_syntax_fuzz.mjs) feeds strange, huge and deeply nested text to the compiler, the formatter and the language server.
 
 Keep a small test for each bug they find.
+
+[`plant_bugs.mjs`](../scripts/plant_bugs.mjs) tests the tests. It puts small bugs in the compiler, one at a time, and lists those that no test or fuzz program notices: `--files narrow,unpack` looks at the parts you name. Some only make code slower. For the others, write a test, or give a fuzzer a form that reaches the line.

@@ -1,0 +1,13 @@
+fn size(given: string?) -> i32
+  mut s = given
+  mut n = 0
+  if s != null
+    if n == 0
+      let (s, t) = (50, 6)
+      n += s + t
+    n += s.len
+    s = null
+  n
+
+fn main()
+  print(size("ab"))

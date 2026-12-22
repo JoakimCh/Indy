@@ -1,0 +1,5 @@
+const A: u32 = 5, B: i32 = 2
+const C = A * B
+
+fn main()
+  print(C)

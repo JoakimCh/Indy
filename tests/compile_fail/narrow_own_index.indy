@@ -1,0 +1,12 @@
+fn size(given: string?) -> i32
+  mut s = given
+  mut n = 0
+  if s != null
+    for s, x in [7, 8]
+      n += s * x
+    n += s.len
+    s = null
+  n
+
+fn main()
+  print(size("ab"))

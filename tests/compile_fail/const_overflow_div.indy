@@ -1,0 +1,5 @@
+const LOW = -2147483648
+const C = LOW / -1
+
+fn main()
+  print(C)

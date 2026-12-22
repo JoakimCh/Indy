@@ -26,8 +26,11 @@ const SUITES = [
   ["crash_fuzz", "scripts/test_crash_fuzz.mjs", "--seeds", "300", "--jobs", "1"],
   ["syntax_fuzz", "scripts/test_syntax_fuzz.mjs", "--seeds", "60", "--jobs", "1"],
   ["fuzz", "scripts/test_fuzz.mjs", "--seeds", "40", "--jobs", "1"],
+  // What the usual mix has too little of.
+  ["fuzz_focus", "scripts/test_fuzz.mjs", "--seeds", "40", "--jobs", "1", "--focus", "panics,slices,shared,tables"],
   ["struct_fuzz", "scripts/test_struct_fuzz.mjs"],
   ["wrap_fuzz", "scripts/test_wrap_fuzz.mjs", "--jobs", "1"],
+  ["const_fuzz", "scripts/test_const_fuzz.mjs", "--jobs", "1"],
   ["lang", "scripts/test_lang.mjs"],
   ["cli", "scripts/test_cli.mjs"],
   ["compare", "scripts/test_compare.mjs"],
