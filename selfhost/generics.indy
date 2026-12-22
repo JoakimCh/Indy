@@ -55,7 +55,7 @@ pub fn infer_type_args(template: Template, args: List[Node], type_args: List[ast
       if i + offset >= formal.len
         continue
       let p = formal[i + offset]
-      # A field left out of a struct: no type to learn from (null in JS).
+      # A field left out of a struct: no type to learn from.
       if is_literal(arg) != pass or arg.kind in [K.MutArg, K.Lambda] or arg.generic_value or arg.kind == K.Missing
         continue
       let hint = if pass then u.substitute(p) else null

@@ -58,7 +58,7 @@ pub struct FuncInfo
   # struct's type arguments, and the method's template.
   owner_bindings: Map[string, Type]? = null
   method_template: FuncInfo? = null
-  # A named memory's method (named in the JS compiler).
+  # A named memory's method.
   named: bool = false
 
 fn param(name: string, ty: Type) -> ParamInfo => ParamInfo(name, ty)

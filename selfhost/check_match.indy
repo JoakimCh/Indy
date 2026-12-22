@@ -1015,8 +1015,7 @@ fn Env.stmt_gives(self, s: Node, last: bool) -> Type?
 
 fn stmts_in(n: Node) -> List[Node] => if n.kind == K.Block then n.list else [n]
 
-# The names a lambda reads from around it, in the order the JavaScript
-# checker meets them (its objects' key order).
+# The names a lambda reads from around it, in the order it names them.
 pub fn free_names(lambda: Node) -> List[string]
   let w = FreeWalk([], Set())
   w.walk(lambda, Set())
@@ -1112,7 +1111,7 @@ fn FreeWalk.walk(self, n: Node, scope: Set[string])
         self.arm(arm, scope)
     _ => self.any(n, scope)
 
-# The children of a node in its JavaScript keys' order.
+# Walks a node's children.
 fn FreeWalk.any(self, n: Node, scope: Set[string])
   match n.kind
     # callee, args

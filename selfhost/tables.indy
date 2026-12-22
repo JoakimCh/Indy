@@ -214,7 +214,6 @@ fn Tables.resolve_named(self, name: string, args: List[ast.Type], span: Span, mo
   let known = builtin_type_names()
   for alias, _ in self.aliases
     known.push(alias)
-  # The type parameters in scope are aliases too in the JavaScript resolver.
   if let s = scope
     for p, _ in s
       if not self.aliases.has(p)

@@ -13,8 +13,6 @@ from emit_expr import emit_expr, add_value_local, set_value_local, unbox_tuple
 from emit_memory import const_value, emit_slice_length, non_negative, emit_view_load
 from emit_stmt import Cx, emit_stmt, save_binding, restore_binding
 
-pub const UNROLL_WHILE = false
-
 # Full unrolling of `for i in A..B` when A and B are known and the counter
 # picks const-table entries or linear-memory slots. Those then become
 # literals and fixed offsets, as in Clang's output for the same loops.
@@ -57,8 +55,7 @@ fn stmts_of(n: Node?) -> List[Node]
     return x.list
   [x]
 
-# A statement's then block, else block or body, as JavaScript's keys name
-# them: thenBlock and elseBlock of an if, body of a loop.
+# An if's blocks.
 fn then_block(s: Node) -> Node? => if s.kind in [K.If, K.IfLet] then s.b else null
 
 fn else_block(s: Node) -> Node? => if s.kind in [K.If, K.IfLet] then s.c else null
@@ -101,8 +98,7 @@ struct Hoisting
   temps: Map[string, i32] = Map()
   hoisted: List[i32] = []
 
-# The parts of an expression JavaScript's hoisting looks into: left, right,
-# expr, object, index, cond, init, value and length.
+# The parts of an expression to look for hoistable reads in.
 fn hoist_parts(e: Node) -> List[Node]
   let out = List[Node]()
   let add = fn(n: Node?)
@@ -151,7 +147,7 @@ fn hoist_expr(e: Node?, h: Hoisting, st: St)
     for x in expr.list
       hoist_expr(x, h, st)
 
-# A statement's expr, init, value and cond, as JavaScript's keys name them.
+# The expressions of a statement itself, not of the blocks in it.
 fn stmt_parts(s: Node) -> List[Node]
   let out = List[Node]()
   match s.kind
@@ -178,8 +174,6 @@ pub fn hoist_while_invariants(stmt: Node, st: St) -> List[i32]
     for part in stmt_parts(s)
       hoist_expr(part, h, st)
   h.hoisted
-
-pub fn emit_unrolled_while(stmt: Node, st: St, cx: Cx) -> bool => false
 
 pub fn emit_plain_while(stmt: Node, st: St, cx: Cx) -> LoopInfo
   let body = st.body

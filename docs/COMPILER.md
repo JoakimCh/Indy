@@ -1,0 +1,97 @@
+# How the compiler works
+
+For anyone who wants to change the compiler. It is written in Indy, about 27,000 lines in [`selfhost/`](../selfhost), and compiles to one Wasm module. JavaScript hands it source text and takes back a module's bytes, or a list of errors.
+
+## Building it
+
+An Indy compiler takes an Indy compiler to build. The *seed*, in [`bootstrap/`](../bootstrap/README.md), is an earlier build of this one. It compiles `selfhost/`, that build compiles the same source again, and the second module is the compiler everything uses. This takes about 2.5 seconds.
+
+- [`stages.js`](../src/compiler/stages.js) does the two steps.
+- [`build.js`](../src/compiler/build.js) does it for Node.js, and keeps the result in `.cache/` until a source changes. Edit a file in `selfhost/`, and the next command uses the new compiler.
+- [`browser.js`](../src/compiler/browser.js) uses the module the website is served with. In a plain checkout it builds one in the page, and keeps it in the browser's cache.
+- [`compiler.js`](../src/compiler/compiler.js) puts plain functions such as `compile` and `format` in front of the module, and [`index.js`](../src/compiler/index.js) is that, ready to import.
+
+`selfhost/` can only use what the seed knows. To use a newer feature there, commit the compiler that knows it, run `node scripts/seed.mjs update`, and commit the new seed.
+
+The library, in [`std.js`](../src/compiler/std.js), is Indy too. It belongs to the compiler being built, not to the seed, so a change to it needs no new seed.
+
+## From source to module
+
+[`compile_main.indy`](../selfhost/compile_main.indy) runs these steps in order.
+
+| Step | Files | What it does |
+|---|---|---|
+| Lex | `lexer` | Tokens in columns: kind, place and value. Each name gets a number. |
+| Parse | `parser`, `ast` | The syntax tree, which nothing changes afterwards. It goes on after an error, so each broken item gives one. |
+| Link | `link` | The program, the files it imports and the library as one list of items, each named for its module. |
+| Analyze | `analyze`, `tables`, `const_fold` | Every struct, enum, const, global and signature, before any code is made. |
+| Check and lower | `check*`, `lower*`, `emit_*` | Each function's types, and its Wasm instructions. |
+| Optimize | `passes`, `optimize`, `cleanup`, `tail_calls` | Rewrites of the instructions. |
+| Assemble | `assemble`, `ops` | The bytes, and which source line each came from. |
+
+`emit_wat` prints a module as text, when something asks for it.
+
+### Checking and lowering
+
+These two are one walk over each function. The parser's tree is copied into a tree of `Node`s ([`node.indy`](../selfhost/node.indy)), which can change: each node has an `id`, and what the checker learns is kept in tables keyed by it. Where a type decides what the code means, the checker rewrites the node into a plainer form. `x ** n` becomes a call of `pow`, and `x` where a `T?` is wanted becomes `Some(x)`, so the emitters see fewer kinds of code.
+
+A generic function is a template. Each set of types it is called with gets a copy of its own, made when a call first needs it, and library functions are lowered on the same terms: a program pays only for what it uses. Each generic body is also checked once by itself ([`generic_check.indy`](../selfhost/generic_check.indy)), with stand-ins for its types, so that a mistake shows even if nothing calls it.
+
+`ctx.err` reports a mistake by recording it and panicking. `attempt` catches that, and so the checker can try one reading of some code and then another. A mistake ends its own function, and the others are still checked.
+
+A few things are decided while lowering, in optimized builds: loops with constant bounds are unrolled ([`emit_loops.indy`](../selfhost/emit_loops.indy)), and `xs.filter(p).map(f).count(t)` becomes one loop ([`fuse.indy`](../selfhost/fuse.indy)). Pipelines are joined only when the lambdas just compute, and when running them item by item cannot change which panic comes first.
+
+### Instructions
+
+Every instruction is an `Ins` ([`ir.indy`](../selfhost/ir.indy)): a number for the op, two integers, `x` for anything else, and the place in the source. One table, [`ops.indy`](../selfhost/ops.indy), says for each op how it is encoded, what its fields mean, what it takes from the stack, and what the optimizer may assume of it. The assembler, the text printer and the optimizer all read it.
+
+An `Ins` is never changed once made. An inlined function shares its instructions with the original, and the passes skip a body they have already left as it was, so a pass makes new instructions instead.
+
+### The optimizer
+
+[`optimize_functions`](../selfhost/optimize.indy) runs these passes:
+
+1. Clean each function: fold constants, forward locals that are set once, drop dead code and blocks nothing branches to.
+2. Copy small functions into their callers. A function called from one place moves there.
+3. Drop the functions nothing calls any more.
+4. Keep structs that never leave a function in locals.
+5. Turn multiplication by a constant into shifts and additions.
+6. Clean again, and let locals that are never in use at the same time share a slot.
+7. Let a function that returns a small struct of numbers, such as an `i32?`, return the numbers.
+
+[`tail_calls.indy`](../selfhost/tail_calls.indy) then makes `return_call`s, and [`unused_types.indy`](../selfhost/unused_types.indy) drops the types nothing names.
+
+The build for small code (`--small`) runs the same passes with tighter limits: it unrolls nothing, and copies a function only where that makes the module smaller, or where it is tiny and the call is in a loop.
+
+## How values are stored
+
+- **Structs** are Wasm GC structs. **Tuples** are loose values on the stack and in locals. Where Wasm holds one value (a field, an element, a captured name) a tuple is boxed in an immutable struct, and taken apart where it is read.
+- **Enums** without values are numbers. The others are a struct with a tag, the values that every variant has, and then the rest. When the variants differ much in size, each gets a subtype of its own.
+- **Closures** are a struct with a function reference and the captured values. A `mut` that a lambda captures lives in a box they share, unless the lambda is expanded in place.
+- **`const` arrays** of numbers are tables in linear memory. **Strings** are JavaScript strings, used through Wasm's string builtins.
+
+## The language server
+
+[`src/lsp/server.js`](../src/lsp/server.js) speaks the protocol. What it knows about a program comes from the compiler: errors and types from a normal compile that takes notes, the outline from [`editor.indy`](../selfhost/editor.indy), and where each local name is used from [`scopes.indy`](../selfhost/scopes.indy).
+
+## Testing a change
+
+| Command | What it is for |
+|---|---|
+| `node scripts/test_quick.mjs lang` | Only the suites with `lang` in their name. |
+| `node scripts/test_all.mjs` | Everything. Run it before each commit. |
+| `node scripts/check_same_output.mjs` | Compares what this compiler and the last commit's make of every test, every example and 400 generated programs. A change for speed or clarity should show no difference. |
+| `node scripts/bench_compile.mjs` | How long compiling takes. Add `--cpu-prof` after `node` to see where the time goes. |
+| `node scripts/indy.mjs compile FILE --wat` | The Wasm that was made, as text. |
+| `node scripts/bench_compare.mjs` | Speed and size against C. `bench.mjs`, `bench_particles.mjs` and `bench_swarm.mjs` measure the rest of [PERFORMANCE.md](PERFORMANCE.md). |
+| `node scripts/compare_wat.mjs` | Writes the Wasm of both sides of that comparison as text to `dist/wat`. |
+
+A program in `tests/lang` has a `.out` file with what it prints, and one in `tests/compile_fail` has a `.err` file with its error. [`test_selfhost_build.mjs`](../scripts/test_selfhost_build.mjs) checks that the compiler, built by itself once more, comes out as the same bytes.
+
+Three fuzzers run a few seeds with every test. After a change to the part each one covers, give it more: `--seeds 3000`, and `--jobs N` for more threads.
+
+- [`test_fuzz.mjs`](../scripts/test_fuzz.mjs) writes random programs in Indy and in JavaScript. The plain, optimized and small builds must all print what the JavaScript does. `--focus match,tuples` gives more of those.
+- [`test_crash_fuzz.mjs`](../scripts/test_crash_fuzz.mjs) breaks real programs in small ways. Each must give an error with a line and column, or a module that works.
+- [`test_syntax_fuzz.mjs`](../scripts/test_syntax_fuzz.mjs) feeds strange, huge and deeply nested text to the compiler, the formatter and the language server.
+
+Keep a small test for each bug they find.

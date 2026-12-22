@@ -72,7 +72,8 @@ Every value has a **type**: a promise about what kind of thing it is and what yo
 | `f32` | Fractional number (single precision) | `let x: f32 = 1.5` |
 | `bool` | Yes or no | `true`, `false` |
 | `string` | Text | `"hello"` |
-| `T[]` | A list of values of type `T` | `[1, 2, 3]`, an `i32[]` |
+| `T[]` | An array: a fixed number of values of type `T` | `[1, 2, 3]`, an `i32[]` |
+| `List[T]`, `Map[K, V]`, `Set[T]` | [Collections](#lists-and-maps) that grow | `let xs: List[i32] = [1, 2]` |
 | `Point` | A struct you defined | `Point(1, 2)` |
 | `T?` | A `T` that might be missing | `null`, or a real value |
 | `Extern` | An opaque value owned by JavaScript | only via `extern fn` |
@@ -486,7 +487,7 @@ An optimized build also turns a function that returns a call to itself into a lo
 
 ### print and str
 
-`print(value)` writes one line. It accepts a string, a number, a bool, an enum, a tuple, a struct, or an array, `List` or `Map` of those. A struct prints as it is written, `Point(x: 1, y: 2)`, without its private fields, or as its `to_str` method says. `str(value)` turns the same values into a string, which is what interpolation does for you.
+`print(value)` writes one line. It accepts a string, a number, a bool, an enum, a tuple, a struct, or an array, `List`, `Map` or `Set` of those. A struct prints as it is written, `Point(x: 1, y: 2)`, without its private fields, or as its `to_str` method says. `str(value)` turns the same values into a string, which is what interpolation does for you.
 
 ```text
 print(3)
@@ -525,7 +526,7 @@ panic: division by zero at shop.indy:31
 
 The place is the line in your code, even when the stop came from inside a library method such as `xs[i]` on a `List` or `o.unwrap()`. Mistakes Wasm itself catches (an index past the end of an array, a division by zero, too much recursion) are told the same way. The lines come from a source map, kept out of the `.wasm` so it stays as small as it can be. `indy run`, `indy test`, and the playground keep the map in memory. `indy compile` and `indy build` write it next to the module, as `game.wasm.map`. See [HOST.md](HOST.md#where-an-error-happened) for using it from a page, and for browser DevTools.
 
-`assert_eq(actual, expected)` compares two values of one type with `==` and says both when they differ: `expected 5, got 4 at tests.indy:8`. That works for numbers, bools, strings and enums, and for tuples, `List`, `Map`, `Set` and Options of them: `assert_eq(xs.find(k), Some((1, 2)))`. A struct compares as `==` compares it, and needs a `to_str` method for the message.
+`assert_eq(actual, expected)` compares two values of one type with `==` and says both when they differ: `expected 5, got 4 at tests.indy:8`. It takes any value `==` compares and `print` shows, such as `assert_eq(xs.find(k), Some((1, 2)))`.
 
 #### Catching a panic
 
@@ -716,7 +717,7 @@ fn main()
 
 `global` is not a module you can import. A file cannot be named `global.indy`.
 
-There is still only one `memory` line, on the entry file. Every module uses that same buffer.
+The `memory` lines are in the entry file too, and every module uses the same buffers.
 
 ## Choices and loops
 
@@ -878,7 +879,7 @@ for i in 3..=0 by -1    # 3, 2, 1, 0
 
 The step is any `i32` other than `0`. It is read once, after the start and the end, and its sign picks the direction: with a negative step the range counts down, and it is empty unless the start is above the end (or equal, with `..=`). A step of `0` is a compile error when it is a constant and a panic when it is not. A range never runs past its end, even near the largest `i32`.
 
-`for x in xs` walks an array or a float slice from the first element to the last. `for i, x in xs` also gives you the index, starting at `0`. The collection expression is evaluated once before the loop starts.
+`for x in xs` walks an array, a `List`, a slice, a string, a `Map` or a `Set` from the first value to the last, and [your own types](#your-own-types-in---and-for) too. `for i, x in xs` also gives you the index, starting at `0`. The collection expression is evaluated once before the loop starts.
 
 When the values are tuples, name their parts in parentheses, as `let (a, b) = ...` does:
 
@@ -1082,7 +1083,7 @@ fn main()
 
 `NaN` equals nothing, itself included, as everywhere with floats. As a `Map` key or in a `Set` it is one key.
 
-The result is a `bool`. Compare values of the same type. Two `bool`s compare with `==` and `!=`; tuples compare value by value (see [Several results](#several-results)). `==` and `!=` can also compare a nullable value with a value of its inner type or with `null`. Strings compare by text, and `<` puts them in dictionary order. A `List`, `Map` or `Set` compares by what it holds: the same values in the same order for a `List`, the same keys with equal values for a `Map`, the same values for a `Set`, each compared with `==`. Other structs and arrays compare by identity, unless a struct has an `eq` method. An `Extern` value uses JavaScript strict equality. Reference types support equality comparisons.
+The result is a `bool`. Compare values of the same type. Two `bool`s have only `==` and `!=`. A `T?` also compares with a `T` and with `null`. A `List` or an array needs the same values in the same order, a `Map` or `Set` the same ones in any order. `<` puts strings in dictionary order and tuples in order of their first values, then the next; a struct needs a [`cmp`](#interfaces) method for it.
 
 ### and, or, not
 
@@ -1254,7 +1255,7 @@ A string is written in double quotes. Inside a string:
 
 Any other letter after a backslash is an error.
 
-`+` joins strings. If either side is a string, the other side is converted when it is a number or a bool.
+`+` joins strings. If either side is a string, the other becomes text as `print` shows it: `"n=" + 3`, `"at " + p`.
 
 An interpolation can end in a format after a colon: `\{x:spec}`. The spec is, in order and each optional: an alignment `<` (left), `>` (right) or `^` (centre); `0` to pad with zeros after any sign; a width; `.digits` for a fixed number of digits after the point; and `x`, `X`, `b` or `o` to show an integer in base 16, 2 or 8.
 
@@ -1339,7 +1340,7 @@ To handle bad text yourself, use `s.parse_i32()`, `s.parse_u32()`, `s.parse_i64(
 
 ## Arrays
 
-An array is a fixed-length list. The first index is `0`. The last index is `xs.len - 1`. Reading or writing past the end traps.
+An array holds a fixed number of values. The first index is `0` and the last is `xs.len - 1`. Reading or writing outside them stops the program.
 
 ```text
 let xs = [3, 1, 4]       # i32[], length 3
@@ -1858,6 +1859,12 @@ A method an interface asks for can be called by the generic code that asked, eve
 
 `Key` comes with Indy. It is what a `Map` key needs, and you can use it too: `fn count[K: Key](xs: List[K])`. Numbers, `bool`, `string`, and plain enums are keys already.
 
+```text
+interface Key
+  fn hash(self) -> i32
+  fn eq(self, other: Self) -> bool
+```
+
 `Ord` and `Eq` come with Indy too. They are what `<` and `==` need:
 
 ```text
@@ -1901,12 +1908,6 @@ fn main()
   mut at = Vec(1.0, 2.0)
   at += Vec(0.5, 0.5) * 2.0
   print(at.x)      # 2
-```
-
-```text
-interface Key
-  fn hash(self) -> i32
-  fn eq(self, other: Self) -> bool
 ```
 
 ## Enums
@@ -2573,7 +2574,7 @@ Engines added these late. Multiple memories need Chrome 120, Firefox 125 or Node
 `extern fn` declares a function that JavaScript provides. The default Wasm import module is `"env"`. You can name another one with `extern "module" fn`.
 
 ```text
-extern fn sin(x: f64) -> f64
+extern fn now_ms() -> f64
 extern "canvas" fn width() -> i32
 ```
 

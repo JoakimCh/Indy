@@ -384,8 +384,8 @@ fn lower_queued(library: Map[string, FnDef], ctx: Ctx, tools: Tools, errors: Lis
       try_work(ctx, errors, fn() => lower_defined(node, ctx, tools))
     scanned += 1
 
-# Just the generic copies queued, and what they call, lowered for their
-# errors: lower(..., checkOnly) in JavaScript, for checkGenericBodies.
+# Just the generic copies queued, and what they call, lowered only for their
+# errors (generic_check.indy).
 pub fn check_copies(program: Program, ctx: Ctx) -> List[CheckError]
   let tools = Tools(ctx, Heaps(ctx), false, false)
   tools.table_home = tables_home(ctx)

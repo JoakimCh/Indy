@@ -12,8 +12,7 @@ pub enum Type
   Str
   Void
   Extern
-  # The plain Wasm externref an import takes ("externref" in the JS IR),
-  # and a non-null one ("ref_extern").
+  # The plain Wasm externref an import takes, and a non-null one.
   Externref
   RefExtern
   Struct(name: string)
@@ -133,7 +132,7 @@ pub fn wasm_kind(t: Type) -> string
 
 pub fn is_vector(t: Type) -> bool => t is Vector
 
-# The kind's name, as the JS compiler's t.kind.
+# The kind's name.
 pub fn kind_name(t: Type) -> string
   match t
     I32 => "i32"

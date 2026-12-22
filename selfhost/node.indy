@@ -179,7 +179,7 @@ pub fn make(kind: K, span: Span) -> Node
 # Where a pattern leaves out one of a variant's fields.
 fn missing_node() -> Node => Node(K.Missing, 0, 0)
 
-# The slots, as the JavaScript keys name them.
+# Names for the slots.
 pub fn Node.left(self) -> Node => self.a.unwrap()
 
 pub fn Node.right(self) -> Node => self.b.unwrap()

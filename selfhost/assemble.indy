@@ -787,6 +787,5 @@ fn encode_ins(out: Bytes, ins: Ins, spaces: Spaces)
 # Types select takes in its plain form; references need the typed one.
 fn select_plain(t: Type) -> bool
   match t
-    # A type the JS IR gives as text ("externref") is plain there too.
     I32, U32, I64, U64, F32, F64, Bool, Enum(_), View(_, _), Slice(_, _), Externref, RefExtern => true
     _ => false

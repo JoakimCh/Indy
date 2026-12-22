@@ -185,4 +185,4 @@ node scripts/indy.mjs build examples/lab/web_bounce.indy --out-dir dist
 
 `check` compiles and validates each file without running it or creating build artifacts. `fmt --write` applies formatting in place.
 
-The first run of the CLI builds the compiler, which takes a few seconds, and keeps it in `.cache/` ([SELF_HOSTING.md](SELF_HOSTING.md)).
+The first run of the CLI builds the compiler, which takes a few seconds, and keeps it in `.cache/` ([COMPILER.md](COMPILER.md#building-it)).
