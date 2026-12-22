@@ -4,7 +4,8 @@ from ast import Span
 from types import Type, type_name, type_equals, flat_types, is_linear_view, is_numeric, is_vector, is_int, is_unsigned, is_wide, literal_misfit, wasm_kind, kind_name, is_nullable, unwrap_nullable, as_nullable, ref_needs_init, is_ref_type, repr_type
 from ir import Ins, Literal
 import ins
-from ops import OP_LOCAL_SET, OP_LOCAL_GET, OP_STRUCT_GET
+from ops import OP_BR, OP_RETURN, OP_LOCAL_SET, OP_LOCAL_GET, OP_STRUCT_GET
+from cleanup import over_values
 from node import Node, K, make, expr_node
 from ctx import Ctx, Env, FnNode, LambdaInfo, Capture, Hit, Target, err, lookup_name, module_record, visible_member
 from analyze import ConstInfo, VarInfo
@@ -17,6 +18,7 @@ from heaps import box_name
 from node import VariantRef
 from state import St, Tools
 from emit_enums import emit_try, emit_value_eq, emit_variant, emit_arm_test, emit_jump_match, jump_table, with_arm, with_tested_arm
+from emit_stmt import Cx, emit_stmt
 from emit_memory import const_of, const_table_of, const_value, emit_array_slice, emit_table_read, emit_idiom, emit_mem_view_load, emit_memory_builtin, emit_simd_call, emit_slice_length, emit_slice_range, literal_ins
 from emit_stmt import assert_eq_type, plain_assert_type, expands_at_call, inlinable_lambdas, mut_arg_local, std_call
 from emit_text import emit_print, emit_str, emit_str_of_top, emit_string
@@ -143,6 +145,11 @@ pub fn emit_expr(expr: Node, env: Env, st: St, expected: Type? = null) -> Type
       # Color(n): the number is the variant's tag.
       emit_expr(expr.value(), env, st, Type.I32)
     MatchExpr => emit_match_expr(expr, t, env, st)
+    Return, Break, Continue
+      emit_stmt(expr, st, Cx(false, Set(), env.return_type ?? Type.Void))
+      let last = body.last()
+      if last.op in [OP_BR, OP_RETURN]
+        body[body.len - 1] = over_values(last)
     _ => err("cannot emit \{expr.kind}", expr.span)
   t
 

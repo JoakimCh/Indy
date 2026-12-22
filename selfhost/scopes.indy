@@ -233,6 +233,7 @@ fn Scopes.expr(self, e: Expr)
     SpreadArg(value, _) => self.expr(value)
     MutArg(target, _) => self.expr(target)
     FieldAt(object, _, _, _, _) => self.expr(object)
+    Leave(st, _) => self.stmt(st, self.end)
     _ => return
 
 fn Scopes.labels_of(self, callee: Expr, args: List[Expr])
@@ -259,6 +260,9 @@ fn Scopes.join_labels(self)
 
 fn Scopes.params(self, params: List[Param])
   for p in params
+    # .name's parameter, which nobody wrote.
+    if p.name.starts_with("$")
+      continue
     # A method's self has a type nobody wrote.
     if p.name != "self"
       self.maybe_type(p.ty)

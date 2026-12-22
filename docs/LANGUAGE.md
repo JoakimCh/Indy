@@ -381,6 +381,14 @@ people.each(fn(p)
 )
 ```
 
+`.name` is short for `fn(x) => x.name` where a function is wanted. More can follow it: `.name.len`, `.area()`, `.scaled(2)`. An operator cannot, so `p.age >= 18` above keeps its `fn`.
+
+```text
+let names = people.map(.name)
+let longest = people.map(.name.len).max()
+let city = person.map(.city) ?? "nowhere"     # person: Person?
+```
+
 The type of a function value is written `fn(i32, i32) -> bool`, or `fn(string)` when it gives nothing. A function can take one, return one, or keep one in a struct field or a list:
 
 ```text
@@ -621,6 +629,16 @@ from geo import Box, area
 fn main()
   print(area(Box(2, 3)))   # 6
   print(geo.area(Box(1, 4)))   # 4
+```
+
+A long list of names goes in parentheses, over as many lines as it needs. `from geo import *` takes every `pub` item. A name the file has itself, or imports by name, comes before one from `*`. When two modules imported with `*` both have a name, using it is an error that says which two.
+
+```text
+from geo import (
+  Box,
+  area,
+)
+from colors import *
 ```
 
 ### Private fields
@@ -936,6 +954,17 @@ let label = match key
 ```
 
 A match that gives a value must cover every case, so it needs a `_` arm, or both `true` and `false` for a `bool`, or every variant of an enum; for a tuple, every combination of its values' cases. A match used as a statement may skip cases; then nothing happens when no arm fits. On an enum the compiler [warns](#warnings) of the variants it skips, so that one added later is not forgotten: end with `_ => pass` to say the rest need nothing.
+
+An arm can leave instead of giving a value, with `return`, `break`, `continue` or `panic(...)`. So can a branch of an `if` that gives a value, and the right side of `??`:
+
+```text
+let size = match shape
+  Circle(r) => r * 2
+  Rect(w, h) => max(w, h)
+  Dot => return 0
+let user = users.find(id) ?? return Err("no user \{id}")
+let n = row.parse_i32() ?? continue
+```
 
 `pass` does nothing. It fills a place that needs a statement, such as an arm or a function still to be written. Arms do not fall through.
 
@@ -1284,7 +1313,7 @@ print(ages["Ada"])       # 37
 print(ages)              # {Ada: 37, Linus: 21}
 ```
 
-`List[i32]()` makes an empty list; `List`, `Map` and `Set` take no values in their parentheses. `[1, 2, 3]` makes a list wherever a `List` is expected, so `let xs: List[i32] = [1, 2, 3]` and `total([1, 2])` with `fn total(xs: List[i32])` both work. An array has the methods of `List` that keep its length, without becoming one: `[3, 1, 2].map(f)`, `arr.sum()`, `arr.sort()`, `arr.contains(x)`. `map`, `filter`, and others that give new values give a `List`. An array already made becomes a list with `arr.to_list()`, which copies its values, so changing one does not change the other. `xs[i]` and `xs[i] = v` check `i` against `xs.len` and stop the program with a message when it is outside, as an array does.
+`List[i32]()` makes an empty list; `List`, `Map` and `Set` take no values in their parentheses. `..xs` puts all the values of a list, an array, a `Set` or a range in a new list: `[first, ..rest]`, `[..a, 0, ..b]`. `[1, 2, 3]` makes a list wherever a `List` is expected, so `let xs: List[i32] = [1, 2, 3]` and `total([1, 2])` with `fn total(xs: List[i32])` both work. An array has the methods of `List` that keep its length, without becoming one: `[3, 1, 2].map(f)`, `arr.sum()`, `arr.sort()`, `arr.contains(x)`. `map`, `filter`, and others that give new values give a `List`. An array already made becomes a list with `arr.to_list()`, which copies its values, so changing one does not change the other. `xs[i]` and `xs[i] = v` check `i` against `xs.len` and stop the program with a message when it is outside, as an array does.
 
 | List | What it does |
 |---|---|
@@ -1350,6 +1379,7 @@ A `Map` remembers the order keys were first set in. Printing it, `m.keys()`, and
 | `m.remove(k)` | takes `k` out; `false` if it was not there |
 | `m.keys()`, `m.values()` | a `List` of the keys or the values |
 | `m.entries()` | a `List` of pairs `(key, value)` |
+| `m.any(test)`, `m.all(test)`, `m.count(test)` | whether `test(k, v)` is true for any or every key and its value, and for how many |
 | `m.clear()` | removes every key |
 | `m.copy()` | a new `Map` with the same keys and values |
 | `m.update(k, start, f)` | sets the value for `k` to `f` of the value there, or of `start` when `k` is not there, and gives the new value: `counts.update(word, 0, fn(n) => n + 1)` |
@@ -1392,6 +1422,7 @@ for v in seen
 | `s.remove(v)` | takes `v` out; `true` if it was there |
 | `s.clear()` | removes every value |
 | `s.values()` | a `List` of the values |
+| `s.any(test)`, `s.all(test)`, `s.count(test)`, `s.find(test)` | as on a `List` |
 | `s.copy()` | a new `Set` of the same values |
 | `s.union(t)`, `s.intersect(t)`, `s.difference(t)` | a new `Set` of the values in either, in both, or in `s` but not `t` |
 

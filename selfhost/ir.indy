@@ -29,6 +29,8 @@ pub enum X
 # hold its immediates as its kind of immediate says, and x the rest. An
 # instruction can be in more than one body, so passes make new ones rather
 # than change one in place.
+# On a br or a return, b is 1 when values may lie on the stack below what it
+# takes along: `a + (x ?? return 0)`. Going on in its place would leave them.
 pub struct Ins
   op: i32
   a: i32 = 0

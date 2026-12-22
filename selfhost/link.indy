@@ -52,6 +52,8 @@ pub struct Program
   # For each module, what a type name written in it means: its own
   # structs and aliases, and the names it imports with from M import.
   known: Map[string, Map[string, string]] = Map[string, Map[string, string]]()
+  # For each module, the names two of its `from M import *` have, and which.
+  clashes: Map[string, Map[string, string]] = Map[string, Map[string, string]]()
   main_memory: MemoryDef? = null
   memories: List[MemoryDef] = []
   # The path of each file, by the number its spans carry: the entry file's
@@ -68,6 +70,7 @@ pub struct LinkResult
 # The linker's state: the first error stops it.
 struct Linker
   options: LinkOptions
+  clashes: Map[string, Map[string, string]] = Map[string, Map[string, string]]()
   error: string = ""
   span: Span = 0
   entry: string = ""
@@ -289,6 +292,62 @@ fn Linker.load_imports(self, items: Items, file: string, stack: List[string], se
       return
     stack.pop()
 
+# Fills in the names of a module's `from M import *`: M's public ones, but
+# for those the module has itself or imports by name. A name two of them
+# have is neither's, and a mistake where it is used.
+fn Linker.name_all(self, items: Items, mod_name: string, entry: Items, seen: List[Loaded])
+  if not items.imports.any(fn(im) => im.all)
+    return
+  let own = Set[string]()
+  each_name(items, fn(name, _) => own.add(name))
+  for im in items.imports
+    for name in im.names ?? []
+      own.add(name)
+  let from_of = Map[string, string]()
+  let clashes = Map[string, string]()
+  for im in items.imports
+    if im.all and self.items_of(im.alias, entry, seen) != null
+      each_name(self.items_of(im.alias, entry, seen) ?? entry, fn(name, public)
+        if public and not own.has(name)
+          let other = from_of.get_or(name, im.alias)
+          if other != im.alias
+            clashes[name] = "\{other} and \{im.alias}"
+          from_of[name] = im.alias
+      )
+  for im in items.imports
+    if im.all
+      let names = List[string]()
+      for name, alias in from_of
+        if alias == im.alias and not clashes.has(name)
+          names.push(name)
+      im.names = names
+  self.clashes[mod_name] = clashes
+
+fn Linker.items_of(self, alias: string, entry: Items, seen: List[Loaded]) -> Items?
+  if alias == self.entry
+    return entry
+  for m in entry.modules
+    if m.name == alias
+      return m.items
+  for loaded in seen
+    if loaded.alias == alias
+      return loaded.items
+  null
+
+# Calls f with each name of a module, and whether it is public.
+fn each_name(items: Items, f: fn(string, bool))
+  for s in items.structs
+    f(s.name, s.is_pub)
+  for a in items.aliases
+    f(a.name, a.is_pub)
+  for c in items.consts
+    f(c.name, c.is_pub)
+  for v in items.vars
+    f(v.name, v.is_pub)
+  for d in items.funcs
+    if d.method_of == null and not d.is_extern and not d.made
+      f(d.name, d.is_pub)
+
 fn module_block(items: Items, name: string) -> bool
   items.modules.any(fn(m) => m.name == name)
 
@@ -380,6 +439,19 @@ fn Linker.link_program(self, items: Items) -> Program?
     return None
   if options.tests
     items.funcs.extend(items.tests)
+  let seen = List[Loaded]()
+  let stack = List[string]()
+  if options.file.len > 0
+    stack.push(options.file)
+  self.files.push(options.file)
+  self.load_imports(items, options.file, stack, seen)
+  if self.failed()
+    return None
+  self.name_all(items, entry, items, seen)
+  for m in items.modules
+    self.name_all(m.items, m.name, items, seen)
+  for loaded in seen
+    self.name_all(loaded.items, loaded.alias, items, seen)
   tag_entry(items, entry)
   self.qualify(entry, items, Map())
   # The library's structs that the entry file has one of the same name as.
@@ -396,14 +468,6 @@ fn Linker.link_program(self, items: Items) -> Program?
       return None
     if not self.mangle(m.items, m.name, m.span, shadowed)
       return None
-  let seen = List[Loaded]()
-  let stack = List[string]()
-  if options.file.len > 0
-    stack.push(options.file)
-  self.files.push(options.file)
-  self.load_imports(items, options.file, stack, seen)
-  if self.failed()
-    return None
   let externs = Map[string, string]()
   for f in items.funcs
     if f.is_extern
@@ -439,6 +503,7 @@ fn Linker.link_program(self, items: Items) -> Program?
       return None
   p.modules = modules
   p.known = self.known
+  p.clashes = self.clashes
   # The names of each module.
   table_of(p.table, entry).funcs[""] = ""
   for s in p.structs

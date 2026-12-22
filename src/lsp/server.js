@@ -158,6 +158,13 @@ export class IndyLanguageServer {
             const it = theirs.find((s) => !s.member && s.name === `${im.alias}.${name}`);
             if (it) symbols.push({ ...it, name });
           }
+          if (im.all) {
+            const own = new Set(symbols.filter((s) => s.uri === uri).map((s) => s.name));
+            for (const it of theirs) {
+              const name = it.name.slice(im.alias.length + 1);
+              if (!it.member && it.pub && !own.has(name)) symbols.push({ ...it, name });
+            }
+          }
         } catch {
           // An import that cannot be read: its names are left out.
         }

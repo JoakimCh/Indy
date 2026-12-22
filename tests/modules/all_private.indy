@@ -1,0 +1,3 @@
+from all_shapes import *
+fn main()
+  print(hidden())

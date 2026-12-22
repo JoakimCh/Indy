@@ -1,0 +1,27 @@
+fn three() -> List[i32]
+  [3, 4]
+fn main()
+  let xs = [1, 2].to_list()
+  print([0, ..xs])
+  print([..xs, ..three(), 5])
+  let a: i32[] = [7, ..xs]
+  print(a.len + a[2])
+  let s: Set[i32] = [1, ..xs, 9]
+  print(s)
+  let b: List[i64] = [1, 2, ..[3, 4]]
+  print(b)
+  print([..s, ..a])
+  let n: List[i32?] = [null, 3]
+  print([None, ..n, 4])
+  print([..xs.map(fn(x) => x * 2)])
+  print([..(0..4), 9])
+  for x in [9, ..xs]
+    print(x)
+  print([1, ..xs].map(fn(x) => x + 1))
+  let e: List[i32] = [..xs]
+  e.push(8)
+  print(xs == [1, 2])
+  print([
+    ..xs,
+    3,
+  ])

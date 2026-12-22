@@ -110,6 +110,8 @@ pub enum Expr
   SpreadArg(value: Expr, span: Span)
   MutArg(target: Expr, span: Span)
   FieldAt(object: Expr, type_name: string, count: i32, index: i32, span: Span)
+  # return x, break or continue where a branch's value would be.
+  Leave(stmt: Stmt, span: Span)
 
 pub struct Block
   stmts: List[Stmt]
@@ -240,13 +242,15 @@ pub struct MemoryDef
   name: string?
   wide: bool
 
-# import M, import M as A, or from M import names.
+# import M, import M as A, or from M import names. Of `from M import *` the
+# linker fills the names in.
 pub struct Import
   name: string
   alias: string
   names: List[string]?
   name_spans: List[Span]
   span: Span
+  all: bool = false
 
 # The items of a file or a module block.
 pub struct Items

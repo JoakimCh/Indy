@@ -1,0 +1,9 @@
+from all_shapes import *
+pub struct Clash
+  a: i32
+pub fn both() -> i32
+  2
+pub fn three() -> i32
+  both()
+pub struct Dot
+  y: i32

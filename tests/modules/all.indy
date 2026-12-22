@@ -1,0 +1,21 @@
+from all_shapes import *
+from all_other import (
+  three, # a comment
+  Clash,
+)
+fn mine() -> i32
+  7
+fn Dot.triple(self) -> i32
+  self.x * 3
+fn pair() -> Pair
+  (1, 2)
+fn main()
+  let d = Dot(4)
+  print(d.twice() + d.triple() + area(d))
+  print(both() + SIZE + total + mine() + all_shapes.mine())
+  total = 6
+  print(total)
+  print(three())
+  print(Clash(1))
+  print(pair())
+  print(Kind.B(2) is B)

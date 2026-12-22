@@ -674,8 +674,11 @@ pub fn lex_from(source: string, first_line: i32, first_col: i32, fragment: bool,
           kind = Kind.CARET
     if kind == Kind.EOF
       return t.fail("unexpected character '\{src[i..i + 1]}'\{foreign_character(src.at(i))}", start_line, start_col)
-    if kind in [Kind.RPAREN, Kind.RBRACK] and delims.len > 0 and delims.last() == ch
-      delims.pop()
+    if kind in [Kind.RPAREN, Kind.RBRACK] and delims.len > 0
+      if delims.last() == ch
+        delims.pop()
+      elif delims.last() < 0
+        return t.fail("a lambda with a block ends before \{src[i..i + 1]}: put it on a line of its own, indented like the line with fn", start_line, start_col)
     i += width
     t.push(kind, start_line, start_col, 0, token_start, i)
 

@@ -1,0 +1,58 @@
+enum E
+  A(x: i32)
+  B
+  C
+fn f(e: E) -> i32
+  let x = match e
+    A(x) => x
+    B => return -1
+    C => panic("c")
+  x * 2
+fn g(m: Map[string, i32], k: string) -> i32
+  let v = m.find(k) ?? return -5
+  v + 1
+fn h(xs: List[i32?]) -> i32
+  mut sum = 0
+  for x in xs
+    let v = x ?? continue
+    if v > 10 then break
+    sum += if v == 7 then return 70 else v
+  sum
+fn k(xs: List[i32?]) -> i32
+  mut n = 0
+  outer: for i in 0..4
+    for j in 0..4
+      let v = xs[j] ?? break
+      let w = if v + i > 9 then break outer elif v == 2 then continue outer else 1
+      n += w * 10 + i
+  n
+fn v(x: i32?)
+  let y = x ?? return
+  print(y)
+fn r(x: Result[i32, string]) -> Result[i32, string]
+  let y = match x
+    Ok(v) => v
+    Err(e) => return Err("no \{e}")
+  Ok(y + 1)
+fn main()
+  print(f(E.A(4)))
+  print(f(E.B))
+  let m = Map[string, i32]()
+  m["a"] = 3
+  print(g(m, "a"))
+  print(g(m, "b"))
+  print(h([1, null, 3]))
+  print(h([1, null, 3, 7, 8]))
+  print(h([1, 11, 3, 7, 8]))
+  print(k([1, 3, 4, null]))
+  print(k([1, 2, 4, null]))
+  print(k([1, 7, 4, null]))
+  v(3)
+  v(null)
+  print(r(Ok(2)))
+  print(r(Err("x")))
+  let t = [1, 2, 3].to_list().map(fn(x) -> i32
+    let y = if x == 2 then return 0 else x
+    y * 100
+  )
+  print(t)

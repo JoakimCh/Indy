@@ -1,0 +1,22 @@
+struct P
+  x: i32
+  name: string
+  next: P?
+fn P.dbl(self, k: i32 = 2) -> i32
+  self.x * k
+fn main()
+  let ps = [P(1, "a", null), P(2, "bc", P(9, "z", null))].to_list()
+  print(ps.map(.name))
+  print(ps.map(.name.len))
+  print(ps.map(.dbl()))
+  print(ps.map(.dbl(5)).map(fn(x) => x + 1))
+  print(ps.filter(.next.is_some()).map(.next.unwrap().x))
+  let q: P? = ps[1]
+  print(q.map(.x) ?? 0)
+  let pairs = [(1, "x"), (2, "y")].to_list()
+  print(pairs.map(fn(p) => p.1))
+  print(ps.map(.name).map(.upper()).join("+"))
+  let f: fn(P) -> i32 = .x
+  print(f(ps[0]))
+  let xs = [[1, 2].to_list(), [3].to_list()].to_list()
+  print(xs.map(.map(fn(y) => y * 2)))

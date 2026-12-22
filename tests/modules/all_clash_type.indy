@@ -1,0 +1,6 @@
+from all_shapes import *
+from all_other import *
+fn f(d: Dot) -> i32
+  1
+fn main()
+  print(2)

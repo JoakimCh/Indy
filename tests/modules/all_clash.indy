@@ -1,0 +1,6 @@
+from all_shapes import *
+from all_other import *
+fn main()
+  print(area(all_shapes.Dot(1)))
+  print(three())
+  print(both())

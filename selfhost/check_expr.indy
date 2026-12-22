@@ -419,7 +419,7 @@ fn resolve_call(expr: Node, env: Env, ctx: Ctx) -> Target
       let to = old_conversion(callee.name)
       if to.len > 0
         err("'\{callee.name}' is gone: write \{to}(x), which converts from any number type", callee.span)
-      let hint = foreign_name(callee.name) + variant_hint(callee.name, ctx)
+      let hint = foreign_name(callee.name) + variant_hint(callee.name, ctx) + ctx.clash(callee.name)
       err("unknown function '\{callee.name}'\{if hint.len > 0 then hint else did_you_mean(callee.name, visible_names(env, ctx))}", callee.span)
   elif callee.kind == K.Member
     if let v = variant_ref(callee, env, ctx)
@@ -755,6 +755,8 @@ fn check_expression(expr: Node, env: Env, ctx: Ctx, expected: Type?) -> Type
           err("an if that gives a value needs an else", expr.span)
         return t
       return unify_branches([expr.then_node(), other], env, ctx, expected, expr.span, None, Type.Void)
+    # Where a branch's value would be: it gives none.
+    Return, Break, Continue => return Type.Void
     MatchExpr
       if narrow_chain(expr, env, ctx)
         ctx.expr_types.remove(expr.id)
@@ -809,7 +811,7 @@ fn check_ident(expr: Node, env: Env, ctx: Ctx, expected: Type?) -> Type
   # pass: nothing to do here, unless the program has a pass of its own.
   if hit == Hit.NoHit and expr.name == "pass"
     return Type.Void
-  let hint = foreign_name(expr.name) + variant_hint(expr.name, ctx)
+  let hint = foreign_name(expr.name) + variant_hint(expr.name, ctx) + ctx.clash(expr.name)
   err("undefined variable '\{expr.name}'\{if hint.len > 0 then hint else did_you_mean(expr.name, visible_names(env, ctx))}", expr.span)
   Type.Void
 
@@ -838,6 +840,8 @@ fn check_try(expr: Node, env: Env, ctx: Ctx) -> Type
 
 fn check_array_lit(expr: Node, env: Env, ctx: Ctx, expected: Type?) -> Type
   let context = unwrap_nullable(expected ?? Type.Void)
+  if expr.list.any(fn(e) => e.kind == K.SpreadArg)
+    return check_spread_list(expr, env, ctx, expected)
   # A List[i32]? or i32[]? is wanted: the array is what is in it.
   if let inside = option_arg(context, ctx)
     return type_of(expr, env, ctx, inside)
@@ -869,6 +873,73 @@ fn check_array_lit(expr: Node, env: Env, ctx: Ctx, expected: Type?) -> Type
       err("array literal element type mismatch: \{type_name(given)} where \{type_name(el)} is expected\{conversion_hint(given, el)}", e.span)
   Type.Array(el, false)
 
+# [a, ..xs, b]: a new List, made value by value. xs is a List, an array,
+# a Set or a range.
+fn check_spread_list(expr: Node, env: Env, ctx: Ctx, expected: Type?) -> Type
+  let context = unwrap_nullable(option_arg(expected, ctx) ?? expected ?? Type.Void)
+  mut el = Type.Void
+  mut to = ""
+  if let Array(element, _) = context
+    el = element
+    to = "to_array"
+  elif template_name(context, ctx) in ["$std.List", "$std.Set"]
+    if let Struct(name) = context
+      el = ctx.struct_of(name).type_args[0]
+    if template_name(context, ctx) == "$std.Set"
+      to = "to_set"
+  else
+    # What the first spread list holds, which 0 or null beside it can be too.
+    for e in expr.list
+      if e.kind == K.SpreadArg
+        el = spread_element(e, None, env, ctx)
+        break
+  let Struct(list_name) = ctx.instantiate(ctx.struct_of("$std.List"), [el], expr.span) else return Type.Void
+  mut made = make(K.StructNew, expr.span)
+  made.name = list_name
+  made.internal = true
+  for e in expr.list
+    mut value = e
+    mut method = "__and"
+    if e.kind == K.SpreadArg
+      let given = spread_element(e, el, env, ctx)
+      if not type_equals(given, el)
+        err("the list holds \{type_name(el)}, but the values of this are \{type_name(given)}", e.expr().span)
+      value = e.expr()
+      let t = type_of(value, env, ctx)
+      method = "__and_all"
+      if kind_name(t) == "array"
+        method = "__and_array"
+      elif template_name(t, ctx) == "$std.Set"
+        value = call(member(value, "values", e.span), [], e.span)
+      elif t == Type.Struct("$std.Range")
+        value = call(member(value, "to_list", e.span), [], e.span)
+    else
+      let given = type_of(e, env, ctx, el)
+      if not is_assignable(given, el)
+        err("list element type mismatch: \{type_name(given)} where \{type_name(el)} is expected\{conversion_hint(given, el)}", e.span)
+    let callee = member(made, method, e.span)
+    callee.internal = true
+    made = call(callee, [value], e.span)
+  if to.len > 0
+    made = call(member(made, to, expr.span), [], expr.span)
+  replace_node(expr, made)
+  ctx.expr_types.remove(expr.id)
+  type_of(expr, env, ctx, expected)
+
+# What the values of xs in ..xs are. want: what the list holds, once known.
+fn spread_element(e: Node, want: Type?, env: Env, ctx: Ctx) -> Type
+  let hint = if let el = want and e.expr().kind == K.ArrayLit then Some(Type.Array(el, false)) else None
+  let t = type_of(e.expr(), env, ctx, hint)
+  if let Array(element, _) = t
+    return element
+  if template_name(t, ctx) in ["$std.List", "$std.Set"]
+    if let Struct(name) = t
+      return ctx.struct_of(name).type_args[0]
+  if t == Type.Struct("$std.Range")
+    return Type.I32
+  err("..xs in a list takes a List, an array, a Set or a range, not \{type_name(t)}", e.expr().span)
+  Type.Void
+
 fn base_label(expr: Node) -> string
   if let b = expr.a and b.kind == K.Ident
     return b.name
@@ -886,7 +957,7 @@ fn check_struct_new(expr: Node, env: Env, ctx: Ctx, expected: Type?) -> Type
     become_method_call(expr, ident(std_variant_owner(name), expr.span), name, expr.list)
     return type_of(expr, env, ctx, expected)
   let found = found_opt else
-    let hint = variant_hint(expr.name, ctx)
+    let hint = variant_hint(expr.name, ctx) + ctx.clash(expr.name)
     let names = List[string]()
     for _, d in ctx.structs
       if d.variants == None and not d.interface and d.type_args.len == 0

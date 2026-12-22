@@ -140,7 +140,7 @@ pub fn outline(source: string) -> string
   for m in items.modules
     o.add(m.name, "module", None, "module \{m.name}", "", m.span, true, false)
     o.items(m.items, m.name + ".")
-  let imports = items.imports.map(fn(i) => "{\"name\":\{json_string(i.name)},\"alias\":\{json_string(i.alias)},\"names\":[\{(i.names ?? []).map(fn(n) => json_string(n)).join(",")}]}")
+  let imports = items.imports.map(fn(i) => "{\"name\":\{json_string(i.name)},\"alias\":\{json_string(i.alias)},\"names\":[\{(i.names ?? []).map(fn(n) => json_string(n)).join(",")}],\"all\":\{i.all}}")
   "{\"complete\":\{parsed.items != null},\"symbols\":[\{o.out.join(",")}],\"imports\":[\{imports.join(",")}]}"
 
 # Every name written in a source: [{ name, line, col, afterDot, qualifier }].

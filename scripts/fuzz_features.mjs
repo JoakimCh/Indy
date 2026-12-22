@@ -1149,7 +1149,7 @@ export const featureMethods = {
     const m = this.pick(this.maybes);
     const e = this.int(scope, 2);
     const n = this.fresh("mb");
-    const form = this.below(6);
+    const form = this.below(7);
     // A break or continue in these bodies would skip what ends the loop.
     const calm = { ...flags, inLoop: false, labels: [] };
     const withInt = (name) => {
@@ -1171,6 +1171,24 @@ export const featureMethods = {
       this.block(copyScopeLite(scope), depth + 1, 1, flags);
       this.line(depth, `let ${t} = if let ${n} = ${m}(${e.i}) and (${c.i}) then ${n} else 7`, `}} const ${t} = ((${n}) => (${n} !== null && (${c.j}) ? ${n} : 7))(${m}(${e.j}));`);
       scope.ints.push({ name: t, mut: false });
+      return true;
+    }
+    if (form === 6) {
+      // ?? that leaves, inside a loop so that there is something to leave.
+      const i = this.fresh("i");
+      const sum = this.fresh("s");
+      const word = this.pick(["break", "continue"]);
+      const arg = this.int(withInt(i), 1);
+      const inner = withInt(i);
+      inner.ints.push({ name: n, mut: false });
+      const more = this.int(inner, 2);
+      const test = this.bool(inner, 1);
+      this.line(depth, `mut ${sum} = 0`, `let ${sum} = 0;`);
+      this.line(depth, `for ${i} in 0..5`, `for (let ${i} = 0; ${i} < 5; ${i}++) {`);
+      this.line(depth + 1, `let ${n} = ${m}(${arg.i}) ?? ${word}`, `const ${n} = ${m}(${arg.j}); if (${n} === null) ${word};`);
+      this.line(depth + 1, `${sum} += if ${test.i} then ${word} else ${more.i}`, `if (${test.j}) ${word}; ${sum} = (${sum} + ${more.j}) | 0;`);
+      close();
+      scope.ints.push({ name: sum, mut: false });
       return true;
     }
     if (form === 5) {

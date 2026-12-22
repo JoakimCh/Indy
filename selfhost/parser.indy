@@ -12,6 +12,8 @@ pub const MAX_NESTING = 256
 # A leading not takes in comparisons and everything tighter; x in xs
 # compares like ==.
 const NOT_LEVEL = 3
+# What the parameter of .name is called: no program can name it.
+const IT = "$it"
 const IN_LEVEL = 3
 
 pub struct Parser
@@ -805,7 +807,11 @@ fn Parser.parse_primary(self) -> Expr?
     self.skip_newlines()
     if not self.at(Kind.RBRACK)
       while true
-        elements.push(self.parse_expr()?)
+        if self.at(Kind.DOTDOT)
+          let dots = self.advance()
+          elements.push(Expr.SpreadArg(self.parse_expr()?, self.span(dots)))
+        else
+          elements.push(self.parse_expr()?)
         if not self.at(Kind.COMMA)
           break
         self.advance()
@@ -852,6 +858,12 @@ fn Parser.parse_primary(self) -> Expr?
     return Expr.GlobalRef(self.name(name), self.span(g))
   if kind == Kind.IDENT
     return self.parse_name()
+  if kind == Kind.DOT and self.next_is(Kind.IDENT)
+    # .name: fn(x) => x.name, with all that follows the name.
+    let s = self.span(k + 1)
+    let params = List[Param]()
+    params.push(Param(IT, null, span: s))
+    return Expr.Lambda(params, null, self.parse_suffix(Expr.Ident(IT, null, s))?, null, s)
   self.fail_at("unexpected \{self.written(k).strip_prefix("the ")}", k)
 
 # A primary that starts with a name: a variable, a call, a struct made, or
@@ -928,6 +940,19 @@ fn cond_arms(cond: Expr, yes: Expr?, no: Expr?, yes_body: Stmt?, no_body: Stmt?,
 fn cond_match(cond: Expr, yes: Block, no: Stmt?, s: Span) -> Stmt
   Stmt.Match(Expr.Bool(true, s), cond_arms(cond, null, null, Stmt.Body(yes), as_body(no) ?? Stmt.Body(Block([], s)), s), s)
 
+fn Parser.at_leave(self) -> bool
+  self.kind(self.pos) in [Kind.RETURN, Kind.BREAK, Kind.CONTINUE]
+
+# The value of a branch, or a return, break or continue in its place.
+fn Parser.parse_branch(self) -> Expr?
+  if not self.at_leave()
+    return self.parse_expr()
+  let start = self.pos
+  self.deeper(start)?
+  let st = self.parse_inline_stmt()?
+  self.depth -= 1
+  Expr.Leave(st, self.span(start))
+
 # `if` already read: `cond then a else b`, with `elif` as a shorthand.
 fn Parser.if_expr_rest(self, start: i32) -> Expr?
   if self.at(Kind.LET)
@@ -936,14 +961,14 @@ fn Parser.if_expr_rest(self, start: i32) -> Expr?
   if not self.at_word("then")
     return self.fail_at("an if inside an expression is written `if cond then a else b`", self.pos)
   self.advance()
-  let yes = self.parse_expr()?
+  let yes = self.parse_branch()?
   mut otherwise: Expr? = null
   if self.at(Kind.ELIF)
     let next = self.advance()
     otherwise = self.if_expr_rest(next)?
   elif self.at(Kind.ELSE)
     self.advance()
-    otherwise = self.parse_expr()?
+    otherwise = self.parse_branch()?
   let s = self.span(start)
   if holds_let(cond)
     if otherwise == null
@@ -955,14 +980,14 @@ fn Parser.if_expr_rest(self, start: i32) -> Expr?
 # A bare name, as in `if let x = value`, is the pattern Some(x).
 fn Parser.if_let_expr(self, start: i32) -> Expr?
   let (pattern, subject, guard) = self.if_let_head("an if let inside an expression is written `if let P = value then a else b`")?
-  let yes = self.parse_expr()?
+  let yes = self.parse_branch()?
   mut otherwise: Expr? = null
   if self.at(Kind.ELIF)
     let next = self.advance()
     otherwise = self.if_expr_rest(next)?
   elif self.at(Kind.ELSE)
     self.advance()
-    otherwise = self.parse_expr()?
+    otherwise = self.parse_branch()?
   else
     return self.fail_at("an if let that gives a value needs an else", self.pos)
   let s = self.span(start)
@@ -1142,7 +1167,7 @@ fn Parser.parse_match_arms(self, expression_only: bool) -> List[Arm]?
       if self.at(Kind.NEWLINE)
         return self.fail_at("an arm with an indented block has no =>: end the line after the pattern", arrow)
       if expression_only
-        let value = self.parse_expr()?
+        let value = self.parse_branch()?
         self.expect(Kind.NEWLINE, "expected the end of the line after match arm")?
         arms.push(Arm(patterns, guard, value, null, s))
       else
@@ -1368,7 +1393,7 @@ fn Parser.parse_expr(self) -> Expr?
   while self.at(Kind.QQ)
     let op = self.advance()
     self.deeper(op)?
-    let right = self.parse_or(1)?
+    let right = if self.at_leave() then self.parse_branch()? else self.parse_or(1)?
     left = Expr.Binary("??", left, right, self.span(op))
   self.depth = start - 1
   left
@@ -1697,7 +1722,7 @@ fn Parser.parse_inline_stmt(self) -> Stmt?
   if self.at(Kind.RETURN)
     self.advance()
     mut value: Expr? = null
-    if not (self.at(Kind.NEWLINE) or self.at(Kind.ELSE) or self.at(Kind.ELIF))
+    if self.kind(self.pos) not in [Kind.NEWLINE, Kind.ELSE, Kind.ELIF, Kind.RPAREN, Kind.RBRACK, Kind.COMMA]
       value = self.parse_expr()?
     return Stmt.Return(value, self.span(start))
   if self.at(Kind.BREAK)
@@ -2350,13 +2375,21 @@ fn Parser.parse_import(self) -> Import?
   Import(name, alias, null, [], self.span(start))
 
 # from lexer import Kind, lex: the module, and names of its items to use
-# without lexer.
+# without lexer. The names may be in ( ), over several lines, or be * for
+# all it has.
 fn Parser.parse_from_import(self) -> Import?
   let start = self.advance()
   let name = self.name(self.expect(Kind.IDENT, "expected module name after from")?)
   self.expect(Kind.IMPORT, "expected import after the module name")?
   let names = List[string]()
   let spans = List[Span]()
+  if self.at(Kind.STAR)
+    self.advance()
+    self.expect(Kind.NEWLINE, "expected the end of the line after import *")?
+    return Import(name, name, names, spans, self.span(start), true)
+  let open = self.at(Kind.LPAREN)
+  if open
+    self.advance()
   while true
     let item = self.expect(Kind.IDENT, "expected a name to import")?
     names.push(self.name(item))
@@ -2364,6 +2397,10 @@ fn Parser.parse_from_import(self) -> Import?
     if not self.at(Kind.COMMA)
       break
     self.advance()
+    if open and self.at(Kind.RPAREN)
+      break
+  if open
+    self.expect(Kind.RPAREN, "expected ) after the imported names")?
   self.expect(Kind.NEWLINE, "expected the end of the line after the imported names")?
   Import(name, name, names, spans, self.span(start))
 

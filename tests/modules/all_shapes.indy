@@ -1,0 +1,18 @@
+pub struct Dot
+  x: i32
+pub fn Dot.twice(self) -> i32
+  self.x * 2
+pub fn area(d: Dot) -> i32
+  d.x
+pub fn both() -> i32
+  1
+pub const SIZE = 9
+pub mut total = 5
+pub enum Kind
+  A
+  B(n: i32)
+pub type Pair = (i32, i32)
+fn hidden() -> i32
+  3
+pub fn mine() -> i32
+  100

@@ -1,0 +1,12 @@
+fn main()
+  let s: Set[i32] = [1, 2, 3]
+  print(s.any(fn(x) => x > 2))
+  print(s.all(fn(x) => x > 2))
+  print(s.count(fn(x) => x > 1))
+  print(s.find(fn(x) => x > 1))
+  let m = Map[string, i32]()
+  m["a"] = 1
+  m["b"] = 5
+  print(m.any(fn(k, v) => k == "b" and v > 4))
+  print(m.all(fn(_, v) => v > 1))
+  print(m.count(fn(k, v) => v > 0))

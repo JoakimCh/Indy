@@ -1,0 +1,6 @@
+struct P
+  x: i32
+fn main()
+  let xs = [[1, 2].to_list(), [3].to_list()].to_list()
+  print(xs.map(.map(fn(y) => y * 2)))
+  print(xs.any(.len > 1))

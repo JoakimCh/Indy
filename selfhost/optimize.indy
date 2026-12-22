@@ -244,7 +244,7 @@ fn expand_inline(caller: Func, callee: Callee) -> List[Ins]
     elif ins.op == OP_RETURN
       if ret_local >= 0
         seq.push(Ins(OP_LOCAL_SET, ret_local))
-      seq.push(Ins(OP_BR, depth - 1))
+      seq.push(Ins(OP_BR, depth - 1, ins.b))
     elif is_local(ins.op)
       seq.push(ins.with_a(map[ins.a]))
       if ins.op != OP_LOCAL_SET and not_null.has(map[ins.a])

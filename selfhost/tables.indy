@@ -79,6 +79,8 @@ pub struct Tables
   aliases: Map[string, Type] = Map()
   # For each module, what a name written in it means (link.indy).
   known: Map[string, Map[string, string]] = Map[string, Map[string, string]]()
+  # And the names two of its `from M import *` have, and which two.
+  clashes: Map[string, Map[string, string]] = Map[string, Map[string, string]]()
   bound_checks: List[BoundCheck] = []
   origin: Origin? = null
   error: string = ""
@@ -106,6 +108,15 @@ pub fn Tables.full_name(self, name: string, mod_name: string) -> string
     if let full = known.find(name)
       return full
   name
+
+# What to add to the error for a name that is not known, when two modules
+# imported with * have it.
+pub fn Tables.clash(self, name: string, mod_name: string) -> string
+  if let names = self.clashes.find(mod_name)
+    if let two = names.find(name)
+      let first = two.split(" ")[0]
+      return "; \{two} both have it: write \{first}.\{name}, or import it by name"
+  ""
 
 fn builtin_type_names() -> List[string]
   ["i32", "i64", "u32", "u64", "f32", "f64", "bool", "string", "Extern", "List", "Map", "Set", "Option", "Result"]
@@ -212,7 +223,7 @@ fn Tables.resolve_named(self, name: string, args: List[ast.Type], span: Span, mo
   for _, d in self.structs
     if d.template == null
       known.push(d.short_name)
-  let foreign = foreign_type(name)
+  let foreign = foreign_type(name) + self.clash(name, mod_name)
   self.bad("unknown type '\{name}'\{if foreign.len > 0 then foreign else did_you_mean(name, known)}", span)
 
 fn Tables.use_struct(self, def: StructInfo, written_args: List[ast.Type], span: Span, mod_name: string, scope: Map[string, Type]?) -> Type

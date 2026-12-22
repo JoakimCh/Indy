@@ -93,7 +93,7 @@ fn short_of(short: string, name: string) -> string
   if short.len > 0 then short else name
 
 pub fn analyze(program: Program) -> Analysis
-  let a = Analysis(Tables(known: program.known), entry_module: program.entry)
+  let a = Analysis(Tables(known: program.known, clashes: program.clashes), entry_module: program.entry)
   a.add_structs(program)
   a.add_aliases(program)
   if a.failed()
@@ -796,6 +796,7 @@ pub fn each_expr_type(e: Expr, visit: fn(ast.Type))
     SpreadArg(v, _) => each_expr_type(v, visit)
     MutArg(t, _) => each_expr_type(t, visit)
     FieldAt(o, _, _, _, _) => each_expr_type(o, visit)
+    Leave(st, _) => each_stmt_type(st, visit)
     _ => pass
 
 # fn largest[T](...) and fn Stack[T].push(...) are templates: each use with

@@ -154,7 +154,9 @@ fn respace(t: Tokens, line: string, first: i32, last: i32, end: i32) -> string
     let word = prev == Kind.IDENT and t.name(k - 1) in ["then", "by"]
     let is_sign = is_prefix(kind) and (before_sign(prev) or word)
     mut gap = " "
-    if (no_space_before(kind) and not is_sign) or no_space_after(prev) or sign
+    # .name and ..xs where a value starts.
+    let starts = kind in [Kind.DOT, Kind.DOTDOT] and (before_sign(prev) or word)
+    if (no_space_before(kind) and not is_sign and not starts) or no_space_after(prev) or sign
       gap = ""
     if kind in [Kind.LPAREN, Kind.LBRACK] and calls(prev) and not word
       gap = ""

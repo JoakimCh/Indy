@@ -314,39 +314,25 @@ fn ast_size(n: Node?, st: St, seen: Set[string]) -> i64
     size += ast_size(y, st, seen)
   size
 
-# True if a break or continue in these statements would target this loop.
-# Inside a nested loop (inner holds the labels of those loops), only a
-# break or continue naming another loop leaves this one.
-fn exits_loop(stmts: List[Node], inner: Set[string]?) -> bool
-  for s in stmts
-    if s.kind in [K.Break, K.Continue]
-      if s.text.len > 0
-        if let labels = inner
-          if not labels.has(s.text)
-            return true
-        else
-          return true
-      elif inner == None
-        return true
-      continue
-    if s.kind in [K.While, K.For]
+# True if a break or continue in n would target this loop. Inside a nested
+# loop (inner holds the labels of those loops), only a break or continue
+# naming another loop leaves this one.
+fn exits_loop(n: Node, inner: Set[string]?) -> bool
+  match n.kind
+    Break, Continue
+      let labels = inner else return true
+      n.text.len > 0 and not labels.has(n.text)
+    # Its body is a function of its own.
+    Lambda => false
+    While, For
       let labels = Set[string]()
       if let outer = inner
         for l in outer
           labels.add(l)
-      if s.text.len > 0
-        labels.add(s.text)
-      if exits_loop((s.b ?? s).list, labels)
-        return true
-      continue
-    for b in [then_block(s), else_block(s), loop_body(s)]
-      if exits_loop(stmts_of(b), inner)
-        return true
-    if s.kind == K.Match
-      for arm in s.list
-        if exits_loop(stmts_of(arm.c), inner)
-          return true
-  false
+      if n.text.len > 0
+        labels.add(n.text)
+      children(n).any(fn(p) => exits_loop(p, labels))
+    _ => children(n).any(fn(p) => exits_loop(p, inner))
 
 fn mentions(n: Node?, names: Set[string]) -> bool
   let Some(x) = n else return false
@@ -438,7 +424,7 @@ fn try_unroll_range(stmt: Node, st: St, cx: Cx) -> bool
   if trips < 1
     return false
   let block = stmt.b ?? stmt
-  if exits_loop(block.list, None)
+  if exits_loop(block, None)
     return false
   let assigned = Set[string]()
   collect_assigned(block.list, assigned)

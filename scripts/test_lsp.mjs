@@ -323,6 +323,12 @@ try {
   const offered = async (line, character) => new Map((await inScope("completion", line, character)).map((i) => [i.label, i.detail]));
   assert.equal((await offered(13, 4)).get("size"), "i32");
   assert(!(await offered(10, 4)).has("size"));
+  // With `import *` the names are found too; .size is Box's field.
+  const all = await change(scopeText.replace("import area", "import *").replace("    print(i)", "    print([Box(size: i)].map(.size))"));
+  assert.deepEqual(all, []);
+  assert.equal((await inScope("definition", 12, 16))[0].uri, pathToFileURL(shapes).href);
+  assert.match((await inScope("hover", 10, 31)).contents.value, /size: i32/);
+  assert.deepEqual((await inScope("references", 3, 3)).filter((r) => r.uri === scopeUri).map((r) => [r.range.start.line, r.range.start.character]).sort((a, b) => a[0] - b[0] || a[1] - b[1]), [[3, 2], [6, 4], [10, 15], [10, 30], [14, 17]]);
   const errors = await change(scopeText.replace("    print(size)", "    print(size +"));
   assert.equal(errors.length, 1);
   assert.equal((await offered(13, 17)).get("size"), "i32");

@@ -199,7 +199,7 @@ pub fn Ctx.warn(self, message: string, span: Span)
 
 pub fn Ctx.note(self, n: Note)
   let notes = self.notes else return
-  if span_line(n.span) > 0 and self.current_module not in ["$std", "$arena"]
+  if span_line(n.span) > 0 and not n.name.starts_with("$") and self.current_module not in ["$std", "$arena"]
     notes.push(n)
 
 # The name of the file a span is in, without its folders, or None: the
@@ -284,6 +284,10 @@ pub enum Hit
 
 pub fn Ctx.current_mod(self) -> ModuleInfo?
   self.modules.find(self.current_module)
+
+# See Tables.clash.
+pub fn Ctx.clash(self, name: string) -> string
+  self.tables.clash(name, self.current_module)
 
 pub fn lookup_name(name: string, env: Env?, ctx: Ctx) -> Hit
   if let e = env and e.types.has(name)

@@ -437,7 +437,7 @@ fn peephole(body: List[Ins], dead: i32[]) -> List[Ins]?
       if b_op == OP_I32_CONST
         cut(out, n - 1)
         if const_i32(b) != 0
-          out.push(Ins(OP_BR, ins.a, pos: ins.pos))
+          out.push(Ins(OP_BR, ins.a, ins.b, pos: ins.pos))
         changed = true
         continue
     elif rule == P_SELECT
@@ -667,11 +667,11 @@ fn clean_arm(items: List[Item], owner: Node, edits: Count) -> List[Item]
     let last = out[out.len - 1]
     let loop_owner = if let h = owner.head then h.op == OP_LOOP else false
     if let Branch(br, target) = last
-      if target == owner and br.op == OP_BR and not loop_owner
+      if target == owner and br.op == OP_BR and br.b == 0 and not loop_owner
         out.pop()
         owner.targets -= 1
         edits.n += 1
-    elif let Plain(ins) = last and owner.head == null and ins.op == OP_RETURN
+    elif let Plain(ins) = last and owner.head == null and ins.op == OP_RETURN and ins.b == 0
       out.pop()
       edits.n += 1
   out
@@ -680,6 +680,20 @@ fn has_x(ins: Ins) -> bool
   match ins.x
     NoX => false
     _ => true
+
+# Puts the arm of a construct that goes away in out. Values of an expression
+# around it may be on the stack there, where its arm began with none.
+fn join_arm(out: List[Item], arm: List[Item], in_expression: bool)
+  if in_expression and out.len > 0 and arm.len > 0
+    let i = arm.len - 1
+    arm[i] = match arm[i]
+      Branch(ins, target) if ins.op == OP_BR => Item.Branch(over_values(ins), target)
+      Plain(ins) if ins.op == OP_RETURN => Item.Plain(over_values(ins))
+      _ => arm[i]
+  out.extend(arm)
+
+pub fn over_values(ins: Ins) -> Ins
+  Ins(ins.op, ins.a, 1, ins.x, ins.pos)
 
 # One construct of an arm clean_arm cleans, into out.
 fn clean_construct(item: Item, node: Node, out: List[Item], edits: Count)
@@ -691,7 +705,7 @@ fn clean_construct(item: Item, node: Node, out: List[Item], edits: Count)
   let valued = op == OP_IF and (has_x(head) or head.a != -1)
   if op == OP_BLOCK or op == OP_LOOP
     if node.targets == 0
-      out.extend(node.arm)
+      join_arm(out, node.arm, has_x(head) or head.a != -1)
       edits.n += 1
     else
       out.push(item)
@@ -707,7 +721,7 @@ fn clean_construct(item: Item, node: Node, out: List[Item], edits: Count)
       if node.targets == branches_to(other, node)
         forget(other, 0)
         out.pop()
-        out.extend(arm)
+        join_arm(out, arm, true)
         return
       if not valued
         forget(other, 0)
@@ -783,12 +797,12 @@ fn may_restructure(body: List[Ins]) -> bool
       if op == OP_BR
         let innermost_loop = kinds.len > 0 and kinds[kinds.len - 1] == OP_LOOP
         if next == OP_END or next == OP_ELSE
-          if ins.a == 0 and not innermost_loop
+          if ins.a == 0 and ins.b == 0 and not innermost_loop
             return true
         else
           return true
     elif op == OP_RETURN or op == OP_UNREACHABLE
-      if (next != OP_END and next != OP_ELSE) or i == body.len - 1
+      if (next != OP_END and next != OP_ELSE) or (i == body.len - 1 and ins.b == 0)
         return true
   kinds.len != 0
 

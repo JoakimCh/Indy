@@ -1,0 +1,22 @@
+fn g(x: i32?) -> i32
+  1 + (x ?? return 5)
+fn h(x: i32) -> i32?
+  let y: i32? = if x > 3 then x else None
+  let z: i32? = None
+  let r = 10 + y? + (if true then return 7 else z?)
+  r
+fn k() -> i32
+  let xs = [1, 2, 3].to_list()
+  mut s = 0
+  for x in xs
+    s += if true then continue else 4
+  for x in xs
+    s += x * (if x == 2 then break else 3)
+  s
+fn main()
+  print(g(None))
+  print(g(2))
+  print(g(3) + g(null) * 2)
+  print(h(1))
+  print(h(5))
+  print(k())

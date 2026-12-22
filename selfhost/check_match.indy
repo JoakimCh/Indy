@@ -420,7 +420,7 @@ pub fn unify_branches(all: List[Node], env: Env, ctx: Ctx, expected: Type?, span
   # checked on its own, and the others decide the type.
   let panics = List[bool]()
   for i, e in all
-    mut p = false
+    mut p = e.kind in [K.Return, K.Break, K.Continue]
     if is_panic_call(e)
       let found = scoped(i, fn(s: Env) => panic_type(e, s, ctx))
       p = found == Type.Bool
@@ -698,6 +698,8 @@ pub fn lambda_type(expr: Node, env: Env, ctx: Ctx, expected: Type?) -> Type
     elif let w = want
       types.push(w[i])
     else
+      if p.name.starts_with("$")
+        err(".name alone stands for fn(x) => x.name only where a function is wanted; here, write the lambda", span_or(p.span, expr.span))
       err("give '\{p.name}' a type, as in fn(\{p.name}: i32) => ...; nothing here says what it is", span_or(p.span, expr.span))
   mut ret: Type? = None
   if let r = expr.ty
