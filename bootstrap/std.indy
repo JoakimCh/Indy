@@ -34,6 +34,18 @@ pub fn string_find_last(s: string, part: string) -> i32
 pub fn string_contains(s: string, part: string) -> bool
   __indy_str_index_of(s, part, 0) >= 0
 
+# c in s, for the number of a character.
+pub struct __Chars
+  s: string
+
+pub fn __chars_of(s: string) -> __Chars => __Chars(s)
+
+pub fn __Chars.contains(self, c: i32) -> bool
+  for i in 0..self.s.len
+    if self.s[i] == c
+      return true
+  c > 0xFFFF and self.s.contains(chr(c))
+
 pub fn string_starts_with(s: string, part: string) -> bool
   part.len <= s.len and __substring(s, 0, part.len) == part
 
@@ -480,6 +492,12 @@ pub fn List[T].pop(self) -> T
     panic("pop from an empty list")
   self.len -= 1
   self._items[self.len]
+
+pub fn List[T].try_pop(self) -> Option[T]
+  if self.len == 0
+    return None
+  self.len -= 1
+  Some(self._items[self.len])
 
 pub fn List[T].get(self, i: i32) -> T
   if u32(i) >= u32(self.len)
@@ -1145,6 +1163,27 @@ pub fn List[T].sort_by_key[K](self, key: fn(T) -> K)
     sorted[i] = self._items[order._items[i]]
   self._items = sorted
 
+# Sorted or turned around, as a new List.
+pub fn List[T].sorted(self) -> List[T]
+  let out = self.copy()
+  out.sort()
+  out
+
+pub fn List[T].sorted_by(self, less: fn(T, T) -> bool) -> List[T]
+  let out = self.copy()
+  out.sort_by(less)
+  out
+
+pub fn List[T].sorted_by_key[K](self, key: fn(T) -> K) -> List[T]
+  let out = self.copy()
+  out.sort_by_key(key)
+  out
+
+pub fn List[T].reversed(self) -> List[T]
+  let out = self.copy()
+  out.reverse()
+  out
+
 pub fn List[T].extend(self, other: List[T])
   let n = other.len
   for i in 0..n
@@ -1158,11 +1197,30 @@ pub fn List[T].concat(self, other: List[T]) -> List[T]
   out
 
 # A new List of the values of f(x) for each value, one after another.
+# The values f gives, without the missing ones.
+pub fn List[T].filter_map[U](self, f: fn(T) -> Option[U]) -> List[U]
+  let out = List[U]()
+  for i in 0..self.len
+    match f(self._items[i])
+      Some(x) => out.push(x)
+      None => pass
+  out
+
 pub fn List[T].flat_map[U](self, f: fn(T) -> List[U]) -> List[U]
   let out = List[U]()
   for i in 0..self.len
     out.extend(f(self._items[i]))
   out
+
+# Removes the values keep says no to.
+pub fn List[T].retain(self, keep: fn(T) -> bool)
+  mut kept = 0
+  for i in 0..self.len
+    let x = self._items[i]
+    if keep(x)
+      self._items[kept] = x
+      kept += 1
+  self.len = kept
 
 # Removes each value equal to the one before it, so a sorted list keeps
 # one of each.
@@ -1184,6 +1242,19 @@ pub fn List[T].swap(self, i: i32, j: i32)
 # The first n values, or all of them if there are fewer.
 pub fn List[T].take(self, n: i32) -> List[T]
   self.slice(0, max(0, min(n, self.len)))
+
+# The values before the first that fails test, and those from it on.
+pub fn List[T].take_while(self, test: fn(T) -> bool) -> List[T]
+  mut n = 0
+  while n < self.len and test(self._items[n])
+    n += 1
+  self.slice(0, n)
+
+pub fn List[T].skip_while(self, test: fn(T) -> bool) -> List[T]
+  mut n = 0
+  while n < self.len and test(self._items[n])
+    n += 1
+  self.slice(n, self.len)
 
 # All but the first n values.
 pub fn List[T].skip(self, n: i32) -> List[T]
@@ -1705,6 +1776,12 @@ pub fn Range.each(self, f: fn(i32))
   for x in self
     f(x)
 
+pub fn Range.map[U](self, f: fn(i32) -> U) -> List[U]
+  let out = List[U]()
+  for x in self
+    out.push(f(x))
+  out
+
 pub fn Range.filter(self, keep: fn(i32) -> bool) -> List[i32]
   let out = List[i32]()
   for x in self
@@ -1736,6 +1813,27 @@ pub fn Range.count(self, test: fn(i32) -> bool) -> i32
     if test(x)
       n += 1
   n
+
+pub fn Range.reduce[A](self, start: A, f: fn(A, i32) -> A) -> A
+  mut acc = start
+  for x in self
+    acc = f(acc, x)
+  acc
+
+pub fn Range.find(self, test: fn(i32) -> bool) -> Option[i32]
+  for x in self
+    if test(x)
+      return Some(x)
+  None
+
+# The numbers before the first that fails test.
+pub fn Range.take_while(self, test: fn(i32) -> bool) -> Range
+  mut n = 0
+  for x in self
+    if not test(x)
+      break
+    n += 1
+  Range(self.start, self.step, n)
 
 # The same numbers, last first.
 pub fn Range.rev(self) -> Range
