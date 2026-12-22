@@ -10,8 +10,9 @@
  * - Every doc: where a snippet says what a print shows, in a comment such as
  *   print(1 + 2 * 3)    # 7, it shows that. A snippet of statements alone runs
  *   inside fn main. Only snippets whose prints each run once are checked.
+ * - README.md and every doc: a link to a file or a heading here finds it.
  */
-import { readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { compile, instantiateIndy, runMain } from "../src/indy.js";
@@ -33,6 +34,21 @@ async function run(source) {
   const instance = await instantiateIndy(bytes, (line) => lines.push(String(line)), neededEnv);
   runMain(instance);
   return lines;
+}
+
+// --- links: to files that exist, and headings that are there
+const slug = (heading) => heading.toLowerCase().replace(/[^\p{L}\p{N}\s_-]/gu, "").trim().replace(/\s/g, "-");
+const prose = (path) => readFileSync(path, "utf8").replace(/^```[\s\S]*?^```/gm, (code) => code.replace(/[^\n]/g, ""));
+const anchors = (path) => new Set([...prose(path).matchAll(/^#+\s+(.*)$/gm)].map((m) => slug(m[1])));
+for (const name of ["README.md", ...readdirSync(join(root, "docs")).filter((n) => n.endsWith(".md")).map((n) => `docs/${n}`)]) {
+  const path = join(root, name);
+  const text = prose(path).replace(/`[^`\n]*`(?!\])/g, (code) => " ".repeat(code.length));
+  for (const m of text.matchAll(/\]\(([^)\s]+)\)/g)) {
+    if (/^(https?|mailto):/.test(m[1])) continue;
+    const [file, anchor] = m[1].split("#");
+    const target = file ? join(dirname(path), file) : path;
+    if (!existsSync(target) || (anchor && target.endsWith(".md") && !anchors(target).has(anchor))) fail(`${name}:${text.slice(0, m.index).split("\n").length}: the link ${m[1]} leads nowhere`);
+  }
 }
 
 // --- the tutorial: whole programs and what they print

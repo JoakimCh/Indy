@@ -1429,7 +1429,7 @@ let sale: Map[string, i32] = [..prices, ("tea", 1)]
 | `xs.min_by_key(key)`, `xs.max_by_key(key)` | the first value whose `key(x)` is smallest or largest |
 | `xs.sort_by_key(key)` | sorts by `key(x)`, smallest first, working out each key once. Equal keys keep their order. |
 | `xs.sorted()`, `xs.sorted_by(less)`, `xs.sorted_by_key(key)`, `xs.reversed()` | a new `List` in that order; `xs` stays as it is |
-| `xs + ys` | a new `List` of the values of `xs`, then those of `ys` |
+| `xs + ys`, `xs.concat(ys)` | a new `List` of the values of `xs`, then those of `ys` |
 | `xs.extend(ys)` | adds the values of `ys` at the end of `xs` |
 | `xs.copy()` | a new `List` of the same values; `let ys = xs` is the same list under two names |
 | `xs.take(n)`, `xs.skip(n)` | a new `List` of the first `n` values, or of all but the first `n` |

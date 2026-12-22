@@ -15,7 +15,7 @@ Wasm GC + JS string builtins:
 
 Exported as `compileOptions` from `src/indy-runtime.js` and `COMPILE_OPTIONS` from `src/host.js`.
 
-Use `compile(source, { optimize: false })` to disable the optimizer when comparing compiler output or investigating a code generation issue. `optimize: "size"` is an optimized build that favors small code, like `indy compile --small`: it copies no loop bodies, and copies a function into its callers only where that makes the module smaller or the call sits in a loop. On the hash and cipher kernels it is up to ten times smaller than the default build, smaller than Clang `-Os` on each, and as fast on all but two ([PERFORMANCE.md](PERFORMANCE.md#small-builds-against-c)).
+Use `compile(source, { optimize: false })` to disable the optimizer when comparing compiler output or investigating a code generation issue. `optimize: "size"` is an optimized build that favors small code, like `indy compile --small`: it copies no loop bodies, and copies a function into its callers only where that makes the module smaller or the call sits in a loop. On the hash and cipher kernels it is up to ten times smaller than the default build, smaller than Clang `-Os` on each, and as fast on all but two ([PERFORMANCE.md](PERFORMANCE.md#hashes-and-ciphers-against-c)).
 
 The result's `wat` is the module as WAT text. It is printed the first time you read it, so a compile that never looks at it does not pay for it.
 

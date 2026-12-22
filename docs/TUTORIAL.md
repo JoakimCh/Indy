@@ -61,7 +61,7 @@ fn Book.describe(self) -> string
 
 fn main()
   let dune = Book("Dune", 412)
-  mut hobbit = Book("The Hobbit", 310)
+  let hobbit = Book("The Hobbit", 310)
   hobbit.read = true
   print(dune.describe())
   print(hobbit.describe())
@@ -72,7 +72,7 @@ fn main()
 [x] The Hobbit (310)
 ```
 
-A `struct` groups values under one name. `Book("Dune", 412)` makes one; `read` has a default, so it can be left out. `fn Book.describe(self)` is a method, called with a dot. A `let` name cannot be given a new value, and neither can its fields: `hobbit` is `mut` because its field changes.
+A `struct` groups values under one name. `Book("Dune", 412)` makes one; `read` has a default, so it can be left out. `fn Book.describe(self)` is a method, called with a dot. A `let` name cannot be given another book, but the book it names can change: `hobbit.read = true` works. A name you give new values, such as a counter, is `mut`.
 
 ## 4. Lists and lambdas
 
@@ -247,7 +247,7 @@ Emma
 Kid A
 ```
 
-`biggest[T: Sized]` works for any type `T` that has what the interface `Sized` asks for, here a `size` method. A struct does not say that it implements an interface; having the methods is enough. The compiler makes a copy of `biggest` for each type it is used with, so the call is as fast as one written by hand.
+`biggest[T: Sized]` works for any type `T` that has what the interface `Sized` asks for, here a `size` method. A struct does not say that it implements an interface; having the methods is enough. The compiler makes a copy of `biggest` for each type it is used with, so the call is as fast as one written by hand. A method in an interface can have a body too, for the types that have none of their own.
 
 ## 9. Tests
 

@@ -1,6 +1,6 @@
 # What the compiler's code asked for
 
-The compiler is the largest Indy program there is: 26,300 lines in `selfhost/`. This list came from reading it for places longer or harder to read than they should be. All of it is done, and [LANGUAGE.md](LANGUAGE.md) describes each feature.
+The compiler is the largest Indy program there is: 27,000 lines in `selfhost/`. This list came from reading it for places longer or harder to read than they should be. All of it is done, and [LANGUAGE.md](LANGUAGE.md) describes each feature.
 
 ## In the language
 

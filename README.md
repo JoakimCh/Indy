@@ -134,7 +134,7 @@ add(2, 3);
 node scripts/indy.mjs build examples/lab/web_bounce.indy --out-dir dist
 ```
 
-The build is optimized for speed. Add `--small` for one that favors small code: it unrolls no loops and copies fewer functions into their callers, which makes the hash and cipher kernels up to ten times smaller and about as fast as Clang's `-Os` ([docs/PERFORMANCE.md](docs/PERFORMANCE.md#small-builds-against-c)).
+The build is optimized for speed. Add `--small` for one that favors small code: it unrolls no loops and copies fewer functions into their callers, which makes the hash and cipher kernels up to ten times smaller and about as fast as Clang's `-Os` ([docs/PERFORMANCE.md](docs/PERFORMANCE.md#hashes-and-ciphers-against-c)).
 
 While editing, you can compile from source:
 
@@ -166,7 +166,9 @@ The suite covers language behavior, compiler diagnostics, the Wasm encoder, host
 ## Layout
 
 ```
-src/                 compiler, runtime, host, language server
+selfhost/            the compiler, written in Indy
+bootstrap/           an earlier build of it, which builds today's
+src/                 the standard library, runtime, host, language server
 lib/game.indy        Vec2, clamp, lerp
 lib/buffers.indy     fill, gain, and peak for float slices
 playground/          browser IDE
