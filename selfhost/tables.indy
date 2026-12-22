@@ -102,7 +102,7 @@ fn Tables.bad(self, message: string, span: Span) -> Type
 
 # The name a type written in module mod_name means. An extern's types are
 # not renamed (mod_name "").
-pub fn Tables.full_name(self, name: string, mod_name: string) -> string
+pub fn Tables.full_name(self, name, mod_name: string) -> string
   if name.contains(".")
     return name
   if let known = self.known.find(mod_name) and let full = known.find(name)
@@ -111,7 +111,7 @@ pub fn Tables.full_name(self, name: string, mod_name: string) -> string
 
 # What to add to the error for a name that is not known, when two modules
 # imported with * have it.
-pub fn Tables.clash(self, name: string, mod_name: string) -> string
+pub fn Tables.clash(self, name, mod_name: string) -> string
   if let names = self.clashes.find(mod_name) and let two = names.find(name)
     let first = two.split(" ")[0]
     return "; \{two} both have it: write \{first}.\{name}, or import it by name"
@@ -300,7 +300,7 @@ fn Tables.can_be_null_rep(self, t: Type) -> bool
     Struct(name) => not has_null_rep(name)
     _ => false
 
-fn Tables.fill_instance(self, def: StructInfo, args: List[Type], name: string, label: string)
+fn Tables.fill_instance(self, def: StructInfo, args: List[Type], name, label: string)
   let scope = Map[string, Type]()
   for i, p in def.type_params
     scope[p] = args[i]

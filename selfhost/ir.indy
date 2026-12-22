@@ -3,8 +3,7 @@ from types import Type
 
 # Where in the source an instruction comes from.
 pub struct Pos
-  line: i32
-  col: i32
+  line, col: i32
   file: string?
 
 # The immediate an instruction keeps outside a and b:
@@ -83,8 +82,7 @@ pub struct Import
 
 pub struct Tag
   mod_name: string
-  name: string
-  key: string
+  name, key: string
   params: List[Type]
   type_idx: i32 = -1
 
@@ -165,6 +163,5 @@ pub struct Module
 # for the line a panic reports.
 pub struct LineMark
   offset: i32
-  line: i32
-  col: i32
+  line, col: i32
   file: string?

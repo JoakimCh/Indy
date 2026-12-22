@@ -197,7 +197,7 @@ struct Access
 
 # s[i * k + c] inside a loop over i that proves every such index is in s:
 # the access needs no check.
-fn proven_slice_access(slice: Node, index: Node, st: St, width: i32) -> Access?
+fn proven_slice_access(slice, index: Node, st: St, width: i32) -> Access?
   if slice.kind != K.Ident
     return null
   let has_offset = index.kind == K.Binary and index.op == "+"
@@ -307,9 +307,7 @@ fn distributes(op: string) -> string
     _ => ""
 
 struct Shared
-  x: Node
-  y: Node
-  z: Node
+  x, y, z: Node
   op: string
 
 # For `(x & y) ^ (x & z)` and the like, the operand both sides share and
@@ -432,7 +430,7 @@ pub fn Env.is_pure(self, expr: Node) -> bool
     _ => false
 
 # Structural equality of two expressions, ignoring source positions.
-pub fn same_expr(a: Node, b: Node) -> bool
+pub fn same_expr(a, b: Node) -> bool
   if a.kind != b.kind or a.name != b.name or a.op != b.op or a.text != b.text or a.raw != b.raw or a.raw2 != b.raw2 or a.flag != b.flag or a.flag2 != b.flag2
     return false
   if a.num != b.num
@@ -441,12 +439,12 @@ pub fn same_expr(a: Node, b: Node) -> bool
     return false
   same_list(a.list, b.list) and same_list(a.list2, b.list2)
 
-fn same_opt(a: Node?, b: Node?) -> bool
+fn same_opt(a, b: Node?) -> bool
   match a
     Some(x) => if let y = b then same_expr(x, y) else false
     None => b == null
 
-fn same_list(a: List[Node], b: List[Node]) -> bool
+fn same_list(a, b: List[Node]) -> bool
   if a.len != b.len
     return false
   for i, x in a
@@ -495,7 +493,7 @@ fn rotate_idiom(expr: Node, t: Type, env: Env, st: St) -> Rotate?
   null
 
 # `width - n`, or `-n & (width - 1)`.
-fn complement(e: Node, n: Node, width: i64, t: Type, env: Env, st: St) -> bool
+fn complement(e, n: Node, width: i64, t: Type, env: Env, st: St) -> bool
   if not env.is_pure(n) or e.kind != K.Binary
     return false
   if e.op == "-"
@@ -696,10 +694,10 @@ fn emit_address(expr: Node, env: Env, st: St) -> i32
   emit_expr(expr, env, st)
   0
 
-pub fn emit_mem_view_addr(view_t: Type, view_expr: Node, index_expr: Node, env: Env, st: St) -> i32
+pub fn emit_mem_view_addr(view_t: Type, view_expr, index_expr: Node, env: Env, st: St) -> i32
   emit_mem_view_addr_w(view_t, view_expr, index_expr, env, st, 1)
 
-fn emit_mem_view_addr_w(view_t: Type, view_expr: Node, index_expr: Node, env: Env, st: St, width: i32) -> i32
+fn emit_mem_view_addr_w(view_t: Type, view_expr, index_expr: Node, env: Env, st: St, width: i32) -> i32
   let body = st.body
   let element_size = stride_of(view_t)
   if not is_slice(view_t) and st.tools.optimize
@@ -799,7 +797,7 @@ pub fn emit_simd_call(spec: SimdSpec, args: List[Node], env: Env, st: St)
     emit_expr(a, env, st, params[i])
   st.body.op(op)
 
-pub fn emit_mem_view_load(view_t: Type, view_expr: Node, index_expr: Node, env: Env, st: St)
+pub fn emit_mem_view_load(view_t: Type, view_expr, index_expr: Node, env: Env, st: St)
   let offset = emit_mem_view_addr(view_t, view_expr, index_expr, env, st)
   emit_view_load(view_t, st.body, offset)
 
@@ -836,7 +834,7 @@ pub fn emit_view_load(view_t: Type, body: Code, offset: i32)
     err("bad memory view \{type_name(view_t)}", 0)
   body.mem(op, offset, align, memory_of(view_t))
 
-pub fn emit_view_store_at(view_t: Type, addr: i32, value: i32, body: Code, offset: i32)
+pub fn emit_view_store_at(view_t: Type, addr, value: i32, body: Code, offset: i32)
   body.get(addr)
   body.get(value)
   let (op, align) = store_op(storage_of(view_t))
@@ -844,7 +842,7 @@ pub fn emit_view_store_at(view_t: Type, addr: i32, value: i32, body: Code, offse
     err("bad memory view \{type_name(view_t)}", 0)
   body.mem(op, offset, align, memory_of(view_t))
 
-pub fn emit_mem_view_store(view_t: Type, view_expr: Node, index_expr: Node, value: Node, env: Env, st: St)
+pub fn emit_mem_view_store(view_t: Type, view_expr, index_expr, value: Node, env: Env, st: St)
   let el = storage_value_type(storage_of(view_t))
   let offset = emit_mem_view_addr(view_t, view_expr, index_expr, env, st)
   emit_expr(value, env, st, store_value_type(value, el))

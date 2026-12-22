@@ -13,7 +13,7 @@ from check import option_arg, enum_of, can_stringify, template_name
 from node import ErrorConversion
 from rewrite import become
 
-fn span_or(a: Span, b: Span) -> Span => if a != 0 then a else b
+fn span_or(a, b: Span) -> Span => if a != 0 then a else b
 
 # ---- patterns ----
 
@@ -84,7 +84,7 @@ fn names_in(p: Node, subject: Type, ctx: Ctx) -> Map[string, Type]
     out[name] = t
   out
 
-fn missing_name(name: string, p: Node, arm: Node)
+fn missing_name(name: string, p, arm: Node)
   err("every pattern of an arm names the same values, and this one has no '\{name}'", span_or(p.span, arm.span))
 
 # An arm whose every pattern an arm before it takes, or after arms that
@@ -775,7 +775,7 @@ fn Env.join_std_variants(self, exprs: List[Node], type_at: fn(i32, Type?) -> Typ
 
 # How ? turns an error of type from into one of type to: into text, or into
 # the one variant of the enum to that holds just a from. None if neither.
-pub fn error_conversion(from: Type, to: Type, ctx: Ctx) -> ErrorConversion?
+pub fn error_conversion(from, to: Type, ctx: Ctx) -> ErrorConversion?
   if to == Type.Str and can_stringify(from, ctx, Set())
     return ErrorConversion(true, null)
   let info = enum_of(to, ctx) else return null

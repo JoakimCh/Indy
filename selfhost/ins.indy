@@ -140,13 +140,13 @@ pub fn Code.typed(self, name: string, type_idx: i32)
   self.list.push(Ins(kind_op(name, Imm.TYPE), type_idx))
 
 # struct.get or struct.set.
-pub fn Code.field(self, name: string, type_idx: i32, field_idx: i32)
+pub fn Code.field(self, name: string, type_idx, field_idx: i32)
   self.list.push(Ins(kind_op(name, Imm.TYPE_FIELD), type_idx, field_idx))
 
-pub fn Code.array_new_fixed(self, type_idx: i32, arity: i32)
+pub fn Code.array_new_fixed(self, type_idx, arity: i32)
   self.list.push(Ins(OP_ARRAY_NEW_FIXED, type_idx, arity))
 
-pub fn Code.array_copy(self, type_idx: i32, src_type_idx: i32)
+pub fn Code.array_copy(self, type_idx, src_type_idx: i32)
   self.list.push(Ins(OP_ARRAY_COPY, type_idx, src_type_idx))
 
 # ref.cast or ref.test.
@@ -158,7 +158,7 @@ pub fn Code.ref_null(self, type_idx: i32, heap: string)
   self.list.push(Ins(OP_REF_NULL, type_idx, x: if heap.len > 0 then X.Name(heap) else X.NoX))
 
 # A load, a store or an atomic.
-pub fn Code.mem(self, name: string, offset: i32, align: i32, m: Mem)
+pub fn Code.mem(self, name: string, offset, align: i32, m: Mem)
   let id = op_of(name)
   let kind = op_imm(id)
   if kind != Imm.MEMARG and kind != Imm.MEMARG_EXACT

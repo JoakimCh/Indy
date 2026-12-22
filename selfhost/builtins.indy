@@ -65,7 +65,7 @@ fn param(name: string, ty: Type) -> ParamInfo => ParamInfo(name, ty)
 
 fn untyped(name: string) -> ParamInfo => ParamInfo(name)
 
-fn builtin(name: string, kind: string, params: List[ParamInfo], ret: Type?) -> FuncInfo
+fn builtin(name, kind: string, params: List[ParamInfo], ret: Type?) -> FuncInfo
   FuncInfo(name, params, ret, builtin: kind)
 
 pub fn js_math_one() -> List[string]

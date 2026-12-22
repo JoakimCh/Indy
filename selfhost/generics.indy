@@ -297,7 +297,7 @@ pub fn instantiate_function(template: FuncInfo, bindings: Map[string, Type], ctx
 fn no_node(f: FuncInfo) -> FnNode => panic("no tree for '\{f.name}'")
 
 # A method with type parameters of its own, of a type that has none.
-fn own_generic(key: string, name: string, ctx: Ctx) -> FuncInfo?
+fn own_generic(key, name: string, ctx: Ctx) -> FuncInfo?
   let table = ctx.generic_methods.find(key) else return null
   let template = table.find(name) else return null
   let own = if let n = ctx.node_of(template) then n.type_params ?? List[string]() else List[string]()
@@ -305,7 +305,7 @@ fn own_generic(key: string, name: string, ctx: Ctx) -> FuncInfo?
 
 # The generic method name of the type whose methods are under key. One of a
 # struct made from a template is made on first use.
-pub fn generic_method(key: string, name: string, ctx: Ctx, span: Span) -> FuncInfo?
+pub fn generic_method(key, name: string, ctx: Ctx, span: Span) -> FuncInfo?
   let def = ctx.structs.find(key) else return own_generic(key, name, ctx)
   let tpl = def.template else return own_generic(key, name, ctx)
   let table = ctx.generic_methods.find(tpl.name) else return null

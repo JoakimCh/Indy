@@ -68,7 +68,7 @@ pub struct Lowered
 
 fn global_of(v: VarInfo) -> Global => Global(v.gid, v.mutable, v.ty, v.store_type, v.literal)
 
-pub fn lower_module(program: Program, ctx: Ctx, optimize: bool, small: bool) -> Lowered
+pub fn lower_module(program: Program, ctx: Ctx, optimize, small: bool) -> Lowered
   let heaps = Heaps(ctx)
   for v in ctx.an.var_list
     if let LStr(text) = v.literal

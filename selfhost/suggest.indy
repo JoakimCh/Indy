@@ -3,7 +3,7 @@
 
 # Edits between two names: insertions, deletions, changes, and swaps of
 # neighbors.
-pub fn edit_distance(a: string, b: string) -> i32
+pub fn edit_distance(a, b: string) -> i32
   let w = b.len + 1
   let d = i32[(a.len + 1) * w]
   for i in 0..a.len + 1

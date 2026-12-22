@@ -18,7 +18,7 @@ from rewrite import *
 from memories import named_memory_method
 from simd import vector_operator
 
-fn span_or(a: Span, b: Span) -> Span => if a != 0 then a else b
+fn span_or(a, b: Span) -> Span => if a != 0 then a else b
 
 fn plural(n: i32) -> string => if n == 1 then "" else "s"
 
@@ -76,7 +76,7 @@ pub fn Env.type_of(self, expr: Node, expected: Type? = null) -> Type
 
 # Where a value of an interface is wanted and one of another type is given:
 # the call that makes one of it ($as_Shape, from the parser).
-fn as_interface(expr: Node, t: Type, want: Type, ctx: Ctx) -> bool
+fn as_interface(expr: Node, t, want: Type, ctx: Ctx) -> bool
   let Struct(name) = want else return false
   let def = ctx.structs.find(name) else return false
   if not def.interface or type_equals(t, want) or t == Type.Void or option_arg(t, ctx) != null or is_nullable(t)
@@ -309,7 +309,7 @@ fn member_names(t: Type, ctx: Ctx) -> List[string]
 
 # For a name used alone: the enum variants it could be, written in full.
 # How to make the two sides of x * y one type: 3 beside an f64 is 3.0.
-fn mixed(expr: Node, lt: Type, rt: Type) -> string
+fn mixed(expr: Node, lt, rt: Type) -> string
   let (whole, other) = if is_float(rt) then (expr.left(), rt) else (expr.right(), lt)
   if whole.kind == K.IntLit and whole.op == "" and is_float(other)
     return ". Write \{whole.raw}.0"
@@ -1816,7 +1816,7 @@ fn is_unit(e: Node, ctx: Ctx) -> bool
   let known = ctx.expr_types.find(e.object().id) else return false
   known.find("") == Some(Type.Str)
 
-fn Env.check_comparison(self, expr: Node, lt: Type, rt: Type, expected: Type?) -> Type
+fn Env.check_comparison(self, expr: Node, lt, rt: Type, expected: Type?) -> Type
   let ctx = self.ctx
   let op = expr.op
   if is_vector(lt) or is_vector(rt)

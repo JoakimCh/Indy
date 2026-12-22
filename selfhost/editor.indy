@@ -94,7 +94,7 @@ fn Outline.comment(self, span: Span) -> string
   parts.reverse()
   parts.join("\n")
 
-fn Outline.add(self, name: string, kind: string, owner: string?, detail: string, doc: string, span: Span, shown: bool, member: bool)
+fn Outline.add(self, name, kind: string, owner: string?, detail, doc: string, span: Span, shown, member: bool)
   let own = if let o = owner then ",\"owner\":" + json_string(o) else ""
   self.out.push("{\"name\":\{json_string(name)},\"kind\":\"\{kind}\"\{own},\"detail\":\{json_string(detail)},\"doc\":\{json_string(doc)},\"line\":\{max(span_line(span), 1)},\"col\":\{max(span_col(span), 1)},\"pub\":\{shown},\"member\":\{member}}")
 

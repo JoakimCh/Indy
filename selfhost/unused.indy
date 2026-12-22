@@ -66,7 +66,7 @@ fn trouble(b: Binding) -> string?
     return "'\{b.name}' never changes: make it a let"
   null
 
-fn Scopes.unused(self, kind: string, name: string, span: Span, ctx: Ctx)
+fn Scopes.unused(self, kind, name: string, span: Span, ctx: Ctx)
   let short = name[name.find_last(".") + 1..]
   if not short.starts_with("_") and not self.seen.has(short)
     ctx.warn("the \{kind} '\{short}' is never used", span)

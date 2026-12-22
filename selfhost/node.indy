@@ -227,7 +227,7 @@ pub fn Node.patterns(self) -> List[Node] => self.list
 pub fn Node.is(self, kind: K) -> bool => self.kind == kind
 
 # Makes dst the node src is, keeping dst's id: what replaceNode does.
-pub fn replace_node(dst: Node, src: Node)
+pub fn replace_node(dst, src: Node)
   dst.kind = src.kind
   dst.span = src.span
   dst.name = src.name
@@ -440,7 +440,7 @@ pub fn expr_node(e: Expr) -> Node
 
 # `let pattern = value and rest` in a condition: a match that gives true or
 # false.
-pub fn let_cond(value: Node, pattern: Node, rest: Node?, s: Span) -> Node
+pub fn let_cond(value, pattern: Node, rest: Node?, s: Span) -> Node
   let yes = with_list(make(K.Arm, s), [pattern])
   yes.a = rest
   yes.b = make(K.BoolLit, s)
@@ -452,7 +452,7 @@ pub fn let_cond(value: Node, pattern: Node, rest: Node?, s: Span) -> Node
   n.flag2 = true
   n
 
-fn two(kind: K, s: Span, x: Expr, y: Expr) -> Node
+fn two(kind: K, s: Span, x, y: Expr) -> Node
   let n = make(kind, s)
   n.a = expr_node(x)
   n.b = expr_node(y)

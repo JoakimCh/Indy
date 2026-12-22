@@ -269,7 +269,7 @@ fn alloc(caller: Func, t: Type, not_null: Set[i32]) -> i32
 
 # ---- Strength reduction
 
-fn op_of(kind: string, i32_op: i32, i64_op: i32) -> Ins
+fn op_of(kind: string, i32_op, i64_op: i32) -> Ins
   Ins(if kind == "i64" then i64_op else i32_op)
 
 fn con(kind: string, n: i64) -> Ins
@@ -399,7 +399,7 @@ fn untangle_arguments(body: List[Ins], candidates: Set[i32]) -> List[Ins]
     i += 1
   out
 
-fn untangles(body: List[Ins], ins: Ins, j: i32, n: i32, sets: List[Ins]) -> bool
+fn untangles(body: List[Ins], ins: Ins, j, n: i32, sets: List[Ins]) -> bool
   let targets = List[i32]()
   for x in sets
     if x.op != OP_LOCAL_SET
@@ -434,7 +434,7 @@ struct FieldLocal
 fn reader(body: List[Ins], i: i32) -> i32
   if op_at(body, i + 1) == OP_REF_AS_NON_NULL then i + 2 else i + 1
 
-fn note(info: Map[i32, Info], local: i32, type_idx: i32)
+fn note(info: Map[i32, Info], local, type_idx: i32)
   if let r = info.find(local)
     if r.type_idx != -1 and r.type_idx != type_idx
       r.bad = true
@@ -622,7 +622,7 @@ fn numbers(t: Type) -> bool
     return false
   true
 
-fn made(body: List[Ins], i: i32, idx: i32, returning: Map[string, i32]) -> bool
+fn made(body: List[Ins], i, idx: i32, returning: Map[string, i32]) -> bool
   let at = source_of(body, i)
   let op = op_at(body, at)
   if op == OP_STRUCT_NEW
@@ -631,7 +631,7 @@ fn made(body: List[Ins], i: i32, idx: i32, returning: Map[string, i32]) -> bool
 
 # A local that holds only structs made for it, and is read only where the
 # value leaves: it can give the numbers there, and then go.
-fn made_local(f: Func, local: i32, idx: i32, sources: Set[i32], returning: Map[string, i32]) -> bool
+fn made_local(f: Func, local, idx: i32, sources: Set[i32], returning: Map[string, i32]) -> bool
   if local < f.params.len
     return false
   for i, ins in f.body

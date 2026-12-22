@@ -130,7 +130,7 @@ pub fn format_source(source: string) -> Formatted
 
 # A line of a """ text, moved as far as the line it opens on, but not past
 # its margin. A blank line, and one with a tab there, stays.
-fn moved(line: string, by: i32, margin: i32) -> string
+fn moved(line: string, by, margin: i32) -> string
   if by >= 0
     return if line.trim() == "" then line else " ".repeat(by) + line
   let cut = min(-by, margin)
@@ -159,13 +159,13 @@ fn calls(k: Kind) -> bool
 fn is_prefix(k: Kind) -> bool => k in [Kind.MINUS, Kind.PLUSPLUS, Kind.MINUSMINUS]
 
 # Token k's text: up to the next token, without the spaces after it.
-fn piece(t: Tokens, line: string, k: i32, last: i32, end: i32) -> string
+fn piece(t: Tokens, line: string, k, last, end: i32) -> string
   let stop = if t.kind[k] == Kind.STRING then t.end_col(k) elif k < last then t.col[k + 1] else end
   let from = min(t.col[k] - 1, line.len)
   line[from..max(from, min(stop - 1, line.len))].trim_end()
 
 # The statement on this line, tokens first to last, joined by the spacing rules.
-fn respace(t: Tokens, line: string, first: i32, last: i32, end: i32) -> string
+fn respace(t: Tokens, line: string, first, last, end: i32) -> string
   mut text = piece(t, line, first, last, end)
   mut sign = is_prefix(t.kind[first])
   for k in first + 1..=last

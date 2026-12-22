@@ -653,7 +653,7 @@ fn emit_let(stmt: Node, st: St, cx: Cx)
   declared.add(name)
   body.set(idx)
 
-fn type_mismatch(vt: Type, t: Type, span: Span, what: string)
+fn type_mismatch(vt, t: Type, span: Span, what: string)
   if not is_assignable(vt, t)
     err("\{what} type mismatch: \{type_name(vt)} into \{type_name(t)}\{conversion_hint(vt, t)}", span)
 
@@ -880,9 +880,10 @@ fn arm_body(arm: Node, st: St, cx: Cx) -> bool
 pub const MUT_EXPAND_MAX_NODES = 400
 
 # What a build that favors small code allows.
-pub const SMALL_MUT_EXPAND_NODES = 40
-pub const SMALL_LOOP_MUT_EXPAND_NODES = 100
-pub const SMALL_LAMBDA_EXPAND_NODES = 300
+pub const
+  SMALL_MUT_EXPAND_NODES = 40
+  SMALL_LOOP_MUT_EXPAND_NODES = 100
+  SMALL_LAMBDA_EXPAND_NODES = 300
 
 pub fn expands_at_call(f: FuncInfo, st: St) -> bool
   if f.inline

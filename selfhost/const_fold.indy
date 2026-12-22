@@ -145,7 +145,7 @@ fn float_of(f: Folded) -> f64
 
 fn adopts(t: Type) -> bool => is_int(t) or t == Type.F32
 
-fn Folder.binary(self, op: string, left: Expr, right: Expr, span: Span, want: Type?) -> Folded
+fn Folder.binary(self, op: string, left, right: Expr, span: Span, want: Type?) -> Folded
   if op in ["and", "or"]
     let a = self.evaluate(left, want, false)
     if self.failed()
@@ -236,7 +236,7 @@ fn Folder.binary(self, op: string, left: Expr, right: Expr, span: Span, want: Ty
   Folded(t, Value.Int(wrap(value, t)), literal)
 
 # -1, 0 or 1; 2 when unordered (NaN, or bools that differ).
-fn order_of(a: Folded, b: Folded) -> i32
+fn order_of(a, b: Folded) -> i32
   match a.value
     Int(x)
       let y = int_of(b)
@@ -253,7 +253,7 @@ fn order_of(a: Folded, b: Folded) -> i32
     Tuple(_) => return 2
   2
 
-fn compare_values(op: string, a: Folded, b: Folded) -> bool
+fn compare_values(op: string, a, b: Folded) -> bool
   let order = order_of(a, b)
   match op
     "==" => order == 0
@@ -264,7 +264,7 @@ fn compare_values(op: string, a: Folded, b: Folded) -> bool
     _ => order == 1 or order == 0
 
 # a ** n: an integer power is an i32 and wraps as * does; a float's is a float.
-fn Folder.power(self, left: Expr, right: Expr, span: Span, want: Type?) -> Folded
+fn Folder.power(self, left, right: Expr, span: Span, want: Type?) -> Folded
   let a = self.evaluate(left, want, false)
   if self.failed()
     return nothing()

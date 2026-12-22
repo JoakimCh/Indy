@@ -96,7 +96,7 @@ fn base_name(file: string) -> string
   let i = file.find_last("/")
   if i < 0 then file else file[i + 1..]
 
-fn join_path(dir: string, file: string) -> string
+fn join_path(dir, file: string) -> string
   if dir.len > 0 then dir + "/" + file else file
 
 fn first_line() -> Span => span_of(1, 1, 1)
@@ -392,7 +392,7 @@ fn table_of(table: Map[string, ModuleNames], mod_name: string) -> ModuleNames
   names
 
 # Whether the item of this kind, module and short name is pub.
-fn is_pub(p: Program, kind: i32, mod_name: string, name: string) -> bool
+fn is_pub(p: Program, kind: i32, mod_name, name: string) -> bool
   if kind == 0
     for s in p.structs
       if s.module_name == mod_name and s.short_name == name

@@ -93,7 +93,7 @@ pub fn Analysis.failed(self) -> bool => self.tables.failed()
 pub fn Analysis.resolve(self, t: ast.Type, mod_name: string) -> Type
   self.tables.resolve(t, mod_name, null)
 
-fn short_of(short: string, name: string) -> string => if short.len > 0 then short else name
+fn short_of(short, name: string) -> string => if short.len > 0 then short else name
 
 pub fn analyze(program: Program) -> Analysis
   let a = Analysis(Tables(known: program.known, clashes: program.clashes), entry_module: program.entry)
@@ -322,7 +322,7 @@ fn ConstFolding.raise(self)
   if self.folder.failed()
     self.a.fail(self.folder.error, self.folder.span)
 
-pub fn is_assignable(from: Type, to: Type) -> bool
+pub fn is_assignable(from, to: Type) -> bool
   if type_equals(from, to)
     return true
   if let Nullable(inner) = to

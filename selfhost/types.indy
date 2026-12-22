@@ -258,7 +258,7 @@ pub fn storage_stride(storage: string) -> i32
 
 # For a mismatch between two number types, or a List and an array: how to
 # convert one to the other.
-pub fn conversion_hint(from: Type, to: Type) -> string
+pub fn conversion_hint(from, to: Type) -> string
   let list = list_of(to)
   if let Array(element, _) = from and list.len > 0
     if type_name(element) == list
@@ -274,7 +274,7 @@ pub fn conversion_hint(from: Type, to: Type) -> string
 
 # For x * y of two number types: the one that holds more is the one to
 # convert to.
-pub fn mix_hint(a: Type, b: Type) -> string
+pub fn mix_hint(a, b: Type) -> string
   let order = ["i32", "u32", "i64", "u64", "f32", "f64"]
   if order.index_of(kind_name(a)) < order.index_of(kind_name(b)) then conversion_hint(a, b) else conversion_hint(b, a)
 
@@ -294,7 +294,7 @@ fn from_lists(t: Type, list: string) -> bool
   let inner = list[5..list.len - 1]
   type_name(element) == inner or from_lists(element, inner)
 
-pub fn type_equals(a: Type, b: Type) -> bool
+pub fn type_equals(a, b: Type) -> bool
   match a
     Struct(x) => if let Struct(y) = b then x == y else false
     Enum(x) => if let Enum(y) = b then x == y else false
@@ -308,7 +308,7 @@ pub fn type_equals(a: Type, b: Type) -> bool
     SigRef(x) => if let SigRef(y) = b then x == y else false
     _ => kind_name(a) == kind_name(b)
 
-fn all_equal(xs: List[Type], ys: List[Type]) -> bool
+fn all_equal(xs, ys: List[Type]) -> bool
   if xs.len != ys.len
     return false
   for i in 0..xs.len

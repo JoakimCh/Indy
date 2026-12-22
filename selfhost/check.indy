@@ -329,7 +329,7 @@ pub fn enum_type(name: string, ctx: Ctx) -> Type
 # The method an operator on two values of struct type means: cmp for <,
 # <=, > and >= when it has cmp(self, other: Self) -> i32; eq for == and !=
 # when it has eq(self, other: Self) -> bool. Otherwise "".
-pub fn operator_method(lt: Type, rt: Type, op: string, ctx: Ctx) -> string
+pub fn operator_method(lt, rt: Type, op: string, ctx: Ctx) -> string
   if lt is not Struct
     return ""
   if not type_equals(lt, rt) or enum_of(lt, ctx) != null
@@ -375,13 +375,13 @@ fn method_text(name: string, params: List[string], types: List[Type], ret: Type)
   "fn \{name}(\{parts.join(", ")})\{if ret == Type.Void then "" else " -> " + type_name(ret)}"
 
 # The interface a bound names, written in module mod_name.
-pub fn Ctx.interface_named(self, name: string, mod_name: string) -> StructInfo?
+pub fn Ctx.interface_named(self, name, mod_name: string) -> StructInfo?
   let full = self.tables.full_name(name, mod_name)
   self.structs.find(full) ?? self.structs.find(name) ?? self.structs.find("$std." + name)
 
 # Checks that each type parameter's type has the methods its interfaces
 # list.
-pub fn check_bounds(bounds: List[ast.Bound]?, params: List[string], args: List[Type], ctx: Ctx, span: Span, label: string, via: string, mod_name: string)
+pub fn check_bounds(bounds: List[ast.Bound]?, params: List[string], args: List[Type], ctx: Ctx, span: Span, label, via, mod_name: string)
   let all = bounds else return
   for i, param in params
     let t = args[i]

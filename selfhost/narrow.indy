@@ -69,7 +69,7 @@ fn Env.needs_option(self, n: Node, name: string) -> bool
 
 # Whether n uses its part p, a T?, as the Option it is, or gives it a new
 # value.
-fn wants_option(n: Node, p: Node, inner: Set[string]) -> bool
+fn wants_option(n, p: Node, inner: Set[string]) -> bool
   let first = if let a = n.a then a.id == p.id else false
   match n.kind
     Member => first and n.name in option_methods() and not inner.has(n.name)
@@ -168,7 +168,7 @@ fn holds_apart(n: Node, name: string) -> bool
   parts(n).any(fn(p) => holds_apart(p, name))
 
 # Changes name to new_name where code reads the value inside it.
-fn give_name(n: Node, name: string, new_name: string, inner: Set[string])
+fn give_name(n: Node, name, new_name: string, inner: Set[string])
   for p in parts(n)
     if p.kind == K.Ident and p.name == name
       if not wants_option(n, p, inner)
@@ -278,7 +278,7 @@ fn join(tests: List[Node], op: string, span: Span) -> Node
   out
 
 # An arm for Some(name), with a guard, and one for the rest.
-fn arms(kind: K, name: string, guard: Node?, there: Node, gone: Node, span: Span) -> List[Node]
+fn arms(kind: K, name: string, guard: Node?, there, gone: Node, span: Span) -> List[Node]
   let some = make(K.PVariant, span)
   some.name = "Some"
   some.names = [name]
@@ -295,7 +295,7 @@ fn arms(kind: K, name: string, guard: Node?, there: Node, gone: Node, span: Span
     second.c = gone
   [first, second]
 
-fn into_match(n: Node, kind: K, name: string, inside: string, guard: Node?, there: Node, gone: Node)
+fn into_match(n: Node, kind: K, name, inside: string, guard: Node?, there, gone: Node)
   let span = n.span
   let subject = make(K.Ident, span)
   subject.name = name
@@ -373,7 +373,7 @@ pub fn Env.narrow_chain(self, n: Node) -> bool
   into_match(n, n.kind, found.name, by, Some(rest), yes, no)
   true
 
-fn Env.narrow_branches(self, n: Node, kind: K, yes: Node, no: Node) -> bool
+fn Env.narrow_branches(self, n: Node, kind: K, yes, no: Node) -> bool
   let tests = List[Node]()
   split(n.cond(), "and", tests)
   if tests.len == 1

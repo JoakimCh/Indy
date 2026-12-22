@@ -5,7 +5,7 @@
 # program apart (0 is the entry file).
 pub type Span = i64
 
-pub fn span_of(line: i32, col: i32, end_col: i32, file: i32 = 0) -> Span
+pub fn span_of(line, col, end_col: i32, file: i32 = 0) -> Span
   i64(file) << 56 | i64(line) << 36 | i64(col) << 18 | i64(end_col)
 
 # The library modules share one span file, for they are parsed once for

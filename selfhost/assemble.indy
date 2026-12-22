@@ -3,15 +3,16 @@ from types import Type, repr_type, is_nullable, heap_type_key, type_name
 from ops import op_imm, OP_PREFIX, OP_CODE, OP_BLOCK, OP_IF, OP_REF_FUNC
 from ir import *
 
-const TYPE_I32 = 0x7f
-const TYPE_I64 = 0x7e
-const TYPE_F32 = 0x7d
-const TYPE_F64 = 0x7c
-const TYPE_V128 = 0x7b
-const TYPE_EXTERNREF = 0x6f
-const REF = 0x64
-const REF_NULL = 0x63
-const HEAP_EXTERN = 0x6f
+const
+  TYPE_I32 = 0x7f
+  TYPE_I64 = 0x7e
+  TYPE_F32 = 0x7d
+  TYPE_F64 = 0x7c
+  TYPE_V128 = 0x7b
+  TYPE_EXTERNREF = 0x6f
+  REF = 0x64
+  REF_NULL = 0x63
+  HEAP_EXTERN = 0x6f
 
 # Where a module with `memory … shared` imports its memory from.
 const SHARED_MODULE = "indy:thread"
@@ -69,7 +70,7 @@ fn val_type(out: Bytes, t: Type, heap: Map[string, i32])
       else
         panic("cannot encode type \{type_name(r)}")
 
-fn func_type(out: Bytes, params: List[Type], results: List[Type], heap: Map[string, i32])
+fn func_type(out: Bytes, params, results: List[Type], heap: Map[string, i32])
   out.push(0x60)
   out.push_uleb(params.len)
   for p in params
@@ -185,7 +186,7 @@ struct FuncTypes
   index: Map[string, i32] = Map()
   entries: List[Bytes] = []
 
-fn FuncTypes.add(self, params: List[Type], results: List[Type], heap: Map[string, i32]) -> i32
+fn FuncTypes.add(self, params, results: List[Type], heap: Map[string, i32]) -> i32
   mut key = ""
   for p in params
     key += sig_type_key(p) + "\u{1}"

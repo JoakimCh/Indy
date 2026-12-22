@@ -46,7 +46,7 @@ const MIN_I64: i64 = -9223372036854775808
 
 # The value of a binary i32 op on two constants; None when it would trap
 # or the op is not one folded here.
-fn fold_i32(op: i32, a: i32, b: i32) -> i32?
+fn fold_i32(op, a, b: i32) -> i32?
   if op == OP_I32_ADD
     return a + b
   if op == OP_I32_SUB
@@ -120,7 +120,7 @@ fn is_binary_i64(op: i32) -> bool
 fn is_compare_i64(op: i32) -> bool
   op == OP_I64_EQ or op == OP_I64_NE or op == OP_I64_LT_S or op == OP_I64_LE_S or op == OP_I64_GT_S or op == OP_I64_GE_S or op == OP_I64_LT_U or op == OP_I64_LE_U or op == OP_I64_GT_U or op == OP_I64_GE_U
 
-fn fold_i64(op: i32, a: i64, b: i64) -> i64?
+fn fold_i64(op: i32, a, b: i64) -> i64?
   if op == OP_I64_ADD
     return a + b
   if op == OP_I64_SUB
@@ -161,7 +161,7 @@ fn fold_i64(op: i32, a: i64, b: i64) -> i64?
     return if b == -1 then 0 else a % b
   null
 
-fn compare_i64(op: i32, a: i64, b: i64) -> bool
+fn compare_i64(op: i32, a, b: i64) -> bool
   if op == OP_I64_EQ
     return a == b
   if op == OP_I64_NE
@@ -182,7 +182,7 @@ fn compare_i64(op: i32, a: i64, b: i64) -> bool
     return u64(a) > u64(b)
   u64(a) >= u64(b)
 
-fn fold_unary_i32(op: i32, a: i32) -> i32
+fn fold_unary_i32(op, a: i32) -> i32
   if op == OP_I32_EQZ
     return bit(a == 0)
   if op == OP_I32_CLZ
@@ -262,17 +262,18 @@ fn gives_bool(op: i32) -> bool
   op == OP_F32_EQ or op == OP_F32_NE or op == OP_F32_LT or op == OP_F32_GT or op == OP_F32_LE or op == OP_F32_GE or op == OP_F64_EQ or op == OP_F64_NE or op == OP_F64_LT or op == OP_F64_GT or op == OP_F64_LE or op == OP_F64_GE
 
 # Which rule of peephole an op is for; the ops of no rule pass straight through.
-const P_NONE = 0
-const P_BIN32 = 1
-const P_BIN64 = 2
-const P_UN32 = 3
-const P_FROM_I64 = 4
-const P_EXTEND = 5
-const P_BR_IF = 6
-const P_SELECT = 7
-const P_GET = 8
-const P_SET = 9
-const P_DROP = 10
+const
+  P_NONE = 0
+  P_BIN32 = 1
+  P_BIN64 = 2
+  P_UN32 = 3
+  P_FROM_I64 = 4
+  P_EXTEND = 5
+  P_BR_IF = 6
+  P_SELECT = 7
+  P_GET = 8
+  P_SET = 9
+  P_DROP = 10
 
 fn rule_of(op: i32) -> i32
   if is_binary_i32(op)
@@ -672,7 +673,7 @@ fn has_x(ins: Ins) -> bool => ins.x is not NoX
 
 # Puts the arm of a construct that goes away in out. Values of an expression
 # around it may be on the stack there, where its arm began with none.
-fn join_arm(out: List[Item], arm: List[Item], in_expression: bool)
+fn join_arm(out, arm: List[Item], in_expression: bool)
   if in_expression and out.len > 0 and arm.len > 0
     let i = arm.len - 1
     arm[i] = match arm[i]
@@ -1021,8 +1022,7 @@ struct Range
   end: i32
 
 struct Busy
-  end: i32
-  slot: i32
+  end, slot: i32
   key: string
 
 struct LoopSpan
@@ -1158,7 +1158,7 @@ fn coalesce_locals(f: Func)
 
 # final: no more inlining will copy this function elsewhere; slots: let
 # locals of one number type share slots.
-pub fn cleanup_function(f: Func, final: bool, slots: bool)
+pub fn cleanup_function(f: Func, final, slots: bool)
   pin_lines(f)
   # Each step makes a new body when it changes something, so a step can
   # skip the very body it last left as it was: it would leave it so again.

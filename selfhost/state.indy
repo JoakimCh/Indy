@@ -199,8 +199,7 @@ pub struct TailPlan
   params: List[Type] = []
 
 pub struct Range
-  min: i64
-  max: i64
+  min, max: i64
 
 pub struct St
   ctx: Ctx

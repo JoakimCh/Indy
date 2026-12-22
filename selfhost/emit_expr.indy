@@ -635,7 +635,7 @@ fn emit_try_call(expr: Node, t: Type, env: Env, st: St)
 # JavaScript makes the call and catches what stops it, a trap as well as a
 # panic. It is handed a closure that gives any value as an externref, so one
 # import serves every type.
-fn build_attempt(h: St, run_t: Type, panic_t: Type)
+fn build_attempt(h: St, run_t, panic_t: Type)
   let code = h.body
   let heaps = h.tools.heaps
   let plain = Type.Func([], Type.Extern)
@@ -682,7 +682,7 @@ fn build_attempt_code(g: St, caller: i32, run_t: Type)
   g.body.op("extern.convert_any")
   g.body.op("return")
 
-fn build_try(h: St, run_t: Type, panic_t: Type)
+fn build_try(h: St, run_t, panic_t: Type)
   let code = h.body
   let run = h.tools.heaps.ensure_closure(run_t)
   let on_panic = h.tools.heaps.ensure_closure(panic_t)
@@ -1125,7 +1125,7 @@ pub fn number_op(op: string, t: Type) -> string
 
 # The conversion instruction from one number type to another: "" for none,
 # "nop" for the same bits.
-pub fn conversion_op(from: Type, to: Type) -> string
+pub fn conversion_op(from, to: Type) -> string
   if from == to
     return ""
   let src = wasm_kind(from)
@@ -1215,7 +1215,7 @@ pub fn emit_int_op(op: string, width: Type, st: St)
     return
   body.op("\{kind}.\{op}")
 
-fn swap64(body: Code, x: i32, mask: i64, shift: i64)
+fn swap64(body: Code, x: i32, mask, shift: i64)
   body.set(x)
   body.get(x)
   body.i64(shift)
@@ -1454,7 +1454,7 @@ fn table_copy(element: Type, tools: Tools) -> string
   let params = [Type.Array(element, true)].to_list()
   tools.helper("$const.copy:\{type_name(element)}", params, Type.Array(element, false), null, false, fn(h) => build_table_copy(h, element, from, to))
 
-fn build_table_copy(h: St, element: Type, from: i32, to: i32)
+fn build_table_copy(h: St, element: Type, from, to: i32)
   let copy = h.add_local("copy", Type.Array(element, false), false, 0)
   let b = h.body
   b.get(0)

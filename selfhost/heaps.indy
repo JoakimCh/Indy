@@ -13,15 +13,14 @@ pub struct Heaps
   strings: Map[string, string] = Map()
 
 pub struct Closure
-  base: i32
-  sig: i32
+  base, sig: i32
 
 pub fn Heaps.intern(self, text: string) -> string
   if not self.strings.has(text)
     self.strings[text] = text
   text
 
-pub fn variant_heap_name(name: string, variant: string) -> string => "\{name}:\{variant}"
+pub fn variant_heap_name(name, variant: string) -> string => "\{name}:\{variant}"
 
 pub fn box_name(t: Type) -> string => "$box:\{type_name(t)}"
 
@@ -68,7 +67,7 @@ pub fn Heaps.ensure_struct(self, name: string) -> i32
   idx
 
 # The struct of a split enum's variant.
-pub fn Heaps.ensure_variant(self, name: string, variant: string) -> i32
+pub fn Heaps.ensure_variant(self, name, variant: string) -> i32
   self.ensure_struct(name)
   self.index["struct:\{variant_heap_name(name, variant)}"]
 

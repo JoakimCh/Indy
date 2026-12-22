@@ -130,7 +130,7 @@ pub struct Tokens
   error_line: i32 = 0
   error_col: i32 = 0
 
-fn Tokens.push(self, kind: Kind, line: i32, col: i32, value: i64, start: i32, stop: i32)
+fn Tokens.push(self, kind: Kind, line, col: i32, value: i64, start, stop: i32)
   self.kind.push(kind)
   self.line.push(line)
   self.col.push(col)
@@ -157,7 +157,7 @@ pub fn Tokens.written(self, k: i32) -> string
     return "'"
   if first == '0' and (self.src.at(at + 1) | 0x20) in ['x', 'b', 'o'] then "x" else ""
 
-fn Tokens.fail(self, message: string, line: i32, col: i32) -> Tokens
+fn Tokens.fail(self, message: string, line, col: i32) -> Tokens
   self.error = message
   self.error_line = line
   self.error_col = col
@@ -177,7 +177,7 @@ fn foreign_character(c: i32) -> string
 # Where the value of a "\{value}" ends that starts at i: at its }, or at the
 # end of the source without one. A } in a string or a character of the value
 # is not it.
-fn end_of_value(src: string, i: i32, nested: i32) -> i32
+fn end_of_value(src: string, i, nested: i32) -> i32
   mut k = i
   mut depth = 1
   while k < src.len
@@ -228,8 +228,7 @@ pub fn three_quotes(src: string, i: i32) -> bool
 # line starts with and which are not part of the text.
 struct Block
   start: i32
-  stop: i32
-  end: i32
+  stop, end: i32
   margin: string
 
 # The """ text that opens at i, or what is wrong with it.
@@ -336,7 +335,7 @@ fn past_margin(src: string, i: i32, margin: string) -> i32
 # After a backslash at src[i - 1]: the code point of \n \t \r \0 \\ \" \'
 # or \u{hex}, or -1 with the error in t. Moves i past it. The backslash is
 # in column esc_col.
-fn read_escape(src: string, mut i: i32, quote: i32, line: i32, esc_col: i32, t: Tokens) -> i32
+fn read_escape(src: string, mut i, quote, line, esc_col: i32, t: Tokens) -> i32
   let esc = src.at(i)
   i += 1
   let simple = match esc
@@ -378,7 +377,7 @@ pub fn lex(source: string, tab_width: i32 = 0) -> Tokens
 # A source that starts at line:col. A fragment, the source of an
 # interpolation, has no indentation and no line ends, and its names go into
 # names, shared with the source around it.
-pub fn lex_from(source: string, first_line: i32, first_col: i32, fragment: bool, names: Names, tab_width: i32 = 0) -> Tokens
+pub fn lex_from(source: string, first_line, first_col: i32, fragment: bool, names: Names, tab_width: i32 = 0) -> Tokens
   let t = Tokens(names: names)
   mut src = source
   if src.contains("\r")

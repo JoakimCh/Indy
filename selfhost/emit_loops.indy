@@ -688,7 +688,7 @@ fn struct_name(t: Type) -> string
 
 # for k in m, for k, v in m: a Map's keys, or keys and values, in the order
 # they were first set. The loop walks the entries, skipping removed ones.
-fn emit_for_each_map(stmt: Node, iter: Node, iter_t: Type, st: St, cx: Cx)
+fn emit_for_each_map(stmt, iter: Node, iter_t: Type, st: St, cx: Cx)
   let env = st.env
   let ctx = st.ctx
   let body = st.body
@@ -772,7 +772,7 @@ fn emit_for_each_map(stmt: Node, iter: Node, iter_t: Type, st: St, cx: Cx)
 
 # for x in it, when it has next(self) -> T?, or iter(self) that gives such a
 # value: while let x = it.next().
-fn emit_for_next(stmt: Node, iter: Node, iter_t: Type, st: St, cx: Cx) -> bool
+fn emit_for_next(stmt, iter: Node, iter_t: Type, st: St, cx: Cx) -> bool
   let ctx = st.ctx
   let span = iter.span
   mut source = iter

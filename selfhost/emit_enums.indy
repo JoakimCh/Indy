@@ -248,7 +248,7 @@ const LIST_LEN = 1
 # Pushes the value of the List or array in tmp that belongs to p's pattern
 # i, counted from the end when it stands after the `..`. The test has said
 # that there is one.
-fn load_list_item(p: Node, i: i32, tmp: i32, t: Type, element: Type, st: St)
+fn load_list_item(p: Node, i, tmp: i32, t, element: Type, st: St)
   let body = st.body
   body.get(tmp)
   if not (t is Array)
@@ -613,7 +613,7 @@ pub fn emit_try(expr: Node, env: Env, st: St)
   try_value(good, held, def_idx, st)
 
 # The value inside the Ok or Some that x? found.
-fn try_value(good: VariantInfo, held: i32, def_idx: i32, st: St)
+fn try_value(good: VariantInfo, held, def_idx: i32, st: St)
   let body = st.body
   let value = good.fields[0]
   body.get(held)

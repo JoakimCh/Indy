@@ -47,16 +47,14 @@ struct LetElse
 
 pub struct SyntaxError
   message: string
-  line: i32
-  col: i32
+  line, col: i32
 
 # A parse of a whole file: the items, or the first error, and in errors
 # every one: at most one for each item.
 pub struct Parse
   items: Items?
   error: string
-  line: i32
-  col: i32
+  line, col: i32
   errors: List[SyntaxError] = []
   # The items with no mistake in them, for an editor.
   partial: Items? = null
@@ -98,7 +96,7 @@ fn Parser.at_word(self, word: string) -> bool
   self.at(Kind.IDENT) and self.name(self.pos) == word
 
 # Keeps the first error, and gives null for the caller to return.
-fn Parser.fail[T](self, message: string, line: i32, col: i32) -> T?
+fn Parser.fail[T](self, message: string, line, col: i32) -> T?
   if self.error.len == 0
     self.error = message
     self.error_line = line
@@ -288,21 +286,18 @@ fn Parser.end_statement(self, message: string) -> i32?
 fn Parser.declared(self, word: i32, one: fn(i32) -> i32?) -> i32?
   if not self.at(Kind.NEWLINE)
     return self.declared_line(word, one)
-  if self.open_block("expected a name after \{self.written(word)}, or a line for each, indented under it") == null
-    return null
+  self.open_block("expected a name after \{self.written(word)}, or a line for each, indented under it")?
   while not self.at(Kind.DEDENT) and not self.at(Kind.EOF)
-    if self.no_keyword(word) == null or self.declared_line(self.pos, one) == null
-      return null
+    self.no_keyword(word)?
+    self.declared_line(self.pos, one)?
     self.skip_newlines()
   self.expect_kind(Kind.DEDENT)
 
 fn Parser.declared_line(self, first: i32, one: fn(i32) -> i32?) -> i32?
-  if one(first) == null
-    return null
+  one(first)?
   while self.at(Kind.COMMA)
     self.advance()
-    if one(self.pos) == null
-      return null
+    one(self.pos)?
   # (A let ... else has read its line's end.)
   if self.kind(self.pos - 1) == Kind.NEWLINE
     return 0
@@ -477,7 +472,7 @@ fn block_of(st: Stmt) -> Block
 
 # The two arms of an if let: the pattern, then anything else. A match
 # expression's arms have values, a statement's have bodies.
-fn if_let_arms(pattern: Pattern, guard: Expr?, yes: Expr?, no: Expr?, yes_body: Stmt?, no_body: Stmt?, s: Span) -> List[Arm]
+fn if_let_arms(pattern: Pattern, guard, yes, no: Expr?, yes_body, no_body: Stmt?, s: Span) -> List[Arm]
   let arms = List[Arm]()
   arms.push(Arm(one_pattern(pattern), guard, yes, yes_body, s))
   arms.push(Arm(one_pattern(Pattern.Wildcard), null, no, no_body, s))
@@ -545,7 +540,7 @@ fn split_format(text: string) -> (string, Format?)
   (text[..at], Format(align, zero, width, precision, radix))
 
 # An interpolation's source, which starts at line:col: one expression.
-fn parse_interpolation(outer: Parser, source: string, line: i32, col: i32) -> Expr?
+fn parse_interpolation(outer: Parser, source: string, line, col: i32) -> Expr?
   let t = lex_from(source, line, col, true, outer.t.names)
   if t.error.len > 0
     return outer.fail(t.error, t.error_line, t.error_col)
@@ -711,7 +706,7 @@ fn Parser.type_list(self) -> List[Type]?
   args
 
 # Back to where a try started, its error forgotten.
-fn Parser.backtrack(self, pos: i32, depth: i32)
+fn Parser.backtrack(self, pos, depth: i32)
   self.pos = pos
   self.depth = depth
   self.error = ""
@@ -1026,7 +1021,7 @@ fn holds_let(cond: Expr) -> bool
 
 # The arms of an if whose condition has a let after other tests: a match on
 # true, with the condition as its guard.
-fn cond_arms(cond: Expr, yes: Expr?, no: Expr?, yes_body: Stmt?, no_body: Stmt?, s: Span) -> List[Arm]
+fn cond_arms(cond: Expr, yes, no: Expr?, yes_body, no_body: Stmt?, s: Span) -> List[Arm]
   if_let_arms(Pattern.Bool(true), cond, yes, no, yes_body, no_body, s)
 
 fn cond_match(cond: Expr, yes: Block, no: Stmt?, s: Span) -> Stmt
@@ -1167,7 +1162,7 @@ fn Parser.guarded_value(self) -> (Expr, Expr?)?
   (value, if let t = test then Expr.Binary("and", t, rest, self.span(op)) else rest)
 
 # Whether the tokens from start up to end are one pair of parentheses.
-fn Parser.at_parens(self, start: i32, end: i32) -> bool
+fn Parser.at_parens(self, start, end: i32) -> bool
   if self.kind(start) != Kind.LPAREN
     return false
   mut depth = 0
@@ -2401,7 +2396,7 @@ fn Parser.parse_type_alias(self) -> TypeAlias?
   self.expect(Kind.NEWLINE, "expected the end of the line after type alias")?
   TypeAlias(self.name(name), ty, self.span(start))
 
-fn Parser.parse_const(self, start: i32, is_pub: bool, global_ns: bool) -> ConstDef?
+fn Parser.parse_const(self, start: i32, is_pub, global_ns: bool) -> ConstDef?
   let name = self.expect(Kind.IDENT, "expected const name")?
   mut ty: Type? = null
   if self.at(Kind.COLON)
@@ -2411,7 +2406,7 @@ fn Parser.parse_const(self, start: i32, is_pub: bool, global_ns: bool) -> ConstD
   let init = self.parse_expr()?
   ConstDef(self.name(name), ty, init, self.span(start), is_pub, global_ns)
 
-fn Parser.parse_var(self, start: i32, fixed: bool, is_pub: bool, global_ns: bool) -> VarDef?
+fn Parser.parse_var(self, start: i32, fixed, is_pub, global_ns: bool) -> VarDef?
   let name = self.expect(Kind.IDENT, "expected variable name")?
   mut ty: Type? = null
   if self.at(Kind.COLON)
@@ -2535,7 +2530,7 @@ fn Parser.parse_signature(self) -> Signature?
     result = self.parse_type()?
   Signature(name, method_of, params, result, type_params, owner_params, self.take_bounds())
 
-fn Parser.parse_fn(self, exported: bool, is_pub: bool, global_ns: bool, inline: bool) -> FnDef?
+fn Parser.parse_fn(self, exported, is_pub, global_ns, inline: bool) -> FnDef?
   let start = self.advance()
   let sig = self.parse_signature()?
   let body = if self.at(Kind.FATARROW) then self.line_body()? else self.body_block()?
@@ -2556,7 +2551,7 @@ fn Parser.line_body(self) -> Block?
   self.end_statement("expected the end of the line after the function's body")?
   block_of(st)
 
-fn Parser.parse_extern(self, exported: bool, is_pub: bool, out: List[FnDef]) -> i32?
+fn Parser.parse_extern(self, exported, is_pub: bool, out: List[FnDef]) -> i32?
   let start = self.advance()
   mut import_module = "env"
   if self.at(Kind.STRING)

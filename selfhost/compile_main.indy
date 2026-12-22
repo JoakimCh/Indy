@@ -42,7 +42,7 @@ fn at(e: CheckError) -> string
 
 # Whether a comes before b: by file, in the order the errors first name
 # them, then by line and column.
-fn before(a: CheckError, b: CheckError, files: List[i32]) -> bool
+fn before(a, b: CheckError, files: List[i32]) -> bool
   let fa = files.index_of(span_file(a.span))
   let fb = files.index_of(span_file(b.span))
   if fa != fb
@@ -54,23 +54,26 @@ fn before(a: CheckError, b: CheckError, files: List[i32]) -> bool
 # What the last compile made: the module's bytes, where its lines start,
 # its imports from env, its exports and its tests; or its errors, in the
 # order they are reported.
-mut out: Bytes = Bytes()
-mut errors: List[CheckError] = []
-mut files: List[string] = []
-mut marks: List[LineMark] = []
+mut
+  out: Bytes = Bytes()
+  errors: List[CheckError] = []
+  files: List[string] = []
+  marks: List[LineMark] = []
 # The files the marks name, numbered as mark_file meets them.
-mut mark_files: List[string] = []
-mut mark_index: Map[string, i32] = Map()
-mut env: List[string] = []
-mut exported: List[string] = []
-mut tests: List[FnDef] = []
-mut made: Module? = null
+mut
+  mark_files: List[string] = []
+  mark_index: Map[string, i32] = Map()
+  env: List[string] = []
+  exported: List[string] = []
+  tests: List[FnDef] = []
+  made: Module? = null
 # What the next compile is asked for besides: the main memory shared, for
 # threads, and notes of what each name is, for an editor.
-mut want_shared: bool = false
-mut want_notes: bool = false
-mut notes: List[Note] = []
-mut warnings: List[CheckError] = []
+mut
+  want_shared: bool = false
+  want_notes: bool = false
+  notes: List[Note] = []
+  warnings: List[CheckError] = []
 
 # Says which structs can never be made, because each needs another of its
 # own kind first. Of a ring of them, the first one says it.
@@ -134,14 +137,14 @@ fn fail(e: CheckError, paths: List[string]) -> i32
   1
 
 # Asks the next compile for a shared main memory, or for notes.
-export fn ask(shared_memory: bool, with_notes: bool)
+export fn ask(shared_memory, with_notes: bool)
   want_shared = shared_memory
   want_notes = with_notes
 
 # Compiles a program, and gives how many errors it has: 0 when it made a
 # module. optimize: 0 none, 1 speed, 2 size. debug adds the name section,
 # and map_url, unless it is "", a sourceMappingURL section.
-export fn compile_program(source: string, file: string, with_tests: bool, lib_dir: string, optimize: i32, debug: bool, map_url: string) -> i32
+export fn compile_program(source, file: string, with_tests: bool, lib_dir: string, optimize: i32, debug: bool, map_url: string) -> i32
   reset_types()
   out = Bytes()
   errors = []

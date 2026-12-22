@@ -18,9 +18,10 @@ const MAX_FIELDS = 4
 const MAX_PARAMS = 16
 
 # What takes a value: an instruction's index, or one of these.
-const NOTHING = -1
-const SEVERAL = -2        # a branch, or more than one instruction
-const EXIT = -3           # the function's caller
+const
+  NOTHING = -1
+  SEVERAL = -2        # a branch, or more than one instruction
+  EXIT = -3           # the function's caller
 
 fn name_of(ins: Ins) -> string
   if let Name(name) = ins.x
@@ -227,12 +228,12 @@ fn World.drop(self, at: i32)
       s.ty = -1
       work.extend(s.from)
 
-fn World.connect(self, a: i32, b: i32)
+fn World.connect(self, a, b: i32)
   self.spots[a].to.push(b)
   self.spots[b].from.push(a)
 
 # The spot a value goes to when user takes it as its operand slot, or -1.
-fn World.target(self, f: i32, body: List[Ins], user: i32, slot: i32) -> i32
+fn World.target(self, f: i32, body: List[Ins], user, slot: i32) -> i32
   if user < 0
     return -1
   let ins = body[user]

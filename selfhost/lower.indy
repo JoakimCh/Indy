@@ -503,7 +503,7 @@ fn from_js(tools: Tools, t: Type, h: St)
   make_js_closure(h, code, held, js)
   h.body.end()
 
-fn make_js_closure(h: St, code: string, held: i32, js: i32)
+fn make_js_closure(h: St, code: string, held, js: i32)
   h.body.ref_func(code)
   h.body.get(held)
   h.body.typed("struct.new", js)

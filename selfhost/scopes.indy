@@ -11,14 +11,13 @@ from parser import parse
 # A name as written. qualifier is the name before its dot, if any.
 pub struct Written
   name: string
-  line: i32
-  col: i32
+  line, col: i32
   after_dot: bool
   qualifier: string?
 
 # The names of a piece of a source that starts at line:col, those inside
 # "\{...}" too. A piece that does not lex has none.
-fn names_from(source: string, line: i32, col: i32, out: List[Written])
+fn names_from(source: string, line, col: i32, out: List[Written])
   let t = lex(source)
   if t.error.len > 0
     return
@@ -46,8 +45,7 @@ pub fn names_of(source: string) -> List[Written]
 # at holds line << 32 | col of each place it is written, where it is bound
 # first; until is the last line of its scope.
 pub struct Binding
-  name: string
-  kind: string
+  name, kind: string
   until: i32
   span: Span
   at: List[i64] = []
@@ -68,8 +66,7 @@ pub enum Role
 # writes the name of f's size. of is the function's name, or .m for a call
 # of a method m.
 struct Labeled
-  of: string
-  name: string
+  of, name: string
   at: i64
 
 struct Owned
@@ -91,7 +88,7 @@ pub struct Scopes
   # Every name in the code, whatever it names.
   seen: Set[string] = Set()
 
-fn place(line: i32, col: i32) -> i64 => i64(line) << 32 | i64(col)
+fn place(line, col: i32) -> i64 => i64(line) << 32 | i64(col)
 
 fn place_of(s: Span) -> i64 => place(span_line(s), span_col(s))
 
@@ -122,7 +119,7 @@ pub fn Scopes.see(self, name: string)
   else
     self.seen.add(name)
 
-fn Scopes.bind(self, name: string, kind: string, from: Span, role: Role)
+fn Scopes.bind(self, name, kind: string, from: Span, role: Role)
   # _ binds nothing, and a name with a dot is one the parser made.
   if name == "_" or name.contains(".") or span_line(from) == 0
     return
@@ -131,14 +128,14 @@ fn Scopes.bind(self, name: string, kind: string, from: Span, role: Role)
   self.bindings.push(b)
   self.live.push(b)
 
-fn Scopes.use_name(self, name: string, kind: string, at: Span)
+fn Scopes.use_name(self, name, kind: string, at: Span)
   self.see(name)
   if let b = self.bound(name, kind)
     b.at.push(place_of(at))
     b.read = true
 
 # The binding a name means here.
-fn Scopes.bound(self, name: string, kind: string) -> Binding?
+fn Scopes.bound(self, name, kind: string) -> Binding?
   mut i = self.live.len - 1
   while i >= 0
     let b = self.live[i]
@@ -610,7 +607,7 @@ pub fn scopes_json(source: string) -> string
 # is the name of a labeled argument, "" for one without.
 pub fn call_json(source: string) -> string? => call_at(source, 1, 1, false)
 
-fn call_at(source: string, line: i32, col: i32, fragment: bool) -> string?
+fn call_at(source: string, line, col: i32, fragment: bool) -> string?
   let t = lex_from(source, line, col, fragment, keyword_names())
   if t.error.len > 0
     # In a string that is not closed yet: a call inside its last "\{" that
