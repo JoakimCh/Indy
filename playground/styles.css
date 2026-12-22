@@ -136,6 +136,15 @@ button.primary:hover {
   border-color: transparent;
 }
 
+button.danger {
+  color: #fecaca;
+  border-color: color-mix(in srgb, var(--danger) 55%, var(--border));
+}
+
+button[hidden] {
+  display: none;
+}
+
 button.ghost {
   background: transparent;
   color: var(--muted);
@@ -497,6 +506,12 @@ body.wrap-on .out {
   line-height: 1.4;
   white-space: pre-wrap;
   cursor: pointer;
+}
+
+.error-banner.is-warning {
+  background: color-mix(in srgb, var(--warn) 12%, var(--bg-input));
+  border-bottom-color: color-mix(in srgb, var(--warn) 40%, var(--border));
+  color: var(--warn);
 }
 
 .error-banner[hidden] {

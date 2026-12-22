@@ -107,6 +107,20 @@ try {
   tests.click();
   await until(() => /no tests found/.test(out.textContent), "the empty run");
 
+  // Running main: a panic says why and where, after what was printed.
+  indy.value = "fn main()\n  print(1)\n  let xs = [1]\n  1 + 1\n  print(xs[xs.len])\n";
+  $("btn-run").click();
+  await until(() => /index out of range/.test(out.textContent), "the run that panics");
+  assert.match(out.textContent, /^1\npanic: index out of range at line 5/);
+  assert.equal($("btn-stop").hidden, true);
+
+  // A warning shows without stopping anything.
+  indy.value = "fn main()\n  1 + 1\n  print(7)\n";
+  $("btn-run").click();
+  await until(() => /Ran main/.test($("global-status").textContent), "the run with a warning");
+  assert.equal(out.textContent, "7");
+  assert.match($("indy-error").textContent, /^2:5: warning: this value is not used/);
+
   console.log("all playground checks passed");
   process.exit(0);
 } catch (error) {

@@ -1,5 +1,4 @@
-import { instantiateIndy, runMain, describeError, sourceLocation } from "../src/host.js";
-import { indyStdlib } from "../src/indy-stdlib.js";
+import { startProgram, stopProgram } from "./run.js";
 import { EXAMPLES, EXAMPLE_GROUPS, EMPTY_PAGE } from "./catalog.js";
 import { highlightIndy, highlightHtml, highlightWat, highlightHexDump, mountHighlighter } from "./highlight.js";
 
@@ -29,6 +28,7 @@ const focusPanel = document.getElementById("focus-panel");
 const btnRun = document.getElementById("btn-run");
 const btnRunAlt = document.getElementById("btn-run-alt");
 const btnTest = document.getElementById("btn-test");
+const btnStop = document.getElementById("btn-stop");
 const btnDlWasm = document.getElementById("btn-dl-wasm");
 const btnCopyWat = document.getElementById("btn-copy-wat");
 const btnRevert = document.getElementById("btn-revert");
@@ -329,13 +329,25 @@ function clearIndyError() {
   lastErrorLoc = null;
   indyError.hidden = true;
   indyError.textContent = "";
+  indyError.classList.remove("is-warning");
   indyEl.classList.remove("has-error");
+}
+
+/** What compiles but is likely a mistake: the first, and how many more. A click goes to its line. */
+function showWarnings(warnings) {
+  if (!warnings.length) return;
+  const { line, col, endCol, message } = warnings[0];
+  lastErrorLoc = { line, col, endCol };
+  indyError.hidden = false;
+  indyError.classList.add("is-warning");
+  indyError.textContent = `${line}:${col}: warning: ${message}${warnings.length > 1 ? ` (and ${warnings.length - 1} more)` : ""}`;
 }
 
 function showIndyError(err, { focus = true } = {}) {
   const loc = parseErrorLoc(err);
   lastErrorLoc = loc;
   indyError.hidden = false;
+  indyError.classList.remove("is-warning");
   indyError.textContent = loc.message;
   indyEl.classList.add("has-error");
   if (loc.line != null) {
@@ -359,7 +371,9 @@ function showIndyError(err, { focus = true } = {}) {
 
 indyError.addEventListener("click", () => {
   if (lastErrorLoc && lastErrorLoc.line != null) {
+    const warning = indyError.classList.contains("is-warning");
     showIndyError({ message: indyError.textContent, line: lastErrorLoc.line, col: lastErrorLoc.col, endCol: lastErrorLoc.endCol });
+    indyError.classList.toggle("is-warning", warning);
   }
 });
 
@@ -406,10 +420,12 @@ function compileCurrent() {
   const source = indyEl.value;
   if (lastCompile && lastCompileSource === source) {
     btnDlWasm.disabled = false;
+    showWarnings(lastCompile.warnings);
     return lastCompile;
   }
   const result = compile(source);
   setCompileOutputs(result);
+  showWarnings(result.warnings);
   lastCompileSource = source;
   return result;
 }
@@ -417,7 +433,7 @@ function compileCurrent() {
 function autoCompileQuiet() {
   try {
     const result = compileCurrent();
-    setGlobal(`Live · ${result.bytes.length} B`);
+    if (!running) setGlobal(`Live · ${result.bytes.length} B`);
   } catch (e) {
     clearCompileOutputs();
     showIndyError(e, { focus: false });
@@ -586,8 +602,7 @@ function errorText(e) {
   return (e?.errors ?? [e]).map((x) => String(x?.message || x)).join("\n");
 }
 
-function formatRunError(e) {
-  const msg = String(e && e.message ? e.message : e);
+function formatRunError(msg) {
   const m = msg.match(/Indy env missing '([^']+)'/);
   if (m) {
     return `${msg}\n\nHint: '${m[1]}' isn’t in the playground stdlib — use Run (page) so the HTML can supply it.`;
@@ -595,31 +610,60 @@ function formatRunError(e) {
   return msg;
 }
 
-async function runIndyMain() {
-  let bytes;
-  let sourceMap;
+let running = false;
+
+function setRunning(on) {
+  running = on;
+  btnStop.hidden = !on;
+}
+
+/** Runs a compile's main, or its tests, in a worker, and shows what it prints. */
+function runJob({ bytes, neededEnv, sourceMap }, tests, finished) {
+  setConsole("");
+  applyFocusPanel("console");
+  setGlobal("Running…");
+  setRunning(true);
+  startProgram({ bytes, neededEnv, sourceMap, tests }, (message) => {
+    if (message.lines) appendConsole(message.lines.join("\n"));
+    if (!message.done) return;
+    setRunning(false);
+    if (message.error) showRunError(message.error);
+    else finished(message);
+  });
+}
+
+function stopRun() {
+  if (!running) return;
+  stopProgram();
+  setRunning(false);
+  appendConsole("; stopped");
+  setGlobal("Stopped");
+}
+
+function showRunError({ message, described, where }) {
+  // A panic or trap: point at the line it happened on.
+  if (where) showIndyError({ line: where.line, col: 1, message: described });
+  else clearIndyError();
+  const text = described?.startsWith("panic:") ? described : formatRunError(message);
+  appendConsole(text);
+  consoleOut.classList.add("is-error");
+  setGlobal("Run failed");
+}
+
+function runIndyMain() {
+  let result;
   try {
-    let neededEnv;
-    ({ bytes, neededEnv, sourceMap } = compileCurrent());
-    setConsole("");
-    applyFocusPanel("console");
-    // Math/time helpers match lab smoke; page-private externs still need Run (page).
-    const instance = await instantiateIndy(bytes, (line) => appendConsole(line), neededEnv, indyStdlib);
-    const ret = runMain(instance);
-    if (ret !== undefined) appendConsole(`; main returned ${ret}`);
-    setGlobal(`Ran main · ${bytes.length} B`);
+    result = compileCurrent();
   } catch (e) {
-    // A panic or trap: point at the line it happened on.
-    const where = bytes && !e?.span ? sourceLocation(e, sourceMap) : null;
-    const described = bytes && !e?.span ? describeError(e, sourceMap) : null;
-    const shown = where ? { line: where.line, col: 1, message: described } : e;
-    const loc = parseErrorLoc(shown);
-    if (loc.line != null) showIndyError(shown);
-    else clearIndyError();
-    setConsole(described && described.startsWith("panic:") ? described : formatRunError(e), true);
+    showIndyError(e);
+    setConsole(errorText(e), true);
     setGlobal("Run failed");
-    console.error(e);
+    return;
   }
+  runJob(result, undefined, ({ result: value }) => {
+    if (value !== undefined) appendConsole(`; main returned ${value}`);
+    setGlobal(`Ran main · ${result.bytes.length} B`);
+  });
 }
 
 async function runPagePreview() {
@@ -642,41 +686,30 @@ async function runPagePreview() {
 }
 
 /** Runs each test "name" block, as indy test does: ok or FAIL with why. */
-async function runIndyTests() {
-  let bytes;
+function runIndyTests() {
+  let result;
   try {
     // A compile still waiting would write over this run's status.
     clearTimeout(autoCompileTimer);
     autoCompileQuiet();
-    clearIndyError();
-    const result = compile(indyEl.value, { tests: true });
-    bytes = result.bytes;
-    setConsole("");
-    applyFocusPanel("console");
-    if (!result.tests.length) {
-      appendConsole('no tests found; write one as test "name" with an indented body');
-      setGlobal("No tests");
-      return;
-    }
-    const instance = await instantiateIndy(bytes, (line) => appendConsole(line), result.neededEnv, indyStdlib);
-    let failed = 0;
-    for (const test of result.tests) {
-      try {
-        instance.exports[test.export]();
-        appendConsole(`ok    ${test.name}`);
-      } catch (e) {
-        failed++;
-        appendConsole(`FAIL  ${test.name}: ${describeError(e, result.sourceMap).replace(/^panic: /, "")}`);
-      }
-    }
-    appendConsole(`${result.tests.length - failed} passed, ${failed} failed`);
-    consoleOut.classList.toggle("is-error", failed > 0);
-    setGlobal(failed ? `Tests · ${failed} failed` : "Tests passed");
+    result = compile(indyEl.value, { tests: true });
   } catch (e) {
     showIndyError(e);
     setConsole(errorText(e), true);
     setGlobal("Tests failed to compile");
+    return;
   }
+  if (!result.tests.length) {
+    setConsole('no tests found; write one as test "name" with an indented body');
+    applyFocusPanel("console");
+    setGlobal("No tests");
+    return;
+  }
+  runJob(result, result.tests, ({ passed, failed }) => {
+    appendConsole(`${passed} passed, ${failed} failed`);
+    consoleOut.classList.toggle("is-error", failed > 0);
+    setGlobal(failed ? `Tests · ${failed} failed` : "Tests passed");
+  });
 }
 
 function runPrimary() {
@@ -698,6 +731,7 @@ btnRunAlt.addEventListener("click", () => {
 btnTest.addEventListener("click", () => {
   runIndyTests();
 });
+btnStop.addEventListener("click", stopRun);
 
 document.getElementById("btn-wrap").addEventListener("click", () => {
   wrapOn = !wrapOn;
@@ -788,6 +822,7 @@ async function loadText(url) {
 
 async function loadExample(id, { updateHistory = true, replace = false, forceBaseline = false } = {}) {
   const load = ++exampleLoad;
+  stopRun();
   loadingExample = true;
   syncRunButtons();
   clearTimeout(autoCompileTimer);
