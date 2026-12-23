@@ -9,7 +9,7 @@ from builtins import FuncInfo, ParamInfo
 from analyze import is_assignable
 from node import Node, K, make, shallow_copy
 from ctx import *
-from check import option_arg, enum_of, can_stringify, template_name
+from check import option_arg, enum_of, can_stringify, template_name, no_variant
 from node import ErrorConversion
 from rewrite import become
 
@@ -368,7 +368,7 @@ fn check_variant_pattern(p: Node, subject: Type, ctx: Ctx, span: Span)
       err("\{type_name(subject)} has no variant '\{name}': a Result is Ok or Err", at)
     if name in ["Some", "None"]
       err("this is a \{def.short_name}, which is never missing: match it without \{name}", at)
-    err("\{def.short_name} has no variant '\{name}'. It has \{names.join(", ")}.", at)
+    no_variant(def, name, names, at)
     return
   if let bindings = p.names
     let n = variant.fields.len

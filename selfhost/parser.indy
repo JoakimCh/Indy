@@ -923,6 +923,8 @@ fn Parser.parse_primary(self) -> Expr?
         if self.at(Kind.DOTDOT)
           let dots = self.advance()
           elements.push(Expr.SpreadArg(self.parse_expr()?, self.span(dots)))
+          if self.kind(self.pos) in [Kind.DOTDOT, Kind.DOTDOTEQ]
+            return self.fail_at("a range after .. stands in ( ): ..(0..n)", self.pos)
         else
           elements.push(self.parse_expr()?)
         if not self.at(Kind.COMMA)

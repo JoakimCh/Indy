@@ -683,8 +683,11 @@ fn written_variant_names(def: StructInfo) -> List[string]
       out.push(v.name)
   out
 
-fn no_variant(def: StructInfo, name: string, names: List[string], span: Span)
-  err("\{def.short_name} has no variant '\{name}'. It has \{names.join(", ")}.\{did_you_mean(name, names).replace("; did", " Did")}", span)
+# A name that is no variant of an enum: says those it has, or the first of a
+# long list, and the one that was likely meant.
+pub fn no_variant(def: StructInfo, name: string, names: List[string], span: Span)
+  let some = if names.len > 12 then "\{names[..10].join(", ")} and \{names.len - 10} more" else names.join(", ")
+  err("\{def.short_name} has no variant '\{name}'. It has \{some}.\{did_you_mean(name, names).replace("; did", " Did")}", span)
 
 pub fn find_variant(def: StructInfo, name: string) -> VariantInfo?
   (def.variants ?? []).find(fn(v) => v.name == name)
