@@ -1,0 +1,20 @@
+# xs.get_or(i, fallback): a value past either end is the fallback.
+fn neighbors(rows: List[string], x, y: i32) -> i32
+  mut n = 0
+  for down in -1..=1
+    for right in -1..=1
+      let row = rows.get_or(y + down, "")
+      if (down != 0 or right != 0) and row.at(x + right) == '#'
+        n += 1
+  n
+
+fn main()
+  let xs = [10, 20, 30].to_list()
+  print([xs.get_or(-1, 0), xs.get_or(0, 0), xs.get_or(2, 0), xs.get_or(3, 7)])
+  xs.pop()
+  print(xs.get_or(2, -1))
+  let some = ["a", "b"]
+  print(some.get_or(1, "none") + some.get_or(i32.MIN, "none"))
+  let rows = ["#.#", ".#.", "##."].to_list()
+  for y in 0..3
+    print([neighbors(rows, 0, y), neighbors(rows, 1, y), neighbors(rows, 2, y)])

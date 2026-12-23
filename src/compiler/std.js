@@ -511,6 +511,9 @@ pub fn List[T].get(self, i: i32) -> T
     panic("list index \\{i} is outside 0..\\{self.len}")
   self._items[i]
 
+# xs[i], or fallback where there is no i.
+pub fn List[T].get_or(self, i: i32, fallback: T) -> T => if u32(i) < u32(self.len) then self._items[i] else fallback
+
 pub fn List[T].set(self, i: i32, value: T)
   if u32(i) >= u32(self.len)
     panic("list index \\{i} is outside 0..\\{self.len}")

@@ -1480,6 +1480,7 @@ let sale: Map[string, i32] = [..prices, ("tea", 1)]
 | `xs[i]`, `xs.get(i)` | the value at `i` |
 | `xs[i] = v`, `xs.set(i, v)` | replaces the value at `i` |
 | `xs.first()`, `xs.last()` | the first or last value |
+| `xs.get_or(i, fallback)` | the value at `i`, or `fallback` where the list has none, as before its start |
 | `xs.insert(i, v)` | puts `v` at `i`, moving later values up. `i` can be `xs.len`. |
 | `xs.remove(i)` | takes out the value at `i` and returns it, moving later values down |
 | `xs.index_of(v)` | where `v` first is, or `-1` |

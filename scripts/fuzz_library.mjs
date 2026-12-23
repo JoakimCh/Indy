@@ -81,7 +81,7 @@ export fn lists(s, other: string, n: i32) -> string
   out.push("\\{xs.find(fn(x) => x > n)} \\{xs.find_index(fn(x) => x > n)} \\{xs.any(fn(x) => x == n)} \\{xs.all(fn(x) => x == n)}")
   out.push("\\{xs.filter_map(fn(x) => if x > n then Some(x * 2) else None)} \\{xs.flat_map(fn(x) => [x, n].to_list())}")
   if xs.len > 0
-    out.push("\\{xs.min()} \\{xs.max()} \\{xs.min_by_key(fn(x) => abs(x - n))} \\{xs.max_by_key(fn(x) => x % 4)} \\{xs.first()} \\{xs.last()}")
+    out.push("\\{xs.min()} \\{xs.max()} \\{xs.min_by_key(fn(x) => abs(x - n))} \\{xs.max_by_key(fn(x) => x % 4)} \\{xs.first()} \\{xs.last()} \\{xs.get_or(n, 99)}")
     out.push("\\{xs.map(fn(x) => f64(x)).max()} \\{xs.map(fn(x) => str(x)).min()} \\{xs.map(fn(x) => str(x)).sorted()}")
   if n > 0
     out.push("\\{xs.chunks(n)} \\{xs.windows(n)}")
@@ -289,7 +289,7 @@ const models = {
     out.push(line(xs.filter((x) => x > n).map((x) => x * 2), xs.flatMap((x) => [x, n])));
     const best = (key, wins) => xs.reduce((a, b) => (wins(key(b), key(a)) ? b : a));
     if (xs.length) {
-      out.push(line(Math.min(...xs), Math.max(...xs), best((x) => Math.abs(x - n), (a, b) => a < b), best((x) => x % 4, (a, b) => a > b), xs[0], xs.at(-1)));
+      out.push(line(Math.min(...xs), Math.max(...xs), best((x) => Math.abs(x - n), (a, b) => a < b), best((x) => x % 4, (a, b) => a > b), xs[0], xs.at(-1), xs[n] ?? 99));
       const words = xs.map(String).sort(order);
       out.push(line(Math.max(...xs), words[0], words));
     }
