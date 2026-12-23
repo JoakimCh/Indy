@@ -801,7 +801,8 @@ pub fn Env.unify_branches(self, all: List[Node], expected: Type?, span: Span, ar
         Ok(t)
           types.push(t)
         Err(error)
-          if not error.message.starts_with("cannot tell which")
+          # None or Err(e), Map(), and [].
+          if not ["cannot tell which", "cannot tell what", "nothing says what"].any(fn(m) => error.message.starts_with(m))
             rethrow(error)
           if unsure == null
             unsure = error

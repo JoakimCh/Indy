@@ -1,0 +1,16 @@
+# [] and Map() in one branch are what the other branch says.
+fn pick(xs: i32[]?, more: bool) -> i32 => (if more then 1 else 0) + (xs ?? []).len
+
+fn main()
+  let xs: List[i32] = [1]
+  let ys = if xs.len > 3 then xs else []
+  ys.push(5)
+  print("\{xs} \{ys}")
+  let m = if xs.len > 0 then Map() else Map[i32, string]()
+  m[1] = "a"
+  print(m)
+  let zs = match xs.len
+    1 => []
+    _ => xs
+  print(zs.len)
+  print(pick(null, true) + pick([1, 2], false))

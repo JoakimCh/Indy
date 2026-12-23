@@ -38,4 +38,11 @@ if (unformatted.length) {
   console.error(`not formatted (run node scripts/indy.mjs fmt -w on them):\n  ${unformatted.join("\n  ")}`);
   process.exit(1);
 }
+// The ) after a block may stand anywhere before the block's lines; the
+// formatter puts it under the line that opened the block.
+const loose = "fn main()\n  each(fn(x)\n      print(x)\n    )\n";
+if (format(loose) !== "fn main()\n  each(fn(x)\n    print(x)\n  )\n") {
+  console.error(`a ) indented after a block is not put in its place:\n${format(loose)}`);
+  process.exit(1);
+}
 console.log(`all ${count} Indy files are formatted`);

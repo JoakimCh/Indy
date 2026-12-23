@@ -359,7 +359,6 @@ fn update_own(stmt: Node, st: St, cx: Cx) -> bool
 
 pub fn emit_update(stmt: Node, env: Env, st: St)
   let body = st.body
-  let ctx = st.ctx
   let bin = update_bin(stmt.op)
   if bin.len == 0
     err("unknown update \{stmt.op}", stmt.span)
