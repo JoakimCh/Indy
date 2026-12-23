@@ -3,7 +3,7 @@
  *
  *   node scripts/indy.mjs lsp
  */
-import { readFileSync, existsSync } from "node:fs";
+import { readFileSync, readdirSync, existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { IndyLanguageServer } from "./server.js";
@@ -13,6 +13,7 @@ export const diskFiles = {
   pathOf: (uri) => (uri.startsWith("file:") ? fileURLToPath(uri) : null),
   uriOf: (path) => pathToFileURL(path).href,
   beside: (path, name) => join(dirname(path), name),
+  siblings: (path) => readdirSync(dirname(path)).filter((f) => f.endsWith(".indy")).map((f) => join(dirname(path), f)),
   exists: existsSync,
   read: (path) => readFileSync(path, "utf8"),
 };

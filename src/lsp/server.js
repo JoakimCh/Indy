@@ -16,14 +16,16 @@
  * - the parameters of the call being typed, and the types of let names;
  * - an outline of the file, and formatting (as indy fmt).
  */
-import { compile, format, outline, names, locals, callBefore, parameterRanges } from "../compiler/index.js";
+import { compile, format, locals, callBefore, parameterRanges } from "../compiler/index.js";
 import { STD_SOURCE } from "../compiler/std.js";
+import { linesOf, ownerName, symbolsIn, wordAt } from "./text.js";
+import { usesOf } from "./uses.js";
 import { namedMemoryMethods } from "../compiler/memories.js";
 
 const KEYWORDS = [
   "fn", "let", "mut", "const", "struct", "enum", "interface", "type", "if", "elif", "else", "while",
   "for", "in", "is", "by", "match", "return", "break", "continue", "true", "false", "null", "and", "or",
-  "not", "then", "pass", "import", "module", "pub", "export", "extern", "inline", "test", "memory", "memory64", "global",
+  "not", "then", "pass", "import", "module", "pub", "export", "extern", "inline", "test", "memory", "memory64", "global", "as",
 ];
 
 // Methods that code uses without writing their name: a + b, x == y, for x in v,
@@ -50,14 +52,6 @@ const BUILTINS = {
   Err: ["Result.Err(error: E)", "A Result that failed, with why."],
 };
 
-/** What a source declares, as compiler.outline gives it, in a file. */
-function symbolsIn(text, uri, prefix = "") {
-  const found = outline(text);
-  // A member follows a dot, whatever module its type is in.
-  const symbols = found.symbols.map((s) => ({ uri, ...s, name: s.member ? s.name : prefix + s.name }));
-  return { complete: found.complete, symbols, imports: found.imports };
-}
-
 /** List, Map, Option, Result, and string methods, from the standard library. */
 let stdSymbols = null;
 function standardSymbols() {
@@ -78,71 +72,6 @@ function standardSymbols() {
   }
   return stdSymbols;
 }
-
-/** A type's name without its type arguments or module: List[i32] → List, geo.Point → Point. */
-function ownerName(type) {
-  return String(type ?? "").replace(/\?$/, "").replace(/\[.*$/, "").replace(/^\$std\./, "").split(".").pop();
-}
-
-/** make(text), remembered for the last text asked about: one request asks often. */
-function lastOf(make) {
-  let last = null;
-  let value;
-  return (text) => {
-    if (text !== last) [value, last] = [make(text), text];
-    return value;
-  };
-}
-const linesOf = lastOf((text) => text.split(/\r\n?|\n/));
-const namesOf = lastOf(names);
-
-/** The identifier at a position, and whether a dot comes right before it. */
-function wordAt(text, line, character) {
-  const lineText = linesOf(text)[line] ?? "";
-  let start = character;
-  let end = character;
-  while (start > 0 && /\w/.test(lineText[start - 1])) start--;
-  while (end < lineText.length && /\w/.test(lineText[end])) end++;
-  const word = lineText.slice(start, end);
-  let before = start;
-  while (before > 0 && lineText[before - 1] === " ") before--;
-  // ..p and 1..n are no member access.
-  const afterDot = lineText[before - 1] === "." && lineText[before - 2] !== ".";
-  // The name before the dot, for module members: geo.area.
-  let qualifier = null;
-  if (afterDot) {
-    let q = before - 1;
-    while (q > 0 && /\w/.test(lineText[q - 1])) q--;
-    qualifier = lineText.slice(q, before - 1);
-  }
-  return { word, afterDot, qualifier, start, end };
-}
-
-/**
- * Which top-level name of its file a word is: resolve(word, line, qualifier)
- * gives "geo.Kind" for the Kind that module geo in the file has, written so or
- * inside the module, and null for a word that is none. qualifier is what is
- * before its dot, if it has one.
- */
-function resolver(text, symbols, uri) {
-  const own = symbols.filter((s) => s.uri === uri && !s.member);
-  const known = new Set(own.map((s) => s.name));
-  const lines = linesOf(text);
-  const modules = own.filter((s) => s.kind === "module").map((s) => {
-    let end = s.line;
-    while (end < lines.length && !/^[^\s#]/.test(lines[end])) end++;
-    return { name: s.name, from: s.line, to: end };
-  });
-  return (word, line, qualifier) => {
-    if (qualifier) return known.has(`${qualifier}.${word}`) ? `${qualifier}.${word}` : null;
-    const inside = modules.find((m) => line > m.from && line <= m.to);
-    if (inside && known.has(`${inside.name}.${word}`)) return `${inside.name}.${word}`;
-    return known.has(word) ? word : null;
-  };
-}
-
-/** What to look up a name after a dot by, with no name before that: null for global.score. */
-const globalAt = (text, token) => (/\bglobal\s*\.\s*$/.test((linesOf(text)[token.line - 1] ?? "").slice(0, token.col - 1)) ? null : "?");
 
 /** Without files, a document stands alone: what it imports is not found. */
 const NO_FILES = {
@@ -173,6 +102,8 @@ export class IndyLanguageServer {
     // What the compiler found each name to be, per document, from the last
     // compile that got far enough to say.
     this.types = new Map();
+    // What uses.js knows of each file, until its text is another.
+    this.views = new Map();
   }
 
   notify(method, params) {
@@ -327,108 +258,25 @@ export class IndyLanguageServer {
     return owned.length ? owned : variants;
   }
 
-  /**
-   * Where the name at a position is written: [{ uri, line, col }] (1-based),
-   * or null when it is not a name this file can rename.
-   */
-  occurrences(uri, position) {
+  /** What the compiler says of the names in a file, from its text now; or what it last said, when it says nothing. */
+  notesOf(uri, text) {
+    const typeInfo = [];
+    const path = this.files.pathOf(uri);
+    try {
+      compile(text, { file: path ?? undefined, readFile: (p) => this.textOf(p), tests: true, optimize: false, typeInfo });
+    } catch {
+      // Its mistakes are shown by check.
+    }
+    const mine = typeInfo.filter((t) => (t.file ?? null) === path && !t.name?.startsWith("$"));
+    return mine.length ? mine : (this.types.get(uri) ?? []);
+  }
+
+  /** Where the name at a position is written, in every file: see uses.js. */
+  occurrences(uri, position, newName) {
     const text = this.docs.get(uri) ?? "";
-    const { word, afterDot, qualifier, start } = wordAt(text, position.line, position.character);
+    const { word } = wordAt(text, position.line, position.character);
     if (!word || KEYWORDS.includes(word)) return null;
-    const symbols = this.index(uri);
-    const tokens = namesOf(text);
-    const at = (u) => (t) => ({ uri: u, line: t.line, col: t.col });
-    const line = position.line + 1;
-
-    // A local: each place its variable is written.
-    const local = this.localAt(uri, line, start + 1);
-    if (local) return local.at.map(([l, c]) => ({ uri, line: l, col: c }));
-
-    const seenHere = this.types.get(uri) ?? [];
-    // The places a top-level name of a text is written, where no local or
-    // member has its name. whole is that name with its module's, or null for
-    // one that this file imports.
-    const topLevel = (u, text, name, whole = name) => {
-      const { bindings, members } = u === uri ? this.localsOf(uri) : locals(text);
-      const other = new Set([...bindings.filter((b) => b.name === name).flatMap((b) => b.at), ...members].map(([l, c]) => `${l}:${c}`));
-      // Err(e) in a pattern is a variant, whatever else has that name.
-      if (u === uri) for (const n of seenHere) if (n.variant && n.name === name) other.add(`${n.line}:${n.col}`);
-      const resolve = resolver(text, u === uri ? symbols : symbolsIn(text, u).symbols, u);
-      return namesOf(text).filter((t) => {
-        if (t.name !== name || other.has(`${t.line}:${t.col}`)) return false;
-        return resolve(name, t.line, t.afterDot ? (t.qualifier ?? globalAt(text, t)) : null) === whole;
-      }).map(at(u));
-    };
-
-    // geo.area, or area after from geo import area: the name in the imported
-    // file, and each use here.
-    const imported = symbols.find((s) => !s.member && s.uri !== uri && s.name === (afterDot && qualifier ? `${qualifier}.${word}` : afterDot ? null : word));
-    if (imported) {
-      const other = symbols.find((s) => s.uri === imported.uri && s.line === imported.line && s.name.endsWith(`.${word}`));
-      const alias = other?.name.slice(0, -word.length - 1);
-      return [
-        ...tokens.filter((t) => t.name === word && t.afterDot && t.qualifier === alias).map(at(uri)),
-        ...(symbols.some((s) => s.name === word && s.uri === imported.uri && !s.member) ? topLevel(uri, text, word, null) : []),
-        ...topLevel(imported.uri, this.textOf(this.files.pathOf(imported.uri)), word),
-      ];
-    }
-
-    // A field, a method, or a variant: of the type it belongs to, wherever
-    // the compiler saw that type's member used, and where it is declared.
-    // A method's symbol is where its fn is; the name is further along the line.
-    const memberDecls = symbols.filter((s) => s.member && s.name === word && s.uri === uri).map((s) => {
-      const name = tokens.find((t) => t.name === word && t.line === s.line && t.col >= s.col);
-      return name ? { ...s, col: name.col } : s;
-    });
-    const declHere = memberDecls.filter((s) => s.line === line && s.col - 1 <= position.character && position.character < s.col - 1 + word.length);
-    const notes = seenHere.filter((n) => n.name === word && n.owner);
-    const notesAt = (l, c) => notes.filter((n) => n.line === l && n.col === c);
-    // Where the word is a name of its own, as x is in let Point(x, y) = p, or
-    // belongs to a type of the language, as the len of an array does.
-    const places = (list) => new Set(list.map(([l, c]) => `${l}:${c}`));
-    const localPlaces = places(this.localsOf(uri).bindings.filter((b) => b.name === word).flatMap((b) => b.at));
-    const builtIn = places(seenHere.filter((n) => n.name === word && !n.owner && !n.signature && !notesAt(n.line, n.col).length).map((n) => [n.line, n.col]));
-    const labeledHere = !afterDot && notesAt(line, start + 1).some((n) => n.field || n.variant);
-    // Shape.Circle: a variant or method written after its type's name.
-    const typeNames = new Set(symbols.filter((s) => !s.member && ["enum", "struct"].includes(s.kind)).map((s) => s.name));
-    const typeBefore = (t) => (t.afterDot && typeNames.has(t.qualifier) ? t.qualifier : null);
-    const resolved = resolver(text, symbols, uri)(word, line, afterDot && qualifier !== "global" ? qualifier || "?" : null);
-    if (declHere.length || (afterDot && !resolved) || labeledHere) {
-      if (afterDot && builtIn.has(`${line}:${start + 1}`)) return null;
-      // Whose member it is: the declaration's type, the type the compiler
-      // found here, or the type written before the dot.
-      const owners = new Set((declHere.length ? declHere : notesAt(line, start + 1)).map((n) => ownerName(n.owner)));
-      if (!owners.size && afterDot && typeNames.has(qualifier)) owners.add(qualifier);
-      let decls = owners.size ? memberDecls.filter((d) => owners.has(ownerName(d.owner))) : memberDecls;
-      // A method an interface has is one name for every type that has it: a
-      // type fits the interface by that name.
-      const interfaces = new Set(symbols.filter((s) => s.kind === "interface").map((s) => ownerName(s.name)));
-      const shared = memberDecls.some((d) => interfaces.has(ownerName(d.owner))) && decls.every((d) => d.kind === "method");
-      // An interface in another file has it too, under this name.
-      if (decls.some((d) => d.kind === "method") && symbols.some((s) => s.member && s.name === word && s.uri !== uri && interfaces.has(ownerName(s.owner)))) return null;
-      if (shared) decls = memberDecls.filter((d) => d.kind === "method");
-      // A member of a type from elsewhere, such as List.push, is not renamed here.
-      if (!decls.length) return null;
-      const variant = decls.some((s) => s.kind === "variant");
-      // Where the compiler saw nothing (code it has not reached), a use counts
-      // only when no other type here has a member of this name.
-      const alone = new Set(memberDecls.map((d) => ownerName(d.owner))).size === 1;
-      const found = tokens.filter((t) => {
-        if (t.name !== word) return false;
-        const place = `${t.line}:${t.col}`;
-        if (localPlaces.has(place) || builtIn.has(place)) return false;
-        const seen = notesAt(t.line, t.col);
-        if (shared) return t.afterDot && (!seen.length || seen.some((n) => n.signature));
-        if (seen.length) return seen.some((n) => owners.has(ownerName(n.owner))) || (!owners.size && alone);
-        if (typeBefore(t) && owners.size) return owners.has(typeBefore(t));
-        return (t.afterDot || variant) && (alone || !owners.size);
-      }).map(at(uri));
-      for (const d of decls) if (!found.some((f) => f.line === d.line && f.col === d.col)) found.push({ uri, line: d.line, col: d.col });
-      return found;
-    }
-
-    // A top-level name of this file, or of a module in it.
-    return resolved ? topLevel(uri, text, word, resolved) : null;
+    return usesOf(this, uri, position, newName);
   }
 
   /** The signature of the call at a position, with the argument the cursor is at. */
@@ -684,7 +532,7 @@ export class IndyLanguageServer {
         const { word } = wordAt(text, params.position.line, params.position.character);
         const newName = params.newName;
         const refuse = (message) => this.send({ jsonrpc: "2.0", id, error: { code: -32602, message } });
-        if (!/^[A-Za-z_]\w*$/.test(newName) || KEYWORDS.includes(newName)) {
+        if (!/^[A-Za-z_]\w*$/.test(newName) || ["_", "Some", "None", "Ok", "Err"].includes(newName) || KEYWORDS.includes(newName) || TYPES.includes(newName)) {
           return refuse(`'${newName}' is not a name Indy allows`);
         }
         // A half-written item could hold a name that would be missed.
@@ -692,20 +540,17 @@ export class IndyLanguageServer {
         if (word === "self") return refuse("self is the value a method is called on, and has no other name");
         const { start } = wordAt(text, params.position.line, params.position.character);
         const local = this.localAt(uri, params.position.line + 1, start + 1);
-        if (local) {
-          // A name already there would take over some of its uses, or lose its own.
-          const [from] = local.at[0];
-          const other = this.localsOf(uri).bindings.find((b) => b !== local && b.name === newName && b.kind === local.kind && b.at[0][0] <= local.until && b.until >= from);
-          if (other) return refuse(`'${newName}' is already a name here, from line ${other.at[0][0]}`);
-        }
         const called = (s) => s.uri === uri && s.kind === "method" && s.name === word && parameterRanges(s.detail).length === CALLED_BY_LANGUAGE.get(word) + 1;
         if (!local && CALLED_BY_LANGUAGE.has(word) && this.index(uri).some(called)) {
           return refuse(`the language calls '${word}' by its name, for an operator, a loop, or a value's text`);
         }
-        const found = this.occurrences(uri, params.position);
+        const isMethod = (s) => s.uri === uri && s.kind === "method" && s.name === word;
+        if (!local && CALLED_BY_LANGUAGE.has(newName) && this.index(uri).some(isMethod)) return refuse(`the language would call a method named '${newName}' by itself`);
+        const found = this.occurrences(uri, params.position, newName);
         if (!found?.length) {
           return refuse(`'${word}' is not declared in this file, so it cannot be renamed here`);
         }
+        if (found.clash) return refuse(found.clash);
         const changes = {};
         for (const o of found) {
           (changes[o.uri] ??= []).push({

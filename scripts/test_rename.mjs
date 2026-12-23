@@ -3,7 +3,9 @@
  * Renames names in the programs of tests/lang and examples/, as an editor
  * would, and compiles what comes out. Another name changes nothing: a local's
  * gives the very same module, and any other still compiles. So a use that the
- * language server misses, or one it takes for another, shows.
+ * language server misses, or one it takes for another, shows. Half of the new
+ * names are ones the program has already, which must be refused where that
+ * would change what it means.
  *
  *   node scripts/test_rename.mjs [--names N] [--seed S] [file...]
  */
@@ -28,6 +30,8 @@ const below = (n) => {
 const read = (path) => readFileSync(path, "utf8");
 const indyIn = (dir) => readdirSync(join(root, dir), { recursive: true }).filter((f) => f.endsWith(".indy")).map((f) => join(root, dir, f));
 const files = positionals.length ? positionals.map((f) => resolve(f)) : [...indyIn("tests/lang"), ...indyIn("examples")];
+// These import each other: every name is tried, and every file must compile.
+const filesWith = (file) => (/files_\w+$/.test(dirname(file)) ? files.filter((f) => dirname(f) === dirname(file)) : null);
 
 /** The module of a file; texts holds those files that differ from the disk's. */
 const build = (file, texts = new Map()) => {
@@ -65,21 +69,26 @@ for (const file of files) {
   server.check(uri);
   const lines = source.split("\n");
   const words = lines.flatMap((text, line) => [...text.replace(/#.*/, "").matchAll(/[A-Za-z_]\w*/g)].map((m) => ({ line, character: m.index, word: m[0] })));
-  for (let n = Math.min(Number(values.names), words.length); n > 0; n--) {
+  const all = [...new Set(words.map((w) => w.word))];
+  const together = filesWith(file);
+  for (let n = together ? words.length : Math.min(Number(values.names), words.length); n > 0; n--) {
     const { line, character, word } = words.splice(below(words.length), 1)[0];
-    // The host calls main by its name.
+    // The host calls main by its name, and an export too.
     if (word === "main") continue;
-    const first = word.startsWith("_") ? "_z" : /^[A-Z]/.test(word) ? "Z" : "z";
-    server.handle({ id: 2, method: "textDocument/rename", params: { textDocument: { uri }, position: { line, character }, newName: `${first}q9` } });
+    const fresh = `${word.startsWith("_") ? "_z" : /^[A-Z]/.test(word) ? "Z" : "z"}q9`;
+    const sameCase = all.filter((w) => /^[A-Z]/.test(w) === /^[A-Z]/.test(word) && w !== word && w !== "main");
+    const newName = sameCase.length && below(2) ? sameCase[below(sameCase.length)] : fresh;
+    server.handle({ id: 2, method: "textDocument/rename", params: { textDocument: { uri }, position: { line, character }, newName } });
     const changes = answer.result?.changes;
     // Names of the language and the library, and words in texts, have no other.
     if (!changes) continue;
     tried++;
     const texts = new Map(Object.entries(changes).map(([at, edits]) => [fileURLToPath(at), edited(read(fileURLToPath(at)), edits)]));
     const after = build(file, texts);
+    for (const other of together ?? texts.keys()) if (!after.error && other !== file && !build(other).error) after.error = build(other, texts).error;
     const isLocal = !!server.localAt(uri, line + 1, character + 1);
     if (after.error || (isLocal && !after.bytes.equals(before.bytes))) {
-      wrong.push(`${basename(file)}:${line + 1}:${character + 1}: '${word}' renamed: ${after.error ?? "another module"}`);
+      wrong.push(`${basename(file)}:${line + 1}:${character + 1}: '${word}' renamed ${newName}: ${after.error ?? "another module"}`);
     }
   }
 }
