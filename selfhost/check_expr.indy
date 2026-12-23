@@ -45,6 +45,7 @@ pub fn Env.type_of(self, expr: Node, expected: Type? = null) -> Type
     # Where a T? is wanted, the T? itself.
     replace_node(expr, expr.expr())
     expr.there = true
+    expr.needs = null
     ctx.expr_types.remove(expr.id)
   # Each expression node belongs to one lexical scope. Unrolled copies may
   # use different Wasm locals, but keep the same source types and callees.
@@ -85,7 +86,7 @@ pub fn Env.type_of(self, expr: Node, expected: Type? = null) -> Type
 # the method asked for, so it is that one's.
 fn Env.reach_inside(self, expr: Node)
   let m = if expr.kind == K.Call then expr.callee() else expr
-  if m.kind == K.Member and m.there
+  if m.kind == K.Member and self.surely_there(m)
     m.there = false
     if let inner = option_arg(self.types.find(m.object().name), self.ctx) and find_method(inner, m.name, self.ctx, 0) != null
       m.object().there = true
@@ -657,7 +658,7 @@ fn Env.target_of(self, expr: Node) -> Target
       return Target.Construct(n)
     Local
       # One that a test for null found to be there is a value of its own.
-      let t = if callee.there then self.type_of(callee) else self.types[callee.name]
+      let t = if self.surely_there(callee) then self.type_of(callee) else self.types[callee.name]
       if func_like(t, ctx)
         return closure_target(t, callee)
       let at = self.declaration_of(callee.name)
@@ -989,7 +990,7 @@ fn Env.check_ident(self, expr: Node, expected: Type?) -> Type
     Var(v) => return v.ty
     Local
       let t = self.types[expr.name]
-      if expr.there and let inner = option_arg(t, ctx)
+      if let inner = option_arg(t, ctx) and self.surely_there(expr)
         # Where a T? is wanted, the T? itself.
         if expected == null or not type_equals(expected.unwrap(), t)
           expr.there = false

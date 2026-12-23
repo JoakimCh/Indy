@@ -156,6 +156,12 @@ pub struct Node
   # A read of a T? that is surely there (flow.indy). On a Member, a Let and
   # an Update: that the name in it is.
   there: bool = false
+  # The assignments that must give a T for that, not a T?.
+  needs: List[Node]? = null
+  # An assignment some name's needs may have, and whether it gives a T, once
+  # that is settled.
+  asked: bool = false
+  gives: bool? = null
   # A nested pattern: the local its value was put in when tested.
   local: i32 = -1
 
@@ -271,6 +277,9 @@ pub fn replace_node(dst, src: Node)
   dst.args_filled = src.args_filled
   dst.generic_value = src.generic_value
   dst.there = src.there
+  dst.needs = src.needs
+  dst.asked = src.asked
+  dst.gives = src.gives
 
 # A copy of a node alone, with an id of its own.
 pub fn shallow_copy(n: Node) -> Node

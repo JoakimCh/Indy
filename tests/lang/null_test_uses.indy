@@ -52,7 +52,7 @@ struct Box
 fn eq_f(k: i32, p, q: Box?, s: string?) -> string
   if k > 0 and p != null and s != null
     if p == q
-      return "same \{s}"
+      return "same \{s.len}"
     if s == "x" and p == Box(1)
       return "one"
   "no"

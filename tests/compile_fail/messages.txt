@@ -896,3 +896,12 @@ fn f(k: i32, b: i32?) -> i32
 
 fn main()
   print(f(1, 2))
+=== 5:5: operator + type mismatch: i32? and i32. It might be missing: x ?? other gives another value then, and if let takes it out
+fn f(k: i32) -> i32
+  mut c: i32? = null
+  if c == null
+    c = if k > 0 then 1 else null
+  c + 1
+
+fn main()
+  print(f(1))

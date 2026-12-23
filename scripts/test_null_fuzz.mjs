@@ -30,7 +30,7 @@ function nullProgram(seed) {
     if (j !== null) js.push(j);
   };
   // The variables that may be null, those that can change, and the i32s.
-  const MAYBE = { a: "int", b: "int", c: "int", s: "text", t: "text", n: "node", m: "node" };
+  const MAYBE = { a: "int", b: "int", c: "int", s: "text", t: "text", n: "node", m: "node", g: "function", xs: "list" };
   const CHANGES = ["c", "t", "m"];
   let ints = ["j", "k"];
   let names = 0;
@@ -44,8 +44,13 @@ function nullProgram(seed) {
     const name = pick(Object.keys(MAYBE));
     const type = MAYBE[name];
     if (c < 4) {
-      if (daring && below(12) === 0) return { int: { i: `(${name} + 0)`, j: `there(${name})` }, text: { i: `${name}.len`, j: `${name}.length` }, node: both(`${name}.value`) }[type];
-      if (known.has(name) && below(5)) return { int: both(name), text: { i: `${name}.len`, j: `${name}.length` }, node: both(`${name}.value`) }[type];
+      const uses = { text: { i: `${name}.len`, j: `${name}.length` }, node: both(`${name}.value`), list: { i: `${name}[0]`, j: `${name}[0]` } };
+      if (type === "function") {
+        const e = int(known, 0);
+        uses.function = { i: `${name}(${e.i})`, j: `${name}(${e.j})` };
+      }
+      if (daring && below(12) === 0) return type === "int" ? { i: `(${name} + 0)`, j: `there(${name})` } : uses[type];
+      if (known.has(name) && below(5)) return type === "int" ? both(name) : uses[type];
       if (type === "int") {
         const e = int(known, 0);
         return { i: `(${name} ?? ${e.i})`, j: `(${name} ?? ${e.j})` };
@@ -144,6 +149,29 @@ function nullProgram(seed) {
       line(depth, `${name} = ${value.i}`, `${name} = ${value.j};`);
       return new Set([...known].filter((x) => x !== name));
     }
+    if (c < 7) {
+      const name = pick(CHANGES);
+      if (below(3) === 0) {
+        // A failing assert would end the program, so it asks for no more than is so.
+        const e = int(new Set([...known, name]), 1);
+        line(depth, `if ${name} != null`, `if (${name} !== null) {`);
+        line(depth + 1, `assert(${name} != null and k >= 0, "gone")`, "");
+        line(depth + 1, `print(${e.i})`, `print(${e.j}); }`);
+        return known;
+      }
+      // A default: a test, and a value of its own where there is none.
+      const still = [...known].filter((x) => !CHANGES.includes(x));
+      const e = int(new Set(still), 1);
+      const value = { int: e, text: { i: `str(${e.i})`, j: `String(${e.j})` }, node: { i: `N(${e.i}, null)`, j: `node(${e.j}, null)` } }[MAYBE[name]];
+      line(depth, `if ${pick([`${name} == null`, `not (${name} != null)`, `${name}.is_none()`])}`, `if (${name} === null) {`);
+      if (below(2)) block(new Set([...known].filter((x) => x !== name)), depth + 1, 1, false);
+      line(depth + 1, `if ${name} == null`, `if (${name} === null) {`);
+      line(depth + 2, `${name} = ${value.i}`, `${name} = ${value.j};`);
+      const now = new Set([...still, name]);
+      const f = int(now, 1);
+      line(depth + 1, `print(${f.i})`, `} print(${f.j}); }`);
+      return now;
+    }
     if (c < 9) {
       const q = test(known, 2);
       line(depth, `if ${q.i}`, `if (${q.j}) {`);
@@ -207,10 +235,10 @@ function nullProgram(seed) {
   for (const text of [
     "struct N", "  value: i32", "  next: N?", "",
     "fn say(n: i32) -> i32", "  print(n)", "  n", "",
-    "fn f(j, k: i32, a, b: i32?, s: string?, n: N?) -> i32",
+    "fn f(j, k: i32, a, b: i32?, s: string?, n: N?, g: (fn(i32) -> i32)?, xs: List[i32]?) -> i32",
     "  mut c: i32? = b", "  mut t: string? = s", "  mut m: N? = n",
   ]) line(0, text, null);
-  line(0, null, "function f(j, k, a, b, s, n) { let c = b, t = s, m = n;");
+  line(0, null, "function f(j, k, a, b, s, n, g, xs) { let c = b, t = s, m = n;");
   if (block(new Set(), 1, 2 + below(9), false)) {
     const e = int(new Set(), 1);
     line(1, `return ${e.i}`, `return ${e.j};`);
@@ -218,8 +246,9 @@ function nullProgram(seed) {
   line(0, null, "}");
   line(0, "", null);
   line(0, "fn main()", null);
+  line(1, "let twice = fn(x: i32) => x * 2", "const twice = (x) => (x * 2) | 0;");
   line(1, "let list = N(1, N(2, N(3, null)))", "const list = node(1, node(2, node(3, null)));");
-  for (const args of ['0, 1, 1, 2, "one", list', "1, 0, null, 2, null, list", '2, 3, 4, null, "three", null', "3, 2, null, null, null, null"]) line(1, `print(f(${args}))`, `print(f(${args}));`);
+  for (const args of ['0, 1, 1, 2, "one", list, twice, null', "1, 0, null, 2, null, list, null, [7]", '2, 3, 4, null, "three", null, twice, [8, 9]', "3, 2, null, null, null, null, null, null"]) line(1, `print(f(${args}))`, `print(f(${args}));`);
   return {
     indy: `${indy.join("\n")}\n`,
     js: `const out = []; const print = (x) => { out.push(String(x)); }; const say = (n) => { print(n); return n; }; const there = (x) => { if (x === null) throw new Error("null taken for a value"); return x; }; const node = (value, next) => ({ value, next });\n${js.join("\n")}\nreturn out;`,

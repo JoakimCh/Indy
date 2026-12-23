@@ -1,0 +1,176 @@
+# After a test for null, a plain value given to the name makes it there, and
+# so does an assert.
+
+fn t0_f(m: Map[string, i32], k: string) -> i32
+  let v = m.find(k)
+  if v == null
+    m[k] = 1
+  else
+    m[k] = v + 1
+  m[k]
+
+fn t0_run()
+  let m = Map[string, i32]()
+  print([t0_f(m, "a"), t0_f(m, "a"), t0_f(m, "b")])
+
+fn t1_f(a: i32?) -> i32
+  mut n = a
+  if n == null
+    n = 5
+  n * 2
+
+fn t1_run()
+  print([t1_f(3), t1_f(null)])
+
+fn t2_g() -> i32 => 9
+
+fn t2_f(a: i32?) -> i32
+  mut n = a
+  if n == null
+    n = t2_g()
+  n * 2
+
+fn t2_run()
+  print([t2_f(3), t2_f(null)])
+
+fn t3_f(a: i32?) -> i32
+  assert(a != null)
+  a + 1
+
+fn t3_run()
+  print(t3_f(2))
+
+fn t4_f(xs: List[i32]) -> i32
+  let first = xs.find(fn(x) => x > 2)
+  assert(first != null, "none")
+  first * 2
+
+fn t4_run()
+  print(t4_f([1, 2, 3].to_list()))
+
+fn t5_f(a: i32?) -> i32
+  let g = fn(b: i32?) -> i32
+    mut n = b
+    if n == null
+      let q = 3
+      n = q
+    return n + 1
+  g(a)
+
+fn t5_run()
+  print([t5_f(3), t5_f(null)])
+
+fn t6_f(a: i32?, more: List[i32?]) -> i32
+  mut n = a
+  mut sum = 0
+  for x in more
+    if n == null
+      sum += 1
+      n = 5
+    sum += n
+    n = x
+  if n == null
+    n = 100
+  sum + n
+
+fn t6_run()
+  print([t6_f(3, [null, 2, null]), t6_f(null, []), t6_f(1, [1, null])])
+
+struct Cache
+  hits: i32
+
+fn t7_load(k: i32) -> Cache? => if k > 0 then Cache(k) else null
+
+fn t7_f(k: i32) -> i32
+  mut c = t7_load(k)
+  if c == null
+    c = t7_load(k + 1)
+  if c == null
+    c = Cache(77)
+  c.hits
+
+fn t7_run()
+  print([t7_f(1), t7_f(0), t7_f(-5)])
+
+fn t8_f(xs: List[i32]) -> i32
+  mut best: i32? = null
+  for x in xs
+    if best == null or x > best
+      best = x
+  if best == null then -1 else best
+
+fn t8_run()
+  print([t8_f([3, 9, 2]), t8_f([])])
+
+fn t9_f(a: i32?) -> i32
+  if a != null
+    if a == null
+      return 5
+    return a
+  6
+
+fn t9_run()
+  print([t9_f(3), t9_f(null)])
+
+fn t10_run()
+  mut a: i32? = 1
+  mut b: i32? = null
+  let clear = fn()
+    a = null
+  if a != null
+    clear()
+    if a == null
+      if b == null
+        print("gone")
+      print(b)
+  a = 3
+  print(a)
+
+struct Node
+  v: i32
+  next: Node?
+
+fn t11_push(list: Node?, v: i32) -> Node
+  if list == null
+    return Node(v, null)
+  mut at: Node = list
+  while true
+    let next = at.next
+    if next == null
+      break
+    at = next
+  at.next = Node(v, null)
+  list
+
+fn t11_run()
+  mut l: Node? = null
+  for i in 0..4
+    l = t11_push(l, i)
+  mut n = l
+  while n != null
+    print(n.v)
+    n = n.next
+
+fn t12_run()
+  mut n: i32? = null
+  n = 5
+  print(n)
+  if n == null
+    n = 7
+    print(n)
+  print(n)
+
+fn main()
+  t0_run()
+  t1_run()
+  t2_run()
+  t3_run()
+  t4_run()
+  t5_run()
+  t6_run()
+  t7_run()
+  t8_run()
+  t9_run()
+  t10_run()
+  t11_run()
+  t12_run()

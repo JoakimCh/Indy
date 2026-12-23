@@ -148,6 +148,23 @@ fn Env.gives_missing(self, value: Node, at: i32, t: Type) -> bool
   let given = if at < 0 then whole else (if let Tuple(parts) = whole and at < parts.len then parts[at] else Type.Void)
   if let inner = option_arg(given, self.ctx) then type_equals(inner, t) else false
 
+# Whether the name read at n, or in n, is there: the assignments that this
+# rests on give a T. The first to ask settles that, for all who ask later.
+pub fn Env.surely_there(self, n: Node) -> bool
+  n.there and (n.needs ?? []).all(fn(set) => self.gives_value(set))
+
+pub fn Env.gives_value(self, set: Node) -> bool
+  if let known = set.gives
+    return known
+  let t = option_arg(self.types.find(set.target().name), self.ctx) else return false
+  let notes = self.ctx.notes
+  self.ctx.notes = null
+  let given = attempt(fn() => self.type_of(clone_tree(set.right()), t))
+  self.ctx.notes = notes
+  let yes = if let Ok(g) = given then type_equals(g, t) else false
+  set.gives = yes
+  yes
+
 fn has_null(n: Node) -> bool => is_null(n) or parts(n).any(has_null)
 
 fn optional_side(x: Node?) -> bool
@@ -168,7 +185,7 @@ pub fn parts(n: Node) -> List[Node]
 # or a T?, since the code after it may set it to null.
 pub fn Env.settle_copy(self, stmts: List[Node], i: i32)
   let stmt = stmts[i]
-  if stmt.there and is_copy(stmt) and let from = stmt.a and let t = option_arg(self.types.find(from.name), self.ctx)
+  if is_copy(stmt) and self.surely_there(stmt) and let from = stmt.a and let t = option_arg(self.types.find(from.name), self.ctx)
     self.mark_copy(stmts, i, from.name, t)
     from.there = stmt.implicit
     stmt.there = false

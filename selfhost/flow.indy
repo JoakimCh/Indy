@@ -26,14 +26,20 @@ fn Bits.remove(self, i: i32)
 
 fn Bits.copy(self) -> Bits => Bits(self.words.copy())
 
+fn Bits.union(self, other: Bits) -> Bits
+  Bits((0..max(self.words.len, other.words.len)).map(fn(i) => self.words.get_or(i, 0) | other.words.get_or(i, 0)))
+
 fn Bits.intersect(self, other: Bits) -> Bits
   Bits((0..min(self.words.len, other.words.len)).map(fn(i) => self.words[i] & other.words[i]))
 
-# A place in the code: the declarations known to be there, or, with dead,
-# one that is never reached.
+# A place in the code: the declarations known to be there, those known not to
+# be, or, with dead, one that is never reached.
 struct State
   known: Bits
   dead: bool
+  gone: Bits = Bits([])
+  # The assignments that have to give a T, not a T?, for one to be there.
+  needs: Map[i32, List[Node]] = Map()
 
 # A loop around the code: what holds where a break leaves it, and where a
 # continue starts a new turn.
@@ -58,14 +64,35 @@ struct Flow
 
 fn dead_end() -> State => State(Bits([]), true)
 
-fn State.copy(self) -> State => State(self.known.copy(), self.dead)
+fn State.copy(self) -> State => State(self.known.copy(), self.dead, self.gone.copy(), self.needs.copy())
+
+fn State.forget(self, id: i32)
+  self.known.remove(id)
+  self.gone.remove(id)
+  self.needs.remove(id)
 
 fn join(a, b: State) -> State
+  if a.dead and b.dead
+    # Never reached: what either knew will do for the code there.
+    let out = b.copy()
+    out.known = a.known.union(b.known)
+    for id, nodes in a.needs
+      if id not in b.known
+        out.needs[id] = nodes
+    return out
   if a.dead
     return b.copy()
   if b.dead
     return a.copy()
-  State(a.known.intersect(b.known), false)
+  let out = State(a.known.intersect(b.known), false, a.gone.intersect(b.gone))
+  for from in [a, b]
+    for id, nodes in from.needs
+      if id in out.known
+        let all = out.needs.get_or_add(id, [])
+        for n in nodes
+          if not all.any(fn(x) => x.id == n.id)
+            all.push(n)
+  out
 
 # Marks the reads of body whose value is surely there.
 pub fn mark_known(body: Node, shared: Set[i32])
@@ -82,19 +109,19 @@ pub fn mark_known(body: Node, shared: Set[i32])
   flow.visit(body)
 
 fn find_tested(n: Node, out: Set[string])
-  if let (name, _) = tested_name(n)
-    out.add(name)
+  if let (e, _) = tested_name(n)
+    out.add(e.name)
   for p in parts(n)
     find_tested(p, out)
 
 # The name a test asks about, and whether the test holds when it is there.
-fn tested_name(e: Node) -> (string, bool)?
+fn tested_name(e: Node) -> (Node, bool)?
   if e.kind == K.Binary and e.op in ["==", "!="]
     for (x, other) in [(e.left(), e.right()), (e.right(), e.left())]
       if is_null(other) and x.kind == K.Ident and x.type_args == null
-        return Some((x.name, e.op == "!="))
+        return Some((x, e.op == "!="))
   if e.kind == K.Call and e.list.len == 0 and let m = e.a and m.kind == K.Member and m.name in ["is_some", "is_none"] and m.object().kind == K.Ident
-    return Some((m.object().name, m.name == "is_some"))
+    return Some((m.object(), m.name == "is_some"))
   null
 
 # The names that code gives a new value.
@@ -124,7 +151,7 @@ fn Flow.leave(self, before: i32)
 fn Flow.forget(self, names: Set[string])
   for name in names
     if name in self.tested
-      self.now.known.remove(self.scope[name])
+      self.now.forget(self.scope[name])
 
 # The code here goes no further. What stands after it sees what was known.
 fn Flow.stop(self)
@@ -151,15 +178,17 @@ fn Flow.visit_part(self, n, p: Node)
   elif n.kind == K.Member and n.name in option_methods()
     # xs.map(f) is the Option's, unless what is in xs has a map too: the
     # checker can tell.
-    n.there = self.holds(p)
+    self.mark(n, p)
   elif is_copy(n)
     # mut m = n: narrow.indy says whether m is a T?.
-    n.there = self.holds(p)
+    self.mark(n, p)
   elif not wants_option(n, p) and not (n.kind in [K.Match, K.MatchExpr] and n.list.any(fn(arm) => arm.list.any(.of_let)))
     self.visit(p)
 
-fn Flow.holds(self, e: Node) -> bool
-  e.name in self.tested and e.id not in self.shared and self.scope[e.name] in self.now.known
+# Notes on n whether the name e is there.
+fn Flow.mark(self, n, e: Node)
+  n.there = e.name in self.tested and e.id not in self.shared and self.scope[e.name] in self.now.known
+  n.needs = if n.there then self.now.needs.find(self.scope[e.name]) else null
 
 fn Flow.visit_parts(self, n: Node)
   for p in parts(n)
@@ -167,7 +196,7 @@ fn Flow.visit_parts(self, n: Node)
 
 fn Flow.visit(self, n: Node)
   match n.kind
-    Ident => n.there = self.holds(n)
+    Ident => self.mark(n, n)
     # Marked and checked before: an expanded function's.
     There => pass
     Block => self.scoped(fn() => self.visit_all(n.list))
@@ -187,7 +216,7 @@ fn Flow.visit(self, n: Node)
       self.visit_opt(n.b)
       if n.target().kind == K.Ident
         # n += 1, where n is there, and still is after it.
-        n.there = self.holds(n.target())
+        self.mark(n, n.target())
       else
         self.visit(n.target())
     MutArg
@@ -242,15 +271,35 @@ fn Flow.visit(self, n: Node)
     While, For => self.visit_loop(n)
     Lambda => self.visit_lambda(n)
     Call
+      if n.callee().kind == K.Ident and n.callee().name == "assert" and n.list.len > 0
+        let before = self.hidden.len
+        let (yes, no) = self.test(n.list[0])
+        self.leave(before)
+        # The message, where the test does not hold.
+        self.now = no
+        self.visit_all(n.list[1..])
+        self.now = yes
+        return
       self.visit_parts(n)
       if n.callee().kind == K.Ident and n.callee().name == "panic"
         self.stop()
     _ => self.visit_parts(n)
 
+# What an assignment says of the names it gives a value: nothing, unless a
+# test has just said whether the name was there. A name that was tested and
+# gets a T is there from then on; one that gets a T? is not known.
 fn Flow.forget_given(self, n: Node)
+  let one = n.kind == K.Assign and n.target().kind == K.Ident
   for name in given(n)
-    if name in self.tested
-      self.now.known.remove(self.scope[name])
+    if name not in self.tested
+      continue
+    let id = self.scope[name]
+    let said = id in self.now.known or id in self.now.gone
+    self.now.forget(id)
+    if one and said
+      self.now.known.add(id)
+      self.now.needs[id] = [n]
+      n.asked = true
 
 fn Flow.loop_of(self, label: string) -> Loop?
   if label.len == 0 then self.loops.last() else self.loops.reversed().find(fn(l) => l.label == label)
@@ -258,12 +307,21 @@ fn Flow.loop_of(self, label: string) -> Loop?
 # What holds where the condition does, and where it does not. The names its
 # lets declare are left in scope.
 fn Flow.test(self, e: Node) -> (State, State)
-  if let (name, there) = tested_name(e)
-    let same = self.now.copy()
+  if let (at, there) = tested_name(e)
+    let gone = self.now.copy()
     let known = self.now.copy()
-    if name in self.tested
-      known.known.add(self.scope[name])
-    return if there then (known, same) else (same, known)
+    if at.name in self.tested and at.id not in self.shared
+      let id = self.scope[at.name]
+      # A second test of the same has one way to go.
+      if id in known.gone
+        known.dead = true
+      known.forget(id)
+      known.known.add(id)
+      if id not in gone.known
+        gone.gone.add(id)
+      elif not gone.needs.has(id)
+        gone.dead = true
+    return if there then (known, gone) else (gone, known)
   if e.kind == K.Unary and e.op == "not"
     let (yes, no) = self.test(e.expr())
     return (no, yes)
@@ -350,6 +408,11 @@ fn Flow.visit_loop(self, n: Node)
     self.loops.pop()
     self.leave(before)
     let again = join(start, join(loop.back, self.now))
+    # What an assignment further down gives is not known where a turn starts.
+    for id, nodes in again.needs.copy()
+      let before_it = start.needs.get_or(id, [])
+      if nodes.any(fn(n) => not before_it.any(fn(x) => x.id == n.id))
+        again.forget(id)
     if n.kind == K.For
       no = again
     if again.dead or again.known.words == start.known.words

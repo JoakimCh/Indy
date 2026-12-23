@@ -2241,7 +2241,17 @@ fn describe(name: string?, age: i32?) -> string
   name
 ```
 
-It works on a local or a parameter, wherever the test stands: in a chain of `and`, `or`, and `not`, as `is_some()` or `is_none()`, in `if ... then ... else`, and in the guard of a match arm. It lasts until `n` gets a new value, so a loop can walk a chain:
+It works on a local or a parameter, wherever the test stands: in a chain of `and`, `or`, and `not`, as `is_some()` or `is_none()`, in `if ... then ... else`, and in the guard of a match arm. After `assert(n != null)` it is the value too. And where a test has asked about `n`, giving it a plain value settles it, as in a default:
+
+```text
+fn wait_time(given: i32?) -> i32
+  mut seconds = given
+  if seconds == null
+    seconds = 30
+  seconds * 1000
+```
+
+It lasts until `n` gets a new value that may be `null`, so a loop can walk a chain:
 
 ```text
 fn total(first: Node?) -> i32
