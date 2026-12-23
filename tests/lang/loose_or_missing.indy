@@ -1,0 +1,46 @@
+# A T? that gets a new struct from an if, and is null later: the compiler
+# keeps small structs as loose numbers where it can, and must see that it
+# cannot here.
+struct Coin
+  cents: i64
+
+fn found(n, times: i32) -> i32
+  mut c: Coin? = (if n > 3 then Coin(i64(n)) else Coin(5), times).0
+  let first = c ?? Coin(0)
+  c = null
+  for i in 0..times
+    if c == null
+      print("none")
+    c = c ?? Coin(i64(n + i))
+  let last = c ?? Coin(-1)
+  i32(first.cents * 100 + last.cents)
+
+fn null_again(n, times: i32) -> i64
+  mut c: Coin? = (if n > 3 then Coin(i64(n)) else Coin(5), times).0
+  c = null
+  for i in 0..times
+    c = c ?? Coin(i64(n * 10))
+  if c != null then c.cents else -1
+
+fn pick(yes: bool) -> Coin? => if yes then Coin(8) else null
+
+fn total(xs: List[Coin?]) -> i64
+  mut sum: i64 = 0
+  mut best: Coin? = pick(xs.len > 2)
+  for x in xs
+    let it = if x == null then pick(sum > 5) else x
+    if let c = it
+      sum += c.cents
+      best = c
+    else
+      best = pick(false)
+  sum * 10 + (best ?? Coin(1)).cents
+
+export fn main()
+  print(found(7, 2))
+  print(found(1, 0))
+  print(null_again(7, 2))
+  print(null_again(7, 0))
+  print(total([Coin(2), null, Coin(4), null].to_list()))
+  print(total([Coin(2), null].to_list()))
+  print(total([pick(false), null, null].to_list()))

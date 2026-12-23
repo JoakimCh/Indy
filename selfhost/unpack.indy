@@ -243,17 +243,21 @@ fn World.target(self, f: i32, body: List[Ins], user, slot: i32) -> i32
     return self.base[callee] + slot
   -1
 
+# Whether a value of type t can be null, as far as its type tells: a T? kept
+# as a reference is a struct by its type.
+fn Type.may_be_null(self) -> bool => self is not Struct or null_rep_inner(self) != null
+
 # Whether the value made at i can be null, as far as its code tells.
 fn World.may_be_null(self, f: i32, body: List[Ins], flow: Flow, i: i32) -> bool
   if flow.last[i] != i
     return false
   let ins = body[i]
   if ins.op == OP_LOCAL_GET or ins.op == OP_LOCAL_TEE
-    return self.functions[f].all_locals[ins.a].ty is Nullable
+    return self.functions[f].all_locals[ins.a].ty.may_be_null()
   if ins.op == OP_STRUCT_GET
-    return self.heap_types[ins.a].fields[ins.b].ty is not Struct
+    return self.heap_types[ins.a].fields[ins.b].ty.may_be_null()
   if ins.op == OP_CALL and let callee = self.by_name.find(name_of(ins))
-    return self.functions[callee].return_type is not Struct
+    return self.functions[callee].return_type.may_be_null()
   ins.op != OP_STRUCT_NEW
 
 fn World.study(self, f: i32, flow: Flow)
@@ -335,7 +339,8 @@ fn sink_sets(f: Func, loose: Map[string, i32])
     let sunk = Set[i32]()
     for i in gone
       let l = f.all_locals[body[i].a]
-      if body[i].a >= f.params.len and l.ty is not Nullable
+      # (A T? kept as a reference that may be null has no Nullable type.)
+      if body[i].a >= f.params.len and l.ty is not Nullable and null_rep_inner(l.ty) == null
         sunk.add(body[i].a)
         f.all_locals[body[i].a] = Local(l.name, as_nullable(l.ty))
     let out = List[Ins]()
