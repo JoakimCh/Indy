@@ -289,6 +289,8 @@ fn Analysis.add_alias(self, al: TypeAlias, waiting: Map[string, TypeAlias], begu
     return
   let t = self.resolve(al.ty, al.module_name)
   self.tables.aliases[al.name] = t
+  if not al.is_pub
+    self.tables.private_aliases.add(al.name)
 
 fn Analysis.resolve_fields(self)
   # Instances made along the way (a field of type List[Item]) resolve

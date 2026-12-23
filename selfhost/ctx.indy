@@ -473,5 +473,7 @@ pub fn visible_member(mod: ModuleInfo, name: string, ctx: Ctx, span: Span) -> Hi
         err("'\{mod.name}.\{name}' is private", span)
     return Hit.Struct(full)
   if let s = ctx.alias_of(mod, name)
+    if not own and ctx.tables.private_aliases.has(mod.aliases.get_or(name, ""))
+      err("'\{mod.name}.\{name}' is private", span)
     return Hit.Struct(s)
   Hit.NoHit

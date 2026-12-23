@@ -1,0 +1,5 @@
+import geo
+
+fn main()
+  print(geo.peek())
+  print(geo.Hidden(3))

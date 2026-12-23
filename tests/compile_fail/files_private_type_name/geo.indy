@@ -1,0 +1,6 @@
+struct Secret
+  x: i32
+
+type Hidden = Secret
+
+pub fn peek() -> i32 => Hidden(3).x
