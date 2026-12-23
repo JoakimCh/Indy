@@ -1,0 +1,22 @@
+# The type that is wanted reaches the values in front of .to_list().
+struct Track
+  gains: List[f32]
+
+fn total(xs: List[i64]) -> i64 => xs.sum()
+
+fn kinds() -> Set[u64] => [1, 2, 2].to_set()
+
+fn main()
+  let xs: List[i64] = [1, 5_000_000_000].to_list()
+  print(xs)
+  print(total([1, 2].to_list()))
+  print(kinds().len)
+  print(Track([0.5, 1.5].to_list()).gains.sum())
+  let maybe: List[i32?] = [1, null].to_list()
+  print(maybe)
+  let found: List[Result[i32, string]] = [Ok(1), Err("no")].to_list()
+  print(found)
+  let some: List[i64]? = [7].to_list()
+  print(some)
+  let none: List[i64] = [].to_list()
+  print(none.len)

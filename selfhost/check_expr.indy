@@ -1457,10 +1457,19 @@ fn Env.check_call(self, expr: Node, expected: Type?) -> Type
   let ctx = self.ctx
   # let xs: List[i32?] = [null].repeat(n): the list is of the type wanted.
   let callee = expr.callee()
-  if callee.kind == K.Member and callee.name == "repeat" and callee.object().kind == K.ArrayLit
-    let want = option_arg(expected, ctx) ?? expected
-    if template_name(want ?? Type.Void, ctx) == "$std.List"
+  if callee.kind == K.Member and callee.object().kind == K.ArrayLit and let want = option_arg(expected, ctx) ?? expected
+    let wanted = template_name(want, ctx)
+    if callee.name == "repeat" and wanted == "$std.List"
       self.type_of(callee.object(), want)
+    # let xs: List[i64] = [1, 2].to_list(): the same as without to_list.
+    let makes = match callee.name
+      "to_list" => "$std.List"
+      "to_set" => "$std.Set"
+      _ => ""
+    if makes.len > 0 and makes == wanted and expr.list.len == 0
+      ctx.note(Note(span_or(callee.span, expr.span), callee.name, signature: "fn \{callee.name}(self) -> \{type_name(want)}"))
+      replace_node(expr, callee.object())
+      return self.type_of(expr, expected)
   let target = if let known = ctx.calls.find(expr.id)
     known
   else
