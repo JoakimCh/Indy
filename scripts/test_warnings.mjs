@@ -149,6 +149,20 @@ fn main()
   print(pass(3))
 `, []);
 
+// A variable's start that reads one set after it.
+warns("a variable read before its start", `mut b: i32 = a.len + n + first()
+mut a: string = "x\\{1 + 1}"
+mut n: i32 = 3
+mut me: i32 = me + 1
+let f: fn() -> i32 = fn() => last
+let last: i32 = first() + n
+
+fn first() -> i32 => last
+
+fn main()
+  print(b + me + f())
+`, [[1, /'a' has no value yet here: variables start in the order they are written, so put it above this one/], [4, /'me' has no value yet here: this is what gives it one/]]);
+
 // A slice from before arena_reset().
 const arena = (body) => `memory 1..4\nfn main()\n  if not arena_init(1)\n    return\n${body}`;
 warns("a slice used after a reset", arena(`  let a = arena_i32(4)

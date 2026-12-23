@@ -649,7 +649,7 @@ mut scale: fn(f64) -> f64 = fn(x) => x * 2.0
 let limit: i32 = default_limit()
 ```
 
-A starting value that reads a variable written further down sees that variable before it is set: zero for a number, `null` for a `T?` of a string, struct, array, or function value, and a trap for a string, struct, array, or function value that cannot be missing. Put a variable after the ones it reads.
+A starting value that reads a variable written further down sees that variable before it is set: zero for a number, `null` for a `T?` of a string, struct, array, or function value, and a trap for a string, struct, array, or function value that cannot be missing. Put a variable after the ones it reads; the compiler [warns](#warnings) where a start reads a later one directly, not where a function it calls does.
 
 ### A module in another file
 
@@ -2721,6 +2721,7 @@ Some code compiles but is likely a mistake. The compiler says so and makes the m
 | this match does nothing for Green | A `match` on an enum with no arm for that variant. Add one, or `_ => pass`. |
 | this arm is never reached | The arms before it take every value it could. |
 | this default is never used | The left side of the `??` has a type that is never missing. |
+| 'size' has no value yet here | A variable's starting value reads one that is written further down, which is not set by then. |
 | 'samples' is from before arena_reset() | A slice or view made before the reset, and used after it. Its memory is handed out again, so it may hold something else. The compiler sees this within one function; a slice kept in a struct or global is yours to watch. |
 | 'total' is never used | A name for a value nothing reads. Remove it, or write `_` in its place: `let _ = f()`, `Circle(_)`. Loop variables and parameters are left alone, and so is a name that starts with `_`. |
 | 'total' is set, but nothing reads it | Every line with it only stores into it. |

@@ -48,6 +48,8 @@ pub struct VarInfo
   non_null_read: bool = false
   # A let: only its start sets it.
   fixed: bool = false
+  # The number of the $init function that sets it, or -1 for a const start.
+  set_by: i32 = -1
 
 pub struct MemInfo
   name: string
@@ -1047,6 +1049,7 @@ pub fn Analysis.assert_host_type(self, t: Type, label: string, span: Span)
     self.fail("extern \{label}: type \{type_name(t)} cannot cross the JS boundary (use a number type, bool, string, or Extern)", span)
 
 fn Analysis.add_vars(self, program: Program, folding: ConstFolding, runtime: Runtime)
+  mut inits = 0
   for i, v in program.vars
     if self.failed()
       return
@@ -1068,6 +1071,9 @@ fn Analysis.add_vars(self, program: Program, folding: ConstFolding, runtime: Run
     let literal = if let (_, node) = folded then self.literal_init(node, t, v.span) else zero_init(t)
     let rec = VarInfo(v.gid, v.short_name, t, not v.fixed or folded == null, v.is_pub, v.global_ns, v.module_name, literal)
     rec.fixed = v.fixed
+    if runtime.init[i]
+      rec.set_by = inits
+      inits += 1
     if folded == null and is_non_null_ref(t)
       rec.store_type = as_nullable(t)
       rec.non_null_read = true

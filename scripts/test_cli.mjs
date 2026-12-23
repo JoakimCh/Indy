@@ -94,7 +94,7 @@ try {
   writeFileSync(join(suite, "c.indy"), 'test "four"\n  assert(nope)\n');
   const brokenRun = run("test", suite);
   assert.equal(brokenRun.status, 1);
-  assert.match(String(brokenRun.stdout), /1 file did not compile/);
+  assert.match(String(brokenRun.stdout), /1 file did not start/);
   assert.match(brokenRun.stderr, /undefined variable 'nope'/);
   // fmt and check take directories too.
   assert.equal(run("fmt", "--check", join(suite, "deeper")).status, 0);
@@ -106,6 +106,9 @@ try {
   const failedAssert = run("run", join(dir, "panic.indy"));
   assert.equal(failedAssert.status, 1);
   assert.equal(failedAssert.stderr, "panic: assertion failed at panic.indy:2\n");
+  // A starting value that fails does so while loading, and has a line too.
+  writeFileSync(join(dir, "start.indy"), 'let b: string = first()\nlet a: string = "x\\{1 + 1}"\n\nfn first() -> string => a\n\nfn main()\n  print(b)\n');
+  assert.equal(run("run", join(dir, "start.indy")).stderr, "panic: a missing value (null) was used at start.indy:4\n");
   writeFileSync(join(dir, "list.indy"), 'fn main()\n  let xs: List[i32] = [1, 2]\n  print(xs[0])\n  print(xs[5])\n');
   const listRun = run("run", join(dir, "list.indy"));
   assert.equal(listRun.stderr, "panic: list index 5 is outside 0..2 at list.indy:4\n");

@@ -256,7 +256,7 @@ pub fn Place.load(self, st: St)
   match self.kind
     Global
       if let v = self.var
-        push_global_get(body, v)
+        push_global_get(v, self.target.map(.span) ?? 0, st)
     Local => body.get(self.index)
     Boxed
       body.get(self.index)

@@ -179,7 +179,7 @@ function indyFiles(paths) {
 /** One file's test blocks: [passed, failed]. */
 async function runFileTests(file, filter) {
   const { bytes, neededEnv, tests, sourceMap } = compileFile(file, { tests: true });
-  const instance = await instantiateIndy(bytes, (line) => console.log(line), neededEnv);
+  const instance = await located(sourceMap, () => instantiateIndy(bytes, (line) => console.log(line), neededEnv));
   let failed = 0;
   const chosen = tests.filter((test) => !filter || test.name.includes(filter));
   for (const test of chosen) {
@@ -214,17 +214,22 @@ async function runTests(paths, { filter }) {
     }
   }
   const where = files.length > 1 ? ` in ${files.length} files` : "";
-  const notBuilt = broken ? `, ${broken} ${broken === 1 ? "file" : "files"} did not compile` : "";
+  const notBuilt = broken ? `, ${broken} ${broken === 1 ? "file" : "files"} did not start` : "";
   console.log(passed + failed || broken ? `${passed} passed, ${failed} failed${where}${notBuilt}` : "no tests found");
   return failed || broken ? 1 : 0;
 }
 
 async function run(file) {
   const { bytes, neededEnv, sourceMap } = compileFile(file);
-  const instance = await instantiateIndy(bytes, (line) => console.log(line), neededEnv);
+  // Loading runs the starting values. A main that waits for an extern async
+  // fn returns a promise.
+  await located(sourceMap, async () => runMain(await instantiateIndy(bytes, (line) => console.log(line), neededEnv)));
+}
+
+/** Does work; an error from the module then says where in the source it is. */
+async function located(sourceMap, work) {
   try {
-    // A main that waits for an extern async fn returns a promise.
-    await runMain(instance);
+    return await work();
   } catch (error) {
     if (error && typeof error === "object" && !error.span) error.described = describeError(error, sourceMap);
     throw error;

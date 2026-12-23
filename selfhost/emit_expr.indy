@@ -121,7 +121,7 @@ pub fn emit_expr(expr: Node, env: Env, st: St, expected: Type? = null) -> Type
       if let c = ctx.global_ns.consts.find(expr.name)
         emit_const_value(c.init, c.ty, c, tools, body)
       elif let v = ctx.global_ns.vars.find(expr.name)
-        push_global_get(body, v)
+        push_global_get(v, expr.span, st)
         unbox_tuple(t, st)
     Member => emit_member(expr, t, env, st)
     Index => emit_index(expr, env, st)
@@ -187,7 +187,7 @@ fn emit_ident(expr: Node, t: Type, env: Env, st: St)
       unbox_tuple(t, st)
       return
   if let Var(v) = hit
-    push_global_get(body, v)
+    push_global_get(v, expr.span, st)
     unbox_tuple(t, st)
     return
   if let Tuple(es) = t
@@ -292,7 +292,7 @@ fn emit_member(expr: Node, t: Type, env: Env, st: St)
     match visible_member(m, expr.name, ctx, expr.span)
       Const(c) => emit_const_value(c.init, c.ty, c, tools, body)
       Var(v)
-        push_global_get(body, v)
+        push_global_get(v, expr.span, st)
         unbox_tuple(t, st)
       Func(f) => emit_function_value(f, t, st)
       _ => pass
@@ -1538,7 +1538,13 @@ fn build_fn_ref(h: St, f: FuncInfo, n: i32)
 
 # Reads a global. One that starts from a computed value is held as a
 # nullable reference until its init runs, so a non-null read checks it.
-pub fn push_global_get(body: Code, v: VarInfo)
+pub fn push_global_get(v: VarInfo, span: Span, st: St)
+  let body = st.body
+  if v.set_by >= 0 and st.self_name.starts_with("$init.") and st.inlining.len == 0
+    let now = st.self_name[6..].parse_i32().unwrap_or(0)
+    if v.set_by >= now
+      let why = if v.set_by == now then "this is what gives it one" else "variables start in the order they are written, so put it above this one"
+      st.ctx.warn("'\{v.short_name}' has no value yet here: \{why}", span)
   body.global_get(v.gid)
   if v.non_null_read
     body.op("ref.as_non_null")
