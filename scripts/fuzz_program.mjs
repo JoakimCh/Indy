@@ -133,7 +133,7 @@ const fbits = (w, a) => {
   const view = new DataView(new Uint8Array(toBytes(w, a)).buffer);
   return [view.getFloat64(0, true), view.getFloat64(8, true)];
 };
-const truncSat = (x, u) => (Number.isNaN(x) ? 0 : u ? sx(32, clamp(Math.trunc(x), 0, 4294967295)) : clamp(Math.trunc(x), -2147483648, 2147483647));
+const truncSat = (x, u) => (Number.isNaN(x) ? 0 : u ? sx(32, clamp(Math.trunc(x), 0, 4294967295)) : clamp(Math.trunc(x), -2147483648, 2147483647) | 0);
 // i64x2: an array of two BigInts.
 const pair = (x) => [x, x];
 const lanes2 = (s, k) => Array.from(s.slice(k, k + 2));
