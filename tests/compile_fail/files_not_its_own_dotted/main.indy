@@ -1,0 +1,3 @@
+import one
+fn main()
+  print(one.P(3).x)

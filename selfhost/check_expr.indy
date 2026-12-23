@@ -1085,7 +1085,8 @@ fn Env.check_struct_new(self, expr: Node, expected: Type?) -> Type
   let name = if let m = mod then m.structs.get_or(expr.name, ctx.with_module(expr.name)) else expr.name
   # Another module sees its own structs and the library's, not the entry
   # module's.
-  let own = mod == null or ctx.current_module == ctx.entry_module or name != expr.name or expr.name.contains(".") or expr.name.contains("[")
+  let named = if let m = mod then m.structs.has(expr.name) else true
+  let own = named or ctx.current_module == ctx.entry_module or expr.name.contains(".") or expr.name.contains("[")
   let found_opt = (if own then ctx.structs.find(name) else null) ?? ctx.structs.find("$std.\{name}")
   if found_opt == null and std_variant_owner(expr.name).len > 0 and self.lookup(expr.name) == Hit.NoHit
     # Some(3): a variant of Option, written alone.

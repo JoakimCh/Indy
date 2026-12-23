@@ -19,7 +19,7 @@
 import { compile, format, locals, callBefore, parameterRanges } from "../compiler/index.js";
 import { STD_SOURCE } from "../compiler/std.js";
 import { linesOf, ownerName, symbolsIn, wordAt } from "./text.js";
-import { usesOf } from "./uses.js";
+import { declarationOf, usesOf } from "./uses.js";
 import { namedMemoryMethods } from "../compiler/memories.js";
 
 const KEYWORDS = [
@@ -104,6 +104,8 @@ export class IndyLanguageServer {
     this.types = new Map();
     // What uses.js knows of each file, until its text is another.
     this.views = new Map();
+    // And what the compiler says of each program's files.
+    this.compiled = new Map();
   }
 
   notify(method, params) {
@@ -258,17 +260,19 @@ export class IndyLanguageServer {
     return owned.length ? owned : variants;
   }
 
-  /** What the compiler says of the names in a file, from its text now; or what it last said, when it says nothing. */
+  /** What the compiler says of the names in a file and those it imports, and whether it got through; or what check last said of this one, when it says nothing. */
   notesOf(uri, text) {
     const typeInfo = [];
     const path = this.files.pathOf(uri);
+    let whole = true;
     try {
       compile(text, { file: path ?? undefined, readFile: (p) => this.textOf(p), tests: true, optimize: false, typeInfo });
     } catch {
       // Its mistakes are shown by check.
+      whole = false;
     }
-    const mine = typeInfo.filter((t) => (t.file ?? null) === path && !t.name?.startsWith("$"));
-    return mine.length ? mine : (this.types.get(uri) ?? []);
+    const notes = typeInfo.filter((t) => !t.name?.startsWith("$"));
+    return { notes: notes.length ? notes : (this.types.get(uri) ?? []), whole };
   }
 
   /** Where the name at a position is written, in every file: see uses.js. */
@@ -439,7 +443,12 @@ export class IndyLanguageServer {
           const about = `A loop label: \`break ${word}\` leaves this loop, and \`continue ${word}\` goes on with its next round.`;
           return reply({ contents: { kind: "markdown", value: `\`\`\`indy\n${label}\n\`\`\`\n${about}` } });
         }
-        const found = this.lookup(uri, params.position).slice(0, 4);
+        const [declared] = declarationOf(this, uri, params.position);
+        const found = declared?.symbol ? [declared.symbol] : this.lookup(uri, params.position).slice(0, 4);
+        if (declared?.binding?.kind === "type") {
+          const line = linesOf(text)[declared.line - 1].trim();
+          return reply({ contents: { kind: "markdown", value: `\`\`\`indy\n${line}\n\`\`\`\nA type parameter: any type${new RegExp(`\\b${word}: `).test(line) ? " that fits what is written after it" : ""}.` } });
+        }
         let typed = this.typeAt(uri, params.position);
         if (!typed || (typed.name !== word && !typed.signature)) {
           // Where a pattern binds a name, the type is known at its uses.
@@ -463,7 +472,10 @@ export class IndyLanguageServer {
         return reply({ contents: { kind: "markdown", value } });
       }
       case "textDocument/definition": {
-        const found = this.lookup(params.textDocument.uri, params.position).filter((s) => s.uri);
+        const { uri } = params.textDocument;
+        const exact = declarationOf(this, uri, params.position);
+        // With a mistake in the file, by name.
+        const found = exact.length ? exact : this.lookup(uri, params.position).filter((s) => s.uri);
         return reply(found.map((s) => ({
           uri: s.uri,
           range: { start: { line: s.line - 1, character: s.col - 1 }, end: { line: s.line - 1, character: s.col - 1 } },
@@ -532,7 +544,7 @@ export class IndyLanguageServer {
         const { word } = wordAt(text, params.position.line, params.position.character);
         const newName = params.newName;
         const refuse = (message) => this.send({ jsonrpc: "2.0", id, error: { code: -32602, message } });
-        if (!/^[A-Za-z_]\w*$/.test(newName) || ["_", "Some", "None", "Ok", "Err"].includes(newName) || KEYWORDS.includes(newName) || TYPES.includes(newName)) {
+        if (!/^[A-Za-z_]\w*$/.test(newName) || ["_", "self", "Some", "None", "Ok", "Err"].includes(newName) || KEYWORDS.includes(newName) || TYPES.includes(newName)) {
           return refuse(`'${newName}' is not a name Indy allows`);
         }
         // A half-written item could hold a name that would be missed.

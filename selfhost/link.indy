@@ -145,7 +145,8 @@ fn Linker.qualify(self, mod_name: string, items: Items, shadowed: Map[string, st
     if let names = im.names
       for name in names
         if not known.has(name)
-          known[name] = "\{im.full}.\{name}"
+          # The entry file's types have no module in their names.
+          known[name] = if im.full == self.entry then name else "\{im.full}.\{name}"
   for a in items.aliases
     known[if a.short_name.len > 0 then a.short_name else a.name] = a.name
   # The entry file's structs keep their short names, so in another module
@@ -424,8 +425,9 @@ fn table_of(table: Map[string, ModuleNames], mod_name: string) -> ModuleNames
   table[mod_name] = names
   names
 
-# Whether the item of this kind, module and short name is pub.
-fn is_pub(p: Program, kind: i32, mod_name, name: string) -> bool
+# Whether the item of this kind, module and short name is pub; null when the
+# module has none, or only imports it.
+fn is_pub(p: Program, kind: i32, mod_name, name: string) -> bool?
   if kind == 0
     for s in p.structs
       if s.module_name == mod_name and s.short_name == name
@@ -446,7 +448,7 @@ fn is_pub(p: Program, kind: i32, mod_name, name: string) -> bool
     for f in p.funcs
       if f.module_name == mod_name and f.short_name == name
         return f.is_pub
-  true
+  null
 
 pub fn link(items: Items, options: LinkOptions) -> LinkResult
   let l = Linker(options)
@@ -539,11 +541,11 @@ fn Linker.link_program(self, items: Items) -> Program?
     if not f.is_extern and not f.global_ns and f.method_of == null
       table_of(p.table, f.module_name).funcs[f.short_name] = f.name
   # from lexer import Kind, lex: lexer's Kind and lex are names of the importer too.
-  if not self.import_names(p, entry, items.imports)
-    return null
   for loaded in seen
     if not self.import_names(p, loaded.name, loaded.items.imports)
       return null
+  if not self.import_names(p, entry, items.imports)
+    return null
   p
 
 fn has_struct(items: Items, name: string) -> bool => items.structs.any(fn(s) => s.name == name)
@@ -567,7 +569,10 @@ fn Linker.import_names(self, p: Program, importer: string, imports: List[Import]
           let mine = own.of_kind(kind)
           if let already = mine.find(name) and already != theirs[name]
             return self.fail("'\{name}' is already a name in this module", span)
-          if not is_pub(p, kind, im.full, name)
+          let public = is_pub(p, kind, im.full, name) else
+            let home = if theirs[name].contains(".") then theirs[name][..theirs[name].find_last(".")] else self.entry
+            return self.fail("module '\{im.name}' has no '\{name}' of its own; import it from \{home}", span)
+          if not public
             return self.fail("'\{im.name}.\{name}' is private", span)
           mine[name] = theirs[name]
         if not found

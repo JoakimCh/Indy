@@ -5,9 +5,12 @@
  * gives the very same module, and any other still compiles. So a use that the
  * language server misses, or one it takes for another, shows. Half of the new
  * names are ones the program has already, which must be refused where that
- * would change what it means.
+ * would change what it means. Go to definition must land on one of the places
+ * renamed.
  *
- *   node scripts/test_rename.mjs [--names N] [--seed S] [file...]
+ *   node scripts/test_rename.mjs [--names N] [--seed S] [--root main.indy] [file...]
+ *
+ * With --root, the files are of that one program, and it is what must compile.
  */
 import { readFileSync, readdirSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
@@ -19,7 +22,7 @@ import { diskFiles } from "../src/lsp/stdio.js";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const { values, positionals } = parseArgs({
-  options: { names: { type: "string", default: "3" }, seed: { type: "string", default: "1" } },
+  options: { names: { type: "string", default: "3" }, seed: { type: "string", default: "1" }, root: { type: "string" } },
   allowPositionals: true,
 });
 let state = Number(values.seed);
@@ -58,7 +61,8 @@ let tried = 0;
 const wrong = [];
 for (const file of files) {
   const source = read(file);
-  const before = build(file);
+  const main = values.root ? resolve(values.root) : file;
+  const before = build(main);
   if (before.error) continue;
   let answer;
   const server = new IndyLanguageServer((m) => (answer = m), diskFiles);
@@ -83,9 +87,15 @@ for (const file of files) {
     // Names of the language and the library, and words in texts, have no other.
     if (!changes) continue;
     tried++;
+    // Its declaration is one of the places renamed.
+    server.handle({ id: 3, method: "textDocument/definition", params: { textDocument: { uri }, position: { line, character } } });
+    const found = answer.result ?? [];
+    if (!found.length || !found.every((d) => changes[d.uri]?.some((e) => e.range.start.line === d.range.start.line))) {
+      wrong.push(`${basename(file)}:${line + 1}:${character + 1}: '${word}' is declared at ${found.map((d) => `${basename(d.uri)}:${d.range.start.line + 1}`).join(", ") || "no place"}`);
+    }
     const texts = new Map(Object.entries(changes).map(([at, edits]) => [fileURLToPath(at), edited(read(fileURLToPath(at)), edits)]));
-    const after = build(file, texts);
-    for (const other of together ?? texts.keys()) if (!after.error && other !== file && !build(other).error) after.error = build(other, texts).error;
+    const after = build(main, texts);
+    for (const other of values.root ? [] : (together ?? texts.keys())) if (!after.error && other !== file && !build(other).error) after.error = build(other, texts).error;
     const isLocal = !!server.localAt(uri, line + 1, character + 1);
     if (after.error || (isLocal && !after.bytes.equals(before.bytes))) {
       wrong.push(`${basename(file)}:${line + 1}:${character + 1}: '${word}' renamed ${newName}: ${after.error ?? "another module"}`);

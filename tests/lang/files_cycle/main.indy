@@ -1,0 +1,12 @@
+import other
+from other import take
+pub struct P
+  x: i32
+pub enum K
+  A
+  B
+pub type Id = i32
+pub const N = 2
+fn main()
+  print(take(P(3)))
+  print(other.kind(K.B))

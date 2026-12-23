@@ -1,0 +1,7 @@
+import main
+from main import P, Id
+pub fn take(p: P) -> Id => p.x * main.N + main.P(1).x
+pub fn kind(k: main.K) -> string
+  match k
+    main.K.A => "a"
+    B => "b"

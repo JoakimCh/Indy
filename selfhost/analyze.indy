@@ -96,7 +96,7 @@ pub fn Analysis.resolve(self, t: ast.Type, mod_name: string) -> Type
 fn short_of(short, name: string) -> string => if short.len > 0 then short else name
 
 pub fn analyze(program: Program) -> Analysis
-  let a = Analysis(Tables(called: program.called, known: program.known, clashes: program.clashes), entry_module: program.entry)
+  let a = Analysis(Tables(entry: program.entry, called: program.called, known: program.known, clashes: program.clashes), entry_module: program.entry)
   a.add_structs(program)
   a.add_aliases(program)
   if a.failed()

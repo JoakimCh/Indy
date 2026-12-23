@@ -1,0 +1,4 @@
+pub fn f() -> i32 => 1
+pub struct P
+  x: i32
+pub const K = 4

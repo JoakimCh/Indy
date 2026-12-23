@@ -75,6 +75,8 @@ struct Origin
 pub struct Tables
   structs: Map[string, StructInfo] = Map()
   aliases: Map[string, Type] = Map()
+  # The entry module, whose types have no module in their names.
+  entry: string = ""
   # For each file, what each module it can name is called (link.indy).
   called: Map[string, Map[string, string]] = Map[string, Map[string, string]]()
   # For each module, what a name written in it means.
@@ -109,7 +111,7 @@ pub fn Tables.full_name(self, name, mod_name: string) -> string
     # g.Point, where the file says import geo as g.
     let (module_part, rest) = name.split_once(".") ?? ("", name)
     let theirs = self.module_called(module_part, mod_name) else return name
-    return "\{theirs}.\{rest}"
+    return if theirs == self.entry then rest else "\{theirs}.\{rest}"
   if let known = self.known.find(mod_name) and let full = known.find(name)
     return full
   name

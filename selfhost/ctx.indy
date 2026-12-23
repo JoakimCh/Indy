@@ -354,20 +354,29 @@ pub fn Ctx.with_module(self, name: string) -> string
 
 pub fn visible_member(mod: ModuleInfo, name: string, ctx: Ctx, span: Span) -> Hit
   let own = mod.name == ctx.current_module
+  # What a module imports is not its own to give.
+  let of_module = fn(home: string)
+    if home != mod.name
+      err("module '\{mod.name}' has no '\{name}' of its own; it is \{home}.\{name}", span)
   if let f = mod.funcs.find(name)
+    of_module(f.module_name)
     if not f.is_pub and not own
       err("'\{mod.name}.\{name}' is private", span)
     return Hit.Func(f)
   if let c = mod.consts.find(name)
+    of_module(c.module_name)
     if not c.is_pub and not own
       err("'\{mod.name}.\{name}' is private", span)
     return Hit.Const(c)
   if let v = mod.vars.find(name)
+    of_module(v.module_name)
     if not v.is_pub and not own
       err("'\{mod.name}.\{name}' is private", span)
     return Hit.Var(v)
   if let full = mod.structs.find(name)
-    if let s = ctx.structs.find(full) and not s.is_pub and not own
-      err("'\{mod.name}.\{name}' is private", span)
+    if let s = ctx.structs.find(full)
+      of_module(s.module_name)
+      if not s.is_pub and not own
+        err("'\{mod.name}.\{name}' is private", span)
     return Hit.Struct(full)
   Hit.NoHit

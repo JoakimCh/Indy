@@ -70,12 +70,10 @@ class View {
     return this.byName.get(word) ?? [];
   }
 
-  /** What the compiler says of the uses of a word here, by place. */
+  /** What the compiler says of the uses of a word here, by place, with whose each is as an id. */
   notes(word) {
-    this.allNotes ??= this.server.notesOf(this.uri, this.text);
     const found = new Map();
-    for (const n of this.allNotes) {
-      if (n.name !== word) continue;
+    for (const n of this.uses.notesOf(this, word)) {
       const at = spot(n.line, n.col);
       if (!found.has(at)) found.set(at, []);
       found.get(at).push(n);
@@ -130,13 +128,52 @@ class Uses {
       const text = this.server.docs.get(uri) ?? this.server.textOf(this.server.files.pathOf(uri));
       made = this.server.views.get(uri);
       if (made?.text !== text) made = new View(this.server, uri, text);
-      // What the compiler says also depends on the files it imports.
-      made.allNotes = undefined;
+      made.uses = this;
       this.server.views.set(uri, made);
     } catch {
       // Not there, or not to be read: a name in it is not found.
     }
     this.views.set(uri, made);
+    return made;
+  }
+
+  /**
+   * What the compiler says of a word in a file. A program's own file says it
+   * of all the files it imports, so that is the one compiled, unless that has
+   * a mistake: then each is, to know what can be known. Tests are only
+   * compiled in their own file.
+   */
+  notesOf(view, word) {
+    const root = this.around(view.uri, false).findLast((v) => !this.all.some((o) => o !== v && o.importOf(v.uri).length)) ?? view;
+    const from = [];
+    if (root !== view) {
+      const all = this.compiled(root);
+      if (all.whole) from.push(all);
+    }
+    if (!from.length || /^test\b/m.test(view.text)) from.push(this.compiled(view));
+    return from.flatMap((c) => c.of(view.path, word));
+  }
+
+  /** What the compiler says of a file and those it imports. The server keeps it until one of their texts is another. */
+  compiled(root) {
+    const known = this.server.compiled.get(root.uri);
+    if (known && [...known.views].every((v) => this.view(v.uri) === v)) return known;
+    const { notes, whole } = this.server.notesOf(root.uri, root.text);
+    const byName = new Map();
+    for (const n of notes) {
+      const key = `${n.file ?? null} ${n.name}`;
+      if (!byName.has(key)) byName.set(key, []);
+      byName.get(key).push(n);
+    }
+    const views = new Set([root]);
+    for (const v of views) for (const im of v.imports) if (this.view(im.uri)) views.add(this.view(im.uri));
+    const made = {
+      whole,
+      views,
+      // A type as the compiler writes it is as the file it began with names it.
+      of: (path, word) => (byName.get(`${path} ${word}`) ?? []).map((n) => (n.owner ? { ...n, owner: this.typeId(root, n.owner) ?? "?" } : n)),
+    };
+    this.server.compiled.set(root.uri, made);
     return made;
   }
 
@@ -188,7 +225,7 @@ class Uses {
       // A method's symbol is where its fn is; the name is further along the line.
       const name = view.tokens(word).find((t) => t.line === s.line && t.col >= s.col);
       const owner = this.typeId(view, s.owner, s.line);
-      return { line: s.line, col: name?.col ?? s.col, kind: s.kind, owner, uri: view.uri, isInterface: this.isInterface(owner) };
+      return { line: s.line, col: name?.col ?? s.col, kind: s.kind, owner, uri: view.uri, isInterface: this.isInterface(owner), symbol: s };
     });
   }
 
@@ -217,14 +254,14 @@ class Uses {
     });
   }
 
-  /** Every place a member is written, or null for one that is not declared in these files. */
-  ofMember(word, token) {
+  /** Whose member a name is: { decls, all }, all being every member of that name nearby; or null for one not declared in these files. */
+  memberAt(word, token) {
     const { here } = this;
     const at = spot(token.line, token.col);
     const decl = this.declared(here, word).find((d) => d.line === token.line && d.col === token.col);
     const seen = here.notes(word).get(at) ?? [];
     const near = this.around(here.uri, true);
-    let owners = new Set((decl ? [decl.owner] : seen.filter((n) => n.owner).map((n) => this.typeId(here, n.owner))).filter(Boolean));
+    let owners = new Set((decl ? [decl.owner] : seen.filter((n) => n.owner).map((n) => n.owner)).filter((o) => o && o !== "?"));
     if (!owners.size) {
       // The len of an array, or of any type of the language.
       if (seen.length) return null;
@@ -234,18 +271,24 @@ class Uses {
       // Which of them it is, nobody can say.
       if (owners.size !== 1) return null;
     }
-    const allDecls = near.flatMap((v) => this.declared(v, word));
-    let decls = allDecls.filter((d) => owners.has(d.owner));
+    const all = near.flatMap((v) => this.declared(v, word));
+    let decls = all.filter((d) => owners.has(d.owner));
     // Dog().speak(), where Dog has speak as its interface gives it.
-    if (!decls.length && seen.some((n) => n.signature) && ![...owners].every((o) => fromLibrary(o, word))) decls = allDecls.filter((d) => d.isInterface);
-    if (!decls.length) return null;
+    if (!decls.length && seen.some((n) => n.signature) && ![...owners].every((o) => fromLibrary(o, word))) decls = all.filter((d) => d.isInterface);
+    return decls.length ? { decls, all, near } : null;
+  }
+
+  /** Every place a member is written, or null for one that is not declared in these files. */
+  ofMember(word, token) {
+    const member = this.memberAt(word, token);
+    if (!member) return null;
+    const { all: allDecls, near } = member;
+    let { decls } = member;
     // A method that an interface has is one name for every type that has it:
     // a type fits the interface by that name.
     const shared = decls.every((d) => d.kind === "method") && allDecls.some((d) => d.isInterface);
-    if (shared) {
-      decls = allDecls.filter((d) => d.kind === "method");
-      owners = new Set(decls.map((d) => d.owner));
-    }
+    if (shared) decls = allDecls.filter((d) => d.kind === "method");
+    const owners = new Set(decls.map((d) => d.owner));
     const files = shared ? near : this.all.filter((v) => decls.some((d) => this.around(d.uri, false).includes(v)));
     const variant = decls.some((d) => d.kind === "variant");
     // Where the compiler saw nothing (code it has not reached), a use counts
@@ -263,7 +306,7 @@ class Uses {
         const said = notes.get(place) ?? [];
         const owned = said.filter((n) => n.owner);
         if (owned.length) {
-          const whose = owned.map((n) => this.typeId(v, n.owner));
+          const whose = owned.map((n) => n.owner);
           return shared ? owned.some((n) => n.signature) && !whose.every((o) => !owners.has(o) && fromLibrary(o, word)) : whose.some((o) => owners.has(o));
         }
         if (said.length && !said.some((n) => n.signature)) return false;
@@ -315,7 +358,9 @@ class Uses {
   memberClash(found, word, name) {
     const spots = new Set(found.map((f) => `${f.uri} ${spot(f.line, f.col)}`));
     const owners = new Set(this.all.flatMap((v) => this.declared(v, word)).filter((d) => spots.has(`${d.uri} ${spot(d.line, d.col)}`)).map((d) => d.owner));
-    const taken = this.all.flatMap((v) => this.declared(v, name)).find((d) => owners.has(d.owner));
+    // What an interface asks for, any type may have.
+    const anyType = [...owners].some((o) => this.isInterface(o));
+    const taken = this.all.flatMap((v) => this.declared(v, name)).find((d) => anyType || owners.has(d.owner));
     return taken ? `${taken.owner.split(" ")[1]} already has a ${taken.kind} named '${name}', on line ${taken.line}` : null;
   }
 
@@ -365,7 +410,7 @@ class Uses {
     if (!call.afterDot) return null;
     const near = this.around(view.uri, true);
     const methods = near.flatMap((v) => v.symbols.filter((s) => s.member && s.kind === "method" && s.name === call.name).map((f) => ({ v, f, owner: this.typeId(v, f.owner, f.line) })));
-    const owners = (view.notes(call.name).get(spot(call.line, call.col)) ?? []).filter((n) => n.owner).map((n) => this.typeId(view, n.owner));
+    const owners = (view.notes(call.name).get(spot(call.line, call.col)) ?? []).filter((n) => n.owner).map((n) => n.owner);
     const own = methods.filter((m) => owners.includes(m.owner));
     // A default method belongs to its interface; where the compiler saw
     // nothing, the one method that has such a parameter.
@@ -387,35 +432,64 @@ class Uses {
 }
 
 /**
- * Where the name at a position is written: [{ uri, line, col }] (1-based), or
- * null when it is not a name that these files declare. With a new name, why
- * the name cannot have it, or "", is in the result's clash.
+ * What the name at a position is: { local, view }, { top } with its id, or
+ * { member } with its token; null when it is no name of these files.
  */
-export function usesOf(server, uri, position, newName = null) {
-  const uses = new Uses(server, uri);
+function nameAt(uses, position) {
   const { here } = uses;
-  const answer = (found, clash) => {
-    if (found && newName) found.clash = clash() ?? "";
-    return found;
-  };
   const { word, start } = wordAt(here.text, position.line, position.character);
   uses.word = word;
   const token = here.tokens(word).find((t) => t.line === position.line + 1 && t.col === start + 1);
   if (!token) return null;
   const at = spot(token.line, token.col);
   const label = uses.labeled(here, token);
-  const bound = !uses.callOf(here, token) && here.scopes.bindings.find((b) => b.at.some(([l, c]) => l === token.line && c === token.col));
-  const { view, local } = label ?? (bound ? { view: here, local: bound } : {});
-  if (local) return answer(uses.ofLocal(view, local), () => uses.localClash(view, local, newName));
+  if (label) return label;
+  const local = !uses.callOf(here, token) && here.scopes.bindings.find((b) => b.at.some(([l, c]) => l === token.line && c === token.col));
+  if (local) return { view: here, local };
   const isMember = here.memberSpots.has(at)
     || uses.declared(here, word).some((d) => d.line === token.line && d.col === token.col)
     || (!token.afterDot && here.notes(word).get(at)?.some((n) => n.field || n.variant));
   const top = isMember ? null : here.topLevel(word, token.line, here.qualifierOf(token), uses.others);
+  if (top) return { top };
+  return isMember || token.afterDot ? { member: token } : null;
+}
+
+/**
+ * Where the name at a position is declared: [{ uri, line, col, symbol }]
+ * (1-based), empty for one of the library. symbol is as the outline has it, and
+ * for a local there is binding instead.
+ */
+export function declarationOf(server, uri, position) {
+  const uses = new Uses(server, uri);
+  const found = nameAt(uses, position);
+  if (!found) return [];
+  const { local, view, top, member } = found;
+  if (local) return [{ uri: view.uri, line: local.at[0][0], col: local.at[0][1], binding: local }];
   if (top) {
-    const found = uses.ofTopLevel(top, word);
-    return answer(found, () => uses.topClash(top, found, newName));
+    const [file, name] = top.split(" ");
+    const v = uses.view(file);
+    const s = v.top.get(name);
+    const token = v.tokens(name.split(".").pop()).find((t) => t.line === s.line && t.col >= s.col);
+    return [{ uri: file, line: s.line, col: token?.col ?? s.col, symbol: s }];
   }
-  if (!isMember && !token.afterDot) return null;
-  const found = uses.ofMember(word, token);
-  return answer(found, () => uses.memberClash(found, word, newName));
+  return (uses.memberAt(uses.word, member)?.decls ?? []).map(({ uri: file, line, col, symbol }) => ({ uri: file, line, col, symbol }));
+}
+
+/**
+ * Where the name at a position is written: [{ uri, line, col }] (1-based), or
+ * null when it is not a name that these files declare. With a new name, why
+ * the name cannot have it, or "", is in the result's clash.
+ */
+export function usesOf(server, uri, position, newName = null) {
+  const uses = new Uses(server, uri);
+  const name = nameAt(uses, position);
+  if (!name) return null;
+  const { local, view, top, member } = name;
+  const answer = (found, clash) => {
+    if (found && newName) found.clash = clash() ?? "";
+    return found;
+  };
+  if (local) return answer(uses.ofLocal(view, local), () => uses.localClash(view, local, newName));
+  const found = top ? uses.ofTopLevel(top, uses.word) : uses.ofMember(uses.word, member);
+  return answer(found, () => (top ? uses.topClash(top, found, newName) : uses.memberClash(found, uses.word, newName)));
 }

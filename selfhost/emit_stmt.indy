@@ -10,8 +10,8 @@ from analyze import is_assignable, VarInfo
 from builtins import FuncInfo
 from tables import StructInfo
 from check import option_arg, enum_of, index_method, no_value_hint
-from check_expr import no_field, library_struct, private_field, private_message, all_digits, store_value_type
-from check_match import as_block, covers_or_warns, free_names, not_a_tuple
+from check_expr import no_field, library_struct, all_digits, store_value_type
+from check_match import as_block, covers_or_warns, free_names, not_a_tuple, private_field, private_message
 from rewrite import become, become_method_call, int_lit
 from suggest import did_you_mean
 from state import St, LoopInfo, TailPlan
