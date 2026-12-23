@@ -1727,6 +1727,9 @@ fn Parser.parse_let_else(self, start: i32, out: List[Stmt]) -> i32?
     block_of(part)
   if not leaves(else_block)
     return self.fail_at("the else of a let must leave: end it with return, break, continue or panic", else_at)
+  # Each nests the rest of its block one level deeper.
+  if self.let_elses.len >= MAX_NESTING
+    return self.fail_at("this is one let ... else too many: Indy allows 256 of them in a block and those around it. Split it into several functions", start)
   self.let_elses.push(LetElse(out.len, pattern, name, subject, else_block, self.span(start)))
   # The place the if let will take, once the rest of the block is known.
   out.push(Stmt.Body(else_block))

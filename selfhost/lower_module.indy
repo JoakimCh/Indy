@@ -102,8 +102,7 @@ pub fn lower_module(program: Program, ctx: Ctx, optimize, small: bool) -> Lowere
     # An inline fn is expanded where it is called. Lower it once on its own
     # anyway, so its body is checked even when unused.
     if not f.is_extern and is_inline(f, ctx) and not is_template(f)
-      let node = ctx.node_of_def(f)
-      try_work(ctx, errors, fn() => lower_function(node, ctx, tools))
+      try_work(ctx, errors, fn() => lower_function(ctx.node_of_def(f), ctx, tools), f.span)
   # Library functions (the arena and std modules) are lowered only when
   # something calls them, then the unused ones are dropped.
   let library = Map[string, FnDef]()
@@ -113,8 +112,7 @@ pub fn lower_module(program: Program, ctx: Ctx, optimize, small: bool) -> Lowere
   try_work(ctx, errors, fn() => check_pending_bounds(ctx))
   for f in program.funcs
     if not f.is_extern and not is_inline(f, ctx) and not is_library(f.module_name) and not is_template(f)
-      let node = ctx.node_of_def(f)
-      try_work(ctx, errors, fn() => lower_defined(node, ctx, tools))
+      try_work(ctx, errors, fn() => lower_defined(ctx.node_of_def(f), ctx, tools), f.span)
   lower_queued(library, ctx, tools, errors)
   try_work(ctx, errors, fn() => check_pending_bounds(ctx))
   # An exported function that takes or gives function values is exported
@@ -369,7 +367,7 @@ fn lower_queued(library: Map[string, FnDef], ctx: Ctx, tools: Tools, errors: Lis
     while ctx.pending.len > 0
       try_work(ctx, errors, fn() => check_pending_bounds(ctx))
       let next = ctx.pending.remove(0)
-      try_work(ctx, errors, fn() => lower_defined(next, ctx, tools))
+      try_work(ctx, errors, fn() => lower_defined(next, ctx, tools), next.span)
     try_work(ctx, errors, fn() => check_pending_bounds(ctx))
     if scanned >= tools.functions.len
       break
@@ -426,12 +424,18 @@ fn throw_in_instance(e: CheckError, f: FnNode, ctx: Ctx)
   rethrow(wrapped)
 
 # A mistake stops its own function, not the others: each function's first
-# error is kept, and all of them are reported together.
-fn try_work(ctx: Ctx, errors: List[CheckError], work: fn())
+# error is kept, and all of them are reported together. whole is the span of
+# the function, for one that nests deeper than the compiler can follow.
+fn try_work(ctx: Ctx, errors: List[CheckError], work: fn(), whole: Span = 0)
   let module_name = ctx.current_module
   let scope = ctx.scope
   let lowering = ctx.lowering
-  let out = attempt(fn() => run(work))
+  let out = match catch_panic(fn() => attempt(fn() => run(work)))
+    Ok(done) => done
+    Err(m)
+      if m != "too much recursion" or whole == 0
+        panic(m)
+      Err(CheckError("this function is too large to compile: hundreds of tests for null that return nest the code after them. Split it into several functions", whole))
   if let Err(e) = out
     ctx.current_module = module_name
     ctx.scope = scope

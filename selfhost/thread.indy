@@ -14,7 +14,7 @@
 from ops import *
 from ir import Ins, Func
 from cleanup import Node, Item, to_tree, flatten, inverse_compare, has_x, ends_flow, item_op, x_int
-from sink import Tree, operands_of, tree_of
+from sink import Tree, MAX_DEPTH, operands_of, tree_of
 
 # The test after a construct: `b = a` for some locals, and then T and an if.
 struct Test
@@ -81,7 +81,7 @@ fn value_before(items: List[Item], end: i32) -> (Tree, i32)?
     for _ in 0..n
       stack.pop()
     let t = tree_of(ins, kids)
-    if ins.op in [OP_LOCAL_SET, OP_DROP] or changes_memory(ins.op)
+    if t.depth > MAX_DEPTH or ins.op in [OP_LOCAL_SET, OP_DROP] or changes_memory(ins.op)
       stack.clear()
     else
       stack.push((t, from))

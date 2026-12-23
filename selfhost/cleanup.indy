@@ -854,6 +854,20 @@ fn turn_at_end(block: Node, edits: Count)
     block.targets -= 1
     edits.n += 1
 
+# How deep constructs may be for the passes that call themselves going down.
+const MAX_CONSTRUCTS = 500
+
+fn too_deep(body: List[Ins]) -> bool
+  mut open = 0
+  for ins in body
+    if ins.op in [OP_BLOCK, OP_LOOP, OP_IF]
+      open += 1
+      if open > MAX_CONSTRUCTS
+        return true
+    elif ins.op == OP_END
+      open -= 1
+  false
+
 # False when clean_arm would find nothing to change: one pass with no tree,
 # looking for what its rules need. A branch that ends the flow with code
 # after it, a block or loop no branch goes to, an if after a constant or
@@ -924,7 +938,7 @@ fn may_restructure(body: List[Ins]) -> bool
 
 # The body with its structure cleaned, or None when nothing changed.
 fn restructure(body: List[Ins]) -> List[Ins]?
-  if not may_restructure(body)
+  if not may_restructure(body) or too_deep(body)
     return null
   if let root = to_tree(body)
     let edits = Count()

@@ -266,5 +266,42 @@ for (const dir of ["", "/", "src/", "/a/b/", "C:\\a\\", "/odd\\name/"]) {
   assert(`imports next to ${main}`, output === "7", output);
 }
 
+// Functions of thousands of statements, as a program that writes programs
+// makes them: compiled right, or refused with a place.
+{
+  const lines = (n, line) => Array.from({ length: n }, (_, i) => line(i)).join("\n");
+  const n = 3000;
+  const large = {
+    "one value, updated": [`  mut a = x\n${lines(n, (i) => `  a = a * 3 + ${i}`)}\n  a`, (x) => Array.from({ length: n }).reduce((a, _, i) => (Math.imul(a, 3) + i) | 0, x)],
+    "a let of each value": [`  let a0 = x\n${lines(n, (i) => `  let a${i + 1} = a${i} * 3 + x`)}\n  a${n}`, (x) => Array.from({ length: n }).reduce((a) => (Math.imul(a, 3) + x) | 0, x)],
+    "a match on numbers": [`  match x\n${lines(n, (i) => `    ${i * 10} => ${i + 5}`)}\n    _ => 0`, (x) => (x % 10 === 0 ? x / 10 + 5 : 0)],
+    "a match on strings": [`  match "k\\{x}"\n${lines(n, (i) => `    "k${i}" => ${i + 5}`)}\n    _ => 0`, (x) => x + 5],
+    "early returns": [`${lines(n, (i) => `  if x == ${i}\n    return ${i * 7}`)}\n  0`, (x) => x * 7],
+  };
+  for (const [name, [body, expected]] of Object.entries(large)) {
+    for (const optimize of [false, true, "size"]) {
+      let got = "";
+      let want = "";
+      try {
+        const { f } = (await instantiateIndy(compile(`export fn f(x: i32) -> i32\n${body}\n`, { optimize }).bytes)).exports;
+        for (const x of [0, 7, 20, n - 1]) {
+          got += `${f(x)} `;
+          want += `${expected(x)} `;
+        }
+      } catch (error) {
+        got = error.message;
+      }
+      assert(`large function, ${name}, optimize: ${optimize}`, got === want && got, `${got}, not ${want}`);
+    }
+  }
+  let said = "";
+  try {
+    compile(`fn g(x: i32) -> i32? => x\n\nexport fn f(x: i32) -> i32\n${lines(n, (i) => `  let y${i} = g(x) else return ${i}`)}\n  0\n`);
+  } catch (error) {
+    said = error.message;
+  }
+  assert("large function, let ... else", said.startsWith("260:3: this is one let ... else too many"), said);
+}
+
 console.log(failed ? `\n${failed} failed` : "\nall host tests passed");
 process.exit(failed ? 1 : 0);
