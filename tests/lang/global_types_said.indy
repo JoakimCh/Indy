@@ -1,0 +1,25 @@
+# A global whose value says its type needs none written.
+struct P
+  x: i32
+let names = ["Ann", "Bo"]
+mut seen = Set[i32]()
+let ages = Map[string, i32]()
+mut p = P(3)
+let grid = i32[4]
+let rows = [[1, 2], [3]]
+let pairs = [("a", 1), ("b", 2)]
+let ps = [P(1), P(2)]
+global mut log = List[string]()
+let neg = [-1.5, 2.0]
+let ok = [true]
+module m
+  pub struct Q
+    s: string
+  pub let q = Q("hi")
+fn main()
+  seen.add(3)
+  ages["x"] = 1
+  p = P(p.x + 1)
+  grid[1] = 5
+  log.push("l")
+  print("\{names} \{seen} \{ages} \{p.x} \{grid} \{rows[0][1]} \{pairs[1]} \{ps[1].x} \{log} \{neg} \{ok} \{m.q.s}")

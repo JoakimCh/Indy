@@ -1,0 +1,33 @@
+const TOP = i32.MAX - 1
+const LOW: i64 = i64.MIN
+fn f(x: i32 = i32.MIN) -> i32 => x
+fn least(xs: List[i32]) -> i32
+  mut best = i32.MAX
+  for x in xs
+    best = min(best, x)
+  best
+fn main()
+  print(i32.MAX)
+  print(i32.MIN)
+  print(i64.MAX)
+  print(i64.MIN)
+  print(u32.MAX)
+  print(u32.MIN)
+  print(u64.MAX)
+  print(f64.MAX)
+  print(f64.INFINITY)
+  print(-f64.INFINITY)
+  print(f32.MAX)
+  print(f32.INFINITY)
+  print(TOP)
+  print(LOW)
+  print(f())
+  print(least([3, 2]))
+  print(least([]))
+  print(i32.MAX + 1 == i32.MIN)
+  print(u64.MAX > 5)
+  let k = 2147483647
+  match k
+    i32.MAX => print("top")
+    _ => print("no")
+  print("\{i32.MAX} \{f64.INFINITY > f64.MAX}")

@@ -347,9 +347,6 @@ fn Parser.at_shared_names(self) -> bool
 fn is_builtin_type_name(name: string) -> bool
   name in ["i32", "i64", "u32", "u64", "f32", "f64", "bool", "string", "Extern"]
 
-fn is_number_type_name(name: string) -> bool
-  name in ["i32", "i64", "u32", "u64", "f32", "f64"]
-
 fn starts_capital(name: string) -> bool => name.at(0) in ['A'..='Z']
 
 fn looks_like_type_name(name: string) -> bool
@@ -979,7 +976,7 @@ fn Parser.parse_name(self) -> Expr?
     self.advance()
     let args = self.parse_args()?
     self.expect(Kind.RPAREN, "expected )")?
-    if type_like and not is_number_type_name(name)
+    if type_like and not is_number_type(name)
       return struct_new(name, args, type_args, s)
     return self.call(Expr.Ident(name, null, s), args, type_args, s)
   if self.at(Kind.LBRACK) and type_like
@@ -992,7 +989,7 @@ fn Parser.parse_name(self) -> Expr?
     self.advance()
     let args = self.parse_args()?
     self.expect(Kind.RPAREN, "expected )")?
-    if type_like and not is_number_type_name(name)
+    if type_like and not is_number_type(name)
       return struct_new(name, args, null, s)
     return self.call(Expr.Ident(name, null, s), args, null, s)
   # assert x == 1, print "hi": these are calls, with parentheses.

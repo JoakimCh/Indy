@@ -1,0 +1,12 @@
+# m.get_or_add(k, value): what is there, or value, which is then there.
+fn main()
+  let groups = Map[i32, List[string]]()
+  for word in ["one", "two", "three", "four", "six", "seven"]
+    groups.get_or_add(word.len, []).push(word)
+  print(groups)
+  let m = Map[string, i32]()
+  print(m.get_or_add("a", 1))
+  print(m.get_or_add("a", 2))
+  m.remove("a")
+  print(m.get_or_add("a", 3))
+  print(m)

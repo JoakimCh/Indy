@@ -84,6 +84,14 @@ Number types do not convert into each other automatically. An integer literal de
 
 A literal must be a number its type has. `let n = 3000000000` is an error, since the most an `i32` holds is 2147483647: write `let n: i64 = 3000000000`, or make it a `u32`. A literal in hexadecimal, binary, or octal gives bits instead, to a signed and an unsigned type alike: `0xFFFF_FFFF` as an `i32` is `-1`, and as a `u32` it is `4294967295`.
 
+`i32.MAX` is the largest number a type holds, and `i32.MIN` the smallest. `i64`, `u32`, and `u64` have both too. `f64` and `f32` have `MAX` and `INFINITY`.
+
+```text
+mut least = i32.MAX
+for x in xs
+  least = min(least, x)
+```
+
 ### Unsigned numbers
 
 `u32` and `u64` hold the same bits as `i32` and `i64`, but count from zero, with no negative half. Use them for hashes, checksums, bit masks, and other values that are naturally unsigned.
@@ -211,7 +219,7 @@ const STEP: f64 = 1.0 / f64(W)
 
 A const can use one declared below it, or one from a module (`math.SIDE`). A const that depends on itself, divides by zero, or calls a function is an error. A global variable can start from the same kind of expression, `global mut left: i32 = N`, or from [any value](#a-module-in-the-same-file).
 
-A const can also be a tuple of such values, `const ORIGIN = (0, 0)` or `const UNIT = ("m", 1.0)`, and a tuple can hold another. A global that starts from one needs no type either: `global mut spot = (N, "start")`.
+A const can also be a tuple of such values, `const ORIGIN = (0, 0)` or `const UNIT = ("m", 1.0)`, and a tuple can hold another. A global that starts from one needs no type either: `global mut spot = (N, "start")`. Nor does one whose value says its type, as `let NAMES = ["Ann", "Bo"]`, `mut seen = Set[i32]()` or `let origin = Point(0, 0)` do; one that starts from a call does.
 
 A `const` can also be an array of numbers, each a literal or a const expression. It is part of the module, and nothing can write into it. Use it for lookup tables such as round constants or S-boxes.
 
@@ -1535,6 +1543,7 @@ A `Map` remembers the order keys were first set in. Printing it, `m.keys()`, and
 | `m.any(test)`, `m.all(test)`, `m.count(test)` | whether `test(k, v)` is true for any or every key and its value, and for how many |
 | `m.clear()` | removes every key |
 | `m.copy()` | a new `Map` with the same keys and values |
+| `m.get_or_add(k, value)` | the value for `k`; when `k` is not there, `value`, which is then there: `groups.get_or_add(key, []).push(x)` |
 | `m.update(k, start, f)` | sets the value for `k` to `f` of the value there, or of `start` when `k` is not there, and gives the new value: `counts.update(word, 0, fn(n) => n + 1)` |
 
 `for k in m` visits each key, and `for k, v in m` each key with its value, in the same order (`for k, (a, b) in m` when the values are pairs). Changing values inside the loop is fine; adding or removing keys there can make the loop skip or repeat a key.
@@ -1570,6 +1579,7 @@ for v in seen
 |---|---|
 | `s.len` | the number of values |
 | `s.add(v)` | adds `v`; `true` if it was new |
+| `s.extend(t)` | adds every value of `t` |
 | `s.has(v)` | whether `v` is there |
 | `s == other` | whether both hold the same values, in any order |
 | `s.remove(v)` | takes `v` out; `true` if it was there |

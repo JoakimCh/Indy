@@ -1,0 +1,4 @@
+fn main()
+  let a: Set[i32] = [1]
+  let b: Set[i32] = [2]
+  print(a | b)

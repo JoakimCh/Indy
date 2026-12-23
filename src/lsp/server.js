@@ -510,6 +510,10 @@ export class IndyLanguageServer {
         if (memoryLine && !known) {
           const addr = memoryLine[1] ? "i64" : "i32";
           for (const method of namedMemoryMethods(addr === "i64")) push(method, 2, `${qualifier}.${method} (${addr} addresses)`);
+        } else if (afterDot && /^[iu](32|64)$/.test(qualifier)) {
+          for (const name of ["MAX", "MIN"]) push(name, 21, `${qualifier}.${name}: ${qualifier}`);
+        } else if (afterDot && /^f(32|64)$/.test(qualifier)) {
+          for (const name of ["MAX", "INFINITY"]) push(name, 21, `${qualifier}.${name}: ${qualifier}`);
         } else if (known) {
           // Only what a value of that type has.
           const owner = ownerName(known);

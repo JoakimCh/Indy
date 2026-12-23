@@ -3,7 +3,7 @@
 #
 # The linker leaves the tree as written, so a name is resolved through the
 # map of names its module knows (link.indy).
-from ast import Span, Expr, StructDef, InterfaceMethod, Bound, in_library
+from ast import Span, Expr, StructDef, InterfaceMethod, Bound, in_library, is_number_type
 import ast
 from types import *
 from suggest import did_you_mean, foreign_type
@@ -117,9 +117,9 @@ pub fn Tables.full_name(self, name, mod_name: string) -> string
   name
 
 # The module that a name means in module mod_name. $std and the other
-# libraries have the same name everywhere.
+# libraries have the same name everywhere, and i32 is what has i32.MAX.
 pub fn Tables.module_called(self, name, mod_name: string) -> string?
-  if name.starts_with("$")
+  if name.starts_with("$") or is_number_type(name)
     return name
   let names = self.called.find(mod_name) else return null
   names.find(name)

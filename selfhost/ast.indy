@@ -296,3 +296,5 @@ pub fn stmt_span(st: Stmt) -> Span
     If(_, _, _, s), IfLet(_, _, _, _, s), While(_, _, _, _, s), For(_, _, _, _, _, s), Break(_, _, s) => s
     Continue(_, _, s), Match(_, _, s) => s
     Body(b) => b.span
+
+pub fn is_number_type(name: string) -> bool => name in ["i32", "i64", "u32", "u64", "f32", "f64"]

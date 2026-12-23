@@ -1,7 +1,9 @@
 struct P
   x: i32
 
-mut p = P(1)
+fn make() -> P => P(1)
+
+mut p = make()
 
 fn main()
   print(p.x)

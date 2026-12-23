@@ -141,6 +141,10 @@ pub fn foreign_name(name: string) -> string
     "this" => "; a method's own value is self"
     "Array", "Vec" => "; a list is List[i32](), or [1, 2].to_list()"
     "HashMap", "dict", "Dict" => "; a map is Map[string, i32]()"
+    "INT_MAX", "INT_MIN", "MAX_INT", "MIN_INT", "maxint" => "; the limits of a type are its own: i32.MAX and i32.MIN"
+    "Infinity", "INFINITY", "INF", "inf" => "; write f64.INFINITY"
+    "NaN", "NAN", "nan" => "; 0.0 / 0.0 gives NaN"
+    "List", "Set" => "; one is made with \{name}[i32](), or [1, 2] where a \{name} is expected"
     "exit" => "; panic(message) stops the program"
     _ => ""
 

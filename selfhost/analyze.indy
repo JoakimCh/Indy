@@ -108,6 +108,7 @@ pub fn analyze(program: Program) -> Analysis
   # found last, so a program's own PI takes its place.
   if not program.consts.any(fn(c) => c.global_ns and c.short_name == "PI") and not program.vars.any(fn(v) => v.global_ns and v.short_name == "PI")
     program.consts.push(ConstDef("$std.PI", null, Expr.Float("3.141592653589793", 0), 0, true, true, "$std", "PI"))
+  add_limits(program)
   let folding = ConstFolding(a, program.consts)
   a.add_consts(program, folding)
   if a.failed()
@@ -141,7 +142,30 @@ pub fn analyze(program: Program) -> Analysis
       a.global_names.consts[c.short_name] = c
   for mod_name, names in program.table
     a.modules[mod_name] = a.module_of(mod_name, names)
+  for c in a.consts.values()
+    if is_number_type(c.module_name)
+      if not a.modules.has(c.module_name)
+        a.modules[c.module_name] = ModuleInfo(c.module_name)
+      a.modules[c.module_name].consts[c.short_name] = c
   a
+
+# i32.MAX and the other limits of the number types, as the consts of a module
+# named for the type.
+fn add_limits(program: Program)
+  let add = fn(ty, name: string, value: Expr) => program.consts.push(ConstDef("\{ty}.\{name}", ast.Type.Named(ty, [], 0), value, 0, true, false, ty, name))
+  let int = fn(value: i64) => Expr.Int(value, "", 0)
+  add("i32", "MIN", Expr.Unary("-", int(2147483648), 0))
+  add("i32", "MAX", int(2147483647))
+  add("i64", "MIN", Expr.Unary("-", int(1 << 63), 0))
+  add("i64", "MAX", int(9223372036854775807))
+  add("u32", "MIN", int(0))
+  add("u32", "MAX", int(4294967295))
+  add("u64", "MIN", int(0))
+  add("u64", "MAX", int(-1))
+  add("f32", "MAX", Expr.Float("3.4028234663852886e38", 0))
+  add("f32", "INFINITY", Expr.Float("Infinity", 0))
+  add("f64", "MAX", Expr.Float("1.7976931348623157e308", 0))
+  add("f64", "INFINITY", Expr.Float("Infinity", 0))
 
 fn Analysis.add_structs(self, program: Program)
   let structs = self.tables.structs
@@ -386,7 +410,7 @@ fn Analysis.const_table(self, init: Expr, annotated: Type?, span: Span) -> Const
       return ConstTable(Type.I32, Type.I32, [])
     element = self.type_of_const_init(elements[0], null)
   if not is_numeric(element)
-    self.fail("const arrays hold number literals, not \{type_name(element)}", span)
+    self.fail("const arrays hold number literals, not \{type_name(element)}; let at the top of a file holds any array", span)
   if elements.len > 10000
     self.fail("const arrays are limited to 10000 elements", span)
   let values = List[Literal]()
@@ -508,8 +532,40 @@ fn tuple_of_consts(v: VarDef, folding: ConstFolding) -> Type?
     return folded.ty
   null
 
+# The type that an expression says by how it is written, as in
+# let names = ["Ann", "Bo"] and mut seen = Set[i32](); null when it does not.
+fn Analysis.said_type(self, e: Expr, module_name: string, span: Span) -> ast.Type?
+  let named = fn(name: string) => ast.Type.Named(name, [], span)
+  match e
+    Int(_, _, _) => named("i32")
+    Float(_, _) => named("f64")
+    Bool(_, _) => named("bool")
+    Str(_, _) => named("string")
+    Unary("-", inner, _) if inner is Int or inner is Float => self.said_type(inner, module_name, span)
+    ArrayNew(element, _, _) => ast.Type.Array(element, span)
+    ArrayLit(elements, _)
+      if elements.len == 0
+        return null
+      let first = self.said_type(elements[0], module_name, span) else return null
+      for other in elements
+        if self.said_type(other, module_name, span) != first
+          return null
+      ast.Type.Array(first, span)
+    TupleLit(elements, _)
+      let types = List[ast.Type]()
+      for v in elements
+        let t = self.said_type(v, module_name, span) else return null
+        types.push(t)
+      ast.Type.Tuple(types, span)
+    StructNew(name, _, type_args, _, _, _)
+      if let args = type_args
+        return ast.Type.Named(name, args, span)
+      if self.tables.structs.has(self.tables.full_name(name, module_name)) then named(name) else null
+    _ => null
+
 struct Runtime
   inferred: List[Type?] = List[Type?]()
+  said: List[ast.Type?] = List[ast.Type?]()
   init: List[bool] = []
 
 # A global that does not start from a const expression starts at zero or
@@ -520,6 +576,7 @@ fn Analysis.runtime_inits(self, program: Program, folding: ConstFolding) -> Runt
   mut count = 0
   for v in program.vars
     r.inferred.push(null)
+    r.said.push(null)
     r.init.push(false)
   for i, v in program.vars
     if self.failed()
@@ -532,6 +589,8 @@ fn Analysis.runtime_inits(self, program: Program, folding: ConstFolding) -> Runt
     if v.ty == null
       r.inferred[i] = tuple_of_consts(v, folding)
       if r.inferred[i] == null
+        r.said[i] = self.said_type(v.init, v.module_name, v.span)
+      if r.inferred[i] == null and r.said[i] == null
         let short = short_of(v.short_name, v.name)
         self.fail("write the type of '\{short}', which starts from a computed value: \{if v.fixed then "let" else "mut"} \{short}: Type = ...", v.span)
         return r
@@ -991,7 +1050,7 @@ fn Analysis.add_vars(self, program: Program, folding: ConstFolding, runtime: Run
   for i, v in program.vars
     if self.failed()
       return
-    let annotated = if let t = v.ty then self.resolve(t, v.module_name) else runtime.inferred[i]
+    let annotated = if let t = v.ty then self.resolve(t, v.module_name) elif let t = runtime.said[i] then self.resolve(t, v.module_name) else runtime.inferred[i]
     mut folded: (Folded, Expr)? = null
     if not runtime.init[i]
       folded = folding.fold(v.init, annotated, v.module_name, false)
