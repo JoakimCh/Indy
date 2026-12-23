@@ -260,6 +260,9 @@ pub fn storage_stride(storage: string) -> i32
 # convert one to the other.
 pub fn conversion_hint(from, to: Type) -> string
   let list = list_of(to)
+  let element = if let Array(e, _) = from then type_name(e) else list_of(from)
+  if element.len > 0 and to is Struct and type_name(to) == "Set[\{element}]"
+    return ". Make it a Set with .to_set()"
   if let Array(element, _) = from and list.len > 0
     if type_name(element) == list
       return ". Make it a List with .to_list()"

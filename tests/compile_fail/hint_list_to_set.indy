@@ -1,0 +1,4 @@
+fn main()
+  let s: Set[i32] = [1]
+  let xs = [2, 3].to_list()
+  s.extend(xs)

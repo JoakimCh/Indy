@@ -1639,7 +1639,7 @@ fn Env.check_func_call(self, expr: Node, template: FuncInfo, receiver: Node?, ex
     if not is_assignable(rt, want)
       err("self expects \{type_name(want)}, got \{type_name(rt)}", expr.span)
   if args.len != f.params.len - offset
-    let radix = if name.contains("parse_") and args.len == 1 then "; it reads 0x, 0b and 0o by themselves: (\"0x\" + text).parse_i32()" else ""
+    let radix = if name.contains("parse_") and args.len == 1 then "; it reads 0x, 0b and 0o by themselves: (\"0x\" + text).parse_i32()" elif name == "$std.string_find" and args.len == 2 then "; s.find_from(part, i) starts at i" else ""
     err("\{name} expects \{f.params.len - offset} args, got \{args.len}\{radix}", expr.span)
   if let spec = f.simd
     if spec.lane

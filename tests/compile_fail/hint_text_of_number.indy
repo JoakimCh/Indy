@@ -1,0 +1,2 @@
+fn main()
+  print(string.from_char(65))
