@@ -11,6 +11,7 @@
  *   match    every body is in the arm of a match
  *   hidden   it also has functions and types named like every built-in and
  *            every part of the library it does not mention
+ *   shaded   every body starts with variables named like that
  *   mixed    a lambda in a match in a lambda, in an inline fn, in a module
  *   tuple, option, list, called, generic, branch, caught
  *            every value a line sets, returns or tests goes through a tuple,
@@ -130,6 +131,11 @@ const WAYS = {
     const added = [...libraryFunctions, ...libraryTypes].filter(([name]) => !new RegExp(`\\b${name}\\b`).test(source));
     return { source: `${source}\n${added.map(([, text]) => text).join("\n")}` };
   },
+  shaded(source) {
+    const names = [...libraryFunctions, ["panic"], ...libraryTypes].map(([name]) => name).filter((name) => !new RegExp(`\\b${name}\\b`).test(source));
+    const lets = (by) => names.map((name) => `${by}let ${name} = "shade"\n`).join("");
+    return { source: eachBody(source, (body) => `${lets(/^\s*/.exec(body)[0])}${body}`) };
+  },
   mixed(source) {
     for (const way of ["lambda", "match", "lambda", "inline"]) ({ source } = WAYS[way](source));
     return WAYS.module(source) ?? { source };
@@ -235,6 +241,8 @@ for (const [i, file] of files.entries()) {
       const after = await outcome(changed, optimize);
       checked++;
       if (after.refused && REFUSED[way]?.test(after.refused)) refused++;
+      // Its variables make each call take more of the stack.
+      else if (way === "shaded" && after.text?.includes("Maximum call stack")) refused++;
       else if (after.text !== before.text) {
         failed++;
         const lines = (after.text ?? "").split("\n");

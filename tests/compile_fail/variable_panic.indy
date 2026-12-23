@@ -1,0 +1,8 @@
+fn h(o: i32?) -> i32
+  let panic = fn(x: i32) => print(x)
+  if o == null
+    panic(2)
+  o + 1
+
+fn main()
+  print(h(null))

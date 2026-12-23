@@ -348,8 +348,8 @@ pub fn Ctx.lookup(self, name: string) -> Hit
   Hit.NoHit
 
 # What the built-in called name goes by here: a program may have a function
-# of that name.
-pub fn Ctx.builtin_name(self, name: string) -> string
+# or a variable of that name.
+pub fn Env.builtin_name(self, name: string) -> string
   if let Func(f) = self.lookup(name) and f.builtin.len > 0 then name else "$builtin.\{name}"
 
 # The module called name, unless a local hides it.

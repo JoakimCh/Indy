@@ -1193,7 +1193,7 @@ fn emit_wide_assert_eq(stmt: Node, st: St, cx: Cx) -> bool
   message.list.push(text_part(", got "))
   message.list.push(interp_part(ident_at(names[0], span)))
   let panic_call = make(K.Call, span)
-  panic_call.a = ident_at("panic", span)
+  panic_call.a = ident_at(st.env.builtin_name("panic"), span)
   panic_call.list.push(message)
   let panic_stmt = make(K.ExprStmt, span)
   panic_stmt.a = panic_call
