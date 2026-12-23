@@ -185,6 +185,8 @@ pub struct Ctx
   # The reads of a mut that a lambda kept elsewhere may change at any call, by
   # node id: a test for null says nothing of what comes after it.
   shared_reads: Set[i32] = Set()
+  # The assignments known to give a T or not (narrow.indy).
+  settled: List[Node] = []
   # What names turned out to be, for editors, when they asked.
   notes: List[Note]? = null
   # What compiles but is likely a mistake, each said once.

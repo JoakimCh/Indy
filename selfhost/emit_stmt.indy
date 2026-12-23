@@ -710,7 +710,7 @@ fn emit_assign(stmt: Node, st: St, cx: Cx)
   let env = st.env
   if stmt.asked and stmt.target().kind == K.Ident
     # Before the value is made a T?, where one is wanted.
-    env.gives_value(stmt)
+    env.check_given(stmt)
   let ctx = st.ctx
   let tools = st.tools
   let body = st.body

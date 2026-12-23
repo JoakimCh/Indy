@@ -154,11 +154,84 @@ fn t11_run()
 fn t12_run()
   mut n: i32? = null
   n = 5
-  print(n)
+  print(n ?? 1)
   if n == null
     n = 7
-    print(n)
-  print(n)
+    print(n + 0)
+  print(n + 1)
+
+# In a loop, a value given further down counts too.
+fn loop_max_f(first: i32?, xs: List[i32]) -> i32
+  mut best = first
+  if best == null
+    best = 0
+  for x in xs
+    if x > best
+      best = x
+    let y = x * 2
+    if y > 10
+      best = best + y
+  best
+
+fn loop_max_run()
+  print([loop_max_f(null, [1, 5, 3]), loop_max_f(4, [1, 7]), loop_max_f(9, [])])
+
+fn loop_later_f(first: i32?) -> i32
+  mut best = first
+  if best == null
+    best = 0
+  for i in 0..3
+    print(best + 1)
+    let z = i * 2
+    best = z
+  1
+
+fn loop_later_run()
+  print(loop_later_f(null))
+
+fn loop_chain_f(a0: i32?, b0: i32?, c: i32?) -> i32
+  mut a = a0
+  mut b = b0
+  if a == null or b == null
+    return -1
+  mut sum = 0
+  for i in 0..4
+    sum += a * 10 + b
+    a = b + i
+    b = a
+  sum
+
+fn loop_chain_run()
+  print([loop_chain_f(1, 2, 3), loop_chain_f(null, 1, 1)])
+
+fn loop_while_f(n0: i32?) -> i32
+  mut n = n0
+  mut steps = 0
+  if n == null
+    n = 27
+  while n != 1
+    n = if n % 2 == 0 then n / 2 else n * 3 + 1
+    steps += 1
+  steps
+
+fn loop_while_run()
+  print([loop_while_f(null), loop_while_f(6)])
+
+fn loop_deep_f(n0: i32?) -> i32
+  mut n = n0
+  if n == null
+    n = 1
+  for a in 0..2
+    for b in 0..2
+      for c in 0..2
+        for d in 0..2
+          n = n + d
+          if (if a == b then n != null else n == null)
+            n += 1
+  n
+
+fn loop_deep_run()
+  print([loop_deep_f(null), loop_deep_f(6)])
 
 fn main()
   t0_run()
@@ -174,3 +247,8 @@ fn main()
   t10_run()
   t11_run()
   t12_run()
+  loop_max_run()
+  loop_later_run()
+  loop_chain_run()
+  loop_while_run()
+  loop_deep_run()

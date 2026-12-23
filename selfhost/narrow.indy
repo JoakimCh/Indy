@@ -5,7 +5,7 @@
 from node import Node, K, clone_tree
 from check import option_arg
 from flow import mark_known
-from ctx import Ctx, Env, attempt
+from ctx import Ctx, Env, attempt, err
 from types import Type, type_equals
 
 # Finds the names in a body that a lambda kept in a variable, a field or a
@@ -127,14 +127,25 @@ fn Env.maybe_missing(self, n: Node, m: string, t: Type, tested: Set[string]) -> 
       return true
     if self.maybe_missing(p, m, t, tested)
       return true
-  if n.kind == K.Let and n.ty == null and n.name != m and let first = n.a and let Ok(given) = attempt(fn() => self.type_of(clone_tree(first)))
-    if let names = n.names
-      if let Tuple(elements) = given
-        for i in 0..min(names.len, elements.len)
-          self.types[names[i]] = elements[i]
-    else
-      self.types[n.name] = if n.name in tested then option_arg(given, self.ctx) ?? given else given
+  if n.kind == K.Let and n.ty == null and n.name != m
+    self.declare_early(n)
+    if n.names == null and n.name in tested and let inner = option_arg(self.types.find(n.name), self.ctx)
+      self.types[n.name] = inner
   false
+
+# Gives the names of a let their types, before the code around it is checked.
+# One whose type cannot be told yet has none.
+fn Env.declare_early(self, n: Node)
+  let given = attempt(fn() => if let ty = n.ty then self.ctx.resolve(ty) else self.type_of(clone_tree(n.init())))
+  if let names = n.names
+    for i, name in names
+      self.types.remove(name)
+      if let Ok(Tuple(elements)) = given and i < elements.len
+        self.types[name] = elements[i]
+  else
+    self.types.remove(n.name)
+    if let Ok(t) = given
+      self.types[n.name] = t
 
 # Whether a value, or its part at when it is a tuple, is a T? and not a T.
 # Where it cannot be told, since the value uses a name declared further on,
@@ -157,13 +168,41 @@ pub fn Env.gives_value(self, set: Node) -> bool
   if let known = set.gives
     return known
   let t = option_arg(self.types.find(set.target().name), self.ctx) else return false
-  let notes = self.ctx.notes
-  self.ctx.notes = null
-  let given = attempt(fn() => self.type_of(clone_tree(set.right()), t))
-  self.ctx.notes = notes
-  let yes = if let Ok(g) = given then type_equals(g, t) else false
+  # n = n + 1 in a loop gives one if n is one: taken to be so while it is
+  # looked at. When it turns out not to be, so does what rested on it.
+  set.gives = true
+  let from = self.ctx.settled.len
+  let yes = self.gives_one(set, t)
+  if not yes
+    while self.ctx.settled.len > from
+      self.ctx.settled.pop().gives = null
+  self.ctx.settled.push(set)
   set.gives = yes
   yes
+
+fn Env.gives_one(self, set: Node, t: Type) -> bool
+  let notes = self.ctx.notes
+  self.ctx.notes = null
+  let types = self.types
+  if set.needs != null
+    self.types = types.copy()
+    for n in set.needs ?? []
+      self.declare_early(n)
+  let given = attempt(fn() => self.type_of(clone_tree(set.right()), t))
+  self.types = types
+  self.ctx.notes = notes
+  if let Ok(g) = given then type_equals(g, t) else false
+
+# Where an assignment is compiled: code further up, at the start of a loop
+# around it, may have asked what it gives when its names were not known yet.
+pub fn Env.check_given(self, set: Node)
+  let name = set.target().name
+  # Compiled before, when its value was made a T?.
+  if set.implicit
+    return
+  set.implicit = true
+  if self.gives_value(set) and let t = option_arg(self.types.find(name), self.ctx) and not self.gives_one(set, t)
+    err("'\{name}' is taken to be there where the loop starts again, but this may be null", set.span)
 
 fn has_null(n: Node) -> bool => is_null(n) or parts(n).any(has_null)
 

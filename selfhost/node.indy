@@ -148,7 +148,8 @@ pub struct Node
   over_map: bool = false
   # a match made from x in [...] (membership),
   membership: bool = false
-  # an argument named for its place (implicit), arguments filled in,
+  # an argument named for its place, or an assignment check_given has seen
+  # (implicit), arguments filled in,
   # a generic function passed as a value,
   implicit: bool = false
   args_filled: bool = false
@@ -156,7 +157,8 @@ pub struct Node
   # A read of a T? that is surely there (flow.indy). On a Member, a Let and
   # an Update: that the name in it is.
   there: bool = false
-  # The assignments that must give a T for that, not a T?.
+  # The assignments that must give a T for that, not a T?. On an Assign: the
+  # lets before it in the loops around it.
   needs: List[Node]? = null
   # An assignment some name's needs may have, and whether it gives a T, once
   # that is settled.

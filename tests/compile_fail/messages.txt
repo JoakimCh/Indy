@@ -905,3 +905,45 @@ fn f(k: i32) -> i32
 
 fn main()
   print(f(1))
+=== 6:16: operator + type mismatch: i32? and i32. It might be missing: x ?? other gives another value then, and if let takes it out
+fn f(first: i32?, x: i32) -> i32
+  mut best = first
+  if best == null
+    best = 0
+  for i in 0..3
+    print(best + 1)
+    if i < 5
+      let x: i32? = null
+      best = x
+  1
+
+fn main()
+  print(f(null, 1))
+=== 8:14: operator * type mismatch: i32? and i32. It might be missing: x ?? other gives another value then, and if let takes it out
+fn f(a0: i32?, b0: i32?, c: i32?) -> i32
+  mut a = a0
+  mut b = b0
+  if a == null or b == null
+    return -1
+  mut sum = 0
+  for i in 0..4
+    sum += a * 10 + b
+    a = b
+    b = c
+  sum
+
+fn main()
+  print([f(1, 2, 3), f(null, 1, 1)])
+=== 8:7: 'best' is taken to be there where the loop starts again, but this may be null
+fn f(first: i32?, x: i32, ys: List[i32?]) -> i32
+  mut best = first
+  if best == null
+    best = x
+  for i in 0..3
+    print(best + 1)
+    for x in ys
+      best = x
+  1
+
+fn main()
+  print(f(null, 1, [null]))

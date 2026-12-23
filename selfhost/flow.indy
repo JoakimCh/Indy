@@ -47,6 +47,8 @@ struct Loop
   label: string
   out: State
   back: State
+  # How many lets are in scope around it.
+  lets: i32
 
 struct Flow
   # Reads a lambda kept elsewhere may change (narrow.indy).
@@ -59,12 +61,17 @@ struct Flow
   # What each declaration in scope hid, to be put back where its block ends.
   hidden: List[(string, i32)]
   loops: List[Loop]
+  # The lets in scope.
+  lets: List[Node]
   next: i32
   now: State
 
 fn dead_end() -> State => State(Bits([]), true)
 
 fn State.copy(self) -> State => State(self.known.copy(), self.dead, self.gone.copy(), self.needs.copy())
+
+# How many assignments what is known rests on.
+fn State.rests(self) -> i32 => self.needs.values().map(.len).sum()
 
 fn State.forget(self, id: i32)
   self.known.remove(id)
@@ -102,7 +109,7 @@ pub fn mark_known(body: Node, shared: Set[i32])
     return
   let changed = Set[string]()
   find_changed(body, changed)
-  let flow = Flow(shared, tested, changed, Map(), [], [], 0, State(Bits([]), false))
+  let flow = Flow(shared, tested, changed, Map(), [], [], [], 0, State(Bits([]), false))
   # Parameters, and names of the code around body.
   for name in tested
     flow.declare(name)
@@ -160,8 +167,11 @@ fn Flow.stop(self)
 # Runs f, and forgets the names it declared.
 fn Flow.scoped(self, f: fn())
   let before = self.hidden.len
+  let lets = self.lets.len
   f()
   self.leave(before)
+  while self.lets.len > lets
+    self.lets.pop()
 
 fn Flow.visit_all(self, ns: List[Node])
   for n in ns
@@ -202,6 +212,7 @@ fn Flow.visit(self, n: Node)
     Block => self.scoped(fn() => self.visit_all(n.list))
     Let
       self.visit_parts(n)
+      self.lets.push(n)
       self.declare(n.name)
       for name in n.names ?? []
         self.declare(name)
@@ -300,6 +311,8 @@ fn Flow.forget_given(self, n: Node)
       self.now.known.add(id)
       self.now.needs[id] = [n]
       n.asked = true
+      if self.loops.len > 0
+        n.needs = self.lets[self.loops[0].lets..]
 
 fn Flow.loop_of(self, label: string) -> Loop?
   if label.len == 0 then self.loops.last() else self.loops.reversed().find(fn(l) => l.label == label)
@@ -385,13 +398,13 @@ fn Flow.visit_loop(self, n: Node)
   let before = self.hidden.len
   if n.kind == K.For
     self.visit_parts(n.left())
-  if self.loops.len >= 3
+  if self.loops.len >= 5
     let changed = Set[string]()
     find_changed(n, changed)
     self.forget(changed)
   mut start = self.now.copy()
   while true
-    let loop = Loop(n.text, dead_end(), dead_end())
+    let loop = Loop(n.text, dead_end(), dead_end(), self.lets.len)
     self.now = start.copy()
     self.loops.push(loop)
     mut no = self.now.copy()
@@ -408,14 +421,9 @@ fn Flow.visit_loop(self, n: Node)
     self.loops.pop()
     self.leave(before)
     let again = join(start, join(loop.back, self.now))
-    # What an assignment further down gives is not known where a turn starts.
-    for id, nodes in again.needs.copy()
-      let before_it = start.needs.get_or(id, [])
-      if nodes.any(fn(n) => not before_it.any(fn(x) => x.id == n.id))
-        again.forget(id)
     if n.kind == K.For
       no = again
-    if again.dead or again.known.words == start.known.words
+    if again.dead or (again.known.words == start.known.words and again.rests() == start.rests())
       self.now = join(no, loop.out)
       return
     start = again
