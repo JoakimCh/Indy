@@ -431,14 +431,17 @@ pub fn lex_from(source: string, first_line, first_col: i32, fragment: bool, name
         indents.push(spaces)
         t.push(Kind.INDENT, line, 1, i64(spaces), line_at, i)
       else
+        mut resumed = false
         while spaces < indents.last()
           indents.pop()
           t.push(Kind.DEDENT, line, 1, i64(indents.last()), line_at, i)
           if delims.len > 0 and delims.last() < 0 and indents.last() <= -delims.last() - 1
             # Back at the line that opened the block: the ( or [ around it resumes.
             delims.pop()
+            resumed = true
             break
-        if spaces != indents.last()
+        # The ) after a block may stand anywhere before the block's lines.
+        if spaces != indents.last() and not (resumed and src[i] in [')', ']'])
           return t.fail("inconsistent indentation", line, 1)
       at_line_start = false
 

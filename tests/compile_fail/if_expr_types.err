@@ -1,1 +1,1 @@
-branches give different types: i32 and string
+2:24: this branch should give i32, but its value is string

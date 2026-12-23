@@ -366,7 +366,7 @@ pub fn emit_update(stmt: Node, env: Env, st: St)
   let target = stmt.target()
   if target.kind == K.Index
     let obj_t = env.type_of(target.object())
-    if kind_name(obj_t) == "struct" and enum_of(obj_t, ctx) == null
+    if kind_name(obj_t) == "struct"
       emit_index_update(stmt, obj_t, env, st)
       return
   let place = bind_place(target, env, st)
@@ -743,7 +743,7 @@ fn emit_assign(stmt: Node, st: St, cx: Cx)
     let obj_t = st.ty(target.object())
     if is_nullable(obj_t)
       err("index through nullable requires if let or ??. Unwrap it or provide a fallback before indexing.", stmt.span)
-    if kind_name(obj_t) == "struct" and enum_of(obj_t, ctx) == null
+    if kind_name(obj_t) == "struct"
       # xs[i] = v is xs.set(i, v).
       if index_method(obj_t, "set", ctx) == null
         err("\{type_name(obj_t)} has no set method, so xs[i] = v cannot store into it", stmt.span)

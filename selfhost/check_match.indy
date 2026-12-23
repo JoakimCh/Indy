@@ -841,6 +841,8 @@ pub fn Env.unify_branches(self, all: List[Node], expected: Type?, span: Span, ar
       result = t
       continue
     if not is_assignable(t, result)
+      if expected != null
+        err("this branch should give \{type_name(result)}, but its value is \{type_name(t)}\{conversion_hint(t, result)}", span_or(e.span, span))
       err("branches give different types: \{type_name(result)} and \{type_name(t)}\{conversion_hint(t, result)}", span_or(e.span, span))
   result
 

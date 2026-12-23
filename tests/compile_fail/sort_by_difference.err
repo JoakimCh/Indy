@@ -1,0 +1,1 @@
+3:57: this branch should give bool, but its value is i32. A comparison gives a bool: x != 0, or a < b

@@ -358,8 +358,6 @@ fn fits_method(m: FuncInfo?, params: List[Type], ret: Type) -> bool
 pub fn key_methods(t: Type, ctx: Ctx) -> bool
   if t is not Struct
     return false
-  if enum_of(t, ctx) != null
-    return false
   let hash = find_method(t, "hash", ctx, 0)
   let eq = find_method(t, "eq", ctx, 0)
   if not (fits_method(hash, [], Type.I32) and fits_method(eq, [t], Type.Bool))
@@ -416,8 +414,6 @@ pub fn check_bounds(bounds: List[ast.Bound]?, params: List[string], args: List[T
 # method, if the struct has it.
 pub fn index_method(t: Type, name: string, ctx: Ctx) -> FuncInfo?
   if t is not Struct
-    return null
-  if enum_of(t, ctx) != null
     return null
   find_method(t, name, ctx, 0)
 

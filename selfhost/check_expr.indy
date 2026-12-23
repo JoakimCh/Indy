@@ -1382,7 +1382,7 @@ fn Env.check_index_expr(self, expr: Node, expected: Type?) -> Type
     View(storage, _), Slice(storage, _) => return storage_value_type(storage)
     Str => return Type.I32
     _ => pass
-  if is_struct and enum_of(obj_t, ctx) == null
+  if is_struct
     if index_method(obj_t, "get", ctx) == null
       err("\{type_name(obj_t)} has no get method, so it cannot be indexed", expr.span)
     become_method_call(expr, obj, "get", [expr.index()])

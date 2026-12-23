@@ -268,6 +268,8 @@ pub fn conversion_hint(from, to: Type) -> string
     return ". Make it a List with .to_list()"
   if let Array(element, _) = to and list_of(from) == type_name(element)
     return ". Make it an array with .to_array()"
+  if to == Type.Bool and is_numeric(from)
+    return ". A comparison gives a bool: x != 0, or a < b"
   if to == Type.Str and is_numeric(from)
     return if from == Type.I32 then ". str(n) gives a number as text, and chr(c) a character" else ". str(x) gives it as text"
   if not is_numeric(from) or not is_numeric(to) or kind_name(from) == kind_name(to)
