@@ -87,6 +87,8 @@ pub struct Scopes
   params_of: List[Owned] = []
   # Every name in the code, whatever it names.
   seen: Set[string] = Set()
+  # The variants of the file's enums.
+  variants: Set[string] = Set()
 
 fn place(line, col: i32) -> i64 => i64(line) << 32 | i64(col)
 
@@ -344,10 +346,14 @@ fn Scopes.pattern(self, p: Pattern, mark: i32)
     Bind(name, s), IfLet(name, s) => self.bind_or_join(name, s, mark)
     Is(name, _) => self.see(name)
     Between(lo, hi, _, _)
-      self.pattern(lo, mark)
-      self.pattern(hi, mark)
+      self.range_end(lo)
+      self.range_end(hi)
     Variant(name, bindings, sub, s)
       self.see(name)
+      # n => ... takes any value and names it. (The enum may be one of another
+      # file, with a variant n, so nothing is said when no one reads it.)
+      if bindings == null and name.at(0).is_lower() and not name.contains(".") and not self.variants.has(name)
+        self.bind_or_join(name, s, mark, Role.Other)
       if let names = bindings
         for i in 0..names.len
           let inner: Pattern? = if let subs = sub and i < subs.len then subs[i] else null
@@ -357,12 +363,17 @@ fn Scopes.pattern(self, p: Pattern, mark: i32)
             self.bind_or_join(names[i], s, mark)
     _ => return
 
-fn Scopes.bind_or_join(self, name: string, s: Span, mark: i32)
+# An end of a range is a number or a const, and names nothing.
+fn Scopes.range_end(self, p: Pattern)
+  if let Variant(name, _, _, _) = p
+    self.see(name)
+
+fn Scopes.bind_or_join(self, name: string, s: Span, mark: i32, role: Role = Role.Part)
   for i in mark..self.live.len
     if self.live[i].name == name and self.live[i].kind == "local"
       self.live[i].at.push(self.find(name, s))
       return
-  self.bind(name, "local", s, Role.Part)
+  self.bind(name, "local", s, role)
 
 fn Scopes.arms(self, arms: List[Arm], end: i32)
   for i in 0..arms.len
@@ -558,7 +569,15 @@ fn starts_of(items: Items, out: List[i32])
     out.push(span_line(m.span))
     starts_of(m.items, out)
 
+fn Scopes.add_variants(self, items: Items)
+  for s in items.structs
+    for v in s.variants ?? []
+      self.variants.add(v.name)
+  for m in items.modules
+    self.add_variants(m.items)
+
 pub fn Scopes.items(self, items: Items, starts: List[i32], last: i32)
+  self.add_variants(items)
   for f in items.funcs
     if not f.made
       self.item_from(f.span, starts, last)

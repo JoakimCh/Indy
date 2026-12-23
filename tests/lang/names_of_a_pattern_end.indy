@@ -32,3 +32,11 @@ fn main()
   match (1, 2)
     (a, t) => print(a + t)
   print(t + "!")
+  mut n = 10
+  match n + 1
+    0 => print(n)
+    n if n > 20 => print("big \{n}")
+    n
+      print(n + 1)
+  n += 5
+  print(n)
