@@ -185,6 +185,8 @@ pub struct Ctx
   # The reads of a mut that a lambda kept elsewhere may change at any call, by
   # node id: a test for null says nothing of what comes after it.
   shared_reads: Set[i32] = Set()
+  # Whether a function has a name that starts with a capital, once known.
+  capital_functions: bool? = null
   # The assignments known to give a T or not (narrow.indy).
   settled: List[Node] = []
   # What names turned out to be, for editors, when they asked.
@@ -251,7 +253,7 @@ pub fn Ctx.node_of(self, info: FuncInfo) -> FnNode?
   if let n = self.nodes.find(info.name)
     return n
   if let def = info.node
-    let n = fn_node_of(def)
+    let n = self.make_node(def)
     self.nodes[info.name] = n
     return n
   null
@@ -260,9 +262,38 @@ pub fn Ctx.node_of(self, info: FuncInfo) -> FnNode?
 pub fn Ctx.node_of_def(self, f: FnDef) -> FnNode
   if let n = self.nodes.find(f.name)
     return n
-  let n = fn_node_of(f)
+  let n = self.make_node(f)
   self.nodes[f.name] = n
   n
+
+# F(x) parses as a new struct because a capitalized name usually is a type.
+# Where F is a function it is a call, and is made one before anything looks
+# at the code.
+fn Ctx.make_node(self, f: FnDef) -> FnNode
+  let node = fn_node_of(f)
+  if self.capital_functions == null
+    self.capital_functions = self.funcs.values().any(fn(g) => if let def = g.node and def.short_name.len > 0 then def.short_name.at(0) in ['A'..='Z'] else false)
+  if self.capital_functions ?? false
+    let outer = self.current_module
+    self.current_module = f.module_name
+    self.settle_calls(node.body)
+    for p in node.params
+      self.settle_calls(p)
+    self.current_module = outer
+  node
+
+fn Ctx.settle_calls(self, n: Node)
+  if n.kind == K.StructNew and n.a == null and self.lookup(n.name) is Func
+    let callee = make(K.Ident, n.span)
+    callee.name = n.name
+    n.kind = K.Call
+    n.a = callee
+  for part in [n.a, n.b, n.c]
+    if part != null
+      self.settle_calls(part)
+  for xs in [n.list, n.list2]
+    for x in xs
+      self.settle_calls(x)
 
 # The type a type as written means here.
 pub fn Ctx.resolve(self, t: ast.Type) -> Type => self.resolve_in(t, self.scope)
@@ -331,7 +362,7 @@ pub fn Ctx.lookup(self, name: string) -> Hit
       return Hit.Var(v)
     if let f = m.funcs.find(name)
       return Hit.Func(f)
-    if let s = m.structs.find(name)
+    if let s = m.structs.find(name) ?? self.alias_of(m, name)
       return Hit.Struct(s)
   # The library does not see what a program makes global.
   let library = self.current_module.starts_with("$")
@@ -357,6 +388,10 @@ pub fn Ctx.lookup(self, name: string) -> Hit
     if let hidden = self.funcs.find("$builtin.\{name}")
       return Hit.Func(hidden)
   Hit.NoHit
+
+# The struct or enum that name is another name of in m: type V = Point.
+pub fn Ctx.alias_of(self, m: ModuleInfo, name: string) -> string?
+  if let full = m.aliases.find(name) and let Struct(s) = self.tables.aliases.find(full) ?? Type.Void then Some(s) else null
 
 # What the built-in called name goes by here: a program may have a function
 # or a variable of that name.
@@ -385,6 +420,12 @@ pub fn Ctx.import_hint(self, name: string) -> string
 # A name as written, g.Point or Point, with its module's own name: geo.Point.
 pub fn Ctx.with_module(self, name: string) -> string
   if name.contains(".") then self.tables.full_name(name, self.current_module) else name
+
+# The type a pattern names, by its full name: what an alias stands for.
+pub fn Ctx.pattern_type(self, name: string) -> string
+  let full = self.with_module(name)
+  let own = if name.contains(".") then Some(full) elif let m = self.current_mod() then m.aliases.find(name) else null
+  if let alias = own and let Struct(s) = self.tables.aliases.find(alias) ?? Type.Void then s else full
 
 # What visible_member did not find, as an error.
 pub fn no_member(mod: ModuleInfo, name: string, ctx: Ctx, span: Span)
@@ -431,4 +472,6 @@ pub fn visible_member(mod: ModuleInfo, name: string, ctx: Ctx, span: Span) -> Hi
       if not s.is_pub and not own
         err("'\{mod.name}.\{name}' is private", span)
     return Hit.Struct(full)
+  if let s = ctx.alias_of(mod, name)
+    return Hit.Struct(s)
   Hit.NoHit

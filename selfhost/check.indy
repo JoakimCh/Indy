@@ -80,12 +80,13 @@ pub fn written_field_names(fields: List[FieldDef]) -> List[string]
     out.push(f.name)
   out
 
-# Whether a capitalized name, which reads as a type, is a value here.
+# Whether a capitalized name, which reads as a type, is a value or a function here.
 pub fn Env.capital_value(self, name: string) -> bool
   if self.ctx.is_type_name(name)
     return false
   match self.lookup(name)
     Local, Const(_), Var(_) => true
+    Func(f) => f.builtin.len == 0
     _ => false
 
 # K[i] parses as "new array of K" because a capitalized name usually is a
@@ -610,15 +611,6 @@ pub fn can_stringify(t: Type, ctx: Ctx, seen: Set[string]) -> bool
         return false
   true
 
-# Where methods of a type are registered: a struct's name, or a built-in type's.
-pub fn method_key(t: Type) -> string
-  match t
-    Struct(name), Enum(name) => name
-    I32, I64, U32, U64, F32, F64, Bool => kind_name(t)
-    Str => "string"
-    Array(element, _) => if element == Type.Str then "string[]" else ""
-    _ => ""
-
 # A method of a type: a struct's own, a built-in type's, or one made from a
 # generic struct's.
 pub fn find_method(t: Type, name: string, ctx: Ctx, span: Span) -> FuncInfo?
@@ -767,6 +759,9 @@ pub fn Env.variant_ref(self, expr: Node) -> VariantRef?
   let variant = find_variant(def, expr.name)
   if variant == null
     no_variant(def, expr.name, variant_names(def), expr.span)
+  # For editors: whose variant C.Red is, where C is another name of its enum.
+  if ctx.notes != null and obj.name != def.short_name
+    ctx.note(Note(expr.span, expr.name, owner: type_name(Type.Struct(struct_name)), role: "variant"))
   VariantRef(struct_name, def, variant)
 
 # Variants of Option and Result that can be written without the enum's name.

@@ -1,0 +1,9 @@
+[0, 4, 5]
+(1, 2, 3, 7)
+Point(a: 9, b: 2)
+[one 2, a 3]
+(Some(3), None)
+(Box(v: 4), 4, 8)
+{Ann: 30}
+([Point(a: 1, b: 2), Point(a: 5, b: 5)], 13)
+ab

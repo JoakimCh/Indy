@@ -1043,12 +1043,12 @@ fn Parser.parse_name(self) -> Expr?
     if type_like and not is_number_type(name)
       return struct_new(name, args, type_args, s)
     return self.call(Expr.Ident(name, null, s), args, type_args, s)
-  if self.at(Kind.LBRACK) and names_type(name)
-    return self.parse_subscript(Expr.Ident(name, null, s), Type.Named(name, [], s), s)
   if self.at(Kind.LBRACK)
     # largest[i32]: a generic function, its types given, as a value.
-    if let types = self.try_type_list()
+    if not is_builtin_type_name(name) and let types = self.try_type_list()
       return Expr.Ident(name, types, s)
+    if names_type(name)
+      return self.parse_subscript(Expr.Ident(name, null, s), Type.Named(name, [], s), s)
   if self.at(Kind.LPAREN)
     self.advance()
     let args = self.parse_args()?

@@ -2,7 +2,7 @@
  * A capital changes nothing. TABLE[i] is read as a type is, a new array of
  * TABLE, until TABLE is known to be a variable, so a part of the compiler that
  * looks at the syntax alone misses it. This gives the variables of every test
- * program a capital and expects the same code.
+ * program a capital, and then its functions, and expects the same code.
  */
 import { readFileSync, readdirSync } from "node:fs";
 import { compile } from "../src/indy.js";
@@ -58,14 +58,26 @@ function mapNames(src, name) {
 /** The code without the names in it: only those may differ. */
 const bare = (wat) => wat.replace(/\$[^\s()]*/g, "$");
 
-let compared = 0;
-const wrong = [];
-for (const file of readdirSync(DIR).filter((f) => f.endsWith(".indy"))) {
-  const src = readFileSync(new URL(file, DIR), "utf8");
-  if (/^from |^import .*"\.|^module /m.test(src)) continue;
+/** The names of variables in src, and those of functions that nothing else there is called. */
+const variables = (src) => {
   const names = new Set([...src.matchAll(/^ +(?:let|mut) ([a-z]\w*)\b(?! *,? *\w+\()/gm)].map((m) => m[1]));
   // A name that is also a function, a field or a parameter stays as it is.
   for (const m of src.matchAll(/\bfn (\w+)|[(,] *(?:mut )?(\w+):|^  (\w+(?:, \w+)*):|^(?:let|mut|memory\w*) (\w+)/gm)) for (const n of (m[1] ?? m[2] ?? m[3] ?? m[4]).split(", ")) names.delete(n);
+  return names;
+};
+const functions = (src) => {
+  const names = new Set([...src.matchAll(/^(?:pub )?(?:inline )?fn ([a-z]\w*)[[(]/gm)].map((m) => m[1]));
+  names.delete("main");
+  for (const n of names) if (new RegExp(`\\.${n}\\b|\\b${n}(?:, \\w+)*:|(?:let|mut|for|by) \\(?(?:\\w+, )*${n}\\b|(?<!fn )\\b${n}\\[[A-Za-z]`).test(src)) names.delete(n);
+  return names;
+};
+
+let compared = 0;
+const wrong = [];
+for (const file of readdirSync(DIR).filter((f) => f.endsWith(".indy"))) for (const kind of [variables, functions]) {
+  const src = readFileSync(new URL(file, DIR), "utf8");
+  if (/^from |^import .*"\.|^module /m.test(src)) continue;
+  const names = kind(src);
   for (const n of NOT_NAMES) names.delete(n);
   // In a pattern a capital means a const or a variant, so such a name keeps its small letter.
   let seen;

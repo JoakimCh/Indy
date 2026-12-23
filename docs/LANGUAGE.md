@@ -158,10 +158,18 @@ There is no separate 8-bit or 16-bit number type. Byte-sized data lives in linea
 ```text
 type Id = i32
 type Scores = i32[]
+type Ages = Map[string, i32]
 
-fn user(id: Id)
-  print(id)
+fn main()
+  let id: Id = 7
+  let ages = Ages()
+  ages["Ann"] = 30
+  print((id, ages))
 ```
+
+The other name of a struct or an enum also makes values, stands in patterns, and takes methods, as the type's own name does.
+
+Within a file, a type, a function, a const, and a global cannot share a name.
 
 ## let, mut, and const
 

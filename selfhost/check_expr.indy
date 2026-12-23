@@ -1206,12 +1206,13 @@ fn Env.check_struct_new(self, expr: Node, expected: Type?) -> Type
   # module's.
   let named = if let m = mod then m.structs.has(expr.name) else true
   let own = named or ctx.current_module == ctx.entry_module or expr.name.contains(".") or expr.name.contains("[")
-  let found_opt = (if own then ctx.structs.find(name) else null) ?? ctx.structs.find("$std.\{name}")
+  let other = if let m = mod and expr.type_args == null then ctx.alias_of(m, expr.name) else null
+  let found_opt = (if own then ctx.structs.find(name) else null) ?? ctx.structs.find(other ?? "$std.\{name}")
   if found_opt == null and std_variant_owner(expr.name).len > 0 and self.lookup(expr.name) == Hit.NoHit
     # Some(3): a variant of Option, written alone.
     become_method_call(expr, ident(self.owner_of_bare(name), expr.span), name, expr.list)
     return self.type_of(expr, expected)
-  if found_opt == null and expr.a == null and (self.capital_value(expr.name) or self.lookup(expr.name) is Func)
+  if found_opt == null and expr.a == null and self.capital_value(expr.name)
     # F(x) or HANDLERS[i](x), where the name is a value or a function: a call.
     expr.kind = K.Call
     expr.a = ident(expr.name, expr.span)
@@ -1369,7 +1370,7 @@ fn Env.check_field_at(self, expr: Node, expected: Type?) -> Type
   let t = self.type_of(expr.object())
   let wanted = expr.text
   let def: StructInfo? = if let Struct(n) = t then ctx.structs.find(n) else null
-  let named = if let d = def then d.is_called(ctx.with_module(wanted)) else false
+  let named = if let d = def then d.is_called(ctx.pattern_type(wanted)) else false
   if let d = def and d.variants != null
     if let inner = option_arg(t, ctx) and wanted not in ["Some", "None"]
       err("let cannot take apart \{type_name(t)}, which may be missing: if let it = ... gives the \{type_name(inner)} when there is one, and let \{wanted}(...) = it takes that apart", expr.span)
@@ -1858,8 +1859,13 @@ fn Env.check_binary(self, expr: Node, expected: Type?) -> Type
       let name = "$orundefined"
       let span = expr.span
       let whole = expected != null and (if of_result != null then result_arg(expected, ctx) else option_arg(expected, ctx)) != null
-      let right_hint: Type? = if whole then expected else inner
-      let right_type = self.type_of(expr.right(), right_hint)
+      mut right_hint: Type? = if whole then expected else inner
+      let right = expr.right()
+      # b may be an if or a match with a T? in its branches.
+      if not whole and right.kind in [K.IfExpr, K.MatchExpr] and attempt(fn() => self.type_of(clone_tree(right), inner)) is Err
+        if let Ok(t) = attempt(fn() => self.type_of(clone_tree(right), left_type)) and type_equals(t, left_type)
+          right_hint = left_type
+      let right_type = self.type_of(right, right_hint)
       # On an i32?? a, an i32? b is a fallback for the i32? inside a.
       let keep_some = (if of_result != null then result_arg(right_type, ctx) else option_arg(right_type, ctx)) != null and not type_equals(right_type, inner)
       let keep = if keep_some then call(std_variant(tag, span), [ident(name, span)], span) else ident(name, span)

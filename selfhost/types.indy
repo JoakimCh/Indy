@@ -360,3 +360,12 @@ pub fn literal_misfit(magnitude: i64, written: string, t: Type, negative: bool) 
     return "\{shown} is less than the least \{type_name(t)}, -\{top}\{if wide then "" else "; for a bigger range make it an i64: let n: i64 = \{shown}"}"
   let instead = if wide then "make it a u64" else "make it an i64 or a u32, as in let n: i64 = \{shown}"
   "\{shown} is more than the most an \{type_name(t)} holds, \{top - 1}; \{instead}, or write its bits in hex"
+
+# Where methods of a type are registered: a struct's name, or a built-in type's.
+pub fn method_key(t: Type) -> string
+  match t
+    Struct(name), Enum(name) => name
+    I32, I64, U32, U64, F32, F64, Bool => kind_name(t)
+    Str => "string"
+    Array(element, _) => if element == Type.Str then "string[]" else ""
+    _ => ""

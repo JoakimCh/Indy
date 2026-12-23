@@ -1,0 +1,22 @@
+# The value after ?? may be an if or a match whose branches may be missing.
+fn pick(a, b, c: i32?, k: bool) -> i32?
+  let x = a ?? (if k then b else c)
+  x
+
+fn pick_match(a, b, c: i32?, k: bool) -> i32?
+  let x = a ?? match k
+    true => b
+    false => c
+  x
+
+fn sure(a, b, c: i32?, k: bool) -> i32
+  let x = a ?? (if k then b else c) ?? 9
+  let y = a ?? (if k then 1 else 2)
+  x + y
+
+fn main()
+  for f in [pick, pick_match]
+    print([f(null, 1, 2, true), f(null, 1, null, false), f(5, 1, 3, false)])
+  print([sure(null, 1, 2, true), sure(null, 1, null, false), sure(5, 1, 3, false)])
+  # The characters around the letters and digits are none.
+  print(["0x5@", "0x5`", "0x5{", "0x5/", "0x5:", "0xaF"].map(fn(s) => s.parse_i32() is Ok))

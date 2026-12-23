@@ -1,4 +1,4 @@
-=== 1:8: duplicate global 'A'
+=== 2:8: there is a const 'A' already: give this global another name
 global const A = 1
 global mut A = 2
 fn main()
@@ -968,3 +968,36 @@ let G = FOO[i64](3)
 
 fn main()
   print(G)
+=== 4:1: there is an enum 'Foo' already: give this function another name
+enum Foo
+  A
+  B
+fn Foo(x: i32) -> i32 => x
+fn main()
+  print(Foo(3))
+  print(Foo.A)
+=== 2:1: there is a const 'Foo' already: give this function another name
+const Foo = 3
+fn Foo(x: i32) -> i32 => x
+fn main()
+  print(Foo(3))
+=== 2:1: there is a const 'foo' already: give this global another name
+const foo = 3
+let foo: i32 = 3
+fn main()
+  print(foo)
+=== 2:1: there is a type 'Foo' already: give this function another name
+type Foo = i32
+fn Foo() -> i32 => 3
+fn main()
+  print(Foo())
+=== 2:1: i32[] cannot have methods of a program's own
+type A = i32[]
+fn A.total(self) -> i32 => 3
+fn main()
+  print([1].total())
+=== 2:1: type 'B' is made of itself: a struct can hold itself, a type cannot
+type A = List[B]
+type B = A?
+fn main()
+  print(1)

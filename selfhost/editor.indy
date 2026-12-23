@@ -101,13 +101,21 @@ fn Outline.add(self, name, kind: string, owner: string?, detail, doc: string, sp
   let own = if let o = owner then ",\"owner\":" + json_string(o) else ""
   self.out.push("{\"name\":\{json_string(name)},\"kind\":\"\{kind}\"\{own},\"detail\":\{json_string(detail)},\"doc\":\{json_string(doc)},\"line\":\{max(span_line(span), 1)},\"col\":\{max(span_col(span), 1)},\"pub\":\{shown},\"member\":\{member}}")
 
+# The type that methods of written are for: Point with type V = Point.
+fn owner_named(written: string, items: Items) -> string
+  mut name = written
+  for a in items.aliases.reversed()
+    if a.name == name
+      name = type_text(a.ty)
+  name
+
 fn Outline.items(self, items: Items, pre: string)
   for f in items.funcs
     if f.test_name != null or f.made
       continue
     let short = last_part(f.name)
     let method = f.method_of != null
-    self.add(if method then short else pre + short, if method then "method" else "function", f.method_of, fn_signature(f), self.comment(f.span), f.span, f.is_pub, method)
+    self.add(if method then short else pre + short, if method then "method" else "function", if let written = f.method_of then owner_named(written, items) else null, fn_signature(f), self.comment(f.span), f.span, f.is_pub, method)
   for s in items.structs
     let short = s.name
     self.add(pre + short, struct_kind(s), null, struct_signature(s), self.comment(s.span), s.span, s.is_pub, false)

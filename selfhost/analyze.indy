@@ -5,7 +5,7 @@ import ast
 from types import (
   Type, type_name, type_equals, is_int, is_numeric, is_wide, literal_misfit, is_vector,
   wasm_kind, unwrap_nullable, as_nullable, is_ref_type, repr_type, null_rep_inner,
-  conversion_hint,
+  conversion_hint, method_key,
 )
 from tables import Tables, StructInfo, FieldInfo, VariantInfo, layout_enum, is_storage, named_view
 from const_fold import Folder, Folded, literal_node, float_value
@@ -99,6 +99,9 @@ fn short_of(short, name: string) -> string => if short.len > 0 then short else n
 
 pub fn analyze(program: Program) -> Analysis
   let a = Analysis(Tables(entry: program.entry, called: program.called, known: program.known, clashes: program.clashes), entry_module: program.entry)
+  a.reject_shared_names(program)
+  if a.failed()
+    return a
   a.add_structs(program)
   a.add_aliases(program)
   if a.failed()
@@ -169,6 +172,32 @@ fn add_limits(program: Program)
   add("f64", "MAX", Expr.Float("1.7976931348623157e308", 0))
   add("f64", "INFINITY", Expr.Float("Infinity", 0))
 
+# A function, a const, a global or a type of one module with the name of one
+# of another kind would hide it.
+fn Analysis.reject_shared_names(self, program: Program)
+  let seen = Map[(string, string), (string, Span)]()
+  let add = fn(kind, module_name, name: string, span: Span)
+    if module_name.starts_with("$") or name.len == 0 or self.failed()
+      return
+    let (other, at) = seen.get_or_add((module_name, name), (kind, span))
+    if other != kind
+      # The error is at the one further down.
+      let (first, second) = if at > span then (kind, other) else (other, kind)
+      self.fail("there is \{a_kind(first)} '\{name}' already: give this \{second} another name", max(at, span))
+  for s in program.structs
+    add(if s.variants != null then "enum" elif s.methods != null then "interface" else "struct", s.module_name, s.short_name, s.span)
+  for t in program.aliases
+    add("type", t.module_name, t.short_name, t.span)
+  for c in program.consts
+    add("const", c.module_name, c.short_name, c.span)
+  for v in program.vars
+    add("global", v.module_name, v.short_name, v.span)
+  for f in program.funcs
+    if f.method_of == null
+      add("function", f.module_name, f.short_name, f.span)
+
+fn a_kind(kind: string) -> string => (if kind.at(0) in ['a', 'e', 'i'] then "an " else "a ") + kind
+
 fn Analysis.add_structs(self, program: Program)
   let structs = self.tables.structs
   for s in program.structs
@@ -232,14 +261,34 @@ fn Analysis.add_structs(self, program: Program)
     structs[s.name] = info
 
 fn Analysis.add_aliases(self, program: Program)
+  let waiting = Map[string, TypeAlias]()
   for al in program.aliases
-    if self.failed()
-      return
-    if self.tables.aliases.has(al.name) or self.tables.structs.has(al.name)
+    if waiting.has(al.name) or self.tables.structs.has(al.name)
       self.fail("duplicate type '\{al.name}'", al.span)
-    # Resolved with the aliases so far: no forward references.
-    let t = self.resolve(al.ty, al.module_name)
-    self.tables.aliases[al.name] = t
+      return
+    waiting[al.name] = al
+  for al in program.aliases
+    self.add_alias(al, waiting, Set())
+
+# Those that al names first, wherever they stand. begun: those that wait for
+# this one.
+fn Analysis.add_alias(self, al: TypeAlias, waiting: Map[string, TypeAlias], begun: Set[string])
+  if self.failed() or not waiting.remove(al.name)
+    return
+  begun.add(al.name)
+  each_type(al.ty, fn(t: ast.Type)
+    if let Named(name, _, _) = t
+      let full = self.tables.full_name(name, al.module_name)
+      if begun.has(full)
+        self.fail("type '\{al.short_name}' is made of itself: a struct can hold itself, a type cannot", al.span)
+      if let other = waiting.find(full)
+        self.add_alias(other, waiting, begun)
+  )
+  begun.remove(al.name)
+  if self.failed()
+    return
+  let t = self.resolve(al.ty, al.module_name)
+  self.tables.aliases[al.name] = t
 
 fn Analysis.resolve_fields(self)
   # Instances made along the way (a field of type List[Item]) resolve
@@ -897,7 +946,7 @@ fn Analysis.add_generics(self, program: Program)
     if f.owner_params != null or f.method_of != null
       # fn Stack[T].push, or fn Parser.fail[T]: a method of a plain struct
       # with type parameters of its own.
-      let owner_name = f.method_of ?? ""
+      let owner_name = self.method_owner(f.method_of ?? "", f.span)
       let owner = self.tables.structs.find(owner_name)
       if owner == null
         if let t = f.params.first().ty
@@ -1005,7 +1054,8 @@ fn Analysis.add_function(self, f: FnDef)
         let key = if owner == "strings" then "string[]" else owner
         self.method_table(key)[label[owner.len + 1..]] = info
         break
-  if let owner = f.method_of
+  if let written = f.method_of
+    let owner = self.method_owner(written, f.span)
     let table = self.method_table(owner)
     if table.has(label)
       self.fail("duplicate method '\{owner}.\{label}'", f.span)
@@ -1016,6 +1066,14 @@ fn Analysis.add_function(self, f: FnDef)
     if is_reserved_global(label)
       self.fail("'\{label}' is reserved", f.span)
     self.global_names.funcs[label] = info
+
+# The type a method is for: with type V = Point, fn V.len(self) is Point's.
+fn Analysis.method_owner(self, written: string, span: Span) -> string
+  let t = self.tables.aliases.find(written) else return written
+  let key = method_key(t)
+  if key.len == 0 or key.ends_with("[]")
+    self.fail("\{type_name(t)} cannot have methods of a program's own", span)
+  key
 
 fn Analysis.method_table(self, owner: string) -> Map[string, FuncInfo]
   if let t = self.methods.find(owner)

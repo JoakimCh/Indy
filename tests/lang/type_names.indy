@@ -1,0 +1,56 @@
+# Another name of a struct or an enum makes, matches and extends it as its
+# own name does.
+enum Color
+  Red
+  Blue(x: i32)
+
+struct Point
+  a, b: i32
+
+struct Box[T]
+  v: T
+
+type C = Color
+type V = Point
+type O = Option[i32]
+type IB = Box[i32]
+type Ages = Map[string, i32]
+type Path = List[V]
+type Text = string
+
+fn V.sum(self) -> i32 => self.a + self.b
+
+fn IB.twice(self) -> i32 => self.v * 2
+
+fn Path.total(self) -> i32 => self.map(fn(p) => p.sum()).sum()
+
+fn Text.half(self) -> string => self[..self.len / 2]
+
+fn number(c: C) -> i32
+  match c
+    C.Red => 0
+    C.Blue(x) => x
+
+fn say(p: V) -> string
+  match p
+    V(1, b) => "one \{b}"
+    V(a, _) => "a \{a}"
+
+fn main()
+  print([number(C.Red), number(C.Blue(4)), number(Color.Blue(5))])
+  let v = V(1, 2)
+  let V(a, b) = v
+  print((a, b, v.sum(), Point(3, 4).sum()))
+  print(V(..v, a: 9))
+  print([say(v), say(V(b: 3, a: 3))])
+  print((O.Some(3), O.None))
+  let box = IB(4)
+  let IB(inner) = box
+  print((box, inner, box.twice()))
+  let ages = Ages()
+  ages["Ann"] = 30
+  print(ages)
+  let path: Path = [v]
+  path.push(V(5, 5))
+  print((path, path.total()))
+  print("abcd".half())
