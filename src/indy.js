@@ -150,6 +150,8 @@ async function resolveSource(urlOrSource, options) {
   }
 
   const s = String(urlOrSource);
+  // A program has lines; a URL is one.
+  if (/[\r\n]/.test(s.trim())) return s;
   const looksLikeIndyFile = /\.indy(\?|#|$)/i.test(s);
   const looksLikeUrl =
     /^(https?:|file:)/i.test(s) ||

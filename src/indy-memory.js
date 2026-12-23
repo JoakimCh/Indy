@@ -36,7 +36,7 @@ export function memViews(exportsOrMemory) {
       return memory.buffer.byteLength;
     },
     pages() {
-      return memory.buffer.byteLength >> 16;
+      return memory.buffer.byteLength / 65536;
     },
   };
   return views.refresh();

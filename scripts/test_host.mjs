@@ -4,7 +4,8 @@
  *   node scripts/test_host.mjs
  */
 
-import { compile, instantiateIndy, runMain } from "../src/indy.js";
+import { Indy, clearIndyCache, compile, instantiateIndy, instantiateWasm, loadIndy, loadWasm, runMain } from "../src/indy.js";
+import { createSharedMemory } from "../src/indy-runtime.js";
 import { createImports, COMPILE_OPTIONS } from "../src/host.js";
 import { memViews } from "../src/indy-memory.js";
 
@@ -308,6 +309,84 @@ for (const dir of ["", "/", "src/", "/a/b/", "C:\\a\\", "/odd\\name/"]) {
   }
   assert("large function, tests for null", nulls.startsWith("5:3: this block has more than 256 tests for null"), nulls);
   assert("large function, let ... else", said.startsWith("260:3: this is one let ... else too many"), said);
+}
+
+// Indy`...`, Indy(source), loadIndy and loadWasm, as a page uses them.
+{
+  const source = "mut n = 0\n\nexport fn next() -> i32\n  n += 1\n  n\n\nfn main()\n  print(n)\n";
+  const said = [];
+  const print = (line) => said.push(line);
+  const tagged = await Indy`export fn twice(x: i32) -> i32 => x * ${2}
+export fn text() -> string => "a\\n\\{1 + 1}"`;
+  assert("Indy as a template", tagged.twice(4) === 8 && tagged.text() === "a\n2", tagged.text());
+  const app = await Indy(source, { print });
+  app.next();
+  app.next();
+  app.runMain();
+  assert("Indy(source)", said.join() === "2", said.join());
+  assert("the same source and options give the same module", (await Indy(source, { print })) === app);
+  assert("fresh: another module", (await Indy(source, { print, fresh: true })).next() === 1);
+  clearIndyCache();
+  assert("another after clearIndyCache", (await Indy(source, { print })).next() === 1);
+
+  const wasm = compile(source, { file: "app.indy" });
+  const failing = compile('export fn go(n: i32) -> i32\n  if n > 1\n    panic("no")\n  n\n', { file: "bad.indy" });
+  const asked = [];
+  const files = {
+    "/app.indy": source,
+    "/app.wasm": wasm.bytes,
+    "/app.json": JSON.stringify({ neededEnv: wasm.neededEnv }),
+    "/alone.wasm": wasm.bytes,
+    "/bad.wasm": failing.bytes,
+    "/bad.wasm.map": JSON.stringify(failing.sourceMap),
+  };
+  const fetch = async (url) => {
+    asked.push(url);
+    return Object.hasOwn(files, url) ? new Response(files[url]) : new Response("", { status: 404 });
+  };
+  const failure = async (work) => {
+    try {
+      await work();
+      return "";
+    } catch (error) {
+      return error.message;
+    }
+  };
+  assert("loadIndy of a file", (await loadIndy("/app.indy", { fetch, print })).next() === 2, "the module Indy(source) made");
+  assert("loadIndy of a source that ends as a file name does", (await loadIndy("fn one() -> i32 => 1\nexport fn two() -> i32 => one() + 1\n# from two.indy", { fetch })).two() === 2);
+  assert("loadIndy of a missing file", (await failure(() => loadIndy("/none.indy", { fetch }))) === "loadIndy: failed to load /none.indy (404)");
+  said.length = 0;
+  for (const url of ["/app.wasm", "/alone.wasm"]) {
+    const mod = await loadWasm(url, { fetch, print });
+    mod.next();
+    mod.runMain();
+    assert(`loadWasm of ${url}`, said.pop() === "1" && mod.neededEnv.join() === wasm.neededEnv.join() && mod.url === url, mod.neededEnv);
+  }
+  assert("loadWasm asks for the .json beside it", asked.includes("/app.json") && asked.includes("/alone.json"));
+  assert("loadWasm of a missing file", (await failure(() => loadWasm("/none.wasm", { fetch }))) === "loadWasm: failed /none.wasm (404)");
+  const bad = await loadWasm("/bad.wasm", { fetch });
+  let thrown;
+  try {
+    bad.go(2);
+  } catch (error) {
+    thrown = error;
+  }
+  const real = globalThis.fetch;
+  globalThis.fetch = fetch;
+  assert("explainError fetches the source map", (await bad.explainError(thrown)) === "panic: no at bad.indy:3", await bad.explainError(thrown));
+  globalThis.fetch = real;
+}
+
+// Two modules over the same shared memories, given by name.
+{
+  const { bytes } = compile("memory 1..2 shared\nmemory counts 1..2 shared\n\nexport fn put(n: i32)\n  store_i32(0, n)\n  counts.store_i32(4, n + 1)\n\nexport fn sum() -> i32 => load_i32(0) + counts.load_i32(4)\n");
+  const memory = createSharedMemory(bytes, "memory");
+  const counts = createSharedMemory(bytes, "memory.counts");
+  const [a, b] = [await instantiateWasm(bytes, { memory, memories: { counts } }), await instantiateWasm(bytes, { memory, memories: { counts } })];
+  a.put(20);
+  assert("two modules share the memories given", b.sum() === 41 && memViews(memory).u32[0] === 20 && memViews(memory).pages() === 1, b.sum());
+  const alone = await instantiateWasm(bytes, { memory });
+  assert("one not given is new", alone.sum() === 20, alone.sum());
 }
 
 console.log(failed ? `\n${failed} failed` : "\nall host tests passed");
