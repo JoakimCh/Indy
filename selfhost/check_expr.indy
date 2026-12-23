@@ -661,9 +661,7 @@ fn Env.target_of(self, expr: Node) -> Target
       let t = if self.surely_there(callee) then self.type_of(callee) else self.types[callee.name]
       if func_like(t, ctx)
         return closure_target(t, callee)
-      let at = self.declaration_of(callee.name)
-      let where = if at != 0 then " at \{span_line(at)}:\{span_col(at)}" else ""
-      err("'\{callee.name}' is not callable. A local binding declared\{where} has this name.", callee.span)
+      err("'\{callee.name}' is \{type_name(t)} here, not a function", callee.span)
     Var(v)
       if func_like(v.ty, ctx)
         return closure_target(v.ty, callee)

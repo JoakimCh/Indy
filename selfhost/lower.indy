@@ -82,12 +82,8 @@ pub fn lower_function_once(f: FnNode, ctx: Ctx, tools: Tools, boxed_names, lambd
   ctx.expr_types = Map[i32, Map[string, Type]]()
   if ctx.main_memory != null
     warn_stale(f.body, ctx)
-  let env = Env(ctx, null, Map(), fn(name) => 0)
+  let env = Env(ctx, null, Map())
   let st = St(ctx, tools, env)
-  # Where a local was declared, for a message about it.
-  env.declaration_of = fn(name: string) -> Span
-    let Some(i) = st.local_index.find(name) else return 0
-    if i < st.locals.len then st.locals[i].span else 0
   # A tuple parameter is one Wasm parameter per value, as a tuple local is.
   let param_types = List[Type]()
   for i, p in f.params

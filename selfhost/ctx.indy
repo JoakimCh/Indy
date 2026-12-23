@@ -133,16 +133,12 @@ pub struct Env
   ctx: Ctx
   return_type: Type?
   types: Map[string, Type]
-  # Where a local was declared, or 0.
-  declaration_of: fn(string) -> Span
   # The variables around the lambda whose code this is, which it did not
   # capture.
   outer: List[string] = []
 
 pub fn Env.with_types(self, return_type: Type?, types: Map[string, Type]) -> Env
-  Env(self.ctx, return_type, types, self.declaration_of, self.outer)
-
-pub fn no_declaration(name: string) -> Span => 0
+  Env(self.ctx, return_type, types, self.outer)
 
 pub struct Ctx
   an: Analysis

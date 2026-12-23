@@ -6,7 +6,7 @@ from types import Type, wasm_kind
 from ins import Code
 from ir import Ins, Func, Local, Import
 from node import Node
-from ctx import Ctx, Env, FnNode, no_declaration
+from ctx import Ctx, Env, FnNode
 from analyze import ConstInfo, ConstTable
 from memories import TABLES_MEMORY
 from heaps import Heaps
@@ -99,7 +99,7 @@ pub fn Tools.helper(self, name: string, params: List[Type], ret: Type, sig_key: 
   if self.generated.has(name)
     return name
   self.generated.add(name)
-  let h = St(self.ctx, self, Env(self.ctx, null, Map(), no_declaration))
+  let h = St(self.ctx, self, Env(self.ctx, null, Map()))
   for i, t in params
     h.locals.push(LocalInfo("p\{i}", t, false, 0))
   let f = Func(name, params, ret, sig_key: sig_key, opaque: opaque)

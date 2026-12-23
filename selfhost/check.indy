@@ -260,7 +260,7 @@ pub fn in_struct_scope[T](def: StructInfo, ctx: Ctx, f: fn(Env) -> T) -> T
 fn in_module[T](name: string, ctx: Ctx, f: fn(Env) -> T) -> T
   let saved_module = ctx.current_module
   ctx.current_module = if name.len > 0 then name else ctx.entry_module
-  let result = attempt(fn() => f(Env(ctx, null, Map(), fn(name: string) => 0)))
+  let result = attempt(fn() => f(Env(ctx, null, Map())))
   ctx.current_module = saved_module
   if let Err(e) = result
     rethrow(e)
