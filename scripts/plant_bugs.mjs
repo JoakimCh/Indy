@@ -155,8 +155,9 @@ if (isMainThread) {
   }
   for (const dir of ["lang", "compile_fail"]) {
     for (const name of readdirSync(join(root, "tests", dir))) {
-      const file = join(root, "tests", dir, name);
-      if (name.endsWith(".indy")) sources.push({ name: `${dir}/${name}`, source: read(file), options: { file, readFile: read } });
+      // A program of several files is a folder with its main.indy.
+      const file = join(root, "tests", dir, name, name.startsWith("files_") ? "main.indy" : "");
+      if (file.endsWith(".indy")) sources.push({ name: `${dir}/${name}`, source: read(file), options: { file, readFile: read } });
     }
   }
   // What a compiler makes of a program: a module, or an error.
