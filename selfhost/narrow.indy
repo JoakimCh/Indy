@@ -451,7 +451,7 @@ pub fn Env.narrow_chain(self, n: Node) -> bool
   let yes = n.list[0].b ?? n.list[0].c else return false
   let no = n.list[1].b ?? n.list[1].c else return false
   let by = self.inside_name(stmts_of(yes), Some(rest), found.name)
-  if by .len == 0
+  if by.len == 0
     return false
   into_match(n, n.kind, found.name, by, Some(rest), yes, no)
   true
@@ -463,7 +463,7 @@ fn Env.narrow_branches(self, n: Node, kind: K, yes, no: Node) -> bool
     if let found = self.null_test(tests[0])
       let inside = if found.there then yes else no
       let by = self.inside_name(stmts_of(inside), null, found.name)
-      if by .len == 0
+      if by.len == 0
         return false
       into_match(n, kind, found.name, by, null, inside, if found.there then no else yes)
       return true
@@ -474,7 +474,7 @@ fn Env.narrow_branches(self, n: Node, kind: K, yes, no: Node) -> bool
   let name = found.name
   let rest = join(without(tests, 0), "and", n.span)
   let by = self.inside_name(stmts_of(yes), Some(rest), name)
-  if by .len == 0
+  if by.len == 0
     return false
   if kind == K.Match and is_empty(no)
     # A test in the arm, where one more may narrow in its turn.
@@ -522,7 +522,7 @@ pub fn Env.narrow_stmt(self, stmts: List[Node], i: i32)
   let rest = stmts.slice(i + 1, stmts.len)
   if tests.len == 1
     let by = self.inside_name(rest, null, name)
-    if by .len > 0
+    if by.len > 0
       into_match(stmt, K.Match, name, by, null, block_of(rest, stmt.span), yes)
       while stmts.len > i + 1
         stmts.pop()
@@ -536,7 +536,7 @@ pub fn Env.narrow_stmt(self, stmts: List[Node], i: i32)
   second.b = clone_tree(yes)
   rest.insert(0, second)
   let by = self.inside_name(rest, null, name)
-  if by .len == 0
+  if by.len == 0
     return
   into_match(stmt, K.Match, name, by, null, block_of(rest, stmt.span), yes)
   while stmts.len > i + 1
@@ -552,7 +552,7 @@ fn Env.narrow_while(self, loop: Node)
   let guard = if tests.len > 1 then Some(join(without(tests, 0), "and", loop.span)) else null
   let body = loop.b.unwrap()
   let by = self.inside_name(body.list, guard, found.name)
-  if by .len == 0
+  if by.len == 0
     return
   let step = make(K.Match, loop.span)
   let stop = make(K.Block, loop.span)

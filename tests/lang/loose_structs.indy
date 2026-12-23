@@ -59,7 +59,7 @@ fn first_big(points: List[P], limit: f64) -> P
 
 fn boxed(b: Box, by: P) -> f64
   let at = b.at
-  at.x * by .x + at.y * by .y
+  at.x * by.x + at.y * by.y
 
 fn apply(f: fn(P) -> f64, p: P) -> f64 => f(p)
 

@@ -1,0 +1,25 @@
+# `then` and `by` are words of an if and a range only after a value, and
+# names everywhere else. The formatter spaces them as what they are.
+struct Step
+  by: i32
+  then: i32[]
+
+fn moved(by, then: i32) -> i32
+  let left = by - 1
+  let right = -by + then - 2
+  let far = if by > 1 then -1 else -then
+  left * 100 + right * 10 + far
+
+fn by(step: Step) -> i32 => step.by - step.then[0]
+
+fn main()
+  let then = [1, 2]
+  print(then[0] + then.len)
+  print(moved(3, 4))
+  print(by(Step(9, then)))
+  for i in 6..0 by -2
+    print(i)
+  for i in 0..then[1] by (1)
+    print(if i == then[0] then "one" else "none")
+  let by = Step(2, then)
+  print(by.by + by.then.len)

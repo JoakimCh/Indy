@@ -24,7 +24,7 @@ import { jobsFrom } from "./fuzz_pool.mjs";
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const selfhost = join(root, "selfhost");
 const read = (path) => readFileSync(path, "utf8");
-const FILES = ["optimize", "cleanup", "unpack", "tail_calls", "const_fold", "lower", "fuse", "narrow", "emit_expr", "emit_stmt", "emit_loops", "emit_enums", "emit_memory", "emit_text", "check_match", "check_expr"];
+const FILES = ["optimize", "cleanup", "unpack", "hoist", "share", "sink", "thread", "tail_calls", "const_fold", "lower", "fuse", "narrow", "emit_expr", "emit_stmt", "emit_loops", "emit_enums", "emit_memory", "emit_text", "check_match", "check_expr"];
 const MODES = [true, false, "size"];
 // A compiler with a bug may never finish.
 const SILENCE_MS = 15000;
@@ -129,15 +129,18 @@ if (isMainThread) {
   const { Program } = await import("./fuzz_program.mjs");
   const { shortfall } = await import("./optimized_cases.mjs");
   const { structProgram } = await import("./fuzz_structs.mjs");
+  const { loopProgram, loopResults } = await import("./fuzz_loops.mjs");
   const { casesOf, programOf } = await import("./fuzz_wraps.mjs");
-  const run = async ({ bytes, neededEnv }) => {
+  const run = async ({ bytes, neededEnv }, loops) => {
     const lines = [];
     try {
       const print = (s) => {
         // Some struct programs would print for ever.
         if (lines.push(String(s)) > 3000) throw new Error("enough");
       };
-      runMain(await instantiateIndy(bytes, print, neededEnv));
+      const instance = await instantiateIndy(bytes, print, neededEnv);
+      if (loops) return loopResults(instance.exports).join("\n");
+      runMain(instance);
     } catch (error) {
       lines.push(`stopped: ${error.message}`);
     }
@@ -146,6 +149,7 @@ if (isMainThread) {
   const sources = [];
   for (let seed = 1; seed <= workerData.programs; seed++) {
     sources.push({ name: `fuzz program ${seed}`, source: new Program(seed).build().indy, options: {} });
+    sources.push({ name: `loop program ${seed}`, source: loopProgram(seed), options: {}, loops: true });
     if (seed % 2) sources.push({ name: `struct program ${seed}`, source: structProgram(seed), options: {} });
     if (seed % 4 === 1) sources.push({ name: `wrap program ${seed}`, source: programOf(casesOf(seed)), options: {} });
   }
@@ -168,7 +172,7 @@ if (isMainThread) {
     p.wanted = [];
     for (const optimize of MODES) {
       const made = make(real, p, optimize);
-      p.wanted.push({ ...made, output: made.error ? "" : await run(made) });
+      p.wanted.push({ ...made, output: made.error ? "" : await run(made, p.loops) });
     }
   }
   const main = join(selfhost, "compile_main.indy");
@@ -201,7 +205,7 @@ if (isMainThread) {
         }
         if (made.error || made.bytes.equals(wanted.bytes)) continue;
         changed++;
-        if ((await run(made)) !== wanted.output) {
+        if ((await run(made, p.loops)) !== wanted.output) {
           parentPort.postMessage({ by: p.name });
           return;
         }

@@ -117,9 +117,9 @@ fn same(asked, test: Tree, copies: Map[i32, i32], by: Asked) -> bool
     let x = copies.get_or(other.a, other.a)
     if ins.op == OP_LOCAL_TEE
       return ins.a == x or same(asked.kids[0], test, copies, by)
-    if ins.op != OP_LOCAL_GET or by .sets.contains(ins.a)
+    if ins.op != OP_LOCAL_GET or by.sets.contains(ins.a)
       return false
-    return ins.a == x or by .names.get_or(ins.a, -1) == x and not by .sets.contains(x)
+    return ins.a == x or by.names.get_or(ins.a, -1) == x and not by.sets.contains(x)
   if ins.op == OP_LOCAL_TEE
     return same(asked.kids[0], test, copies, by)
   if ins.op != other.op or ins.a != other.a or ins.x != other.x or asked.kids.len != test.kids.len

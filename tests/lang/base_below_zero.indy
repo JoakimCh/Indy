@@ -1,0 +1,28 @@
+# Addresses that share a part which is itself outside the memory: only what
+# is added to it makes them right, so it cannot go into the instruction.
+memory 1
+
+fn low(p: i32) -> i32
+  store_i32(p + 8, 1)
+  store_i32(p + 12, 2)
+  store_i32(p + 16, 3)
+  load_i32(p + 8) + load_i32(p + 12) * 10 + load_i32(p + 16) * 100
+
+fn mixed(p, i: i32) -> i32
+  store_i32(p + i * 4 + 8, 5)
+  store_i32(p + i * 4 + 20, 6)
+  load_i32(p + i * 4 + 12) + load_i32(p + i * 4 + 20)
+
+fn in_if(p: i32, c: bool) -> i32
+  if c
+    store_i32(p, 9)
+  store_i32(p + 8, 4)
+  load_i32(p + 12) + load_i32(p + 8)
+
+fn main()
+  print(low(-4))
+  print(low(-8))
+  print(mixed(-8, 1))
+  print(mixed(0, -1))
+  print(in_if(-8, false))
+  print(in_if(8, true))

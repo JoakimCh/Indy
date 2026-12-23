@@ -156,6 +156,9 @@ fn no_space_after(k: Kind) -> bool
 fn calls(k: Kind) -> bool
   k in [Kind.IDENT, Kind.RPAREN, Kind.RBRACK, Kind.FN, Kind.QUESTION, Kind.STRING]
 
+# After these, then and by are words of an if and a range, and not names.
+fn ends_value(k: Kind) -> bool => k != Kind.FN and calls(k) or k in [Kind.INT, Kind.FLOAT, Kind.TRUE, Kind.FALSE, Kind.NULL]
+
 fn is_prefix(k: Kind) -> bool => k in [Kind.MINUS, Kind.PLUSPLUS, Kind.MINUSMINUS]
 
 # Token k's text: up to the next token, without the spaces after it.
@@ -171,7 +174,7 @@ fn respace(t: Tokens, line: string, first, last, end: i32) -> string
   for k in first + 1..=last
     let prev = t.kind[k - 1]
     let kind = t.kind[k]
-    let word = prev == Kind.IDENT and t.name(k - 1) in ["then", "by"] and (k < 2 or t.kind[k - 2] != Kind.DOT)
+    let word = prev == Kind.IDENT and t.name(k - 1) in ["then", "by"] and k - 2 >= first and ends_value(t.kind[k - 2])
     let is_sign = is_prefix(kind) and (before_sign(prev) or word)
     mut gap = " "
     # .name and ..xs where a value starts.
