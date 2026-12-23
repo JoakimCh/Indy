@@ -1,0 +1,3 @@
+fn main()
+  let m = Map[string, i32]()
+  let n: i32 = m.find("a")

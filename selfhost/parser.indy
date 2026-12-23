@@ -156,6 +156,23 @@ fn Parser.closes_later(self, k: i32) -> bool
       depth -= 1
   false
 
+# Whether token k is inside a [ that opens after token from.
+fn Parser.in_brackets(self, from, k: i32) -> bool
+  mut depth = 0
+  for i in k - 1..from by -1
+    match self.kind(i)
+      RPAREN, RBRACK => depth += 1
+      LPAREN
+        if depth == 0
+          return false
+        depth -= 1
+      LBRACK
+        if depth == 0
+          return true
+        depth -= 1
+      _ => pass
+  false
+
 # Token k as a message names it.
 fn Parser.written(self, k: i32) -> string
   let kind = self.kind(k)
@@ -247,6 +264,8 @@ fn Parser.foreign(self, k: i32) -> string
     first -= 1
   while first > 0 and self.t.line[first - 1] == self.t.line[first] and not (self.kind(first - 1) in [Kind.NEWLINE, Kind.INDENT, Kind.DEDENT])
     first -= 1
+  if kind == Kind.COLON and self.in_brackets(first, k)
+    return "a part of a list, an array or a text is xs[1..3], xs[1..] or xs[..3]"
   if kind == Kind.COLON and self.kind(k + 1) == Kind.NEWLINE
     return "a block has no : before it; end the line, and indent the block under it"
   if kind == Kind.COLON and before == Kind.RPAREN and self.kind(first) in [Kind.FN, Kind.PUB, Kind.EXPORT, Kind.EXTERN]
@@ -2340,6 +2359,8 @@ fn Parser.parse_enum(self) -> StructDef?
         if not self.at(Kind.RPAREN)
           self.expect(Kind.COMMA, "expected , or ) in the variant's values")?
       self.advance()
+    if self.at(Kind.EQ)
+      return self.fail_at("variants are numbered from 0 in the order they are written, and take no number of their own; i32(v) gives it", self.pos)
     self.expect(Kind.NEWLINE, "expected the end of the line after the variant")?
     variants.push(Variant(self.name(vname), fields, self.span(vname)))
     self.skip_newlines()
@@ -2848,6 +2869,8 @@ fn Parser.parse_item(self, items: Items, nested: bool) -> i32?
     return 0
   if global_ns and self.at(Kind.IDENT)
     return self.fail_at("a global is written global mut \{self.name(self.pos)} = ..., or global let for one that never changes", self.pos)
+  if self.at_word("async")
+    return self.fail_at("only a function from outside is async: extern async fn load(url: string) -> string. One that calls it waits for it by itself", self.pos)
   self.fail_at("expected import, module, struct, type, const, let, mut, memory, extern, export, or fn, got \{self.written(self.pos)}", self.pos)
 
 fn Parser.parse_program(self) -> Items?

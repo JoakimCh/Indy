@@ -1,0 +1,4 @@
+fn main()
+  let s = ""
+  if not s
+    print(1)

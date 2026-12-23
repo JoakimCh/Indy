@@ -271,6 +271,10 @@ pub fn conversion_hint(from, to: Type) -> string
     return ". Make it a List with .to_list()"
   if let Array(element, _) = to and list_of(from) == type_name(element)
     return ". Make it an array with .to_array()"
+  if type_name(from) == type_name(to) + "?"
+    return ". It might be missing: x ?? other gives another value then, and if let takes it out"
+  if type_name(from).starts_with("Result[\{type_name(to)}, ")
+    return ". It might have failed: x.unwrap_or(other) gives another value then, x? hands the error on, and match tells them apart"
   if to == Type.Bool and is_numeric(from)
     return ". A comparison gives a bool: x != 0, or a < b"
   if to == Type.Str and is_numeric(from)

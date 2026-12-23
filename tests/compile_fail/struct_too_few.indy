@@ -1,0 +1,4 @@
+struct P
+  x, y: i32
+fn main()
+  print(P(1))

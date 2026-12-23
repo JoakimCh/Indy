@@ -457,6 +457,8 @@ fn emit_stmt_code(stmt: Node, st: St, cx: Cx) -> bool
     Return
       if let value = stmt.a
         let t = st.ty(value, cx.expected_return)
+        if cx.expected_return == Type.Void and t != Type.Void
+          err("this gives back \{type_name(t)}, but the function does not say it gives anything: write -> \{type_name(t)} after its ( )", stmt.span)
         if not is_assignable(t, cx.expected_return)
           err("return \{type_name(t)} but expected \{type_name(cx.expected_return)}\{conversion_hint(t, cx.expected_return)}", stmt.span)
         if emit_tail_return(value, st, cx)

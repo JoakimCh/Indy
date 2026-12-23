@@ -1,0 +1,3 @@
+fn main()
+  let xs = ["b", "a"].to_list()
+  xs.sort(fn(a, b) => a < b)

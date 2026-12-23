@@ -221,7 +221,7 @@ pub fn fill_args(expr: Node, f: FuncInfo?, receiver: bool, ctx: Ctx)
       filled.push(given)
       continue
     let d = p.a else
-      err("missing value for '\{p.name}' in this call to \{label}", expr.span)
+      err("missing value for '\{p.name}' in this call to \{label.strip_prefix("string_")}", expr.span)
       return
     settle_default(d, param_type_of(info, if receiver then j + 1 else j), node.module_name, ctx)
     filled.push(clone_tree(d))

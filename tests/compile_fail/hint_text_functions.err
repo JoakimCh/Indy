@@ -1,1 +1,1 @@
-string.find expects 1 args, got 2; s.find_from(part, i) starts at i
+string.find expects 1 arg, got 2; s.find_from(part, i) starts at i
