@@ -922,6 +922,14 @@ pub fn f64_cmp(a: f64, b: f64) -> i32
 pub fn string_cmp(a: string, b: string) -> i32
   if a < b then -1 else if a > b then 1 else 0
 
+# a.eq(b), a.cmp(b) and a.hash() for the types that ==, < and hash take as
+# they are: tuples, plain enums, and for eq structs, arrays and a T? too.
+pub fn __equals[T](a, b: T) -> bool => a == b
+
+pub fn __order[T](a, b: T) -> i32 => if a < b then -1 elif b < a then 1 else 0
+
+pub fn __hash_of[T](a: T) -> i32 => hash(a)
+
 pub fn i32_eq(a: i32, b: i32) -> bool
   a == b
 
@@ -1951,11 +1959,7 @@ function tupleHelpers(most) {
     const at = (i) => [...Array(n).keys()].map(i);
     text += `\nfn __tuple_eq${n}${params}(a: ${type}, b: ${type}) -> bool\n  ${at((i) => `a.${i} == b.${i}`).join(" and ")}\n`;
     text += `\nfn __tuple_same${n}${params}(a: ${type}, b: ${type}) -> bool\n  ${at((i) => `__same(a.${i}, b.${i})`).join(" and ")}\n`;
-    text += `\nfn __tuple_cmp${n}${params}(a: ${type}, b: ${type}) -> i32\n`;
-    for (const i of at((i) => i)) text += `  if a.${i} < b.${i}\n    return -1\n  if b.${i} < a.${i}\n    return 1\n`;
-    text += "  0\n";
-    // a < b and a > b as cmp(a, b) < 0 and > 0 give them, with the same
-    // comparisons in the same order, but as a bool: no -1, 0 or 1 to test.
+    // The first values that differ decide, asked only with <.
     const order = (x, y) => {
       let e = `${x}.${n - 1} < ${y}.${n - 1}`;
       for (let i = n - 2; i >= 0; i--) e = `${x}.${i} < ${y}.${i} or (not (${y}.${i} < ${x}.${i}) and (${e}))`;

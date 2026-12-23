@@ -400,7 +400,8 @@ fn Env.list_method_on_array(self, expr: Node, element: Type) -> bool
   let callee = expr.callee()
   let name = callee.name
   let table = ctx.generic_methods.find("$std.List") else return false
-  if name.starts_with("_") or not table.has(name)
+  # Two arrays compare as arrays.
+  if name.starts_with("_") or name == "eq" or not table.has(name)
     return false
   let span = callee.span
   let array = callee.object()
@@ -554,6 +555,10 @@ fn Env.resolve_call(self, expr: Node) -> Target
         if not m.is_pub and m.module_name.len > 0 and m.module_name != ctx.current_module and not ctx.interface_methods.has(m.name)
           err("'\{callee.name}' is private", expr.span)
         return Target.Func(m, obj)
+      let plain = method_as_it_is(t, callee.name, expr.list.len, ctx)
+      if plain.len > 0 and not callee.name in type_field_names(t, ctx)
+        become_call(expr, ident(plain, expr.span), [obj, ..expr.list])
+        return self.resolve_call(expr)
       # self.on_click(): a field that holds a function.
       if let Struct(sname) = t
         let def = ctx.structs.find(sname)
@@ -1837,29 +1842,6 @@ fn Env.check_binary(self, expr: Node, expected: Type?) -> Type
     return Type.Bool
   err("unknown operator \{op}", expr.span)
   Type.Void
-
-# A vector type that == on a value of type t would meet, or None.
-fn vector_inside(t: Type, ctx: Ctx, seen: Set[string]) -> string?
-  match unwrap_nullable(t)
-    Vector(shape) => return Some(shape)
-    Array(element, _) => return vector_inside(element, ctx, seen)
-    Tuple(elements)
-      for e in elements
-        if let shape = vector_inside(e, ctx, seen)
-          return Some(shape)
-    Struct(name)
-      if not seen.add(name) or operator_method(t, t, "==", ctx).len > 0
-        return null
-      let def = ctx.struct_of(name)
-      for f in def.fields
-        if let shape = vector_inside(f.ty, ctx, seen)
-          return Some(shape)
-      for v in def.variants ?? []
-        for f in v.fields
-          if let shape = vector_inside(f.ty, ctx, seen)
-            return Some(shape)
-    _ => return null
-  null
 
 # s[i] == '😀': s[i] is one UTF-16 unit, and that character is two.
 fn warn_of_wide_char(expr: Node, ctx: Ctx)

@@ -304,11 +304,63 @@ pub fn unordered(t: Type, ctx: Ctx) -> Type?
       if let bad = unordered(e, ctx)
         return bad
     return null
-  if is_numeric(t) or t == Type.Str
+  if is_numeric(t) or t == Type.Str or t is Enum
     return null
   if t is Struct and operator_method(t, t, "<", ctx) == "cmp"
     return null
   t
+
+# Whether == takes two values of type t.
+fn comparable(t: Type, ctx: Ctx) -> bool
+  if let Struct(name) = t
+    let def = ctx.struct_of(name)
+    if def.interface or def.placeholder
+      return false
+  t != Type.Void and vector_inside(t, ctx, Set()) == null and not is_vector(t)
+
+# Whether a type without the method that one of the library's interfaces asks
+# for does what it says anyway: Eq is whatever == takes, Ord whatever < does,
+# and Key whatever hash does.
+fn fits_as_it_is(t: Type, def_name: string, ctx: Ctx) -> bool
+  match def_name
+    "$std.Eq" => comparable(t, ctx) and find_method(t, "eq", ctx, 0) == null
+    "$std.Ord" => (t is Tuple or t is Enum) and unordered(t, ctx) == null
+    "$std.Key" => hashable(t, ctx) and not key_methods(t, ctx)
+    _ => false
+
+# The library function that a.eq(b), a.cmp(b) or a.hash() is for such a type,
+# or "".
+pub fn method_as_it_is(t: Type, name: string, given: i32, ctx: Ctx) -> string
+  if name == "eq" and given == 1 and comparable(t, ctx)
+    return "$std.__equals"
+  if name == "cmp" and given == 1 and fits_as_it_is(t, "$std.Ord", ctx)
+    return "$std.__order"
+  if name == "hash" and given == 0 and hashable(t, ctx)
+    return "$std.__hash_of"
+  ""
+
+# A vector type that == on a value of type t would meet, or None.
+pub fn vector_inside(t: Type, ctx: Ctx, seen: Set[string]) -> string?
+  match unwrap_nullable(t)
+    Vector(shape) => return Some(shape)
+    Array(element, _) => return vector_inside(element, ctx, seen)
+    Tuple(elements)
+      for e in elements
+        if let shape = vector_inside(e, ctx, seen)
+          return Some(shape)
+    Struct(name)
+      if not seen.add(name) or operator_method(t, t, "==", ctx).len > 0
+        return null
+      let def = ctx.struct_of(name)
+      for f in def.fields
+        if let shape = vector_inside(f.ty, ctx, seen)
+          return Some(shape)
+      for v in def.variants ?? []
+        for f in v.fields
+          if let shape = vector_inside(f.ty, ctx, seen)
+            return Some(shape)
+    _ => return null
+  null
 
 # Whether hash() and Map keys accept a value of type t.
 pub fn hashable(t: Type, ctx: Ctx) -> bool
@@ -395,11 +447,7 @@ pub fn check_bounds(bounds: List[ast.Bound]?, params: List[string], args: List[T
         let def = found ?? ctx.struct_of("$std.Option")
         if found == null or not def.interface
           err("'\{iname}' is not an interface", if ispan != 0 then ispan else span)
-        # A number, bool, string or plain enum is a Key as it is.
-        if def.name == "$std.Key" and hashable(t, ctx) and not key_methods(t, ctx)
-          continue
-        # A plain enum has == as it is.
-        if def.name == "$std.Eq" and t is Enum
+        if fits_as_it_is(t, def.name, ctx)
           continue
         let bad = misfit(t, def, ctx, span) else continue
         mut has = ", which \{type_name(t)} does not have"

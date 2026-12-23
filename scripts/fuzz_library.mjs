@@ -24,7 +24,7 @@ fn tuple${n}(xs: List[i32], out: List[string])
   let b: ${type} = ${value(n)}
   let pair = [a, b].to_list()
   pair.sort()
-  out.push("\\{a < b} \\{a <= b} \\{a > b} \\{a >= b} \\{a == b} \\{a != b} \\{[a, b].to_set().len} \\{pair[0] == a} \\{hash(a) == hash(b)}")
+  out.push("\\{a < b} \\{a <= b} \\{a > b} \\{a >= b} \\{a == b} \\{a != b} \\{[a, b].to_set().len} \\{pair[0] == a} \\{hash(a) == hash(b)} \\{order(a, b)} \\{alike(a, b)}")
 `;
 }).join("");
 
@@ -51,6 +51,10 @@ export fn text(s, part: string, n, m: i32) -> string
     out.push("\\{c.is_digit()} \\{c.is_alpha()} \\{c.is_alnum()} \\{c.is_upper()} \\{c.is_lower()} \\{c.is_space()}")
   out.push("\\{s.len == 0 or s.to_set_of_units().len > 0}")
   out.join("\\n")
+
+fn order[T: Ord](a, b: T) -> i32 => a.cmp(b)
+
+fn alike[T: Eq](a, b: T) -> bool => a.eq(b)
 
 fn string.to_set_of_units(self) -> Set[i32] => self.chars().to_set()
 
@@ -144,6 +148,10 @@ export fn maps(s, other: string) -> string
     if let v = m.find(k)
       twin[k] = v
   out.push("\\{twin == m} \\{twin}")
+  let moved = Map[i32, i32]()
+  for k, v in m
+    moved[(k + 1) % 10] = v
+  out.push("\\{moved == m} \\{alike(m.len > 2, set.len > 2)} \\{order(f64(m.len), f64(set.len))}")
   out.join("\\n")
 
 fn range_text(r: Range, n: i32) -> string
@@ -205,6 +213,9 @@ export fn outside(s: string, i: i32, what: i32) -> string
     5 => xs.remove(i)
     6 => xs[i..].len
     7 => xs[..i].len
+    8
+      b.set(i, 300)
+      b.get(i)
     _ => s[i..].len
   )
   if let Ok(n) = r then "\\{n}" else "outside"
@@ -305,7 +316,7 @@ const models = {
       const b = xs.slice(n, 2 * n);
       const at = a.findIndex((x, i) => x !== b[i]);
       const o = at < 0 ? 0 : a[at] - b[at];
-      return line(o < 0, o <= 0, o > 0, o >= 0, o === 0, o !== 0, o === 0 ? 1 : 2, o <= 0, o === 0);
+      return line(o < 0, o <= 0, o > 0, o >= 0, o === 0, o !== 0, o === 0 ? 1 : 2, o <= 0, o === 0, Math.sign(o), o === 0);
     }).join("\n");
   },
   maps(s, other) {
@@ -344,6 +355,8 @@ const models = {
     const last = new Map([...m].filter(([k]) => !others.has(k)));
     for (const k of others) if (m.has(k)) last.set(k, m.get(k));
     out.push(line(true, last));
+    const moved = new Map([...m].map(([k, v]) => [(k + 1) % 10, v]));
+    out.push(line([...moved].every(([k, v]) => m.get(k) === v), m.size > 2 === set.size > 2, Math.sign(m.size - set.size)));
     return out.join("\n");
   },
   ranges(a, b, step, n) {
@@ -392,7 +405,7 @@ const models = {
   outside(s, i, what) {
     const chars = [...s].map((c) => c.codePointAt(0));
     const names = [...new Set([...s])];
-    const found = [utf8(s)[i], chars[i], i < chars.length ? i : undefined, s.charCodeAt(i), names[i]?.length, chars[i], i <= chars.length ? chars.length - i : undefined, i <= chars.length ? i : undefined, i <= s.length ? s.length - i : undefined][what];
+    const found = [utf8(s)[i], chars[i], i < chars.length ? i : undefined, s.charCodeAt(i), names[i]?.length, chars[i], i <= chars.length ? chars.length - i : undefined, i <= chars.length ? i : undefined, i < utf8(s).length ? 44 : undefined, i <= s.length ? s.length - i : undefined][what];
     return i < 0 || found === undefined || Number.isNaN(found) ? "outside" : show(found);
   },
 };
@@ -429,7 +442,7 @@ const inputs = {
   maps: () => [many(40, () => (below(60) ? below(50) : 50)).join(","), many(6, () => below(10)).join(",")],
   ranges: () => [below(12) - 6, below(12) - 6, pick([1, 1, 2, 3, 5, -1, -1, -2, -3]), below(14) - 7],
   bytes: () => [word(5).toWellFormed(), pick(["", "a", "b"]), anInt()],
-  outside: () => [word(4).toWellFormed(), below(7) - 1, below(9)],
+  outside: () => [word(4).toWellFormed(), below(7) - 1, below(10)],
 };
 
 export const PARTS = Object.keys(inputs);

@@ -1944,7 +1944,7 @@ A value becomes a `Shape` where one is wanted. That makes a small object with a 
 
 A method an interface asks for can be called by the generic code that asked, even from another module, without `pub`.
 
-`Key` comes with Indy. It is what a `Map` key needs, and you can use it too: `fn count[K: Key](xs: List[K])`. Numbers, `bool`, `string`, and plain enums are keys already.
+`Key` comes with Indy. It is what a `Map` key needs, and you can use it too: `fn count[K: Key](xs: List[K])`. Numbers, `bool`, `string`, plain enums, and tuples of keys are keys already.
 
 ```text
 interface Key
@@ -1962,7 +1962,7 @@ interface Eq
   fn eq(self, other: Self) -> bool
 ```
 
-Numbers and `string` have `cmp` and `eq` already (`5.cmp(9)` is `-1`), and `bool` has `eq`. Give a struct `cmp` and it can use `<`, `<=`, `>`, and `>=`, and `xs.sort()` sorts a `List` of it. Give it `eq` and `==` and `!=` use it; without `eq`, `==` compares two structs field by field.
+What compares with `<` or `==` as it is needs no method: numbers, `string`, plain enums and tuples of those have an order (`5.cmp(9)` is `-1`), and every type that `==` takes fits `Eq`. Give a struct `cmp` and it can use `<`, `<=`, `>`, and `>=`, and `xs.sort()` sorts a `List` of it. Give it `eq` and `==` and `!=` use it; without `eq`, `==` compares two structs field by field.
 
 ```text
 fn Version.cmp(self, other: Version) -> i32
@@ -1970,7 +1970,7 @@ fn Version.cmp(self, other: Version) -> i32
     return self.major.cmp(other.major)
   self.minor.cmp(other.minor)
 
-fn biggest[T: Ord](xs: List[T]) -> T    # works for numbers, strings, and Version
+fn biggest[T: Ord](xs: List[T]) -> T    # works for numbers, strings, tuples, and Version
   mut best = xs[0]
   for x in xs
     if x > best
