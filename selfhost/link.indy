@@ -92,16 +92,11 @@ fn Linker.failed(self) -> bool => self.error.len > 0
 
 fn reserved(name: string) -> bool => name in ["global", "env"]
 
-fn parent_dir(file: string) -> string
-  let i = file.find_last("/")
-  if i < 0 then "" elif i == 0 then "/" else file[..i]
-
-fn base_name(file: string) -> string
-  let i = file.find_last("/")
-  if i < 0 then file else file[i + 1..]
-
-fn join_path(dir, file: string) -> string
-  if dir == "" or dir.ends_with("/") then dir + file else dir + "/" + file
+# Where the name of a file starts in its path: past the last / or, in a path
+# of Windows, the last \.
+fn name_at(file: string) -> i32
+  let slash = file.find_last("/") + 1
+  if file.starts_with("/") then slash else max(slash, file.find_last("\\") + 1)
 
 fn first_line() -> Span => span_of(1, 1, 1)
 
@@ -264,12 +259,12 @@ fn Linker.load_imports(self, items: Items, mod_name, file: string, entry: Items,
     let im = imports[0]
     self.fail("import \{im.name} needs a file on disk; write a module block, or compile the entry .indy file", im.span)
     return
-  let dir = parent_dir(file)
+  let dir = file[..name_at(file)]
   for im in imports
     if reserved(im.alias) or reserved(im.name)
       self.fail("'\{im.alias}' is a reserved module name", im.span)
       return
-    let candidates = [join_path(dir, "\{im.name}.indy"), join_path(self.options.lib_dir, "\{im.name}.indy")]
+    let candidates = ["\{dir}\{im.name}.indy", "\{self.options.lib_dir}/\{im.name}.indy"]
     mut source: string? = null
     mut path = ""
     for candidate in candidates
@@ -459,7 +454,7 @@ pub fn link(items: Items, options: LinkOptions) -> LinkResult
 
 fn Linker.link_program(self, items: Items) -> Program?
   let options = self.options
-  let entry = if options.module_name.len > 0 then options.module_name elif options.file.len > 0 then strip_indy(base_name(options.file)) else "main"
+  let entry = if options.module_name.len > 0 then options.module_name elif options.file.len > 0 then strip_indy(options.file[name_at(options.file)..]) else "main"
   self.entry = entry
   if reserved(entry)
     self.fail("entry module cannot be named '\{entry}'", first_line())

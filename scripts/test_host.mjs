@@ -249,7 +249,7 @@ export fn index(i: i32) -> i32
 }
 
 // A program's own files, wherever the host says they are.
-for (const dir of ["", "/", "src/", "/a/b/"]) {
+for (const dir of ["", "/", "src/", "/a/b/", "C:\\a\\", "/odd\\name/"]) {
   const files = { [`${dir}main.indy`]: "import one\n\nfn main()\n  print(one.f())\n", [`${dir}one.indy`]: "import two\n\npub fn f() -> i32 => two.g()\n", [`${dir}two.indy`]: "pub fn g() -> i32 => 7\n" };
   const readFile = (path) => {
     if (!(path in files)) throw new Error(`no ${path}`);
