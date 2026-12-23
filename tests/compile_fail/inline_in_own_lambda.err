@@ -1,0 +1,1 @@
+'deep' is an inline fn, so it is copied into each call and cannot call itself

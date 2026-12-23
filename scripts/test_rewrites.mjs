@@ -9,6 +9,7 @@
  *   lambda   every function's body is in a lambda that it calls
  *   loop     every body is in a loop that runs once
  *   match    every body is in the arm of a match
+ *   mixed    a lambda in a match in a lambda, in an inline fn, in a module
  *
  *   node scripts/test_rewrites.mjs            every way, in one of the three builds
  *   node scripts/test_rewrites.mjs --all      every way, in every build
@@ -103,10 +104,15 @@ const WAYS = {
   lambda: (source) => ({ source: eachBody(source, (body, by, result) => `${by}let run_it = fn()${result ? ` -> ${result}` : ""}\n${indent(body, "  ")}\n${by}run_it()`) }),
   loop: (source) => ({ source: eachBody(source, (body, by, result) => (result ? body : `${by}for once in 0..1\n${indent(body, "  ")}`)) }),
   match: (source) => ({ source: eachBody(source, (body, by) => `${by}match (1, "a")\n${by}  (1, "a")\n${indent(body, "    ")}\n${by}  _\n${by}    panic("another arm")`) }),
+  mixed(source) {
+    for (const way of ["lambda", "match", "lambda", "inline"]) ({ source } = WAYS[way](source));
+    return WAYS.module(source) ?? { source };
+  },
 };
 
 // What these ways cannot say, with the compiler right to refuse.
 const REFUSED = {
+  mixed: /is an inline fn|cannot be used as a value|private to module|is generic; give its types|undefined variable|nothing here says what it is|this function gives|expected => and a value|expected the end of the line after for|is not a Result/,
   module: /cannot be used as a value|is private to module|is not a Result|is generic; give its types|undefined variable|expected the end of the line after for/,
   file: /is private to module|undefined variable|is private/,
   inline: /is an inline fn/,

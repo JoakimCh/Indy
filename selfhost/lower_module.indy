@@ -10,6 +10,7 @@ from ops import *
 from link import Program
 from analyze import VarInfo
 from ctx import Ctx, FnNode, CheckError, err, attempt, rethrow
+from tables import shortened
 from check import check_bounds
 from heaps import Heaps
 from state import Tools, tables_home
@@ -412,7 +413,7 @@ fn lower_defined(f: FnNode, ctx: Ctx, tools: Tools)
 fn throw_in_instance(e: CheckError, f: FnNode, ctx: Ctx)
   if e.in_instance
     rethrow(e)
-  let label = if let owner = f.method_of then "\{type_name(Type.Struct(owner))}.\{f.short_name}" else f.short_name
+  let label = shortened(if let owner = f.method_of then "\{type_name(Type.Struct(owner))}.\{f.short_name}" else f.short_name)
   let at = f.made_for
   let why = if f.short_name == "sum" and f.module_name == "$std" then "sum adds numbers or strings; xs.reduce(start, fn(so_far, x) => ...) puts other values together" else e.message
   let wrapped = if at == 0 then e elif f.module_name == "$std" then CheckError("\{label} cannot work here: \{why}", at) else CheckError("\{e.message} (in \{label}, used at line \{span_line(at)}:\{span_col(at)})", e.span)

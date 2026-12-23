@@ -1490,7 +1490,7 @@ pub fn emit_lambda(expr: Node, ft: Type, env: Env, st: St)
     q.rtype = fps[i]
     params.push(q)
   let ret = func_ret(ft)
-  let code = FnNode(name, "lambda", ctx.current_module, null, params, null, lambda_block(expr), expr.span, null, lambda: LambdaInfo(closure_idx, captures), sig_key: "sig:\{type_name(ft)}", type_scope: ctx.scope, ret_type: if ret == Type.Void then null else ret)
+  let code = FnNode(name, "lambda", ctx.current_module, null, params, null, lambda_block(expr), expr.span, null, lambda: LambdaInfo(closure_idx, captures, [..st.inlining, st.self_name]), sig_key: "sig:\{type_name(ft)}", type_scope: ctx.scope, ret_type: if ret == Type.Void then null else ret)
   ctx.pending.push(code)
   body.ref_func(name)
   for i, c in captures

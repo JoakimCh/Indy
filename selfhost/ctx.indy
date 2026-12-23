@@ -110,6 +110,9 @@ pub struct FnNode
 pub struct LambdaInfo
   closure_idx: i32
   captures: List[Capture]
+  # The functions it was written in, or expanded from: a call in it of one of
+  # them is not expanded, which would make another such lambda.
+  inside: List[string]
 
 pub struct Capture
   name: string

@@ -112,6 +112,8 @@ pub fn lower_function_once(f: FnNode, ctx: Ctx, tools: Tools, boxed_names, lambd
     env.types[p.name] = param_types[i]
   st.self_name = f.name
   st.in_lambda = f.lambda != null
+  if let lambda = f.lambda
+    st.inlining = lambda.inside.copy()
   st.boxed_names = boxed_names ?? captured_mut_names(f.body, f.params.filter(.flag).map(.name))
   st.lambda_names = lambda_names ?? st.boxed_names
   report.boxed_names = st.boxed_names

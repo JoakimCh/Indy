@@ -1,0 +1,6 @@
+inline fn deep(n: i32) -> i32
+  let go = fn() => deep(n + 1)
+  go()
+
+fn main()
+  print(deep(1))

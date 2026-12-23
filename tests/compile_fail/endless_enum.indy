@@ -1,0 +1,10 @@
+enum T[A]
+  N(l: T[(A, A)])
+  L(a: A)
+
+fn size[A](t: T[A]) -> i32 => match t
+  N(l) => 2 * size(l)
+  L(_) => 1
+
+fn main()
+  print(size(T.N(T.L((1, 2)))))

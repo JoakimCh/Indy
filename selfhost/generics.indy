@@ -9,6 +9,7 @@ from types import Type, type_name, values_only, type_key, type_equals, unwrap_nu
 from builtins import FuncInfo, ParamInfo
 from node import Node, K
 from ctx import Ctx, FnNode, err, attempt
+from tables import endless, shortened
 from check import option_arg, check_bounds
 from rewrite import dot_number_lambda
 
@@ -269,6 +270,8 @@ pub fn instantiate_function(template: FuncInfo, bindings: Map[string, Type], ctx
   let key = keys.join(", ")
   if let made = template.instances.find(key)
     return made
+  if endless(key)
+    err("'\{template.short_name}' calls itself with ever larger types, without an end: \{shortened("\{template.short_name}[\{label}]")}", span)
   let tnode = ctx.node_of(template) ?? no_node(template)
   check_bounds(tnode.bounds, template.type_params, args, ctx, span, template.short_name, "", template.module_name)
   let node = tnode.clone()

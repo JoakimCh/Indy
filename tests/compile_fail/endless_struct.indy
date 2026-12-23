@@ -1,0 +1,7 @@
+struct Box[T]
+  v: T
+  inner: Box[Box[T]]?
+
+fn main()
+  let b: Box[i32] = Box(1, null)
+  print(b.v)

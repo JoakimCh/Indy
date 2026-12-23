@@ -270,6 +270,30 @@ fn Tables.is_enum_struct(self, name: string) -> bool
     return s.is_enum()
   false
 
+# Whether types nest so deep, or name so many, that they are made from each
+# other without an end: Box[Box[Box[...]]]. key is what type_key gives.
+pub fn endless(key: string) -> bool
+  if key.len < 80
+    return false
+  # The arrays in a row are those of i32[][][].
+  mut depth = 0, arrays = 0, before = ' '
+  for c in key
+    if c == '[' or c == '('
+      depth += 1
+    elif c == ']' or c == ')'
+      depth -= 1
+      if before == '['
+        arrays += 1
+    elif c != '?'
+      arrays = 0
+    if depth > 40 or arrays > 40
+      return true
+    before = c
+  key.len > 5000
+
+# A name for a message, cut where it gets too long to read.
+pub fn shortened(name: string) -> string => if name.len > 100 then name[0..60] + "..." else name
+
 # The struct Pair[i32, string] made from the template Pair[A, B]: its
 # fields with A and B replaced. Made once, then shared.
 pub fn Tables.instantiate(self, def: StructInfo, args: List[Type], at: Span) -> Type
@@ -298,6 +322,8 @@ pub fn Tables.instantiate(self, def: StructInfo, args: List[Type], at: Span) -> 
   let name = "\{def.name}[\{keys}]"
   if self.structs.has(name)
     return Type.Struct(name)
+  if endless(keys)
+    return self.bad("\{def.short_name} is asked for with ever larger types, without an end: \{shortened("\{def.short_name}[\{label}]")}", span)
   # Interfaces are checked once every method is known.
   let asked = if in_library(span) and self.used_at != 0 then self.used_at else span
   let via = if let o = origin then o.name else ""

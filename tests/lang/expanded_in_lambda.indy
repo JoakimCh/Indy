@@ -1,0 +1,13 @@
+# A function that is copied into its calls, and calls itself in a lambda.
+fn walk(mut acc: i32, n: i32)
+  if n > 0
+    let more = fn(k: i32) -> i32
+      mut own = k
+      walk(mut own, n - 1)
+      own
+    acc += more(n)
+
+fn main()
+  mut t = 1
+  walk(mut t, 3)
+  print(t)
