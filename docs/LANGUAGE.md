@@ -2682,6 +2682,7 @@ Some code compiles but is likely a mistake. The compiler says so and makes the m
 | this never runs | Code after `return`, `break`, `continue` or `panic`. |
 | this match does nothing for Green | A `match` on an enum with no arm for that variant. Add one, or `_ => pass`. |
 | this arm is never reached | The arms before it take every value it could. |
+| this default is never used | The left side of the `??` has a type that is never missing. |
 | 'samples' is from before arena_reset() | A slice or view made before the reset, and used after it. Its memory is handed out again, so it may hold something else. The compiler sees this within one function; a slice kept in a struct or global is yours to watch. |
 | 'total' is never used | A name for a value nothing reads. Remove it, or write `_` in its place: `let _ = f()`, `Circle(_)`. Loop variables and parameters are left alone, and so is a name that starts with `_`. |
 | 'total' is set, but nothing reads it | Every line with it only stores into it. |

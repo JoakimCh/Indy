@@ -31,6 +31,14 @@ const enums = `enum Color
   Blue
 `;
 
+warns("a default that is never used", `fn at(s: string?, t: string) -> string
+  print(s ?? t)
+  t ?? "none"
+
+fn main()
+  print(at("a", "b"))
+`, [[3, /never used: string/]]);
+
 warns("a Result nobody looks at", `fn save() -> Result[i32, string]
   Err("full")
 fn main()
