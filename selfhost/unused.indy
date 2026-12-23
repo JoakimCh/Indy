@@ -32,7 +32,7 @@ fn look_at(items: Items, ctx: Ctx, items_too: bool)
     if let owner = f.method_of
       s.see(owner)
   for f in items.funcs
-    if not (f.exported or f.is_pub or f.global_ns or f.made or f.name == "main" or f.method_of != null or f.test_name != null)
+    if not (f.exported or f.is_pub or f.global_ns or f.made or f.short_name == "main" or f.method_of != null or f.test_name != null)
       s.unused("function", f.short_name, f.span, ctx)
   for d in items.structs
     # A type has the default methods of an interface without naming it.

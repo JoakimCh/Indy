@@ -203,10 +203,12 @@ fn Linker.mangle(self, items: Items, mod_name: string, span: Span, shadowed: Map
     f.module_name = mod_name
     if f.short_name.len == 0
       f.short_name = f.name
+    # A file can have a main of its own, for when it is the program: here it
+    # is a function like any other.
+    if f.short_name == "main" and f.method_of == null
+      f.exported = false
     if f.exported
       return self.fail("export is only valid in the entry file", f.span)
-    if f.short_name == "main"
-      return self.fail("fn main belongs in the entry file", f.span)
     if not f.is_extern and not f.global_ns and f.method_of == null
       f.name = "\{mod_name}.\{f.short_name}"
   self.qualify(mod_name, items, shadowed)

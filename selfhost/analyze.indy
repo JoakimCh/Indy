@@ -949,7 +949,7 @@ fn Analysis.add_function(self, f: FnDef)
     params.push(ParamInfo(p.name, t, p.mutable))
   let has_mut = params.any(.mutable)
   let ret = if let r = f.result then self.tables.resolve(r, mod_name, null) else Type.Void
-  let exported = f.exported or f.short_name == "main" or f.name == "main"
+  let exported = f.exported or f.name == "main"
   if has_mut and (exported or f.is_extern)
     self.fail("\{if f.is_extern then "extern" else "exported"} fn '\{label}' cannot take mut parameters", f.span)
   if f.is_inline and exported

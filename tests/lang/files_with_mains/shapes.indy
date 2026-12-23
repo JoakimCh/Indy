@@ -1,0 +1,5 @@
+# Runs alone, and can be imported.
+pub fn area(w, h: i32) -> i32 => w * h
+
+fn main()
+  print("shapes alone: \{area(2, 3)}")

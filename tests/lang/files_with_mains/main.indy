@@ -1,0 +1,11 @@
+# An imported file's main is a function like any other.
+import shapes
+import tools
+
+module inner
+  pub fn main(n: i32) -> i32 => n + 1
+
+fn main()
+  print(shapes.area(3, 4))
+  print(tools.main())
+  print(inner.main(1))

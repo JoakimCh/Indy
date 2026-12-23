@@ -1,0 +1,156 @@
+/**
+ * Programs written another way: every program in tests/lang is changed in a
+ * way that must not matter, and has to print what it printed before.
+ *
+ *   order    its declarations stand in the opposite order
+ *   module   everything but main is in a module
+ *   file     everything but main is in another file
+ *   inline   every function is an inline fn
+ *   lambda   every function's body is in a lambda that it calls
+ *   loop     every body is in a loop that runs once
+ *   match    every body is in the arm of a match
+ *
+ *   node scripts/test_rewrites.mjs            every way, in one of the three builds
+ *   node scripts/test_rewrites.mjs --all      every way, in every build
+ *   node scripts/test_rewrites.mjs --only lists --way module --show
+ */
+import { readdirSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
+import { compile, instantiateIndy, runMain } from "../src/indy.js";
+
+const { values: options } = parseArgs({ options: { all: { type: "boolean" }, only: { type: "string" }, way: { type: "string" }, show: { type: "boolean" } } });
+const dir = join(dirname(fileURLToPath(import.meta.url)), "../tests/lang");
+const BUILDS = [true, "size", false];
+
+/** The top-level declarations, each with the comments above it. */
+function declarations(source) {
+  const out = [];
+  let above = [];
+  for (const line of source.split("\n")) {
+    if (/^[^\s#@)\]}]/.test(line)) {
+      out.push({ head: line, before: above, body: [] });
+      above = [];
+    } else if (!out.length || above.length || /^[#@]/.test(line)) above.push(line);
+    else out.at(-1).body.push(line);
+  }
+  return out;
+}
+const written = (d, head = d.head) => [...d.before, head, ...d.body].join("\n");
+const indent = (text, by) => text.replace(/^(?=.*\S)/gm, by);
+
+const NAMED = /^(?:pub )?(?:inline )?(?:fn|struct|enum|interface|type|const|mut|let) ([A-Za-z_]\w*)(?:\[[^\]]*\])?(?!\w|\.|\[)/;
+
+/** main and what else has to stay, the rest made pub, and its names. */
+function apart(source) {
+  const main = [];
+  const rest = [];
+  const names = [];
+  for (const d of declarations(source)) {
+    if (/^(export |test |extern |global |memory|module |import |from |(pub )?fn main\b)/.test(d.head) || /^(const|let|mut)$/.test(d.head)) {
+      // An exported function stays; what it uses may not be in reach then.
+      if (!/^(fn main\b|test )/.test(d.head)) return null;
+      main.push(written(d));
+      continue;
+    }
+    const name = NAMED.exec(d.head)?.[1];
+    if (name) names.push(name);
+    rest.push(written(d, d.head.startsWith("pub ") ? d.head : `pub ${d.head}`));
+  }
+  return names.length ? { main: main.join("\n"), rest: rest.join("\n"), names: [...new Set(names)] } : null;
+}
+
+/** Every function's indented body, changed by wrap(body, indentation, result). */
+function eachBody(source, wrap) {
+  const lines = source.split("\n");
+  const out = [];
+  for (let i = 0; i < lines.length; i++) {
+    out.push(lines[i]);
+    const head = /^(\s*)(?:pub |export |inline )*fn [\w.[\], :+]+?\(.*?\)(?: -> (?!.* -> )(.+))?$/.exec(lines[i]);
+    const by = head && `${head[1]}  `;
+    if (!head || / => |\bmut \w+\s*[:,)]|\) -> .*\) -> /.test(lines[i]) || !lines[i + 1]?.startsWith(by)) continue;
+    const body = [];
+    while (i + 1 < lines.length && (lines[i + 1].startsWith(by) || !lines[i + 1].trim())) body.push(lines[++i]);
+    out.push(wrap(body.join("\n"), by, head[2]?.replace(/\s+#.*/, "")));
+  }
+  return out.join("\n");
+}
+
+const WAYS = {
+  // What starts a variable is worked out from the top down, so those stay.
+  order(source) {
+    const all = declarations(source);
+    const fixed = all.filter((d) => /^(import|from|memory|module|global|pub (mut|let)|mut|let)\b/.test(d.head));
+    return { source: [...fixed, ...all.filter((d) => !fixed.includes(d)).reverse()].map((d) => written(d)).join("\n") };
+  },
+  module(source) {
+    const parts = apart(source);
+    if (!parts) return null;
+    const { main, rest, names } = parts;
+    const outside = main.replace(new RegExp(`(?<![\\w"]|(?<!\\.)\\.)(${names.join("|")})\\b(?!\\s*:)`, "g"), "wrapped.$1");
+    return { source: `module wrapped\n${indent(rest, "  ")}\n${outside}\n` };
+  },
+  file(source) {
+    const parts = apart(source);
+    return parts && { source: `from other import ${parts.names.join(", ")}\n${parts.main}\n`, other: `${parts.rest}\n` };
+  },
+  inline: (source) => ({ source: source.replace(/^((?:  )?(?:pub )?)(?=fn (?!main\b)(?!.*\bself\b))/gm, "$1inline ") }),
+  lambda: (source) => ({ source: eachBody(source, (body, by, result) => `${by}let run_it = fn()${result ? ` -> ${result}` : ""}\n${indent(body, "  ")}\n${by}run_it()`) }),
+  loop: (source) => ({ source: eachBody(source, (body, by, result) => (result ? body : `${by}for once in 0..1\n${indent(body, "  ")}`)) }),
+  match: (source) => ({ source: eachBody(source, (body, by) => `${by}match (1, "a")\n${by}  (1, "a")\n${indent(body, "    ")}\n${by}  _\n${by}    panic("another arm")`) }),
+};
+
+// What these ways cannot say, with the compiler right to refuse.
+const REFUSED = {
+  module: /cannot be used as a value|is private to module|is not a Result|is generic; give its types|undefined variable|expected the end of the line after for/,
+  file: /is private to module|undefined variable|is private/,
+  inline: /is an inline fn/,
+  lambda: /nothing here says what it is|this function gives|expected => and a value/,
+};
+
+async function outcome({ source, other }, optimize) {
+  const lines = [];
+  try {
+    const readFile = (path) => {
+      if (path.endsWith("other.indy")) return other;
+      throw new Error(`no file ${path}`);
+    };
+    const made = compile(source, { optimize, file: "/program.indy", readFile });
+    runMain(await instantiateIndy(made.bytes, (line) => lines.push(line), made.neededEnv));
+  } catch (error) {
+    if (error.span || error.errors) return { refused: error.message };
+    lines.push(`stopped: ${error.message}`);
+  }
+  return { text: lines.join("\n") };
+}
+
+let checked = 0;
+let refused = 0;
+let failed = 0;
+const files = readdirSync(dir).filter((f) => f.endsWith(".indy") && (!options.only || f.includes(options.only)));
+for (const [i, file] of files.entries()) {
+  const source = readFileSync(join(dir, file), "utf8");
+  if (/"""|^import |^from /m.test(source)) continue;
+  const ways = Object.keys(WAYS).filter((way) => !options.way || way === options.way);
+  for (const [j, way] of ways.entries()) {
+    const changed = WAYS[way](source);
+    if (!changed || changed.source === source) continue;
+    if (options.show) console.log(changed.other ? `# other.indy\n${changed.other}\n# program.indy\n${changed.source}` : changed.source);
+    for (const optimize of options.all || options.way ? BUILDS : [BUILDS[(i + j) % 3]]) {
+      const before = await outcome({ source }, optimize);
+      if (before.refused) break;
+      const after = await outcome(changed, optimize);
+      checked++;
+      if (after.refused && REFUSED[way]?.test(after.refused)) refused++;
+      else if (after.text !== before.text) {
+        failed++;
+        const lines = (after.text ?? "").split("\n");
+        const at = lines.findIndex((line, k) => line !== before.text.split("\n")[k]);
+        console.error(`FAIL ${file}, ${way}, optimize: ${optimize}: ${after.refused ?? `printed ${lines[at]}, not ${before.text.split("\n")[at]}`}`);
+      }
+    }
+  }
+}
+console.log(failed ? `${failed} of ${checked} failed` : `${checked} programs written another way print the same (${refused} cannot be written so)`);
+process.exit(failed ? 1 : 0);

@@ -560,6 +560,7 @@ fn emit_func_call(expr: Node, f: FuncInfo, receiver: Node?, t: Type, env: Env, s
     emit_expr(r, env, st, f.params[0].ty)
   # A mut argument goes in as a value and comes back as an extra result.
   let copy_back = List[i32]()
+  let their_types = List[Type]()
   for i, arg in args
     let param = f.params[i + offset]
     if param.mutable
@@ -568,6 +569,7 @@ fn emit_func_call(expr: Node, f: FuncInfo, receiver: Node?, t: Type, env: Env, s
       if st.boxed_locals.has(index)
         body.field("struct.get", tools.heaps.ensure_box(param.ty ?? Type.Void), 0)
       copy_back.push(index)
+      their_types.push(param.ty ?? Type.Void)
       continue
     emit_expr(arg, env, st, param.ty)
   if f.is_extern and f.crosses_fn
@@ -578,15 +580,14 @@ fn emit_func_call(expr: Node, f: FuncInfo, receiver: Node?, t: Type, env: Env, s
     body.call(if f.arena.len > 0 then f.arena else name)
   mut k = copy_back.len - 1
   while k >= 0
-    st.store_local(copy_back[k])
+    st.store_local(copy_back[k], their_types[k])
     k -= 1
 
 # Sets a local to the value on the stack, in its box if it is in one.
-fn St.store_local(self, index: i32)
+fn St.store_local(self, index: i32, t: Type)
   if not self.boxed_locals.has(index)
     self.body.set(index)
     return
-  let t = self.env.types[self.locals[index].name]
   let value = self.add_local("$back\{self.locals.len}", if ref_needs_init(t) then as_nullable(t) else t, true, 0)
   self.body.set(value)
   self.body.get(index)

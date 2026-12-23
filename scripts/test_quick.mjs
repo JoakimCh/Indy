@@ -52,6 +52,7 @@ const SUITES = [
   ["host", "scripts/test_host.mjs"],
   ["lsp", "scripts/test_lsp.mjs"],
   ["rename", "scripts/test_rename.mjs"],
+  ["rewrites", "scripts/test_rewrites.mjs"],
   ["typing", "scripts/test_typing.mjs"],
   ["locals", "scripts/test_locals.mjs"],
   ["format", "scripts/test_format.mjs"],

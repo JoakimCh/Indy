@@ -2636,7 +2636,7 @@ fn Parser.parse_fn(self, exported, is_pub, global_ns, inline: bool) -> FnDef?
   let body = if self.at(Kind.FATARROW) then self.line_body()? else self.body_block()?
   let exported_flag = exported or sig.name == "main"
   let full = if let owner = sig.method_of then "\{owner}.\{sig.name}" else sig.name
-  FnDef(full, sig.name, sig.method_of, sig.params, sig.result, body, self.span(start), exported: exported_flag, is_pub: is_pub or exported_flag, global_ns: global_ns, is_inline: inline, type_params: some_names(sig.type_params), owner_params: some_names(sig.owner_params), bounds: sig.bounds)
+  FnDef(full, sig.name, sig.method_of, sig.params, sig.result, body, self.span(start), exported: exported_flag, is_pub: is_pub or exported, global_ns: global_ns, is_inline: inline, type_params: some_names(sig.type_params), owner_params: some_names(sig.owner_params), bounds: sig.bounds)
 
 fn Parser.body_block(self) -> Block?
   self.expect_kind(Kind.NEWLINE)?

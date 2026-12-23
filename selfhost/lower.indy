@@ -122,7 +122,7 @@ pub fn lower_function_once(f: FnNode, ctx: Ctx, tools: Tools, boxed_names, lambd
   let body = st.body
   for i, p in f.params
     if p.flag
-      st.mut_results.push((st.share_param(p.name, st.local_index[p.name], param_types[i]), param_types[i]))
+      st.mut_results.push((st.share_param(p.name, p.name, st.local_index[p.name], param_types[i]), param_types[i]))
   if let lambda = f.lambda
     # The closure comes in as its general type; read the values it carries
     # into locals of the names the body uses.
@@ -180,13 +180,14 @@ pub fn lower_function_once(f: FnNode, ctx: Ctx, tools: Tools, boxed_names, lambd
   Func(f.name, flat_types(param_types), return_type, extra_results: extra, sig_key: f.sig_key, body: body.list, locals: all.slice(param_count, all.len), all_locals: all)
 
 # A mut parameter's local: the parameter itself, or a box with its value when
-# a lambda uses it.
-fn St.share_param(self, name: string, index: i32, t: Type) -> i32
+# a lambda uses it. called is what the box is known as: not the parameter's
+# name in a function expanded here, which may be a variable's in the caller.
+fn St.share_param(self, name, called: string, index: i32, t: Type) -> i32
   if not self.boxed_names.has(name) or t is Tuple
     return index
   self.read_local(index, t)
   self.body.typed("struct.new", self.tools.heaps.ensure_box(t))
-  let boxed = self.add_local(name, as_nullable(box_type(t)), true, 0)
+  let boxed = self.add_local(called, as_nullable(box_type(t)), true, 0)
   self.boxed_locals.add(boxed)
   self.body.set(boxed)
   boxed
@@ -402,14 +403,15 @@ pub fn St.expand_inline(self, info: FuncInfo, call: Node, receiver: Node?, lambd
       err("'\{local}' is passed to two mut parameters of \{name}", arg.span)
     aliased.add(index)
     mut own = index
+    let called = "$\{name}.\{param.name}"
     if self.finds_boxes and uses_in_lambda(callee.body, param.name)
       self.boxed_names.add(param.name)
     if self.lambda_names.has(local) and not self.boxed_names.has(param.name)
-      own = self.add_local(param.name, pt, true, 0)
+      own = self.add_local(called, pt, true, 0)
       self.read_local(index, pt)
       self.body.set(own)
     else
-      own = self.share_param(param.name, index, pt)
+      own = self.share_param(param.name, called, index, pt)
     if own != index
       copies.push((own, index, pt))
     bindings.push(Bound(param.name, own, pt, true))

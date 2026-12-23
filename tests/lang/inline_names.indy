@@ -1,0 +1,27 @@
+# The names of an inline fn's mut parameters stay its own, also when a lambda
+# somewhere uses a variable of that name.
+inline fn uses()
+  mut a = 1
+  let up = fn() -> i32
+    a += 1
+    a
+  print(up())
+
+inline fn trade[T](mut a, mut b: T)
+  (a, b) = (b, a)
+
+inline fn later(mut a: i32) -> i32
+  let add = fn(n: i32) => a + n
+  a = 9
+  add(1)
+
+fn main()
+  uses()
+  mut a = 4, b = 5, k = 7
+  trade(mut b, mut k)
+  print("\{a} \{b} \{k}")
+  print(later(mut k))
+  print("\{a} \{b} \{k}")
+  let see = fn() => a * 100 + k
+  trade(mut b, mut a)
+  print("\{a} \{b} \{k} \{see()}")
