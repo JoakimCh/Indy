@@ -1,0 +1,1 @@
+panic never comes back, and the code around a call of it counts on that: give this function another name

@@ -1,0 +1,15 @@
+memory 1
+memory far 1
+
+fn memory_size(x: i32) -> i32 => x
+fn atomic_add_i32(a: i32) -> i32 => a
+
+# A slice checks its bounds with the built-in memory_size.
+fn main()
+  let w = slice_u16(64, 4)
+  w[0] = 5
+  print(w[0])
+  print(memory_size(3))
+  print(far.atomic_add_i32(0, 4))
+  print(far.load_i32(0))
+  print(atomic_add_i32(9))

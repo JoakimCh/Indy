@@ -9,6 +9,8 @@
  *   lambda   every function's body is in a lambda that it calls
  *   loop     every body is in a loop that runs once
  *   match    every body is in the arm of a match
+ *   hidden   it also has functions and types named like every built-in and
+ *            every part of the library it does not mention
  *   mixed    a lambda in a match in a lambda, in an inline fn, in a module
  *   tuple, option, list, called, generic, branch, caught
  *            every value a line sets, returns or tests goes through a tuple,
@@ -27,6 +29,8 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { compile, instantiateIndy, runMain } from "../src/indy.js";
+import { builtins } from "../src/compiler/index.js";
+import { STD_SOURCE } from "../src/compiler/std.js";
 import { Program } from "./fuzz_program.mjs";
 import { structProgram } from "./fuzz_structs.mjs";
 
@@ -87,6 +91,19 @@ function eachBody(source, wrap) {
   return out.join("\n");
 }
 
+const allowed = (text) => {
+  try {
+    compile(`${text}\nfn main()\n  print(1)\n`, { optimize: false });
+    return true;
+  } catch {
+    return false;
+  }
+};
+// A name of an instruction (v128_load, i32x4_add) is refused.
+const libraryFunctions = [...new Set([...builtins().map(([name]) => name), ...[...STD_SOURCE.matchAll(/^(?:pub )?fn ([a-z]\w*)[([]/gm)].map((m) => m[1])])]
+  .map((name) => [name, `fn ${name}(x: i32) -> i32 => x - 77\n`]).filter(([, text]) => allowed(text));
+const libraryTypes = [...STD_SOURCE.matchAll(/^pub (?:struct|enum|interface) ([A-Z]\w*)/gm)].map((m) => [m[1], `struct ${m[1]}\n  hidden: bool\n`]);
+
 const WAYS = {
   // What starts a variable is worked out from the top down, so those stay.
   order(source) {
@@ -109,6 +126,10 @@ const WAYS = {
   lambda: (source) => ({ source: eachBody(source, (body, by, result) => `${by}let run_it = fn()${result ? ` -> ${result}` : ""}\n${indent(body, "  ")}\n${by}run_it()`) }),
   loop: (source) => ({ source: eachBody(source, (body, by, result) => (result ? body : `${by}for once in 0..1\n${indent(body, "  ")}`)) }),
   match: (source) => ({ source: eachBody(source, (body, by) => `${by}match (1, "a")\n${by}  (1, "a")\n${indent(body, "    ")}\n${by}  _\n${by}    panic("another arm")`) }),
+  hidden(source) {
+    const added = [...libraryFunctions, ...libraryTypes].filter(([name]) => !new RegExp(`\\b${name}\\b`).test(source));
+    return { source: `${source}\n${added.map(([, text]) => text).join("\n")}` };
+  },
   mixed(source) {
     for (const way of ["lambda", "match", "lambda", "inline"]) ({ source } = WAYS[way](source));
     return WAYS.module(source) ?? { source };
@@ -166,9 +187,9 @@ for (const way of throughs) WAYS[way] = (source) => through(source, way);
 
 // What these ways cannot say, with the compiler right to refuse.
 const REFUSED = {
-  mixed: /is an inline fn|cannot be used as a value|private to module|is generic; give its types|undefined variable|nothing here says what it is|this function gives|expected => and a value|expected the end of the line after for|is not a Result/,
-  module: /cannot be used as a value|is private to module|is not a Result|is generic; give its types|undefined variable|expected the end of the line after for/,
-  file: /is private to module|undefined variable|is private/,
+  mixed: /is an inline fn|cannot be used as a value|private to module|is generic; give its types|undefined variable|nothing here says what it is|this function gives|expected => and a value|expected the end of the line after for|is not a Result|carries values: write/,
+  module: /cannot be used as a value|is private to module|is not a Result|is generic; give its types|undefined variable|expected the end of the line after for|carries values: write/,
+  file: /is private to module|undefined variable|is private|carries values: write/,
   inline: /is an inline fn/,
   lambda: /nothing here says what it is|this function gives|expected => and a value/,
 };

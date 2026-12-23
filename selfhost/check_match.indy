@@ -9,7 +9,7 @@ from builtins import FuncInfo, ParamInfo
 from analyze import is_assignable
 from node import Node, K, make, shallow_copy
 from ctx import *
-from check import option_arg, enum_of, can_stringify, template_name, no_variant
+from check import std_variant_owner, option_arg, enum_of, can_stringify, template_name, no_variant
 from node import ErrorConversion
 from rewrite import become, call, ident
 
@@ -775,12 +775,6 @@ pub fn as_block(n: Node) -> Node
   b.list.push(n)
   b
 
-fn std_owner(name: string) -> string
-  match name
-    "Some", "None" => "Option"
-    "Ok", "Err" => "Result"
-    _ => ""
-
 # The common type of the branches of an if or match expression. Literals
 # and null take their type from the other branches. arms, for a match,
 # gives each branch the names its pattern binds.
@@ -911,8 +905,8 @@ fn Env.join_std_variants(self, exprs: List[Node], type_at: fn(i32, Type?) -> Typ
       name = callee.name
     elif callee.kind == K.Member and callee.object().kind == K.Ident
       name = callee.name
-    let from = if callee.kind == K.Member then callee.object().name else std_owner(name)
-    if std_owner(name).len == 0 or std_owner(name) != from or (owner.len > 0 and owner != from)
+    let from = if callee.kind == K.Member then callee.object().name.strip_prefix("$std.") else std_variant_owner(name)
+    if from.len == 0 or std_variant_owner(name) != from or (owner.len > 0 and owner != from)
       return null
     owner = from
     if e.kind != K.Call

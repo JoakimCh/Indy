@@ -1,0 +1,4 @@
+fn panic(a: i32) -> i32 => a * 2
+
+fn main()
+  print(panic(1))

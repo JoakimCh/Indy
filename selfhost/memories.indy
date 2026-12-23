@@ -68,7 +68,7 @@ pub fn named_memory_method(mem_info: MemInfo, method: string, ctx: Ctx, span: Sp
     return f
   # scratch.atomic_add_i32(p, v): the main memory's atomics, on this memory.
   if head == "atomic" and method != "atomic_fence"
-    if let main = ctx.funcs.find(method) and main.builtin == "memory"
+    if let Func(main) = ctx.lookup("$builtin.\{method}") and main.builtin == "memory"
       let params = [p("ptr", addr)].to_list()
       params.extend(main.params[1..])
       return record(mem_info, method, params, main.ret ?? Type.Void)

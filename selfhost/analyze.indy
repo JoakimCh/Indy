@@ -928,6 +928,8 @@ fn Analysis.add_generics(self, program: Program)
         self.global_names.funcs[label] = info
 
 fn Analysis.add_function(self, f: FnDef)
+  if f.short_name == "panic" and f.method_of == null
+    self.fail("panic never comes back, and the code around a call of it counts on that: give this function another name", f.span)
   if f.type_params != null or f.owner_params != null
     return
   let name = if f.global_ns then f.short_name else f.name

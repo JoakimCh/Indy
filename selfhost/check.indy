@@ -804,9 +804,17 @@ pub fn std_variant_owner(name: string) -> string
     "Ok", "Err" => "Result"
     _ => ""
 
-# Turns a bare Some, None, Ok, or Err into Option.Some and so on, in place.
-pub fn qualify_std_variant(node: Node)
-  let owner = std_variant_owner(node.name)
+# The enum a bare Some, None, Ok, or Err is of: the program's own Option or
+# Result if that has such a variant, else the library's.
+pub fn Env.owner_of_bare(self, name: string) -> string
+  let owner = std_variant_owner(name)
+  if let Struct(n) = self.lookup(owner) and let own = self.ctx.structs.find(n) and let def = own.def and let vs = def.variants
+    if vs.any(fn(v) => v.name == name)
+      return owner
+  "$std.\{owner}"
+
+# Turns a bare Some, None, Ok, or Err into owner.Some and so on, in place.
+pub fn qualify_std_variant(node: Node, owner: string)
   node.kind = K.Member
   let object = make(K.Ident, node.span)
   object.name = owner
@@ -816,8 +824,7 @@ pub fn qualify_std_variant(node: Node)
 pub fn std_variant(name: string, span: Span) -> Node
   let node = make(K.Ident, span)
   node.name = name
-  qualify_std_variant(node)
-  node.object().name = "$std.\{node.object().name}"
+  qualify_std_variant(node, "$std.\{std_variant_owner(name)}")
   node
 
 # A variant of a generic enum, made concrete: Option[i32].Some. The types

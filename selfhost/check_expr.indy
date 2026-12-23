@@ -512,7 +512,7 @@ fn Env.target_of(self, expr: Node) -> Target
         # handlers[FIRST](x) reads as a call with a type: a value has none.
         return self.call_of_index(expr, written)
     if hit == Hit.NoHit and std_variant_owner(callee.name).len > 0
-      qualify_std_variant(callee)
+      qualify_std_variant(callee, self.owner_of_bare(callee.name))
       return self.resolve_call(expr)
     if hit == Hit.NoHit
       let to = old_conversion(callee.name)
@@ -975,7 +975,7 @@ fn Env.check_ident(self, expr: Node, expected: Type?) -> Type
   if let Func(f) = hit
     return function_value_type(f, expr.name, expr.span)
   if hit == Hit.NoHit and std_variant_owner(expr.name).len > 0
-    qualify_std_variant(expr)
+    qualify_std_variant(expr, self.owner_of_bare(expr.name))
     return self.type_of(expr, expected)
   # pass: nothing to do here, unless the program has a pass of its own.
   if hit == Hit.NoHit and expr.name == "pass"
@@ -1170,7 +1170,7 @@ fn Env.check_struct_new(self, expr: Node, expected: Type?) -> Type
   let found_opt = (if own then ctx.structs.find(name) else null) ?? ctx.structs.find("$std.\{name}")
   if found_opt == null and std_variant_owner(expr.name).len > 0 and self.lookup(expr.name) == Hit.NoHit
     # Some(3): a variant of Option, written alone.
-    become_method_call(expr, ident(std_variant_owner(name), expr.span), name, expr.list)
+    become_method_call(expr, ident(self.owner_of_bare(name), expr.span), name, expr.list)
     return self.type_of(expr, expected)
   if found_opt == null and expr.a == null and self.capital_value(expr.name)
     # F(x) or HANDLERS[i](x), where the name is a value: a call.

@@ -1,0 +1,20 @@
+# With a Result of the program's own, a bare Ok or Err is of that one if it has
+# such a variant, and of the library's if not.
+enum Result
+  Ok
+  Late(by: i32)
+
+struct Option
+  c: i32
+
+fn main()
+  let e: Result = Ok
+  print(e)
+  print(Result.Late(3))
+  let r = catch_panic(fn() -> i32 => 4)
+  print(r)
+  let o = Some(5)
+  print(o)
+  let none: i32? = None
+  print(none)
+  print(Option(6))
