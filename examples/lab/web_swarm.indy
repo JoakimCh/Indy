@@ -232,7 +232,7 @@ fn apply_forces(s: Swarm, first, last: i32)
   let peak = f32x4_splat(1.0 + BETA)
   let over_rest = f32x4_splat(1.0 / (1.0 - BETA))
   let four = f32x4_splat(4.0)
-  let lanes = f32x4_replace_lane(f32x4_replace_lane(f32x4_replace_lane(zero, 1, 1.0), 2, 2.0), 3, 3.0)
+  let lanes = f32x4(0.0, 1.0, 2.0, 3.0)
 
   for i in first..last
     let row = i32(kind[i]) * s.stride

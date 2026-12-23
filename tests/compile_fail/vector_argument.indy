@@ -1,0 +1,2 @@
+fn main()
+  let v = f32x4_add(f32x4_splat(1.0), i32x4(1, 2, 3, 4))

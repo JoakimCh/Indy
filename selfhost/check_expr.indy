@@ -16,7 +16,7 @@ from check_match import *
 from generics import infer_type_args, instantiate_function
 from rewrite import *
 from memories import named_memory_method
-from simd import vector_operator
+from simd import vector_operator, shapes
 
 fn span_or(a, b: Span) -> Span => if a != 0 then a else b
 
@@ -498,6 +498,19 @@ fn Env.resolve_call(self, expr: Node) -> Target
       let to = old_conversion(callee.name)
       if to.len > 0
         err("'\{callee.name}' is gone: write \{to}(x), which converts from any number type", callee.span)
+      # f32x4(a, b, c, d): a splat of the first, with the others put in.
+      if let shape = shapes().find(fn(s) => s.name == callee.name)
+        if expr.list.len != shape.lanes
+          err("\{shape.name} takes a value for each of its \{shape.lanes} lanes, got \{expr.list.len}; \{shape.name}_splat(x) puts one in every lane", expr.span)
+        for a in expr.list
+          let t = self.type_of(a, shape.scalar)
+          if not is_assignable(t, shape.scalar)
+            err("each lane of \{shape.name} is \{type_name(shape.scalar)}, got \{type_name(t)}\{conversion_hint(t, shape.scalar)}", a.span)
+        mut vector = call(ident(shape.name + "_splat", expr.span), [expr.list[0]], expr.span)
+        for i in 1..shape.lanes
+          vector = call(ident(shape.name + "_replace_lane", expr.span), [vector, int_lit(i64(i), expr.span), expr.list[i]], expr.span)
+        become_call(expr, vector.callee(), vector.list)
+        return self.resolve_call(expr)
       let hint = foreign_name(callee.name) + variant_hint(callee.name, ctx) + ctx.clash(callee.name) + self.method_hint(expr)
       err("unknown function '\{callee.name}'\{if hint.len > 0 then hint else did_you_mean(callee.name, self.visible_names())}", callee.span)
   elif callee.kind == K.Member
@@ -559,6 +572,12 @@ fn Env.resolve_call(self, expr: Node) -> Target
       if plain.len > 0 and not callee.name in type_field_names(t, ctx)
         become_call(expr, ident(plain, expr.span), [obj, ..expr.list])
         return self.resolve_call(expr)
+      # pair.0(x): a tuple's value that is a function.
+      if t is Tuple and callee.name[0].is_digit()
+        let held = self.type_of(callee)
+        if func_like(held, ctx)
+          return closure_target(held, callee)
+        err("\{type_name(held)} is not callable", callee.span)
       # self.on_click(): a field that holds a function.
       if let Struct(sname) = t
         let def = ctx.structs.find(sname)
@@ -1664,7 +1683,8 @@ fn Env.check_func_call(self, expr: Node, template: FuncInfo, receiver: Node?, ex
     let pt = p.ty ?? Type.Void
     let at = self.type_of(a, pt)
     if not is_assignable(at, pt) and not (f.any_slice and is_slice(at)) and not fits_simd(f, at, i)
-      err("parameter '\{p.name}' is \{type_name(pt)}, got \{type_name(at)}\{conversion_hint(at, pt)}", a.span)
+      let which = if f.simd == null then "parameter '\{p.name}'" elif args.len == 1 then "the value for \{name}" else "value \{i + 1} of \{name}"
+      err("\{which} is \{type_name(pt)}, got \{type_name(at)}\{conversion_hint(at, pt)}", a.span)
   f.ret ?? Type.Void
 
 fn is_slice(t: Type) -> bool

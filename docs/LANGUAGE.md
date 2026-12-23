@@ -2417,6 +2417,7 @@ The builtins every shape has, shown for `f32x4`:
 |---|---|
 | `f32x4_load(samples, index)` | Loads four elements starting at the given element index in a `slice_f32`. |
 | `f32x4_store(samples, index, value)` | Stores four elements at that index. |
+| `f32x4(a, b, c, d)` | A vector of these values, one for each lane. |
 | `f32x4_splat(value)` | Copies one value to every lane. An `i8x16` or `i16x8` lane keeps the low bits of the `i32`. |
 | `f32x4_extract_lane(v, lane)` / `f32x4_replace_lane(v, lane, x)` | Reads one lane, or returns a vector with one lane replaced. The lane must be an integer literal, from 0 to 3 here. `i8x16_extract_lane` and `i16x8_extract_lane` sign-extend the lane; `_extract_lane_u` does not. |
 | `f32x4_add`, `f32x4_sub`, `f32x4_mul` | Arithmetic in each lane. Integer lanes wrap. |

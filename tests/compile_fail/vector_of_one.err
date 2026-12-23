@@ -1,0 +1,1 @@
+f32x4 takes a value for each of its 4 lanes, got 1; f32x4_splat(x) puts one in every lane

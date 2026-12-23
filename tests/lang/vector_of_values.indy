@@ -1,0 +1,19 @@
+# f32x4(a, b, c, d): a vector of these values, worked out in order.
+fn show(v: f32x4) -> string => "\{f32x4_extract_lane(v, 0)} \{f32x4_extract_lane(v, 1)} \{f32x4_extract_lane(v, 2)} \{f32x4_extract_lane(v, 3)}"
+fn say(x: f32) -> f32
+  print(x)
+  x
+fn main()
+  print(show(f32x4(1.0, 2.5, 3.0, 4.0) * f32x4_splat(2.0)))
+  print(show(f32x4(say(1.0), say(2.0), say(3.0), say(4.0))))
+  let v = i64x2(5, -6)
+  print("\{i64x2_extract_lane(v, 0)} \{i64x2_extract_lane(v, 1)}")
+  let b = i8x16(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, -1)
+  print("\{i8x16_extract_lane(b, 9)} \{i8x16_extract_lane(b, 15)}")
+  let i = i32x4(1, 2, 3, 4)
+  print(i32x4_extract_lane(i + i, 3))
+  print(f64x2_extract_lane(f64x2(1.5, 2.0), 1))
+  let paths = [f32x4(0.0, 0.0, 1.0, 1.0), f32x4_splat(3.0)].to_list()
+  print(show(paths[0] + paths[1]))
+  let fs = (fn(x: i32) => x + 1, 5)
+  print(fs.0 (fs.1))

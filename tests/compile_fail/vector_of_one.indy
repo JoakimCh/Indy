@@ -1,0 +1,2 @@
+fn main()
+  let v = f32x4(1.0)
