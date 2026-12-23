@@ -2,4 +2,6 @@ fn f() -> (i32, i32)?
   (1, 2)
 
 fn main()
-  print(if let (a, b) = f() then a + b else 0)
+  match f()
+    (a, b) => print(a + b)
+    _ => print(0)

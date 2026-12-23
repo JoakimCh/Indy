@@ -40,6 +40,8 @@ pub fn Env.check_match(self, node: Node) -> Type
   let arms = node.arms()
   if not is_enum and arms.len > 0 and arms[0].patterns().len > 0 and arms[0].patterns()[0].kind == K.PVariant and arms[0].patterns()[0].flag2
     err("if let expects an Option or a nullable value, got \{type_name(subject)}\{self.find_hint(subject_expr)}", subject_expr.span)
+  if arms.len > 0 and arms[0].patterns().len > 0 and arms[0].patterns()[0].of_let
+    arms[0].list = [when_there(arms[0].patterns()[0], subject, ctx)]
   if not node.membership and not matchable(subject) and not is_enum and not is_tuple and item_type(subject, ctx) == null
     err("match works on integers, bool, string, enums, structs, tuples, lists and arrays, not \{type_name(subject)}", subject_expr.span)
   node.rtype = subject
@@ -51,6 +53,36 @@ pub fn Env.check_match(self, node: Node) -> Type
       self.with_pattern(arm, subject, fn(e: Env) => e.check_guard(guard))
   warn_of_dead_arms(node, subject, ctx)
   subject
+
+# if let (a, b) = pairs.try_pop(): as Some((a, b)), since a pattern that fits
+# only what a T? holds can mean nothing else.
+fn when_there(p: Node, subject: Type, ctx: Ctx) -> Node
+  p.of_let = false
+  let inner = option_arg(subject, ctx) else return p
+  let fits = match p.kind
+    PTuple => inner is Tuple
+    PList => item_type(inner, ctx) != null
+    PVariant
+      let name = split_last(p.name).1
+      if let s = plain_struct(inner, ctx)
+        s.is_called(ctx.with_module(p.name)) or p.names != null and name not in ["Some", "None"]
+      elif let def = enum_of(inner, ctx)
+        name not in ["Some", "None"] and (def.variants ?? []).any(fn(v) => v.name == name)
+      else
+        false
+    _ => false
+  if not fits
+    if p.kind == K.PVariant and p.names == null and p.name not in ["Some", "None"] and not p.name.contains(".")
+      err("\{type_name(inner)} has no variant '\{p.name}'; a name for the value starts with a small letter", p.span)
+    return p
+  let some = make(K.PVariant, p.span)
+  some.name = "Some"
+  some.names = [""]
+  some.list2 = [p]
+  some.flag = true
+  # (Not a name written in the program, so nothing for an editor to know.)
+  some.flag2 = true
+  some
 
 # if let x = m.get(k), m.get(k)?, m.get(k) ?? 0: a Map's get is for a key that is there.
 pub fn Env.find_hint(self, e: Node) -> string

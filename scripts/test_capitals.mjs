@@ -67,7 +67,7 @@ for (const file of readdirSync(DIR).filter((f) => f.endsWith(".indy"))) {
   // A name that is also a function, a field or a parameter stays as it is.
   for (const m of src.matchAll(/\bfn (\w+)|[(,] *(?:mut )?(\w+):|^  (\w+(?:, \w+)*):|^(?:let|mut|memory\w*) (\w+)/gm)) for (const n of (m[1] ?? m[2] ?? m[3] ?? m[4]).split(", ")) names.delete(n);
   for (const n of NOT_NAMES) names.delete(n);
-  // In a pattern a capital means a const, so such a name keeps its small letter.
+  // In a pattern a capital means a const or a variant, so such a name keeps its small letter.
   let seen;
   for (let tries = 0; names.size && tries < 12; tries++) {
     const changed = mapNames(src, (word, label) => (names.has(word) && !label ? `Q${word}` : word));
@@ -88,11 +88,11 @@ for (const file of readdirSync(DIR).filter((f) => f.endsWith(".indy"))) {
       }
       if (seen) break;
     }
-    const pattern = /there is no const 'Q(\w+)'/.exec(seen ?? "");
+    const pattern = /(?:there is no const|has no variant) 'Q(\w+)'/.exec(seen ?? "");
     if (!pattern) break;
     names.delete(pattern[1]);
   }
-  if (seen) wrong.push(`${file}: with a capital on ${[...names].join(", ")}: ${seen}`);
+  if (seen && names.size) wrong.push(`${file}: with a capital on ${[...names].join(", ")}: ${seen}`);
 }
 for (const w of wrong) console.error(w);
 if (wrong.length) process.exit(1);

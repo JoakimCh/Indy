@@ -108,6 +108,8 @@ pub struct Node
   # A let's loopTuple. On a MatchExpr: it is a `let P = value` of a
   # condition, whose names are there past it (check_match.indy's lets_of).
   flag2: bool = false
+  # A pattern of an if let, while let or let ... else.
+  of_let: bool = false
   a: Node? = null
   b: Node? = null
   c: Node? = null
@@ -242,6 +244,7 @@ pub fn replace_node(dst, src: Node)
   dst.num = src.num
   dst.flag = src.flag
   dst.flag2 = src.flag2
+  dst.of_let = src.of_let
   dst.a = src.a
   dst.b = src.b
   dst.c = src.c
@@ -545,6 +548,10 @@ pub fn pattern_node(p: Pattern) -> Node
       n.name = "Some"
       n.names = [name]
       n.flag2 = true
+      return n
+    Let(q)
+      let n = pattern_node(q)
+      n.of_let = true
       return n
     Is(name, s)
       # raw 1: the variant alone was asked for, by `is`.

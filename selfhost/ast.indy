@@ -81,6 +81,9 @@ pub enum Pattern
   # `if let x = value`: Some(x), where a value that is no Option is a
   # mistake of its own.
   IfLet(name: string, span: Span)
+  # Any other pattern of an `if let`, `while let` or `let ... else`: a value
+  # that may be missing is matched when it is there.
+  Let(pattern: Pattern)
   # `value is Circle`: the variant, whatever it holds.
   Is(name: string, span: Span)
 

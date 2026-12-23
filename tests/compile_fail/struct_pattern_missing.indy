@@ -3,5 +3,6 @@ struct Point
 
 fn main()
   let p: Point? = Point(1, 2)
-  if let Point(x, _) = p
-    print(x)
+  match p
+    Point(x, _) => print(x)
+    _ => print("none")

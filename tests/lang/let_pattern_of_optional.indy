@@ -1,0 +1,68 @@
+# if let, while let and let ... else take a pattern for what a T? holds.
+struct P
+  x, y: i32
+
+enum Shape
+  Circle(r: i32)
+  Square(w: i32)
+  Dot
+
+enum Side
+  Round
+  Square
+
+fn shape(n: i32) -> Shape?
+  match n
+    0 => null
+    1 => Shape.Circle(5)
+    2 => Shape.Square(6)
+    _ => Shape.Dot
+
+fn point(n: i32) -> P? => if n > 0 then P(n, 2) else null
+
+fn upto(n: i32) -> List[i32]? => if n == 0 then null else (0..n).to_list()
+
+fn main()
+  let pairs = [(1, "a"), (2, "b"), (3, "c")].to_list()
+  if let (3, s) = pairs.try_pop()
+    print(s)
+  while let (n, s) = pairs.try_pop()
+    print("\{n}\{s}")
+  mut n = 3
+  while let P(x, 2) = point(n) and x > 1
+    print(x)
+    n -= 1
+  for i in 0..4
+    if let Circle(r) = shape(i)
+      print("circle \{r}")
+    elif let Square(w) = shape(i) and w > 3
+      print("square \{w}")
+    elif let Dot = shape(i)
+      print("dot")
+    else
+      print("none")
+    print(if let Shape.Square(w) = shape(i) then w else -1)
+  # A capital letter makes it a variant, and no name.
+  for i in 0..4
+    if let Dot = shape(i)
+      print("dot \{i}")
+    let Dot = shape(i) else continue
+    print("still \{i}")
+  if let Square = Side.Square
+    print("side")
+  for i in 0..5
+    if let [a, ..rest] = upto(i) and rest.len > 1
+      print("\{a} \{rest}")
+    let [a, b] = upto(i) else
+      print("not two")
+      continue
+    print(a + b)
+  let held: List[(i32, string)?] = [(1, "a"), null, (3, "c")]
+  for x in held
+    let (k, s) = x else continue
+    print("\{k}\{s}")
+  # A tuple that is there, and one with Some written out.
+  if let (1, s) = (n, "there")
+    print(s)
+  if let Some((k, _)) = held[2]
+    print(k)

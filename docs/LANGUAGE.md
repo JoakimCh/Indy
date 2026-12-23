@@ -805,7 +805,7 @@ let name = if let u = user then u.name else "guest"
 let area = if let Rect(w, h) = s then w * h elif let Circle(r) = s then 3 * r * r else 0
 ```
 
-It is a `match` with two arms: the pattern, and anything else. A bare name, as in `if let u = user`, stands for `Some(u)`, so it works on any `T?`. The names the pattern binds hold only in the `then` side. A value needs an `else`, and both sides must have the same type. `elif` can follow with a plain condition or another `let`. On one line as a statement, each side can be one simple statement:
+It is a `match` with two arms: the pattern, and anything else. A bare name, as in `if let u = user`, stands for `Some(u)`, so it works on any `T?`. So does a pattern that fits only what the `T?` holds: `if let (x, y) = find_spot()` is `if let Some((x, y)) = find_spot()`. In a `match` the `Some` is written. A name for the value starts with a small letter: `if let Dot = shape` asks for the variant. The names the pattern binds hold only in the `then` side. A value needs an `else`, and both sides must have the same type. `elif` can follow with a plain condition or another `let`. On one line as a statement, each side can be one simple statement:
 
 ```text
 if let n = count then total += n else misses += 1
@@ -856,7 +856,7 @@ fn greet(names: Map[string, string], key: string)
   print("hello \{name}")
 ```
 
-As with `if let`, a bare name stands for `Some(name)`, so `let name = names.find(key) else ...` works on any `T?`. The line is `if let` with the rest of the block as its `then`, so it costs nothing more. A `let` whose value is an `if ... then ... else` expression is still a plain `let`: the `else` that makes a `let ... else` is one no `if` on the line takes.
+As with `if let`, the `Some` of a `T?` can be left out, so `let name = names.find(key) else ...` and `let (x, y) = find_spot() else ...` work. The line is `if let` with the rest of the block as its `then`, so it costs nothing more. A `let` whose value is an `if ... then ... else` expression is still a plain `let`: the `else` that makes a `let ... else` is one no `if` on the line takes.
 
 ### while
 
@@ -1058,7 +1058,7 @@ fn describe(l: Line) -> string
 
 fn main()
   print(describe(Line(Point(1, 2), Point(1, 9))))  # vertical
-  if let Some(Point(x, _)) = [Point(3, 4)].to_list().try_pop()
+  if let Point(x, _) = [Point(3, 4)].to_list().try_pop()
     print(x)                                       # 3
 ```
 

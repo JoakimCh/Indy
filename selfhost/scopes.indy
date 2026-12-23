@@ -344,6 +344,7 @@ fn Scopes.pattern(self, p: Pattern, mark: i32)
       if rest.len > 0
         self.bind_or_join(rest, s, mark)
     Bind(name, s), IfLet(name, s) => self.bind_or_join(name, s, mark)
+    Let(q) => self.pattern(q, mark)
     Is(name, _) => self.see(name)
     Between(lo, hi, _, _)
       self.range_end(lo)

@@ -1163,15 +1163,19 @@ fn Parser.if_let_expr(self, start: i32) -> Expr?
   let s = self.span(start)
   Expr.MatchExpr(subject, if_let_arms(pattern, guard, yes, otherwise, null, null, s), s)
 
+# Whether token k is all there is before the `=` of an if let, and a name for
+# the value: Dot is a variant.
+fn Parser.names_value(self, k: i32) -> bool => self.kind(k) == Kind.IDENT and self.kind(k + 1) == Kind.EQ and not self.name(k).at(0).is_upper()
+
 # After `if let`: the pattern, `=`, and the value; with a message, also the
 # `then` that follows on the same line.
 fn Parser.if_let_head(self, need_then: string) -> (Pattern, Expr, Expr?)?
   self.advance()
-  let pattern: Pattern? = if self.at(Kind.IDENT) and self.next_is(Kind.EQ)
+  let pattern: Pattern? = if self.names_value(self.pos)
     let name = self.advance()
     Pattern.IfLet(self.name(name), self.span(name))
   else
-    self.parse_pattern()?
+    Pattern.Let(self.parse_pattern()?)
   self.expect(Kind.EQ, "expected = in if let")?
   let (subject, guard) = self.guarded_value()?
   if need_then.len > 0
@@ -1706,7 +1710,7 @@ fn Parser.let_else_ahead(self) -> bool
 # let P = value else ..., kept until the rest of its block is known. It
 # starts at the let, or at the end of the line before, in a block of lets.
 fn Parser.parse_let_else(self, start: i32, out: List[Stmt]) -> i32?
-  let name = if self.next_is(Kind.IDENT) and self.kind(self.pos + 2) == Kind.EQ then self.name(self.pos + 1) else ""
+  let name = if self.names_value(self.pos + 1) then self.name(self.pos + 1) else ""
   let (pattern, subject, guard) = self.if_let_head("")?
   if guard != null
     return self.fail_at("let ... else takes one value apart; test the rest with an if after it", start)
@@ -2094,7 +2098,7 @@ fn Parser.parse_stmt(self, out: List[Stmt]) -> i32?
 # `if let` with an indented block, after the `if`.
 fn Parser.if_let_stmt(self, start: i32) -> Stmt?
   let s = self.span(start)
-  if not (self.next_is(Kind.IDENT) and self.kind(self.pos + 2) == Kind.EQ)
+  if not self.names_value(self.pos + 1)
     # if let Some(x) = value: a match with one arm and else.
     let (pattern, subject, guard) = self.if_let_head("")?
     self.expect(Kind.NEWLINE, "expected the end of the line after if let")?
@@ -2165,10 +2169,10 @@ fn Parser.parse_while(self, out: List[Stmt]) -> i32?
     self.advance()
     mut pattern: Pattern? = null
     mut name = -1
-    if self.at(Kind.IDENT) and self.next_is(Kind.EQ)
+    if self.names_value(self.pos)
       name = self.advance()
     else
-      pattern = self.parse_pattern()?
+      pattern = Pattern.Let(self.parse_pattern()?)
     self.expect(Kind.EQ, "expected = in while let")?
     let (init, guard) = self.guarded_value()?
     if guard != null and name >= 0

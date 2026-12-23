@@ -1,0 +1,6 @@
+struct P
+  x, y: i32
+fn f(n: i32) -> P? => if n > 0 then P(n, 2) else null
+fn main()
+  if let Q(x, y) = f(1)
+    print(x + y)
