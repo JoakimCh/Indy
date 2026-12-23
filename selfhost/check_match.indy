@@ -198,7 +198,7 @@ fn check_pattern(p: Node, subject: Type, ctx: Ctx, span: Span)
         err("is asks which variant an enum value is, not \{type_name(subject)}", span_or(p.span, span))
       if takes_const(p, subject, ctx, span)
         return
-      if let def = plain_struct(subject, ctx) and (p.names != null or def.is_called(p.name))
+      if let def = plain_struct(subject, ctx) and (p.names != null or def.is_called(ctx.with_module(p.name)))
         to_struct_pattern(p, def, ctx, span)
         check_pattern(p, subject, ctx, span)
         return
@@ -258,7 +258,7 @@ pub fn StructInfo.is_called(self, name: string) -> bool
 fn to_struct_pattern(p: Node, def: StructInfo, ctx: Ctx, span: Span)
   let at = span_or(p.span, span)
   let fields = def.fields.map(fn(f) => f.name).join(", ")
-  if not def.is_called(p.name)
+  if not def.is_called(ctx.with_module(p.name))
     err("'\{p.name}' does not match a \{def.short_name}: a pattern for one is \{def.short_name}(\{fields})", at)
   let names = p.names else
     err("\{def.short_name} has fields to match: \{def.short_name}(\{fields}), or _ for any \{def.short_name}", at)
@@ -297,7 +297,7 @@ fn takes_const(p: Node, subject: Type, ctx: Ctx, span: Span) -> bool
   let (prefix, name) = split_last(p.name)
   let hit = if prefix.len == 0
     if starts_small(name) then Hit.NoHit else ctx.lookup(name)
-  elif let mod = ctx.modules.find(prefix)
+  elif let mod = ctx.module_called(prefix)
     visible_member(mod, name, ctx, at)
   else
     Hit.NoHit
@@ -348,7 +348,8 @@ fn check_variant_pattern(p: Node, subject: Type, ctx: Ctx, span: Span)
     err("'\{p.name}' is not a pattern here; match \{type_name(subject)} against literals or _", at)
     return
   let def = info
-  let (prefix, name) = split_last(p.name)
+  let (written, name) = split_last(p.name)
+  let prefix = ctx.with_module(written)
   let tpl_short = if let t = def.template then t.short_name else ""
   if prefix.len > 0 and prefix != def.short_name and prefix != def.name and not def.name.ends_with(".\{prefix}") and prefix != tpl_short
     err("'\{p.name}' is not a \{def.short_name}", at)
@@ -359,7 +360,7 @@ fn check_variant_pattern(p: Node, subject: Type, ctx: Ctx, span: Span)
     if v.name == name and found == null
       found = v
   let variant = found else
-    if let inner = option_arg(subject, ctx) and let s = plain_struct(inner, ctx) and s.is_called(p.name)
+    if let inner = option_arg(subject, ctx) and let s = plain_struct(inner, ctx) and s.is_called(ctx.with_module(p.name))
       err("\{type_name(subject)} may be missing: match the \{s.short_name} inside with Some(\{s.short_name}(...))", at)
     if p.flag2 and def.short_name.starts_with("Result")
       err("if let expects an Option or a nullable value, got \{type_name(subject)}; name what a Result holds: let Ok(x) = ... or let Err(e) = ...", at)
@@ -374,7 +375,7 @@ fn check_variant_pattern(p: Node, subject: Type, ctx: Ctx, span: Span)
   p.pvariant = variant
   # For editors: which enum a variant written in a pattern belongs to.
   if ctx.notes != null and span_line(p.span) > 0 and not p.flag2
-    let col = span_col(p.span) + (if prefix.len > 0 then prefix.len + 1 else 0)
+    let col = span_col(p.span) + (if written.len > 0 then written.len + 1 else 0)
     ctx.note(Note(span_of(span_line(p.span), col, col + name.len, span_file(p.span)), name, owner: type_name(subject), role: "variant"))
   for i, sub in p.list2
     if sub.kind != K.Missing

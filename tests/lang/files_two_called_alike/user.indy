@@ -1,0 +1,5 @@
+import two as m
+import one
+pub fn ask() -> string => m.who()
+pub fn bump()
+  one.n += 1

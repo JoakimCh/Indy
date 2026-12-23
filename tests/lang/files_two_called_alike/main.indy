@@ -1,0 +1,7 @@
+import one as m
+import user
+fn main()
+  print(m.who())
+  print(user.ask())
+  user.bump()
+  print(m.n)

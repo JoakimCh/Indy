@@ -1,0 +1,9 @@
+import main
+pub struct P
+  x: i32
+pub enum K
+  A
+  B(n: i32)
+pub const N = 3
+pub fn f() -> i32 => main.g2() + 1
+pub fn lonely() -> i32 => 1

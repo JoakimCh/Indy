@@ -671,6 +671,11 @@ fn type_mismatch(vt, t: Type, span: Span, what: string)
   if not is_assignable(vt, t)
     err("\{what} type mismatch: \{type_name(vt)} into \{type_name(t)}\{conversion_hint(vt, t)}", span)
 
+# Tells an editor the type of what is assigned to, which is not read.
+fn note_target(target: Node, t: Type, owner: string, ctx: Ctx)
+  if ctx.notes != null
+    ctx.note(Note(target.span, target.name, ty: type_name(t), owner: owner))
+
 fn emit_assign(stmt: Node, st: St, cx: Cx)
   let env = st.env
   let ctx = st.ctx
@@ -702,6 +707,7 @@ fn emit_assign(stmt: Node, st: St, cx: Cx)
   env.subscript_as_index(target)
   if env.global_target(target)
     let rec = env.assignable_var(target, st.self_name.starts_with("$init."))
+    note_target(target, rec.ty, "", ctx)
     let vt = st.ty(value, rec.ty)
     type_mismatch(vt, rec.ty, stmt.span, "assign")
     st.emit(value, rec.ty)
@@ -715,6 +721,7 @@ fn emit_assign(stmt: Node, st: St, cx: Cx)
     let Some(t) = env.types.find(name) else return err(undeclared(name, env), stmt.span)
     if not (st.mutable_locals.find(name) ?? false)
       err(not_mutable(name, st), target.span)
+    note_target(target, t, "", ctx)
     let vt = st.ty(value, t)
     type_mismatch(vt, t, stmt.span, "assign")
     let index = st.local_index.find(name) ?? -1
@@ -787,6 +794,7 @@ fn emit_assign(stmt: Node, st: St, cx: Cx)
     let type_idx = tools.heaps.ensure_struct(struct_name(obj_t))
     tools.heaps.types[type_idx].fields[field_idx].mutable = true
     let ft = s.fields[field_idx].ty
+    note_target(target, ft, type_name(obj_t), ctx)
     let vt = st.ty(value, ft)
     type_mismatch(vt, ft, stmt.span, "field assign")
     st.emit(target.object())

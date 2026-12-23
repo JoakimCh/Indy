@@ -1,0 +1,18 @@
+# Names used in the files that import this one: see scripts/test_rename.mjs.
+pub struct Point
+  x: i32
+  y: i32
+
+pub enum Kind
+  Round
+  Way(steps: i32)
+
+pub interface Shape
+  fn area(self) -> i32
+  fn twice(self) -> i32 => self.area() * 2
+
+pub const SIDE = 4
+
+pub fn Point.sum(self, more: i32 = 0) -> i32 => self.x + self.y + more
+
+pub fn total[T: Shape](t: T, scale: i32 = 1) -> i32 => t.area() * scale

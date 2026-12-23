@@ -75,7 +75,9 @@ struct Origin
 pub struct Tables
   structs: Map[string, StructInfo] = Map()
   aliases: Map[string, Type] = Map()
-  # For each module, what a name written in it means (link.indy).
+  # For each file, what each module it can name is called (link.indy).
+  called: Map[string, Map[string, string]] = Map[string, Map[string, string]]()
+  # For each module, what a name written in it means.
   known: Map[string, Map[string, string]] = Map[string, Map[string, string]]()
   # And the names two of its `from M import *` have, and which two.
   clashes: Map[string, Map[string, string]] = Map[string, Map[string, string]]()
@@ -104,10 +106,21 @@ fn Tables.bad(self, message: string, span: Span) -> Type
 # not renamed (mod_name "").
 pub fn Tables.full_name(self, name, mod_name: string) -> string
   if name.contains(".")
-    return name
+    # g.Point, where the file says import geo as g.
+    let (module_part, rest) = name.split_once(".") ?? ("", name)
+    let theirs = self.module_called(module_part, mod_name) else return name
+    return "\{theirs}.\{rest}"
   if let known = self.known.find(mod_name) and let full = known.find(name)
     return full
   name
+
+# The module that a name means in module mod_name. $std and the other
+# libraries have the same name everywhere.
+pub fn Tables.module_called(self, name, mod_name: string) -> string?
+  if name.starts_with("$")
+    return name
+  let names = self.called.find(mod_name) else return null
+  names.find(name)
 
 # What to add to the error for a name that is not known, when two modules
 # imported with * have it.
@@ -168,7 +181,11 @@ pub fn Tables.resolve(self, node: ast.Type, mod_name: string, scope: Map[string,
       if not can_be_nullable(t)
         return self.bad("type \{type_name(t)} cannot be nullable", span)
       Type.Nullable(t)
-    Named(written, args, span) => self.resolve_named(self.full_name(written, mod_name), args, span, mod_name, scope)
+    Named(written, args, span)
+      # A type parameter comes before a type of the same name.
+      if let s = scope and let t = s.find(written)
+        return t
+      self.resolve_named(self.full_name(written, mod_name), args, span, mod_name, scope)
     Array(element, _) => Type.Array(self.resolve(element, mod_name, scope), false)
     Func(params, result, _)
       let ps = List[Type]()
@@ -183,8 +200,6 @@ pub fn Tables.resolve(self, node: ast.Type, mod_name: string, scope: Map[string,
       Type.Tuple(es)
 
 fn Tables.resolve_named(self, name: string, args: List[ast.Type], span: Span, mod_name: string, scope: Map[string, Type]?) -> Type
-  if let s = scope and let t = s.find(name)
-    return t
   if let t = self.aliases.find(name)
     return t
   match name

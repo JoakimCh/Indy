@@ -902,7 +902,7 @@ fn Env.check_ident(self, expr: Node, expected: Type?) -> Type
     return Type.Void
   if let Struct(n) = hit and let def = ctx.structs.find(n)
     err("'\{expr.name}' is a type, not a value\{if def.unit_enum then "; \{expr.name}.all() gives its variants" else ""}", expr.span)
-  let hint = foreign_name(expr.name) + variant_hint(expr.name, ctx) + ctx.clash(expr.name)
+  let hint = foreign_name(expr.name) + variant_hint(expr.name, ctx) + ctx.clash(expr.name) + ctx.import_hint(expr.name)
   err("undefined variable '\{expr.name}'\{if hint.len > 0 then hint else did_you_mean(expr.name, self.visible_names())}", expr.span)
   Type.Void
 
@@ -1082,7 +1082,7 @@ fn base_label(expr: Node) -> string
 fn Env.check_struct_new(self, expr: Node, expected: Type?) -> Type
   let ctx = self.ctx
   let mod = ctx.current_mod()
-  let name = if let m = mod then m.structs.get_or(expr.name, expr.name) else expr.name
+  let name = if let m = mod then m.structs.get_or(expr.name, ctx.with_module(expr.name)) else expr.name
   # Another module sees its own structs and the library's, not the entry
   # module's.
   let own = mod == null or ctx.current_module == ctx.entry_module or name != expr.name or expr.name.contains(".") or expr.name.contains("[")
@@ -1242,7 +1242,7 @@ fn Env.check_field_at(self, expr: Node, expected: Type?) -> Type
   let t = self.type_of(expr.object())
   let wanted = expr.text
   let def: StructInfo? = if let Struct(n) = t then ctx.structs.find(n) else null
-  let named = if let d = def then d.is_called(wanted) else false
+  let named = if let d = def then d.is_called(ctx.with_module(wanted)) else false
   if let d = def and d.variants != null
     if let inner = option_arg(t, ctx) and wanted not in ["Some", "None"]
       err("let cannot take apart \{type_name(t)}, which may be missing: if let it = ... gives the \{type_name(inner)} when there is one, and let \{wanted}(...) = it takes that apart", expr.span)
@@ -1287,8 +1287,9 @@ fn Env.check_member(self, expr: Node, expected: Type?) -> Type
       for f in vi.fields
         names.push(f.name)
       err("\{def.short_name}.\{expr.name} carries values: write \{def.short_name}.\{expr.name}(\{names.join(", ")})", expr.span)
-    expr.member_of = def.short_name
-    return enum_type(v.name, ctx)
+    let made = enum_type(v.name, ctx)
+    expr.member_of = type_name(made)
+    return made
   let obj = expr.object()
   if obj.kind == K.Ident and let m = self.module_named(obj.name)
     let hit = visible_member(m, expr.name, ctx, expr.span)

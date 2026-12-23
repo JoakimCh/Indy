@@ -49,16 +49,18 @@ pub fn infer_type_args(template: Template, args: List[Node], type_args: List[ast
   for i, arg in args
     if arg.kind == K.FloatLit and i + offset < formal.len and formal[i + offset] is Func
       dot_number_lambda(arg)
-  # Plain literals go last: max_of(big, 0) takes T from big.
-  for pass in [false, true]
+  # Plain literals go last: max_of(big, 0) takes T from big. After those
+  # comes null, which says nothing of T: pick(null, 3).
+  for pass in 0..3
     for i, arg in args
       if i + offset >= formal.len
         continue
       let p = formal[i + offset]
       # A field left out of a struct: no type to learn from.
-      if is_literal(arg) != pass or arg.kind in [K.MutArg, K.Lambda] or arg.generic_value or arg.kind == K.Missing
+      let turn = if says_nothing(arg) then 2 elif is_literal(arg) then 1 else 0
+      if turn != pass or arg.kind in [K.MutArg, K.Lambda] or arg.generic_value or arg.kind == K.Missing
         continue
-      let hint = if pass then u.substitute(p) else null
+      let hint = if pass > 0 then u.substitute(p) else null
       u.unify(p, arg_type(i, hint), false)
   # Lambdas after that: their parameters' types come from what is known by
   # now, and their result can tell the rest (xs.map(fn(x) => str(x)) makes
@@ -98,6 +100,8 @@ pub fn infer_type_args(template: Template, args: List[Node], type_args: List[ast
       err("catch_panic runs a function that gives a value, and gives it back in Ok: give the function a result, as in fn() -> i32", span)
     err("cannot tell what \{missing.join(" and ")} \{if missing.len == 1 then "is" else "are"} in this call to \{label}; write \{label}[\{params.join(", ")}](...) with types", span)
   bindings
+
+fn says_nothing(a: Node) -> bool => a.kind == K.NullLit or (a.kind == K.Ident and a.name == "None")
 
 struct Unifier
   params: List[string]
@@ -196,9 +200,25 @@ pub fn describe(node: ast.Type) -> string
         parts.push(describe(p))
       "fn(\{parts.join(", ")})\{if let r = ret then " -> " + describe(r) else ""}"
 
+# Whether a type names a type parameter that is not known yet.
+fn Unifier.waits_for(self, node: ast.Type) -> bool
+  match node
+    Named(name, args, _) => (name in self.params and not self.bindings.has(name)) or args.any(fn(a) => self.waits_for(a))
+    Array(element, _) => self.waits_for(element)
+    Nullable(inner, _) => self.waits_for(inner)
+    Tuple(elements, _) => elements.any(fn(e) => self.waits_for(e))
+    Func(ps, ret, _)
+      if ps.any(fn(p) => self.waits_for(p))
+        return true
+      let r = ret else return false
+      self.waits_for(r)
+
 # A parameter's type with what is known so far, or None if it still has
 # unknowns.
 fn Unifier.substitute(self, node: ast.Type) -> Type?
+  # The program may have a type named T too, which is not what T means here.
+  if self.waits_for(node)
+    return null
   let scope = Map[string, Type]()
   if let s = self.ctx.scope
     for k, v in s

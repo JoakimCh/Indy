@@ -26,7 +26,7 @@ function replaced(text, edits) {
 }
 
 function files(dir) {
-  return readdirSync(join(root, dir), { recursive: true }).filter((f) => f.endsWith(".indy")).map((f) => join(root, dir, f));
+  return readdirSync(join(root, dir), { recursive: true }).filter((f) => f.endsWith(".indy") && !f.includes("files_")).map((f) => join(root, dir, f));
 }
 
 const build = (text, file) => compile(text, { file, readFile: (p) => readFileSync(p, "utf8"), tests: true, optimize: false }).bytes;

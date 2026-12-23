@@ -1,0 +1,5 @@
+import geo
+module geo
+  pub fn a() -> i32 => 2
+fn main()
+  print(geo.a())

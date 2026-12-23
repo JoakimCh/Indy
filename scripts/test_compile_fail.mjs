@@ -5,7 +5,7 @@
  *   node scripts/test_compile_fail.mjs
  */
 
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, dirname, basename } from "node:path";
 import { fileURLToPath } from "node:url";
 import { compile } from "../src/indy.js";
@@ -18,12 +18,13 @@ function normalize(s) {
 }
 
 const cases = readdirSync(dir)
+  .map((f) => (existsSync(join(dir, f, "main.indy")) ? `${f}/main.indy` : f))
   .filter((f) => f.endsWith(".indy"))
   .sort();
 
 let failed = 0;
 for (const file of cases) {
-  const name = basename(file, ".indy");
+  const name = file.replace(/\.indy$/, "");
   const source = readFileSync(join(dir, file), "utf8");
   const errPath = join(dir, `${name}.err`);
   let expected;
@@ -36,7 +37,7 @@ for (const file of cases) {
   }
 
   try {
-    compile(source);
+    compile(source, file.includes("/") ? { file: join(dir, file), readFile: (p) => readFileSync(p, "utf8") } : {});
     failed++;
     console.error(`FAIL ${file}`);
     console.error("  expected compile error containing:");

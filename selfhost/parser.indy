@@ -996,7 +996,7 @@ fn Parser.parse_name(self) -> Expr?
       return struct_new(name, args, null, s)
     return self.call(Expr.Ident(name, null, s), args, null, s)
   # assert x == 1, print "hi": these are calls, with parentheses.
-  if name in ["assert", "assert_eq", "print", "panic"] and self.kind(self.pos) in [Kind.IDENT, Kind.INT, Kind.FLOAT, Kind.STRING, Kind.NOT] and self.t.line[self.pos] == self.t.line[id]
+  if name in ["assert", "assert_eq", "print", "panic"] and self.kind(self.pos) in [Kind.IDENT, Kind.INT, Kind.FLOAT, Kind.STRING, Kind.NOT] and self.t.line[self.pos] == self.t.line[id] and not self.at_word("then") and not self.at_word("by")
     return self.fail_at("\{name} is a function: write \{name}(...)", self.pos)
   Expr.Ident(name, null, s)
 
@@ -2363,7 +2363,7 @@ fn Parser.parse_interface(self) -> StructDef?
 #                              fn Shape.area(self) -> f64
 #                                self._area()
 #
-#                              fn $as_Shape[T: Shape](it: T) -> Shape
+#                              fn $as_Shape[$T: Shape](it: $T) -> Shape
 #                                Shape(fn() => it.area())
 #
 # and the checker calls $as_Shape where a Shape is wanted and something else
@@ -2405,9 +2405,9 @@ fn add_interface_value(s: StructDef, items: Items)
     return
   let made = Expr.Call(Expr.Ident(s.name, null, at), makers, null, at)
   let maker = "$as_\{s.name}"
-  let bound = Bound("T", [me])
-  let it = Param("$it", Type.Named("T", [], at), span: at)
-  items.funcs.push(FnDef(maker, maker, null, [it], me, gives(made, me, at), at, is_pub: true, type_params: ["T"], bounds: [bound], made: true))
+  let bound = Bound("$T", [me])
+  let it = Param("$it", Type.Named("$T", [], at), span: at)
+  items.funcs.push(FnDef(maker, maker, null, [it], me, gives(made, me, at), at, is_pub: true, type_params: ["$T"], bounds: [bound], made: true))
 
 fn gives(e: Expr, result: Type?, at: Span) -> Block
   Block([if result != null then Stmt.Return(e, at) else Stmt.ExprStmt(e, at)], at)
@@ -2514,7 +2514,7 @@ fn Parser.parse_signature(self) -> Signature?
   let params = List[Param]()
   if not self.at(Kind.RPAREN)
     while true
-      let names = self.shared_names("expected \{wanted(Kind.IDENT)}, got \{self.written(self.pos)}")?
+      let names = self.shared_names("expected \{wanted(Kind.IDENT)}")?
       let at = self.pos
       for (pname, mutable) in names
         self.pos = at

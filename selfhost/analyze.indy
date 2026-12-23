@@ -96,7 +96,7 @@ pub fn Analysis.resolve(self, t: ast.Type, mod_name: string) -> Type
 fn short_of(short, name: string) -> string => if short.len > 0 then short else name
 
 pub fn analyze(program: Program) -> Analysis
-  let a = Analysis(Tables(known: program.known, clashes: program.clashes), entry_module: program.entry)
+  let a = Analysis(Tables(called: program.called, known: program.known, clashes: program.clashes), entry_module: program.entry)
   a.add_structs(program)
   a.add_aliases(program)
   if a.failed()
@@ -295,9 +295,9 @@ fn ConstFolding.lookup(self, expr: Expr, mod_name: string) -> Folded?
         found = self.global_const(name)
     GlobalRef(name, _) => found = self.global_const(name)
     Member(object, name, _)
-      if let Ident(m, _, _) = object
+      if let Ident(m, _, _) = object and let theirs = self.a.tables.module_called(m, mod_name)
         for i, x in self.list
-          if x.module_name == m and x.short_name == name and (x.module_name == mod_name or x.is_pub)
+          if x.module_name == theirs and x.short_name == name and (x.module_name == mod_name or x.is_pub)
             found = i
             break
     _ => pass
@@ -549,8 +549,8 @@ fn Analysis.add_memories(self, program: Program)
     self.main_memory = MemInfo("", m.initial, m.max, m.wide, m.shared, 0, m.span)
   # Named memories come after the main one in Wasm's memory index space.
   let top_names = Set[string]()
-  for m in program.modules
-    top_names.add(m.name)
+  for name, _ in program.called[program.entry]
+    top_names.add(name)
   for f in program.funcs
     if f.module_name == program.entry
       top_names.add(short_of(f.short_name, f.name))
@@ -838,7 +838,10 @@ fn Analysis.add_generics(self, program: Program)
       let owner_name = f.method_of ?? ""
       let owner = self.tables.structs.find(owner_name)
       if owner == null
-        self.resolve(f.params.first().ty ?? ast.Type.Named(owner_name, [], f.span), f.module_name)
+        if let t = f.params.first().ty
+          self.resolve(t, f.module_name)
+        else
+          self.resolve(ast.Type.Named(owner_name, [], f.span), "")
         if self.failed()
           return
       let owner_generic = if let o = owner then o.generic else false

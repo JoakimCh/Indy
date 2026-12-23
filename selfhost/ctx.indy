@@ -331,7 +331,26 @@ pub fn Ctx.lookup(self, name: string) -> Hit
 
 # The module called name, unless a local hides it.
 pub fn Env.module_named(self, name: string) -> ModuleInfo?
-  if self.types.has(name) then null else self.ctx.modules.find(name)
+  if self.types.has(name) then null else self.ctx.module_called(name)
+
+# The same outside every function.
+pub fn Ctx.module_called(self, name: string) -> ModuleInfo?
+  let full = self.tables.module_called(name, self.current_module) else return null
+  self.modules.find(full)
+
+# What to add where a module is named that this file does not import, though
+# another file does.
+pub fn Ctx.import_hint(self, name: string) -> string
+  if not self.modules.has(name) or name == self.entry_module or self.module_called(name) != null
+    return ""
+  for alias, full in self.tables.called.find(self.current_module) ?? Map()
+    if full == name
+      return "; this file calls it \{alias}"
+  "; import \{name} in this file to use it here"
+
+# A name as written, g.Point or Point, with its module's own name: geo.Point.
+pub fn Ctx.with_module(self, name: string) -> string
+  if name.contains(".") then self.tables.full_name(name, self.current_module) else name
 
 pub fn visible_member(mod: ModuleInfo, name: string, ctx: Ctx, span: Span) -> Hit
   let own = mod.name == ctx.current_module

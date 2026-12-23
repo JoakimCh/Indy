@@ -1,0 +1,4 @@
+import one as m
+import two as m
+fn main()
+  print(m.who())

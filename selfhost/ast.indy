@@ -266,6 +266,9 @@ pub struct Import
   name_spans: List[Span]
   span: Span
   all: bool = false
+  # The name the linker gives the module: one for all the files that
+  # import it, whatever each calls it.
+  full: string = ""
 
 # The items of a file or a module block.
 pub struct Items

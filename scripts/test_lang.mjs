@@ -1,12 +1,13 @@
 #!/usr/bin/env node
 /**
- * Language feature tests: tests/lang/<name>.indy + matching <name>.out
+ * Language feature tests: tests/lang/<name>.indy + matching <name>.out. One of
+ * several files is a folder with a main.indy and a main.out.
  *
  *   node scripts/test_lang.mjs
  */
 
-import { readdirSync, readFileSync } from "node:fs";
-import { join, dirname, basename } from "node:path";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { compile, instantiateIndy, runMain } from "../src/indy.js";
 import { COMPILE_OPTIONS } from "../src/host.js";
@@ -23,12 +24,13 @@ function normalize(s) {
 }
 
 const cases = readdirSync(dir)
+  .map((f) => (existsSync(join(dir, f, "main.indy")) ? `${f}/main.indy` : f))
   .filter((f) => f.endsWith(".indy"))
   .sort();
 
 let failed = 0;
 for (const file of cases) {
-  const name = basename(file, ".indy");
+  const name = file.replace(/\.indy$/, "");
   const source = readFileSync(join(dir, file), "utf8");
   const expectedPath = join(dir, `${name}.out`);
   let expected;

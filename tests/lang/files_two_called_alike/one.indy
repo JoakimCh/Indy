@@ -1,0 +1,2 @@
+pub fn who() -> string => "one"
+pub mut n: i32 = 0

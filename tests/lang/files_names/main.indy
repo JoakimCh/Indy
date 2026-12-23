@@ -1,0 +1,30 @@
+# Each file has a Point, and each Point an x: a name belongs to one of them.
+import mid
+import geo as g
+from geo import *
+
+module inner
+  pub struct Point
+    x: i32
+
+  pub fn mk() -> Point => Point(7)
+
+struct Box
+  x: i32
+  side: i32
+
+fn Box.area(self) -> i32 => self.x * self.side
+
+fn Box.sum(self, more: i32) -> i32 => self.x + more
+
+fn main()
+  let p = mid.mk()
+  mut b = Box(5, side: SIDE)
+  b.x = p.x + inner.mk().x
+  print(p.sum(more: 3) + b.sum(more: 1))
+  print(g.total(b, scale: 2) + total(b) + b.twice())
+  match mid.kind(steps: 3)
+    Round => print(0)
+    Way(steps) => print(steps + g.SIDE)
+  let Point(x, y) = Point(p.x, 2)
+  print(x + y)

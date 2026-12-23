@@ -1,0 +1,12 @@
+# null and None say nothing of T, wherever they stand.
+fn pick[T](a: T?, b: T) -> T => a ?? b
+
+struct P[T]
+  a: T?
+  b: T
+
+fn main()
+  print(pick(null, 2.5))
+  print(pick(None, "s"))
+  print(pick([1, 2].to_list().first(), 9))
+  print(P(null, 3).b)

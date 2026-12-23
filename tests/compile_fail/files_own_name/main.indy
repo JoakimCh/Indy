@@ -1,0 +1,3 @@
+import one as m
+fn main()
+  print(one.who())

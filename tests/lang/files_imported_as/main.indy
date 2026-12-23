@@ -1,0 +1,24 @@
+import geo as g
+memory geo 1
+module inner
+  pub fn z(k: g.K) -> i32
+    match k
+      g.K.A => 1
+      g.K.B(n) => n
+  pub fn y() -> i32 => g.N
+pub fn g2() -> i32 => 0
+pub fn main2() -> i32 => 0
+fn main()
+  let p: g.P = g.P(4)
+  match p
+    g.P(4) => print("four")
+    _ => print("other")
+  print(inner.z(g.K.B(n: 5)) + inner.y())
+  match g.N
+    g.N => print("N")
+    _ => print("no")
+  geo.store_i32(0, 7)
+  print(geo.load_i32(0))
+  let xs: List[g.P] = []
+  xs.push(p)
+  print(xs)

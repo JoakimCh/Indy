@@ -1,0 +1,39 @@
+# A type parameter comes before a type of the same name, in every place it is
+# written: T here is an interface, and m has a struct T.
+interface T
+  fn name(self) -> string
+
+struct B[T]
+  x: T
+
+fn B[T].name(self) -> string => "B of \{self.x}"
+
+fn same[T](a: T) -> T => a
+
+fn both[T](a: T, b: T?) -> T => b ?? a
+
+module m
+  pub struct T
+    x: i32
+
+  pub struct Box[T]
+    v: T
+
+  pub fn Box[T].get(self) -> T => self.v
+
+  pub fn same[T](a: T) -> T => a
+
+  pub fn mk() -> T => T(5)
+
+fn main()
+  let b = B(1)
+  print(b.name())
+  let t: T = b
+  print(t.name())
+  print(same(t).name())
+  print(both(t, null).name())
+  print([t, B(true)].map(fn(x) => x.name()).join(", "))
+  print(m.same(3))
+  print(m.same(m.mk()).x)
+  print(m.Box("a").get())
+  print(m.Box(m.mk()).get().x)

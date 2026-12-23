@@ -1,0 +1,6 @@
+import geo
+from geo import Point, SIDE
+
+pub fn mk() -> Point => Point(1, y: SIDE)
+
+pub fn kind(steps: i32) -> geo.Kind => geo.Kind.Way(steps)
