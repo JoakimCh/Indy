@@ -1219,6 +1219,11 @@ fn Env.check_struct_new(self, expr: Node, expected: Type?) -> Type
     return self.type_of(expr, expected)
   let found = found_opt else
     let plain = expr.name.split("[")[0]
+    if let m = mod and let t = ctx.tables.aliases.find(m.aliases.get_or(plain, "")) and is_numeric(t)
+      # Id(x), with type Id = i32: i32(x).
+      expr.kind = K.Call
+      expr.a = ident(self.builtin_name(type_name(t)), expr.span)
+      return self.type_of(expr, expected)
     let hint = foreign_type(plain) + variant_hint(expr.name, ctx) + ctx.clash(expr.name)
     let names = List[string]()
     for _, d in ctx.structs
@@ -1229,6 +1234,9 @@ fn Env.check_struct_new(self, expr: Node, expected: Type?) -> Type
         names.push(n)
     err("unknown struct '\{expr.name}'\{if hint.len > 0 then hint else did_you_mean(expr.name, names)}", expr.span)
     return Type.Void
+  # What $as_Shape (parser.indy) makes one of is a lambda for each method.
+  if found.interface and not (expr.list.len > 0 and expr.list.all(fn(a) => a.kind == K.Lambda))
+    err("\{found.short_name} is an interface: a struct with its methods is one, as in let x: \{found.short_name} = Thing()", expr.span)
   let base = expr.a
   if found.variants == null and base == null
     let written = if let d = found.def then written_field_names(d.fields) else field_names(found.fields)

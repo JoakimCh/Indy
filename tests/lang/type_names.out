@@ -7,4 +7,6 @@ Point(a: 9, b: 2)
 {Ann: 30}
 ([Point(a: 1, b: 2), Point(a: 5, b: 5)], 13)
 ab
+([4, 9], true)
+(3, 4294967295)
 (Down, true, false)

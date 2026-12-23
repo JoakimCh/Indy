@@ -403,7 +403,7 @@ fn method_text(name: string, params: List[string], types: List[Type], ret: Type)
 # The interface a bound names, written in module mod_name.
 pub fn Ctx.interface_named(self, name, mod_name: string) -> StructInfo?
   let full = self.tables.full_name(name, mod_name)
-  self.structs.find(full) ?? self.structs.find(name) ?? self.structs.find("$std." + name)
+  self.structs.find(self.aliased(full) ?? full) ?? self.structs.find(name) ?? self.structs.find("$std." + name)
 
 # Checks that each type parameter's type has the methods its interfaces
 # list.

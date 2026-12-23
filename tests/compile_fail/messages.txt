@@ -1001,3 +1001,8 @@ type A = List[B]
 type B = A?
 fn main()
   print(1)
+=== 4:9: Shape is an interface: a struct with its methods is one, as in let x: Shape = Thing()
+interface Shape
+  fn area(self) -> f64
+fn main()
+  print(Shape(1))

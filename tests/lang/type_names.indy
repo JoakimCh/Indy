@@ -4,6 +4,14 @@ enum Color
   Red
   Blue(x: i32)
 
+interface Shape
+  fn area(self) -> i32
+
+struct Square
+  side: i32
+
+fn Square.area(self) -> i32 => self.side * self.side
+
 enum Dir
   Up
   Down
@@ -17,6 +25,8 @@ struct Box[T]
 type C = Color
 type V = Point
 type D = Dir
+type S = Shape
+type Id = u32
 type O = Option[i32]
 type IB = Box[i32]
 type Ages = Map[string, i32]
@@ -30,6 +40,8 @@ fn IB.twice(self) -> i32 => self.v * 2
 fn Path.total(self) -> i32 => self.map(fn(p) => p.sum()).sum()
 
 fn Text.half(self) -> string => self[..self.len / 2]
+
+fn big[T: S](x: T) -> bool => x.area() > 5
 
 fn number(c: C) -> i32
   match c
@@ -59,5 +71,8 @@ fn main()
   path.push(V(5, 5))
   print((path, path.total()))
   print("abcd".half())
+  let shapes: List[S] = [Square(2), Square(3)]
+  print((shapes.map(fn(s) => s.area()), big(Square(3))))
+  print((Id(3.7), Id.MAX))
   let d = D.Down
   print((d, d == Dir.Down, d is D.Up))

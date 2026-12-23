@@ -7,7 +7,7 @@
 import ast
 from ast import Span, FnDef, span_file, span_line, in_library, is_number_type
 from suggest import did_you_mean
-from types import Type
+from types import Type, is_numeric, type_name
 from tables import Tables, StructInfo
 from builtins import FuncInfo
 from analyze import Analysis, ConstInfo, VarInfo, ModuleInfo, GlobalNames, MemInfo
@@ -393,7 +393,7 @@ pub fn Ctx.lookup(self, name: string) -> Hit
 pub fn Ctx.alias_of(self, m: ModuleInfo, name: string) -> string?
   if let full = m.aliases.find(name) then self.aliased(full) else null
 
-fn Ctx.aliased(self, full: string) -> string?
+pub fn Ctx.aliased(self, full: string) -> string?
   match self.tables.aliases.find(full) ?? Type.Void
     Struct(s), Enum(s) => s
     _ => null
@@ -477,8 +477,12 @@ pub fn visible_member(mod: ModuleInfo, name: string, ctx: Ctx, span: Span) -> Hi
       if not s.is_pub and not own
         err("'\{mod.name}.\{name}' is private", span)
     return Hit.Struct(full)
-  if let s = ctx.alias_of(mod, name)
-    if not own and ctx.tables.private_aliases.has(mod.aliases.get_or(name, ""))
+  if let full = mod.aliases.find(name) and let t = ctx.tables.aliases.find(full)
+    if not own and ctx.tables.private_aliases.has(full)
       err("'\{mod.name}.\{name}' is private", span)
-    return Hit.Struct(s)
+    if let s = ctx.aliased(full)
+      return Hit.Struct(s)
+    # geo.Id(x), with type Id = i32: i32(x).
+    if is_numeric(t) and let f = ctx.funcs.find("$builtin.\{type_name(t)}") ?? ctx.funcs.find(type_name(t))
+      return Hit.Func(f)
   Hit.NoHit

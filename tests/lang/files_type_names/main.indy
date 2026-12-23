@@ -15,5 +15,6 @@ fn main()
   print((p.sum(), Origin(), geo.Origin(), g.Same(4), geo.Same[i32](5)))
   print((geo.V(3, 4), W(5, 6), Z(7, 8)))
   print(area(geo.S.Circle(3)) + area(geo.Shape.Dot))
+  print((geo.Id(3.7), geo.Id(4)))
   let f = geo.Same[i32]
   print(f(3))

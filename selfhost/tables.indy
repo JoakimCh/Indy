@@ -125,6 +125,9 @@ pub fn Tables.full_name(self, name, mod_name: string) -> string
 pub fn Tables.module_called(self, name, mod_name: string) -> string?
   if name.starts_with("$") or is_number_type(name)
     return name
+  # Id.MAX, with type Id = i32.
+  if let t = self.aliases.find(self.full_name(name, mod_name)) and is_numeric(t)
+    return type_name(t)
   let names = self.called.find(mod_name) else return null
   names.find(name)
 

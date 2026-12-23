@@ -13,3 +13,5 @@ pub fn V.sum(self) -> i32 => self.a + self.b
 pub fn Origin() -> V => V(0, 0)
 
 pub fn Same[T](x: T) -> T => x
+
+pub type Id = i32
