@@ -1,11 +1,14 @@
 #!/usr/bin/env node
 /** Drives the language server over stdio, as an editor would. */
 import { spawn } from "node:child_process";
-import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import assert from "node:assert/strict";
+import { locals, names as namesIn } from "../src/compiler/index.js";
+import { IndyLanguageServer } from "../src/lsp/server.js";
+import { diskFiles } from "../src/lsp/stdio.js";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const dir = mkdtempSync(join(tmpdir(), "indy-lsp-"));
@@ -465,7 +468,8 @@ fn main()
   assert((await given("side(n) *", 0)).includes("side"), "a module's own name, without it");
   assert.equal((await askMore("signatureHelp", "scale(2.0", 6)).signatures[0].label, "fn B.scale(self, by: f64) -> f64");
   assert.equal((await askMore("signatureHelp", "arena_f32(4", 10)).signatures[0].label, "fn arena_f32(length: i32) -> slice_f32");
-  // With the file halfDone, the method is found by the type of the value.
+  assert.match((await askMore("signatureHelp", "Circle(radius", 8)).signatures[0].label, /radius: f64/);
+  // With the file broken, the method is found by the type of the value.
   const halfDone = more.replace("print(b.scale(2.0))", "print(b.scale(");
   send({ method: "textDocument/didChange", params: { textDocument: { uri: moreUri, version: 2 }, contentChanges: [{ text: halfDone }] } });
   assert.match((await askMore("signatureHelp", "scale(2.0", 6)).signatures[0].label, /by: f64/);
@@ -497,6 +501,31 @@ fn main()
   assert.deepEqual(await typesAfter("didOpen", part), [0, "1: i32", "3: List[i32]"]);
   assert.deepEqual(await typesAfter("didChange", part.replace("print(a)", "print(q)\n")), [1, "1: i32", "4: List[i32]"]);
   assert.deepEqual(await typesAfter("didChange", part.replace("print(a)", "print(a")), [1, "1: i32", "3: List[i32]"]);
+
+  // At every name the examples use, hover has an answer and completion
+  // offers that name.
+  const missing = [];
+  const lab = join(root, "examples/lab");
+  const contextual = new Set(["then", "by", "is", "self", "test", "inline", "async", "_"]);
+  readdirSync(lab).filter((f) => f.endsWith(".indy")).forEach((file, nth) => {
+    const text = readFileSync(join(lab, file), "utf8");
+    const at = pathToFileURL(join(lab, file)).href;
+    let answer;
+    const inside = new IndyLanguageServer((m) => (answer = m.result), diskFiles);
+    inside.handle({ method: "textDocument/didOpen", params: { textDocument: { uri: at, text } } });
+    const declared = new Set([...locals(text).bindings.map((b) => String(b.at[0])), ...inside.index(at).filter((s) => s.uri === at).map((s) => `${s.line},${s.col}`)]);
+    namesIn(text).forEach((t, i) => {
+      // A third of them, others in each file: all take ten seconds.
+      if ((i + nth) % 3 || contextual.has(t.name) || declared.has(`${t.line},${t.col}`) || / fn $/.test(text.split("\n")[t.line - 1].slice(0, t.col - 1))) return;
+      const ask = (method, character) => {
+        inside.handle({ id: 1, method: `textDocument/${method}`, params: { textDocument: { uri: at }, position: { line: t.line - 1, character } } });
+        return answer;
+      };
+      if (!ask("hover", t.col)) missing.push(`${file}:${t.line}:${t.col} hover says nothing of ${t.name}`);
+      if (!ask("completion", t.col - 1 + t.name.length).some((c) => c.label === t.name)) missing.push(`${file}:${t.line}:${t.col} ${t.name} is not offered`);
+    });
+  });
+  assert.deepEqual(missing, []);
 
   await request("shutdown", null);
   console.log("all language server checks passed");
