@@ -449,6 +449,16 @@ fn main()
   };
   const askMore = (method, code, plus) => request(`textDocument/${method}`, { textDocument: { uri: moreUri }, position: spotOf(code, plus) });
   const hoverMore = async (code, plus) => (await askMore("hover", code, plus))?.contents.value ?? "";
+  // A program's own names come before the built-in ones, and hide them.
+  {
+    const uri = pathToFileURL(join(dir, "own.indy")).href;
+    const text = "fn area_of(r: f64) -> f64 => r\n\nfn clamp(x: i32) -> i32 => x\n\nfn main()\n  ar";
+    send({ method: "textDocument/didOpen", params: { textDocument: { uri, languageId: "indy", version: 1, text } } });
+    const own = await request("textDocument/completion", { textDocument: { uri }, position: { line: 5, character: 4 } });
+    const at = (name) => own.find((i) => i.label === name);
+    assert.ok(at("area_of").sortText < at("arena_i32").sortText, "own names first");
+    assert.match(at("clamp").detail, /x: i32/);
+  }
   const given = async (code, plus) => (await askMore("completion", code, plus)).map((i) => i.label);
   assert.match(await hoverMore("min(2", 1), /fn min/, "a name after .. is no member");
   assert.match(await hoverMore("i32) -> i32 => n", 1), /32 bits/);

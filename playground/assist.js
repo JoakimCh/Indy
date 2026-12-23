@@ -94,7 +94,7 @@ export function mountAssist(editor) {
     items = (found ?? [])
       .filter((it) => it.label.toLowerCase().includes(lower))
       .map((it) => ({ ...it, rank: it.label.startsWith(word) ? 0 : it.label.toLowerCase().startsWith(lower) ? 1 : 2 }))
-      .sort((a, b) => a.rank - b.rank || (word ? a.label.length - b.label.length : 0))
+      .sort((a, b) => a.rank - b.rank || (a.sortText?.[0] ?? "").localeCompare(b.sortText?.[0] ?? "") || (word ? a.label.length - b.label.length : 0))
       .slice(0, MOST_ITEMS);
     if (!items.length || (!forced && items[0].label === word)) return closeList();
     chosen = 0;

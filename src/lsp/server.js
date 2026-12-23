@@ -627,10 +627,10 @@ export class IndyLanguageServer {
         const all = [...this.index(uri), ...standardSymbols()];
         const seen = new Set();
         const items = [];
-        const push = (label, kind, detail) => {
+        const push = (label, kind, detail, builtIn = false) => {
           if (seen.has(label)) return;
           seen.add(label);
-          items.push({ label, kind, detail });
+          items.push({ label, kind, detail, sortText: `${builtIn ? 1 : 0}${label}` });
         };
         const known = afterDot && qualifier ? this.receiverType(uri, pos, qualifier) : null;
         // scratch.: the methods of a named memory.
@@ -660,13 +660,14 @@ export class IndyLanguageServer {
           if (/[(,]\s*$/.test(typed)) for (const [name, about] of this.argumentNames(uri, pos)) push(name, 5, about);
           for (const k of KEYWORDS) push(k, 14);
           for (const t of TYPES) push(t, 25);
-          for (const [name, [detail]] of Object.entries(builtinNames())) push(name, 3, detail);
           // A pattern names a variant alone: Circle(r) => ...
           for (const s of all) if (s.kind === "variant" && s.uri === uri) push(s.name, 20, s.detail.split("\n")[0]);
           // In a module, its own names stand without it.
           const inside = moduleAt(text, pos.line);
           if (inside) for (const s of all) if (!s.member && s.uri === uri && s.name.startsWith(`${inside}.`)) push(s.name.slice(inside.length + 1), 6, s.detail.split("\n")[0]);
           for (const s of all) if (!s.member && !s.name.includes(".")) push(s.name, s.kind === "function" ? 3 : s.kind === "struct" ? 22 : 6, s.detail.split("\n")[0]);
+          // Last, as the program's own names come before them.
+          for (const [name, [detail]] of Object.entries(builtinNames())) push(name, 3, detail, true);
         }
         return reply(items);
       }
