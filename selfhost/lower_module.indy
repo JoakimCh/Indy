@@ -414,7 +414,8 @@ fn throw_in_instance(e: CheckError, f: FnNode, ctx: Ctx)
     rethrow(e)
   let label = if let owner = f.method_of then "\{type_name(Type.Struct(owner))}.\{f.short_name}" else f.short_name
   let at = f.made_for
-  let wrapped = if at == 0 then e elif f.module_name == "$std" then CheckError("\{label} cannot work here: \{e.message}", at) else CheckError("\{e.message} (in \{label}, used at line \{span_line(at)}:\{span_col(at)})", e.span)
+  let why = if f.short_name == "sum" and f.module_name == "$std" then "sum adds numbers or strings; xs.reduce(start, fn(so_far, x) => ...) puts other values together" else e.message
+  let wrapped = if at == 0 then e elif f.module_name == "$std" then CheckError("\{label} cannot work here: \{why}", at) else CheckError("\{e.message} (in \{label}, used at line \{span_line(at)}:\{span_col(at)})", e.span)
   wrapped.in_instance = true
   if f.module_name == "$std" and ctx.failed_bounds.len > 0 and let owner = f.method_of
     if let s = ctx.structs.find(owner)

@@ -1,0 +1,5 @@
+enum E
+  X(n: i32)
+  Y
+fn main()
+  print(E.X(1).size)

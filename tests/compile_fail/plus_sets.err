@@ -1,0 +1,1 @@
+Sets have a.union(b), a.intersect(b) and a.difference(b)

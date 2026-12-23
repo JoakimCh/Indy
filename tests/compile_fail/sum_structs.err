@@ -1,0 +1,1 @@
+sum adds numbers or strings; xs.reduce(start, fn(so_far, x) => ...) puts other values together

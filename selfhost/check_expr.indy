@@ -465,9 +465,13 @@ fn operator_hint(t: Type, op: string, ctx: Ctx) -> string
     return "; a text n times over is text.repeat(n)"
   if t == Type.Str and op == "%"
     return "; a value is put in a text by \"\\{x}\", or \"\\{x:.2}\" with two decimals"
+  if op == "+" and t is Array
+    return "; [..a, ..b] is a list of both"
+  if op in ["+", "|", "&", "-"] and type_name(t).starts_with("Set[")
+    return "; Sets have a.union(b), a.intersect(b) and a.difference(b)"
   if not own_type(t, ctx)
     return ""
-  "; \{op} works on a \{type_name(t)} on its left when it has fn \{type_name(t)}.\{operator_name(op)}(self, other: \{type_name(t)}) -> \{type_name(t)}"
+  "; \{op} works with \{type_name(t)} on its left when it has fn \{type_name(t)}.\{operator_name(op)}(self, other: \{type_name(t)}) -> \{type_name(t)}"
 
 # f[A](x), once f is known to be a value: a call of f[A].
 fn Env.call_of_index(self, expr: Node, written: List[ast.Type]) -> Target
@@ -920,6 +924,9 @@ pub fn no_field(name: string, t: Type, ctx: Ctx) -> string
   if let inner = option_arg(t, ctx)
     if name in type_field_names(inner, ctx) or name in member_names(inner, ctx)
       return "\{type_name(t)} might be missing; reach .\{name} with if let or ?? first"
+    return "no field '\{name}' on \{type_name(t)}, which might be missing: take the value out with if let or ?? first"
+  if hint.len == 0 and enum_of(t, ctx) != null
+    hint = "; what a variant holds is reached by a match, or if let Name(x) = value"
   if hint.len == 0 and let Struct(s) = t
     let names = visible_fields(ctx.structs.find(s), ctx).map(.name).filter(fn(n) => not n.starts_with("_"))
     if names.len > 0
@@ -1120,7 +1127,7 @@ fn Env.spread_element(self, e: Node, want: Type?) -> Type
     return Type.Tuple(ctx.struct_of(name).type_args)
   if t == Type.Struct("$std.Range")
     return Type.I32
-  err("..xs in a list takes a List, an array, a Set, a Map or a range, not \{type_name(t)}", e.expr().span)
+  err("..xs in a list takes a List, an array, a Set, a Map or a range, not \{type_name(t)}\{if t == Type.Str then "; ..s.chars() gives its characters" else ""}", e.expr().span)
   Type.Void
 
 fn base_label(expr: Node) -> string
