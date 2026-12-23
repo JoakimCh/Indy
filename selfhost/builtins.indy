@@ -25,7 +25,7 @@ pub struct FuncInfo
   # None where the arguments decide it.
   ret: Type?
   # "" for a function of the program; else what kind of builtin: print,
-  # str, typed, assert, assert_eq, try_call, hash, same, resize, convert,
+  # str, typed, assert, assert_eq, try_call, hash, same, resize, move, fill, convert,
   # int_op, select, memory, arena or simd.
   builtin: string = ""
   convert: Type? = null
@@ -193,6 +193,9 @@ pub fn builtin_table(wide_memory: bool) -> Builtins
   set(builtin("__same", "same", [], Type.Bool))
   set(builtin("same", "identical", [untyped("a"), untyped("b")], Type.Bool))
   set(builtin("__resize", "resize", [], null))
+  # __move(to, at, from, start, n) and __fill(to, at, value, n), on arrays.
+  set(builtin("__move", "move", [], Type.Void))
+  set(builtin("__fill", "fill", [], Type.Void))
   # f64(n), u32(x): convert any number to the named type.
   for name in number_type_names()
     let t = number_type(name)

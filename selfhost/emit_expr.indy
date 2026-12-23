@@ -466,6 +466,19 @@ fn emit_func_call(expr: Node, f: FuncInfo, receiver: Node?, t: Type, env: Env, s
   if kind == "resize"
     emit_resize(expr, env, st, expected)
     return
+  if kind in ["move", "fill"]
+    let at = env.type_of(args[0])
+    let type_idx = st.tools.heaps.ensure_array(element_of(at), false)
+    for i, arg in args
+      if kind == "fill" and i == 2
+        emit_boxed(arg, element_of(at), env, st)
+      else
+        emit_expr(arg, env, st, if i == 0 or i == 2 then at else Type.I32)
+    if kind == "move"
+      body.array_copy(type_idx, type_idx)
+    else
+      body.typed("array.fill", type_idx)
+    return
   if kind == "try_call"
     emit_try_call(expr, t, env, st)
     return

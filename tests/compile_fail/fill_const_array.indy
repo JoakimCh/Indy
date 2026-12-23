@@ -1,0 +1,4 @@
+const K = [1, 2]
+
+fn main()
+  K.fill(3)

@@ -1435,7 +1435,7 @@ for x in xs
 
 Array slots can be assigned when the array lives in a `mut` or `let` binding. The binding's `let` stops you from replacing the array itself; it does not freeze the slots. `let xs = [1, 2]` then `xs[0] = 9` is allowed. `xs = [0, 0]` is not.
 
-`xs[a..b]` is a new array with a copy of the values from `a` up to but not including `b`; `xs[a..]` goes to the end and `xs[..b]` starts at `0`. Changing the copy leaves `xs` alone. A range outside `0..xs.len` stops the program with a message. `print(xs)` shows `[3, 1, 4]`.
+`xs[a..b]` is a new array with a copy of the values from `a` up to but not including `b`; `xs[a..]` goes to the end and `xs[..b]` starts at `0`. `xs.copy()` copies all of it. Changing the copy leaves `xs` alone. `xs.fill(7)` makes every value `7`. A range outside `0..xs.len` stops the program with a message. `print(xs)` shows `[3, 1, 4]`.
 
 An array cannot grow: its length is chosen when it is created. For a list that grows, use a [List](#lists-and-maps). For a buffer whose size changes in bytes, use [memory](#memory).
 
@@ -1515,6 +1515,7 @@ let sale: Map[string, i32] = [..prices, ("tea", 1)]
 | `xs.take_while(test)`, `xs.skip_while(test)` | a new `List` of the values before the first that fails `test`, or of those from it on |
 | `xs.repeat(n)` | a new `List` of the values `n` times over: `[0].to_list().repeat(8)` |
 | `xs.swap(i, j)` | swaps the values at `i` and `j` |
+| `xs.fill(value)` | makes every value `value` |
 | `xs.retain(keep)` | removes the values `keep` says no to: `xs.retain(fn(x) => x > 0)` |
 | `xs.dedup()` | removes each value equal to the one before it, so a sorted list keeps one of each |
 | `xs.binary_search(v)` | in a list sorted with `<`, an index where `v` is, or `-1` |

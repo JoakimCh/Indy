@@ -406,9 +406,12 @@ fn Env.list_method_on_array(self, expr: Node, element: Type) -> bool
   let array = callee.object()
   if grows(name)
     err("an array has a fixed length, so it has no \{name}; .to_list() copies it into a List, which has", span_or(span, expr.span))
-  if name in ["sort", "sort_by", "sort_by_key", "reverse", "swap", "set"] and array.kind in [K.Ident, K.Member, K.GlobalRef]
+  if name in ["sort", "sort_by", "sort_by_key", "reverse", "swap", "set", "fill"] and array.kind in [K.Ident, K.Member, K.GlobalRef]
     if let Array(_, fixed) = self.type_of(array) and (fixed or self.is_const(array))
       err("a const array cannot be changed; .to_list() gives a copy that can", span_or(span, expr.span))
+  if name == "copy"
+    become_call(expr, ident("$std.__copy_array", expr.span), [array])
+    return true
   if name in ["sort", "sort_by", "sort_by_key"]
     let args = [array].to_list()
     args.extend(expr.list)
@@ -1560,6 +1563,17 @@ fn Env.check_func_call(self, expr: Node, template: FuncInfo, receiver: Node?, ex
     if not is_assignable(ft, element)
       err("the fill value must be \{type_name(element)}", args[2].span)
     return at
+  elif kind in ["move", "fill"]
+    # The library's own, so its arguments fit.
+    let at = self.type_of(args[0])
+    let element = if let Array(e, _) = at then e else Type.Void
+    let types = if kind == "move" then [at, Type.I32, at, Type.I32, Type.I32] else [at, Type.I32, element, Type.I32]
+    if element == Type.Void or args.len != types.len
+      err("\{expr.callee().name} takes \{types.len} values, an array first", expr.span)
+    for i, want in types
+      if not is_assignable(self.type_of(args[i], want), want)
+        err("argument \{i + 1} must be \{type_name(want)}", args[i].span)
+    return Type.Void
   elif kind == "try_call"
     if args.len != 2
       err("__try_call takes a function to run and one to call on a panic", expr.span)

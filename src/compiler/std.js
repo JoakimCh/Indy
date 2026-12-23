@@ -462,8 +462,7 @@ pub fn List[T].__and_all(self, xs: List[T]) -> List[T]
   self
 
 pub fn List[T].__and_array(self, xs: T[]) -> List[T]
-  for x in xs
-    self.push(x)
+  self._extend(xs, xs.len)
   self
 
 # A List around an array itself, not a copy: xs.map(f) on an array. Nothing
@@ -475,8 +474,10 @@ pub fn List[T].__over(self, xs: T[]) -> List[T]
 
 # What a sort did, into the array: a List's sort may end in another one.
 pub fn List[T].__put_back(self, xs: T[])
-  for i in 0..xs.len
-    xs[i] = self._items[i]
+  __move(xs, 0, self._items, 0, xs.len)
+
+# xs.copy() on an array.
+pub fn __copy_array[T](xs: T[]) -> T[] => xs[0..]
 
 pub fn __sort_array[T](xs: T[])
   let list = List[T]().__over(xs)
@@ -538,17 +539,13 @@ pub fn List[T].insert(self, i: i32, value: T)
   if u32(i) > u32(self.len)
     panic("insert at \\{i} is outside 0..=\\{self.len}")
   self.push(value)
-  mut j = self.len - 1
-  while j > i
-    self._items[j] = self._items[j - 1]
-    j -= 1
+  __move(self._items, i + 1, self._items, i, self.len - 1 - i)
   self._items[i] = value
 
 pub fn List[T].remove(self, i: i32) -> T
   let value = self.get(i)
-  for j in i..self.len - 1
-    self._items[j] = self._items[j + 1]
   self.len -= 1
+  __move(self._items, i, self._items, i + 1, self.len - i)
   value
 
 pub fn List[T].index_of(self, value: T) -> i32
@@ -1028,10 +1025,7 @@ pub fn Set[T].to_str(self) -> string
 pub fn List[T].slice(self, start: i32, end: i32) -> List[T]
   if start < 0 or end < start or end > self.len
     panic("list slice \\{start}..\\{end} is outside 0..\\{self.len}")
-  let out = List[T]()
-  for i in start..end
-    out.push(self._items[i])
-  out
+  List[T](self._items[start..end], end - start)
 
 # A new List of the same values.
 pub fn List[T].copy(self) -> List[T]
@@ -1195,9 +1189,16 @@ pub fn List[T].reversed(self) -> List[T]
   out
 
 pub fn List[T].extend(self, other: List[T])
-  let n = other.len
-  for i in 0..n
-    self.push(other._items[i])
+  self._extend(other._items, other.len)
+
+# The first n values of xs, which may be this list's own.
+fn List[T]._extend(self, xs: T[], n: i32)
+  if n == 0
+    return
+  if self.len + n > self._items.len
+    self._items = __resize(self._items, max(self.len * 2 + 4, self.len + n), xs[0])
+  __move(self._items, self.len, xs, 0, n)
+  self.len += n
 
 # xs + ys: a new List of the values of xs, then those of ys.
 pub fn List[T].concat(self, other: List[T]) -> List[T]
@@ -1243,6 +1244,10 @@ pub fn List[T].dedup(self)
       self._items[kept] = self._items[i]
       kept += 1
   self.len = kept
+
+# Makes every value this one.
+pub fn List[T].fill(self, value: T)
+  __fill(self._items, 0, value, self.len)
 
 pub fn List[T].swap(self, i: i32, j: i32)
   let a = self.get(i)
@@ -1583,8 +1588,7 @@ pub fn Bytes.push_bytes(self, other: Bytes)
     let start = self.len >> 2
     if start + words > self._words.len
       self._words = __resize(self._words, (start + words) * 2 + 4, 0)
-    for k in 0..words
-      self._words[start + k] = other._words[k]
+    __move(self._words, start, other._words, 0, words)
     self.len += other.len
     return
   for i in 0..other.len
