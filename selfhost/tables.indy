@@ -64,6 +64,8 @@ pub struct BoundCheck
   span: Span
   label: string
   via: string
+  # Where the bounds were written, for the interfaces they name.
+  module_name: string
 
 # While the library's own types are filled in (a Set holds a Map), the span
 # and name of the type the program wrote, so a mistake is reported there.
@@ -300,10 +302,10 @@ pub fn Tables.instantiate(self, def: StructInfo, args: List[Type], at: Span) -> 
   let asked = if in_library(span) and self.used_at != 0 then self.used_at else span
   let via = if let o = origin then o.name else ""
   if let bounds = def.bounds
-    self.bound_checks.push(BoundCheck(bounds, def.type_params, args, asked, def.short_name, via))
+    self.bound_checks.push(BoundCheck(bounds, def.type_params, args, asked, def.short_name, via, def.module_name))
   if def.name == "$std.Map" and let Struct(key_name) = key and not self.is_enum_struct(key_name)
     let key_bound = Bound("K", [ast.Type.Named("$std.Key", [], 0)])
-    self.bound_checks.push(BoundCheck([key_bound], def.type_params, args, asked, "Map", via))
+    self.bound_checks.push(BoundCheck([key_bound], def.type_params, args, asked, "Map", via, def.module_name))
   let saved = self.origin
   if from_library and origin == null
     self.origin = Origin(span, "\{def.short_name}[\{label}]")

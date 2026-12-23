@@ -55,12 +55,13 @@ pub fn emit_str_of_top(t: Type, st: St)
       else
         emit_enum_str(t, st)
 
-# `Point(x: 1, y: 2)`, as the struct is written.
+# `Point(x: 1, y: 2)`, as the struct is made: the file or module it is from
+# and what a generic one holds are not part of it.
 fn build_struct_str(h: St, t: Type)
   let body = h.body
   let def = h.ctx.struct_of(struct_name(t))
   let type_idx = h.tools.heaps.ensure_struct(def.name)
-  mut before = "\{type_name(t)}("
+  mut before = "\{def.short_name.split("[")[0].split(".").last()}("
   for i, f in def.fields
     if f.name.starts_with("_")
       continue

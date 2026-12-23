@@ -1,0 +1,17 @@
+pub interface Shape
+  fn area(self) -> f64
+  fn name(self) -> string
+
+pub fn first_name[T: Shape](xs: List[T]) -> string => xs[0].name()
+
+pub struct Labeled[T: Shape]
+  shape: T
+  label: string
+
+pub fn Labeled[T].describe(self) -> string => "\{self.label}: \{self.shape.name()} \{self.shape.area()}"
+
+pub fn count_keys[K: Key](xs: List[K]) -> i32
+  let m = Map[K, i32]()
+  for x in xs
+    m[x] = 1
+  m.len

@@ -1,0 +1,18 @@
+# An interface in a bound is the one where the type was written, not one of
+# the same name elsewhere, and a struct shows itself without its file.
+from lib import Labeled, Sq, Maybe, Pair
+
+interface Shape
+  fn nothing(self) -> i32
+
+fn i32.nothing(self) -> i32 => self * 2
+
+fn use[T: Shape](t: T) -> i32 => t.nothing()
+
+fn main()
+  print(Labeled("a", Sq(2.0)).show())
+  print(use(3))
+  let m = Maybe.Has(Sq(1.0))
+  print(m)
+  print(Labeled("a", Sq(2.0)))
+  print(Pair(1, "x"))

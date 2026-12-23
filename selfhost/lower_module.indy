@@ -453,4 +453,4 @@ pub fn check_pending_bounds(ctx: Ctx)
   let checks = ctx.tables.bound_checks
   while checks.len > 0
     let b = checks.remove(0)
-    check_bounds(b.bounds, b.params, b.args, ctx, b.span, b.label, b.via, ctx.current_module)
+    check_bounds(b.bounds, b.params, b.args, ctx, b.span, b.label, b.via, b.module_name)

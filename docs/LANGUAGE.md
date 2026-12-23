@@ -1773,7 +1773,7 @@ fn main()
 
 Mutating `self.x` changes the struct value the caller holds, because a struct is a reference. Replacing `self` itself (`self = Enemy(0.0, 0.0)`) only changes the parameter.
 
-`print`, `str`, and `"\{p}"` show a struct as it is made, `Point(x: 1, y: 2)`. Give it a `to_str` method to show it another way. An enum can have one too.
+`print`, `str`, and `"\{p}"` show a struct as it is made, `Point(x: 1, y: 2)`, whichever file or module it is from. Give it a `to_str` method to show it another way. An enum can have one too.
 
 ```text
 fn Point.to_str(self) -> string

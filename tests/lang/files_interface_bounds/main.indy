@@ -1,0 +1,6 @@
+# The bounds of a type in another file name that file's interfaces, whatever
+# this one imports.
+from lib import count_keys
+
+fn main()
+  print(count_keys(["a", "b", "a"]))

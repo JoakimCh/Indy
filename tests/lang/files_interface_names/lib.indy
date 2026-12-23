@@ -1,0 +1,21 @@
+pub interface Shape
+  fn area(self) -> f64
+
+pub struct Sq
+  s: f64
+
+pub fn Sq.area(self) -> f64 => self.s * self.s
+
+pub struct Labeled[T: Shape]
+  label: string
+  shape: T
+
+pub enum Maybe[T: Shape]
+  Has(v: T)
+  Not
+
+pub fn Labeled[T].show(self) -> string => "\{self.label} \{self.shape.area()}"
+
+pub struct Pair[A, B]
+  a: A
+  b: B

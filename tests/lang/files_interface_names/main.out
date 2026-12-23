@@ -1,0 +1,5 @@
+a 4
+6
+Has(Sq(s: 1))
+Labeled(label: a, shape: Sq(s: 2))
+Pair(a: 1, b: x)
