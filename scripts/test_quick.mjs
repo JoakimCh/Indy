@@ -32,6 +32,7 @@ const SUITES = [
   ["loop_fuzz", "scripts/test_loop_fuzz.mjs"],
   ["wrap_fuzz", "scripts/test_wrap_fuzz.mjs", "--jobs", "1"],
   ["const_fuzz", "scripts/test_const_fuzz.mjs", "--jobs", "1"],
+  ["library", "scripts/test_library.mjs"],
   ["lang", "scripts/test_lang.mjs"],
   ["cli", "scripts/test_cli.mjs"],
   ["compare", "scripts/test_compare.mjs"],

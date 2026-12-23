@@ -96,6 +96,7 @@ Seven fuzzers run a few seeds with every test. After a change to the part each o
 
 - [`test_fuzz.mjs`](../scripts/test_fuzz.mjs) writes random programs in Indy and in JavaScript. The plain, optimized and small builds must all print what the JavaScript does. `--focus match,tuples` gives more of those.
 - [`test_struct_fuzz.mjs`](../scripts/test_struct_fuzz.mjs) writes programs that pass small structs around, which the optimizer takes apart. All three builds must print the same.
+- [`test_library.mjs`](../scripts/test_library.mjs) calls the library's functions with small random strings, lists, maps, tuples and ranges, and compares each answer with JavaScript's. A new library function goes in [`fuzz_library.mjs`](../scripts/fuzz_library.mjs), once in Indy and once in JavaScript.
 - [`test_rename.mjs`](../scripts/test_rename.mjs) renames names in the test programs through the language server, and compiles the result. A local's new name must give the same module, and any other name a program that still compiles.
 - [`test_typing.mjs`](../scripts/test_typing.mjs) edits the test programs as a person types, and checks that each answer of the language server is about a place in the text as it is.
 - [`test_loop_fuzz.mjs`](../scripts/test_loop_fuzz.mjs) writes loops over memory with addresses of several parts and regions that overlap, and code that reads and writes close to a few names. All three builds must leave the same bytes.
@@ -119,4 +120,4 @@ A line that runs is not a line that is checked, so no single tool is enough:
 3. For what it lists, write small programs by hand that reach the line, and put ordinary code in unusual places. This finds the worst bugs.
 4. When a hand-written program finds a bug, ask which fuzzer should have found it, and give that one the form it lacked.
 
-[`plant_bugs.mjs`](../scripts/plant_bugs.mjs) tests the tests. It puts small bugs in the compiler, one at a time, and lists those that no test or fuzz program notices: `--files narrow,unpack` looks at the parts you name. Some only make code slower. For the others, write a test, or give a fuzzer a form that reaches the line.
+[`plant_bugs.mjs`](../scripts/plant_bugs.mjs) tests the tests. It puts small bugs in the compiler, one at a time, and lists those that no test or fuzz program notices: `--files narrow,unpack` looks at the parts you name, and `--files std` at the library. Some only make code slower. For the others, write a test, or give a fuzzer a form that reaches the line.

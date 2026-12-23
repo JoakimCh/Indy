@@ -1085,7 +1085,7 @@ pub fn Set[T].find(self, test: fn(T) -> bool) -> Option[T]
   None
 
 pub fn Set[T].copy(self) -> Set[T]
-  Set[T](self._m.copy())
+  Set[T](self._m.copy(), self.len)
 
 pub fn List[T].slice_from(self, start: i32) -> List[T]
   self.slice(start, self.len)

@@ -1,0 +1,8 @@
+# A copy of a Set once said its len was 0, so it equalled nothing.
+fn main()
+  let s: Set[i32] = [1, 2, 3]
+  s.remove(2)
+  let c = s.copy()
+  print("\{c.len} \{s == c} \{c}")
+  c.add(5)
+  print("\{s} \{c} \{c.len}")

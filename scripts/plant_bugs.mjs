@@ -9,6 +9,7 @@
  *   node scripts/plant_bugs.mjs                         (60 bugs, about 2 minutes)
  *   node scripts/plant_bugs.mjs --bugs 300 --seed 7     (more, and others)
  *   node scripts/plant_bugs.mjs --files unpack,narrow   (in some files of selfhost/)
+ *   node scripts/plant_bugs.mjs --files std             (in the library)
  *   node scripts/plant_bugs.mjs --programs 300          (more fuzz programs for each)
  *
  * No file changes. For each bug nothing noticed it prints the line, and in how
@@ -20,10 +21,14 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { Worker, isMainThread, parentPort, workerData } from "node:worker_threads";
 import { jobsFrom } from "./fuzz_pool.mjs";
+import { compilerBytes } from "../src/compiler/build.js";
+import { STD_SOURCE } from "../src/compiler/std.js";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const selfhost = join(root, "selfhost");
 const read = (path) => readFileSync(path, "utf8");
+// The library is a file too, by the name std.
+const sourceOf = (file) => (file === "std" ? STD_SOURCE : read(join(selfhost, `${file}.indy`)));
 const FILES = ["optimize", "cleanup", "unpack", "hoist", "share", "sink", "thread", "tail_calls", "const_fold", "lower", "fuse", "narrow", "emit_expr", "emit_stmt", "emit_loops", "emit_enums", "emit_memory", "emit_text", "check_match", "check_expr"];
 const MODES = [true, false, "size"];
 // A compiler with a bug may never finish.
@@ -62,7 +67,7 @@ if (isMainThread) {
   // As many of each kind in each file as chance gives, however common it is.
   const groups = new Map();
   for (const file of values.files?.split(",") ?? FILES) {
-    read(join(selfhost, `${file}.indy`)).split("\n").forEach((line, at) => {
+    sourceOf(file).split("\n").forEach((line, at) => {
       for (const [what, changed] of bugsIn(line)) {
         const key = `${file} ${what}`;
         if (!groups.has(key)) groups.set(key, []);
@@ -120,7 +125,7 @@ if (isMainThread) {
   await Promise.all(Array.from({ length: Math.min(jobsFrom(values.jobs), bugs.length) }, lane));
   const built = results.filter((r) => !r.unbuilt);
   const missed = built.filter((r) => !r.by).sort((a, b) => b.changed - a.changed);
-  for (const r of missed) console.log(`selfhost/${r.file}.indy:${r.at + 1}  ${r.what}; ${r.changed} programs came out different\n    ${r.line.trim()}`);
+  for (const r of missed) console.log(`${r.file === "std" ? "the library" : `selfhost/${r.file}.indy`}:${r.at + 1}  ${r.what}; ${r.changed} programs came out different\n    ${r.line.trim()}`);
   console.log(`${built.length} bugs planted, ${built.length - missed.length} noticed, ${missed.length} not`);
 } else {
   const { instantiateIndy, runMain } = await import("../src/indy.js");
@@ -130,6 +135,7 @@ if (isMainThread) {
   const { shortfall } = await import("./optimized_cases.mjs");
   const { structProgram } = await import("./fuzz_structs.mjs");
   const { loopProgram, loopResults } = await import("./fuzz_loops.mjs");
+  const { disagreements } = await import("./fuzz_library.mjs");
   const { casesOf, programOf } = await import("./fuzz_wraps.mjs");
   const run = async ({ bytes, neededEnv }, loops) => {
     const lines = [];
@@ -179,12 +185,13 @@ if (isMainThread) {
   const main = join(selfhost, "compile_main.indy");
   parentPort.on("message", async (bug) => {
     const path = join(selfhost, `${bug.file}.indy`);
-    const lines = read(path).split("\n");
+    const lines = sourceOf(bug.file).split("\n");
     lines[bug.at] = bug.changed;
     let compiler;
     try {
-      const { bytes } = real.compile(read(main), { file: main, readFile: (p) => (p === path ? lines.join("\n") : read(p)) });
-      compiler = await loadCompiler(bytes);
+      const bytes = bug.file === "std" ? await compilerBytes() : real.compile(read(main), { file: main, readFile: (p) => (p === path ? lines.join("\n") : read(p)) }).bytes;
+      compiler = await loadCompiler(bytes, bug.file === "std" ? lines.join("\n") : undefined);
+      if (bug.file === "std") compiler.compile("fn main()\n  pass\n");
     } catch {
       parentPort.postMessage({ unbuilt: true });
       return;
@@ -193,6 +200,11 @@ if (isMainThread) {
       if (shortfall(compiler.compile)) return parentPort.postMessage({ by: "optimized_cases" });
     } catch {
       return parentPort.postMessage({ by: "optimized_cases" });
+    }
+    try {
+      if ((await disagreements(compiler.compile, { rounds: 300 })).length) return parentPort.postMessage({ by: "the library's functions" });
+    } catch (error) {
+      return parentPort.postMessage({ by: `the library's functions: ${error.message}` });
     }
     let changed = 0;
     for (const p of sources) {
