@@ -784,3 +784,71 @@ fn main()
 fn main()
   let xs = [1, 2]
   xs.push(3)
+=== 1:8: 'i32' is a built-in type; pick another name
+module i32
+  pub fn f() -> i32 => 1
+fn main()
+  print(i32.f())
+=== 1:8: 'string' is a built-in type; pick another name
+module string
+  pub fn f() -> i32 => 1
+fn main()
+  print(string.f())
+=== 1:8: 'i32' is a built-in type; pick another name
+struct i32
+  x: f64
+fn main()
+  print(1)
+=== 1:6: 'f64' is a built-in type; pick another name
+type f64 = i32
+fn main()
+  print(1)
+=== 1:8: 'f64' is a built-in type; pick another name
+module f64
+  pub fn f() -> i32 => 1
+fn main()
+  print(f64.f())
+  print(f64(1))
+  print(f64.INFINITY)
+=== 1:6: 'bool' is a built-in type; pick another name
+enum bool
+  A
+fn main()
+  print(1)
+=== 3:3: f32x4 has no &
+fn main()
+  mut s = f32x4_splat(1.0)
+  s &= s
+=== 2:9: ~ does not work on f32x4
+fn main()
+  print(~f32x4_splat(1.0))
+=== 3:3: vector + requires two f32x4 values. Use f32x4_splat to broadcast a scalar.
+fn main()
+  mut s = f32x4_splat(1.0)
+  s += 1.0
+=== 3:3: f32x4 has no %
+fn main()
+  mut s = f32x4_splat(1.0)
+  s %= s
+=== 3:3: ++ expects a number, got f32x4
+fn main()
+  mut s = f32x4_splat(1.0)
+  s++
+=== 1:1: 'f32x4_splat' is a built-in function
+fn f32x4_splat(x: f32) -> i32 => 1
+fn f32x4_neg(x: f32) -> i32 => 1
+fn main()
+  let s = -f32x4(1.0, 2.0, 3.0, 4.0)
+  print(f32x4_extract_lane(s, 1))
+=== 7:7: - does not work on mask32x4
+fn main()
+  let m = i32x4_eq(i32x4_splat(1), i32x4(1, 2, 3, 1))
+  mut k = ~m
+  k |= m
+  print(mask32x4_all(k))
+  print(mask32x4_bitmask(~m))
+  k = -m
+=== 3:30: << expects matching integers, got i32x4 and i32
+fn main()
+  let a = i32x4_splat(1)
+  print(i32x4_extract_lane(a << 2, 0))

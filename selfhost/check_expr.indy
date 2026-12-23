@@ -16,7 +16,7 @@ from check_match import *
 from generics import infer_type_args, instantiate_function
 from rewrite import *
 from memories import named_memory_method
-from simd import vector_operator, shapes
+from simd import vector_operator, shapes, SIMD_BUILTINS
 
 fn span_or(a, b: Span) -> Span => if a != 0 then a else b
 
@@ -528,9 +528,9 @@ fn Env.target_of(self, expr: Node) -> Target
           let t = self.type_of(a, shape.scalar)
           if not is_assignable(t, shape.scalar)
             err("each lane of \{shape.name} is \{type_name(shape.scalar)}, got \{type_name(t)}\{conversion_hint(t, shape.scalar)}", a.span)
-        mut vector = call(ident(shape.name + "_splat", expr.span), [expr.list[0]], expr.span)
+        mut vector = call(ident(self.builtin_name(shape.name + "_splat"), expr.span), [expr.list[0]], expr.span)
         for i in 1..shape.lanes
-          vector = call(ident(shape.name + "_replace_lane", expr.span), [vector, int_lit(i64(i), expr.span), expr.list[i]], expr.span)
+          vector = call(ident(self.builtin_name(shape.name + "_replace_lane"), expr.span), [vector, int_lit(i64(i), expr.span), expr.list[i]], expr.span)
         become_call(expr, vector.callee(), vector.list)
         return self.resolve_call(expr)
       let hint = foreign_name(callee.name) + variant_hint(callee.name, ctx) + ctx.clash(callee.name) + self.method_hint(expr)
@@ -1780,6 +1780,14 @@ fn Env.check_unary(self, expr: Node, expected: Type?) -> Type
       let hint = if t == Type.Str or t is Array then "; an empty one is x.len == 0" elif is_numeric(t) then "; write x == 0" elif is_nullable(t) or option_arg(t, ctx) != null then "; write x == null" else ""
       err("not expects a bool, got \{type_name(t)}\{hint}", expr.span)
     return Type.Bool
+  if is_vector(t)
+    # -v is f32x4_neg(v), and ~v is i32x4_not(v).
+    let name = "\{kind_name(t)}_\{if expr.op == "-" then "neg" else "not"}"
+    if not SIMD_BUILTINS.has(name)
+      err("\{expr.op} does not work on \{type_name(t)}", expr.span)
+    become_call(expr, ident(self.builtin_name(name), expr.span), [expr.expr()])
+    ctx.expr_types.remove(expr.id)
+    return self.type_of(expr, expected)
   if expr.op == "-"
     if own_operator(t, "-", 1, ctx).len > 0
       become_method_call(expr, expr.expr(), "neg", [])
@@ -1886,7 +1894,7 @@ fn Env.check_binary(self, expr: Node, expected: Type?) -> Type
   let sides = self.binary_types(expr, expected)
   let lt = sides.left
   let rt = sides.right
-  if op in ["+", "-", "*", "/", "&", "|", "^"] and (is_vector(lt) or is_vector(rt))
+  if op in ["+", "-", "*", "/", "%", "&", "|", "^"] and (is_vector(lt) or is_vector(rt))
     let shape = if is_vector(lt) then kind_name(lt) else kind_name(rt)
     if not is_vector(lt) or not is_vector(rt)
       err("vector \{op} requires two \{shape} values. Use \{shape}_splat to broadcast a scalar.", expr.span)

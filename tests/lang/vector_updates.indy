@@ -1,0 +1,41 @@
+# Updates and unary operators on vectors.
+struct Body
+  at: f32x4
+  mask: i32x4
+
+fn lanes(v: f32x4) -> f32[] => [f32x4_extract_lane(v, 0), f32x4_extract_lane(v, 1), f32x4_extract_lane(v, 2), f32x4_extract_lane(v, 3)]
+
+fn ints(v: i32x4) -> i32[] => [i32x4_extract_lane(v, 0), i32x4_extract_lane(v, 1), i32x4_extract_lane(v, 2), i32x4_extract_lane(v, 3)]
+
+mut calls = 0
+
+fn next() -> i32
+  calls += 1
+  calls
+
+fn main()
+  let one = f32x4(1.0, 2.0, 3.0, 4.0)
+  mut v = one
+  v += one
+  v *= v
+  v -= one
+  v /= f32x4_splat(2.0)
+  print(lanes(v))
+  print(lanes(-v))
+  let b = Body(one, i32x4(1, 2, 3, 12))
+  b.at += v
+  b.mask &= i32x4_splat(6)
+  b.mask |= i32x4_splat(1)
+  b.mask ^= ~i32x4_splat(0)
+  print(lanes(b.at))
+  print(ints(b.mask))
+  let xs = f32x4[4]
+  xs[next()] += one
+  xs[1] += xs[1]
+  print(lanes(xs[1]))
+  print(calls)
+  mut held = one
+  let grow = fn() => held += one
+  grow()
+  grow()
+  print(lanes(held))

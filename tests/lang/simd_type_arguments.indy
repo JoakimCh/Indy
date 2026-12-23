@@ -1,0 +1,18 @@
+fn id[T](x: T) -> T => x
+struct B[T]
+  v: T
+memory 1
+fn main()
+  let v = id[f32x4](f32x4_splat(1.0))
+  print(f32x4_extract_lane(v, 0))
+  let b = B[f32x4](v)
+  print(f32x4_extract_lane(b.v, 1))
+  let xs = f32x4[2]
+  print(xs.len)
+  store_i32(4, 2)
+  let ys = [5, 6, 7]
+  print(ys[view_i32(0)[1]])
+  let zs = view_i32[3]
+  print(zs.len)
+  let ms = Map[i32, i32x4]()
+  print(ms.len)

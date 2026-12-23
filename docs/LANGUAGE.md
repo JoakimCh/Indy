@@ -2410,7 +2410,7 @@ A vector is 128 bits of linear-memory data held in a local: several lanes of one
 
 Every builtin starts with its shape, as in `i16x8_add_sat`. An integer lane holds bits, not a sign: the operation decides. The plain name treats a lane as signed and the name ending in `_u` treats it as unsigned, so `i32x4_lt` and `i32x4_lt_u` compare the same lanes two ways.
 
-Use `+`, `-` and `*` between two vectors of one shape, `/` between two float vectors, and `&`, `|` and `^` between two integer vectors. `i8x16` has no `*`. To combine a vector with a scalar, use the shape's `splat` on the scalar first. For example, `velocity * f32x4_splat(dt)` multiplies each lane by the same time step.
+Use `+`, `-` and `*` between two vectors of one shape, `/` between two float vectors, and `&`, `|` and `^` between two integer vectors. `i8x16` has no `*`. Each has its update form, such as `+=`; `-v` negates each lane, and `~v` flips the bits of an integer vector. To combine a vector with a scalar, use the shape's `splat` on the scalar first. For example, `velocity * f32x4_splat(dt)` multiplies each lane by the same time step.
 
 The builtins every shape has, shown for `f32x4`:
 

@@ -90,7 +90,7 @@ fn Linker.fail(self, message: string, span: Span) -> bool
 
 fn Linker.failed(self) -> bool => self.error.len > 0
 
-fn reserved(name: string) -> bool => name in ["global", "env"]
+fn reserved(name: string) -> bool => name in ["global", "env"] or is_builtin_type_name(name)
 
 # Where the name of a file starts in its path: past the last / or, in a path
 # of Windows, the last \.

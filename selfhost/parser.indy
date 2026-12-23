@@ -388,13 +388,13 @@ fn Parser.at_shared_names(self) -> bool
 
 # ---- Names
 
-fn is_builtin_type_name(name: string) -> bool
-  name in ["i32", "i64", "u32", "u64", "f32", "f64", "bool", "string", "Extern"]
-
 fn starts_capital(name: string) -> bool => name.at(0) in ['A'..='Z']
 
+# A name that is a type and not a function too, as f32x4 and view_i32 are.
 fn looks_like_type_name(name: string) -> bool
-  is_builtin_type_name(name) or starts_capital(name)
+  name in ["i32", "i64", "u32", "u64", "f32", "f64", "bool", "string"] or starts_capital(name)
+
+fn names_type(name: string) -> bool => is_builtin_type_name(name) or starts_capital(name)
 
 # The part after the last dot: Shape for geo.Shape.
 fn last_part(name: string) -> string
@@ -406,7 +406,7 @@ fn last_part(name: string) -> string
 # True if a parsed type is surely a type, not a variable: xs.map[string] but not fs[i].
 fn surely_type(t: Type) -> bool
   match t
-    Named(name, _, _) => looks_like_type_name(last_part(name))
+    Named(name, _, _) => names_type(last_part(name))
     Tuple(parts, _) => parts.all(surely_type)
     Nullable(inner, _) => surely_type(inner)
     _ => true
@@ -422,7 +422,7 @@ fn certain_type(t: Type) -> bool
 
 fn sure_type(t: Type) -> bool
   match t
-    Named(name, args, _) => looks_like_type_name(last_part(name)) and args.all(fn(a) => sure_type(a))
+    Named(name, args, _) => names_type(last_part(name)) and args.all(fn(a) => sure_type(a))
     Tuple(parts, _) => parts.all(sure_type)
     Nullable(inner, _) => sure_type(inner)
     _ => true
@@ -704,6 +704,14 @@ fn Parser.type_suffixes(self, first: Type, start: i32) -> Type
       break
   ty
 
+# A new name for a type or a module, which a built-in type's cannot be: i32
+# and i32.MAX mean the same everywhere.
+fn Parser.type_name(self, wanted: string) -> i32?
+  let at = self.expect(Kind.IDENT, wanted)?
+  if is_builtin_type_name(self.name(at))
+    return self.fail_at("'\{self.name(at)}' is a built-in type; pick another name", at)
+  at
+
 # [T, U] after a name that declares a generic; empty when there is none.
 fn Parser.parse_type_params(self) -> List[string]?
   let params = List[string]()
@@ -713,7 +721,7 @@ fn Parser.parse_type_params(self) -> List[string]?
   # T: Shape + Named asks that T has the methods those interfaces list.
   let found = List[Bound]()
   while true
-    let name = self.name(self.expect(Kind.IDENT, "expected a type parameter name")?)
+    let name = self.name(self.type_name("expected a type parameter name")?)
     params.push(name)
     if self.at(Kind.COLON)
       self.advance()
@@ -1035,7 +1043,7 @@ fn Parser.parse_name(self) -> Expr?
     if type_like and not is_number_type(name)
       return struct_new(name, args, type_args, s)
     return self.call(Expr.Ident(name, null, s), args, type_args, s)
-  if self.at(Kind.LBRACK) and type_like
+  if self.at(Kind.LBRACK) and names_type(name)
     return self.parse_subscript(Expr.Ident(name, null, s), Type.Named(name, [], s), s)
   if self.at(Kind.LBRACK)
     # largest[i32]: a generic function, its types given, as a value.
@@ -2322,7 +2330,7 @@ fn Parser.finish_for(self, value_name: string, takes: List[Stmt], header: ForHea
 
 fn Parser.parse_struct(self) -> StructDef?
   let start = self.advance()
-  let name = self.expect(Kind.IDENT, "expected struct name")?
+  let name = self.type_name("expected struct name")?
   let type_params = self.parse_type_params()?
   self.expect_kind(Kind.NEWLINE)?
   let fields = List[FieldDef]()
@@ -2363,7 +2371,7 @@ fn some_names(names: List[string]) -> List[string]? => if names.len == 0 then nu
 # A variant's values may be named or not: `Pair(i32, i32)`.
 fn Parser.parse_enum(self) -> StructDef?
   let start = self.advance()
-  let name = self.expect(Kind.IDENT, "expected enum name")?
+  let name = self.type_name("expected enum name")?
   let type_params = self.parse_type_params()?
   self.expect(Kind.NEWLINE, "expected the end of the line after the enum name")?
   self.expect(Kind.INDENT, "expected the enum's variants, indented, one per line")?
@@ -2400,7 +2408,7 @@ fn Parser.parse_enum(self) -> StructDef?
 # The methods a type needs to stand for T in fn f[T: Shape].
 fn Parser.parse_interface(self) -> StructDef?
   let start = self.advance()
-  let name = self.expect(Kind.IDENT, "expected interface name")?
+  let name = self.type_name("expected interface name")?
   self.expect(Kind.NEWLINE, "expected the end of the line after the interface name")?
   self.expect(Kind.INDENT, "expected the interface's methods, indented, one per line")?
   let methods = List[InterfaceMethod]()
@@ -2508,7 +2516,7 @@ fn names_self(t: Type?) -> bool
 
 fn Parser.parse_type_alias(self) -> TypeAlias?
   let start = self.advance()
-  let name = self.expect(Kind.IDENT, "expected type alias name")?
+  let name = self.type_name("expected type alias name")?
   self.expect(Kind.EQ, "expected = in type alias")?
   let ty = self.parse_type()?
   self.expect(Kind.NEWLINE, "expected the end of the line after type alias")?
@@ -2746,7 +2754,7 @@ fn Parser.parse_from_import(self) -> Import?
 
 fn Parser.parse_module(self) -> Module?
   let start = self.advance()
-  let name = self.expect(Kind.IDENT, "expected module name")?
+  let name = self.type_name("expected module name")?
   self.expect(Kind.NEWLINE, "expected the end of the line after module name")?
   self.expect(Kind.INDENT, "expected indented module body")?
   let inner = self.parse_items(true)?

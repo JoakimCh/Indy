@@ -32,13 +32,6 @@ pub fn template_name(t: Type, ctx: Ctx) -> string
     return tpl.name
   ""
 
-pub fn is_builtin_type_name(name: string) -> bool
-  if name in ["i32", "i64", "u32", "u64", "f32", "f64", "bool", "string", "Extern", "f32x4", "f64x2", "i32x4", "i64x2", "i16x8", "i8x16", "mask64x2", "mask32x4", "mask16x8", "mask8x16"]
-    return true
-  if name.starts_with("view_") and name[5..] in ["i32", "i8", "u8", "i16", "u16", "i64", "u32", "u64", "f32", "f64"]
-    return true
-  name.starts_with("slice_") and name[6..] in ["i8", "u8", "i16", "u16", "i32", "u32", "i64", "u64", "f32", "f64"]
-
 # Whether a name means a type here: a struct or an alias, the program's or
 # this module's, or a type parameter.
 pub fn Ctx.is_type_name(self, name: string) -> bool
@@ -89,7 +82,7 @@ pub fn written_field_names(fields: List[FieldDef]) -> List[string]
 
 # Whether a capitalized name, which reads as a type, is a value here.
 pub fn Env.capital_value(self, name: string) -> bool
-  if is_builtin_type_name(name) or self.ctx.is_type_name(name)
+  if self.ctx.is_type_name(name)
     return false
   match self.lookup(name)
     Local, Const(_), Var(_) => true

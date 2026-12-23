@@ -342,15 +342,16 @@ fn hold(expr: Node, t: Type, env: Env, st: St) -> Node
   n.name = name
   n
 
-# a += b on a struct is a = a + b, with the place a names worked out once.
+# a += b on a struct or a vector is a = a + b, with the place a names worked out once.
 fn update_own(stmt: Node, st: St, cx: Cx) -> bool
   let env = st.env
   let target = stmt.target()
-  if stmt.op not in ["+=", "-=", "*=", "/=", "%="] or target.kind not in [K.Ident, K.Member, K.Index, K.GlobalRef]
+  if stmt.op not in ["+=", "-=", "*=", "/=", "%=", "&=", "|=", "^="] or target.kind not in [K.Ident, K.Member, K.Index, K.GlobalRef]
     return false
   if target.kind == K.Index and kind_name(env.type_of(target.object())) == "struct"
     return false
-  if kind_name(env.type_of(target)) != "struct"
+  let t = env.type_of(target)
+  if not is_vector(t) and (kind_name(t) != "struct" or stmt.op in ["&=", "|=", "^="])
     return false
   let place = shallow_copy(target)
   if target.kind in [K.Member, K.Index]
