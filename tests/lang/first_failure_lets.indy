@@ -1,0 +1,31 @@
+# As first_failure, with the values in variables.
+fn main()
+  let xs = [1, 2, 3]
+  let z = xs.len - 3
+  let k = xs.len + 2
+  let f = fn() -> i32
+    let a = xs[k]
+    let b = 7 / z
+    b - a
+  print(catch_panic(f))
+  let g = fn() -> i32
+    let b = 7 / z
+    let a = xs[k]
+    a - b
+  print(catch_panic(g))
+  let h = fn() -> i32
+    let b = 7 / z
+    xs[k] = 3
+    b
+  print(catch_panic(h))
+  let i = fn() -> i32
+    let b = 7 % z
+    let c = i32("x")
+    b + c
+  print(catch_panic(i))
+  let l: List[i32] = [1]
+  let j = fn() -> i32
+    let b = l[k]
+    let c = xs[k]
+    c + b * (7 / z)
+  print(catch_panic(j))

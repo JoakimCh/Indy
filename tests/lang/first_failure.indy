@@ -1,0 +1,22 @@
+# When two values both stop the program, the first one says why.
+mut log = ""
+
+fn t(n: i32) -> i32
+  log += "\{n} "
+  n
+
+inline fn sub(a, b, c: i32) -> i32 => c - b * a
+
+fn main()
+  mut x = 5
+  let bump = fn() -> i32
+    x += 1
+    x
+  print(sub(t(1), t(2), t(3)))
+  print(sub(x, bump(), x))
+  print(log)
+  let xs = [1, 2, 3]
+  let r = catch_panic(fn() => sub(xs[5], 7 / (x - 6), 1))
+  print(r)
+  let q = catch_panic(fn() => sub(7 / (x - 6), xs[5], 1))
+  print(q)

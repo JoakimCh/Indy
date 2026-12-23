@@ -6,7 +6,7 @@
 # values are alive at one time that way, so more of them stay in registers,
 # and there are fewer locals to write and read.
 from ops import *
-from ir import Ins, Func
+from ir import Ins, Func, X
 
 # How far down a value may move, in trees.
 const MAX_DISTANCE = 200
@@ -23,6 +23,8 @@ pub struct Tree
   # Whether it reads memory or may stop the program, and whether it changes
   # anything other than locals.
   looks, acts: bool
+  # The ways it may stop the program, as bits: see stops.
+  stops: i32
   depth: i32 = 1
   gone: bool = false
   # Another local that keeps its value, or -1.
@@ -66,9 +68,26 @@ fn acts(op: i32) -> bool => op in OP_I32_STORE..=OP_I32_STORE16 or op == OP_GLOB
 fn looks(op: i32) -> bool
   op in OP_I32_LOAD..=OP_I64_LOAD32_U or op in OP_I32_DIV_S..=OP_I32_REM_U or op in OP_I64_DIV_S..=OP_I64_REM_U or op in [OP_GLOBAL_GET, OP_STRUCT_GET, OP_ARRAY_GET, OP_ARRAY_LEN]
 
+# How an instruction may stop the program, a bit for each message: 1 outside
+# memory or an array, 2 a division by zero, 4 a remainder by zero.
+fn stops(ins: Ins, kids: List[Tree]) -> i32
+  let op = ins.op
+  if op in OP_I32_LOAD..=OP_I32_STORE16 or op == OP_ARRAY_GET
+    return 1
+  if op in OP_I32_DIV_S..=OP_I32_REM_U or op in OP_I64_DIV_S..=OP_I64_REM_U
+    let by = kids[1].ins
+    return if by.op in [OP_I32_CONST, OP_I64_CONST] and by.x not in [X.Int(0), X.Int(-1)] then 0 elif op in [OP_I32_DIV_S, OP_I32_DIV_U, OP_I64_DIV_S, OP_I64_DIV_U] then 2 else 4
+  0
+
+# Whether it shows which of a and b comes first when both stop the program.
+fn stop_apart(a, b: Tree) -> bool
+  let both = a.stops | b.stops
+  a.stops != 0 and b.stops != 0 and both & (both - 1) != 0
+
 pub fn tree_of(ins: Ins, kids: List[Tree]) -> Tree
-  let t = Tree(ins, kids, [], [], looks(ins.op), acts(ins.op))
+  let t = Tree(ins, kids, [], [], looks(ins.op), acts(ins.op), stops(ins, kids))
   for k in kids
+    t.stops |= k.stops
     t.reads.extend(k.reads)
     t.writes.extend(k.writes)
     t.looks = t.looks or k.looks
@@ -84,7 +103,7 @@ pub fn tree_of(ins: Ins, kids: List[Tree]) -> Tree
 fn Sinker.may_pass(self, t, value: Tree) -> bool
   if t.gone
     return true
-  if (value.looks and t.acts) or t.reads.any(fn(x) => self.marks[x] >= 2) or t.writes.any(fn(x) => self.marks[x] != 0)
+  if (value.looks and t.acts) or stop_apart(value, t) or t.reads.any(fn(x) => self.marks[x] >= 2) or t.writes.any(fn(x) => self.marks[x] != 0)
     return false
   true
 
@@ -212,7 +231,7 @@ fn has_statement_between(body: List[Ins]) -> bool
 
 # Whether s, which came after e, may come before it.
 fn may_swap(s, e: Tree) -> bool
-  if (s.acts and (e.looks or e.acts)) or (s.looks and e.acts)
+  if (s.acts and (e.looks or e.acts)) or (s.looks and e.acts) or stop_apart(s, e)
     return false
   not s.writes.any(fn(x) => x in e.reads or x in e.writes) and not s.reads.any(fn(x) => x in e.writes)
 

@@ -376,7 +376,7 @@ pub fn share_addresses(f: Func)
       all.extend(items)
       items.clear()
       s.pass(ins)
-      all.push(Tree(ins, [], [], [], false, false))
+      all.push(Tree(ins, [], [], [], false, false, 0))
       continue
     let kids = items[items.len - operands_of(ins.op)..]
     for _ in kids

@@ -1,0 +1,19 @@
+# As first_failure, with memory.
+memory 1
+
+inline fn sub(a, b, c: i32) -> i32 => c - b * a
+
+fn main()
+  let xs = [1, 2, 3]
+  let z = xs.len - 3
+  let far = 65536 * 4 * xs.len
+  print(catch_panic(fn() => sub(load_i32(far), 7 / z, 1)))
+  print(catch_panic(fn() => sub(7 / z, load_i32(far), 1)))
+  print(catch_panic(fn() => sub(xs[9], load_i32(far), 1)))
+  print(catch_panic(fn() => sub(load_i32(far), xs[9], 1)))
+  let r = catch_panic(fn() -> i32
+    let v = 7 / z
+    store_i32(far, 1)
+    v
+  )
+  print(r)
