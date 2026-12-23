@@ -364,7 +364,7 @@ inline fn square(x: f64) -> f64
   x * x
 ```
 
-An inline function cannot call itself, directly or through another inline function, and cannot be `export`. Without `inline`, an optimized build still copies small functions into their callers when that pays off, and moves a function that is called from only one place into that place, so most code does not need it. A build for small code (`indy compile --small`) copies fewer: one no bigger than its call, one in a loop that is a dozen instructions or less, and one whose copies take less room than the function did. `inline fn` is copied in that build too.
+An inline function cannot call itself, directly or through another inline function, and cannot be `export`. Without `inline`, an optimized build still copies small functions into their callers when that pays off, and moves a function that is called from only one place into that place, so most code does not need it. A build for small code (`indy compile --small`) copies fewer: one about as big as its call, one in a loop that is a dozen instructions or less, and one whose copies take less room than the function did. `inline fn` is copied in that build too.
 
 ### Several results
 
@@ -1226,7 +1226,7 @@ These operators are for `i32`, `i64`, `u32` and `u64`. They work on the bits of 
 
 `>>` is an arithmetic shift: the sign bit fills the left side, so `-8 >> 1` is `-4`. The shift count uses the low bits of `n` (5 bits for `i32`, 6 bits for `i64`), which is how WebAssembly defines shifts. `1 << 32` on an `i32` is `1 << 0`, which is `1`.
 
-A literal on the right adopts the type of the left when the left is `i64`: `a << 1` is an `i64` shift when `a` is an `i64`.
+The count is an `i32` or `u32`, whatever is shifted: with `n` an `i32`, `a << n` and `rotl(a, n)` work on an `i64` `a` too. The result has the type of the left side.
 
 `>>>` is a logical shift: `-16 >>> 28` is `15`. On a `u32` or `u64`, `>>` already fills with zeros, so the two are the same.
 

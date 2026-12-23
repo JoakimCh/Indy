@@ -11,6 +11,7 @@ from builtins import FuncInfo
 from tables import StructInfo
 from check import option_arg, enum_of, index_method, no_value_hint
 from check_expr import check_condition, no_field, library_struct, all_digits, store_value_type
+from check_match import as_count
 from check_match import as_block, covers_or_warns, free_names, not_a_tuple, private_field, private_message
 from rewrite import become, become_method_call, int_lit
 from suggest import did_you_mean
@@ -383,7 +384,7 @@ pub fn emit_update(stmt: Node, env: Env, st: St)
   place.capture(env, st)
   let pt = place.ty
   let steps = stmt.op in ["++", "--"]
-  let value = if steps then int_lit(1, stmt.span) else stmt.b.unwrap()
+  mut value = if steps then int_lit(1, stmt.span) else stmt.b.unwrap()
   if steps
     if not is_numeric(pt)
       err("\{stmt.op} expects a number", stmt.span)
@@ -394,7 +395,11 @@ pub fn emit_update(stmt: Node, env: Env, st: St)
   elif stmt.op in ["&=", "|=", "^=", "<<=", ">>=", ">>>="]
     if not is_int(pt)
       err("\{stmt.op} expects an integer", stmt.span)
-    let rt = env.type_of(value, pt)
+    let shift = stmt.op in ["<<=", ">>=", ">>>="]
+    mut rt = if shift then env.count_type(value, pt) else env.type_of(value, pt)
+    if shift and let count = as_count(value, rt, pt)
+      value = count
+      rt = pt
     if not type_equals(rt, pt)
       err("\{stmt.op} type mismatch: \{type_name(pt)} and \{type_name(rt)}\{conversion_hint(rt, pt)}", stmt.span)
   else

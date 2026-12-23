@@ -193,7 +193,70 @@ fn read_across(f: Func, ends: i32[]) -> i32[]
       written[ins.a] = stretch
   across
 
+# Whether a statement stands between values that wait for an instruction
+# after it, as `a; b; x = ..; i32.add` has. Inlining a function of several
+# parameters leaves such code.
+fn has_statement_between(body: List[Ins]) -> bool
+  mut waiting = 0
+  for ins in body
+    let n = operands_of(ins.op)
+    if n < 0
+      waiting = 0
+      continue
+    waiting = max(waiting - n, 0)
+    if leaves_value(ins.op)
+      waiting += 1
+    elif waiting > 0
+      return true
+  false
+
+# Whether s, which came after e, may come before it.
+fn may_swap(s, e: Tree) -> bool
+  if (s.acts and (e.looks or e.acts)) or (s.looks and e.acts)
+    return false
+  not s.writes.any(fn(x) => x in e.reads or x in e.writes) and not s.reads.any(fn(x) => x in e.writes)
+
+fn write_tree(t: Tree, out: List[Ins])
+  for k in t.kids
+    write_tree(k, out)
+  out.push(t.ins)
+
+# Moves statements that stand between values to before those values, so the
+# code reads as whole trees.
+fn part_statements(body: List[Ins]) -> List[Ins]
+  let out = List[Ins]()
+  let items = List[Tree]()
+  let flush = fn()
+    for t in items
+      write_tree(t, out)
+    items.clear()
+  for ins in body
+    let n = operands_of(ins.op)
+    if n < 0
+      flush()
+      out.push(ins)
+      continue
+    let whole = items.len >= n and items[items.len - n..].all(fn(t) => leaves_value(t.ins.op) and t.depth < MAX_DEPTH)
+    if not whole
+      flush()
+      out.push(ins)
+      continue
+    let t = tree_of(ins, items[items.len - n..])
+    for _ in 0..n
+      items.pop()
+    mut at = items.len
+    if not leaves_value(ins.op)
+      while at > 0 and leaves_value(items[at - 1].ins.op) and may_swap(t, items[at - 1])
+        at -= 1
+      if at > 0 and leaves_value(items[at - 1].ins.op)
+        at = items.len
+    items.insert(at, t)
+  flush()
+  out
+
 pub fn sink_values(f: Func) -> bool
+  if has_statement_between(f.body)
+    f.body = part_statements(f.body)
   let ends = stretch_ends(f.body)
   let across = read_across(f, ends)
   let later = i32[across.len]

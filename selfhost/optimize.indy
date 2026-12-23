@@ -18,6 +18,9 @@ const MAX_CALLEE_INSTRUCTIONS = 100
 # The limits of an optimized build that favors small code (optimize: "size").
 # A callee this small (instructions and parameters) costs no more than its call.
 const SMALL_CALLEE_INSTRUCTIONS = 4
+# Or one that adds this few to its caller: a byte or two more than the call,
+# and much faster.
+const SMALL_CALLEE_OWN = 3
 # What a function costs beyond its body: its type, its entry in the
 # function and code sections, and its local declarations.
 const SMALL_FUNCTION_OVERHEAD = 6
@@ -218,10 +221,23 @@ fn runs_seldom(open: List[i32]) -> bool
 # less than the function did.
 fn small_enough(f: Func, sites: CallSites, roots: Set[string]) -> bool
   let size = f.body.len + f.params.len
-  if size <= SMALL_CALLEE_INSTRUCTIONS
+  if size <= SMALL_CALLEE_INSTRUCTIONS or own_instructions(f) <= SMALL_CALLEE_OWN
     return true
   let count = sites.calls.get_or(f.name, 0)
   not roots.has(f.name) and not sites.taken.has(f.name) and count * size <= f.body.len + SMALL_FUNCTION_OVERHEAD + count
+
+# The instructions a copy of f adds to its caller: the read of a parameter
+# that is read once goes, with its argument in its place.
+fn own_instructions(f: Func) -> i32
+  let reads = List[i32]()
+  for _ in f.params
+    reads.push(0)
+  for ins in f.body
+    if ins.op in [OP_LOCAL_SET, OP_LOCAL_TEE]
+      return f.body.len
+    if ins.op == OP_LOCAL_GET and ins.a < reads.len
+      reads[ins.a] += 1
+  f.body.len - reads.filter(fn(n) => n == 1).len
 
 fn waits_for_callees(f: Func, candidates: Map[string, Callee]) -> bool
   for ins in f.body

@@ -478,19 +478,30 @@ fn rotate_idiom(expr: Node, t: Type, env: Env, st: St) -> Rotate?
     return null
   if not same_expr(shl.left(), shr.left()) or not env.is_pure(shl.left())
     return null
-  let a = int_constant(shl.right(), t, env, st)
-  let b = int_constant(shr.right(), t, env, st)
+  let up = plain_count(shl.right(), env)
+  let down = plain_count(shr.right(), env)
+  let count_t = env.type_of(up)
+  let a = int_constant(up, count_t, env, st)
+  let b = int_constant(down, count_t, env, st)
   if let x = a and let y = b
     if x < 1 or y < 1 or x + y != width
       return null
     return Rotate(shl.left(), "rotl", null, x)
   if expr.op != "|"
     return null
-  if complement(shr.right(), shl.right(), width, t, env, st)
+  if complement(down, up, width, count_t, env, st)
     return Rotate(shl.left(), "rotl", shl.right())
-  if complement(shl.right(), shr.right(), width, t, env, st)
+  if complement(up, down, width, count_t, env, st)
     return Rotate(shl.left(), "rotr", shr.right())
   null
+
+# A shift's count without the conversion to the type of what it shifts.
+fn plain_count(count: Node, env: Env) -> Node
+  if count.kind == K.Call and count.list.len == 1 and count.callee().kind == K.Ident and count.callee().name in ["i32", "u32", "i64", "u64"]
+    let of = count.list[0]
+    if env.type_of(of) in [Type.I32, Type.U32]
+      return of
+  count
 
 # `width - n`, or `-n & (width - 1)`.
 fn complement(e, n: Node, width: i64, t: Type, env: Env, st: St) -> bool

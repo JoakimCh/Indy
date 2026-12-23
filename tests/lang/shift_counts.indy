@@ -1,0 +1,40 @@
+# How far to shift or rotate is an i32 or u32, whatever is shifted.
+struct P
+  v: i64
+
+fn turn(x: i64, n: i32) -> i64 => (x << n) | (x >>> (64 - n))
+fn turn2(x: u64, n: i32) -> u64 => (x >> n) | (x << (64 - n))
+fn turn3(x: u32, n: i32) -> u32 => (x << n) | (x >> (32 - n))
+
+const N = 3
+const BIG: i64 = 1 << N
+
+fn main()
+  mut a: i64 = 5
+  let n = 3
+  a <<= n
+  print(a)
+  a >>= n - 1
+  print(a)
+  print(rotl(a, n))
+  print(rotr(a, n))
+  print(rotl(u32(5), n))
+  let x: i64 = 1 << n
+  print(x)
+  print(1 << n)
+  let xs = [1, 2, 3]
+  print(a << xs.len << N)
+  let p = P(1)
+  p.v <<= xs.len
+  print(p.v)
+  let bytes: i64[] = [1, 2]
+  bytes[1] <<= n
+  print(bytes)
+  let u: u32 = 40
+  print([u >> n, u << n, u >>> n])
+  print(7 << u32(2))
+  print(a << -1)
+  print(BIG)
+  print([turn(1, 1), turn(1, 63), turn(-2, 0), turn(5, 64)])
+  print([turn2(1, 1), turn2(1, 63), turn2(9, 0)])
+  print([turn3(1, 1), turn3(1, 31), turn3(9, 0)])

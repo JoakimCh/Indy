@@ -11,7 +11,7 @@ from node import Node, K, make, shallow_copy
 from ctx import *
 from check import option_arg, enum_of, can_stringify, template_name, no_variant
 from node import ErrorConversion
-from rewrite import become
+from rewrite import become, call, ident
 
 fn span_or(a, b: Span) -> Span => if a != 0 then a else b
 
@@ -963,6 +963,25 @@ fn accepts(f: FuncInfo, t: Type) -> bool
     return is_numeric(t)
   is_int(t)
 
+# The type of a shift's count: the type of what it shifts, wide, when it can
+# be that, as a literal can, or else its own.
+pub fn Env.count_type(self, count: Node, wide: Type?) -> Type
+  match attempt(fn() => self.type_of(count, wide))
+    Ok(t) => t
+    Err(error)
+      match attempt(fn() => self.type_of(count))
+        Ok(t) if t in [Type.I32, Type.U32] => t
+        _
+          rethrow(error)
+          Type.Void
+
+# How far to shift or rotate a value of another type, wide, converted to it:
+# an i32 or u32 counts for every integer.
+pub fn as_count(count: Node, t, wide: Type) -> Node?
+  if t not in [Type.I32, Type.U32] or not is_int(wide) or t == wide
+    return null
+  Some(call(ident(kind_name(wide), count.span), [count], count.span))
+
 # Width and result of a generic number builtin (rotl, clz, min, abs...)
 # or of select. The first value argument sets the width unless it is a
 # literal and another one is wider.
@@ -988,8 +1007,12 @@ pub fn Env.int_op_types(self, expr: Node, f: FuncInfo, expected: Type?) -> IntOp
   mut width = self.type_of(values[0], context)
   if not accepts(f, width)
     err("\{name} expects \{what}, got \{type_name(width)}", values[0].span)
+  let rotates = if let op = f.int_op then op.op in ["rotl", "rotr"] else false
   for value in values[1..]
-    let other = self.type_of(value, width)
+    let other = if rotates then self.count_type(value, width) else self.type_of(value, width)
+    if rotates and let count = as_count(value, other, width)
+      expr.list[1] = count
+      break
     if (width == Type.I32 and is_int(other) and other != Type.I32) or (width == Type.F64 and other == Type.F32)
       width = self.type_of(values[0], other)
     if not type_equals(width, other)

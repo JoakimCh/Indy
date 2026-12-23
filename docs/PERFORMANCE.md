@@ -2,7 +2,7 @@
 
 Four benchmarks, each run in Node. C is compiled by Clang to `wasm32` and run in the same Node, so both languages reach the same V8 backend, and the differences come from the Wasm each compiler hands it.
 
-- [Hashes and ciphers against C](#hashes-and-ciphers-against-c): thirteen real kernels, written the same way in Indy and in C, each in Indy's fast and small builds and Clang's `-O3` and `-Os`.
+- [Hashes and ciphers against C](#hashes-and-ciphers-against-c): fourteen real kernels, written the same way in Indy and in C, each in Indy's fast and small builds and Clang's `-O3` and `-Os`.
 - [Small kernels against JavaScript and C](#small-kernels-against-javascript-and-c): four loops, one of them almost nothing but calls.
 - [Particles: layout and SIMD](#particles-layout-and-simd): one simulation step, in several data layouts and with SIMD.
 - [Swarm: Indy, JavaScript, and a shader](#swarm-indy-javascript-and-a-shader): particle life with a neighbor grid, against the same code in JavaScript and an all-pairs WebGL2 shader.
@@ -24,19 +24,20 @@ Throughput in MB/s, higher is better. The fastest build of each kernel is in bol
 
 | Kernel | Indy fast | Indy small | C -O3 | C -Os |
 |---|---:|---:|---:|---:|
-| FNV-1a 32 | 761 | 756 | **768** | 757 |
-| CRC-32 | **975** | **969** | 943 | 925 |
-| MurmurHash3 x86_32 | **3003** | 2839 | 2189 | 2173 |
-| xxHash32 | **5875** | 5835 | 5740 | **5917** |
-| SipHash-2-4 | **2031** | **2049** | 1869 | 1905 |
-| MD5 | 408 | **425** | 413 | 407 |
-| SHA-1 | **393** | 311 | 270 | 273 |
-| SHA-256 | **265** | 237 | 189 | 189 |
-| SHA-512 | **384** | 334 | 269 | 268 |
-| SHA3-256 | **383** | 374 | 370 | **381** |
-| BLAKE2s-256 | **514** | 422 | 404 | 383 |
-| ChaCha20 | 525 | 548 | **567** | 458 |
-| AES-128-CTR | **237** | 231 | 193 | 197 |
+| FNV-1a 32 | **823** | **821** | **823** | **823** |
+| CRC-32 | **1062** | **1062** | 1001 | 1001 |
+| MurmurHash3 x86_32 | **3476** | **3475** | 2489 | 2483 |
+| xxHash32 | **4513** | **4502** | 4110 | 4104 |
+| SipHash-2-4 | 1822 | 1824 | **1929** | **1921** |
+| MD5 | **424** | 294 | 337 | 360 |
+| SHA-1 | **335** | 279 | 242 | 235 |
+| SHA-256 | **213** | 206 | 160 | 157 |
+| SHA-512 | **323** | 299 | 256 | 256 |
+| SHA3-256 | 316 | 316 | **321** | 314 |
+| BLAKE2s-256 | **442** | 363 | 365 | 321 |
+| Poly1305 | **1189** | **1196** | 1148 | **1191** |
+| ChaCha20 | 433 | **468** | 446 | 407 |
+| AES-128-CTR | **221** | **219** | 170 | 173 |
 
 Module size in bytes, lower is better; the smallest build of each is in bold.
 
@@ -53,15 +54,16 @@ Module size in bytes, lower is better; the smallest build of each is in bold.
 | SHA-512 | 7,849 | **1,761** | 4,380 | 2,246 |
 | SHA3-256 | 1,854 | **1,593** | 2,616 | 2,128 |
 | BLAKE2s-256 | 5,468 | **1,490** | 2,398 | 2,131 |
+| Poly1305 | **1,032** | 1,044 | 1,528 | 1,376 |
 | ChaCha20 | 1,259 | **1,196** | 1,917 | 1,463 |
-| AES-128-CTR | 3,469 | **1,701** | 2,752 | 2,517 |
+| AES-128-CTR | 3,389 | **1,701** | 2,752 | 2,517 |
 
 Each Indy build against each C build, as the geometric mean of Indy's time, or bytes, divided by C's. 1.00× is a tie, and below 1.00× Indy is faster, or smaller.
 
 | | Time vs C -O3 | Time vs C -Os | Bytes vs C -O3 | Bytes vs C -Os |
 |---|---:|---:|---:|---:|
-| Indy fast | 0.86× | 0.85× | 0.88× | 1.14× |
-| Indy small | 0.91× | 0.90× | 0.51× | 0.66× |
+| Indy fast | 0.87× | 0.86× | 0.87× | 1.11× |
+| Indy small | 0.92× | 0.91× | 0.52× | 0.66× |
 
 ### Programs against C
 
@@ -69,40 +71,42 @@ The same four builds of programs of other kinds: copying bytes, reading bits, ar
 
 | Kernel | Indy fast | Indy small | C -O3 | C -Os |
 |---|---:|---:|---:|---:|
-| LZ4 decompress, 1 MB of text | **1.13** | **1.14** | 1.24 | 1.23 |
-| Inflate, 1 MB of text | 2.55 | 2.72 | 3.38 | **2.49** |
-| N-body, 10,000 steps | **0.553** | 0.596 | 0.621 | 0.626 |
-| N-body with structs | 0.572 | **0.550** | 0.581 | 0.584 |
-| Matrix multiply, 200 × 200 | **4.15** | 5.12 | 4.28 | 4.97 |
-| Quicksort, 100,000 numbers | **6.78** | 6.99 | **6.75** | **6.75** |
-| Edit distance, 2 × 2,000 letters | 4.65 | 4.61 | 4.58 | **4.53** |
-| Hash table, 100,000 keys | 1.90 | 2.00 | 1.85 | **1.83** |
-| FFT, 16,384 points | 0.293 | 0.306 | 0.288 | **0.283** |
-| JPEG blocks (IDCT), 512 × 512 pixels | **0.631** | 0.732 | 0.687 | 0.731 |
-| 10 queens | 0.224 | 0.213 | 0.218 | **0.207** |
+| LZ4 decompress, 1 MB of text | **1.13** | **1.13** | 1.18 | 1.17 |
+| Inflate, 1 MB of text | 2.54 | 2.64 | 3.28 | **2.51** |
+| N-body, 10,000 steps | **0.720** | 0.882 | 0.782 | 0.881 |
+| N-body with structs | **0.772** | 0.790 | 0.782 | 0.855 |
+| Matrix multiply, 200 × 200 | **4.07** | 5.82 | 5.10 | 5.56 |
+| Quicksort, 100,000 numbers | 6.78 | 6.77 | **6.68** | **6.65** |
+| Edit distance, 2 × 2,000 letters | **5.46** | **5.46** | 5.84 | 5.82 |
+| Hash table, 100,000 keys | 1.81 | 1.85 | **1.72** | 1.77 |
+| FFT, 16,384 points | 0.331 | 0.329 | **0.320** | **0.319** |
+| JPEG blocks (IDCT), 512 × 512 pixels | **0.805** | 0.992 | 0.893 | 0.954 |
+| X25519, 20 key exchanges | **2.22** | 2.32 | 2.27 | 2.37 |
+| 10 queens | 0.208 | **0.204** | 0.213 | 0.210 |
 
 Module size in bytes, lower is better; the smallest build of each is in bold.
 
 | Kernel | Indy fast | Indy small | C -O3 | C -Os |
 |---|---:|---:|---:|---:|
 | LZ4 decompress, 1 MB of text | 609 | **555** | 1,258 | 886 |
-| Inflate, 1 MB of text | 4,290 | **2,461** | 5,815 | 2,998 |
+| Inflate, 1 MB of text | 4,250 | **2,427** | 5,815 | 2,998 |
 | N-body, 10,000 steps | 3,798 | **1,325** | 2,740 | 1,767 |
 | N-body with structs | **1,567** | **1,567** | 2,748 | 1,775 |
 | Matrix multiply, 200 × 200 | 535 | **376** | 881 | 572 |
-| Quicksort, 100,000 numbers | **695** | **695** | 911 | 902 |
-| Edit distance, 2 × 2,000 letters | **372** | **372** | 778 | 616 |
+| Quicksort, 100,000 numbers | **687** | **687** | 911 | 902 |
+| Edit distance, 2 × 2,000 letters | **368** | **368** | 778 | 616 |
 | Hash table, 100,000 keys | 729 | **622** | 1,072 | 1,072 |
 | FFT, 16,384 points | **517** | **517** | 747 | 745 |
 | JPEG blocks (IDCT), 512 × 512 pixels | 3,979 | **873** | 1,567 | 1,487 |
+| X25519, 20 key exchanges | 5,964 | **3,688** | 12,100 | 4,762 |
 | 10 queens | **235** | **235** | 482 | 482 |
 
 Each Indy build against each C build, as the geometric mean of Indy's time, or bytes, divided by C's. 1.00× is a tie, and below 1.00× Indy is faster, or smaller.
 
 | | Time vs C -O3 | Time vs C -Os | Bytes vs C -O3 | Bytes vs C -Os |
 |---|---:|---:|---:|---:|
-| Indy fast | 0.95× | 0.97× | 0.74× | 0.94× |
-| Indy small | 1.00× | 1.02× | 0.53× | 0.67× |
+| Indy fast | 0.94× | 0.93× | 0.71× | 0.96× |
+| Indy small | 1.01× | 1.00× | 0.50× | 0.68× |
 
 N-body is there twice. The first keeps the bodies in linear memory, as the C does; the second has an Indy struct for each, against the same C.
 

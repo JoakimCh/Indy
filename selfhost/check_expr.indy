@@ -685,7 +685,8 @@ pub fn Env.binary_types(self, expr: Node, expected: Type?) -> Sides
     let is_struct = left is Struct
     if is_int(left) or left == Type.F32 or (comparison(expr.op) and is_struct)
       hint = left
-  let right = self.type_of(expr.right(), hint)
+  let shift = expr.op in ["<<", ">>", ">>>"] and is_int(left)
+  let right = if shift then self.count_type(expr.right(), hint) else self.type_of(expr.right(), hint)
   # A float literal on the left of an f32 is an f32 too.
   if matching and ((left == Type.I32 and is_int(right) and right != Type.I32) or (left == Type.F64 and right == Type.F32))
     left = self.type_of(expr.left(), right)
@@ -1885,11 +1886,14 @@ fn Env.check_binary(self, expr: Node, expected: Type?) -> Type
     if vector_operator(op, lt).len == 0
       err("\{kind_name(lt)} has no \{op}", expr.span)
     return lt
+  if op in ["<<", ">>", ">>>"] and let count = as_count(expr.right(), rt, lt)
+    expr.b = count
+    return lt
   if op in ["&", "|", "^", "<<", ">>", ">>>"]
     if not is_int(lt) or not type_equals(lt, rt)
       let sets = type_name(lt).starts_with("Set[") and op in ["&", "|"]
       let instead = if not sets then "" elif op == "|" then "; a.union(b) gives the values in either set" else "; a.intersect(b) gives the values in both sets"
-      err("\{op} expects matching integers, got \{type_name(lt)} and \{type_name(rt)}\{instead}", expr.span)
+      err("\{op} expects matching integers, got \{type_name(lt)} and \{type_name(rt)}\{instead}\{if op in ["<<", ">>", ">>>"] and is_int(lt) then conversion_hint(rt, Type.I32) else ""}", expr.span)
     return lt
   if op == "+" and (lt == Type.Str or rt == Type.Str)
     return Type.Str

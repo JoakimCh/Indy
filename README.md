@@ -33,7 +33,7 @@ fn main()
 - **Types without the writing.** Types are inferred inside functions. There are structs with methods, enums with values, generics, interfaces, tuples and lambdas.
 - **Nothing is missing by surprise.** A value that may be absent is a `T?`, and one that may fail a `Result`. The compiler makes you look.
 - **Down to the bytes when you want them.** Linear memory, checked slices, arenas, SIMD and threads are there, and cost nothing when unused.
-- **As fast as C where it was measured.** On thirteen hashes and ciphers, the default build is level with Clang `-O3` or ahead of it ([performance](docs/PERFORMANCE.md)).
+- **As fast as C where it was measured.** On fourteen hashes and ciphers, the default build is level with Clang `-O3` or ahead of it ([performance](docs/PERFORMANCE.md)).
 - **Its compiler is written in Indy** and compiles itself ([how](docs/COMPILER.md)).
 
 ## Running it

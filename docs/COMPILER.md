@@ -65,7 +65,7 @@ An `Ins` is never changed once made. An inlined function shares its instructions
 
 [`tail_calls.indy`](../selfhost/tail_calls.indy) then makes `return_call`s, and [`unused_types.indy`](../selfhost/unused_types.indy) drops the types nothing names.
 
-The build for small code (`--small`) runs the same passes with tighter limits: it unrolls nothing, and copies a function only where that makes the module smaller, or where it is tiny and the call is in a loop.
+The build for small code (`--small`) runs the same passes with tighter limits: it unrolls nothing, and copies a function only where that makes the module smaller, where the copy is a byte or two more than the call, or where it is small and the call is in a loop.
 
 ## How values are stored
 

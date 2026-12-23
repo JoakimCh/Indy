@@ -335,6 +335,14 @@ export fn run(p, n: i32)
     times: { "local.tee": 1, "i32.mul": 0 },
   },
   {
+    name: "arguments of a copied function are used where they were",
+    source: `fn wide(a, b: i32) -> i64 => i64(a) * i64(b)
+
+export fn run(a, b, c, d: i32) -> i64 => wide(a + 1, b * 3) + wide(b * 5, c - 1) + wide(c + 4, d) + wide(d * 7, a)`,
+    gone: ["call"],
+    never: ["local.set", "local.tee"],
+  },
+  {
     name: "a value that nothing reads",
     source: `export fn run(n: i32) -> i32
   let waste = n * n

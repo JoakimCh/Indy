@@ -169,13 +169,13 @@ fn Folder.binary(self, op: string, left, right: Expr, span: Span, want: Type?) -
   mut b = self.evaluate(right, side_want, false)
   if self.failed()
     return nothing()
-  if a.literal and not b.literal and adopts(b.ty)
+  let shift = op in ["<<", ">>", ">>>"]
+  if a.literal and not b.literal and adopts(b.ty) and not (shift and want != null)
     a = self.evaluate(left, b.ty, false)
   elif b.literal and not a.literal and adopts(a.ty)
     b = self.evaluate(right, a.ty, false)
   if self.failed()
     return nothing()
-  let shift = op in ["<<", ">>", ">>>"]
   if not shift and not type_equals(a.ty, b.ty)
     return self.fail("\{op} needs both sides of one type, not \{type_name(a.ty)} and \{type_name(b.ty)}", span)
   let t = a.ty

@@ -9,7 +9,7 @@
  * what its input is and what it passes to run.
  */
 import { spawnSync } from "node:child_process";
-import { createCipheriv, createHash } from "node:crypto";
+import { createCipheriv, createHash, createPrivateKey, createPublicKey, diffieHellman } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -163,9 +163,32 @@ export const CASES = [
   { name: "sha512", title: "SHA-512", digest: 64, ref: hash("sha512") },
   { name: "sha3", title: "SHA3-256", digest: 32, ref: hash("sha3-256") },
   { name: "blake2s", title: "BLAKE2s-256", digest: 32, ref: hash("blake2s256") },
+  { name: "poly1305", title: "Poly1305", digest: 16, key: 32, ref: poly1305 },
   { name: "chacha20", title: "ChaCha20", inPlace: true, key: 48, ref: cipher("chacha20", 32) },
   { name: "aes128ctr", title: "AES-128-CTR", inPlace: true, key: 32, ref: cipher("aes-128-ctr", 16) },
 ];
+
+/** RFC 8439's Poly1305, with BigInts. */
+function poly1305(input, key) {
+  const number = (bytes) => BigInt(`0x${hex(bytes.toReversed()) || 0}`);
+  const p = (1n << 130n) - 5n;
+  const r = number(key.slice(0, 16)) & 0x0ffffffc0ffffffc0ffffffc0fffffffn;
+  let sum = 0n;
+  for (let at = 0; at < input.length; at += 16) {
+    const block = input.slice(at, at + 16);
+    sum = ((sum + number(block) + (1n << BigInt(8 * block.length))) * r) % p;
+  }
+  sum += number(key.slice(16, 32));
+  return Uint8Array.from({ length: 16 }, (_, i) => Number((sum >> BigInt(8 * i)) & 255n));
+}
+
+/** RFC 7748's test: k, u = X25519(k, u), k, n times. */
+function x25519(k, u, n) {
+  const secret = (raw) => createPrivateKey({ key: Buffer.concat([Buffer.from("302e020100300506032b656e04220420", "hex"), raw]), format: "der", type: "pkcs8" });
+  const point = (raw) => createPublicKey({ key: Buffer.concat([Buffer.from("302a300506032b656e032100", "hex"), raw]), format: "der", type: "spki" });
+  for (let i = 0; i < n; i++) [k, u] = [new Uint8Array(diffieHellman({ privateKey: secret(k), publicKey: point(u) })), k];
+  return new Uint8Array(k);
+}
 
 const bytesOf = (array) => new Uint8Array(array.buffer, array.byteOffset, array.byteLength);
 
@@ -237,6 +260,13 @@ export const PROGRAMS = [
     job(n) {
       const input = blocks(n);
       return { input: bytesOf(input), arg: n, want: idct(input) };
+    },
+  },
+  {
+    name: "x25519", title: "X25519, 20 key exchanges", digest: 32, bench: 20, sizes: [0, 1, 2, 20],
+    job(n) {
+      const nine = Uint8Array.from({ length: 32 }, (_, i) => (i ? 0 : 9));
+      return { input: new Uint8Array([...nine, ...nine]), arg: n, want: x25519(nine, nine, n) };
     },
   },
   { name: "queens", title: "10 queens", digest: 4, bench: 10, sizes: [1, 2, 3, 4, 6, 8, 10], job: (n) => ({ input: new Uint8Array(0), arg: n, want: u32le(queens(n)) }) },
@@ -376,7 +406,7 @@ export async function toWat(bytes) {
   // A copy: a small Node Buffer is a view into a shared pool, and WABT reads
   // the whole backing store.
   const mod = wabt.readWasm(new Uint8Array(bytes), {
-    readDebugNames: true, bulk_memory: true, simd: true, multi_value: true, reference_types: true, multi_memory: true,
+    readDebugNames: true, bulk_memory: true, simd: true, multi_value: true, reference_types: true, multi_memory: true, tail_call: true,
   });
   try {
     mod.generateNames();
@@ -395,7 +425,7 @@ export async function watProblem(text) {
   if (!(await toWat(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0]))) || /\((array|struct|sub|rec)\b/.test(text)) return null;
   let mod;
   try {
-    const features = { bulk_memory: true, simd: true, multi_value: true, reference_types: true, multi_memory: true };
+    const features = { bulk_memory: true, simd: true, multi_value: true, reference_types: true, multi_memory: true, tail_call: true };
     mod = wabt.parseWat("indy.wat", text, features);
     mod.validate(features);
     return null;

@@ -1,0 +1,95 @@
+# Poly1305 (RFC 8439) with five limbs of 26 bits. The key is r, then s.
+# Twin of poly1305.c.
+memory 18
+
+const
+  KEY: i32 = 0
+  OUTPUT: i32 = 64
+  LAST: i32 = 128
+  INPUT: i32 = 4096
+  MASK: u32 = 0x3ffffff
+
+export fn key_ptr() -> i32 => KEY
+export fn output_ptr() -> i32 => OUTPUT
+export fn input_ptr() -> i32 => INPUT
+
+fn word(at: i32) -> u32 => u32(load_i32(at))
+
+fn wide(a, b: u32) -> u64 => u64(a) * u64(b)
+
+export fn run(len: i32)
+  let r0 = word(KEY) & 0x3ffffff
+  let r1 = (word(KEY + 3) >> 2) & 0x3ffff03
+  let r2 = (word(KEY + 6) >> 4) & 0x3ffc0ff
+  let r3 = (word(KEY + 9) >> 6) & 0x3f03fff
+  let r4 = (word(KEY + 12) >> 8) & 0x00fffff
+  let s1 = r1 * 5, s2 = r2 * 5, s3 = r3 * 5, s4 = r4 * 5
+  mut h0: u32 = 0, h1: u32 = 0, h2: u32 = 0, h3: u32 = 0, h4: u32 = 0
+
+  for pos in 0..len by 16
+    mut m = INPUT + pos
+    mut top: u32 = 1 << 24
+    if len - pos < 16
+      memory_fill(LAST, 0, 16)
+      memory_copy(LAST, m, len - pos)
+      store_u8(LAST + len - pos, 1)
+      m = LAST
+      top = 0
+    h0 += word(m) & MASK
+    h1 += (word(m + 3) >> 2) & MASK
+    h2 += (word(m + 6) >> 4) & MASK
+    h3 += (word(m + 9) >> 6) & MASK
+    h4 += (word(m + 12) >> 8) | top
+
+    let d0 = wide(h0, r0) + wide(h1, s4) + wide(h2, s3) + wide(h3, s2) + wide(h4, s1)
+    mut d1 = wide(h0, r1) + wide(h1, r0) + wide(h2, s4) + wide(h3, s3) + wide(h4, s2)
+    mut d2 = wide(h0, r2) + wide(h1, r1) + wide(h2, r0) + wide(h3, s4) + wide(h4, s3)
+    mut d3 = wide(h0, r3) + wide(h1, r2) + wide(h2, r1) + wide(h3, r0) + wide(h4, s4)
+    mut d4 = wide(h0, r4) + wide(h1, r3) + wide(h2, r2) + wide(h3, r1) + wide(h4, r0)
+
+    d1 += d0 >> 26
+    h0 = u32(d0) & MASK
+    d2 += d1 >> 26
+    h1 = u32(d1) & MASK
+    d3 += d2 >> 26
+    h2 = u32(d2) & MASK
+    d4 += d3 >> 26
+    h3 = u32(d3) & MASK
+    h0 += u32(d4 >> 26) * 5
+    h4 = u32(d4) & MASK
+    h1 += h0 >> 26
+    h0 &= MASK
+
+  h2 += h1 >> 26
+  h1 &= MASK
+  h3 += h2 >> 26
+  h2 &= MASK
+  h4 += h3 >> 26
+  h3 &= MASK
+  h0 += (h4 >> 26) * 5
+  h4 &= MASK
+  h1 += h0 >> 26
+  h0 &= MASK
+
+  # h - p, taken instead of h when it is not negative.
+  let g0 = h0 + 5
+  let g1 = h1 + (g0 >> 26)
+  let g2 = h2 + (g1 >> 26)
+  let g3 = h3 + (g2 >> 26)
+  let g4 = h4 + (g3 >> 26) - (1 << 26)
+  if g4 >> 31 == 0
+    h0 = g0 & MASK
+    h1 = g1 & MASK
+    h2 = g2 & MASK
+    h3 = g3 & MASK
+    h4 = g4
+
+  let words = view_i32(OUTPUT)
+  mut f = u64(h0 | h1 << 26) + u64(word(KEY + 16))
+  words[0] = i32(f)
+  f = (f >> 32) + u64(h1 >> 6 | h2 << 20) + u64(word(KEY + 20))
+  words[1] = i32(f)
+  f = (f >> 32) + u64(h2 >> 12 | h3 << 14) + u64(word(KEY + 24))
+  words[2] = i32(f)
+  f = (f >> 32) + u64(h3 >> 18 | h4 << 8) + u64(word(KEY + 28))
+  words[3] = i32(f)
