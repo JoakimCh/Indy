@@ -45,11 +45,15 @@ const librarySource = (name, std) =>
 
 const baseName = (path) => String(path).split(/[\\/]/).pop();
 
-/** The compiler in a module's bytes, ready to compile; `std` is the library it gives programs. */
-export async function loadCompiler(bytes, std = STD_SOURCE) {
+/**
+ * The compiler in a module's bytes, ready to compile; `std` is the library it
+ * gives programs, and `extra` what a changed compiler imports besides.
+ */
+export async function loadCompiler(bytes, std = STD_SOURCE, extra = {}) {
   // The file reader of the compile under way.
   let read = null;
   const env = {
+    ...extra,
     read_file: (path) => {
       if (!read) return null;
       try {

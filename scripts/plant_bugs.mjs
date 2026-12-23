@@ -131,12 +131,10 @@ if (isMainThread) {
   const { instantiateIndy, runMain } = await import("../src/indy.js");
   const real = await import("../src/compiler/index.js");
   const { loadCompiler } = await import("../src/compiler/compiler.js");
-  const { Program } = await import("./fuzz_program.mjs");
   const { shortfall } = await import("./optimized_cases.mjs");
-  const { structProgram } = await import("./fuzz_structs.mjs");
-  const { loopProgram, loopResults } = await import("./fuzz_loops.mjs");
+  const { loopResults } = await import("./fuzz_loops.mjs");
+  const { testPrograms } = await import("./test_programs.mjs");
   const { disagreements } = await import("./fuzz_library.mjs");
-  const { casesOf, programOf } = await import("./fuzz_wraps.mjs");
   const run = async ({ bytes, neededEnv }, loops) => {
     const lines = [];
     try {
@@ -152,20 +150,7 @@ if (isMainThread) {
     }
     return lines.join("\n");
   };
-  const sources = [];
-  for (let seed = 1; seed <= workerData.programs; seed++) {
-    sources.push({ name: `fuzz program ${seed}`, source: new Program(seed).build().indy, options: {} });
-    sources.push({ name: `loop program ${seed}`, source: loopProgram(seed), options: {}, loops: true });
-    if (seed % 2) sources.push({ name: `struct program ${seed}`, source: structProgram(seed), options: {} });
-    if (seed % 4 === 1) sources.push({ name: `wrap program ${seed}`, source: programOf(casesOf(seed)), options: {} });
-  }
-  for (const dir of ["lang", "compile_fail"]) {
-    for (const name of readdirSync(join(root, "tests", dir))) {
-      // A program of several files is a folder with its main.indy.
-      const file = join(root, "tests", dir, name, name.startsWith("files_") ? "main.indy" : "");
-      if (file.endsWith(".indy")) sources.push({ name: `${dir}/${name}`, source: read(file), options: { file, readFile: read } });
-    }
-  }
+  const sources = testPrograms(workerData.programs);
   // What a compiler makes of a program: a module, or an error.
   const make = (compiler, p, optimize) => {
     try {

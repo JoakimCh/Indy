@@ -11,6 +11,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, dirname, basename } from "node:path";
 import { fileURLToPath } from "node:url";
 import { compile } from "../src/indy.js";
+import { messagePrograms } from "./test_programs.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const dir = join(root, "tests/compile_fail");
@@ -60,19 +61,17 @@ for (const file of cases) {
   }
 }
 
-const messages = readFileSync(join(dir, "messages.txt"), "utf8").split(/^=== /m).slice(1);
-for (const text of messages) {
-  const end = text.indexOf("\n");
-  const expected = text.slice(0, end);
+const messages = messagePrograms();
+for (const { expected, source } of messages) {
   let message = "it compiles";
   try {
-    compile(text.slice(end + 1));
+    compile(source);
   } catch (error) {
     message = error.message.split("\n")[0];
   }
   if (message !== expected) {
     failed++;
-    console.error(`FAIL messages.txt\n${text.slice(end + 1).trimEnd()}\n  expected ${expected}\n  got      ${message}`);
+    console.error(`FAIL messages.txt\n${source.trimEnd()}\n  expected ${expected}\n  got      ${message}`);
   }
 }
 
