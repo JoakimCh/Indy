@@ -982,6 +982,10 @@ pub fn Set[T].clear(self)
 pub fn Set[T].values(self) -> List[T]
   self._m.keys()
 
+pub fn Set[T].extend(self, other: Set[T])
+  for v in other._m.keys()
+    self.add(v)
+
 pub fn Set[T].union(self, other: Set[T]) -> Set[T]
   let out = Set[T](Map[T, bool]())
   for v in self._m.keys()
@@ -1330,6 +1334,14 @@ pub fn List[T].group_by[K](self, key: fn(T) -> K) -> Map[K, List[T]]
     else
       out.set(k, [item])
   out
+
+# m.get_or_add(k, value): the value there, or value, which is then there.
+pub fn Map[K, V].get_or_add(self, key: K, value: V) -> V
+  let e = self._entry(key)
+  if e >= 0
+    return self._values[e]
+  self.set(key, value)
+  value
 
 # m.update(k, fallback, f): sets the value for k to f of the value there,
 # or of fallback when k is not there, and gives the new value.
