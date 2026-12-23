@@ -201,7 +201,7 @@ fn closure_target(t: Type, callee: Node) -> Target
 # and the program's.
 fn Env.visible_names(self) -> List[string]
   let ctx = self.ctx
-  let names = List[string]()
+  let names = self.outer.copy()
   for k, _ in self.types
     names.push(k)
   if let m = ctx.current_mod()
@@ -991,7 +991,7 @@ fn Env.check_ident(self, expr: Node, expected: Type?) -> Type
     return Type.Void
   if let Struct(n) = hit and let def = ctx.structs.find(n)
     err("'\{expr.name}' is a type, not a value\{if def.unit_enum then "; \{expr.name}.all() gives its variants" else ""}", expr.span)
-  let hint = foreign_name(expr.name) + variant_hint(expr.name, ctx) + ctx.clash(expr.name) + ctx.import_hint(expr.name)
+  let hint = foreign_name(expr.name) + variant_hint(expr.name, ctx) + ctx.clash(expr.name) + ctx.import_hint(expr.name) + ctx.entry_only(expr.name)
   err("undefined variable '\{expr.name}'\{if hint.len > 0 then hint else did_you_mean(expr.name, self.visible_names())}", expr.span)
   Type.Void
 
@@ -1272,6 +1272,8 @@ fn Env.check_struct_new(self, expr: Node, expected: Type?) -> Type
     if bad
       let range = if required == s.fields.len then "\{s.fields.len}" else "\{required} to \{s.fields.len}"
       let names = s.fields.map(fn(f) => f.name).join(", ")
+      if s.fields.len == 0
+        err("struct \{s.short_name} has no fields: write \{s.short_name}()", expr.span)
       err("struct \{s.short_name} expects \{range} field\{if range == "1" then "" else "s"}: \{names}", expr.span)
   let labeled = positional_count == 0
   let positional = positional_count == args.len

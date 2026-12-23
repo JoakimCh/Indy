@@ -1,22 +1,21 @@
 # The module: every function lowered, the library's as they are used, and
 # the imports, exports, memories and globals around them.
-from ast import Span, FnDef, span_line, span_col, in_library
+from ast import Span, FnDef, in_library
 import ast
-from types import Type, type_name, wasm_kind
+from types import Type, wasm_kind
 from ir import *
 from memories import TABLES_MEMORY
 import ins
 from ops import *
 from link import Program
 from analyze import VarInfo
-from ctx import Ctx, FnNode, CheckError, err, attempt, rethrow
-from tables import shortened
+from ctx import Ctx, FnNode, CheckError, err, attempt
 from check import check_bounds
 from heaps import Heaps
 from state import Tools, tables_home
 from passes import run_passes
 from unused_types import drop_unused_types
-from lower import lower_function, adapter, host_wasm_param, host_wasm_result
+from lower import lower_function, throw_in_instance, adapter, host_wasm_param, host_wasm_result
 
 # The imports every module may use; those it uses are kept.
 fn base_imports() -> List[Import]
@@ -407,23 +406,6 @@ fn lower_defined(f: FnNode, ctx: Ctx, tools: Tools)
   match out
     Ok(func) => tools.functions.push(func)
     Err(e) => throw_in_instance(e, f, ctx)
-
-# A mistake inside a generic function shows up for one set of types: say
-# which, and where that copy was asked for.
-fn throw_in_instance(e: CheckError, f: FnNode, ctx: Ctx)
-  if e.in_instance
-    rethrow(e)
-  let label = shortened(if let owner = f.method_of then "\{type_name(Type.Struct(owner))}.\{f.short_name}" else f.short_name)
-  let at = f.made_for
-  let why = if f.short_name == "sum" and f.module_name == "$std" then "sum adds numbers or strings; xs.reduce(start, fn(so_far, x) => ...) puts other values together" else e.message
-  let wrapped = if at == 0 then e elif f.module_name == "$std" then CheckError("\{label} cannot work here: \{why}", at) else CheckError("\{e.message} (in \{label}, used at line \{span_line(at)}:\{span_col(at)})", e.span)
-  wrapped.in_instance = true
-  if f.module_name == "$std" and ctx.failed_bounds.len > 0 and let owner = f.method_of
-    if let s = ctx.structs.find(owner)
-      for t in s.type_args
-        if ctx.failed_bounds.has(type_name(t))
-          wrapped.follow_on = true
-  rethrow(wrapped)
 
 # A mistake stops its own function, not the others: each function's first
 # error is kept, and all of them are reported together. whole is the span of

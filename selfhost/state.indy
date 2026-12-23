@@ -6,7 +6,7 @@ from types import Type, wasm_kind
 from ins import Code
 from ir import Ins, Func, Local, Import
 from node import Node
-from ctx import Ctx, Env, no_declaration
+from ctx import Ctx, Env, FnNode, no_declaration
 from analyze import ConstInfo, ConstTable
 from memories import TABLES_MEMORY
 from heaps import Heaps
@@ -181,6 +181,8 @@ pub struct Scope
   module_name: string
   aliases: Map[string, Type]?
   body_name: string
+  # The function whose code this is.
+  lowering: FnNode?
 
 # A lambda passed straight to a function expanded here: what each call of
 # the parameter becomes.
@@ -291,7 +293,7 @@ pub fn St.pop_label(self) => self.label_stack.pop()
 pub fn St.branch_depth(self, target_idx: i32) -> i32 => self.body.open - self.label_stack[target_idx]
 
 pub fn St.scope_now(self) -> Scope
-  Scope(copy_types(self.env.types), copy_ints(self.local_index), copy_bools(self.mutable_locals), self.ctx.current_module, self.ctx.scope, self.body_name)
+  Scope(copy_types(self.env.types), copy_ints(self.local_index), copy_bools(self.mutable_locals), self.ctx.current_module, self.ctx.scope, self.body_name, self.ctx.lowering)
 
 # Puts the names of scope in view, in place of those now.
 pub fn St.swap_to(self, s: Scope)
@@ -307,6 +309,7 @@ pub fn St.swap_to(self, s: Scope)
   self.ctx.current_module = s.module_name
   self.ctx.scope = s.aliases
   self.body_name = s.body_name
+  self.ctx.lowering = s.lowering
 
 # What boxed_names knows a variable by: its name, after that of the function
 # expanded here that it belongs to.

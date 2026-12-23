@@ -104,6 +104,10 @@ pub struct LambdaInfo
   # The functions it was written in, or expanded from: a call in it of one of
   # them is not expanded, which would make another such lambda.
   inside: List[string]
+  # The variables in view where it was written, for "did you mean".
+  names: List[string]
+  # The function it was written in.
+  written_in: FnNode?
 
 pub struct Capture
   name: string
@@ -131,9 +135,12 @@ pub struct Env
   types: Map[string, Type]
   # Where a local was declared, or 0.
   declaration_of: fn(string) -> Span
+  # The variables around the lambda whose code this is, which it did not
+  # capture.
+  outer: List[string] = []
 
 pub fn Env.with_types(self, return_type: Type?, types: Map[string, Type]) -> Env
-  Env(self.ctx, return_type, types, self.declaration_of)
+  Env(self.ctx, return_type, types, self.declaration_of, self.outer)
 
 pub fn no_declaration(name: string) -> Span => 0
 
@@ -299,6 +306,13 @@ pub fn Ctx.current_mod(self) -> ModuleInfo? => self.modules.find(self.current_mo
 # See Tables.clash.
 pub fn Ctx.clash(self, name: string) -> string => self.tables.clash(name, self.current_module)
 
+# What a module cannot see, but would if the entry file made it global.
+pub fn Ctx.entry_only(self, name: string) -> string
+  let Some(m) = self.modules.find(self.entry_module) else return ""
+  if self.current_module == self.entry_module or not (self.consts.has(name) or m.vars.has(name))
+    return ""
+  "; the entry file has it: write global before it there to use it in a module"
+
 pub fn Env.lookup(self, name: string) -> Hit
   if self.types.has(name) then Hit.Local else self.ctx.lookup(name)
 
@@ -317,21 +331,25 @@ pub fn Ctx.lookup(self, name: string) -> Hit
       return Hit.Func(f)
     if let s = m.structs.find(name)
       return Hit.Struct(s)
-  let g = self.global_ns
-  if let c = g.consts.find(name)
-    return Hit.Const(c)
-  if let v = g.vars.find(name)
-    return Hit.Var(v)
-  if let f = g.funcs.find(name)
-    return Hit.Func(f)
-  if let c = self.consts.find(name)
+  # The library does not see what a program makes global.
+  let library = self.current_module.starts_with("$")
+  if not library
+    let g = self.global_ns
+    if let c = g.consts.find(name)
+      return Hit.Const(c)
+    if let v = g.vars.find(name)
+      return Hit.Var(v)
+    if let f = g.funcs.find(name)
+      return Hit.Func(f)
+  # The entry file's own; a module sees those it makes global.
+  let entry = mod == null and not library
+  if entry and let c = self.consts.find(name)
     return Hit.Const(c)
   if let f = self.funcs.find(name)
     # $std.name: a library function the compiler calls for a program; no
     # program can write the name. mod.$as_Shape is one too.
     # A module of the library's own, such as $arena, is not in modules.
-    let entry = mod == null and not self.current_module.starts_with("$")
-    if f.builtin.len > 0 or f.is_extern or entry or name.starts_with("$std.") or name.contains("$as_")
+    if f.builtin.len > 0 or f.is_extern and (not library or f.module_name.starts_with("$")) or entry or name.starts_with("$std.") or name.contains("$as_")
       return Hit.Func(f)
     # The entry file has a function named like a built-in: only there.
     if let hidden = self.funcs.find("$builtin.\{name}")

@@ -1,0 +1,22 @@
+# A program may make something global that is named like what the library
+# calls: the library keeps its own.
+global fn min(a: string) -> string => "my " + a
+
+global let max = [7]
+global const __same = 3
+const u64 = 5
+
+module m
+  pub fn low(x: i32) -> string => "\{min("m")}\{x + max[0] + __same}"
+
+fn low_of(x: i32) -> string => m.low(x)
+
+fn main()
+  let xs = [3, 1, 2].to_list()
+  xs.sort()
+  print(xs)
+  let m = Map[i32, bool]()
+  for i in 0..20
+    m[i] = i % 2 == 0
+  print(m.len)
+  print(low_of(1) + str(u64))

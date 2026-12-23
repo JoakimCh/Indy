@@ -42,6 +42,10 @@ const { values } = parseArgs({
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 
+// An error without the call that asked for that copy of a generic function:
+// a build that stops earlier in the caller has not seen the call.
+const verdict = (message) => message.replace(/ \(in .*, used at line \d+:\d+\)$/, "");
+
 const userError = (e) => e instanceof IndyError;
 
 // How the changed programs fared, to see that many get past the parser.
@@ -53,6 +57,7 @@ const tally = { compiled: 0, ran: 0, errors: 0 };
  */
 function check(source, path) {
   const builds = [];
+  let refused = null;
   for (const optimize of [true, false]) {
     let bytes;
     try {
@@ -65,8 +70,13 @@ function check(source, path) {
       if (userError(e)) {
         if (optimize) tally.errors++;
         if (!/^\S*\d+:\d+: /.test(e.message) && !e.span) return { problem: { kind: "no location", message: e.message, frame: "", optimize } };
-        // Without the optimizer the same program gives the same verdict.
-        return null;
+        // Without the optimizer the same program gets the same verdict.
+        if (optimize) {
+          refused = e.message;
+          continue;
+        }
+        if (refused !== null && verdict(refused) === verdict(e.message)) return null;
+        return { problem: { kind: "another verdict", message: `${e.message}, but optimized ${refused ?? "it compiles"}`, frame: "", optimize } };
       }
       // A program that imports a missing file is not a compiler bug. One that
       // overflows the stack is: the parser limits nesting so that none can.
@@ -75,6 +85,7 @@ function check(source, path) {
       const frame = (e?.stack ?? "").split("\n").find((l) => l.includes("/src/"))?.trim() ?? "";
       return { problem: { kind: "crash", message: `${e?.constructor?.name}: ${e?.message}`, frame, optimize } };
     }
+    if (refused !== null) return { problem: { kind: "another verdict", message: `it compiles, but optimized ${refused}`, frame: "", optimize } };
     if (!WebAssembly.validate(bytes, compileOptions)) {
       let message = "invalid module";
       try {

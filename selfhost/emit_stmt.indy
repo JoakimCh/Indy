@@ -56,7 +56,7 @@ pub fn St.emit(self, e: Node, expected: Type? = null) -> Type
 fn undeclared(name: string, env: Env) -> string
   if env.lookup(name) is Const
     return "cannot assign to const '\{name}'"
-  let locals = List[string]()
+  let locals = env.outer.copy()
   for n, _ in env.types
     if is_word(n)
       locals.push(n)

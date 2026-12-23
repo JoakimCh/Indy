@@ -1,6 +1,6 @@
 # Lowering: each function checked and made into Wasm instructions, and the
 # module around them.
-from ast import Span
+from ast import Span, span_line, span_col
 from types import *
 from ir import Func, Import
 from node import Node, K
@@ -8,6 +8,7 @@ from narrow import mark_shared_reads, leaves
 from emit_memory import learn, unlearn
 from ctx import *
 from builtins import FuncInfo
+from tables import shortened
 from check import settle_default
 from state import St, Tools, LoopInfo, InlineReturn, InlineLambda, Scope
 from emit_expr import (
@@ -114,6 +115,7 @@ pub fn lower_function_once(f: FnNode, ctx: Ctx, tools: Tools, boxed_names, lambd
   st.in_lambda = f.lambda != null
   if let lambda = f.lambda
     st.inlining = lambda.inside.copy()
+    env.outer = lambda.names
   st.boxed_names = boxed_names ?? captured_mut_names(f.body, f.params.filter(.flag).map(.name))
   st.lambda_names = lambda_names ?? st.boxed_names
   report.boxed_names = st.boxed_names
@@ -290,7 +292,7 @@ pub struct Bound
 
 # Compiles block in place, with only bindings (plus scope, if given) in
 # view, `return` leaving the block, and the result left on the stack.
-fn St.expand_body(self, name: string, block: Node, bindings: List[Bound], result_type: Type, scope: Scope?, module_name: string, aliases: Map[string, Type]?)
+fn St.expand_body(self, name: string, span: Span, block: Node, bindings: List[Bound], result_type: Type, scope: Scope?, module_name: string, aliases: Map[string, Type]?, owner: FnNode?)
   let saved = self.scope_now()
   let saved_loops = List[LoopInfo]()
   for l in self.loops
@@ -320,6 +322,7 @@ fn St.expand_body(self, name: string, block: Node, bindings: List[Bound], result
     self.local_index[b.name] = b.index
     self.mutable_locals[b.name] = b.mutable
   self.ctx.current_module = module_name
+  self.ctx.lowering = owner
   let parts = if result_type == Type.Void then List[Type]() elif let Tuple(es) = result_type then es else [result_type]
   mut result: List[i32]? = null
   if result_type != Type.Void
@@ -338,8 +341,17 @@ fn St.expand_body(self, name: string, block: Node, bindings: List[Bound], result
   let names = List[string]()
   for b in bindings
     names.push(b.name)
-  if not self.check_block(block, result_type, names, true) and result_type != Type.Void
-    no_result(name, result_type, block.span)
+  # A mistake in the body reads as it does where the body is lowered on its own.
+  let out = attempt(fn()
+    let leaves_it = self.check_block(block, result_type, names, true)
+    if not leaves_it and result_type != Type.Void
+      no_result(name, result_type, span)
+    leaves_it
+  )
+  if let Err(e) = out
+    if let f = owner
+      throw_in_instance(e, f, self.ctx)
+    rethrow(e)
   self.pop_label()
   self.body.end()
   self.env.types.clear()
@@ -422,7 +434,7 @@ pub fn St.expand_inline(self, info: FuncInfo, call: Node, receiver: Node?, lambd
     bindings.push(Bound(param.name, own, pt, true))
   self.inlining.push(info.name)
   let module_name = if callee.module_name.len > 0 then callee.module_name else self.ctx.entry_module
-  self.expand_body(name, callee.body, bindings, info.ret ?? Type.Void, null, module_name, info.type_scope)
+  self.expand_body(name, callee.span, callee.body, bindings, info.ret ?? Type.Void, null, module_name, info.type_scope, callee)
   self.inlining.pop()
   for (own, index, t) in copies
     self.hand_back(own, index, t)
@@ -439,6 +451,25 @@ fn St.bind_value(self, pname: string, pt: Type, arg: Node, name: string, lambda_
     return
   let index = self.bind_arg("$\{name}.\{pname}", pt, arg)
   bindings.push(Bound(pname, index, pt, false))
+
+# A mistake inside a generic function shows up for one set of types: say
+# which, and where that copy was asked for.
+pub fn throw_in_instance(e: CheckError, lowered: FnNode, ctx: Ctx)
+  if e.in_instance
+    rethrow(e)
+  # A lambda is part of the function it was written in.
+  let f = if let lambda = lowered.lambda then lambda.written_in ?? lowered else lowered
+  let label = shortened(if let owner = f.method_of then "\{type_name(Type.Struct(owner))}.\{f.short_name}" else f.short_name)
+  let at = f.made_for
+  let why = if f.short_name == "sum" and f.module_name == "$std" then "sum adds numbers or strings; xs.reduce(start, fn(so_far, x) => ...) puts other values together" else e.message
+  let wrapped = if at == 0 then e elif f.module_name == "$std" then CheckError("\{label} cannot work here: \{why}", at) else CheckError("\{e.message} (in \{label}, used at line \{span_line(at)}:\{span_col(at)})", e.span)
+  wrapped.in_instance = true
+  if f.module_name == "$std" and ctx.failed_bounds.len > 0 and let owner = f.method_of
+    if let s = ctx.structs.find(owner)
+      for t in s.type_args
+        if ctx.failed_bounds.has(type_name(t))
+          wrapped.follow_on = true
+  rethrow(wrapped)
 
 fn no_result(name: string, wanted: Type, span: Span)
   let what = if name == "lambda" then "this lambda" else "function '\{name}'"
@@ -457,7 +488,7 @@ pub fn St.expand_lambda(self, inlined: InlineLambda, call: Node)
   # Still the lambda's own body: break and continue cannot leave it.
   let was_lambda = self.in_lambda
   self.in_lambda = true
-  self.expand_body("lambda", lambda_block(lambda), bindings, func_ret(inlined.ty), inlined.scope, inlined.scope.module_name, inlined.scope.aliases)
+  self.expand_body("lambda", lambda.span, lambda_block(lambda), bindings, func_ret(inlined.ty), inlined.scope, inlined.scope.module_name, inlined.scope.aliases, inlined.scope.lowering)
   self.in_lambda = was_lambda
 
 # An expanded lambda used as a value after all: make the closure, among

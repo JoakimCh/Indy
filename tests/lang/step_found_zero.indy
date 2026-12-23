@@ -1,0 +1,8 @@
+fn main()
+  print(catch_panic(fn()
+    let z = 0
+    mut t = 0
+    for i in 0..5 by z
+      t += 1
+    t
+  ))

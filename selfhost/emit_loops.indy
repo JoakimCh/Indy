@@ -548,6 +548,10 @@ fn range_step(stmt: Node, st: St) -> i64?
     err("the step after by must be an i32", step.span)
   let value = const_value(step, st.env, st)
   if value == Some(i64(0))
+    # A 0 the optimizer found stops the program when it gets here, as it
+    # does in a build that did not look.
+    if step.kind != K.IntLit and (step.kind != K.Ident or st.env.lookup(step.name) is not Const)
+      return null
     err("the step after by cannot be 0", step.span)
   value
 

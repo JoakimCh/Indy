@@ -502,7 +502,7 @@ fn is_non_null_ref(t: Type) -> bool
     _ => false
 
 pub fn is_reserved_global(name: string) -> bool
-  name in ["print", "str"] or name.starts_with("memory_") or name.starts_with("load_") or name.starts_with("store_") or name.starts_with("view_") or name.starts_with("atomic_")
+  name in ["print", "str"] or is_builtin_type_name(name) or name.starts_with("memory_") or name.starts_with("load_") or name.starts_with("store_") or name.starts_with("view_") or name.starts_with("atomic_")
 
 # True when a global's initializer is not a const expression: it calls a
 # function, builds a struct or array, or is null. Mistakes in a const
