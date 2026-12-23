@@ -183,9 +183,6 @@ fn respace(t: Tokens, line: string, first, last, end: i32) -> string
       gap = ""
     if kind in [Kind.LPAREN, Kind.LBRACK] and calls(prev) and not word
       gap = ""
-    # A ? that follows a space-free value is the try operator or a nullable type.
-    if kind == Kind.QUESTION and prev == Kind.QUESTION
-      gap = ""
     # i32??, a type: nothing follows that ?? could fall back to.
     if kind == Kind.QQ and (k == last or t.kind[k + 1] in [Kind.EQ, Kind.COMMA, Kind.RPAREN, Kind.RBRACK, Kind.FATARROW])
       gap = ""

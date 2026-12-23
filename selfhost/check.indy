@@ -26,13 +26,6 @@ pub fn result_arg(t: Type?, ctx: Ctx) -> Type?
       return def.type_args[0]
   null
 
-pub fn is_option(t: Type?, ctx: Ctx) -> bool => option_arg(t, ctx) != null
-
-pub fn kind_of(t: Type?) -> string
-  if let x = t
-    return kind_name(x)
-  ""
-
 # The template a struct type was made from: "$std.List" for a List[i32].
 pub fn template_name(t: Type, ctx: Ctx) -> string
   if let Struct(name) = t and let def = ctx.structs.find(name) and let tpl = def.template
@@ -117,20 +110,6 @@ pub fn Env.subscript_as_index(self, expr: Node)
   expr.a = object
   expr.b = index
   expr.ty = null
-
-# A function as it was called, with its types filled in.
-pub fn called_signature(f: FuncInfo, receiver: Type?) -> string
-  let params = List[string]()
-  for i, p in f.params
-    if receiver != null and i == 0
-      params.push("self")
-    else
-      params.push("\{if p.mutable then "mut " else ""}\{p.name}: \{type_name(p.ty ?? Type.Void)}")
-  let owner = if let r = receiver then type_name(r) + "." else ""
-  let short = if f.short_name.len > 0 then f.short_name else f.name
-  let ret = if let r = f.ret then (if r == Type.Void then "" else " -> " + type_name(r)) else ""
-  let shown = if short.starts_with("string_") and receiver != null then short[7..] else short
-  "fn \{owner}\{shown}(\{params.join(", ")})\{ret}"
 
 pub fn is_plain_literal(a: Node) -> bool
   if a.kind in [K.IntLit, K.FloatLit]

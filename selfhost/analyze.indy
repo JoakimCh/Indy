@@ -299,7 +299,7 @@ fn ConstFolding.fold_const(self, i: i32) -> Folded?
   if self.folder.failed()
     return null
   if let t = annotated and not is_assignable(folded.ty, t)
-    self.folder.fail("const type \{type_name(t)} != init \{type_name(folded.ty)}", c.span)
+    self.folder.fail("'\{c.short_name}' is declared \{type_name(t)}, but its value is \{type_name(folded.ty)}\{conversion_hint(folded.ty, t)}", c.span)
     return null
   let result = Folded(annotated ?? folded.ty, folded.value, folded.literal)
   self.active.remove(i)
@@ -389,7 +389,7 @@ fn Analysis.add_consts(self, program: Program, folding: ConstFolding)
         init_type = value.ty
     let t = annotated ?? init_type
     if not is_assignable(init_type, t)
-      self.fail("const type \{type_name(t)} != init \{type_name(init_type)}", c.span)
+      self.fail("'\{c.short_name}' is declared \{type_name(t)}, but its value is \{type_name(init_type)}\{conversion_hint(init_type, t)}", c.span)
     let info = ConstInfo(c.name, t, init, c.span, short_of(c.short_name, c.name), c.global_ns, c.is_pub, c.module_name, table)
     if table != null
       info.table_gid = "const.\{c.name}"
@@ -1068,7 +1068,7 @@ fn Analysis.add_vars(self, program: Program, folding: ConstFolding, runtime: Run
     let init_type = if let (f, _) = folded then f.ty else annotated ?? Type.I32
     let t = annotated ?? init_type
     if not is_assignable(init_type, t)
-      self.fail("variable type mismatch: \{type_name(init_type)} into \{type_name(t)}\{conversion_hint(init_type, t)}", v.span)
+      self.fail("'\{v.short_name}' is declared \{type_name(t)}, but its value is \{type_name(init_type)}\{conversion_hint(init_type, t)}", v.span)
     if is_vector(t) or t == Type.Void
       self.fail("a global cannot hold \{type_name(t)}", v.span)
     if v.global_ns and is_reserved_global(v.short_name)

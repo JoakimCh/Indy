@@ -33,18 +33,9 @@ pub fn err(message: string, span: Span)
   thrown = CheckError(shown, span)
   panic(shown)
 
-# err, where a value is wanted.
-pub fn err_type(message: string, span: Span) -> Type
-  err(message, span)
-  Type.Void
-
 pub fn err_bool(message: string, span: Span) -> bool
   err(message, span)
   false
-
-pub fn err_i32(message: string, span: Span) -> i32
-  err(message, span)
-  0
 
 # Throws e again, as it was.
 pub fn rethrow(e: CheckError)

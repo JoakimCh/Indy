@@ -1,6 +1,8 @@
 /**
  * Negative compile tests: tests/compile_fail/<name>.indy + <name>.err
  * Expected file is a substring that must appear in the error message.
+ * tests/compile_fail/messages.txt holds many small programs, each under a
+ * line === with the place and the whole text of its first error.
  *
  *   node scripts/test_compile_fail.mjs
  */
@@ -58,7 +60,23 @@ for (const file of cases) {
   }
 }
 
+const messages = readFileSync(join(dir, "messages.txt"), "utf8").split(/^=== /m).slice(1);
+for (const text of messages) {
+  const end = text.indexOf("\n");
+  const expected = text.slice(0, end);
+  let message = "it compiles";
+  try {
+    compile(text.slice(end + 1));
+  } catch (error) {
+    message = error.message.split("\n")[0];
+  }
+  if (message !== expected) {
+    failed++;
+    console.error(`FAIL messages.txt\n${text.slice(end + 1).trimEnd()}\n  expected ${expected}\n  got      ${message}`);
+  }
+}
+
 console.log(
-  failed ? `\n${failed} failed` : `\nall ${cases.length} compile-fail tests passed`
+  failed ? `\n${failed} failed` : `\nall ${cases.length + messages.length} compile-fail tests passed`
 );
 process.exit(failed ? 1 : 0);

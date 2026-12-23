@@ -1,1 +1,1 @@
-index assign type mismatch
+this view_i32 holds i32, but this value is f64. Convert with i32(...)

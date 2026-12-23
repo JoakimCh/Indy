@@ -90,7 +90,7 @@ The build for small code (`--small`) runs the same passes with tighter limits: i
 | `node scripts/bench_compare.mjs` | Speed and size against C. `bench.mjs`, `bench_particles.mjs` and `bench_swarm.mjs` measure the rest of [PERFORMANCE.md](PERFORMANCE.md). |
 | `node scripts/compare_wat.mjs` | Writes the Wasm of both sides of that comparison as text to `dist/wat`. |
 
-A program in `tests/lang` has a `.out` file with what it prints, and one in `tests/compile_fail` has a `.err` file with its error. [`test_selfhost_build.mjs`](../scripts/test_selfhost_build.mjs) checks that the compiler, built by itself once more, comes out as the same bytes.
+A program in `tests/lang` has a `.out` file with what it prints, and one in `tests/compile_fail` has a `.err` file with its error; `messages.txt` there holds many small ones with theirs. [`test_selfhost_build.mjs`](../scripts/test_selfhost_build.mjs) checks that the compiler, built by itself once more, comes out as the same bytes.
 
 Seven fuzzers run a few seeds with every test. After a change to the part each one covers, give it more: `--seeds 3000`, and, except for the struct and loop ones, `--jobs N` for more threads.
 

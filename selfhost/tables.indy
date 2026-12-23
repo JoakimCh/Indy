@@ -140,13 +140,6 @@ fn builtin_type_names() -> List[string]
 pub fn is_storage(s: string) -> bool
   s in ["i8", "u8", "i16", "u16", "i32", "u32", "i64", "u64", "f32", "f64"]
 
-pub fn storage_bytes(s: string) -> i32
-  match s
-    "i8", "u8" => 1
-    "i16", "u16" => 2
-    "i64", "u64", "f64" => 8
-    _ => 4
-
 # mem.view_f32 or mem.slice_u8: the memory, view or slice, and storage.
 pub fn named_view(name: string) -> (string, string, string)?
   let dot = name.find(".")

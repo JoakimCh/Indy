@@ -552,7 +552,7 @@ fn Env.target_of(self, expr: Node) -> Target
     else
       let t = self.type_of(obj)
       if is_nullable(t)
-        err("dereference nullable with if let or ?? first", callee.span)
+        reject_missing(t, ".\{callee.name}()", callee.span, ctx)
       # s.sub(start, length): a view of part of a slice, as subslice_f32 gives.
       if let Slice(storage, mem) = t and callee.name == "sub"
         let sub = ctx.funcs["subslice_\{storage}"]
@@ -943,6 +943,11 @@ fn Env.check_expression(self, expr: Node, expected: Type?) -> Type
 fn first_few(names: List[string]) -> string
   if names.len > 6 then "\{names.slice(0, 5).join(", ")} and \{names.len - 5} more" else names.join(", ")
 
+# An error if a value of type t may be missing; part is what was wanted of it.
+pub fn reject_missing(t: Type, part: string, span: Span, ctx: Ctx)
+  if is_nullable(t) or option_arg(t, ctx) != null
+    err("\{type_name(t)} might be missing; reach \{part} with if let or ?? first", span)
+
 pub fn no_field(name: string, t: Type, ctx: Ctx) -> string
   mut hint = member_hint(name, t, ctx)
   if let inner = option_arg(t, ctx)
@@ -962,6 +967,8 @@ pub fn no_field(name: string, t: Type, ctx: Ctx) -> string
 fn Env.check_ident(self, expr: Node, expected: Type?) -> Type
   let ctx = self.ctx
   let hit = self.lookup(expr.name)
+  if expr.type_args != null and (hit is Const or hit is Var or hit is Local)
+    err("'\{expr.name}' is a value, so no type can follow it in [ ]", expr.span)
   match hit
     Const(c) => return c.ty
     Var(v) => return v.ty
@@ -1393,7 +1400,7 @@ fn Env.check_member(self, expr: Node, expected: Type?) -> Type
     err("'\{m.name}.\{expr.name}' is a type, not a value", expr.span)
   let obj_t = self.type_of(obj)
   if is_nullable(obj_t)
-    err("dereference nullable with if let or ?? first", expr.span)
+    reject_missing(obj_t, ".\{expr.name}", expr.span, ctx)
   if option_arg(obj_t, ctx) != null and expr.name != "len"
     err("\{type_name(obj_t)} might be missing; reach .\{expr.name} with if let or ?? first", expr.span)
   let digits = all_digits(expr.name)
@@ -1459,8 +1466,7 @@ fn Env.check_index_expr(self, expr: Node, expected: Type?) -> Type
     index_to_type_args(expr, as_type)
     return self.type_of(expr, expected)
   let obj_t = self.type_of(obj)
-  if is_nullable(obj_t) or option_arg(obj_t, ctx) != null
-    err("index through nullable requires if let or ??. Unwrap it or provide a fallback before indexing.", expr.span)
+  reject_missing(obj_t, "its elements", expr.span, ctx)
   let is_struct = obj_t is Struct
   if not is_struct
     self.check_index(expr.index())
@@ -1544,7 +1550,7 @@ fn Env.check_func_call(self, expr: Node, template: FuncInfo, receiver: Node?, ex
     ctx.note(Note(span_or(callee.span, expr.span), callee.name, signature: called_signature(f, receiver_type), owner: receiver_type))
   for arg in args
     if arg.kind == K.LabeledArg
-      err("argument labels are only for struct constructors", arg.span)
+      err("a built-in takes its values in order, without names", arg.span)
   if let convert = f.convert
     # u32(-1) asks for the bits of -1.
     if args.len > 0 and args[0].kind == K.Unary
@@ -1848,7 +1854,7 @@ fn Env.check_binary(self, expr: Node, expected: Type?) -> Type
       ctx.expr_types.remove(expr.id)
       return self.check_expression(expr, expected)
     if not is_nullable(ot) and not can_be_nullable(ot)
-      err("null comparison requires a reference type", expr.span)
+      err("this is always there: \{type_name(ot)} is never null", expr.span)
     return Type.Bool
   if op == "**"
     # a ** n: a.pow(n) on an integer, whose power is an i32; pow(a, b) on a

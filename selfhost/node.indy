@@ -176,8 +176,6 @@ pub struct ErrorConversion
 
 mut next_id: i32 = 0
 
-pub fn node_count() -> i32 => next_id
-
 pub fn make(kind: K, span: Span) -> Node
   next_id += 1
   Node(kind, span, next_id)

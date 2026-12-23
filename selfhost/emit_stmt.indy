@@ -10,7 +10,7 @@ from analyze import is_assignable, VarInfo
 from builtins import FuncInfo
 from tables import StructInfo
 from check import option_arg, enum_of, index_method, no_value_hint
-from check_expr import check_condition, no_field, library_struct, all_digits, store_value_type
+from check_expr import check_condition, no_field, reject_missing, library_struct, all_digits, store_value_type
 from check_match import as_count
 from check_match import as_block, covers_or_warns, free_names, not_a_tuple, private_field, private_message
 from rewrite import become, become_method_call, int_lit
@@ -54,6 +54,8 @@ pub fn St.emit(self, e: Node, expected: Type? = null) -> Type
 
 # The error for assigning to a name no let or mut made.
 fn undeclared(name: string, env: Env) -> string
+  if env.lookup(name) is Const
+    return "cannot assign to const '\{name}'"
   let locals = List[string]()
   for n, _ in env.types
     if is_word(n)
@@ -191,8 +193,7 @@ pub fn bind_place(target: Node, env: Env, st: St) -> Place
   if target.kind == K.Index
     env.reject_const_table_write(target)
     let obj_t = env.type_of(target.object())
-    if is_nullable(obj_t)
-      err("index through nullable requires if let or ??. Unwrap it or provide a fallback before indexing.", target.span)
+    reject_missing(obj_t, "its elements", target.span, ctx)
     env.check_index(target.index())
     if is_linear_view(obj_t)
       return Place(PlaceKind.View, view_element(obj_t), target: target, view: obj_t)
@@ -203,7 +204,7 @@ pub fn bind_place(target: Node, env: Env, st: St) -> Place
   if target.kind == K.Member
     let obj_t = env.type_of(target.object())
     if is_nullable(obj_t) or kind_name(obj_t) != "struct"
-      err("bad field assign", target.span)
+      err(no_field(target.name, obj_t, ctx), target.span)
     let s = ctx.struct_of(struct_name(obj_t))
     let field_idx = field_index(s, target.name)
     if field_idx < 0
@@ -387,14 +388,14 @@ pub fn emit_update(stmt: Node, env: Env, st: St)
   mut value = if steps then int_lit(1, stmt.span) else stmt.b.unwrap()
   if steps
     if not is_numeric(pt)
-      err("\{stmt.op} expects a number", stmt.span)
+      err("\{stmt.op} expects a number, got \{type_name(pt)}", stmt.span)
   elif stmt.op == "+=" and pt == Type.Str
     let rt = env.type_of(value)
     if not is_numeric(rt) and rt != Type.Str and rt != Type.Bool
-      err("+= on string expects a string, number, or bool", stmt.span)
+      err("+= on string expects a string, number, or bool, got \{type_name(rt)}", stmt.span)
   elif stmt.op in ["&=", "|=", "^=", "<<=", ">>=", ">>>="]
     if not is_int(pt)
-      err("\{stmt.op} expects an integer", stmt.span)
+      err("\{stmt.op} expects an integer, got \{type_name(pt)}", stmt.span)
     let shift = stmt.op in ["<<=", ">>=", ">>>="]
     mut rt = if shift then env.count_type(value, pt) else env.type_of(value, pt)
     if shift and let count = as_count(value, rt, pt)
@@ -404,7 +405,7 @@ pub fn emit_update(stmt: Node, env: Env, st: St)
       err("\{stmt.op} type mismatch: \{type_name(pt)} and \{type_name(rt)}\{conversion_hint(rt, pt)}", stmt.span)
   else
     if not is_numeric(pt)
-      err("\{stmt.op} expects a number", stmt.span)
+      err("\{stmt.op} expects a number, got \{type_name(pt)}", stmt.span)
     let rt = env.type_of(value, pt)
     if not type_equals(rt, pt)
       err("\{stmt.op} type mismatch: \{type_name(pt)} and \{type_name(rt)}\{conversion_hint(rt, pt)}", stmt.span)
@@ -681,9 +682,9 @@ fn emit_let(stmt: Node, st: St, cx: Cx)
   declared.add(name)
   body.set(idx)
 
-fn type_mismatch(vt, t: Type, span: Span, what: string)
+fn type_mismatch(vt, t: Type, span: Span, place: string)
   if not is_assignable(vt, t)
-    err("\{what} type mismatch: \{type_name(vt)} into \{type_name(t)}\{conversion_hint(vt, t)}", span)
+    err("\{place} holds \{type_name(t)}, but this value is \{type_name(vt)}\{conversion_hint(vt, t)}", span)
 
 # Tells an editor the type of what is assigned to, which is not read.
 fn note_target(target: Node, t: Type, owner: string, ctx: Ctx)
@@ -707,7 +708,7 @@ fn emit_assign(stmt: Node, st: St, cx: Cx)
         err(not_mutable(name, st), stmt.span)
       let ft = st.ty(target)
       let vt = st.ty(value, ft)
-      type_mismatch(vt, ft, stmt.span, "assign")
+      type_mismatch(vt, ft, stmt.span, "'.\{target.name}'")
       st.emit(value, ft)
       box_tuple(ft, tools, body, st)
       let (base, i) = (st.local_index.find(name) ?? 0, target.name.parse_i32().unwrap_or(0))
@@ -723,7 +724,7 @@ fn emit_assign(stmt: Node, st: St, cx: Cx)
     let rec = env.assignable_var(target, st.self_name.starts_with("$init."))
     note_target(target, rec.ty, "", ctx)
     let vt = st.ty(value, rec.ty)
-    type_mismatch(vt, rec.ty, stmt.span, "assign")
+    type_mismatch(vt, rec.ty, stmt.span, "'\{target.name}'")
     st.emit(value, rec.ty)
     box_tuple(rec.ty, tools, body, st)
     body.global_set(rec.gid)
@@ -737,7 +738,7 @@ fn emit_assign(stmt: Node, st: St, cx: Cx)
       err(not_mutable(name, st), target.span)
     note_target(target, t, "", ctx)
     let vt = st.ty(value, t)
-    type_mismatch(vt, t, stmt.span, "assign")
+    type_mismatch(vt, t, stmt.span, "'\{target.name}'")
     let index = st.local_index.find(name) ?? -1
     if st.boxed_locals.has(index)
       body.get(index)
@@ -757,8 +758,7 @@ fn emit_assign(stmt: Node, st: St, cx: Cx)
   if target.kind == K.Index
     env.reject_const_table_write(target)
     let obj_t = st.ty(target.object())
-    if is_nullable(obj_t)
-      err("index through nullable requires if let or ??. Unwrap it or provide a fallback before indexing.", stmt.span)
+    reject_missing(obj_t, "its elements", target.span, ctx)
     if kind_name(obj_t) == "struct"
       # xs[i] = v is xs.set(i, v).
       if index_method(obj_t, "set", ctx) == null
@@ -775,14 +775,14 @@ fn emit_assign(stmt: Node, st: St, cx: Cx)
       let vt = st.ty(value, store_value_type(value, el))
       let same_bits = is_int(vt) and is_int(el) and wasm_kind(vt) == wasm_kind(el)
       if not is_assignable(vt, el) and not same_bits
-        err("index assign type mismatch: \{type_name(vt)} into \{type_name(el)}\{conversion_hint(vt, el)}", stmt.span)
+        err("this \{type_name(obj_t)} holds \{type_name(el)}, but this value is \{type_name(vt)}\{conversion_hint(vt, el)}", stmt.span)
       emit_mem_view_store(obj_t, target.object(), target.index(), value, env, st)
       return
     if kind_name(obj_t) != "array"
       err(not_settable(obj_t), stmt.span)
     let el = element_of(obj_t)
     let vt = st.ty(value, el)
-    type_mismatch(vt, el, stmt.span, "index assign")
+    type_mismatch(vt, el, stmt.span, "this \{type_name(obj_t)}")
     let type_idx = tools.heaps.ensure_array(el, false)
     st.emit(target.object())
     st.emit(target.index())
@@ -793,7 +793,7 @@ fn emit_assign(stmt: Node, st: St, cx: Cx)
   if target.kind == K.Member
     let obj_t = st.ty(target.object())
     if is_nullable(obj_t) or kind_name(obj_t) != "struct"
-      err("bad field assign", stmt.span)
+      err(no_field(target.name, obj_t, ctx), target.span)
     let s = ctx.struct_of(struct_name(obj_t))
     let field_idx = field_index(s, target.name)
     if field_idx < 0
@@ -810,7 +810,7 @@ fn emit_assign(stmt: Node, st: St, cx: Cx)
     let ft = s.fields[field_idx].ty
     note_target(target, ft, type_name(obj_t), ctx)
     let vt = st.ty(value, ft)
-    type_mismatch(vt, ft, stmt.span, "field assign")
+    type_mismatch(vt, ft, stmt.span, "field '\{target.name}'")
     st.emit(target.object())
     st.emit(value, ft)
     box_tuple(ft, tools, body, st)
@@ -1129,7 +1129,7 @@ fn emit_tuple_assign(stmt: Node, st: St, cx: Cx)
       # A T for a T? is converted on its own.
       if let inner = option_arg(x, st.ctx) and is_assignable(es[i], inner)
         return set_places(stmt, st, cx)
-      err("assign type mismatch: \{type_name(es[i])} into \{type_name(x)}", targets[i].span)
+      err("this place holds \{type_name(x)}, but its value is \{type_name(es[i])}\{conversion_hint(es[i], x)}", targets[i].span)
   st.emit(value, hint ?? vt)
   mut i = targets.len - 1
   while i >= 0

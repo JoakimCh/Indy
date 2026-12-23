@@ -42,13 +42,6 @@ pub fn Ins.with_a(self, a: i32) -> Ins => Ins(self.op, a, self.b, self.x, self.p
 
 pub fn Ins.at(self, pos: Pos?) -> Ins => Ins(self.op, self.a, self.b, self.x, pos)
 
-# The memory a load, store or memory.* names: its index, or -1 for the
-# first; or its name, before it has an index.
-pub fn Ins.memory_index(self) -> i32
-  match self.x
-    Int(v) => i32(v)
-    _ => -1
-
 pub struct Field
   name: string
   ty: Type

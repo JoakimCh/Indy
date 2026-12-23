@@ -826,7 +826,8 @@ fn emit_binary(expr: Node, t: Type, env: Env, st: St, expected: Type?)
   let left = expr.left()
   let right = expr.right()
   if op == "??"
-    emit_null_coalesce(expr, env, st, t)
+    # A left side that may be missing was made a match by the checker.
+    emit_expr(left, env, st, t)
     return
   if op in ["==", "!="] and (left.kind == K.NullLit or right.kind == K.NullLit)
     let other = if left.kind == K.NullLit then right else left
@@ -1393,29 +1394,6 @@ pub fn emit_null(nullable_type: Type, tools: Tools, body: Code)
     Func(_, _) => body.ref_null(tools.heaps.ensure_closure(inner).base, "struct")
     Tuple(_) => body.ref_null(tools.heaps.ensure_tuple(inner), "struct")
     _ => body.ref_null(0, "extern")
-
-pub fn emit_null_coalesce(expr: Node, env: Env, st: St, result_t: Type)
-  let body = st.body
-  let left_t = env.type_of(expr.left(), as_nullable(result_t))
-  let null_t = as_nullable(left_t)
-  # Non-nullable ref locals are non-defaultable; keep temps nullable.
-  let tmp = st.add_local("$qq\{st.locals.len}", null_t, true, 0)
-  let out_t = if ref_needs_init(result_t) then as_nullable(result_t) else result_t
-  let out = st.add_local("$qqo\{st.locals.len}", out_t, true, 0)
-  emit_expr(expr.left(), env, st, null_t)
-  body.set(tmp)
-  body.get(tmp)
-  body.op("ref.is_null")
-  body.if_(null)
-  emit_expr(expr.right(), env, st, null_t)
-  body.set(out)
-  body.else_()
-  body.get(tmp)
-  body.set(out)
-  body.end()
-  body.get(out)
-  if ref_needs_init(result_t)
-    body.op("ref.as_non_null")
 
 # The names of mut variables that a lambda in this body uses, and of the mut
 # parameters.
