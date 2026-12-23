@@ -416,6 +416,20 @@ try {
   const [edit] = await request("textDocument/formatting", { textDocument: { uri }, options: { tabSize: 2, insertSpaces: true } });
   assert.equal(edit.newText, "fn main()\n  print(1)\n\n  let x = [1, -2]\n");
 
+  // A mistake in a function hides the types of nothing after it.
+  const partUri = pathToFileURL(join(dir, "part.indy")).href;
+  const part = "fn main()\n  let a = 1\n  print(a)\n  let b = [a].to_list()\n  print(b.len)\n";
+  const typesAfter = async (method, text) => {
+    const done = nextNote("textDocument/publishDiagnostics", partUri);
+    send({ method: `textDocument/${method}`, params: { textDocument: { uri: partUri, languageId: "indy", version: 1, text }, contentChanges: [{ text }] } });
+    const { diagnostics } = await done;
+    const at = await request("textDocument/inlayHint", { textDocument: { uri: partUri }, range: { start: { line: 0, character: 0 }, end: { line: 20, character: 0 } } });
+    return [diagnostics.length, ...at.map((h) => `${h.position.line}${h.label}`).sort()];
+  };
+  assert.deepEqual(await typesAfter("didOpen", part), [0, "1: i32", "3: List[i32]"]);
+  assert.deepEqual(await typesAfter("didChange", part.replace("print(a)", "print(q)\n")), [1, "1: i32", "4: List[i32]"]);
+  assert.deepEqual(await typesAfter("didChange", part.replace("print(a)", "print(a")), [1, "1: i32", "3: List[i32]"]);
+
   await request("shutdown", null);
   console.log("all language server checks passed");
 } finally {

@@ -75,7 +75,7 @@ export function movedBy(before, after) {
   // written as before, and as many times, are those lines.
   const places = (text, last) => {
     const at = new Map();
-    text.split(/\r\n?|\n/).slice(from.line - 1, last).forEach((l, i) => at.set(l, (at.get(l) ?? []).concat(from.line + i)));
+    text.split(/\r\n?|\n/).slice(from.line - 1, last).forEach((l, i) => (at.has(l) ? at.get(l).push(from.line + i) : at.set(l, [from.line + i])));
     return at;
   };
   const same = new Map();

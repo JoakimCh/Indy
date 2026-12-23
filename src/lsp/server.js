@@ -359,6 +359,8 @@ export class IndyLanguageServer {
     const path = this.files.pathOf(uri);
     const byUri = new Map([[uri, []]]);
     const typeInfo = [];
+    // The lines of this file where the compiler gave up on a function.
+    const stops = [];
     try {
       const { warnings } = compile(text, {
         file: path ?? undefined,
@@ -370,14 +372,27 @@ export class IndyLanguageServer {
       this.addWarnings(warnings, uri, path, byUri);
     } catch (thrown) {
       this.addWarnings(thrown.warnings ?? [], uri, path, byUri);
-      for (const error of thrown.errors ?? [thrown]) this.addDiagnostic(error, uri, path, byUri);
+      for (const error of thrown.errors ?? [thrown]) {
+        this.addDiagnostic(error, uri, path, byUri);
+        if (error.span && (error.span.file ?? null) === path) stops.push(error.span.line);
+      }
     }
     const mine = typeInfo.filter((t) => (t.file ?? null) === path && !t.name?.startsWith("$"));
-    if (mine.length) this.types.set(uri, mine);
+    if (mine.length) this.types.set(uri, [...mine, ...this.unreached(uri, mine, stops)]);
     // Files that had an error last time and have none now are cleared.
     for (const old of this.published.get(uri) ?? []) if (!byUri.has(old)) byUri.set(old, []);
     for (const [target, diagnostics] of byUri) this.notify("textDocument/publishDiagnostics", { uri: target, diagnostics });
     this.published.set(uri, [...byUri.keys()].filter((u) => byUri.get(u).length));
+  }
+
+  /** What was known, before a mistake, of the rest of each function that has one. */
+  unreached(uri, found, stops) {
+    if (!stops.length) return [];
+    const lines = linesOf(this.docs.get(uri));
+    const rest = new Set();
+    for (const stop of stops) for (let n = stop; n <= lines.length && (n === stop || !/^[a-z]/.test(lines[n - 1])); n++) rest.add(n);
+    const have = new Set(found.map((t) => `${t.line}:${t.col}`));
+    return (this.types.get(uri) ?? []).filter((t) => rest.has(t.line) && !have.has(`${t.line}:${t.col}`));
   }
 
   /** What compiles but is likely a mistake: only this file's, since another file shows its own. */
