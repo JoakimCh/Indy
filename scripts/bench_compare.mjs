@@ -215,6 +215,7 @@ Each Indy kernel is written in plain Indy, and the C twin in plain portable C. N
 - **Address folding.** A constant part of an address, such as \`base + 16\`, moves into the load or store instruction's offset. An index cut from a word, \`te[(x >> 16) & 255]\`, takes the entry size into its shift and mask, \`(x >> 14) & 1020\`, as Clang does.
 - **Bit algebra.** \`(a & b) ^ (a & c)\` reads \`a\` once, as \`a & (b ^ c)\`, which takes an operation out of every SHA-2 round and SHA-1's middle twenty.
 - **Rotated loops.** \`while\` and \`for\` test the condition at the bottom, which saves a branch per iteration.
+- **Tests asked once.** A search loop ends because it found something or ran out, and the code after it asks which. Where the way out already says, it goes straight to the right branch.
 - **Cleanup after inlining and unrolling.** A counter that unrolling made constant folds into the code around it, so \`if i & 3 == 0\` in an unrolled loop disappears where it is false. Values nobody reads, code that cannot run, blocks nothing branches to, and unused locals are dropped. Locals whose values are never live at the same time share one slot, so an unrolled SHA-256 needs 14 locals rather than hundreds.
 - **Inlining.** Small functions are copied into their callers. A function called from one place moves there and is dropped, unless it is large and that place is a loop, where V8 runs the call faster.
 
