@@ -22,6 +22,9 @@ export function structProgram(seed) {
     "fn of_shape(s: Sh, other: A) -> A", "  match s", "    One(a) if a.p == 1 => other", "    One(a), Two(_, a) => a", "    Zero => other", "",
     "fn risky(a: A, k: i32) -> A", "  let r = catch_panic(fn() -> A", "    let xs = [a, a.flip()]", "    xs[k]", "  )", "  match r", "    Ok(x) => x", "    Err(_) => A(a.p, -1)", "",
     "fn id[T](x: T) -> T => x", "",
+    "fn some_of[T](x: T, yes: bool) -> T? => if yes then Some(x) else null", "",
+    "fn first_of(a, b: A?) -> A? => if a == null then b else a", "",
+    "fn wears(from: A?, n: i32) -> A?", "  mut a = from","  for i in 0..n", "    a = if let A(p, q) = a ?? A(n, i) and p > 0 then A(p - 1, q) else null", "  a", "",
   ];
   // Each function takes structs and a count that recursion lowers.
   const functions = Array.from({ length: 2 + below(4) }, (_, k) => ({
@@ -78,6 +81,20 @@ export function structProgram(seed) {
     }
     return `${t}(${TYPES[t].map((x) => (x === "i32" ? int(d - 1) : x === "f64" ? `f64(${int(d - 1)})` : x === "i64" ? `i64(${int(d - 1)})` : test())).join(", ")})`;
   }
+  // A struct that may be missing.
+  function maybe(t, d) {
+    const have = of(t).filter((v) => v.n);
+    const c = below(d > 0 ? 10 : 3);
+    if (have.length && c < 2) return pick(have).name;
+    if (c === 2) return "null";
+    if (c === 3) return `(if ${test()} then ${make(t, d - 1)} else ${pick(["null", maybe(t, d - 1)])})`;
+    if (c === 4) return `some_of(${make(t, d - 1)}, ${test()})`;
+    if (c === 5 && t === "A") return `first_of(${maybe(t, d - 1)}, ${maybe(t, d - 1)})`;
+    if (c === 6 && t === "A") return `wears(${maybe(t, d - 1)}, ${1 + below(3)})`;
+    // A value that is there, from a branch.
+    if (c > 6) return pick([(x) => `(${x}, n).0`, (x) => `id(${x})`, (x) => `[${x}][0]`])(`(if ${test()} then ${make(t, d - 1)} else ${make(t, d - 1)})`);
+    return make(t, d);
+  }
   // A struct by name, or a new one.
   const id = () => {
     const have = of("A").filter((v) => !v.n);
@@ -87,7 +104,7 @@ export function structProgram(seed) {
     const outer = vars.slice();
     const put = (text) => lines.push("  ".repeat(depth) + text);
     for (let k = 0; k < count; k++) {
-      const c = below(17);
+      const c = below(20);
       const changing = vars.filter((v) => v.m);
       const whole = changing.filter((v) => v.t === "A" && !v.n);
       if (c === 11 && whole.length) {
@@ -118,15 +135,30 @@ export function structProgram(seed) {
         put(`  ${a} = A(${a}.q, ${a}.p + ${w})`);
         vars.push({ name: a, t: "A", m: true });
         block(depth + 1, 1 + below(2), gives, true);
+      } else if (c === 17) {
+        const [a, b] = [`q${names++}`, `q${names++}`];
+        put(`match ${make("A", 1)}`);
+        put(pick([`  A(${pick(["0", "1..9", "-3"])}, ${b}) => print(${b})`, `  A(${a}, ${b}) if ${a} > ${b} => print(${a})`, `  A(7, ${a}), A(${a}, 1) => print(${a} * 2)`]));
+        put(`  A(${a}, ${b}) => print(${a} - ${b})`);
+      } else if (c === 18) {
+        const [t, a] = [pick(["A", "B", "C"]), `v${names++}`];
+        put(`if let ${a} = ${pick([`some_of(${make(t, 1)}, ${test()})`, ...(of(t).some((v) => v.n) ? [pick(of(t).filter((v) => v.n)).name] : [])])}`);
+        vars.push({ name: a, t });
+        block(depth + 1, 1 + below(2), gives, loop);
+        vars.pop();
+      } else if (c === 19 && vars.some((v) => v.n)) {
+        const v = pick(vars.filter((x) => x.n));
+        put(pick([`${v.name} = ${v.name} ?? ${make(v.t, 1)}`, `print(${v.name} == null)`, `if ${v.name} == null`]));
+        if (lines.at(-1).trim().startsWith("if")) put(`  ${v.name} = ${make(v.t, 1)}`);
       } else if (c < 3) {
         const t = pick(["A", "B", "C"]);
         const name = `v${names++}`;
-        const n = below(5) === 0;
-        put(`${n ? "mut " : pick(["let ", "mut "])}${name}${n ? `: ${t}?` : ""} = ${n && below(2) ? "null" : make(t, 2)}`);
+        const n = below(3) === 0;
+        put(`${n ? "mut " : pick(["let ", "mut "])}${name}${n ? `: ${t}?` : ""} = ${n ? maybe(t, 2) : make(t, 2)}`);
         vars.push({ name, t, n, m: n || lines.at(-1).trim().startsWith("mut") });
       } else if (c < 5 && changing.length) {
         const v = pick(changing);
-        put(`${v.name} = ${v.n && below(3) === 0 ? "null" : make(v.t, 2)}`);
+        put(`${v.name} = ${v.n ? maybe(v.t, 2) : make(v.t, 2)}`);
       } else if (c === 5 && depth < 4) {
         put(`if ${test()}`);
         block(depth + 1, 1 + below(3), gives, loop);
