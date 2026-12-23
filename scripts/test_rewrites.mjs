@@ -10,8 +10,13 @@
  *   loop     every body is in a loop that runs once
  *   match    every body is in the arm of a match
  *   mixed    a lambda in a match in a lambda, in an inline fn, in a module
+ *   tuple, option, list, called, generic, branch, caught
+ *            every value a line sets, returns or tests goes through a tuple,
+ *            an Option, a list, a lambda, a generic function, an if or
+ *            catch_panic; a line the compiler refuses that way stays as it was
  *
- *   node scripts/test_rewrites.mjs            every way, in one of the three builds
+ *   node scripts/test_rewrites.mjs            each in one of the three builds, and
+ *                                             with one of the ways for values
  *   node scripts/test_rewrites.mjs --all      every way, in every build
  *   node scripts/test_rewrites.mjs --only lists --way module --show
  *   node scripts/test_rewrites.mjs --seeds 200 --start 5000
@@ -110,6 +115,55 @@ const WAYS = {
   },
 };
 
+const THROUGH = {
+  tuple: (e) => `(0, ${e}).1`,
+  option: (e) => `Some(${e}).unwrap()`,
+  list: (e) => `[${e}].to_list()[0]`,
+  called: (e) => `(fn() => ${e})()`,
+  generic: (e) => `same_value(${e})`,
+  branch: (e) => `(if same_value(1) == 1 then ${e} else panic("another branch"))`,
+  caught: (e) => `rethrown(catch_panic(fn() => ${e}))`,
+};
+const HELPERS = `
+fn same_value[T](x: T) -> T => x
+
+fn rethrown[T](r: Result[T, string]) -> T
+  match r
+    Ok(x) => x
+    Err(why) => panic(why)
+`;
+
+/** source with the values of its lines sent through something, but for the lines that are refused so. */
+function through(source, way) {
+  const lines = source.split("\n");
+  const changed = new Map();
+  for (const [i, line] of lines.entries()) {
+    const found = /^(\s+(?:(?:let|mut) \w+ =|return|\w+ [-+*]?=|if|elif|while)) (?!let )([^#"]+|[^#"]*"[^"\\]*"[^#"]*)$/.exec(line);
+    const next = lines.slice(i + 1).find((l) => l.trim()) ?? "";
+    const deeper = /^\s*/.exec(next)[0].length > /^\s*/.exec(line)[0].length;
+    if (!found || (deeper && !/^\s+(if|elif|while)/.test(line)) || / (then|and let) /.test(line)) continue;
+    let depth = 0;
+    for (const c of found[2]) depth += "([{".includes(c) ? 1 : ")]}".includes(c) ? -1 : 0;
+    // A return in a lambda is the lambda's, and what is caught is no tail call.
+    if (/^(called|caught)$/.test(way) && (/\breturn\b/.test(found[2]) || /return$/.test(found[1]))) continue;
+    if (depth === 0 && !/, \w+ = /.test(found[2])) changed.set(i, `${found[1]} ${THROUGH[way](found[2].trimEnd())}`);
+  }
+  for (;;) {
+    const text = lines.map((line, i) => changed.get(i) ?? line).join("\n") + HELPERS;
+    try {
+      compile(text, { optimize: false });
+      return { source: text };
+    } catch (error) {
+      const at = error.span ? error.span.line - 1 : 0;
+      const back = changed.has(at) ? at : [...changed.keys()].filter((i) => i < at).at(-1) ?? [...changed.keys()][0];
+      if (back === undefined) return null;
+      changed.delete(back);
+    }
+  }
+}
+const throughs = Object.keys(THROUGH);
+for (const way of throughs) WAYS[way] = (source) => through(source, way);
+
 // What these ways cannot say, with the compiler right to refuse.
 const REFUSED = {
   mixed: /is an inline fn|cannot be used as a value|private to module|is generic; give its types|undefined variable|nothing here says what it is|this function gives|expected => and a value|expected the end of the line after for|is not a Result/,
@@ -149,7 +203,7 @@ const sourceOf = (file) => {
 for (const [i, file] of files.entries()) {
   const source = sourceOf(file);
   if (/"""|^import |^from /m.test(source)) continue;
-  const ways = Object.keys(WAYS).filter((way) => !options.way || way === options.way);
+  const ways = Object.keys(WAYS).filter((way) => (options.way ? way === options.way : options.all || !THROUGH[way] || way === throughs[i % throughs.length]));
   for (const [j, way] of ways.entries()) {
     const changed = WAYS[way](source);
     if (!changed || changed.source === source) continue;
