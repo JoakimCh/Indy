@@ -204,6 +204,8 @@ fn Parser.foreign(self, k: i32) -> string
     return "a comment starts with #; and 7 / 2 of whole numbers is 3 already"
   if before == Kind.EQEQ and kind == Kind.EQ
     return "== compares by value; there is no ==="
+  if before == Kind.LT and kind == Kind.GT
+    return "unequal is written x != y"
   if kind == Kind.AS and self.on_line_of(k, Kind.IDENT) and self.name(self.line_start(k)) == "from"
     return "a name is imported as it is; import file as f gives f.name"
   if kind == Kind.AS and self.kind(k + 1) == Kind.IDENT
@@ -252,7 +254,10 @@ fn Parser.foreign(self, k: i32) -> string
   let top = self.t.col[first] == 1
   if top and self.kind(first) == Kind.LET
     return "a name at the top level is const LIMIT = 10, or mut count = 0 to change it later"
-  if self.kind(first) != Kind.IDENT or not (self.kind(first + 1) in [Kind.IDENT, Kind.STRING, Kind.NEWLINE])
+  let follows = self.kind(first + 1)
+  # foreach (x of xs), switch (x): a call, but for the block under it.
+  let headed = follows == Kind.LPAREN and (kind == Kind.INDENT or self.name(first) == "foreach")
+  if self.kind(first) != Kind.IDENT or not (headed or follows in [Kind.IDENT, Kind.STRING, Kind.INT, Kind.NEWLINE])
     return if kind == Kind.INDENT then "this line is indented more than the one above, which starts no block" else ""
   match self.name(first)
     "def", "func", "function", "fun", "sub", "proc" => "a function is written fn add(a: i32, b: i32) -> i32"
@@ -2650,6 +2655,8 @@ fn Parser.parse_extern(self, exported, is_pub: bool, out: List[FnDef]) -> i32?
 
 fn Parser.parse_import(self) -> Import?
   let start = self.advance()
+  if self.at(Kind.STRING)
+    return self.fail_at("a file is imported by its name alone: import shapes, for shapes.indy beside this one", self.pos)
   let name = self.name(self.expect(Kind.IDENT, "expected module name")?)
   mut alias = name
   if self.at(Kind.AS)

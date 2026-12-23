@@ -1,0 +1,3 @@
+fn main()
+  mut s = "abc"
+  s[0] = 'x'

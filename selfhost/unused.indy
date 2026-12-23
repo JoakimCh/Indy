@@ -23,7 +23,7 @@ fn look_at(items: Items, ctx: Ctx, items_too: bool)
   s.items(items, [], 0)
   for b in s.bindings
     if b.kind == "local" and b.role != Role.Other and not b.name.starts_with("_")
-      if let message = trouble(b)
+      if let message = trouble(b, s.braced.has(b.name))
         ctx.warn(message, b.span)
   if not items_too
     return
@@ -57,10 +57,12 @@ fn look_at(items: Items, ctx: Ctx, items_too: bool)
     else
       s.unused("import", i.alias, i.span, ctx)
 
-fn trouble(b: Binding) -> string?
+fn trouble(b: Binding, braced: bool) -> string?
   if not b.read
     if b.changed
       return "'\{b.name}' is set, but nothing reads it: remove it"
+    if braced
+      return "'\{b.name}' is never used: a string shows its value with \\{\{b.name}}"
     return "'\{b.name}' is never used; \{if b.role == Role.Part then "write _ in its place" else "remove it, or name it _"}"
   if b.role == Role.Mut and not b.changed
     return "'\{b.name}' never changes: make it a let"

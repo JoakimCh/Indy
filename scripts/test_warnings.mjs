@@ -238,6 +238,11 @@ fn helped() -> i32 => 4.half()
 `, [[1, /import 'area' is never used/], [4, /function 'hidden' is never used/], [8, /struct 'Idle' is never used/], [10, /const 'K' is never used/],
   [11, /function 'helper' is never used/], [18, /'a' is never used; remove it, or name it _/], [19, /'b' is set, but nothing reads it/], [20, /'c' never changes/],
   [26, /'y' is never used; write _ in its place/], [28, /'p' is never used/], [35, /'z' is never used/]]);
+warns("a name in braces shows nothing", `fn main()
+  let n = 1
+  let who = "you"
+  print("n is \${n}, hi {who}")
+`, [[2, /'n' is never used: a string shows its value with \\\{n\}/], [3, /shows its value with \\\{who\}/]]);
 warns("a file with nothing to start it has nothing unused", `const SIDE = 3
 fn area(n: i32) -> i32
   let twice = n * 2

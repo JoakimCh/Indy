@@ -1,0 +1,3 @@
+fn main()
+  switch (1)
+    1 => print(1)

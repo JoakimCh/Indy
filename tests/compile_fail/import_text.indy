@@ -1,0 +1,3 @@
+import "foo.indy"
+fn main()
+  print(1)

@@ -87,6 +87,8 @@ pub struct Scopes
   params_of: List[Owned] = []
   # Every name in the code, whatever it names.
   seen: Set[string] = Set()
+  # The names in braces in a string's text, "${n}" or "{n}", which put nothing in it.
+  braced: Set[string] = Set()
   # The variants of the file's enums.
   variants: Set[string] = Set()
 
@@ -214,12 +216,25 @@ fn Scopes.maybe(self, e: Expr?)
   if let x = e
     self.expr(x)
 
+# Notes each {name} in a text.
+fn Scopes.braces(self, text: string)
+  mut at = text.find("{")
+  while at >= 0
+    let from = at + 1
+    mut to = from
+    while to < text.len and (text[to].is_alnum() or text[to] == '_')
+      to += 1
+    if to > from and to < text.len and text[to] == '}'
+      self.braced.add(text[from..to])
+    at = text.find_from("{", to)
+
 fn Scopes.expr(self, e: Expr)
   match e
     Str(parts, _)
       for p in parts
-        if let Part.Interp(inner, _) = p
-          self.expr(inner)
+        match p
+          Interp(inner, _) => self.expr(inner)
+          Text(text) => self.braces(text)
     ArrayLit(elements, _) => self.exprs(elements)
     ArrayNew(ty, length, _)
       self.type_here(ty)

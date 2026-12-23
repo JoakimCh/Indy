@@ -26,6 +26,14 @@ from emit_memory import (
 )
 from emit_text import emit_str
 
+# Why v[i] = x does not work for a type.
+fn not_settable(t: Type) -> string
+  if t == Type.Str
+    return "a string does not change: make a new one, as in s[..i] + \"x\" + s[i + 1..], or gather parts in a List and join them"
+  if t is Tuple
+    return "a tuple's values are set by name: t.0 = x"
+  "\{type_name(t)} has no values to set by index: an array, a List and a Map have"
+
 # What a statement is checked against: whether it is a function's last
 # line, which then gives its result; the names its block declared; those it
 # began with (parameters, a loop's or a pattern's names); and the type a
@@ -188,7 +196,7 @@ pub fn bind_place(target: Node, env: Env, st: St) -> Place
     if is_linear_view(obj_t)
       return Place(PlaceKind.View, view_element(obj_t), target: target, view: obj_t)
     if kind_name(obj_t) != "array"
-      err("can only assign to array or memory view index", target.span)
+      err(not_settable(obj_t), target.span)
     let el = element_of(obj_t)
     return Place(PlaceKind.ArrayItem, el, type_idx: tools.heaps.ensure_array(el, false), target: target, view: obj_t)
   if target.kind == K.Member
@@ -764,7 +772,7 @@ fn emit_assign(stmt: Node, st: St, cx: Cx)
       emit_mem_view_store(obj_t, target.object(), target.index(), value, env, st)
       return
     if kind_name(obj_t) != "array"
-      err("can only assign to array or memory view index", stmt.span)
+      err(not_settable(obj_t), stmt.span)
     let el = element_of(obj_t)
     let vt = st.ty(value, el)
     type_mismatch(vt, el, stmt.span, "index assign")
