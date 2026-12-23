@@ -25,7 +25,7 @@ import { namedMemoryMethods } from "../compiler/memories.js";
 const KEYWORDS = [
   "fn", "let", "mut", "const", "struct", "enum", "interface", "type", "if", "elif", "else", "while",
   "for", "in", "is", "by", "match", "return", "break", "continue", "true", "false", "null", "and", "or",
-  "not", "then", "pass", "import", "module", "pub", "export", "extern", "inline", "test", "memory", "memory64", "global", "as",
+  "not", "then", "pass", "import", "module", "pub", "export", "extern", "async", "inline", "test", "memory", "memory64", "global", "as",
 ];
 
 // Methods that code uses without writing their name: a + b, x == y, for x in v,
@@ -62,6 +62,7 @@ const BUILTINS = {
   assert: ["fn assert(condition: bool, message: string = ...)", "Stops the program when the condition is false."],
   assert_eq: ["fn assert_eq(actual, expected)", "Stops the program when the two differ, and says both."],
   hash: ["fn hash(value) -> i32", "A well-mixed i32 for a number, bool, string, plain enum, or a struct with hash and eq methods."],
+  catch_panic: ["fn catch_panic(f: fn() -> T) -> Result[T, string]", "Calls f, and gives the message of a panic in it as an Err."],
   len: ["len", "The number of values in an array, List, or Map, or of UTF-16 units in a string."],
   Some: ["Option.Some(value: T)", "An Option that holds a value."],
   None: ["Option.None", "An Option with no value."],
@@ -387,6 +388,10 @@ export class IndyLanguageServer {
     if (call.afterDot && call.qualifier) {
       found = all.find((s) => s.name === `${call.qualifier}.${call.name}`);
       if (!found) {
+        // Shape.Rect(...): a variant, by its enum's name.
+        found = all.find((s) => s.kind === "variant" && s.name === call.name && ownerName(s.owner) === call.qualifier);
+      }
+      if (!found) {
         const known = this.receiverType(uri, position, call.qualifier);
         const has = known ? memberOf(known) : (s) => s.member;
         found = all.find((s) => s.name === call.name && s.kind === "method" && has(s))
@@ -398,6 +403,11 @@ export class IndyLanguageServer {
         // A struct is made by naming its fields in order.
         const fields = found.detail.split("\n").slice(1).map((f) => f.trim());
         label ??= `${call.name}(${fields.join(", ")})`;
+      }
+      // Rect(w, h) in a pattern, or where the enum says what a Rect is.
+      if (!found && !builtinNames()[call.name]) {
+        const variants = all.filter((s) => s.kind === "variant" && s.name === call.name && s.uri === uri);
+        found = variants.find((s) => s.line === call.line) ?? variants[0];
       }
     }
     if (found && !["struct", "enum", "interface"].includes(found.kind)) {
@@ -417,6 +427,16 @@ export class IndyLanguageServer {
       activeSignature: 0,
       activeParameter: named >= 0 ? named : Math.min(call.argument, Math.max(0, shown.length - 1)),
     };
+  }
+
+  /** The parameters of the call at a position, as [name, name: type]. */
+  argumentNames(uri, position) {
+    const help = this.signatureHelp(uri, position)?.signatures[0];
+    return (help?.parameters ?? []).flatMap(({ label: [from, to] }) => {
+      const written = help.label.slice(from, to).replace(/^mut /, "");
+      const name = /^(\w+):/.exec(written)?.[1];
+      return name ? [[name, written]] : [];
+    });
   }
 
   check(uri) {
@@ -569,6 +589,9 @@ export class IndyLanguageServer {
           const field = afterDot ? found.find((s) => s.kind === "field") : null;
           return reply({ contents: { kind: "markdown", value: `\`\`\`indy\n${typed.name}: ${typed.type}\n\`\`\`${field?.doc ? `\n${field.doc}` : ""}` } });
         }
+        const argument = !afterDot && /^\w*\s*:/.test((linesOf(text)[params.position.line] ?? "").slice(wordAt(text, params.position.line, params.position.character).start))
+          && this.argumentNames(uri, params.position).find(([name]) => name === word);
+        if (argument) return reply({ contents: { kind: "markdown", value: `\`\`\`indy\n${argument[1]}\n\`\`\`` } });
         const builtin = !afterDot && !found.length && ((TYPE_WORDS[word] && [word, TYPE_WORDS[word]]) || builtinNames()[word]);
         if (builtin) return reply({ contents: { kind: "markdown", value: `\`\`\`indy\n${builtin[0]}\n\`\`\`${builtin[1] ? `\n${builtin[1]}` : ""}` } });
         if (!found.length) return reply(null);
@@ -599,7 +622,8 @@ export class IndyLanguageServer {
         const uri = params.textDocument.uri;
         const text = this.docs.get(uri) ?? "";
         const pos = params.position;
-        const { afterDot, qualifier } = wordAt(text, pos.line, pos.character);
+        const { afterDot, qualifier, start } = wordAt(text, pos.line, pos.character);
+        const typed = (linesOf(text)[pos.line] ?? "").slice(0, start);
         const all = [...this.index(uri), ...standardSymbols()];
         const seen = new Set();
         const items = [];
@@ -629,7 +653,11 @@ export class IndyLanguageServer {
             else if (s.member) push(s.name, s.kind === "field" ? 5 : s.kind === "variant" ? 20 : 2, s.detail.split("\n")[0]);
           }
         } else {
-          for (const b of this.localsInScope(uri, pos)) if (b.kind !== "label") push(b.name, b.kind === "type" ? 25 : 6, this.localType(uri, b)?.type);
+          // break and continue take the name of a loop.
+          const leaves = /\b(break|continue)\s+$/.test(typed);
+          for (const b of this.localsInScope(uri, pos)) if ((b.kind === "label") === leaves) push(b.name, b.kind === "type" ? 25 : 6, this.localType(uri, b)?.type);
+          // f(size: 3): the names a call's values can be given by.
+          if (/[(,]\s*$/.test(typed)) for (const [name, about] of this.argumentNames(uri, pos)) push(name, 5, about);
           for (const k of KEYWORDS) push(k, 14);
           for (const t of TYPES) push(t, 25);
           for (const [name, [detail]] of Object.entries(builtinNames())) push(name, 3, detail);
