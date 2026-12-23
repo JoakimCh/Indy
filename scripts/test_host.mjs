@@ -300,6 +300,13 @@ for (const dir of ["", "/", "src/", "/a/b/", "C:\\a\\", "/odd\\name/"]) {
   } catch (error) {
     said = error.message;
   }
+  let nulls = "";
+  try {
+    compile(`fn g(x: i32) -> i32? => x\n\nexport fn f(x: i32) -> i32\n${lines(n, (i) => `  let y${i} = g(x)\n  if y${i} == null\n    return ${i}`)}\n  0\n`);
+  } catch (error) {
+    nulls = error.message;
+  }
+  assert("large function, tests for null", nulls.startsWith("5:3: this block has more than 256 tests for null"), nulls);
   assert("large function, let ... else", said.startsWith("260:3: this is one let ... else too many"), said);
 }
 

@@ -16,7 +16,7 @@ from node import Node, K, make, clone_tree, let_cond, replace_node
 from check import option_arg, find_method
 from check_match import lets_of
 from rewrite import become, bool_lit
-from ctx import Ctx, Env, attempt
+from ctx import Ctx, Env, attempt, err
 from types import Type, type_equals
 
 # Whether e names a local that holds a T?.
@@ -490,6 +490,19 @@ fn Env.narrow_branches(self, n: Node, kind: K, yes, no: Node) -> bool
 
 fn is_empty(n: Node) -> bool => n.kind == K.Block and n.list.len == 0
 
+const MAX_TESTS = 256
+
+# if n == null, or that and more, with a block that leaves.
+fn is_null_exit(s: Node) -> bool
+  if s.kind != K.If or s.c != null or not leaves(s.then_node())
+    return false
+  let tests = List[Node]()
+  split(s.cond(), "or", tests)
+  let first = tests[0]
+  if first.kind == K.Call
+    return first.callee().kind == K.Member and first.callee().name == "is_none"
+  first.kind == K.Binary and first.op == "==" and (is_null(first.left()) or is_null(first.right()))
+
 # The statement at i of a block, when it tests a local for null. One that
 # leaves when it is missing takes the rest of the block along.
 pub fn Env.narrow_stmt(self, stmts: List[Node], i: i32)
@@ -520,6 +533,9 @@ pub fn Env.narrow_stmt(self, stmts: List[Node], i: i32)
   let found = self.null_test(tests[at]) else return
   let name = found.name
   let rest = stmts.slice(i + 1, stmts.len)
+  # Each such test nests the rest of the block one level deeper.
+  if rest.len >= MAX_TESTS and rest.count(fn(s) => is_null_exit(s)) >= MAX_TESTS
+    err("this block has more than 256 tests for null that leave it, which is more than Indy follows. Split it into several functions", stmt.span)
   if tests.len == 1
     let by = self.inside_name(rest, null, name)
     if by.len > 0

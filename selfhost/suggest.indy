@@ -97,15 +97,17 @@ pub fn closest(name: string, candidates: List[string]) -> string?
     if distance < best_distance and distance < max(c.len, name.len)
       best = c
       best_distance = distance
-  if best != null
+  if best_distance == 1
     return best
-  # max_by for max_by_key, sorted for sort: the closest in length.
+  # max_by for max_by_key, sorted for sort: the closest in length. Two
+  # letters wrong is a weaker guess than that.
+  mut longer: string? = null
   for c in seen
     if min(c.len, name.len) >= 4 and (c.starts_with(name) or name.starts_with(c))
-      if let b = best and abs(b.len - name.len) <= abs(c.len - name.len)
+      if let b = longer and abs(b.len - name.len) <= abs(c.len - name.len)
         continue
-      best = c
-  best
+      longer = c
+  longer ?? best
 
 # Types from other languages, and the Indy one.
 pub fn foreign_type(name: string) -> string

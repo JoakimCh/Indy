@@ -1,0 +1,6 @@
+enum Lit
+  NullLit
+  Call
+
+fn main()
+  print(Lit.Null)
