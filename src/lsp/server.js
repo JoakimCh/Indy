@@ -16,7 +16,7 @@
  * - the parameters of the call being typed, and the types of let names;
  * - an outline of the file, and formatting (as indy fmt).
  */
-import { compile, format, locals, callBefore, parameterRanges } from "../compiler/index.js";
+import { compile, format, locals, callBefore, parameterRanges, builtins } from "../compiler/index.js";
 import { STD_SOURCE } from "../compiler/std.js";
 import { linesOf, movedBy, ownerName, symbolsIn, wordAt } from "./text.js";
 import { declarationOf, usesOf } from "./uses.js";
@@ -33,7 +33,25 @@ const KEYWORDS = [
 // Each with how many parameters it has after self.
 const CALLED_BY_LANGUAGE = new Map(Object.entries({ add: 1, sub: 1, mul: 1, div: 1, rem: 1, neg: 0, eq: 1, cmp: 1, hash: 0, get: 1, set: 2, next: 0, iter: 0, to_str: 0 }));
 
-const TYPES = ["i32", "i64", "u32", "u64", "f32", "f64", "bool", "string", "Extern", "i8x16", "i16x8", "i32x4", "i64x2", "f32x4", "f64x2"];
+// The built-in types, with what hover says of them.
+const TYPE_WORDS = {
+  __proto__: null,
+  i32: "A whole number of 32 bits, from -2147483648 to 2147483647. It wraps around.",
+  i64: "A whole number of 64 bits, a BigInt in JavaScript. It wraps around.",
+  u32: "A whole number of 32 bits without a sign, from 0 to 4294967295.",
+  u64: "A whole number of 64 bits without a sign, a BigInt in JavaScript.",
+  f32: "A number with a fraction, of 32 bits: about 7 digits.",
+  f64: "A number with a fraction, of 64 bits: about 16 digits, as JavaScript's.",
+  bool: "true or false.",
+  string: "Text that does not change, in UTF-16 units as in JavaScript.",
+  Extern: "A value from JavaScript. Indy can keep it and hand it back.",
+};
+for (const [shape, count, lane] of [["i8x16", 16, "i32"], ["i16x8", 8, "i32"], ["i32x4", 4, "i32"], ["i64x2", 2, "i64"], ["f32x4", 4, "f32"], ["f64x2", 2, "f64"]]) {
+  TYPE_WORDS[shape] = `A vector: ${count} lanes of ${lane}, worked on together.`;
+}
+for (const bits of [8, 16, 32, 64]) TYPE_WORDS[`mask${bits}x${128 / bits}`] = "What comparing two vectors gives: yes or no for each lane.";
+for (const kind of ["i8", "u8", "i16", "u16", "i32", "u32", "i64", "u64", "f32", "f64"]) TYPE_WORDS[`slice_${kind}`] = `Numbers of ${kind} side by side in linear memory.`;
+const TYPES = Object.keys(TYPE_WORDS);
 
 const BUILTINS = {
   // Looked up by names from the program: no toString or __proto__ inherited.
@@ -51,6 +69,47 @@ const BUILTINS = {
   PI: ["const PI: f64", "3.141592653589793, the ratio of a circle's circumference to its diameter."],
   Err: ["Result.Err(error: E)", "A Result that failed, with why."],
 };
+
+/** What is known of a built-in function: [signature, about]. */
+let allBuiltins = null;
+function builtinNames() {
+  allBuiltins ??= { __proto__: null, ...Object.fromEntries(builtins().map(([name, signature]) => [name, [signature, ""]])), ...BUILTINS };
+  return allBuiltins;
+}
+
+// List's methods that an array has not, for its length is fixed, and those
+// that a range and a Set have not either, for they do not change.
+const GROWS = ["push", "pop", "clear", "truncate", "insert", "remove", "extend", "dedup", "retain", "try_pop"];
+const REORDERS = ["sort", "sort_by", "sort_by_key", "reverse", "swap", "set", "fill"];
+
+/** The module block a line is in, or null. */
+function moduleAt(text, line) {
+  const lines = linesOf(text);
+  let at = line;
+  while (at > 0 && !/^[^\s#]/.test(lines[at] ?? "")) at--;
+  return /^module\s+(\w+)/.exec(lines[at] ?? "")?.[1] ?? null;
+}
+
+/** Whether a member in the index is one that a value of a type has. */
+function memberOf(type) {
+  const plain = String(type).replace(/\?$/, "");
+  const owner = ownerName(type);
+  const isArray = plain.endsWith("[]");
+  // An i32? has the methods of Option, and what an i32 has once it is known to be there.
+  const own = (s) => !isArray && s.member && (ownerName(s.owner) === owner || (plain !== String(type) && s.owner?.startsWith("Option") && !s.uri));
+  const missing = isArray ? GROWS : ["Range", "Set"].includes(owner) ? [...GROWS, ...REORDERS] : null;
+  if (!missing) return own;
+  return (s) => own(s) || (s.member && s.kind === "method" && s.owner?.startsWith("List") && !s.uri && !missing.includes(s.name));
+}
+
+/** The members of a type that are written nowhere: [name, about]. */
+function builtinMembers(type) {
+  const plain = String(type).replace(/\?$/, "");
+  if (plain.endsWith("[]")) return [["len", "len: i32"], ["to_list", `fn to_list(self) -> List[${plain.slice(0, -2)}]`]];
+  if (plain === "string") return [["len", "len: i32"]];
+  if (plain.startsWith("slice_")) return [["len", "len: i32"], ["offset", "offset: i32"], ["sub", `fn sub(self, start: i32, length: i32) -> ${plain}`]];
+  return [];
+}
 
 /** List, Map, Option, Result, and string methods, from the standard library. */
 let stdSymbols = null;
@@ -158,6 +217,10 @@ export class IndyLanguageServer {
         try {
           const theirs = symbolsIn(this.textOf(path), this.files.uriOf(path), `${im.alias}.`).symbols;
           symbols.push(...theirs);
+          if (!im.names.length && !im.all) {
+            const detail = `import ${im.name}${im.alias === im.name ? "" : ` as ${im.alias}`}`;
+            symbols.push({ uri: this.files.uriOf(path), name: im.alias, kind: "module", detail, doc: "", line: 1, col: 1, pub: false, member: false });
+          }
           // from geo import area: area, without geo.
           for (const name of im.names) {
             const it = theirs.find((s) => !s.member && s.name === `${im.alias}.${name}`);
@@ -264,11 +327,14 @@ export class IndyLanguageServer {
       const typeNamed = all.some((s) => !s.member && s.name === qualifier && ["enum", "struct"].includes(s.kind));
       const known = this.typeAt(uri, position)?.owner ?? (typeNamed ? qualifier : this.receiverType(uri, position, qualifier));
       if (known) {
-        const owner = ownerName(known);
-        const owned = all.filter((s) => s.name === word && s.member && ownerName(s.owner) === owner);
+        const has = memberOf(known);
+        const owned = all.filter((s) => s.name === word && has(s));
         if (owned.length) return owned;
       }
     }
+    const inside = afterDot ? null : moduleAt(text, position.line);
+    const local = inside ? all.filter((s) => s.uri === uri && s.name === `${inside}.${word}`) : [];
+    if (local.length) return local;
     const matches = all.filter((s) => s.name === word && (afterDot ? s.member : !s.member));
     if (matches.length) return matches;
     // Color.Red: a variant after its enum's name.
@@ -322,13 +388,13 @@ export class IndyLanguageServer {
       found = all.find((s) => s.name === `${call.qualifier}.${call.name}`);
       if (!found) {
         const known = this.receiverType(uri, position, call.qualifier);
-        const owner = known ? ownerName(known) : null;
-        found = all.find((s) => s.member && s.name === call.name && s.kind === "method" && (!owner || ownerName(s.owner) === owner))
+        const has = known ? memberOf(known) : (s) => s.member;
+        found = all.find((s) => s.name === call.name && s.kind === "method" && has(s))
           ?? all.find((s) => s.member && s.name === call.name && s.kind === "method");
       }
     } else if (!call.afterDot) {
       found = all.find((s) => !s.member && s.name === call.name);
-      if (found && ["struct", "enum"].includes(found.kind) && found.kind === "struct") {
+      if (found?.kind === "struct") {
         // A struct is made by naming its fields in order.
         const fields = found.detail.split("\n").slice(1).map((f) => f.trim());
         label ??= `${call.name}(${fields.join(", ")})`;
@@ -338,7 +404,7 @@ export class IndyLanguageServer {
       label ??= found.detail;
       doc = found.doc ?? "";
     }
-    if (!label && BUILTINS[call.name]) [label, doc] = BUILTINS[call.name];
+    if (!label && !call.afterDot && builtinNames()[call.name]) [label, doc] = builtinNames()[call.name];
     if (!label || !label.includes("(")) return null;
     const ranges = parameterRanges(label);
     // A method's self is the value before the dot, not an argument.
@@ -503,8 +569,8 @@ export class IndyLanguageServer {
           const field = afterDot ? found.find((s) => s.kind === "field") : null;
           return reply({ contents: { kind: "markdown", value: `\`\`\`indy\n${typed.name}: ${typed.type}\n\`\`\`${field?.doc ? `\n${field.doc}` : ""}` } });
         }
-        const builtin = !afterDot && !found.length && BUILTINS[word];
-        if (builtin) return reply({ contents: { kind: "markdown", value: `\`\`\`indy\n${builtin[0]}\n\`\`\`\n${builtin[1]}` } });
+        const builtin = !afterDot && !found.length && ((TYPE_WORDS[word] && [word, TYPE_WORDS[word]]) || builtinNames()[word]);
+        if (builtin) return reply({ contents: { kind: "markdown", value: `\`\`\`indy\n${builtin[0]}\n\`\`\`${builtin[1] ? `\n${builtin[1]}` : ""}` } });
         if (!found.length) return reply(null);
         const value = found.map((s) => `\`\`\`indy\n${s.detail}\n\`\`\`${s.doc ? `\n${s.doc}` : ""}`).join("\n\n---\n\n");
         return reply({ contents: { kind: "markdown", value } });
@@ -520,7 +586,7 @@ export class IndyLanguageServer {
         })));
       }
       case "textDocument/documentSymbol": {
-        const KIND = { function: 12, method: 6, struct: 23, enum: 10, interface: 11, type: 26, const: 14, variable: 13, module: 2 };
+        const KIND = { function: 12, method: 6, struct: 23, enum: 10, interface: 11, type: 26, const: 14, variable: 13, module: 2, memory: 13 };
         const symbols = this.index(params.textDocument.uri).filter((s) => s.uri === params.textDocument.uri && KIND[s.kind]);
         return reply(symbols.map((s) => ({
           name: s.kind === "method" ? `${s.owner}.${s.name}` : s.name,
@@ -552,11 +618,11 @@ export class IndyLanguageServer {
           for (const name of ["MAX", "MIN"]) push(name, 21, `${qualifier}.${name}: ${qualifier}`);
         } else if (afterDot && /^f(32|64)$/.test(qualifier)) {
           for (const name of ["MAX", "INFINITY"]) push(name, 21, `${qualifier}.${name}: ${qualifier}`);
-        } else if (known) {
+        } else if (known && (all.some(memberOf(known)) || builtinMembers(known).length)) {
           // Only what a value of that type has.
-          const owner = ownerName(known);
-          if (/\[\]\??$/.test(known) || known === "string") push("len", 5, "len: i32");
-          for (const s of all) if (s.member && ownerName(s.owner) === owner) push(s.name, s.kind === "field" ? 5 : 2, s.detail.split("\n")[0]);
+          const has = memberOf(known);
+          for (const [name, about] of builtinMembers(known)) push(name, about.startsWith("fn") ? 2 : 5, about);
+          for (const s of all) if (has(s)) push(s.name, s.kind === "field" ? 5 : 2, s.detail.split("\n")[0]);
         } else if (afterDot) {
           for (const s of all) {
             if (qualifier && s.name.startsWith(`${qualifier}.`)) push(s.name.slice(qualifier.length + 1), 3, s.detail.split("\n")[0]);
@@ -566,7 +632,12 @@ export class IndyLanguageServer {
           for (const b of this.localsInScope(uri, pos)) if (b.kind !== "label") push(b.name, b.kind === "type" ? 25 : 6, this.localType(uri, b)?.type);
           for (const k of KEYWORDS) push(k, 14);
           for (const t of TYPES) push(t, 25);
-          for (const [name, [detail]] of Object.entries(BUILTINS)) push(name, 3, detail);
+          for (const [name, [detail]] of Object.entries(builtinNames())) push(name, 3, detail);
+          // A pattern names a variant alone: Circle(r) => ...
+          for (const s of all) if (s.kind === "variant" && s.uri === uri) push(s.name, 20, s.detail.split("\n")[0]);
+          // In a module, its own names stand without it.
+          const inside = moduleAt(text, pos.line);
+          if (inside) for (const s of all) if (!s.member && s.uri === uri && s.name.startsWith(`${inside}.`)) push(s.name.slice(inside.length + 1), 6, s.detail.split("\n")[0]);
           for (const s of all) if (!s.member && !s.name.includes(".")) push(s.name, s.kind === "function" ? 3 : s.kind === "struct" ? 22 : 6, s.detail.split("\n")[0]);
         }
         return reply(items);
@@ -605,6 +676,8 @@ export class IndyLanguageServer {
           return refuse(`'${word}' is not declared in this file, so it cannot be renamed here`);
         }
         if (found.clash) return refuse(found.clash);
+        const library = (at) => this.files.inLibrary?.(at) ?? false;
+        if (!library(uri) && found.some((o) => library(o.uri))) return refuse(`'${word}' is in Indy's own library`);
         const changes = {};
         for (const o of found) {
           (changes[o.uri] ??= []).push({

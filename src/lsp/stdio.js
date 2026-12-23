@@ -8,11 +8,18 @@ import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { IndyLanguageServer } from "./server.js";
 
+// Where an import that is not beside the file is: game, buffers.
+const LIBRARY = fileURLToPath(new URL("../../lib", import.meta.url));
+
 /** The files of this computer. A document that is not saved has no path. */
 export const diskFiles = {
   pathOf: (uri) => (uri.startsWith("file:") ? fileURLToPath(uri) : null),
   uriOf: (path) => pathToFileURL(path).href,
-  beside: (path, name) => join(dirname(path), name),
+  beside(path, name) {
+    const near = join(dirname(path), name);
+    return !existsSync(near) && existsSync(join(LIBRARY, name)) ? join(LIBRARY, name) : near;
+  },
+  inLibrary: (uri) => uri.startsWith(`${pathToFileURL(LIBRARY).href}/`),
   siblings: (path) => readdirSync(dirname(path)).filter((f) => f.endsWith(".indy")).map((f) => join(dirname(path), f)),
   exists: existsSync,
   read: (path) => readFileSync(path, "utf8"),
@@ -36,12 +43,15 @@ export function startServer(input = process.stdin, output = process.stdout) {
       if (buffer.length < headerEnd + 4 + length) return;
       const body = buffer.subarray(headerEnd + 4, headerEnd + 4 + length).toString("utf8");
       buffer = buffer.subarray(headerEnd + 4 + length);
+      let message = null;
       try {
-        const message = JSON.parse(body);
+        message = JSON.parse(body);
         if (message.method === "exit") process.exit(0);
         server.handle(message);
       } catch (error) {
         process.stderr.write(`indy-lsp: ${error.stack ?? error}\n`);
+        // An editor waits for every answer it asked for.
+        if (message?.id !== undefined) server.send({ jsonrpc: "2.0", id: message.id, error: { code: -32603, message: String(error.message ?? error) } });
       }
     }
   });

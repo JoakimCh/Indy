@@ -2,7 +2,7 @@
 # it declares, with their signatures and the comments above them, and where
 # each name is written. Both as JSON.
 import ast
-from ast import Span, span_line, span_col, Param, FnDef, StructDef, Bound, Items
+from ast import Variant, Span, span_line, span_col, Param, FnDef, StructDef, Bound, Items
 from assemble import json_string
 from parser import parse
 from scopes import names_of
@@ -59,6 +59,10 @@ fn is_index(name: string) -> bool => name.len > 0 and name[0].is_digit()
 fn struct_kind(s: StructDef) -> string
   if s.methods != null then "interface" elif s.variants != null then "enum" else "struct"
 
+fn variant_fields(v: Variant) -> string
+  let fields = v.fields.map(fn(f) => if is_index(f.name) then type_text(f.ty) else "\{f.name}: \{type_text(f.ty)}")
+  if fields.len > 0 then "(\{fields.join(", ")})" else ""
+
 fn struct_signature(s: StructDef) -> string
   let out = "\{struct_kind(s)} \{s.name}\{type_params_text(s.type_params, s.bounds)}\n"
   let lines = List[string]()
@@ -68,8 +72,7 @@ fn struct_signature(s: StructDef) -> string
       lines.push("  fn \{m.name}(self\{if rest.len > 0 then ", " + rest else ""})\{result_text(m.result)}")
   elif let variants = s.variants
     for v in variants
-      let fields = v.fields.map(fn(f) => if is_index(f.name) then type_text(f.ty) else "\{f.name}: \{type_text(f.ty)}")
-      lines.push("  \{v.name}\{if fields.len > 0 then "(\{fields.join(", ")})" else ""}")
+      lines.push("  \{v.name}\{variant_fields(v)}")
   else
     for f in s.fields
       if not f.name.starts_with("_")
@@ -116,14 +119,16 @@ fn Outline.items(self, items: Items, pre: string)
       let rest = params_text(m.params, false)
       self.add(m.name, "method", short, "fn \{short}.\{m.name}(self\{if rest.len > 0 then ", " + rest else ""})\{result_text(m.result)}", self.comment(m.span), m.span, s.is_pub, true)
     for v in s.variants ?? []
-      let types = v.fields.map(fn(f) => type_text(f.ty)).join(", ")
-      self.add(v.name, "variant", short, "\{short}.\{v.name}\{if v.fields.len > 0 then "(\{types})" else ""}", "", v.span, s.is_pub, true)
+      self.add(v.name, "variant", short, "\{short}.\{v.name}\{variant_fields(v)}", self.comment(v.span), v.span, s.is_pub, true)
   for a in items.aliases
     self.add(pre + a.name, "type", null, "type \{a.name} = \{type_text(a.ty)}", self.comment(a.span), a.span, true, false)
   for c in items.consts
     self.add(pre + c.name, "const", null, "const \{c.name}\{typed(c.ty)}", self.comment(c.span), c.span, c.is_pub, false)
   for v in items.vars
     self.add(pre + v.name, "variable", null, "\{if v.fixed then "let" else "mut"} \{v.name}\{typed(v.ty)}", self.comment(v.span), v.span, v.is_pub, false)
+  for m in items.memories
+    if let name = m.name
+      self.add(name, "memory", null, self.lines[max(span_line(m.span), 1) - 1].trim(), self.comment(m.span), m.span, false, false)
 
 # { complete, symbols: [...], imports: [{ name, alias, names }] } for a
 # source. With a mistake in it, complete is false, and its other items are

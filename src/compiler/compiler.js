@@ -100,6 +100,10 @@ export async function loadCompiler(bytes, std = STD_SOURCE) {
     parameterRanges(signature) {
       return JSON.parse(indy.parameter_ranges(signature));
     },
+    /** The built-in functions: [[name, signature]]. */
+    builtins() {
+      return JSON.parse(indy.builtins_json());
+    },
     /** Every name written in a source: [{ name, line, col, afterDot, qualifier }]. */
     names(source) {
       return JSON.parse(indy.names_json(source));

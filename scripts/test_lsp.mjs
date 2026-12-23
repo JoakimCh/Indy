@@ -142,7 +142,7 @@ try {
   // The library's functions are methods to a program: i32_eq is not offered, and i32 is.
   const names = (await request("textDocument/completion", { textDocument: { uri }, position: { line: 0, character: 0 } })).map((i) => i.label);
   for (const name of ["i32", "string", "List", "print", "match"]) assert(names.includes(name), name);
-  assert.deepEqual(names.filter((n) => /^(i32|f64|bool|strings?|hash|parse)_/.test(n)), []);
+  assert.deepEqual(names.filter((n) => /^(i32|f64|bool|strings?|hash|parse)_/.test(n)), ["f64_from_bits"]);
   const pointItems = await request("textDocument/completion", { textDocument: { uri }, position: { line: 13, character: 10 } });
   assert.deepEqual(pointItems.map((i) => i.label).sort(), ["size", "x", "y"]);
 
@@ -291,8 +291,8 @@ try {
   const outer = await request("textDocument/rename", { textDocument: { uri: patUri }, position: { line: 19, character: 18 }, newName: "rows" });
   assert.deepEqual(spots(outer.changes[patUri]), [[16, 2], [19, 17]]);
   // A variant in a pattern is the one of the enum matched; E.A and F.A stay apart.
-  assert.match(await hoverText(22, 17), /E\.A\(i32\)/);
-  assert.match(await hoverText(24, 4), /F\.A\(string\)/);
+  assert.match(await hoverText(22, 17), /E\.A\(n: i32\)/);
+  assert.match(await hoverText(24, 4), /F\.A\(s: string\)/);
   assert.deepEqual(await refLines(5, 2), [[5, 2], [20, 12], [22, 17], [22, 36]]);
   assert.deepEqual(await refLines(24, 4), [[9, 2], [21, 12], [24, 4]]);
   // ..p is no member access; .to_list() on an array is the array's.
@@ -402,6 +402,74 @@ try {
   const method = await request("textDocument/signatureHelp", { textDocument: { uri }, position: { line: 16, character: 15 } });
   assert.match(method.signatures[0].label, /map/);
   assert.equal(method.signatures[0].parameters.length, 1, "self is not an argument");
+
+  // What is built in is known too: functions, types, and an array's, a
+  // slice's and an Option's members.
+  const more = `import game
+module shapes
+  pub fn side(n: i32) -> i32 => n
+  pub fn area(n: i32) -> i32 => side(n) * n
+enum Shape
+  # Round.
+  Circle(radius: f64)
+  Dot
+memory 1
+memory scratch 1
+struct A
+  n: i32
+fn A.scale(self, by: i32) -> i32 => self.n * by
+struct B
+  n: i32
+fn B.scale(self, by: f64) -> f64 => by
+fn show(s: Shape) -> f64
+  match s
+    Circle(r) => r
+    Dot => 0.0
+fn main()
+  let xs = [3, 1]
+  let part = arena_f32(4)
+  let some = Some(1)
+  let b = B(1)
+  for i in 0..min(2, xs.len)
+    print(xs.map(fn(x) => x + i))
+  print(part.len + scratch.load_i32(0))
+  print(some.unwrap_or(0) + i32(game.clamp(1.0, 0.0, 1.0)))
+  print(b.scale(2.0))
+`;
+  const moreUri = pathToFileURL(join(dir, "more.indy")).href;
+  send({ method: "textDocument/didOpen", params: { textDocument: { uri: moreUri, languageId: "indy", version: 1, text: more } } });
+  const lines = more.split("\n");
+  // Where a part of a line is written, a number of characters into it.
+  const spotOf = (code, plus = 0) => {
+    const line = lines.findIndex((l) => l.includes(code));
+    return { line, character: lines[line].indexOf(code) + plus };
+  };
+  const askMore = (method, code, plus) => request(`textDocument/${method}`, { textDocument: { uri: moreUri }, position: spotOf(code, plus) });
+  const hoverMore = async (code, plus) => (await askMore("hover", code, plus))?.contents.value ?? "";
+  const given = async (code, plus) => (await askMore("completion", code, plus)).map((i) => i.label);
+  assert.match(await hoverMore("min(2", 1), /fn min/, "a name after .. is no member");
+  assert.match(await hoverMore("i32) -> i32 => n", 1), /32 bits/);
+  assert.match(await hoverMore("arena_f32", 1), /fn arena_f32\(length: i32\) -> slice_f32/);
+  assert.match(await hoverMore("Circle(radius", 1), /Shape\.Circle\(radius: f64\)[^]*Round\./);
+  assert.match(await hoverMore("side(n) *", 1), /fn side/);
+  assert.match(await hoverMore("scratch.load", 1), /memory scratch 1/);
+  assert.match(await hoverMore("import game", 8), /import game/);
+  assert.match(await hoverMore("game.clamp", 6), /fn clamp/);
+  const inArray = await given("xs.map", 3);
+  for (const name of ["len", "to_list", "map", "sort"]) assert(inArray.includes(name), `an array has ${name}`);
+  assert(!inArray.includes("push") && !inArray.includes("scale"));
+  assert.deepEqual((await given("part.len", 5)).sort(), ["len", "offset", "sub"]);
+  assert((await given("some.unwrap", 5)).includes("unwrap_or"));
+  const anywhere = await given("let part", 11);
+  for (const name of ["arena_f32", "f32x4_add", "scratch", "Circle", "xs"]) assert(anywhere.includes(name), `${name} is offered`);
+  assert((await given("side(n) *", 0)).includes("side"), "a module's own name, without it");
+  assert.equal((await askMore("signatureHelp", "scale(2.0", 6)).signatures[0].label, "fn B.scale(self, by: f64) -> f64");
+  assert.equal((await askMore("signatureHelp", "arena_f32(4", 10)).signatures[0].label, "fn arena_f32(length: i32) -> slice_f32");
+  // With the file halfDone, the method is found by the type of the value.
+  const halfDone = more.replace("print(b.scale(2.0))", "print(b.scale(");
+  send({ method: "textDocument/didChange", params: { textDocument: { uri: moreUri, version: 2 }, contentChanges: [{ text: halfDone }] } });
+  assert.match((await askMore("signatureHelp", "scale(2.0", 6)).signatures[0].label, /by: f64/);
+  assert.equal(await askMore("hover", "import game", 6), null, "nothing to say of a keyword");
 
   // Inlay hints: the type of a let that does not say it.
   const hints = await request("textDocument/inlayHint", { textDocument: { uri }, range: { start: { line: 0, character: 0 }, end: { line: 20, character: 0 } } });

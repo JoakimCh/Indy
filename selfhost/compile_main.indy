@@ -7,6 +7,7 @@ from link import LinkOptions, link
 from types import Type, reset_types
 from tables import StructInfo
 from analyze import analyze
+from builtins import builtin_signatures
 from ctx import Ctx, make_ctx, CheckError, Note, attempt
 from lower_module import lower_module
 from assemble import assemble, AssembleOptions, json_string
@@ -287,6 +288,11 @@ export fn locals_json(source: string) -> string
 # The call the cursor is in, given the source before it, or null.
 export fn call_before(source: string) -> string?
   call_json(source)
+
+# The built-in functions, as [name, signature] pairs.
+export fn builtins_json() -> string
+  let pairs = builtin_signatures().map(fn(b) => "[\{json_string(b.0)},\{json_string(b.1)}]")
+  "[\{pairs.join(",")}]"
 
 # Where each parameter of a signature is written in it.
 export fn parameter_ranges(signature: string) -> string

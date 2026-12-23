@@ -1,7 +1,7 @@
 # What a function is to the checker, and the built-in functions.
 from ast import FnDef
 import ast
-from types import Type
+from types import Type, type_name
 from simd import SimdSpec, SIMD_BUILTINS
 
 pub struct ParamInfo
@@ -237,3 +237,18 @@ pub fn builtin_table(wide_memory: bool) -> Builtins
     f.simd = spec
     set(f)
   Builtins(funcs, arena)
+
+# The built-in functions a program can call, as an editor shows them:
+# name, and fn name(a: i32, b: i32) -> i32. A value of any type has no type.
+pub fn builtin_signatures() -> List[(string, string)]
+  let out = List[(string, string)]()
+  for name, f in builtin_table(false).funcs
+    if name.starts_with("_")
+      continue
+    let params = List[string]()
+    for i, p in f.params
+      let short = if p.name.len == 0 or p.name in ["a0", "a1", "a2"] then chr('a' + i) else p.name
+      params.push(if let t = p.ty then "\{short}: \{type_name(t)}" else short)
+    let gives = if let t = f.ret and t != Type.Void then " -> " + type_name(t) else ""
+    out.push((name, "fn \{name}(\{params.join(", ")})\{gives}"))
+  out

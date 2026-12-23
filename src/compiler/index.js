@@ -7,5 +7,5 @@ const compiler = globalThis.process?.versions?.node
   ? await (await import("./build.js")).loadBuiltCompiler()
   : await (await import("./browser.js")).loadBrowserCompiler();
 
-export const { compile, format, outline, names, locals, callBefore, parameterRanges } = compiler;
+export const { compile, format, outline, names, locals, callBefore, parameterRanges, builtins } = compiler;
 export { IndyError } from "./errors.js";
