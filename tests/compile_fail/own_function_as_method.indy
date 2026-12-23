@@ -1,0 +1,7 @@
+struct Box
+  w: i32
+
+fn area(b: Box, k: i32) -> i32 => b.w * k
+
+fn main()
+  print(Box(3).area(2))

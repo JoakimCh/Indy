@@ -1,0 +1,3 @@
+fn main()
+  let x = 7
+  print(x.to_f64())

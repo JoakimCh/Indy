@@ -10,7 +10,7 @@ from builtins import FuncInfo, ParamInfo
 from analyze import is_assignable
 from node import Node, K, make, shallow_copy, replace_node, clone_tree, VariantRef, expr_node
 from ctx import *
-from suggest import did_you_mean, closest, foreign_name
+from suggest import did_you_mean, closest, foreign_name, foreign_type
 from check import *
 from check_match import *
 from generics import infer_type_args, instantiate_function
@@ -259,6 +259,8 @@ fn member_hint(name: string, t: Type, ctx: Ctx) -> string
     return "; write .len == 0"
   if name in ["substring", "substr", "slice"] and t == Type.Str
     return "; part of a text is s[a..b]"
+  if let written = function_hint(name, t, ctx)
+    return written
   if let hit = closest(name, member_names(t, ctx))
     return if hit in fields then "; did you mean .\{hit}?" else "; did you mean .\{hit}()?"
   if name in ["copy", "clone", "dup", "with"] and let Struct(n) = t
@@ -272,6 +274,23 @@ fn member_hint(name: string, t: Type, ctx: Ctx) -> string
     if let hit = closest(name, table.keys())
       return if grows(hit) then "; an array's length is fixed: .to_list() copies it into a List, which has \{hit}" else "; did you mean .\{hit}()?"
   ""
+
+# x.sqrt(), x.to_f64(): what is a function in Indy, and not a method.
+fn function_hint(name: string, t: Type, ctx: Ctx) -> string?
+  if name in ["to_string", "toString", "to_str", "str"]
+    return "; str(x) gives a value as text"
+  let to = if name.starts_with("to_") or name.starts_with("as_") then name[3..] else ""
+  if is_numeric(t) and is_number_type(to)
+    return "; \{to}(x) converts a number"
+  let short = if name in ["popcount", "bit_count", "bitCount"] then "count_ones" else name
+  let mod = ctx.current_mod()
+  let own = if let m = mod then m.funcs.find(short) else null
+  let f = own ?? ctx.funcs.find(short)?
+  if f.params.len == 0 or f.method_of != null
+    return null
+  let first = f.params[0].ty
+  let fits = if f.builtin.len > 0 then is_numeric(t) or short == "print" else first != null and type_equals(first ?? Type.Void, t)
+  if fits then "; \{short} is a function: \{short}(x\{if f.params.len > 1 then ", ..." else ""})" else null
 
 # The methods and fields a value of this type has, for a hint.
 fn member_names(t: Type, ctx: Ctx) -> List[string]
@@ -912,7 +931,7 @@ fn Env.check_try(self, expr: Node) -> Type
   let inner = self.type_of(expr.expr())
   let kind = template_name(inner, ctx)
   if kind not in ["$std.Result", "$std.Option"]
-    err("? works on a Result or an Option, not \{type_name(inner)}", expr.span)
+    err("? works on a Result or an Option, not \{type_name(inner)}\{self.find_hint(expr.expr())}", expr.span)
   let Struct(inner_name) = inner else return Type.Void
   let def = ctx.struct_of(inner_name)
   let ret = self.return_type ?? Type.Void
@@ -1099,7 +1118,8 @@ fn Env.check_struct_new(self, expr: Node, expected: Type?) -> Type
     expr.a = ident(expr.name, expr.span)
     return self.type_of(expr, expected)
   let found = found_opt else
-    let hint = variant_hint(expr.name, ctx) + ctx.clash(expr.name)
+    let plain = expr.name.split("[")[0]
+    let hint = foreign_type(plain) + variant_hint(expr.name, ctx) + ctx.clash(expr.name)
     let names = List[string]()
     for _, d in ctx.structs
       if d.variants == null and not d.interface and d.type_args.len == 0
@@ -1716,9 +1736,9 @@ fn Env.check_binary(self, expr: Node, expected: Type?) -> Type
     # Where a T? is wanted, the left side is still a T.
     let lt = self.type_of(expr.left(), if option_arg(expected ?? Type.Void, ctx) != null then null else expected)
     if not is_ref_type(lt)
-      err("?? needs a value that may be missing on its left, and \{type_name(lt)} never is", expr.span)
+      err("?? needs a value that may be missing on its left, and \{type_name(lt)} never is\{self.find_hint(expr.left())}", expr.span)
     if not is_nullable(lt)
-      ctx.warn("this default is never used: \{type_name(lt)} on the left is never missing", expr.span)
+      ctx.warn("this default is never used: \{type_name(lt)} on the left is never missing\{self.find_hint(expr.left())}", expr.span)
     let left_t = as_nullable(lt)
     let rt = self.type_of(expr.right(), left_t)
     if not is_assignable(rt, left_t)

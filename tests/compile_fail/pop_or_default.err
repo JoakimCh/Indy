@@ -1,0 +1,1 @@
+3:18: ?? needs a value that may be missing on its left, and i32 never is; .try_pop() gives one, and .pop() stops the program when the list is empty

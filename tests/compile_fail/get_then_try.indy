@@ -1,0 +1,6 @@
+fn first(m: Map[string, i32]) -> i32?
+  let v = m.get("a")?
+  v
+
+fn main()
+  print(first(Map()) ?? 1)
