@@ -76,8 +76,9 @@ pub fn Env.type_of(self, expr: Node, expected: Type? = null) -> Type
       ctx.expr_types.remove(expr.id)
       return self.type_of(expr, expected)
   checked[key] = t
-  if ctx.notes != null and expr.kind in [K.Ident, K.Member] and checked.len == 1
-    ctx.note(Note(expr.span, expr.name, ty: type_name(t), owner: expr.member_of))
+  if ctx.notes != null and expr.kind in [K.Ident, K.Member, K.There] and checked.len == 1
+    let name = if expr.kind == K.There then expr.expr().name else expr.name
+    ctx.note(Note(expr.span, name, ty: type_name(t), owner: expr.member_of))
   t
 
 # xs.map(f), where a test found the T? in xs to be there: what is in xs has
@@ -655,7 +656,8 @@ fn Env.target_of(self, expr: Node) -> Target
         n.list = n.list[1..]
       return Target.Construct(n)
     Local
-      let t = self.types[callee.name]
+      # One that a test for null found to be there is a value of its own.
+      let t = if callee.there then self.type_of(callee) else self.types[callee.name]
       if func_like(t, ctx)
         return closure_target(t, callee)
       let at = self.declaration_of(callee.name)
@@ -994,6 +996,10 @@ fn Env.check_ident(self, expr: Node, expected: Type?) -> Type
           let value = shallow_copy(expr)
           become(expr, K.There, expr.span)
           expr.a = value
+          # Known already, so that an editor is told of the value alone.
+          let known = Map[string, Type]()
+          known[""] = t
+          ctx.expr_types[value.id] = known
           return inner
       return t
     Func(f)

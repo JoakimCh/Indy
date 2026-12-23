@@ -262,6 +262,11 @@ try {
     "    P(0, down) => print(down)",
     "    P(_, down) => print(down)",
     "",
+    "pub fn there(k: i32, p: P?) -> i32",
+    "  if k > 0 and p != null",
+    "    return k + p.x",
+    "  0",
+    "",
   ].join("\n");
   const patReady = nextNote("textDocument/publishDiagnostics", patUri);
   send({ method: "textDocument/didOpen", params: { textDocument: { uri: patUri, languageId: "indy", version: 1, text: pat } } });
@@ -283,12 +288,14 @@ try {
   assert.deepEqual(await refLines(27, 14), [[27, 14], [27, 37]]);
   assert.match(await hoverText(29, 26), /left: i32/);
   assert.deepEqual(await refLines(29, 32), [[29, 31], [29, 49]]);
+  // Past a test for null, a T? is a T, and after the dot come its fields.
+  assert.match(await hoverText(36, 15), /p: P\n/);
   // A struct in a pattern is the struct, and the names of its fields are locals.
   assert.match(await hoverText(31, 4), /struct P/);
   assert.match(await hoverText(31, 9), /down: i32/);
   assert.deepEqual(await refLines(31, 9), [[31, 9], [31, 24]]);
   const point = await request("textDocument/rename", { textDocument: { uri: patUri }, position: { line: 0, character: 7 }, newName: "Spot" });
-  assert.deepEqual(spots(point.changes[patUri]), [[0, 7], [13, 6], [13, 18], [25, 12], [25, 16], [30, 8], [31, 4], [32, 4]]);
+  assert.deepEqual(spots(point.changes[patUri]), [[0, 7], [13, 6], [13, 18], [25, 12], [25, 16], [30, 8], [31, 4], [32, 4], [34, 24]]);
   // A loop label: hover shows its loop, and rename changes it and its continue.
   assert.match(await hoverText(19, 18), /outer: for i in 0\.\.3/);
   const outer = await request("textDocument/rename", { textDocument: { uri: patUri }, position: { line: 19, character: 18 }, newName: "rows" });

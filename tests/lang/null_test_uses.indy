@@ -1,0 +1,127 @@
+# What a value that a test for null found to be there can be used for.
+
+fn fn2_f(g: (fn(i32) -> i32)?, h: (fn(i32) -> string)?) -> i32
+  if g == null
+    return -1
+  if h != null and h(3).len > 2
+    print(h(1))
+  mut sum = g(4) * g(5)
+  let k = g
+  sum += k(1)
+  for i in 0..3
+    sum += g(i)
+  [1, 2].to_list().map(g).sum() + sum
+
+fn fn2_run()
+  let two = 2
+  print([fn2_f(fn(x) => x * two, null), fn2_f(null, null), fn2_f(fn(x) => x + 1, fn(x) => "abc\{x}")])
+
+fn loopslice_total(xs: i32[]?, ys: List[f64]?) -> f64
+  if xs == null or ys == null
+    return 0.0
+  mut sum = 0.0
+  for i in 0..xs.len
+    sum += f64(xs[i]) * ys[i % ys.len]
+  for y in ys[1..]
+    sum -= y
+  while ys.len > 1
+    sum += ys.pop()
+  sum
+
+fn loopslice_run()
+  print(loopslice_total([1, 2, 3], [1.5, 2.5].to_list()))
+
+fn index_f(k: i32, xs: i32[]?, m: Map[string, i32]?) -> i32
+  if k > 0 and xs != null and m != null
+    xs[0] += 2
+    m["a"] += 1
+    m["b"] = xs[0..1].len
+    for x in xs
+      m["a"] += x
+    return m["a"] + m["b"] + (if 2 in xs then 100 else 0)
+  0
+
+fn index_run()
+  let m = Map[string, i32]()
+  m["a"] = 1
+  print(index_f(1, [1, 2], m))
+
+struct Box
+  x: i32
+
+fn eq_f(k: i32, p, q: Box?, s: string?) -> string
+  if k > 0 and p != null and s != null
+    if p == q
+      return "same \{s}"
+    if s == "x" and p == Box(1)
+      return "one"
+  "no"
+
+fn eq_run()
+  print([eq_f(1, Box(1), Box(1), "a"), eq_f(1, Box(1), null, "x"), eq_f(1, Box(2), null, "x")])
+
+enum Shape
+  Circle(r: f64)
+  Dot
+
+fn enumv_f(k: i32, s: Shape?) -> f64
+  if k > 0 and s != null
+    return match s
+      Circle(r) => r
+      Dot => 0.5
+  -1.0
+
+fn enumv_g(s: Shape?) -> bool => s != null and s is Circle
+
+fn enumv_run()
+  print([enumv_f(1, Shape.Circle(2.0)), enumv_f(1, Shape.Dot), enumv_f(1, null)])
+  print([enumv_g(Shape.Circle(2.0)), enumv_g(null), enumv_g(Shape.Dot)])
+
+fn mutafter_reset(mut a: i32?) -> i32
+  a = null
+  1
+
+fn mutafter_run()
+  mut x: i32? = 5
+  if x != null
+    let n = x + mutafter_reset(mut x)
+    print(n)
+    print(x)
+
+struct Tree
+  left: Tree?
+  value: i32
+  right: Tree?
+
+fn Tree.sum(self) -> i32
+  let l = self.left
+  let r = self.right
+  mut out = self.value
+  if self.value > 0 and l != null
+    out += l.sum()
+  if self.value > 0 and r != null
+    out += r.sum()
+  out
+
+fn method_on_inner_depth(t: Tree?) -> i32 => if t == null then 0 else 1 + max(method_on_inner_depth(t.left), method_on_inner_depth(t.right))
+
+fn method_on_inner_run()
+  let t = Tree(Tree(null, 1, null), 2, Tree(null, 3, Tree(null, 4, null)))
+  print(t.sum())
+  print(method_on_inner_depth(t))
+
+fn captured(k: i32, a: i32?) -> i32
+  if k > 0 and a != null
+    let g = fn(x: i32) => x + a
+    return g(1) + [1, 2].map(fn(x) => x * a).sum()
+  -1
+
+fn main()
+  fn2_run()
+  loopslice_run()
+  index_run()
+  eq_run()
+  enumv_run()
+  mutafter_run()
+  method_on_inner_run()
+  print([captured(1, 5), captured(1, null)])

@@ -273,6 +273,16 @@ fn Flow.test(self, e: Node) -> (State, State)
     self.now = if both then yes else no
     let (yes2, no2) = self.test(e.right())
     return if both then (yes2, join(no, no2)) else (join(yes, yes2), no2)
+  if e.kind == K.IfExpr and let other = e.c
+    let before = self.hidden.len
+    let (into, past) = self.test(e.cond())
+    self.now = into
+    let (yes, no) = self.test(e.then_node())
+    self.leave(before)
+    self.now = past
+    let (yes2, no2) = self.test(other)
+    self.leave(before)
+    return (join(yes, yes2), join(no, no2))
   if e.kind == K.MatchExpr and e.flag2
     # let P = value and rest
     self.visit_part(e, e.subject())
