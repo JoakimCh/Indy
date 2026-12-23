@@ -47,3 +47,55 @@ export function wordAt(text, line, character) {
   }
   return { word, afterDot, qualifier, start, end };
 }
+
+/**
+ * Where the names and lines of one text are in the next, given what changed:
+ * moved(line, col, length) gives a name's new { line, col }, 1-based, or null
+ * when the change touched it, and line(n) the new number of a line.
+ */
+export function movedBy(before, after) {
+  const most = Math.min(before.length, after.length);
+  let head = 0;
+  while (head < most && before[head] === after[head]) head++;
+  let tail = 0;
+  while (tail < most - head && before[before.length - 1 - tail] === after[after.length - 1 - tail]) tail++;
+  const place = (text, end) => {
+    const lines = text.slice(0, end).split(/\r\n?|\n/);
+    return { line: lines.length, col: lines.at(-1).length + 1 };
+  };
+  const from = place(before, head);
+  const old = place(before, before.length - tail);
+  const now = place(after, after.length - tail);
+  // a changed to ab is another name, though the a is where it was.
+  const [removed, added] = [before.slice(head, before.length - tail), after.slice(head, after.length - tail)];
+  const word = (c) => /\w/.test(c ?? "");
+  const joinsHead = word(added[0] ?? after[head]) || word(removed[0]);
+  const joinsTail = word(added.at(-1) ?? after[head - 1]) || word(removed.at(-1));
+  // One change can be of two places far apart. The lines between them that are
+  // written as before, and as many times, are those lines.
+  const places = (text, last) => {
+    const at = new Map();
+    text.split(/\r\n?|\n/).slice(from.line - 1, last).forEach((l, i) => at.set(l, (at.get(l) ?? []).concat(from.line + i)));
+    return at;
+  };
+  const same = new Map();
+  if (old.line > from.line && now.line > from.line) {
+    const [was, is] = [places(before, old.line), places(after, now.line)];
+    for (const [text, at] of was) if (is.get(text)?.length === at.length) at.forEach((n, i) => same.set(n, is.get(text)[i]));
+  }
+  const line = (n) => {
+    if (n < from.line) return n;
+    if (n >= old.line) return n + now.line - old.line;
+    let near = n;
+    while (near >= from.line && !same.has(near)) near--;
+    return same.has(near) ? Math.min(now.line, same.get(near) + n - near) : now.line;
+  };
+  const moved = (line, col, length) => {
+    const end = col + length;
+    if (line < from.line || (line === from.line && (joinsHead ? end < from.col : end <= from.col))) return { line, col };
+    if (line > old.line) return { line: line + now.line - old.line, col };
+    if (line === old.line && (joinsTail ? col > old.col : col >= old.col)) return { line: now.line, col: col + now.col - old.col };
+    return same.has(line) ? { line: same.get(line), col } : null;
+  };
+  return { moved, line };
+}

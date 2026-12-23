@@ -18,7 +18,7 @@
  */
 import { compile, format, locals, callBefore, parameterRanges } from "../compiler/index.js";
 import { STD_SOURCE } from "../compiler/std.js";
-import { linesOf, ownerName, symbolsIn, wordAt } from "./text.js";
+import { linesOf, movedBy, ownerName, symbolsIn, wordAt } from "./text.js";
 import { declarationOf, usesOf } from "./uses.js";
 import { namedMemoryMethods } from "../compiler/memories.js";
 
@@ -116,6 +116,28 @@ export class IndyLanguageServer {
     const uri = this.files.uriOf(path);
     if (this.docs.has(uri)) return this.docs.get(uri);
     return this.files.read(path);
+  }
+
+  /** Moves what is known of a document from its text before to where that is in the next. */
+  keepUp(uri, text) {
+    const before = this.docs.get(uri);
+    if (before === undefined || before === text) return;
+    const { moved, line } = movedBy(before, text);
+    const move = (thing, length) => {
+      const to = moved(thing.line, thing.col, length);
+      return to ? [{ ...thing, ...to, ...(thing.endCol && { endCol: thing.endCol + to.col - thing.col }) }] : [];
+    };
+    const types = this.types.get(uri);
+    if (types) this.types.set(uri, types.flatMap((t) => move(t, t.endCol ? t.endCol - t.col : (t.name?.length ?? 1))));
+    const symbols = this.symbols.get(uri);
+    if (symbols) this.symbols.set(uri, symbols.flatMap((s) => (s.uri === uri ? move(s, 0) : [s])));
+    const scopes = this.locals.get(uri);
+    if (!scopes) return;
+    const bindings = scopes.whole.bindings.flatMap((b) => {
+      const at = b.at.map(([l, c]) => moved(l, c, b.name.length));
+      return at[0] ? [{ ...b, at: at.filter(Boolean).map((p) => [p.line, p.col]), until: line(b.until) }] : [];
+    });
+    this.locals.set(uri, { ...scopes, text: null, whole: { ...scopes.whole, bindings } });
   }
 
   /** Symbols of a document and of the files it imports. */
@@ -422,6 +444,7 @@ export class IndyLanguageServer {
         return;
       case "textDocument/didChange": {
         const change = params.contentChanges[params.contentChanges.length - 1];
+        this.keepUp(params.textDocument.uri, change.text);
         this.docs.set(params.textDocument.uri, change.text);
         this.scheduleCheck(params.textDocument.uri);
         return;
