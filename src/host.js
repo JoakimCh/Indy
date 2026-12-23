@@ -67,7 +67,7 @@ export async function instantiateIndy(bytes, onPrint, neededEnv, extraEnv = {}) 
 export function runMain(instance) {
   const main = instance.exports.main;
   if (typeof main !== "function") {
-    throw new Error("module does not export main");
+    throw new Error("the program has no main to run: add fn main()");
   }
   return main();
 }

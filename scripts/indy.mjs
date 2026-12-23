@@ -8,7 +8,7 @@
  *   node scripts/indy.mjs fmt examples/lab/hello.indy -w
  */
 
-import { readFileSync, writeFileSync, mkdirSync, readdirSync, statSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync, mkdirSync, readdirSync, statSync } from "node:fs";
 import { dirname, basename, join, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { compile, COMPILE_OPTIONS, instantiateIndy, runMain, describeError } from "../src/indy.js";
@@ -124,6 +124,13 @@ function warn(warnings, inputFile) {
   for (const { message, ...span } of warnings) reportOne({ message, detail: `warning: ${message}`, span: { ...span, file: span.file ?? resolve(inputFile) } }, inputFile);
 }
 
+/** What went wrong with a file, in plain words; null for any other error. */
+function fileProblem({ code, path }) {
+  if (code === "EISDIR") return "that is a directory: give an .indy file";
+  if (code === "ENOENT" && path) return `there is no file ${path}${existsSync(`${path}.indy`) ? `; did you mean ${path}.indy?` : ""}`;
+  return null;
+}
+
 function reportOne(error, inputFile) {
   const { line, col, endCol, file = error.file ?? inputFile } = error.span ?? error;
   if (error.described) {
@@ -135,7 +142,7 @@ function reportOne(error, inputFile) {
     return;
   }
   if (!file || line == null || col == null) {
-    console.error(error.message);
+    console.error(fileProblem(error) ?? error.message);
     return;
   }
   const path = relative(process.cwd(), file) || file;
@@ -339,7 +346,7 @@ async function main([cmd, ...args]) {
   }
   let file;
   try {
-    if (!Object.hasOwn(commandOptions, cmd)) throw new Error(`Unknown command '${cmd}'.`);
+    if (!Object.hasOwn(commandOptions, cmd)) throw new Error(`Unknown command '${cmd}'.${cmd.endsWith(".indy") ? ` To run a program: run ${cmd}` : ""}`);
     const { positionals, values } = parseArgs({
       args,
       options: { ...commandOptions[cmd], help: { type: "boolean", short: "h" } },

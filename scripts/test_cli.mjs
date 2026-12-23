@@ -155,6 +155,16 @@ try {
   assert.equal(new TextDecoder().decode(url.subarray(1)), "crash_debug.wasm.map");
   assert.equal(run("compile", crash, "-o", join(dir, "crash_nomap.wasm"), "--no-meta", "--no-map").status, 0);
   assert.throws(() => readFileSync(join(dir, "crash_nomap.wasm.map")));
+  // A mistake on the command line is told in plain words, and a file with a
+  // byte order mark in front is read as one without.
+  const marked = join(dir, "marked.indy");
+  writeFileSync(marked, "\ufefffn main()\n  print(1)\n");
+  assert.equal(String(run("run", marked).stdout), "1\n");
+  assert.match(run("run", marked.slice(0, -5)).stderr, /^there is no file .*marked; did you mean .*marked\.indy\?/);
+  assert.match(String(run("run", dir).stderr), /is a directory: give an \.indy file/);
+  assert.match(String(run("marked.indy").stderr), /To run a program: run marked\.indy/);
+  writeFileSync(marked, "fn half(n: i32) -> i32 => n / 2\n");
+  assert.match(String(run("run", marked).stderr), /no main to run: add fn main\(\)/);
   console.log("all CLI tests passed");
 } finally {
   rmSync(dir, { recursive: true, force: true });

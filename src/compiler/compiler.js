@@ -67,7 +67,7 @@ export async function loadCompiler(bytes, std = STD_SOURCE) {
   const compiler = {
     /** The source with its indentation and spacing tidied; throws an IndyError when it cannot be read. */
     format(source) {
-      const text = indy.format_text(source);
+      const text = indy.format_text(withoutMark(source));
       if (text == null) throw errorsOf(indy, 1);
       return text;
     },
@@ -121,10 +121,14 @@ export async function loadCompiler(bytes, std = STD_SOURCE) {
   return compiler;
 }
 
-function compileWith(indy, source, options, setReader) {
+/** A text without the byte order mark that some editors on Windows put first. */
+const withoutMark = (text) => (typeof text === "string" && text.charCodeAt(0) === 0xfeff ? text.slice(1) : text);
+
+function compileWith(indy, given, options, setReader) {
+  const source = withoutMark(given);
   const sources = new Map([[options.file ? baseName(options.file) : "", source]]);
   setReader(options.readFile && ((path) => {
-    const text = options.readFile(path);
+    const text = withoutMark(options.readFile(path));
     sources.set(baseName(path), text);
     return text;
   }));
