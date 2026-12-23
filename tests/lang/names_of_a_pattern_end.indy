@@ -1,0 +1,34 @@
+# A name that if let or a match arm gives hides an outer one only there.
+struct P
+  x: i32
+fn give(n: i32) -> string? => if n > 0 then "in" else null
+fn main()
+  let s = 5
+  if let s = give(1)
+    print(s)
+  print(s + 1)
+  if let s = give(0)
+    print(s)
+  else
+    print(s + 2)
+  mut p = 3
+  if let p = [P(4)].to_list().try_pop()
+    print(p.x)
+  else
+    p += 5
+  p += 1
+  print(p)
+  for s in ["a"]
+    if let s = give(1)
+      print(s)
+    print(s)
+  print(s)
+  mut k = 1
+  match 9
+    k => print(k)
+  k += 1
+  print(k)
+  let t = "out"
+  match (1, 2)
+    (a, t) => print(a + t)
+  print(t + "!")

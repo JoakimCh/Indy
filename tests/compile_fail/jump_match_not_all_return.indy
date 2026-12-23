@@ -1,0 +1,15 @@
+enum E
+  A
+  B
+  C
+  D
+  F
+fn f(e: E) -> i32
+  match e
+    A => return 1
+    B => return 2
+    C => return 3
+    D => print("d")
+    F => return 5
+fn main()
+  print(f(E.D))
