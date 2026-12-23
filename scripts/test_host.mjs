@@ -311,6 +311,18 @@ for (const dir of ["", "/", "src/", "/a/b/", "C:\\a\\", "/odd\\name/"]) {
   assert("large function, let ... else", said.startsWith("260:3: this is one let ... else too many"), said);
 }
 
+// Every view of memViews reads the memory, after it has grown too.
+{
+  const { exports } = await instantiateIndy(compile("memory 1..3\n\nexport fn fill()\n  store_f64(0, 1.5)\n  store_f32(8, 2.5)\n  store_i32(12, -1)\n\nexport fn more() -> i32 => memory_grow(1)\n").bytes);
+  const mem = memViews(exports);
+  const seen = () => [mem.f64[0], mem.f32[2], mem.u32[3], mem.u8[12], mem.pages(), mem.bytes()].join();
+  exports.fill();
+  const before = seen();
+  exports.more();
+  mem.refresh();
+  assert("the views of a memory", before === "1.5,2.5,4294967295,255,1,65536" && seen() === "1.5,2.5,4294967295,255,2,131072", `${before} ${seen()}`);
+}
+
 // Indy`...`, Indy(source), loadIndy and loadWasm, as a page uses them.
 {
   const source = "mut n = 0\n\nexport fn next() -> i32\n  n += 1\n  n\n\nfn main()\n  print(n)\n";

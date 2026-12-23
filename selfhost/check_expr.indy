@@ -259,6 +259,8 @@ fn member_hint(name: string, t: Type, ctx: Ctx) -> string
     return "; write .len == 0"
   if name in ["substring", "substr", "slice"] and t == Type.Str
     return "; part of a text is s[a..b]"
+  if name == "to_list" and type_name(t).starts_with("List[") or name == "to_set" and type_name(t).starts_with("Set[")
+    return "; it is one already, and .copy() makes another"
   if let written = function_hint(name, t, ctx)
     return written
   if let hit = closest(name, member_names(t, ctx))
