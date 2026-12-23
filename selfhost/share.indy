@@ -286,7 +286,7 @@ fn Sharer.visit(self, t: Tree)
         noted = self.note(t, s, key)
     for i in 1..t.kids.len
       self.visit(t.kids[i])
-    if let Some((group, use)) = noted
+    if let (group, use) = noted
       use.safe = group.used != NEVER
       if use.k == group.k and not use.safe
         group.used = self.depth

@@ -221,7 +221,7 @@ fn Tables.resolve_named(self, name: string, args: List[ast.Type], span: Span, mo
   if name in ["f32x4", "f64x2", "i32x4", "i64x2", "i16x8", "i8x16", "mask64x2", "mask32x4", "mask16x8", "mask8x16"]
     return Type.Vector(name)
   # scratch.view_f32, scratch.slice_u8: a view or slice of a named memory.
-  if let Some((mem, kind, storage)) = named_view(name) and is_storage(storage)
+  if let (mem, kind, storage) = named_view(name) and is_storage(storage)
     return if kind == "view" then Type.View(storage, mem) else Type.Slice(storage, mem)
   # List and Map come from the std module.
   let found = self.structs.find(name) ?? self.structs.find("$std." + name)

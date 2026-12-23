@@ -265,7 +265,7 @@ fn Threads.visit(self, items: List[Item]) -> List[Item]
     if head.op == OP_IF or has_x(head)
       out.push(item)
       continue
-    let Some((test, end)) = test_at(items, i) else
+    let (test, end) = test_at(items, i) else
       out.push(item)
       continue
     let Construct(choice) = items[end] else panic("no if")

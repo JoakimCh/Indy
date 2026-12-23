@@ -510,7 +510,7 @@ fn Analysis.needs_runtime_init(self, v: VarDef, folding: ConstFolding) -> bool
   if annotated != null and v.init is Null
     return true
   # mut last: string? = "x": the text is put in the Option.
-  if let Some(Struct(name)) = annotated and name.starts_with("$std.Option[")
+  if let Struct(name) = annotated and name.starts_with("$std.Option[")
     return true
   folding.fold(v.init, annotated, v.module_name, false)
   let message = folding.folder.error
@@ -674,7 +674,7 @@ fn Analysis.check_named(self, name: string, span: Span)
     for prefix in ["view_", "slice_"]
       if name.starts_with(prefix) and is_storage(name[prefix.len..])
         self.fail("\{name}: views and slices hold 32-bit offsets, so a memory64 main memory has none", span)
-  if let Some((mem, _, storage)) = named_view(name) and is_storage(storage)
+  if let (mem, _, storage) = named_view(name) and is_storage(storage)
     if let target = self.memories.find(mem)
       if target.wide
         self.fail("\{name}: a memory64 memory has no views or slices", span)
@@ -1057,7 +1057,7 @@ fn Analysis.add_vars(self, program: Program, folding: ConstFolding, runtime: Run
       folding.raise()
       if self.failed()
         return
-    let init_type = if let Some((f, _)) = folded then f.ty else annotated ?? Type.I32
+    let init_type = if let (f, _) = folded then f.ty else annotated ?? Type.I32
     let t = annotated ?? init_type
     if not is_assignable(init_type, t)
       self.fail("variable type mismatch: \{type_name(init_type)} into \{type_name(t)}\{conversion_hint(init_type, t)}", v.span)
@@ -1065,7 +1065,7 @@ fn Analysis.add_vars(self, program: Program, folding: ConstFolding, runtime: Run
       self.fail("a global cannot hold \{type_name(t)}", v.span)
     if v.global_ns and is_reserved_global(v.short_name)
       self.fail("'\{v.short_name}' is reserved", v.span)
-    let literal = if let Some((_, node)) = folded then self.literal_init(node, t, v.span) else zero_init(t)
+    let literal = if let (_, node) = folded then self.literal_init(node, t, v.span) else zero_init(t)
     let rec = VarInfo(v.gid, v.short_name, t, not v.fixed or folded == null, v.is_pub, v.global_ns, v.module_name, literal)
     rec.fixed = v.fixed
     if folded == null and is_non_null_ref(t)

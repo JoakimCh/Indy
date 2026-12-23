@@ -12,8 +12,8 @@ fn first_pair(xs: List[i32], target: i32) -> (i32, i32)?
 fn main()
   let xs = [3, 9, 4, 7, 1].to_list()
   # if let gives a value with then and else.
-  print(if let Some((a, b)) = first_pair(xs, 11) then "\{a} + \{b}" else "none")
-  print(if let Some((a, b)) = first_pair(xs, 99) then "\{a} + \{b}" else "none")
+  print(if let (a, b) = first_pair(xs, 11) then "\{a} + \{b}" else "none")
+  print(if let (a, b) = first_pair(xs, 99) then "\{a} + \{b}" else "none")
 
   # Rows whose cells are all even: continue rows skips to the next one.
   let grid = [[2, 4], [6, 7], [8, 0]]

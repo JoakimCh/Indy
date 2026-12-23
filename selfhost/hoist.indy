@@ -170,7 +170,7 @@ fn Hoister.get(self, i: i32) -> Val
   for at in set_at
     if at < i
       last = at
-  if let Some((of, k)) = self.offset_at(last, i)
+  if let (of, k) = self.offset_at(last, i)
     # (Only used if the sum it is part of gets rid of something.)
     return Val(i, i + 1, moving: [Ins(OP_LOCAL_GET, of)], k: k)
   Val(i, i + 1, moving: [ins])
@@ -290,7 +290,7 @@ pub fn hoist_still_values(f: Func)
   while i < body.len
     if let more = h.before.find(i)
       out.extend(more)
-    if let Some((code, end)) = h.edits.find(i)
+    if let (code, end) = h.edits.find(i)
       out.extend(code)
       i = end
       continue

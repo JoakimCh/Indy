@@ -1021,7 +1021,7 @@ fn atomic_builtin(name: string) -> (string, i32)
   if not name.starts_with("atomic_")
     return ("", 0)
   let rest = name[7..]
-  let Some((op, w)) = rest.split_once("_") else return ("", 0)
+  let (op, w) = rest.split_once("_") else return ("", 0)
   if w not in ["i32", "i64"]
     return ("", 0)
   let align = if w == "i32" then 2 else 3
@@ -1038,7 +1038,7 @@ fn value_hint(t: Type) -> Type? => if is_int(t) or t == Type.F32 then Some(t) el
 # scratch.load_i32(p) and the other methods of a named memory.
 fn emit_named_memory(f: FuncInfo, expr: Node, env: Env, st: St)
   let body = st.body
-  let Some((mem_name, method)) = f.name.split_once(".") else return
+  let (mem_name, method) = f.name.split_once(".") else return
   let Some(info) = st.ctx.memories.find(mem_name) else return
   let m = Mem.Index(info.index)
   let args = expr.args()

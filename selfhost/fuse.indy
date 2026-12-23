@@ -42,7 +42,7 @@ fn sink_of(name: string) -> Sink?
 fn list_method(f: FuncInfo, ctx: Ctx) -> string
   if f.method_of == null or f.params.len == 0
     return ""
-  let Some(Struct(name)) = f.params[0].ty else return ""
+  let Struct(name) = f.params[0].ty else return ""
   let Some(s) = ctx.structs.find(name) else return ""
   let Some(t) = s.template else return ""
   if t.name != "\{STD}.List"
@@ -66,7 +66,7 @@ fn children(x: Node) -> List[Node]
 
 fn takes_function(f: FuncInfo) -> bool
   for p in f.params
-    if let Some(Func(_, _)) = p.ty
+    if let Func(_, _) = p.ty
       return true
   false
 
@@ -120,7 +120,7 @@ fn may_panic(n: Node, ctx: Ctx) -> bool
     let k = n.right()
     if not (k.kind == K.FloatLit or (k.kind == K.IntLit and k.raw != 0))
       return true
-  if n.kind == K.Call and let Some(Func(f, _)) = target_of(n, ctx)
+  if n.kind == K.Call and let Func(f, _) = target_of(n, ctx)
     let touches = f.name.contains("load") or f.name.contains("store") or f.name.contains("atomic") or f.name.contains("memory")
     let safe = f.convert != null or f.builtin == "convert" or (f.builtin.len > 0 and not touches)
     if not safe
@@ -146,7 +146,7 @@ pub fn fuse_pipeline(f: FuncInfo, call: Node, receiver: Node?, env: Env, st: St)
   let stages = List[Stage]()
   mut source = first_receiver
   while source.kind == K.Call and source.callee().kind == K.Member
-    let Some(Func(sf, sr)) = target_of(source, ctx) else break
+    let Func(sf, sr) = target_of(source, ctx) else break
     let name = list_method(sf, ctx)
     if name not in ["map", "filter"]
       break
@@ -209,7 +209,7 @@ pub fn fuse_pipeline(f: FuncInfo, call: Node, receiver: Node?, env: Env, st: St)
   def.module_name = STD
 
   let scope = Map[string, Type]()
-  if let Some(Struct(out)) = f.ret and sink.pre.len > 0 and sink.pre[0].contains("PipeOut")
+  if let Struct(out) = f.ret and sink.pre.len > 0 and sink.pre[0].contains("PipeOut")
     scope["PipeOut"] = ctx.struct_of(out).type_args[0]
   let params = List[ParamInfo]()
   params.push(ParamInfo("self", stages[0].f.params[0].ty))
