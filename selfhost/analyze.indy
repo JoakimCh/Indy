@@ -560,9 +560,10 @@ fn Analysis.said_type(self, e: Expr, module_name: string, span: Span) -> ast.Typ
         types.push(t)
       ast.Type.Tuple(types, span)
     StructNew(name, _, type_args, _, _, _)
-      if let args = type_args
+      let known = self.tables.structs.has(self.tables.full_name(name, module_name))
+      if let args = type_args and (known or self.tables.structs.has("$std.\{name}"))
         return ast.Type.Named(name, args, span)
-      if self.tables.structs.has(self.tables.full_name(name, module_name)) then named(name) else null
+      if known then named(name) else null
     _ => null
 
 struct Runtime

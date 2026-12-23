@@ -250,6 +250,8 @@ fn Scopes.expr(self, e: Expr)
       self.exprs(args)
     StructNew(name, args, type_args, base, _, s)
       self.use_name(name, "local", s)
+      # F(x: 1), where F is a function.
+      self.labels_of(Expr.Ident(name, null, s), args)
       self.maybe_types(type_args)
       self.maybe(base)
       self.exprs(args)

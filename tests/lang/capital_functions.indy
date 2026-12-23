@@ -1,0 +1,37 @@
+# A function whose name starts with a capital is called as any other.
+fn Area(w: i32, h: i32 = 4) -> i32 => w * h
+
+fn FIRST[T](x, y: T) -> T => x
+
+fn Fact(n: i32) -> i32
+  if n < 2
+    return 1
+  n * Fact(n - 1)
+
+fn Positive(x: i32) -> i32? => if x > 0 then x else null
+
+fn Twice() -> i32?
+  let v = Positive(3)?
+  if Positive(2) != null and let a = Positive(v)
+    return a + v
+  null
+
+fn Inc(mut x: i32)
+  x += 1
+
+fn Say(x: i32)
+  print(x)
+
+let SIZE: i32 = Area(2)
+
+fn main()
+  print([Area(3), Area(3, 5), Area(h: 2, w: 6), Area(Area(1)) + Fact(5), SIZE])
+  print((FIRST("a", "b"), FIRST[i64](1, 2)))
+  mut n = 1
+  Inc(mut n)
+  Say(n)
+  [7, 8].to_list().each(Say)
+  match Positive(-1)
+    Some(x) => print(x)
+    None => print("none")
+  print(Twice())

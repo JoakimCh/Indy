@@ -56,7 +56,7 @@ let score = 10   # still on this line, the comment starts at #
 
 A name starts with a letter or `_` and continues with letters, digits, or `_`. `score`, `player_2`, and `Node` are names. `2nd` is not.
 
-By convention, struct and type-alias names start with a capital letter (`Point`, `Scores`) and everything else is lowercase (`i32`, `main`, `add`). The compiler does not require the capital letter except where it uses it to tell a struct constructor apart from a function call.
+By convention, struct and type-alias names start with a capital letter (`Point`, `Scores`) and everything else is lowercase (`i32`, `main`, `add`). The compiler requires a capital only in a pattern, where it tells a const or a variant from a new name.
 
 ## Values and types
 

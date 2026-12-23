@@ -848,7 +848,7 @@ fn main()
   print(mask32x4_all(k))
   print(mask32x4_bitmask(~m))
   k = -m
-=== 3:30: << expects matching integers, got i32x4 and i32
+=== 3:30: << does not shift a vector: i32x4_shl(v, n) shifts every lane by n
 fn main()
   let a = i32x4_splat(1)
   print(i32x4_extract_lane(a << 2, 0))
@@ -872,7 +872,7 @@ fn main()
 struct E
 fn main()
   let e = E(1)
-=== 2:24: << expects matching integers, got i32x4 and i32
+=== 2:24: << does not shift a vector: i32x4_shl(v, n) shifts every lane by n
 fn main()
   print(i32x4_splat(1) << 2)
 === 4:23: operator + type mismatch: i32? and i32. It might be missing: x ?? other gives another value then, and if let takes it out
@@ -947,3 +947,24 @@ fn f(first: i32?, x: i32, ys: List[i32?]) -> i32
 
 fn main()
   print(f(null, 1, [null]))
+=== 3:13: << does not shift a vector: i32x4_shl(v, n) shifts every lane by n
+fn main()
+  let v = i32x4_splat(3)
+  let w = v << 2
+  print(i32x4_extract_lane(w, 0))
+=== 3:13: >>> does not shift a vector: i8x16_shr_u(v, n) shifts every lane by n
+fn main()
+  let v = i8x16_splat(3)
+  let w = v >>> 2
+=== 4:9: unknown struct 'Aera'; did you mean 'Area'?
+fn Area(x: i32) -> i32 => x
+
+fn main()
+  print(Aera(3))
+=== 3:1: write the type of 'G', which starts from a computed value: let G: Type = ...
+fn FOO[T](x: T) -> T => x
+
+let G = FOO[i64](3)
+
+fn main()
+  print(G)
