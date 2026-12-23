@@ -1,0 +1,91 @@
+#!/usr/bin/env node
+/**
+ * Renames names in the programs of tests/lang and examples/, as an editor
+ * would, and compiles what comes out. Another name changes nothing: a local's
+ * gives the very same module, and any other still compiles. So a use that the
+ * language server misses, or one it takes for another, shows.
+ *
+ *   node scripts/test_rename.mjs [--names N] [--seed S] [file...]
+ */
+import { readFileSync, readdirSync } from "node:fs";
+import { basename, dirname, join, resolve } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { parseArgs } from "node:util";
+import { compile } from "../src/indy.js";
+import { IndyLanguageServer } from "../src/lsp/server.js";
+import { diskFiles } from "../src/lsp/stdio.js";
+
+const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+const { values, positionals } = parseArgs({
+  options: { names: { type: "string", default: "3" }, seed: { type: "string", default: "1" } },
+  allowPositionals: true,
+});
+let state = Number(values.seed);
+const below = (n) => {
+  state = (Math.imul(state, 1103515245) + 12345) >>> 0;
+  return Math.floor(((state >>> 8) / 2 ** 24) * n);
+};
+const read = (path) => readFileSync(path, "utf8");
+const indyIn = (dir) => readdirSync(join(root, dir), { recursive: true }).filter((f) => f.endsWith(".indy")).map((f) => join(root, dir, f));
+const files = positionals.length ? positionals.map((f) => resolve(f)) : [...indyIn("tests/lang"), ...indyIn("examples")];
+
+/** The module of a file; texts holds those files that differ from the disk's. */
+const build = (file, texts = new Map()) => {
+  const text = (path) => texts.get(path) ?? read(path);
+  try {
+    return { bytes: Buffer.from(compile(text(file), { file, readFile: text, optimize: false }).bytes) };
+  } catch (error) {
+    return { error: error.message.split("\n")[0] };
+  }
+};
+
+/** Text with the edits, last first, so that each still fits. */
+const edited = (source, edits) => {
+  const lines = source.split("\n");
+  const at = (e) => [e.range.start.line, e.range.start.character];
+  for (const e of [...edits].sort((a, b) => at(b)[0] - at(a)[0] || at(b)[1] - at(a)[1])) {
+    const { line, character } = e.range.start;
+    lines[line] = lines[line].slice(0, character) + e.newText + lines[line].slice(e.range.end.character);
+  }
+  return lines.join("\n");
+};
+
+let tried = 0;
+const wrong = [];
+for (const file of files) {
+  const source = read(file);
+  const before = build(file);
+  if (before.error) continue;
+  let answer;
+  const server = new IndyLanguageServer((m) => (answer = m), diskFiles);
+  const uri = pathToFileURL(file).href;
+  server.handle({ id: 1, method: "initialize", params: {} });
+  server.handle({ method: "textDocument/didOpen", params: { textDocument: { uri, text: source, version: 1 } } });
+  for (const timer of server.timers.values()) clearTimeout(timer);
+  server.check(uri);
+  const lines = source.split("\n");
+  const words = lines.flatMap((text, line) => [...text.replace(/#.*/, "").matchAll(/[A-Za-z_]\w*/g)].map((m) => ({ line, character: m.index, word: m[0] })));
+  for (let n = Math.min(Number(values.names), words.length); n > 0; n--) {
+    const { line, character, word } = words.splice(below(words.length), 1)[0];
+    // The host calls main by its name.
+    if (word === "main") continue;
+    const first = word.startsWith("_") ? "_z" : /^[A-Z]/.test(word) ? "Z" : "z";
+    server.handle({ id: 2, method: "textDocument/rename", params: { textDocument: { uri }, position: { line, character }, newName: `${first}q9` } });
+    const changes = answer.result?.changes;
+    // Names of the language and the library, and words in texts, have no other.
+    if (!changes) continue;
+    tried++;
+    const texts = new Map(Object.entries(changes).map(([at, edits]) => [fileURLToPath(at), edited(read(fileURLToPath(at)), edits)]));
+    const after = build(file, texts);
+    const isLocal = !!server.localAt(uri, line + 1, character + 1);
+    if (after.error || (isLocal && !after.bytes.equals(before.bytes))) {
+      wrong.push(`${basename(file)}:${line + 1}:${character + 1}: '${word}' renamed: ${after.error ?? "another module"}`);
+    }
+  }
+}
+if (wrong.length) {
+  console.error(wrong.join("\n"));
+  console.error(`${wrong.length} of ${tried} renames go wrong`);
+  process.exit(1);
+}
+console.log(`all ${tried} renames leave the program as it was`);
