@@ -459,6 +459,23 @@ fn main()
     assert.ok(at("area_of").sortText < at("arena_i32").sortText, "own names first");
     assert.match(at("clamp").detail, /x: i32/);
   }
+  // A module's own function in a call, its struct's members after a dot, a
+  // rename the language would misread, and names after the text has changed.
+  {
+    const uri = pathToFileURL(join(dir, "inside.indy")).href;
+    const text = (local) => `module geo\n  pub struct Dot\n    x: i32\n  pub fn Dot.grow(self, by: i32) -> i32 => self.x + by\n  pub fn make(at: i32) -> Dot => Dot(at)\n\nstruct Other\n  size: i32\n\nfn main()\n  let ${local} = geo.make(3)\n  print(${local}.grow(1))\n`;
+    send({ method: "textDocument/didOpen", params: { textDocument: { uri, languageId: "indy", version: 1, text: text("one") } } });
+    const at = (method, line, character, more = {}) => request(`textDocument/${method}`, { textDocument: { uri }, position: { line, character }, ...more });
+    const call = await at("signatureHelp", 10, 21);
+    assert.match(call.signatures[0].label, /make\(at: i32\)/);
+    const members = (await at("completion", 11, 12)).map((i) => i.label);
+    assert.ok(members.includes("grow") && members.includes("x") && !members.includes("size"), members.join());
+    assert.equal(await at("rename", 3, 14, { newName: "add" }), undefined, "add is what + calls");
+    assert.notEqual(await at("rename", 3, 14, { newName: "rise" }), undefined);
+    assert.equal(Object.values((await at("rename", 10, 7, { newName: "dot" })).changes)[0].length, 2);
+    send({ method: "textDocument/didChange", params: { textDocument: { uri, version: 2 }, contentChanges: [{ text: text("another") }] } });
+    assert.equal(Object.values((await at("rename", 10, 7, { newName: "dot" })).changes)[0][0].range.end.character, 13);
+  }
   const given = async (code, plus) => (await askMore("completion", code, plus)).map((i) => i.label);
   assert.match(await hoverMore("min(2", 1), /fn min/, "a name after .. is no member");
   assert.match(await hoverMore("i32) -> i32 => n", 1), /32 bits/);
