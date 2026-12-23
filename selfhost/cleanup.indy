@@ -22,7 +22,7 @@ fn is_const(op: i32) -> bool
 
 fn is_branch(op: i32) -> bool => op == OP_BR or op == OP_BR_IF
 
-fn ends_flow(op: i32) -> bool
+pub fn ends_flow(op: i32) -> bool
   op == OP_BR or op == OP_BR_TABLE or op == OP_RETURN or op == OP_UNREACHABLE
 
 # An integer constant's value.
@@ -213,7 +213,7 @@ fn identity_i64(op: i32) -> i64?
 
 # eqz after an integer comparison is the opposite comparison (not for
 # floats: NaN fails both a < b and a >= b), or -1.
-fn inverse_compare(op: i32) -> i32
+pub fn inverse_compare(op: i32) -> i32
   if op == OP_I32_EQ
     return OP_I32_NE
   if op == OP_I32_NE
@@ -488,7 +488,7 @@ fn peephole(body: List[Ins], dead: i32[]) -> List[Ins]?
 # A block, loop or if, or the function's root (no head). Each counts the
 # branches to it, so unwrapping a construct moves code without
 # renumbering anything.
-struct Node
+pub struct Node
   # Its number in the function: == asks whether two are one construct.
   id: i32
   head: Ins?
@@ -501,20 +501,20 @@ struct Node
 fn Node.eq(self, other: Node) -> bool => self.id == other.id
 
 # A branch becomes a leaf that points at the construct it leaves.
-enum Item
+pub enum Item
   Plain(ins: Ins)
   Branch(ins: Ins, target: Node)
   Table(ins: Ins, table: List[Node])
   Construct(node: Node)
 
 # The op of a leaf, or -1 for a construct.
-fn item_op(it: Item) -> i32
+pub fn item_op(it: Item) -> i32
   match it
     Plain(ins), Branch(ins, _) => ins.op
     Table(_, _) => OP_BR_TABLE
     Construct(_) => -1
 
-fn to_tree(body: List[Ins]) -> Node?
+pub fn to_tree(body: List[Ins]) -> Node?
   let root = Node(0, null)
   mut count = 0
   let nodes = List[Node]()
@@ -609,7 +609,7 @@ fn walk(items: List[Item], out: List[Ins], open: List[Node]) -> bool
         out.push(node.end_ins ?? Ins(OP_END))
   true
 
-fn flatten(root: Node) -> List[Ins]?
+pub fn flatten(root: Node) -> List[Ins]?
   let out = List[Ins]()
   let open = List[Node]()
   open.push(root)
@@ -664,6 +664,14 @@ fn clean_arm(items: List[Item], owner: Node, edits: Count) -> List[Item]
     k += 1
     if let Construct(node) = item
       clean_construct(item, node, out, edits)
+      # A loop that ends in a jump is never left at its end.
+      let more = k < items.len and item_op(items[k]) != OP_UNREACHABLE
+      if more and out.len > 0 and let Construct(last) = out[out.len - 1] and let h = last.head and h.op == OP_LOOP and last.arm.len > 0 and ends_flow(item_op(last.arm[last.arm.len - 1]))
+        edits.n += 1
+        forget(items, k)
+        # (So that values below are no matter.)
+        out.push(Item.Plain(Ins(OP_UNREACHABLE)))
+        break
     elif let Branch(br, target) = item and br.op == OP_BR_IF
       jump_if(out, true, br, target, edits)
     else
@@ -738,11 +746,11 @@ fn jump_if(out: List[Item], on: bool, br: Ins, target: Node, edits: Count)
     out.push(Item.Plain(Ins(OP_I32_EQZ, pos: br.pos)))
   out.push(Item.Branch(br, target))
 
-fn has_x(ins: Ins) -> bool => ins.x is not NoX
+pub fn has_x(ins: Ins) -> bool => ins.x is not NoX
 
 # Puts the arm of a construct that goes away in out. Values of an expression
 # around it may be on the stack there, where its arm began with none.
-fn join_arm(out, arm: List[Item])
+pub fn join_arm(out, arm: List[Item])
   if out.len > 0
     mark_over_values(arm, List())
   out.extend(arm)
@@ -879,6 +887,8 @@ fn may_restructure(body: List[Ins]) -> bool
         return true
       let count = targets.pop()
       let kind = kinds.pop()
+      if kind == OP_LOOP and i > 0 and ends_flow(body[i - 1].op) and next not in [OP_END, OP_ELSE, OP_UNREACHABLE]
+        return true
       if count == 0 and kind != OP_IF and kind != -2
         return true
       if (next == OP_BR_IF or next == OP_I32_EQZ and op_after(body, i + 2) == OP_BR_IF) and (kind == -2 or kind == OP_IF and i > 1 and body[i - 1].op == OP_I32_CONST and x_int(body[i - 1]) == 0 and body[i - 2].op == OP_ELSE)

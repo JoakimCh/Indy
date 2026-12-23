@@ -127,12 +127,37 @@ function program(seed) {
     const one = () => pick([`${read()} & 1 == 0`, "p > q", "p != 0", "sum & 2 != 0", `${read()} > ${read()}`]);
     return pick([one(), one(), `${one()} and ${one()}`, `${one()} or ${one()}`, `not (${one()} and ${one()})`, `(${one()} or ${one()}) and ${one()}`]);
   };
+  // A loop that looks for something, and then code that asks how it ended.
+  const search = (indent, depth) => {
+    const pad = "  ".repeat(indent);
+    const k = `k${names++}`;
+    const end = pick(["6", "7", "p + 3"]);
+    const most = `${k} < ${end}`;
+    const hit = pick([`W[${k}] & 3 == 1`, `B[${k}] > 99`, `W[${k}] == ${k}`, `${k} != q`, `${k} * 2 > sum`, `S[${k}] & 1 == 0`]);
+    const step = [`${k} += 1`, ...(next(3) === 0 ? [pick([`sum += ${k}`, `W[${k}] += 5`, "q += 1", ...(end === "p + 3" ? [] : [`p = ${k}`])])] : [])];
+    const lines = pick([
+      [`while ${most} and not (${hit})`, ...step.map((x) => `  ${x}`)],
+      [`while ${most}`, `  if ${hit}`, "    break", ...step.map((x) => `  ${x}`)],
+      ["while true", `  if not (${most})`, "    break", ...(next(2) ? [`  ${step.at(-1).startsWith("k") ? "sum += 1" : step.at(-1)}`] : []), `  if ${hit}`, ...(next(2) ? ["    sum += 3"] : []), "    break", ...step.map((x) => `  ${x}`)],
+      ["while true", ...step.map((x) => `  ${x}`), `  if not (${pick([most, hit])}) or ${k} > 20`, "    break"],
+      ["while true", ...step.map((x) => `  ${x}`), `  if not (${most})`, "    break"],
+      ["while true", `  if ${most} and not (${hit})`, ...step.map((x) => `    ${x}`), "    continue", `  ${pick([`W[${k}] += 5`, "q += 1", `sum += touch(${k})`])}`, "  break"],
+      [`for i${k} in ${k}..${end}`, `  ${k} = i${k}`, `  if ${hit}`, "    break"],
+    ]);
+    // Now and then by another name, or with a change in between.
+    const name = next(3) === 0 ? `at${k}` : k;
+    const between = [...(name === k ? [] : [`let ${name} = ${k}`]), ...(next(4) === 0 ? [pick([`W[${name}] = 1`, "q += 1", "p += 1", `${k} += 1`, `sum += touch(${k})`])] : [])];
+    const ask = pick([most, most, hit, hit, `not (${most})`, `not (${hit})`, `${most} and ${hit}`]).replaceAll(k, name);
+    const body = (d) => (d > 0 && next(2) ? close(indent + 1, d - 1) : [`${pad}  sum = sum * 7 + ${next(2) ? name : read()}`]);
+    return [`mut ${k} = ${pick(["0", "p & 7", "q & 3", "-1"])}`, ...lines, ...between, `if ${ask}`].map((x) => pad + x).concat(body(depth), next(2) ? [`${pad}else`, ...body(depth)] : [], [`${pad}sum += ${name}`]);
+  };
   const close = (indent, depth) => {
     const pad = "  ".repeat(indent);
     const out = [];
     for (let n = 2 + next(5); n > 0; n--) {
       const what = next(16);
-      if (next(12) === 0) out.push(`${pad}if p >= 0`, `${pad}  sum += i32(load_u8(p))`, `${pad}sum += ${pick(["i32(B[p])", "i32(B[p + 1])", "W[p]"])}`);
+      if (next(9) === 0) out.push(...search(indent, depth));
+      else if (next(12) === 0) out.push(`${pad}if p >= 0`, `${pad}  sum += i32(load_u8(p))`, `${pad}sum += ${pick(["i32(B[p])", "i32(B[p + 1])", "W[p]"])}`);
       else if (what < 5) out.push(`${pad}sum = sum * 31 + ${read()}`);
       else if (what < 8) {
         const [text, type] = cell();
@@ -205,11 +230,14 @@ fn touch(x: i32) -> i32
     sum = sum * 3 + W[i]
   sum
 
+# Copied into close, which gets cleaned before the later passes for it.
+fn mix(sum, x: i32) -> i32 => sum * 31 + x
+
 export fn close(from, to, start: i32) -> i32
   let B = view_u8(512), S = view_u16(512), W = view_i32(512), L = view_i64(512)
   mut p = from, q = to, sum = start, turns = 0, at = 512
 ${close(1, 3).join("\n")}
-  sum = sum * 31 + p * 5 + q
+  sum = mix(sum, p * 5 + q)
   sum + turns
 `;
 }

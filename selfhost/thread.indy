@@ -1,0 +1,315 @@
+# Jumps that need not ask again.
+#
+# A search ends when it finds something or runs out, and the code after it
+# asks which. A jump out of the search already knows, if what it asked is
+# what the code after asks. Then it goes straight to the right arm:
+#
+#   block             block
+#     .. E br_if 0      block
+#   end                   .. E br_if 0
+#   E                     E  eqz  br_if 1
+#   if A end            end
+#                       A
+#                     end
+from ops import *
+from ir import Ins, Func
+from cleanup import Node, Item, to_tree, flatten, inverse_compare, has_x, ends_flow, item_op, x_int
+from sink import Tree, operands_of, tree_of
+
+# The test after a construct: `b = a` for some locals, and then T and an if.
+struct Test
+  # What T is without what only turns it around, and whether it was turned.
+  tree: Tree
+  turned: bool
+  # The local that each copy was made of.
+  copies: Map[i32, i32]
+
+struct Threader
+  # The construct the jumps leave, and where they go when T is known.
+  from: Node
+  # A jump to a loop starts it again.
+  loops: bool
+  test: Test
+  yes, no: Node
+  found: bool = false
+
+struct Threads
+  # The number for the next construct.
+  next: i32
+  changed: bool = false
+
+fn is_zero(t: Tree) -> bool => t.ins.op == OP_I32_CONST and x_int(t.ins) == 0
+
+# t without the operations that only turn a truth around.
+fn bare(t: Tree) -> (Tree, bool)
+  mut tree = t, turned = false
+  while true
+    let op = tree.ins.op
+    if op == OP_I32_EQZ or op == OP_I32_EQ and is_zero(tree.kids[1])
+      turned = not turned
+      tree = tree.kids[0]
+    elif op == OP_I32_NE and is_zero(tree.kids[1])
+      tree = tree.kids[0]
+    else
+      return (tree, turned)
+
+fn changes_memory(op: i32) -> bool => op in OP_I32_STORE..=OP_I32_STORE16 or op == OP_GLOBAL_SET or op == OP_STRUCT_SET
+
+fn is_plain(it: Item) -> bool
+  match it
+    Plain(_) => true
+    _ => false
+
+# The value that the items before end leave on top, with where it starts.
+fn value_before(items: List[Item], end: i32) -> (Tree, i32)?
+  mut start = end
+  while start > 0 and is_plain(items[start - 1])
+    start -= 1
+  let stack = List[(Tree, i32)]()
+  for i in start..end
+    let Plain(ins) = items[i] else return null
+    let n = operands_of(ins.op)
+    if n < 0 or n > stack.len
+      stack.clear()
+      continue
+    let kids = List[Tree]()
+    mut from = i
+    for k in stack.len - n..stack.len
+      kids.push(stack[k].0)
+      if k == stack.len - n
+        from = stack[k].1
+    for _ in 0..n
+      stack.pop()
+    let t = tree_of(ins, kids)
+    if ins.op in [OP_LOCAL_SET, OP_DROP] or changes_memory(ins.op)
+      stack.clear()
+    else
+      stack.push((t, from))
+  if stack.len == 0 then null else Some(stack[stack.len - 1])
+
+# What a jump asks.
+struct Asked
+  tree: Tree
+  # The locals set while asking: elsewhere in tree, they may have had an
+  # older value.
+  sets: List[i32]
+  # The copies made just before, each with the local it was made of.
+  names: Map[i32, i32]
+
+fn asked_before(items: List[Item], end: i32) -> Asked?
+  let (tree, start) = value_before(items, end)?
+  let names = Map[i32, i32]()
+  mut i = start
+  while i >= 2 and let Plain(get) = items[i - 2] and let Plain(set) = items[i - 1] and get.op == OP_LOCAL_GET and set.op == OP_LOCAL_SET
+    # A later copy may have changed what this one was made of.
+    if names.has(get.a) or names.has(set.a)
+      break
+    names[set.a] = get.a
+    i -= 2
+  Some(Asked(tree, tree.writes, names))
+
+# Whether the value asked by a jump is the one that the test asks.
+fn same(asked, test: Tree, copies: Map[i32, i32], by: Asked) -> bool
+  let ins = asked.ins, other = test.ins
+  if other.op == OP_LOCAL_TEE
+    return same(asked, test.kids[0], copies, by)
+  if other.op == OP_LOCAL_GET
+    let x = copies.get_or(other.a, other.a)
+    if ins.op == OP_LOCAL_TEE
+      return ins.a == x or same(asked.kids[0], test, copies, by)
+    if ins.op != OP_LOCAL_GET or by .sets.contains(ins.a)
+      return false
+    return ins.a == x or by .names.get_or(ins.a, -1) == x and not by .sets.contains(x)
+  if ins.op == OP_LOCAL_TEE
+    return same(asked.kids[0], test, copies, by)
+  if ins.op != other.op or ins.a != other.a or ins.x != other.x or asked.kids.len != test.kids.len
+    return false
+  for i, k in asked.kids
+    if not same(k, test.kids[i], copies, by)
+      return false
+  true
+
+# What the test gives where `asked` was just found to be `truth`, if known.
+fn Threader.answer(self, asked: Asked, truth: bool) -> bool?
+  if asked.tree.acts or asked.sets.len > 1
+    return null
+  let (tree, turned) = bare(asked.tree)
+  mut holds = truth != turned
+  let test = self.test
+  if not same(tree, test.tree, test.copies, asked)
+    let inverse = inverse_compare(tree.ins.op)
+    if inverse < 0 or not same(tree_of(Ins(inverse), tree.kids), test.tree, test.copies, asked)
+      return null
+    holds = not holds
+  Some(holds != test.turned)
+
+fn Threader.go(self, answer: bool) -> Node
+  self.found = true
+  let to = if answer then self.yes else self.no
+  to.targets += 1
+  to
+
+# What the test would give at items[end], from the jumps before it in items
+# that were not taken.
+fn Threader.known_at(self, items: List[Item], end: i32) -> bool?
+  let written = Set[i32]()
+  mut acted = false
+  for i in end - 1..=0 by -1
+    match items[i]
+      Plain(ins)
+        if ins.op in [OP_LOCAL_SET, OP_LOCAL_TEE]
+          written.add(ins.a)
+        elif operands_of(ins.op) < 0 or changes_memory(ins.op)
+          acted = true
+      Branch(br, _)
+        if br.op == OP_BR_IF and let asked = asked_before(items, i) and let known = self.answer(asked, false)
+          let still = not asked.tree.reads.any(fn(x) => written.has(x) or written.has(asked.names.get_or(x, x))) and not asked.sets.any(fn(x) => written.has(x))
+          return if still and not (acted and asked.tree.looks) then Some(known) else null
+      _ => return null
+  null
+
+# Sends the jumps in items that leave the construct, and whose answer is
+# known, to that answer. If last, the end of items is the end of it too.
+fn Threader.redirect(self, given: List[Item], last: bool) -> List[Item]
+  mut items = given
+  # An if at the very end leaves the construct where it is passed over.
+  while last and items.len > 0 and let Construct(node) = items[items.len - 1]
+    let head = node.head ?? Ins(OP_BLOCK)
+    if head.op != OP_IF or node.alt != null or node.targets != 0 or has_x(head)
+      break
+    let Some(asked) = asked_before(items, items.len - 1) else break
+    let Some(known) = self.answer(asked, false) else break
+    items = items[0..items.len - 1]
+    items.push(Item.Plain(Ins(OP_I32_EQZ)))
+    items.push(Item.Branch(Ins(OP_BR_IF), self.go(known)))
+    items.extend(node.arm)
+  let out = List[Item]()
+  mut falls = last
+  for i, item in items
+    match item
+      Branch(br, target)
+        if target == self.from and not self.loops
+          mut known = self.known_at(items, i)
+          if br.op == OP_BR_IF and let asked = asked_before(items, i)
+            known = self.answer(asked, true) ?? known
+          if let answer = known
+            self.from.targets -= 1
+            out.push(Item.Branch(br, self.go(answer)))
+            continue
+      Construct(node)
+        let at_end = last and i == items.len - 1
+        node.arm = self.redirect(node.arm, at_end)
+        if let alt = node.alt
+          node.alt = self.redirect(alt, at_end)
+        falls = falls and not at_end
+      _ => pass
+    out.push(item)
+  if falls and (items.len == 0 or not ends_flow(item_op(items[items.len - 1]))) and let known = self.known_at(items, items.len)
+    out.push(Item.Branch(Ins(OP_BR), self.go(known)))
+  out
+
+# Adds the locals that t sets to copies; false if one is no copy.
+fn find_copies(t: Tree, copies: Map[i32, i32]) -> bool
+  if t.ins.op == OP_LOCAL_TEE
+    let of = t.kids[0].ins
+    if of.op != OP_LOCAL_GET or copies.has(t.ins.a) or copies.has(of.a)
+      return false
+    copies[t.ins.a] = of.a
+  t.kids.all(fn(k) => find_copies(k, copies))
+
+# The test in items at i, right after a construct, and where its if is.
+fn test_at(items: List[Item], i: i32) -> (Test, i32)?
+  let copies = Map[i32, i32]()
+  mut at = i
+  while at + 1 < items.len and let Plain(get) = items[at] and let Plain(set) = items[at + 1] and get.op == OP_LOCAL_GET and set.op == OP_LOCAL_SET
+    # (A copy of something that a copy sets is left alone.)
+    if copies.has(get.a) or copies.has(set.a) or copies.values().contains(set.a)
+      return null
+    copies[set.a] = get.a
+    at += 2
+  mut end = at
+  while end < items.len and is_plain(items[end])
+    end += 1
+  if end >= items.len
+    return null
+  let Construct(node) = items[end] else return null
+  let head = node.head?
+  if head.op != OP_IF or has_x(head) or node.targets != 0
+    return null
+  let (t, start) = value_before(items[at..end], end - at)?
+  if start != 0 or t.acts or t.writes.any(fn(x) => t.reads.contains(x) or copies.has(x) or copies.values().contains(x)) or not find_copies(t, copies)
+    return null
+  let (tree, turned) = bare(t)
+  # A constant is no question.
+  if tree.reads.len == 0
+    return null
+  Some((Test(tree, turned, copies), end))
+
+fn Threads.block(self) -> Node
+  self.next += 1
+  Node(self.next, Ins(OP_BLOCK, -1))
+
+fn Threads.visit(self, items: List[Item]) -> List[Item]
+  let out = List[Item]()
+  mut i = 0
+  while i < items.len
+    let item = items[i]
+    i += 1
+    let Construct(node) = item else
+      out.push(item)
+      continue
+    node.arm = self.visit(node.arm)
+    if let alt = node.alt
+      node.alt = self.visit(alt)
+    let head = node.head ?? Ins(OP_BLOCK)
+    if head.op == OP_IF or has_x(head)
+      out.push(item)
+      continue
+    let Some((test, end)) = test_at(items, i) else
+      out.push(item)
+      continue
+    let Construct(choice) = items[end] else panic("no if")
+    let done = self.block(), no = self.block(), yes = self.block()
+    let t = Threader(node, head.op == OP_LOOP, test, yes, no)
+    node.arm = t.redirect(node.arm, true)
+    if not t.found
+      out.push(item)
+      continue
+    self.changed = true
+    let copies = List[Item]()
+    for x, of in test.copies
+      copies.push(Item.Plain(Ins(OP_LOCAL_GET, of)))
+      copies.push(Item.Plain(Ins(OP_LOCAL_SET, x)))
+    # The code from the construct to the if, and then the two arms.
+    yes.arm.push(item)
+    yes.arm.extend(items[i..end])
+    yes.arm.push(Item.Plain(Ins(OP_I32_EQZ)))
+    yes.arm.push(Item.Branch(Ins(OP_BR_IF), no))
+    no.targets += 1
+    no.arm.push(Item.Construct(yes))
+    no.arm.extend(copies)
+    no.arm.extend(self.visit(choice.arm))
+    let alt = self.visit(choice.alt ?? [])
+    if copies.len + alt.len == 0
+      out.push(Item.Construct(no))
+    else
+      if not ends_flow(item_op(no.arm[no.arm.len - 1]))
+        no.arm.push(Item.Branch(Ins(OP_BR), done))
+        done.targets += 1
+      done.arm.push(Item.Construct(no))
+      done.arm.extend(copies)
+      done.arm.extend(alt)
+      out.push(Item.Construct(done))
+    i = end + 1
+  out
+
+pub fn thread_jumps(f: Func)
+  let body = f.body
+  # An if soon after the end of a block or loop.
+  if not body.any(fn(ins) => ins.op == OP_IF) or not body.any(fn(ins) => ins.op == OP_BLOCK or ins.op == OP_LOOP)
+    return
+  let Some(root) = to_tree(body) else return
+  let t = Threads(body.len + 1)
+  root.arm = t.visit(root.arm)
+  if t.changed and let code = flatten(root)
+    f.body = code

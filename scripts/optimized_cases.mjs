@@ -304,6 +304,23 @@ export fn run(p: i32) -> i32
     gone: ["if (result i32)", "else"],
   },
   {
+    name: "a search that ends knowing its answer",
+    source: `memory 1
+
+export fn run(from, n: i32) -> i32
+  mut k = load_i32(from)
+  while k < n
+    if load_u8(k) == 9
+      return k
+    k += 1
+  if k < n
+    store_i32(0, k)
+    return 7
+  -1`,
+    gone: [],
+    times: { "i32.const 7": 0 },
+  },
+  {
     name: "a value that nothing reads",
     source: `export fn run(n: i32) -> i32
   let waste = n * n

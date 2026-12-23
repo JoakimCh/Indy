@@ -279,6 +279,8 @@ fn Sharer.visit(self, t: Tree)
     if let s = sum
       let key = key_of(s)
       if is_load(op) and self.loaded(t, s, key)
+        if t.ins.op == OP_DROP and s.parts.len > 0
+          self.note(t, s, key)
         return
       if s.parts.len > 0
         noted = self.note(t, s, key)
@@ -317,7 +319,7 @@ fn Sharer.share(self, group: Group)
     let set = t.kids[0].ins.op == OP_LOCAL_TEE
     if i == 0
       continue
-    let folds = use.safe and more > 0 and t.ins.a >= 0 and t.ins.a + more > 0
+    let folds = use.safe and is_memory(t.ins.op) and more > 0 and t.ins.a >= 0 and t.ins.a + more > 0
     # A read of a local is as short as it gets.
     if not folds and (t.kids[0].ins.op == OP_LOCAL_GET or more != 0 and t.kids[0].kids.all(fn(k) => k.kids.len == 0))
       continue

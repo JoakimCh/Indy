@@ -56,11 +56,12 @@ An `Ins` is never changed once made. An inlined function shares its instructions
 3. Drop the functions nothing calls any more.
 4. Take small structs of numbers that never change apart ([`unpack.indy`](../selfhost/unpack.indy)): locals hold their fields, and functions that only read one take the fields as parameters. A struct is made only where it is kept whole, as in a list. (`--small` leaves this out.)
 5. Keep other structs that never leave a function in locals.
-6. Work out what a loop never changes once, before the loop ([`hoist.indy`](../selfhost/hoist.indy)). Of an address, that is the part it keeps.
-7. Turn multiplication by a constant into shifts and additions.
+6. Send a jump out of a search straight to the code for its answer, where the code after the search asks what the jump already knows ([`thread.indy`](../selfhost/thread.indy)). (`--small` leaves this out.)
+7. Work out what a loop never changes once, before the loop ([`hoist.indy`](../selfhost/hoist.indy)). Of an address, that is the part it keeps.
 8. Work out once what addresses share, and do not read memory again that cannot have changed ([`share.indy`](../selfhost/share.indy)).
-9. Clean again, work each value out where it is first used ([`sink.indy`](../selfhost/sink.indy)), and let locals that are never in use at the same time share a slot.
-10. Let a function that returns a small struct of numbers, such as an `i32?`, return the numbers.
+9. Turn multiplication by a constant into shifts and additions.
+10. Clean again, work each value out where it is first used ([`sink.indy`](../selfhost/sink.indy)), and let locals that are never in use at the same time share a slot.
+11. Let a function that returns a small struct of numbers, such as an `i32?`, return the numbers.
 
 [`tail_calls.indy`](../selfhost/tail_calls.indy) then makes `return_call`s, and [`unused_types.indy`](../selfhost/unused_types.indy) drops the types nothing names.
 

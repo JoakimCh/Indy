@@ -1,0 +1,114 @@
+# A loop that looks for something, and then code that asks how it ended. The
+# jump out of the loop knows, and goes straight to the answer.
+memory 1
+
+fn at(k: i32) -> i32 => load_i32(256 + k * 4)
+
+fn find(x, n: i32) -> i32
+  mut k = 0
+  while k < n and at(k) != x
+    k += 1
+  if k < n
+    return k
+  -1
+
+# The same, from a place that is not known.
+fn find_from(x, from, n: i32) -> i32
+  mut k = i32(load_u8(from))
+  while k < n and at(k) != x
+    k += 1
+  if k >= n
+    return -1
+  k
+
+# What was asked is read again, after something has changed it.
+fn changed(x, n: i32) -> i32
+  mut k = 0
+  while k < n
+    if at(k) == x
+      store_i32(256 + k * 4, 0)
+      break
+    k += 1
+  if k < n and at(k) == x then 100 + k else k
+
+# The loop asks for the next pass, not for its end.
+fn next_pass(n: i32) -> i32
+  mut k = n, turns = 0
+  while true
+    k += at(k & 3)
+    turns += 1
+    if k >= 50
+      break
+  if k < 50 then -turns else turns
+
+fn next_pass_down(n: i32) -> i32
+  mut k = n
+  while true
+    k -= at(k & 3)
+    if not (k > 0)
+      break
+  if k > 0
+    store_i32(0, k)
+    return 1000 + k
+  k
+
+# The name moves on after it was asked.
+fn moves_on(n: i32) -> i32
+  mut k = 0
+  while true
+    if k >= n
+      break
+    k += 1
+    if at(k) == 13
+      break
+  if k >= n then k * 10 else k
+
+fn by_another_name(x, n: i32) -> i32
+  mut k = 0
+  while k < n and at(k) != x
+    k += 1
+  let found = k
+  k = 7
+  if found < n
+    return found * 10 + k
+  found * 100 + k
+
+# What an earlier test found is not so any more at the second way out.
+fn overwritten(x, n: i32) -> i32
+  mut k = 0
+  while k < n
+    if at(k) == x
+      break
+    store_i32(256 + k * 4, x)
+    if k == 1
+      break
+    k += 1
+  if at(k) == x
+    store_i32(128, k)
+    return k
+  -k - 10
+
+# The names trade places before the question.
+fn traded(from, to: i32) -> i32
+  mut a = i32(load_u8(from)), b = to
+  while a < b
+    a += 2
+  let was = a
+  a = b
+  b = was
+  if a < b
+    store_i32(128, a)
+    return 1
+  2
+
+export fn main()
+  for i in 0..8
+    store_i32(256 + i * 4, [5, 8, 13, 3, 21, 13, 1, 2][i])
+    store_u8(i, u32(i))
+  for x in [5, 13, 2, 99]
+    print("\{x}: \{find(x, 8)} \{find(x, 2)} \{find(x, 0)} \{find_from(x, 3, 8)} \{find_from(x, 7, 5)} \{by_another_name(x, 8)}")
+  print("\{next_pass(0)} \{next_pass(49)} \{next_pass(90)} \{next_pass_down(30)} \{next_pass_down(1)}")
+  print("\{moves_on(0)} \{moves_on(1)} \{moves_on(2)} \{moves_on(8)}")
+  print("\{traded(3, 8)} \{traded(4, 8)}")
+  print("\{changed(21, 8)} \{changed(21, 8)} \{changed(8, 1)}")
+  print("\{overwritten(77, 5)} \{overwritten(77, 5)}")
