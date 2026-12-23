@@ -294,7 +294,7 @@ fn emit_member(expr: Node, t: Type, env: Env, st: St)
       Var(v)
         push_global_get(v, expr.span, st)
         unbox_tuple(t, st)
-      Func(f) => emit_function_value(f, t, st)
+      Func(f) => emit_function_value(expr.fn_instance ?? f, t, st)
       _ => pass
     return
   let obj_t = env.type_of(object)

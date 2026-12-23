@@ -1,0 +1,33 @@
+# What a plain name can do, a name reached through its module can too:
+# copies with changes, types given, generic functions as values, patterns.
+import geo
+
+module inner
+  pub struct P[T]
+    a: T
+    b: T
+
+fn main()
+  let p = geo.Cfg("a", 1)
+  let q = geo.Cfg(..p, size: 3)
+  print([p, q, geo.Cfg(..p)])
+  print(geo.Box(..geo.Box(5), item: 7))
+  print(geo.Box[i64](8).item + i64.MAX - 9)
+  let m = geo.Many[string]()
+  m.items.push("x")
+  print(m)
+  print([1, 2].to_list().map(geo.twice))
+  let f: fn(i32, string) -> (string, i32) = geo.swap
+  print(f(1, "z"))
+  let g = geo.twice[i64]
+  print(g(1))
+  print(geo.twice[geo.Cfg](p).len)
+  let h = geo.twice[geo.Cfg]
+  print(h(q))
+  let geo.Cfg(name, size) = q
+  print(name + str(size))
+  for geo.Cfg(n, s) in [p, q]
+    print("\{n} \{s}")
+  for i, inner.P(a, (b, _)) in [inner.P((0, 0), (1, 2))]
+    print("\{i} \{a} \{b}")
+  print([p, q].map(fn(geo.Cfg(_, s)) => s * 2))

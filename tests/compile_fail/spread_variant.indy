@@ -1,0 +1,11 @@
+struct P
+  x: i32
+
+fn f(a: i32) -> i32 => a
+
+module m
+  pub enum E
+    X(n: i32)
+
+fn main()
+  print(m.E.X(..1))

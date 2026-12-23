@@ -1,0 +1,17 @@
+pub struct Cfg
+  name: string
+  size: i32
+
+pub struct Box[T]
+  item: T
+  tags: List[string] = []
+
+pub struct Many[T]
+  items: List[T] = []
+
+pub enum E
+  X(n: i32)
+
+pub fn twice[T](x: T) -> List[T] => [x, x]
+
+pub fn swap[A, B](a: A, b: B) -> (B, A) => (b, a)

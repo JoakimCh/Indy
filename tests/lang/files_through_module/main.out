@@ -1,0 +1,14 @@
+[Cfg(name: a, size: 1), Cfg(name: a, size: 3), Cfg(name: a, size: 1)]
+Box(item: 7, tags: [])
+9223372036854775806
+Many(items: [x])
+[[1, 1], [2, 2]]
+(z, 1)
+[1, 1]
+2
+[Cfg(name: a, size: 3), Cfg(name: a, size: 3)]
+a3
+a 1
+a 3
+0 (0, 0) 1
+[2, 6]

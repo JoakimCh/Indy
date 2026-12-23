@@ -490,6 +490,8 @@ pub fn function_value_type(f: FuncInfo, name: string, span: Span) -> Type
 pub fn type_from_expr(e: Node) -> ast.Type?
   if e.kind == K.Ident
     return ast.Type.Named(e.name, [], e.span)
+  if e.kind == K.Member and e.object().kind == K.Ident
+    return ast.Type.Named("\{e.object().name}.\{e.name}", [], e.object().span)
   if e.kind == K.Index and e.object().kind == K.Ident
     let arg = type_from_expr(e.index()) else return null
     return ast.Type.Named(e.object().name, [arg], e.span)

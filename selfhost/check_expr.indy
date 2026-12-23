@@ -105,6 +105,15 @@ fn called_signature(f: FuncInfo, receiver: string) -> string
   "fn \{if receiver.len > 0 then receiver + "." else ""}\{if receiver.len > 0 then short.strip_prefix("string_") else short}(\{parts.join(", ")})\{if ret == Type.Void then "" else " -> " + type_name(ret)}"
 
 # A function as it was called, with its types filled in.
+# Whether e names a generic function: largest, or geo.largest.
+fn Env.names_generic(self, e: Node) -> bool
+  mut hit = Hit.NoHit
+  if e.kind == K.Ident
+    hit = self.lookup(e.name)
+  elif e.kind == K.Member and e.object().kind == K.Ident and let m = self.module_named(e.object().name)
+    hit = visible_member(m, e.name, self.ctx, e.span)
+  if let Func(f) = hit then f.generic and f.builtin.len == 0 else false
+
 fn Env.instantiate_call(self, template: FuncInfo, expr: Node, expected: Type?, receiver: Node?) -> FuncInfo
   let ctx = self.ctx
   let arg_type = fn(i: i32, hint: Type?) -> Type
@@ -114,9 +123,8 @@ fn Env.instantiate_call(self, template: FuncInfo, expr: Node, expected: Type?, r
   # A generic function passed as a value takes its types from the
   # parameter, like a lambda does: xs.reduce(0.0, largest).
   for a in expr.list
-    if a.kind == K.Ident and a.type_args == null
-      if let Func(f) = self.lookup(a.name) and f.generic and f.builtin.len == 0
-        a.generic_value = true
+    if a.type_args == null and self.names_generic(a)
+      a.generic_value = true
   let receiver_type: Type? = if let r = receiver then self.type_of(r) else null
   let bindings = infer_type_args(ctx.template_of(template), expr.list, expr.type_args, receiver_type, expr.span, ctx, arg_type, is_plain_literal, expected)
   if let method = template.method_template
@@ -488,6 +496,12 @@ fn Env.call_of_index(self, expr: Node, written: List[ast.Type]) -> Target
   self.resolve_call(expr)
 
 fn Env.resolve_call(self, expr: Node) -> Target
+  let target = self.target_of(expr)
+  if not (target is Construct) and expr.list.len > 0 and expr.list[0].kind == K.SpreadArg
+    err("..value copies a struct: write Type(..value, field: new value)", expr.list[0].span)
+  target
+
+fn Env.target_of(self, expr: Node) -> Target
   let ctx = self.ctx
   let callee = expr.callee()
   mut hit = Hit.NoHit
@@ -617,6 +631,11 @@ fn Env.resolve_call(self, expr: Node) -> Target
       let n = make(K.StructNew, expr.span)
       n.name = name
       n.list = expr.list
+      n.type_args = expr.type_args
+      if n.list.len > 0 and n.list[0].kind == K.SpreadArg
+        n.a = n.list[0].a
+        n.span2 = n.list[0].span
+        n.list = n.list[1..]
       return Target.Construct(n)
     Local
       let t = self.types[callee.name]
@@ -1359,7 +1378,12 @@ fn Env.check_member(self, expr: Node, expected: Type?) -> Type
         no_member(m, expr.name, ctx, expr.span)
       Const(c) => return c.ty
       Var(v) => return v.ty
-      Func(f) => return function_value_type(f, "\{m.name}.\{expr.name}", expr.span)
+      Func(f)
+        if f.generic and f.builtin.len == 0
+          let inst = generic_function_value(f, expr, ctx, expected)
+          expr.fn_instance = inst
+          return function_value_type(inst, expr.name, expr.span)
+        return function_value_type(f, "\{m.name}.\{expr.name}", expr.span)
       _ => pass
     err("'\{m.name}.\{expr.name}' is a type, not a value", expr.span)
   let obj_t = self.type_of(obj)
@@ -1425,11 +1449,10 @@ pub fn check_condition(t: Type, what: string, span: Span)
 fn Env.check_index_expr(self, expr: Node, expected: Type?) -> Type
   let ctx = self.ctx
   let obj = expr.object()
-  if obj.kind == K.Ident and obj.type_args == null and let as_type = type_from_expr(expr.index())
-    # largest[Point]: a type given to a generic function, not an index.
-    if let Func(f) = self.lookup(obj.name) and f.generic
-      index_to_type_args(expr, as_type)
-      return self.type_of(expr, expected)
+  # largest[Point]: a type given to a generic function, not an index.
+  if obj.type_args == null and self.names_generic(obj) and let as_type = type_from_expr(expr.index())
+    index_to_type_args(expr, as_type)
+    return self.type_of(expr, expected)
   let obj_t = self.type_of(obj)
   if is_nullable(obj_t) or option_arg(obj_t, ctx) != null
     err("index through nullable requires if let or ??. Unwrap it or provide a fallback before indexing.", expr.span)

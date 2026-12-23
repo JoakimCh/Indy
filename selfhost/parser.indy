@@ -820,8 +820,10 @@ fn struct_new(name: string, args: List[Expr], type_args: List[Type]?, s: Span) -
 
 # f(..x) is not a call: only a struct's name takes a value to copy.
 fn Parser.call(self, callee: Expr, args: List[Expr], type_args: List[Type]?, s: Span) -> Expr?
-  for a in args
-    if let Expr.SpreadArg(_, at) = a
+  # geo.Point(..p, x: 1): the checker sees whether geo is a module.
+  let in_module = if let Expr.Member(Expr.Ident(_, _, _), name, _) = callee then looks_like_type_name(name) else false
+  for i, a in args
+    if let Expr.SpreadArg(_, at) = a and (i > 0 or not in_module)
       return self.fail_span("..value copies a struct: write Type(..value, field: new value)", at)
   # A call of a method is where the method's name is: a long chain has many.
   let at = if let Expr.Member(_, _, name_at) = callee then name_at else s
@@ -1804,9 +1806,14 @@ fn let_binds(p: LetPattern, name: string) -> bool
 
 fn is_let_name(p: LetPattern) -> bool => p is Name
 
-# Whether a let or for pattern starts here: (a, b) or Point(x, y).
+# Whether a let or for pattern starts here: (a, b), Point(x, y) or
+# geo.Point(x, y).
 fn Parser.at_let_pattern(self) -> bool
-  self.at(Kind.LPAREN) or (self.at(Kind.IDENT) and self.next_is(Kind.LPAREN) and looks_like_type_name(self.name(self.pos)))
+  self.at(Kind.LPAREN) or (self.at(Kind.IDENT) and self.next_is(Kind.LPAREN) and looks_like_type_name(self.name(self.pos))) or self.at_struct_in_module()
+
+fn Parser.at_struct_in_module(self) -> bool
+  let k = self.pos
+  self.at(Kind.IDENT) and self.next_is(Kind.DOT) and self.kind(k + 2) == Kind.IDENT and self.kind(k + 3) == Kind.LPAREN and looks_like_type_name(self.name(k + 2))
 
 fn Parser.parse_let_pattern(self) -> LetPattern?
   self.deeper(self.pos)?
@@ -1819,6 +1826,9 @@ fn Parser.parse_let_pattern(self) -> LetPattern?
     if parts.len < 2
       return self.fail_at("a tuple pattern has two or more parts", start)
     result = LetPattern.Tuple(parts, start)
+  elif self.at_struct_in_module()
+    self.pos += 3
+    result = LetPattern.Struct("\{self.name(start)}.\{self.name(start + 2)}", self.let_parts()?, start)
   else
     let name = self.expect(Kind.IDENT, "expected a name")?
     if self.at(Kind.LPAREN) and looks_like_type_name(self.name(name))
