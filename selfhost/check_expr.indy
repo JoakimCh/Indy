@@ -104,7 +104,6 @@ fn called_signature(f: FuncInfo, receiver: string) -> string
   let ret = f.ret ?? Type.Void
   "fn \{if receiver.len > 0 then receiver + "." else ""}\{if receiver.len > 0 then short.strip_prefix("string_") else short}(\{parts.join(", ")})\{if ret == Type.Void then "" else " -> " + type_name(ret)}"
 
-# A function as it was called, with its types filled in.
 # Whether e names a generic function: largest, or geo.largest.
 fn Env.names_generic(self, e: Node) -> bool
   mut hit = Hit.NoHit
@@ -114,6 +113,7 @@ fn Env.names_generic(self, e: Node) -> bool
     hit = visible_member(m, e.name, self.ctx, e.span)
   if let Func(f) = hit then f.generic and f.builtin.len == 0 else false
 
+# A function as it was called, with its types filled in.
 fn Env.instantiate_call(self, template: FuncInfo, expr: Node, expected: Type?, receiver: Node?) -> FuncInfo
   let ctx = self.ctx
   let arg_type = fn(i: i32, hint: Type?) -> Type
@@ -946,6 +946,8 @@ pub fn no_field(name: string, t: Type, ctx: Ctx) -> string
     if name in type_field_names(inner, ctx) or name in member_names(inner, ctx)
       return "\{type_name(t)} might be missing; reach .\{name} with if let or ?? first"
     return "no field '\{name}' on \{type_name(t)}, which might be missing: take the value out with if let or ?? first"
+  if hint.len == 0
+    hint = missing_hint(t)
   if hint.len == 0 and enum_of(t, ctx) != null
     hint = "; what a variant holds is reached by a match, or if let Name(x) = value"
   if hint.len == 0 and let Struct(s) = t
@@ -1443,7 +1445,7 @@ pub fn check_condition(t: Type, what: string, span: Span)
     Nullable(_) => "; compare it, as in x != null, or take the value out with if let"
     Str, Array(_, _) => "; compare its length, as in x.len > 0"
     Struct(name) if name.starts_with("$std.Option[") => "; compare it, as in x != null, or take the value out with if let"
-    _ => if is_numeric(t) then "; compare it, as in x != 0" else ""
+    _ => if is_numeric(t) then "; compare it, as in x != 0" else missing_hint(t)
   err("\{what} condition must be bool, got \{type_name(t)}\{hint}", span)
 
 fn Env.check_index_expr(self, expr: Node, expected: Type?) -> Type

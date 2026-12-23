@@ -1,0 +1,5 @@
+fn two() -> Result[(i32, i32), string] => Ok((1, 2))
+
+fn main()
+  let (a, b) = two()
+  print(a)

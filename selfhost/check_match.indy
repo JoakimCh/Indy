@@ -717,7 +717,7 @@ pub fn Env.block_type(self, block: Node, expected: Type?) -> Type
 pub fn not_a_tuple(s: Node, t: Type)
   let names = s.names ?? []
   let what = if s.flag2 then "for " elif s.init().name.starts_with("arg.") then "" else "let "
-  let map_hint = if s.over_map and names.len == 2 then "; a loop over a Map gives its keys, and for \{names.join(", ")} in ... gives each key with its value" elif s.flag2 and names.len == 2 then "; for \{names[0]}, \{names[1]} in ... gives each value with its index before it" else ""
+  let map_hint = if s.over_map and names.len == 2 then "; a loop over a Map gives its keys, and for \{names.join(", ")} in ... gives each key with its value" elif s.flag2 and names.len == 2 then "; for \{names[0]}, \{names[1]} in ... gives each value with its index before it" else missing_hint(t)
   err("\{what}(\{names.join(", ")}) needs a tuple of \{names.len} values, got \{type_name(t)}\{map_hint}", s.init().span)
 
 # Gives the names of a let their types.
@@ -1053,6 +1053,16 @@ pub fn Env.check_index(self, index: Node)
 
 # ---- lambdas ----
 
+# The struct that fn(P(a, b)) => ... names in its pattern, if P alone says
+# which: the lets that take the parameter apart come first.
+fn pattern_struct(lambda, p: Node, ctx: Ctx) -> ast.Type?
+  let body = lambda.b ?? lambda.expr()
+  for s in body.list
+    if s.kind == K.Let and let init = s.a and init.kind == K.FieldAt and init.object().name == p.name
+      if let def = ctx.structs.find(ctx.with_module(init.text)) and def.type_params.len == 0
+        return Some(ast.Type.Named(init.text, [], init.span))
+  null
+
 # The types a lambda's parameters and result have, from what it says and
 # what is expected.
 pub fn Env.lambda_type(self, expr: Node, expected: Type?) -> Type
@@ -1076,6 +1086,9 @@ pub fn Env.lambda_type(self, expr: Node, expected: Type?) -> Type
       types.push(t)
     elif let w = want
       types.push(w[i])
+    elif let named = pattern_struct(expr, p, ctx)
+      p.ty = Some(named)
+      types.push(ctx.resolve(named))
     else
       if p.name.starts_with("$")
         err(".name alone stands for fn(x) => x.name only where a function is wanted; here, write the lambda", span_or(p.span, expr.span))

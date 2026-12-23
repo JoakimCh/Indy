@@ -1,0 +1,5 @@
+fn two() -> (i32, i32)? => (1, 2)
+
+fn main()
+  mut a = 1, b = 2
+  (a, b) = two()

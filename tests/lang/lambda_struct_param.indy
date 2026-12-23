@@ -1,0 +1,25 @@
+# A lambda whose parameter is taken apart by a struct's name needs no type.
+struct P
+  a: i32
+  b: (i32, i32)
+
+struct Box[T]
+  v: T
+
+module geo
+  pub struct Q
+    c: i32
+
+fn main()
+  let f = fn(P(a, (b, c)), k: i32) => a + b * c + k
+  print(f(P(1, (2, 3)), 10))
+  let g = fn(geo.Q(c))
+    print(c)
+  g(geo.Q(3))
+  let _ = fn(P(_, _)) => 1
+  let h: fn(Box[i32]) -> i32 = fn(Box(v)) => v
+  print(h(Box(4)))
+  let far = fn(P(a, _)) -> bool
+    let big = 100
+    a > big
+  print([P(5, (0, 0)), P(500, (0, 0))].to_list().map(far))

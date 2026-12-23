@@ -1118,7 +1118,7 @@ fn emit_tuple_assign(stmt: Node, st: St, cx: Cx)
   let vt = st.ty(value, hint)
   let es = elements_of(vt)
   if kind_name(vt) != "tuple" or es.len != targets.len
-    err("assigning \{targets.len} places needs a tuple of \{targets.len} values, got \{type_name(vt)}", value.span)
+    err("assigning \{targets.len} places needs a tuple of \{targets.len} values, got \{type_name(vt)}\{missing_hint(vt)}", value.span)
   for i, t in types
     if let x = t and not is_assignable(es[i], x)
       # A T for a T? is converted on its own.

@@ -1,0 +1,5 @@
+fn two() -> Result[List[i32], string] => Ok([1].to_list())
+
+fn main()
+  for x in two()
+    print(x)

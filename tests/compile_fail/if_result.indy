@@ -1,0 +1,5 @@
+fn ok() -> Result[bool, string] => Ok(true)
+
+fn main()
+  if ok()
+    print(1)

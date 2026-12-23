@@ -1,7 +1,7 @@
 # Wasm for loops: while, for over ranges, arrays, slices, strings, Lists,
 # Maps and Sets, with unrolling.
 from ast import Span
-from types import Type, type_name, conversion_hint, is_linear_view, storage_stride, storage_value_type
+from types import Type, type_name, conversion_hint, missing_hint, is_linear_view, storage_stride, storage_value_type
 from node import Node, K, make
 from ctx import Ctx, err
 from check import enum_of, index_method, option_arg, no_value_hint
@@ -959,7 +959,7 @@ pub fn emit_for_each(stmt: Node, st: St, cx: Cx)
       element = storage_value_type(s)
     Str => is_text = true
     Array(e, _) => element = e
-    _ => err("for-in expects an array, slice, string, List, Map or Set, got \{type_name(iter_t)}\{if iter_t == Type.Void then no_value_hint(iter) else ""}", iter.span)
+    _ => err("for-in expects an array, slice, string, List, Map or Set, got \{type_name(iter_t)}\{if iter_t == Type.Void then no_value_hint(iter) else missing_hint(iter_t)}", iter.span)
   let slice = storage.len > 0
   # A loop over a const table reads the table itself, which it cannot change.
   mut table_gid = ""
