@@ -94,14 +94,14 @@ fn reserved(name: string) -> bool => name in ["global", "env"]
 
 fn parent_dir(file: string) -> string
   let i = file.find_last("/")
-  if i <= 0 then "" else file[0..i]
+  if i < 0 then "" elif i == 0 then "/" else file[..i]
 
 fn base_name(file: string) -> string
   let i = file.find_last("/")
   if i < 0 then file else file[i + 1..]
 
 fn join_path(dir, file: string) -> string
-  if dir.len > 0 then dir + "/" + file else file
+  if dir == "" or dir.ends_with("/") then dir + file else dir + "/" + file
 
 fn first_line() -> Span => span_of(1, 1, 1)
 

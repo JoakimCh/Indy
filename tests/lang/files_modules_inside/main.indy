@@ -1,0 +1,33 @@
+# A module block in the entry file next to an imported file. Each has names
+# that the other has too, and the file has a global function, a method and a
+# struct that the block's names must not touch.
+import tools
+from tools import Box
+
+module inner
+  pub fn area(n: i32) -> i32 => twice(n) + 1
+
+  fn twice(n: i32) -> i32 => n * 20
+
+  pub struct Pair
+    a, b: i32
+
+  pub fn Pair.sum(self) -> i32 => self.a + self.b
+
+  pub const SIZE = 5
+
+  pub mut count = 0
+
+  pub fn bump()
+    count += SIZE
+
+fn area(n: i32) -> i32 => -n
+
+fn main()
+  print("\{area(3)} \{inner.area(3)} \{tools.area(3)}")
+  inner.bump()
+  tools.bump()
+  tools.bump()
+  print("\{inner.count} \{tools.count} \{inner.SIZE} \{tools.SIZE}")
+  print("\{inner.Pair(1, 2).sum()} \{tools.Pair(3, 4).sum()} \{Box(tools.Pair(5, 6)).total()}")
+  print("\{everywhere(4)} \{SECOND}")

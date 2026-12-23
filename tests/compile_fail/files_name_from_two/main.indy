@@ -1,0 +1,5 @@
+from one import f
+from two import f
+
+fn main()
+  print(f())

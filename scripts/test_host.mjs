@@ -248,5 +248,23 @@ export fn index(i: i32) -> i32
   }
 }
 
+// A program's own files, wherever the host says they are.
+for (const dir of ["", "/", "src/", "/a/b/"]) {
+  const files = { [`${dir}main.indy`]: "import one\n\nfn main()\n  print(one.f())\n", [`${dir}one.indy`]: "import two\n\npub fn f() -> i32 => two.g()\n", [`${dir}two.indy`]: "pub fn g() -> i32 => 7\n" };
+  const readFile = (path) => {
+    if (!(path in files)) throw new Error(`no ${path}`);
+    return files[path];
+  };
+  const main = `${dir}main.indy`;
+  let output = "";
+  try {
+    const { bytes, neededEnv } = compile(files[main], { file: main, readFile });
+    runMain(await instantiateIndy(bytes, (line) => (output += line), neededEnv));
+  } catch (error) {
+    output = error.message;
+  }
+  assert(`imports next to ${main}`, output === "7", output);
+}
+
 console.log(failed ? `\n${failed} failed` : "\nall host tests passed");
 process.exit(failed ? 1 : 0);

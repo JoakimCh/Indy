@@ -102,7 +102,19 @@ class View {
     if (inside && this.top.has(`${inside}.${word}`)) return id(this.uri, `${inside}.${word}`);
     if (this.top.has(word)) return id(this.uri, word);
     const im = this.imports.find((i) => i.names.includes(word)) ?? this.imports.find((i) => i.all && others(i.uri)?.top.get(word)?.pub);
-    return im && others(im.uri)?.top.has(word) ? id(im.uri, word) : null;
+    if (im && others(im.uri)?.top.has(word)) return id(im.uri, word);
+    // A global is there in every file of the program.
+    const home = this.uses?.around(this.uri, true).find((v) => v.isGlobal(word));
+    return home ? id(home.uri, word) : null;
+  }
+
+  /** Whether a top-level name here is declared global, alone or in a block. */
+  isGlobal(name) {
+    const s = this.top.get(name);
+    if (!s) return false;
+    let at = s.line - 1;
+    while (at > 0 && /^(\s|#|$)/.test(this.lines[at])) at--;
+    return /^global\b/.test(this.lines[at]);
   }
 
   /** What a name after a dot is looked up by: "?" when that is no name, null for global.score. */
@@ -239,8 +251,9 @@ class Uses {
 
   /** Every place a top-level name is written. */
   ofTopLevel(target, word) {
-    const [uri] = target.split(" ");
-    return this.around(uri, false).filter((v) => v.uri === uri || v.importOf(uri).length).flatMap((v) => {
+    const [uri, name] = target.split(" ");
+    const files = this.view(uri)?.isGlobal(name) ? this.around(uri, true) : this.around(uri, false).filter((v) => v.uri === uri || v.importOf(uri).length);
+    return files.flatMap((v) => {
       const tokens = v.tokens(word);
       if (!tokens.length) return [];
       const local = v.localSpots(word);
