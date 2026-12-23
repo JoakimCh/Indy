@@ -1,0 +1,36 @@
+# A match in a lambda whose arms are only a name from around the lambda.
+enum Shape
+  Dot(at: i32)
+  Line(from: i32, to: i32)
+  Empty
+
+fn start(s: Shape, other: i32) -> i32
+  let go = fn() -> i32
+    match s
+      Dot(at) if at == 1 => other
+      Dot(at), Line(_, at) => at
+      Empty => other
+  go()
+
+fn main()
+  let n = 3, first = 5, second = "b"
+  print([start(Shape.Dot(1), 7), start(Shape.Line(1, 2), 7), start(Shape.Empty, 8)])
+  let a = fn() => match n
+    3 => first
+    _ => 0
+  let b = fn(k: i32) => match k
+    0 => "none"
+    _ => second
+  let twice = fn(x: i32) => x * 2
+  let c = fn(k: i32) -> fn(i32) -> i32 => match k
+    0 => twice
+    _ => fn(x) => x + first
+  print("\{a()} \{b(0)} \{b(1)} \{c(0)(4)} \{c(1)(4)}")
+  let maybe: i32? = null
+  let d = fn() -> i32 => if let m = maybe then m else first
+  let e = fn() -> i32
+    if let m = maybe
+      m
+    else
+      first
+  print(d() + e())

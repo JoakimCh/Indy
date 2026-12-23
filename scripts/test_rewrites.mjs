@@ -13,14 +13,18 @@
  *   node scripts/test_rewrites.mjs            every way, in one of the three builds
  *   node scripts/test_rewrites.mjs --all      every way, in every build
  *   node scripts/test_rewrites.mjs --only lists --way module --show
+ *   node scripts/test_rewrites.mjs --seeds 200 --start 5000
+ *                                             the fuzzers' programs instead
  */
 import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { compile, instantiateIndy, runMain } from "../src/indy.js";
+import { Program } from "./fuzz_program.mjs";
+import { structProgram } from "./fuzz_structs.mjs";
 
-const { values: options } = parseArgs({ options: { all: { type: "boolean" }, only: { type: "string" }, way: { type: "string" }, show: { type: "boolean" } } });
+const { values: options } = parseArgs({ options: { all: { type: "boolean" }, only: { type: "string" }, way: { type: "string" }, show: { type: "boolean" }, seeds: { type: "string" }, start: { type: "string", default: "1" } } });
 const dir = join(dirname(fileURLToPath(import.meta.url)), "../tests/lang");
 const BUILDS = [true, "size", false];
 
@@ -128,9 +132,16 @@ async function outcome({ source, other }, optimize) {
 let checked = 0;
 let refused = 0;
 let failed = 0;
-const files = readdirSync(dir).filter((f) => f.endsWith(".indy") && (!options.only || f.includes(options.only)));
+const files = options.seeds
+  ? Array.from({ length: Number(options.seeds) }, (_, i) => `seed ${Number(options.start) + i}`)
+  : readdirSync(dir).filter((f) => f.endsWith(".indy") && (!options.only || f.includes(options.only)));
+const sourceOf = (file) => {
+  if (!options.seeds) return readFileSync(join(dir, file), "utf8");
+  const seed = Number(file.split(" ")[1]);
+  return seed % 2 ? new Program(seed).build().indy : structProgram(seed);
+};
 for (const [i, file] of files.entries()) {
-  const source = readFileSync(join(dir, file), "utf8");
+  const source = sourceOf(file);
   if (/"""|^import |^from /m.test(source)) continue;
   const ways = Object.keys(WAYS).filter((way) => !options.way || way === options.way);
   for (const [j, way] of ways.entries()) {

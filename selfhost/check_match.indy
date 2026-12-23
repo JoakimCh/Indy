@@ -1229,7 +1229,7 @@ fn FreeWalk.stmt(self, s: Node, scope: Set[string])
       inner.add(s.name)
       self.block(s.right().list, inner)
       if let e = s.c
-        self.any(e, scope)
+        self.walk(e, scope)
     Match
       self.walk(s.subject(), scope)
       for arm in s.list
@@ -1247,12 +1247,9 @@ fn FreeWalk.arm(self, arm: Node, scope: Set[string])
       for b in pattern_names(l.list[0].list[0])
         inner.add(b)
   if let body = arm.c
-    if body.kind == K.Block
-      self.block(body.list, inner)
-    else
-      self.any(body, inner)
+    self.walk(body, inner)
   elif let value = arm.b
-    self.any(value, inner)
+    self.walk(value, inner)
 
 fn FreeWalk.opt(self, n: Node?, scope: Set[string])
   if let x = n
