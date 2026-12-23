@@ -994,9 +994,8 @@ pub fn emit_view_load(view_t: Type, body: Code, offset: i32)
     err("bad memory view \{type_name(view_t)}", 0)
   body.mem(op, offset, align, memory_of(view_t))
 
-pub fn emit_view_store_at(view_t: Type, addr, value: i32, body: Code, offset: i32)
-  body.get(addr)
-  body.get(value)
+# Stores the value on the stack at the address under it.
+pub fn emit_view_store_at(view_t: Type, body: Code, offset: i32)
   let (op, align) = store_op(storage_of(view_t))
   if op.len == 0
     err("bad memory view \{type_name(view_t)}", 0)

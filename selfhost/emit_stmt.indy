@@ -263,31 +263,34 @@ pub fn Place.load(self, st: St)
       body.get(self.obj)
       body.field("struct.get", self.type_idx, self.field)
 
-pub fn Place.store(self, val: i32, st: St)
+# What a store to the place needs under the value: pushed before the load,
+# so that the value needs no local.
+pub fn Place.address(self, st: St)
   let body = st.body
   match self.kind
-    Global
-      body.get(val)
-      if let v = self.var
-        body.global_set(v.gid)
-    Local
-      body.get(val)
-      body.set(self.index)
-    Boxed
-      body.get(self.index)
-      body.get(val)
-      body.field("struct.set", self.type_idx, 0)
-    Part => st.set_part(self.index, self.view, self.field, val)
-    View => emit_view_store_at(self.view, self.obj, val, body, self.offset)
+    Boxed => body.get(self.index)
+    View, Field => body.get(self.obj)
     ArrayItem
       body.get(self.obj)
       body.get(self.idx)
-      body.get(val)
-      body.typed("array.set", self.type_idx)
-    Field
-      body.get(self.obj)
-      body.get(val)
-      body.field("struct.set", self.type_idx, self.field)
+    _ => pass
+
+# Stores the value on the stack, over what address pushed.
+pub fn Place.store(self, st: St)
+  let body = st.body
+  match self.kind
+    Global
+      if let v = self.var
+        body.global_set(v.gid)
+    Local => body.set(self.index)
+    Boxed => body.field("struct.set", self.type_idx, 0)
+    Part
+      let val = st.add_local("$upd\{st.locals.len}", self.ty, true, 0)
+      body.set(val)
+      st.set_part(self.index, self.view, self.field, val)
+    View => emit_view_store_at(self.view, body, self.offset)
+    ArrayItem => body.typed("array.set", self.type_idx)
+    Field => body.field("struct.set", self.type_idx, self.field)
 
 # m[k] += v on a struct is m.set(k, m.get(k) + v), with m and k worked out
 # once and kept in locals.
@@ -392,6 +395,7 @@ pub fn emit_update(stmt: Node, env: Env, st: St)
     let rt = env.type_of(value, pt)
     if not type_equals(rt, pt)
       err("\{stmt.op} type mismatch: \{type_name(pt)} and \{type_name(rt)}\{conversion_hint(rt, pt)}", stmt.span)
+  place.address(st)
   place.load(st)
   if steps
     if is_wide(pt)
@@ -410,9 +414,7 @@ pub fn emit_update(stmt: Node, env: Env, st: St)
     body.push(float_remainder(pt))
   else
     body.op(number_op(bin, pt))
-  let val = st.add_local("$upd\{st.locals.len}", pt, true, 0)
-  body.set(val)
-  place.store(val, st)
+  place.store(st)
 
 # Emits a statement, and marks its instructions with its line, so a panic
 # or trap can say where it happened. The library's own lines are not

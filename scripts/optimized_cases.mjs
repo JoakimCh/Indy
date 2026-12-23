@@ -321,6 +321,20 @@ export fn run(from, n: i32) -> i32
     times: { "i32.const 7": 0 },
   },
   {
+    name: "an update of a view",
+    source: `memory 1
+
+export fn run(p, n: i32)
+  let v = view_u32(1024)
+  let at = p * 3
+  if v[at] == 0
+    store_i32(4, 1)
+  v[at] += u32(n)`,
+    gone: ["local.set"],
+    // The address is worked out once, and kept in one local.
+    times: { "local.tee": 1, "i32.mul": 0 },
+  },
+  {
     name: "a value that nothing reads",
     source: `export fn run(n: i32) -> i32
   let waste = n * n

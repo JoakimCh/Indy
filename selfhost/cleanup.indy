@@ -1267,7 +1267,9 @@ fn coalesce_locals(f: Func)
       k -= 1
     mut slot = r.local
     if r.start >= 0 and let slots = free.find(r.key) and slots.len > 0
-      slot = slots.remove(0)
+      # A copy of a local that ends here takes its slot: then it is no copy.
+      let from = if r.start > 0 and body[r.start - 1].op == OP_LOCAL_GET then slots.index_of(slot_of.get_or(body[r.start - 1].a, -1)) else -1
+      slot = slots.remove(max(from, 0))
     slot_of[r.local] = slot
     busy.push(Busy(r.end, slot, r.key))
   mut moved = false
@@ -1278,10 +1280,16 @@ fn coalesce_locals(f: Func)
     return
   let out = List[Ins]()
   for ins in body
-    if is_local(ins.op) and slot_of.has(ins.a)
-      out.push(ins.with_a(slot_of[ins.a]))
-    else
+    if not is_local(ins.op) or not slot_of.has(ins.a)
       out.push(ins)
+      continue
+    let to = slot_of[ins.a]
+    if ins.op != OP_LOCAL_GET and out.len > 0 and out.last().op == OP_LOCAL_GET and out.last().a == to
+      # x = x
+      if ins.op == OP_LOCAL_SET
+        out.pop()
+      continue
+    out.push(ins.with_a(to))
   f.body = out
   drop_unused_locals(f)
 
