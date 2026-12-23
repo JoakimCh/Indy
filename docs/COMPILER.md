@@ -112,7 +112,7 @@ Keep a small test for each bug they find.
 
 [`optimized_cases.mjs`](../scripts/optimized_cases.mjs) lists small programs with the instructions the optimizer must get rid of. An optimization that stops working still gives right answers, so only this notices. A new one gets a program there.
 
-[`test_capitals.mjs`](../scripts/test_capitals.mjs) gives the variables of the test programs a capital, which must not change the code. `TABLE[i]` parses as a new array of `TABLE`, and `F(x)` as a new struct, until the checker knows that the name is a variable or a function, so code that looks at the tree before that must allow for both.
+[`test_capitals.mjs`](../scripts/test_capitals.mjs) gives the variables of the test programs a capital, then their functions, and then a second name to their types (`type QPoint = Point`), none of which must change the code. `TABLE[i]` parses as a new array of `TABLE`, and `F(x)` as a new struct, until the checker knows that the name is a variable or a function, so code that looks at the tree before that must allow for both.
 
 #### Looking for bugs
 

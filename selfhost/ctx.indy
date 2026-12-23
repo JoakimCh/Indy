@@ -391,7 +391,12 @@ pub fn Ctx.lookup(self, name: string) -> Hit
 
 # The struct or enum that name is another name of in m: type V = Point.
 pub fn Ctx.alias_of(self, m: ModuleInfo, name: string) -> string?
-  if let full = m.aliases.find(name) and let Struct(s) = self.tables.aliases.find(full) ?? Type.Void then Some(s) else null
+  if let full = m.aliases.find(name) then self.aliased(full) else null
+
+fn Ctx.aliased(self, full: string) -> string?
+  match self.tables.aliases.find(full) ?? Type.Void
+    Struct(s), Enum(s) => s
+    _ => null
 
 # What the built-in called name goes by here: a program may have a function
 # or a variable of that name.
@@ -425,7 +430,7 @@ pub fn Ctx.with_module(self, name: string) -> string
 pub fn Ctx.pattern_type(self, name: string) -> string
   let full = self.with_module(name)
   let own = if name.contains(".") then Some(full) elif let m = self.current_mod() then m.aliases.find(name) else null
-  if let alias = own and let Struct(s) = self.tables.aliases.find(alias) ?? Type.Void then s else full
+  if let alias = own and let s = self.aliased(alias) then s else full
 
 # What visible_member did not find, as an error.
 pub fn no_member(mod: ModuleInfo, name: string, ctx: Ctx, span: Span)

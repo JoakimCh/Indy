@@ -2,7 +2,8 @@
  * A capital changes nothing. TABLE[i] is read as a type is, a new array of
  * TABLE, until TABLE is known to be a variable, so a part of the compiler that
  * looks at the syntax alone misses it. This gives the variables of every test
- * program a capital, and then its functions, and expects the same code.
+ * program a capital, and then its functions, and expects the same code. It
+ * also does so with a second name, type QPoint = Point, for each type.
  */
 import { readFileSync, readdirSync } from "node:fs";
 import { compile } from "../src/indy.js";
@@ -71,10 +72,14 @@ const functions = (src) => {
   for (const n of names) if (new RegExp(`\\.${n}\\b|\\b${n}(?:, \\w+)*:|(?:let|mut|for|by) \\(?(?:\\w+, )*${n}\\b|(?<!fn )\\b${n}\\[[A-Za-z]`).test(src)) names.delete(n);
   return names;
 };
+/** Those of its structs and enums. */
+const types = (src) => new Set([...src.matchAll(/^(?:pub )?(?:struct|enum) ([A-Z]\w*)$/gm)].map((m) => m[1]).filter((n) => !new RegExp(`\\.${n}\\b`).test(src)));
+/** The types declared as they were, with their new names as other names of them. */
+const aliased = (src, names) => [...names].reduce((s, n) => s.replace(new RegExp(`^((?:pub )?(?:struct|enum) )Q${n}$`, "m"), `$1${n}`) + `\ntype Q${n} = ${n}\n`, src);
 
 let compared = 0;
 const wrong = [];
-for (const file of readdirSync(DIR).filter((f) => f.endsWith(".indy"))) for (const kind of [variables, functions]) {
+for (const file of readdirSync(DIR).filter((f) => f.endsWith(".indy"))) for (const kind of [variables, functions, types]) {
   const src = readFileSync(new URL(file, DIR), "utf8");
   if (/^from |^import .*"\.|^module /m.test(src)) continue;
   const names = kind(src);
@@ -82,7 +87,8 @@ for (const file of readdirSync(DIR).filter((f) => f.endsWith(".indy"))) for (con
   // In a pattern a capital means a const or a variant, so such a name keeps its small letter.
   let seen;
   for (let tries = 0; names.size && tries < 12; tries++) {
-    const changed = mapNames(src, (word, label) => (names.has(word) && !label ? `Q${word}` : word));
+    const renamed = mapNames(src, (word, label) => (names.has(word) && !label ? `Q${word}` : word));
+    const changed = kind === types ? aliased(renamed, names) : renamed;
     seen = null;
     for (const optimize of [false, true]) {
       let want;

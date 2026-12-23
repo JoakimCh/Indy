@@ -4,6 +4,10 @@ enum Color
   Red
   Blue(x: i32)
 
+enum Dir
+  Up
+  Down
+
 struct Point
   a, b: i32
 
@@ -12,6 +16,7 @@ struct Box[T]
 
 type C = Color
 type V = Point
+type D = Dir
 type O = Option[i32]
 type IB = Box[i32]
 type Ages = Map[string, i32]
@@ -54,3 +59,5 @@ fn main()
   path.push(V(5, 5))
   print((path, path.total()))
   print("abcd".half())
+  let d = D.Down
+  print((d, d == Dir.Down, d is D.Up))
