@@ -1,0 +1,89 @@
+# A struct comes apart in a match, an if let and a while let, with a pattern
+# for each field.
+struct Point
+  x, y: i32
+
+struct Line
+  from, to: Point
+  name: string = ""
+
+struct Pair[A, B]
+  first: A
+  second: B
+
+enum Shape
+  Dot(Point)
+  Stroke(line: Line, width: f64)
+  Empty
+
+struct Kinds
+  text: string
+  real: f64
+  both: (i32, bool)
+  many: List[i32]
+  shape: Shape
+  maybe: Point?
+  big: i64
+
+fn where_is(p: Point) -> string => match p
+  Point(0, 0) => "origin"
+  Point(0, y) if y > 100 => "far up"
+  Point(0, y), Point(y, 0) => "axis \{y}"
+  Point(1..=9, 1..=9) => "near"
+  Point(x, _) if x < 0 => "left"
+  other => "at \{other.x},\{other.y}"
+
+fn slope(l: Line) -> string => match l
+  Line(Point(a, _), Point(b, _), "up") if a == b => "named up"
+  Line(Point(a, b), Point(c, d), _) if a == c => "vertical \{d - b}"
+  Line(Point(_, b), Point(_, d), name) => "\{name}\{d - b}"
+
+fn shape(s: Shape) -> string => match s
+  Dot(Point(0, 0)) => "zero"
+  Dot(Point(x, y)) => "dot \{x + y}"
+  Stroke(Line(from, Point(_, 0), _), w) => "falls from \{from.y}, \{w}"
+  Stroke(Line(_, _, name), _) => "stroke \{name}"
+  Empty => "empty"
+
+fn kinds(k: Kinds) -> string => match k
+  Kinds("a", r, (n, true), [first, ..], _, _, _) => "\{r} \{n} \{first}"
+  Kinds(_, _, _, _, Dot(Point(x, _)), Some(Point(_, y)), big) => "\{x} \{y} \{big}"
+  Kinds(text, _, pair, [], Empty, None, 5) => "\{text} \{pair.0}"
+  _ => "else"
+
+fn sum[A](p: Pair[A, Point], f: fn(A) -> i32) -> i32 => match p
+  Pair(a, Point(x, y)) => f(a) + x + y
+
+fn next(n: i32) -> Point? => if n > 0 then Point(n, n * 2) else null
+
+export fn main()
+  for p in [Point(0, 0), Point(0, 101), Point(0, 7), Point(8, 0), Point(3, 4), Point(-1, 5), Point(20, 30)]
+    print(where_is(p))
+  print(slope(Line(Point(1, 2), Point(1, 9), "up")))
+  print(slope(Line(Point(1, 2), Point(1, 9))))
+  print(slope(Line(Point(1, 2), Point(3, 9), "n")))
+  for s in [Shape.Dot(Point(0, 0)), Shape.Dot(Point(2, 5)), Shape.Stroke(Line(Point(1, 8), Point(2, 0)), 1.5), Shape.Stroke(Line(Point(1, 8), Point(2, 3), "s"), 1.5), Shape.Empty]
+    print(shape(s))
+  let k = Kinds("a", 2.5, (6, true), [9, 8], Shape.Empty, null, 5)
+  print(kinds(k))
+  print(kinds(Kinds(..k, text: "b", many: [])))
+  print(kinds(Kinds(..k, text: "b", shape: Shape.Dot(Point(4, 0)), maybe: Point(0, 3), big: 1 << 40)))
+  print(kinds(Kinds(..k, both: (6, false))))
+  print(sum(Pair("abc", Point(1, 2)), fn(s) => s.len))
+  if let Some(Point(x, y)) = next(3)
+    print(x * y)
+  mut n = 3
+  while let Some(Point(x, _)) = next(n)
+    print(x)
+    n -= 1
+  let Some(Point(_, y)) = next(5) else return
+  print(y)
+  let size = if let Point(0, h) = Point(0, 6) then h else -1
+  print(size)
+  let both = match (Point(1, 2), Point(1, 3))
+    (Point(a, _), Point(b, _)) if a != b => "apart"
+    (Point(_, a), Point(_, b)) => "\{a}\{b}"
+  print(both)
+  let l = [Point(1, 1), Point(2, 2)].to_list()
+  if let [Point(a, _), Point(_, b)] = l
+    print(a + b)

@@ -1,0 +1,8 @@
+struct Point
+  x, y: i32
+
+fn f(p: Point) -> i32 => match p
+  Point(0, y) => y
+
+fn main()
+  print(f(Point(1, 2)))

@@ -4,7 +4,7 @@
 # calls share (number builtins, parsing, mut arguments, indexes).
 from ast import Span, span_of, span_line, span_col, span_file
 from types import *
-from tables import VariantInfo
+from tables import StructInfo, VariantInfo
 from builtins import FuncInfo, ParamInfo
 from analyze import is_assignable
 from node import Node, K, make, shallow_copy
@@ -36,12 +36,12 @@ pub fn Env.check_match(self, node: Node) -> Type
   let subject_expr = node.subject()
   let subject = self.type_of(subject_expr)
   let is_enum = enum_of(subject, ctx) != null
-  let is_tuple = subject is Tuple
+  let is_tuple = subject is Tuple or plain_struct(subject, ctx) != null
   let arms = node.arms()
   if not is_enum and arms.len > 0 and arms[0].patterns().len > 0 and arms[0].patterns()[0].kind == K.PVariant and arms[0].patterns()[0].flag2
     err("if let expects an Option or a nullable value, got \{type_name(subject)}\{self.find_hint(subject_expr)}", subject_expr.span)
   if not node.membership and not matchable(subject) and not is_enum and not is_tuple and item_type(subject, ctx) == null
-    err("match works on integers, bool, string, enums, tuples, lists and arrays, not \{type_name(subject)}", subject_expr.span)
+    err("match works on integers, bool, string, enums, structs, tuples, lists and arrays, not \{type_name(subject)}", subject_expr.span)
   node.rtype = subject
   for arm in node.arms()
     for p in arm.patterns()
@@ -198,6 +198,10 @@ fn check_pattern(p: Node, subject: Type, ctx: Ctx, span: Span)
         err("is asks which variant an enum value is, not \{type_name(subject)}", span_or(p.span, span))
       if takes_const(p, subject, ctx, span)
         return
+      if let def = plain_struct(subject, ctx) and (p.names != null or def.is_called(p.name))
+        to_struct_pattern(p, def, ctx, span)
+        check_pattern(p, subject, ctx, span)
+        return
       if enum_of(subject, ctx) == null and p.names == null and not p.name.contains(".")
         # A plain name matches anything and names the value.
         if not starts_small(p.name) and p.name.at(0) != '_'
@@ -210,6 +214,11 @@ fn check_pattern(p: Node, subject: Type, ctx: Ctx, span: Span)
         p.kind = K.PBind
         return
       check_variant_pattern(p, subject, ctx, span)
+    PStruct
+      let def = plain_struct(subject, ctx) else return
+      for i, q in p.list
+        check_pattern(q, def.fields[i].ty, ctx, span)
+      names_once(p, span)
     PTuple
       let n = p.list.len
       let fits = if let Tuple(elements) = subject then elements.len == n else false
@@ -231,6 +240,53 @@ fn check_pattern(p: Node, subject: Type, ctx: Ctx, span: Span)
         check_pattern(q, element, ctx, span)
       names_once(p, span)
     _ => err("unknown pattern", span)
+
+# The struct that t is, when that is not an enum.
+pub fn plain_struct(t: Type, ctx: Ctx) -> StructInfo?
+  let Struct(name) = t else return null
+  let def = ctx.structs.find(name)?
+  if def.variants == null then def else null
+
+# Whether code can mean this struct by name.
+pub fn StructInfo.is_called(self, name: string) -> bool
+  if name == self.name or name == self.short_name
+    return true
+  let t = self.template else return false
+  name == t.short_name or name == t.name
+
+# Makes Point(x, 0), read as a variant, a pattern for the fields of def.
+fn to_struct_pattern(p: Node, def: StructInfo, ctx: Ctx, span: Span)
+  let at = span_or(p.span, span)
+  let fields = def.fields.map(fn(f) => f.name).join(", ")
+  if not def.is_called(p.name)
+    err("'\{p.name}' does not match a \{def.short_name}: a pattern for one is \{def.short_name}(\{fields})", at)
+  let names = p.names else
+    err("\{def.short_name} has fields to match: \{def.short_name}(\{fields}), or _ for any \{def.short_name}", at)
+    return
+  if names.len != def.fields.len
+    err("\{def.short_name} has \{def.fields.len} field\{if def.fields.len == 1 then "" else "s"} (\{fields}), but the pattern has \{names.len}", at)
+  let parts = List[Node]()
+  for i, name in names
+    let part = if i < p.list2.len and p.list2[i].kind != K.Missing then p.list2[i] elif name == "_" then make(K.PWildcard, p.span) else make(K.PBind, p.span)
+    if part.kind == K.PBind and part.name == ""
+      part.name = name
+    if part.kind != K.PWildcard and private_field(def, def.fields[i].name, ctx)
+      err(private_message(def, def.fields[i].name), at)
+    parts.push(part)
+  p.kind = K.PStruct
+  p.list = parts
+  p.names = null
+  p.list2 = []
+  p.flag = false
+
+# Whether a field is out of reach here: a _name belongs to the struct's module.
+pub fn private_field(s: StructInfo, name: string, ctx: Ctx) -> bool
+  if not name.starts_with("_") or s.module_name.len == 0 or s.module_name == ctx.current_module
+    return false
+  not (s.module_name.starts_with("$") and ctx.current_module.starts_with("$"))
+
+pub fn private_message(s: StructInfo, name: string) -> string
+  "'\{name}' is private to module \{s.module_name}: a field whose name starts with _ is its module's own"
 
 # A const's name in a pattern stands for its value, when it starts with a
 # capital letter or names its module: p becomes that value.
@@ -303,6 +359,8 @@ fn check_variant_pattern(p: Node, subject: Type, ctx: Ctx, span: Span)
     if v.name == name and found == null
       found = v
   let variant = found else
+    if let inner = option_arg(subject, ctx) and let s = plain_struct(inner, ctx) and s.is_called(p.name)
+      err("\{type_name(subject)} may be missing: match the \{s.short_name} inside with Some(\{s.short_name}(...))", at)
     if p.flag2 and def.short_name.starts_with("Result")
       err("if let expects an Option or a nullable value, got \{type_name(subject)}; name what a Result holds: let Ok(x) = ... or let Err(e) = ...", at)
     if name in ["Some", "None"]
@@ -341,7 +399,7 @@ pub fn pattern_names(p: Node) -> List[string]
 fn add_pattern_names(p: Node, out: List[string])
   match p.kind
     PBind => out.push(p.name)
-    PTuple
+    PTuple, PStruct
       for q in p.list
         add_pattern_names(q, out)
     PList
@@ -369,6 +427,9 @@ fn add_typed_names(q: Node, t: Type, ctx: Ctx, out: List[(string, Type)])
   if q.kind == K.PTuple and let Tuple(elements) = t
     for i, e in q.list
       add_typed_names(e, elements[i], ctx, out)
+  if q.kind == K.PStruct and let def = plain_struct(t, ctx)
+    for i, e in q.list
+      add_typed_names(e, def.fields[i].ty, ctx, out)
   if q.kind == K.PList and let element = item_type(t, ctx)
     for e in q.list
       add_typed_names(e, element, ctx, out)
@@ -438,7 +499,7 @@ pub fn is_catch_all(p: Node) -> bool
     return true
   if p.kind == K.PList
     return p.list.len == 0 and p.raw >= 0
-  if p.kind != K.PTuple
+  if p.kind not in [K.PTuple, K.PStruct]
     return false
   p.list.all(fn(q) => is_catch_all(q))
 
@@ -485,12 +546,17 @@ fn covers(rows: List[List[Node]], types: List[Type], ctx: Ctx) -> bool
     return rows.len > 0
   let t = types[0]
   let rest = types[1..]
+  mut held: List[Type]? = null
   if let Tuple(elements) = t
-    # A tuple's values are columns of their own.
+    held = elements
+  if let def = plain_struct(t, ctx) and rows.any(fn(row) => row[0].kind == K.PStruct)
+    held = def.fields.map(fn(f) => f.ty)
+  if let elements = held
+    # A tuple's values, or a struct's, are columns of their own.
     let spread = List[List[Node]]()
     for row in rows
       let out = List[Node]()
-      if row[0].kind == K.PTuple
+      if row[0].kind in [K.PTuple, K.PStruct]
         out.extend(row[0].list)
       else
         for _ in elements

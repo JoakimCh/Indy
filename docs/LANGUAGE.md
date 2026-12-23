@@ -977,7 +977,7 @@ fn react(cmd: string)
     _ => print("unknown command")
 ```
 
-You can match an integer, a `bool`, a `string`, an enum (see [Enums](#enums)), a tuple, or a list or array. Patterns:
+You can match an integer, a `bool`, a `string`, an enum (see [Enums](#enums)), a struct, a tuple, or a list or array. Patterns:
 
 | Pattern | Matches |
 |---|---|
@@ -989,6 +989,7 @@ You can match an integer, a `bool`, a `string`, an enum (see [Enums](#enums)), a
 | `_` | anything |
 | `n` | anything, and names the value `n` in that arm |
 | `(0, _)`, `(x, 0)`, `((a, b), c)` | a tuple whose values each fit their pattern |
+| `Point(0, y)` | a struct whose fields, in their order, each fit their pattern |
 | `[]`, `[a, 0]`, `[first, ..rest]` | a list or array of that length whose values each fit; `..` stands for any number of values |
 
 Several patterns in one arm can name values, when each names the same ones with the same types. The first pattern that fits gives them:
@@ -1031,6 +1032,27 @@ fn fizz(n: i32) -> string
 ```
 
 `Some((x, y))` takes a tuple out of an Option, and `(name, Circle(r))` looks inside an enum in a tuple.
+
+A struct pattern works the same way, with a pattern for each field, also inside another pattern and in `if let` and `while let`:
+
+```indy
+struct Point
+  x, y: i32
+
+struct Line
+  from, to: Point
+
+fn describe(l: Line) -> string
+  match l
+    Line(Point(a, _), Point(b, _)) if a == b => "vertical"
+    Line(Point(_, 0), _) => "from the ground"
+    Line(from, _) => "from \{from.y} up"
+
+fn main()
+  print(describe(Line(Point(1, 2), Point(1, 9))))  # vertical
+  if let Some(Point(x, _)) = [Point(3, 4)].to_list().try_pop()
+    print(x)                                       # 3
+```
 
 A list pattern holds one pattern per value, for a `List` or an array. `..` once in it stands for the values left over, none included, and `..rest` names them as a new list:
 

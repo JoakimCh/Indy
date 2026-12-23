@@ -1,0 +1,5 @@
+fn main()
+  let n: i32? = 1
+  match n
+    null => print(0)
+    _ => print(1)

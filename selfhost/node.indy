@@ -72,6 +72,9 @@ pub enum K
   # list: the two ends, while one is still a const's name.
   PRange
   PTuple
+  # Point(x, 0): a pattern for each field. Read as a PVariant until its
+  # value is known to be a struct.
+  PStruct
   # list: the patterns; raw: how many are before the `..`, or -1; name: what
   # the `..` names, or "".
   PList

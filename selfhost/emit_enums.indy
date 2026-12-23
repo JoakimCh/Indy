@@ -9,7 +9,7 @@ from ctx import Ctx, Env, err
 from tables import StructInfo, FieldInfo, VariantInfo
 from check import find_method
 from builtins import FuncInfo
-from check_match import is_catch_all, item_type, lets_of, pattern_names, typed_names
+from check_match import is_catch_all, item_type, lets_of, pattern_names, plain_struct, typed_names
 from rewrite import int_lit, member
 from state import St, Tools
 from emit_expr import *
@@ -209,6 +209,24 @@ pub fn emit_pattern_test(p: Node, tmp: i32, subject: Type, st: St)
         body.else_()
         body.i32(0)
         body.end()
+    PStruct
+      # Each field that has something to ask against its pattern.
+      let def = plain_struct(subject, st.ctx) else return
+      mut asked = 0
+      for i, q in p.list
+        if is_catch_all(q)
+          continue
+        if asked > 0
+          body.if_(Type.I32)
+        load_field_pattern(q, i, tmp, def, st)
+        emit_pattern_test(q, q.local, def.fields[i].ty, st)
+        asked += 1
+      if asked == 0
+        body.i32(1)
+      for _ in 1..asked
+        body.else_()
+        body.i32(0)
+        body.end()
     PList
       # The length, and then each value against its pattern, as above.
       let n = p.list.len
@@ -232,6 +250,33 @@ pub fn emit_pattern_test(p: Node, tmp: i32, subject: Type, st: St)
         body.i32(0)
         body.end()
     _ => err("unknown pattern", p.span)
+
+# Puts field i of the struct in local tmp in a new local, for its pattern q.
+fn load_field_pattern(q: Node, i, tmp: i32, def: StructInfo, st: St)
+  let t = def.fields[i].ty
+  q.local = st.add_local("$field\{st.locals.len}", if ref_needs_init(t) then as_nullable(t) else t, true, 0)
+  st.body.get(tmp)
+  st.body.field("struct.get", st.tools.heaps.ensure_struct(def.name), i)
+  st.body.set(q.local)
+
+# Binds the names of a struct pattern that matched the struct in tmp.
+fn bind_struct_pattern(p: Node, tmp: i32, subject: Type, env: Env, st: St, restores: List[Restore])
+  let def = plain_struct(subject, st.ctx) else return
+  for i, q in p.list
+    let t = def.fields[i].ty
+    if q.kind == K.PBind
+      restores.push(Restore(q.name, save_binding(st, q.name)))
+      let idx = add_value_local(st, q.name, t, false, 0)
+      st.body.get(tmp)
+      st.body.field("struct.get", st.tools.heaps.ensure_struct(def.name), i)
+      unbox_tuple(t, st)
+      set_value_local(idx, t, st.body)
+      env.types[q.name] = t
+    elif pattern_names(q).len > 0
+      # One that needs no test has no local from it.
+      if is_catch_all(q)
+        load_field_pattern(q, i, tmp, def, st)
+      bind_pattern(q, q.local, t, env, st, restores)
 
 # Pushes the length of the List or array in local tmp.
 fn emit_list_len(tmp: i32, t: Type, st: St)
@@ -339,6 +384,8 @@ fn bind_tuple_pattern(p: Node, tmp: i32, subject: Type, env: Env, st: St, restor
       bind_tuple_pattern(q, base + i, t, env, st, restores)
     elif q.kind == K.PList
       bind_list_pattern(q, base + i, t, env, st, restores)
+    elif q.kind == K.PStruct
+      bind_struct_pattern(q, base + i, t, env, st, restores)
     elif q.kind == K.PVariant and (has_bindings(q) or q.flag)
       bind_variant_pattern(q, base + i, t, env, st, restores)
 
@@ -419,6 +466,8 @@ pub fn bind_variant_pattern(p: Node, tmp: i32, subject: Type, env: Env, st: St, 
       bind_tuple_pattern(sub, local, field.ty, env, st, restores)
     if sub.kind == K.PList
       bind_list_pattern(sub, local, field.ty, env, st, restores)
+    if sub.kind == K.PStruct
+      bind_struct_pattern(sub, local, field.ty, env, st, restores)
 
 # Runs f inside the scope of an arm: with the names its pattern binds, if any.
 pub fn with_arm[T](arm: Node, tmp: i32, subject: Type, env: Env, st: St, f: fn(Env) -> T) -> T
@@ -550,6 +599,7 @@ fn bind_pattern(p: Node, tmp: i32, subject: Type, env: Env, st: St, restores: Li
   match p.kind
     PBind => bind_copy(p.name, tmp, subject, env, st, restores)
     PList => bind_list_pattern(p, tmp, subject, env, st, restores)
+    PStruct => bind_struct_pattern(p, tmp, subject, env, st, restores)
     PTuple => bind_tuple_pattern(p, tmp, subject, env, st, restores)
     PVariant => bind_variant_pattern(p, tmp, subject, env, st, restores)
     _ => pass

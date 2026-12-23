@@ -255,6 +255,9 @@ try {
     "    [first, ..rest] => print(first + rest.len)",
     "    [] => pass",
     "  print([(1, 2)].map(fn((left, right)) => left + right))",
+    "  match P(8, 9)",
+    "    P(0, down) => print(down)",
+    "    P(_, down) => print(down)",
     "",
   ].join("\n");
   const patReady = nextNote("textDocument/publishDiagnostics", patUri);
@@ -277,6 +280,12 @@ try {
   assert.deepEqual(await refLines(27, 14), [[27, 14], [27, 37]]);
   assert.match(await hoverText(29, 26), /left: i32/);
   assert.deepEqual(await refLines(29, 32), [[29, 31], [29, 49]]);
+  // A struct in a pattern is the struct, and the names of its fields are locals.
+  assert.match(await hoverText(31, 4), /struct P/);
+  assert.match(await hoverText(31, 9), /down: i32/);
+  assert.deepEqual(await refLines(31, 9), [[31, 9], [31, 24]]);
+  const point = await request("textDocument/rename", { textDocument: { uri: patUri }, position: { line: 0, character: 7 }, newName: "Spot" });
+  assert.deepEqual(spots(point.changes[patUri]), [[0, 7], [13, 6], [13, 18], [25, 12], [25, 16], [30, 8], [31, 4], [32, 4]]);
   // A loop label: hover shows its loop, and rename changes it and its continue.
   assert.match(await hoverText(19, 18), /outer: for i in 0\.\.3/);
   const outer = await request("textDocument/rename", { textDocument: { uri: patUri }, position: { line: 19, character: 18 }, newName: "rows" });

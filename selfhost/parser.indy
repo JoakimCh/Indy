@@ -1340,6 +1340,8 @@ fn Parser.parse_pattern_here(self) -> Pattern?
       self.advance()
     self.expect(Kind.RPAREN, "expected )")?
     return Pattern.Variant(path, bindings, sub, self.span(name))
+  if kind == Kind.NULL
+    return self.fail_at("a pattern for a missing value is None", k)
   self.fail_at("expected a match pattern: a number, a range, true, false, a string, [a, b], or _", k)
 
 # Arms of a match. `pattern => expr` puts the arm on one line; a pattern

@@ -1,0 +1,6 @@
+struct Point
+  x, y: i32
+
+fn main()
+  match Point(1, 2)
+    Point => print(1)

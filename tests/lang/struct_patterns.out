@@ -1,0 +1,28 @@
+origin
+far up
+axis 7
+axis 8
+near
+left
+at 20,30
+named up
+vertical 7
+n7
+zero
+dot 7
+falls from 8, 1.5
+stroke s
+empty
+2.5 6 9
+b 6
+4 3 1099511627776
+else
+6
+18
+3
+2
+1
+10
+6
+23
+3

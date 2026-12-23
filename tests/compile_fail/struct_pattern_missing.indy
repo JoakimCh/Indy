@@ -1,0 +1,7 @@
+struct Point
+  x, y: i32
+
+fn main()
+  let p: Point? = Point(1, 2)
+  if let Point(x, _) = p
+    print(x)

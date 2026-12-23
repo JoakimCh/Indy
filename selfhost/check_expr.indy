@@ -227,15 +227,6 @@ pub fn library_struct(s: StructInfo?, ctx: Ctx) -> bool
   let x = s else return false
   x.module_name.starts_with("$") and not ctx.current_module.starts_with("$")
 
-# Whether a field is out of reach here: a _name belongs to the struct's module.
-pub fn private_field(s: StructInfo, name: string, ctx: Ctx) -> bool
-  if not name.starts_with("_") or s.module_name.len == 0 or s.module_name == ctx.current_module
-    return false
-  not (s.module_name.starts_with("$") and ctx.current_module.starts_with("$"))
-
-pub fn private_message(s: StructInfo, name: string) -> string
-  "'\{name}' is private to module \{s.module_name}: a field whose name starts with _ is its module's own"
-
 # The fields code here may read.
 fn visible_fields(s: StructInfo?, ctx: Ctx) -> List[FieldInfo]
   let x = s else return []
@@ -1251,11 +1242,7 @@ fn Env.check_field_at(self, expr: Node, expected: Type?) -> Type
   let t = self.type_of(expr.object())
   let wanted = expr.text
   let def: StructInfo? = if let Struct(n) = t then ctx.structs.find(n) else null
-  mut named = false
-  if let d = def
-    named = wanted == d.name or wanted == d.short_name
-    if let tpl = d.template
-      named = named or wanted == tpl.short_name or wanted == tpl.name
+  let named = if let d = def then d.is_called(wanted) else false
   if let d = def and d.variants != null
     if let inner = option_arg(t, ctx) and wanted not in ["Some", "None"]
       err("let cannot take apart \{type_name(t)}, which may be missing: if let it = ... gives the \{type_name(inner)} when there is one, and let \{wanted}(...) = it takes that apart", expr.span)
