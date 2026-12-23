@@ -1,0 +1,5 @@
+module shapes
+  pub fn area(a: i32) -> i32 => a
+
+fn main()
+  print(shapes.are(1))

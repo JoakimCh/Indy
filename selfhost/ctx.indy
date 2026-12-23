@@ -5,7 +5,8 @@
 # and panics, and attempt catches the panic: a panic with no error recorded is
 # a bug in the compiler, and goes on up.
 import ast
-from ast import Span, FnDef, span_file, span_line, in_library
+from ast import Span, FnDef, span_file, span_line, in_library, is_number_type
+from suggest import did_you_mean
 from types import Type
 from tables import Tables, StructInfo
 from builtins import FuncInfo
@@ -354,6 +355,24 @@ pub fn Ctx.import_hint(self, name: string) -> string
 # A name as written, g.Point or Point, with its module's own name: geo.Point.
 pub fn Ctx.with_module(self, name: string) -> string
   if name.contains(".") then self.tables.full_name(name, self.current_module) else name
+
+# What visible_member did not find, as an error.
+pub fn no_member(mod: ModuleInfo, name: string, ctx: Ctx, span: Span)
+  if is_number_type(mod.name)
+    let least = if mod.name in ["f32", "f64"] then "; its least number is -\{mod.name}.MAX" else ""
+    err("\{mod.name} has no '\{name}', only \{mod.consts.keys().join(" and ")}\{least}", span)
+  let own = mod.name == ctx.current_module
+  let known = List[string]()
+  for short, f in mod.funcs
+    if own or f.is_pub and f.module_name == mod.name
+      known.push(short)
+  for short, c in mod.consts
+    if own or c.is_pub and c.module_name == mod.name
+      known.push(short)
+  for short, v in mod.vars
+    if own or v.is_pub and v.module_name == mod.name
+      known.push(short)
+  err("'\{mod.name}' has no '\{name}'\{did_you_mean(name, known)}", span)
 
 pub fn visible_member(mod: ModuleInfo, name: string, ctx: Ctx, span: Span) -> Hit
   let own = mod.name == ctx.current_module

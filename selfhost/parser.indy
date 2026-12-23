@@ -799,7 +799,9 @@ fn Parser.call(self, callee: Expr, args: List[Expr], type_args: List[Type]?, s: 
   for a in args
     if let Expr.SpreadArg(_, at) = a
       return self.fail_span("..value copies a struct: write Type(..value, field: new value)", at)
-  Expr.Call(callee, args, type_args, s)
+  # A call of a method is where the method's name is: a long chain has many.
+  let at = if let Expr.Member(_, _, name_at) = callee then name_at else s
+  Expr.Call(callee, args, type_args, at)
 
 # fn(a, b) => a + b, or fn(x) followed by an indented body. A parameter's
 # type can be left out where the lambda's type is known from its use.

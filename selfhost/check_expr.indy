@@ -489,6 +489,8 @@ fn Env.resolve_call(self, expr: Node) -> Target
     let mod = if obj.kind == K.Ident then self.module_named(obj.name) else null
     if let m = mod
       hit = visible_member(m, callee.name, ctx, expr.span)
+      if hit == Hit.NoHit
+        no_member(m, callee.name, ctx, callee.span)
     else
       let t = self.type_of(obj)
       if is_nullable(t)
@@ -1295,10 +1297,7 @@ fn Env.check_member(self, expr: Node, expected: Type?) -> Type
     let hit = visible_member(m, expr.name, ctx, expr.span)
     match hit
       NoHit
-        if is_number_type(m.name)
-          let least = if m.name in ["f32", "f64"] then "; its least number is -\{m.name}.MAX" else ""
-          err("\{m.name} has no '\{expr.name}', only \{m.consts.keys().join(" and ")}\{least}", expr.span)
-        err("'\{m.name}' has no '\{expr.name}'", expr.span)
+        no_member(m, expr.name, ctx, expr.span)
       Const(c) => return c.ty
       Var(v) => return v.ty
       Func(f) => return function_value_type(f, "\{m.name}.\{expr.name}", expr.span)

@@ -1,1 +1,1 @@
-2:23: string.parse_i32 expects 0 args, got 1; it reads 0x, 0b and 0o by themselves: ("0x" + text).parse_i32()
+2:14: string.parse_i32 expects 0 args, got 1; it reads 0x, 0b and 0o by themselves: ("0x" + text).parse_i32()

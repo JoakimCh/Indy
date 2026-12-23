@@ -93,7 +93,8 @@ pub fn closest(name: string, candidates: List[string]) -> string?
     if abs(c.len - name.len) > limit
       continue
     let distance = edit_distance(lower, c.lower())
-    if distance < best_distance
+    # f is no typo of g: something of the name must be left.
+    if distance < best_distance and distance < max(c.len, name.len)
       best = c
       best_distance = distance
   if best != null
