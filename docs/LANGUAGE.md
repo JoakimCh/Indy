@@ -1513,6 +1513,9 @@ let sale: Map[string, i32] = [..prices, ("tea", 1)]
 | `xs.copy()` | a new `List` of the same values; `let ys = xs` is the same list under two names |
 | `xs.take(n)`, `xs.skip(n)` | a new `List` of the first `n` values, or of all but the first `n` |
 | `xs.take_while(test)`, `xs.skip_while(test)` | a new `List` of the values before the first that fails `test`, or of those from it on |
+| `xs.chunks(n)` | a `List` of the values `n` at a time, with those left over in the last: `[1, 2, 3].chunks(2)` is `[[1, 2], [3]]` |
+| `xs.windows(n)` | a `List` of each `n` values side by side: `[1, 2, 3].windows(2)` is `[[1, 2], [2, 3]]` |
+| `xs.partition(test)` | two lists, of the values that pass `test` and of those that do not: `let (even, odd) = xs.partition(fn(x) => x % 2 == 0)` |
 | `xs.repeat(n)` | a new `List` of the values `n` times over: `[0].to_list().repeat(8)` |
 | `xs.swap(i, j)` | swaps the values at `i` and `j` |
 | `xs.fill(value)` | makes every value `value` |

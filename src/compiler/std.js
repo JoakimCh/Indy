@@ -1254,6 +1254,38 @@ pub fn List[T].swap(self, i: i32, j: i32)
   self._items[i] = self.get(j)
   self._items[j] = a
 
+# The values n at a time; the last list has those left over.
+pub fn List[T].chunks(self, n: i32) -> List[List[T]]
+  if n < 1
+    panic("chunks of \\{n} values")
+  let out = List[List[T]]()
+  mut at = 0
+  while at < self.len
+    out.push(self.slice(at, min(self.len - at, n) + at))
+    at += min(n, self.len - at)
+  out
+
+# Each n values that stand side by side.
+pub fn List[T].windows(self, n: i32) -> List[List[T]]
+  if n < 1
+    panic("windows of \\{n} values")
+  let out = List[List[T]]()
+  for i in 0..self.len - n + 1
+    out.push(self.slice(i, i + n))
+  out
+
+# The values that pass test, and those that do not.
+pub fn List[T].partition(self, test: fn(T) -> bool) -> (List[T], List[T])
+  let yes = List[T]()
+  let no = List[T]()
+  for i in 0..self.len
+    let x = self._items[i]
+    if test(x)
+      yes.push(x)
+    else
+      no.push(x)
+  (yes, no)
+
 # The first n values, or all of them if there are fewer.
 pub fn List[T].take(self, n: i32) -> List[T]
   self.slice(0, max(0, min(n, self.len)))

@@ -375,8 +375,20 @@ class Uses {
     const owners = new Set(this.all.flatMap((v) => this.declared(v, word)).filter((d) => spots.has(`${d.uri} ${spot(d.line, d.col)}`)).map((d) => d.owner));
     // What an interface asks for, any type may have.
     const anyType = [...owners].some((o) => this.isInterface(o));
-    const taken = this.all.flatMap((v) => this.declared(v, name)).find((d) => anyType || owners.has(d.owner));
+    const having = this.all.flatMap((v) => this.declared(v, name));
+    const taken = having.find((d) => anyType || owners.has(d.owner)) ?? having.find((d) => d.isInterface && this.follows(owners, d.owner));
     return taken ? `${taken.owner.split(" ")[1]} already has a ${taken.kind} named '${name}', on line ${taken.line}` : null;
+  }
+
+  /** Whether one of some types has a method that an interface asks for: then it may have the interface's default ones too. */
+  follows(owners, itsInterface) {
+    const asked = new Set(this.membersOf(itsInterface).map((s) => s.name));
+    return [...owners].some((o) => this.membersOf(o).some((s) => s.kind === "method" && asked.has(s.name)));
+  }
+
+  /** The symbols of a type's members, in every file. */
+  membersOf(type) {
+    return this.all.flatMap((v) => v.symbols.filter((s) => s.member && this.typeId(v, s.owner, s.line) === type));
   }
 
   /** The function or method of a file that a local is a parameter of, or null. */
