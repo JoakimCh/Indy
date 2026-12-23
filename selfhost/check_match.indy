@@ -503,8 +503,7 @@ pub fn with_names[T](typed: List[(string, Type)], env: Env, f: fn(Env) -> T) -> 
 pub fn Env.with_arm[T](self, arm: Node, subject: Type, f: fn(Env) -> T) -> T
   let typed = arm_names(arm, subject, self.ctx)
   for l in lets_of(arm.a)
-    if not l.implicit
-      typed.extend(arm_names(l.list[0], l.rtype ?? Type.Void, self.ctx))
+    typed.extend(arm_names(l.list[0], l.rtype ?? Type.Void, self.ctx))
   if typed.len == 0 then f(self) else with_names(typed, self, f)
 
 # Runs f with the environment an arm's guard sees.
@@ -694,7 +693,7 @@ pub fn Env.block_type(self, block: Node, expected: Type?) -> Type
   let stmts = block.list
   mut i = 0
   while i < stmts.len
-    inner.narrow_stmt(stmts, i)
+    inner.settle_copy(stmts, i)
     if i == stmts.len - 1
       break
     if stmts[i].kind == K.Let
@@ -1151,7 +1150,7 @@ fn Env.block_gives(self, stmts: List[Node], tail: bool) -> Type?
   let inner = self.with_types(self.return_type, scope)
   mut i = 0
   while i < stmts.len
-    inner.narrow_stmt(stmts, i)
+    inner.settle_copy(stmts, i)
     let s = stmts[i]
     let last = tail and i == stmts.len - 1
     if let t = inner.stmt_gives(s, last)

@@ -458,6 +458,19 @@ fn emit_stmt_code(stmt: Node, st: St, cx: Cx) -> bool
     Let => emit_let(stmt, st, cx)
     Update
       env.subscript_as_index(stmt.target())
+      if stmt.there and option_arg(env.types.find(stmt.target().name), st.ctx) != null
+        # n += 1, where a test found the i32? n to be there.
+        let from = shallow_copy(stmt.target())
+        from.there = true
+        let value = make(K.Binary, stmt.span)
+        value.op = update_bin(stmt.op)
+        value.a = from
+        value.b = stmt.b ?? int_lit(1, stmt.span)
+        let set = make(K.Assign, stmt.span)
+        set.a = shallow_copy(stmt.target())
+        set.b = value
+        emit_assign(set, st, cx)
+        return false
       if not update_own(stmt, st, cx)
         emit_update(stmt, env, st)
     Assign => emit_assign(stmt, st, cx)

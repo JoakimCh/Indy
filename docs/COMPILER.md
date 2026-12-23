@@ -95,6 +95,7 @@ A program in `tests/lang` has a `.out` file with what it prints, and one in `tes
 Seven fuzzers run a few seeds with every test. After a change to the part each one covers, give it more: `--seeds 3000`, and, except for the struct and loop ones, `--jobs N` for more threads.
 
 - [`test_fuzz.mjs`](../scripts/test_fuzz.mjs) writes random programs in Indy and in JavaScript. The plain, optimized and small builds must all print what the JavaScript does. `--focus match,tuples` gives more of those.
+- [`test_null_fuzz.mjs`](../scripts/test_null_fuzz.mjs) writes functions full of tests for null, and checks what the compiler takes to be there against JavaScript.
 - [`test_struct_fuzz.mjs`](../scripts/test_struct_fuzz.mjs) writes programs that pass small structs around, which the optimizer takes apart. All three builds must print the same.
 - [`test_library.mjs`](../scripts/test_library.mjs) calls the library's functions with small random strings, lists, maps, tuples and ranges, and compares each answer with JavaScript's. A new library function goes in [`fuzz_library.mjs`](../scripts/fuzz_library.mjs), once in Indy and once in JavaScript.
 - [`test_rename.mjs`](../scripts/test_rename.mjs) renames names in the test programs through the language server, and compiles the result. A local's new name must give the same module, and any other name a program that still compiles.

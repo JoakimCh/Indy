@@ -40,6 +40,12 @@ fn is_f32(t: Type?) -> bool => t == Some(Type.F32)
 pub fn Env.type_of(self, expr: Node, expected: Type? = null) -> Type
   let ctx = self.ctx
   self.subscript_as_index(expr)
+  self.reach_inside(expr)
+  if expr.kind == K.There and let want = expected and type_equals(self.type_of(expr.expr()), want)
+    # Where a T? is wanted, the T? itself.
+    replace_node(expr, expr.expr())
+    expr.there = true
+    ctx.expr_types.remove(expr.id)
   # Each expression node belongs to one lexical scope. Unrolled copies may
   # use different Wasm locals, but keep the same source types and callees.
   let key = if let e = expected then type_name(e) else ""
@@ -73,6 +79,15 @@ pub fn Env.type_of(self, expr: Node, expected: Type? = null) -> Type
   if ctx.notes != null and expr.kind in [K.Ident, K.Member] and checked.len == 1
     ctx.note(Note(expr.span, expr.name, ty: type_name(t), owner: expr.member_of))
   t
+
+# xs.map(f), where a test found the T? in xs to be there: what is in xs has
+# the method asked for, so it is that one's.
+fn Env.reach_inside(self, expr: Node)
+  let m = if expr.kind == K.Call then expr.callee() else expr
+  if m.kind == K.Member and m.there
+    m.there = false
+    if let inner = option_arg(self.types.find(m.object().name), self.ctx) and find_method(inner, m.name, self.ctx, 0) != null
+      m.object().there = true
 
 # Where a value of an interface is wanted and one of another type is given:
 # the call that makes one of it ($as_Shape, from the parser).
@@ -824,6 +839,10 @@ fn Env.check_expression(self, expr: Node, expected: Type?) -> Type
     # Where a (fn(i32) -> i32)? is wanted, the function is what is in it.
     Lambda => return self.lambda_type(expr, option_arg(expected, ctx) ?? expected)
     Try => return self.check_try(expr)
+    There
+      # narrow.indy tries code with the names tested taken for values.
+      let t = self.type_of(expr.expr())
+      return option_arg(t, ctx) ?? t
     ArrayLit => return self.check_array_lit(expr, expected)
     StructNew => return self.check_struct_new(expr, expected)
     EnumOf
@@ -907,9 +926,6 @@ fn Env.check_expression(self, expr: Node, expected: Type?) -> Type
         elements.push(t)
       return Type.Tuple(elements)
     IfExpr
-      if self.narrow_if_expr(expr)
-        ctx.expr_types.remove(expr.id)
-        return self.check_expression(expr, expected)
       check_condition(self.type_of(expr.cond()), "if", expr.cond().span)
       let other = expr.c else
         let t = self.type_of(expr.then_node())
@@ -921,9 +937,6 @@ fn Env.check_expression(self, expr: Node, expected: Type?) -> Type
     Return, Break, Continue => return Type.Void
     Block => return self.block_type(expr, expected)
     MatchExpr
-      if self.narrow_chain(expr)
-        ctx.expr_types.remove(expr.id)
-        return self.check_expression(expr, expected)
       let subject = self.check_match(expr)
       let values = List[Node]()
       for arm in expr.list
@@ -972,7 +985,17 @@ fn Env.check_ident(self, expr: Node, expected: Type?) -> Type
   match hit
     Const(c) => return c.ty
     Var(v) => return v.ty
-    Local => return self.types[expr.name]
+    Local
+      let t = self.types[expr.name]
+      if expr.there and let inner = option_arg(t, ctx)
+        # Where a T? is wanted, the T? itself.
+        if expected == null or not type_equals(expected.unwrap(), t)
+          expr.there = false
+          let value = shallow_copy(expr)
+          become(expr, K.There, expr.span)
+          expr.a = value
+          return inner
+      return t
     Func(f)
       if f.generic and f.builtin.len == 0
         let inst = generic_function_value(f, expr, ctx, expected)
@@ -1890,9 +1913,6 @@ fn Env.check_binary(self, expr: Node, expected: Type?) -> Type
       err("** raises a number to a power, not \{type_name(bt)}", expr.span)
     ctx.expr_types.remove(expr.id)
     return self.type_of(expr, expected)
-  if op in ["and", "or"] and self.narrow_logic(expr)
-    ctx.expr_types.remove(expr.id)
-    return self.check_expression(expr, expected)
   let sides = self.binary_types(expr, expected)
   let lt = sides.left
   let rt = sides.right

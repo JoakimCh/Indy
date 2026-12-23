@@ -32,6 +32,8 @@ pub enum K
   Binary
   Unary
   Try
+  # The value inside a T? that is there: a, a name.
+  There
   IfExpr
   MatchExpr
   Lambda
@@ -148,10 +150,12 @@ pub struct Node
   membership: bool = false
   # an argument named for its place (implicit), arguments filled in,
   # a generic function passed as a value,
-  # and a let of a condition whose names end with it,
   implicit: bool = false
   args_filled: bool = false
   generic_value: bool = false
+  # A read of a T? that is surely there (flow.indy). On a Member, a Let and
+  # an Update: that the name in it is.
+  there: bool = false
   # A nested pattern: the local its value was put in when tested.
   local: i32 = -1
 
@@ -266,6 +270,7 @@ pub fn replace_node(dst, src: Node)
   dst.implicit = src.implicit
   dst.args_filled = src.args_filled
   dst.generic_value = src.generic_value
+  dst.there = src.there
 
 # A copy of a node alone, with an id of its own.
 pub fn shallow_copy(n: Node) -> Node

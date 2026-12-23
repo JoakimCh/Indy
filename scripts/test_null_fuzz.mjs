@@ -1,0 +1,267 @@
+#!/usr/bin/env node
+/**
+ * Random functions full of tests for null: in chains of and, or and not, in
+ * if, elif, while, match guards and if expressions, and in ifs that leave.
+ * Where a test says that a value is there the program uses it as one, and
+ * elsewhere as the T? it is, with assignments between that end what a test
+ * said. The same function runs in JavaScript, and every build must print what
+ * it does. Every other program also uses values that may well be missing: the
+ * compiler must refuse it, or be right that they are there.
+ *
+ *   node scripts/test_null_fuzz.mjs [--seeds 1000] [--start 1]   (prints the program when --seeds is 1)
+ */
+import { parseArgs } from "node:util";
+import { compile, instantiateIndy, runMain } from "../src/indy.js";
+
+const { values } = parseArgs({ options: { seeds: { type: "string" }, start: { type: "string" } } });
+
+/** A program: { indy, js }, the second a function body that returns the lines printed. */
+function nullProgram(seed) {
+  let state = (seed * 2654435761) >>> 0;
+  const below = (n) => {
+    state = (Math.imul(state ^ (state >>> 15), 2246822519) + 0x9e3779b9) >>> 0;
+    return ((state ^ (state >>> 13)) >>> 0) % n;
+  };
+  const pick = (xs) => xs[below(xs.length)];
+  const indy = [];
+  const js = [];
+  const line = (depth, i, j) => {
+    if (i !== null) indy.push("  ".repeat(depth) + i);
+    if (j !== null) js.push(j);
+  };
+  // The variables that may be null, those that can change, and the i32s.
+  const MAYBE = { a: "int", b: "int", c: "int", s: "text", t: "text", n: "node", m: "node" };
+  const CHANGES = ["c", "t", "m"];
+  let ints = ["j", "k"];
+  let names = 0;
+  let loops = 0;
+  const daring = seed % 2 === 1;
+  const both = (x) => ({ i: x, j: x });
+
+  // known holds the names that are surely there.
+  function int(known, d) {
+    const c = below(d > 0 ? 11 : 6);
+    const name = pick(Object.keys(MAYBE));
+    const type = MAYBE[name];
+    if (c < 4) {
+      if (daring && below(12) === 0) return { int: { i: `(${name} + 0)`, j: `there(${name})` }, text: { i: `${name}.len`, j: `${name}.length` }, node: both(`${name}.value`) }[type];
+      if (known.has(name) && below(5)) return { int: both(name), text: { i: `${name}.len`, j: `${name}.length` }, node: both(`${name}.value`) }[type];
+      if (type === "int") {
+        const e = int(known, 0);
+        return { i: `(${name} ?? ${e.i})`, j: `(${name} ?? ${e.j})` };
+      }
+      if (type === "text") return { i: `(${name} ?? "none").len`, j: `(${name} ?? "none").length` };
+    }
+    if (c < 5) return both(pick(ints));
+    if (c < 6) return both(String(below(6)));
+    if (c < 8) {
+      const op = pick(["+", "-", "*"]);
+      const [x, y] = [int(known, d - 1), int(known, d - 1)];
+      return { i: `(${x.i} ${op} ${y.i})`, j: op === "*" ? `Math.imul(${x.j}, ${y.j})` : `((${x.j} ${op} ${y.j}) | 0)` };
+    }
+    if (c < 9) {
+      const e = int(known, d - 1);
+      return { i: `say(${e.i})`, j: `say(${e.j})` };
+    }
+    const q = test(known, 2);
+    const x = int(new Set([...known, ...q.yes]), d - 1);
+    const y = int(new Set([...known, ...q.no]), d - 1);
+    return { i: `(if ${q.i} then ${x.i} else ${y.i})`, j: `(${q.j} ? ${x.j} : ${y.j})` };
+  }
+
+  // A condition; yes and no are the names it says are there when it holds
+  // and when it does not.
+  function test(known, d) {
+    const c = below(d > 0 ? 10 : 6);
+    if (c < 4) {
+      const name = pick(Object.keys(MAYBE));
+      const there = { i: pick([`${name} != null`, `${name} != null`, `null != ${name}`, `${name}.is_some()`, `not (${name} == null)`]), j: `${name} !== null`, yes: [name], no: [] };
+      const gone = { i: pick([`${name} == null`, `${name} == null`, `${name}.is_none()`, `not (${name} != null)`]), j: `${name} === null`, yes: [], no: [name] };
+      return below(3) ? there : gone;
+    }
+    if (c < 6) {
+      const op = pick(["<", ">", "==", "!="]);
+      const [x, y] = [int(known, 1), int(known, 1)];
+      return { i: `${x.i} ${op} ${y.i}`, j: `${x.j} ${{ "==": "===", "!=": "!==" }[op] ?? op} ${y.j}`, yes: [], no: [] };
+    }
+    if (c < 7) {
+      const e = test(known, d - 1);
+      return { i: `not (${e.i})`, j: `!(${e.j})`, yes: e.no, no: e.yes };
+    }
+    // Each test of a chain sees what those before it say.
+    const op = pick(["and", "and", "or"]);
+    const side = op === "and" ? "yes" : "no";
+    const said = new Set();
+    const parts = Array.from({ length: 2 + below(3) }, () => {
+      const p = test(new Set([...known, ...said]), d - 1);
+      for (const name of p[side]) said.add(name);
+      return p;
+    });
+    const out = { i: parts.map((p) => `(${p.i})`).join(` ${op} `), j: parts.map((p) => `(${p.j})`).join(op === "and" ? " && " : " || "), yes: [], no: [] };
+    out[side] = [...said];
+    return out;
+  }
+
+  // Puts statements out and gives the names that are there after them, or
+  // null when they never go on.
+  function block(known, depth, count, inLoop) {
+    const before = ints;
+    let now = known;
+    for (let n = 0; n < count && now; n++) now = statement(now, depth, inLoop);
+    ints = before;
+    return now;
+  }
+
+  // What holds after branches that may have changed something.
+  const after = (known, ...ends) => {
+    const open = ends.filter((e) => e);
+    return open.length ? new Set([...known].filter((name) => open.every((e) => e.has(name)))) : null;
+  };
+
+  function statement(known, depth, inLoop) {
+    const c = below(depth < 4 ? 14 : 6);
+    if (c < 2) {
+      const e = int(known, 2);
+      line(depth, `print(${e.i})`, `print(${e.j});`);
+      return known;
+    }
+    if (c < 3) {
+      const name = `v${names++}`;
+      const e = int(known, 2);
+      line(depth, `let ${name} = ${e.i}`, `const ${name} = ${e.j};`);
+      ints = [...ints, name];
+      return known;
+    }
+    if (c < 6) {
+      const name = pick(CHANGES);
+      if (known.has("c") && below(4) === 0) {
+        const e = int(known, 1);
+        line(depth, `c += ${e.i}`, `c = (c + ${e.j}) | 0;`);
+        return known;
+      }
+      const e = int(known, 1);
+      const value = below(3) === 0 ? both("null") : { int: () => e, text: () => ({ i: `str(${e.i})`, j: `String(${e.j})` }), node: () => (known.has("m") ? both("m.next") : known.has("n") ? both("n.next") : { i: `N(${e.i}, m)`, j: `node(${e.j}, m)` }) }[MAYBE[name]]();
+      line(depth, `${name} = ${value.i}`, `${name} = ${value.j};`);
+      return new Set([...known].filter((x) => x !== name));
+    }
+    if (c < 9) {
+      const q = test(known, 2);
+      line(depth, `if ${q.i}`, `if (${q.j}) {`);
+      const yes = block(new Set([...known, ...q.yes]), depth + 1, 1 + below(3), inLoop);
+      let no = new Set([...known, ...q.no]);
+      if (below(3) === 0) {
+        const r = test(no, 1);
+        line(depth, `elif ${r.i}`, `} else if (${r.j}) {`);
+        const second = block(new Set([...no, ...r.yes]), depth + 1, 1 + below(2), inLoop);
+        line(depth, "else", "} else {");
+        no = after(no, second, block(new Set([...no, ...r.no]), depth + 1, 1 + below(2), inLoop));
+      } else if (below(2)) {
+        line(depth, "else", "} else {");
+        no = block(no, depth + 1, 1 + below(3), inLoop);
+      }
+      line(depth, null, "}");
+      return after(known, yes, no);
+    }
+    if (c < 11) {
+      // An if that leaves.
+      const q = test(known, 2);
+      const e = int(new Set([...known, ...q.yes]), 1);
+      const [i, j] = inLoop && below(3) ? pick([["break", "break;"], ["continue", "continue;"]]) : [`return ${e.i}`, `return ${e.j};`];
+      line(depth, `if ${q.i}`, `if (${q.j}) {`);
+      line(depth + 1, i, `${j} }`);
+      return new Set([...known, ...q.no]);
+    }
+    if (c < 12) {
+      if (loops > 2) {
+        line(depth, "print(0)", "print(0);");
+        return known;
+      }
+      // Any turn of a loop may come after one that changed something.
+      const left = `left${loops++}`;
+      const still = new Set([...known].filter((x) => !CHANGES.includes(x)));
+      line(depth, `mut ${left} = 4`, `let ${left} = 4;`);
+      const q = test(still, 1);
+      const counted = below(2);
+      line(depth, counted ? `while ${left} > 0 and (${q.i})` : `while (${q.i}) and ${left} > 0`, counted ? `while (${left} > 0 && (${q.j})) {` : `while ((${q.j}) && ${left} > 0) {`);
+      line(depth + 1, `${left} -= 1`, `${left}--;`);
+      block(new Set([...still, ...q.yes]), depth + 1, 1 + below(3), true);
+      line(depth, null, "}");
+      return still;
+    }
+    const on = int(known, 1);
+    const subject = `on${names++}`;
+    line(depth, `match ${on.i}`, `const ${subject} = ${on.j};`);
+    const ends = [];
+    for (let n = 0; n < 1 + below(3); n++) {
+      const pattern = pick([0, 1, 2, "_"]);
+      const q = test(known, 2);
+      line(depth + 1, `${pattern} if ${q.i}`, `${n ? "} else " : ""}if (${pattern === "_" ? "true" : `${subject} === ${pattern}`} && (${q.j})) {`);
+      ends.push(block(new Set([...known, ...q.yes]), depth + 2, 1 + below(2), inLoop));
+    }
+    line(depth + 1, "_", "} else {");
+    ends.push(block(known, depth + 2, 1, inLoop));
+    line(depth, null, "}");
+    return after(known, ...ends);
+  }
+
+  for (const text of [
+    "struct N", "  value: i32", "  next: N?", "",
+    "fn say(n: i32) -> i32", "  print(n)", "  n", "",
+    "fn f(j, k: i32, a, b: i32?, s: string?, n: N?) -> i32",
+    "  mut c: i32? = b", "  mut t: string? = s", "  mut m: N? = n",
+  ]) line(0, text, null);
+  line(0, null, "function f(j, k, a, b, s, n) { let c = b, t = s, m = n;");
+  if (block(new Set(), 1, 2 + below(9), false)) {
+    const e = int(new Set(), 1);
+    line(1, `return ${e.i}`, `return ${e.j};`);
+  }
+  line(0, null, "}");
+  line(0, "", null);
+  line(0, "fn main()", null);
+  line(1, "let list = N(1, N(2, N(3, null)))", "const list = node(1, node(2, node(3, null)));");
+  for (const args of ['0, 1, 1, 2, "one", list', "1, 0, null, 2, null, list", '2, 3, 4, null, "three", null', "3, 2, null, null, null, null"]) line(1, `print(f(${args}))`, `print(f(${args}));`);
+  return {
+    indy: `${indy.join("\n")}\n`,
+    js: `const out = []; const print = (x) => { out.push(String(x)); }; const say = (n) => { print(n); return n; }; const there = (x) => { if (x === null) throw new Error("null taken for a value"); return x; }; const node = (value, next) => ({ value, next });\n${js.join("\n")}\nreturn out;`,
+  };
+}
+
+async function run(source, optimize) {
+  const out = [];
+  const { bytes, neededEnv } = compile(source, { optimize });
+  runMain(await instantiateIndy(bytes, (s) => out.push(String(s)), neededEnv, {}));
+  return out.join("\n");
+}
+
+const seeds = Number(values.seeds ?? 300);
+const start = Number(values.start ?? 60300);
+let bad = 0;
+let refused = 0;
+for (let seed = start; seed < start + seeds; seed++) {
+  const { indy, js } = nullProgram(seed);
+  if (values.seeds === "1") console.log(indy);
+  try {
+    let wanted;
+    try {
+      wanted = new Function(js)().join("\n");
+    } catch (e) {
+      wanted = e.message;
+    }
+    for (const optimize of [false, true, "size"]) {
+      const got = await run(indy, optimize);
+      if (got !== wanted) throw new Error(`the ${{ false: "plain", true: "optimized", size: "small" }[optimize]} build prints something else`);
+    }
+  } catch (e) {
+    if (seed % 2 === 1 && /might be missing|values support only|\? and /.test(e.message)) {
+      refused++;
+      continue;
+    }
+    bad++;
+    console.error(`seed ${seed}: ${String(e.message).split("\n")[0]}`);
+  }
+}
+if (bad) {
+  console.error(`${bad} of ${seeds} programs full of null failed`);
+  process.exit(1);
+}
+console.log(`all ${seeds} programs full of null print what JavaScript does, or are refused (${refused})`);

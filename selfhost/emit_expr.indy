@@ -19,7 +19,7 @@ from heaps import box_name
 from node import VariantRef
 from state import St, Tools
 from emit_enums import (
-  emit_try, emit_value_eq, emit_variant, emit_arm_test, emit_jump_match, jump_table,
+  emit_is_first, emit_there, emit_try, emit_value_eq, emit_variant, emit_arm_test, emit_jump_match, jump_table,
   with_arm, with_tested_arm,
 )
 from emit_stmt import Cx, emit_stmt
@@ -115,6 +115,7 @@ pub fn emit_expr(expr: Node, env: Env, st: St, expected: Type? = null) -> Type
         body.typed("array.new_default", type_idx)
     Lambda => emit_lambda(expr, t, env, st)
     Try => emit_try(expr, env, st)
+    There => emit_there(expr, env, st)
     ArrayLit => emit_array_lit(expr, t, env, st)
     StructNew => emit_struct_new(expr, t, env, st)
     GlobalRef
@@ -424,6 +425,8 @@ fn emit_func_call(expr: Node, f: FuncInfo, receiver: Node?, t: Type, env: Env, s
   let name = f.name
   let args = expr.list
   let kind = f.builtin
+  if let object = receiver and args.len == 0 and emit_is_first(object, f, env, st)
+    return
   if kind == "print"
     emit_print(args[0], env, st)
     return

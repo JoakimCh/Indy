@@ -9,7 +9,7 @@ from ctx import Ctx, Env, err
 from tables import StructInfo, FieldInfo, VariantInfo
 from check import find_method
 from builtins import FuncInfo
-from check_match import is_catch_all, item_type, lets_of, pattern_names, plain_struct, typed_names
+from check_match import is_catch_all, item_type, lets_of, pattern_names, plain_struct, split_last, typed_names
 from rewrite import int_lit, member
 from state import St, Tools
 from emit_expr import *
@@ -513,19 +513,7 @@ fn emit_condition(cond: Node, skip: i32, env: Env, st: St, restores: List[Restor
   let tmp = add_value_local(st, "$let\{st.locals.len}", t, true, 0)
   emit_expr(cond.subject(), env, st)
   set_value_local(tmp, t, st.body)
-  let first = restores.len
   emit_tests(cond.list[0], tmp, t, skip, env, st, restores)
-  if cond.implicit
-    end_binding(restores, first, st)
-
-# Ends the binding at i before those after it.
-fn end_binding(restores: List[Restore], i: i32, st: St)
-  let ended = restores.remove(i)
-  for j in i..restores.len
-    if restores[j].name == ended.name
-      restores[j] = Restore(ended.name, ended.saved)
-      return
-  restore_binding(st, ended.name, ended.saved)
 
 fn put_back(restores: List[Restore], st: St)
   while restores.len > 0
@@ -674,6 +662,39 @@ fn try_value(good: VariantInfo, held, def_idx: i32, st: St)
   if ref_needs_init(value.ty)
     body.op("ref.as_non_null")
   unbox_tuple(value.ty, st)
+
+# x.is_some(), is_none(), is_ok() and is_err(), as a test of x's tag. True if
+# f is one of those.
+pub fn emit_is_first(object: Node, f: FuncInfo, env: Env, st: St) -> bool
+  if not (f.name.starts_with("$std.Option[") or f.name.starts_with("$std.Result["))
+    return false
+  let method = split_last(f.name).1
+  if method not in ["is_some", "is_none", "is_ok", "is_err"]
+    return false
+  let t = env.type_of(object)
+  let def = st.ctx.struct_of(struct_name(t))
+  let def_idx = enum_heap(def, st.tools)
+  let held = st.add_local("$is\{st.locals.len}", as_nullable(t), true, 0)
+  emit_expr(object, env, st, t)
+  st.body.set(held)
+  emit_enum_tag(held, def, def_idx, st.body)
+  if method in ["is_some", "is_ok"]
+    st.body.op("i32.eqz")
+  true
+
+# The value inside a T? that is surely there.
+pub fn emit_there(expr: Node, env: Env, st: St)
+  let t = env.type_of(expr.expr())
+  let def = st.ctx.struct_of(struct_name(t))
+  let def_idx = enum_heap(def, st.tools)
+  emit_expr(expr.expr(), env, st, t)
+  let value = (def.variants ?? [])[0].fields[0]
+  if def_idx >= 0
+    st.body.field("struct.get", def_idx, value.slot)
+  if def_idx < 0 or ref_needs_init(value.ty)
+    st.body.op("ref.as_non_null")
+  if def_idx >= 0
+    unbox_tuple(value.ty, st)
 
 # Replaces two values of type t on the stack with whether they are equal:
 # by value for numbers, strings and enums with values, by a struct's eq

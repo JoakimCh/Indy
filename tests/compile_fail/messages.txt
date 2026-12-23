@@ -875,3 +875,24 @@ fn main()
 === 2:24: << expects matching integers, got i32x4 and i32
 fn main()
   print(i32x4_splat(1) << 2)
+=== 4:23: operator + type mismatch: i32? and i32. It might be missing: x ?? other gives another value then, and if let takes it out
+fn f(k: i32, b: i32?) -> i32
+  mut c = b
+  if k > 0 and c != null
+    let g = fn() => c + 1
+    c = null
+    return g()
+  -1
+
+fn main()
+  print(f(1, 2))
+=== 5:14: operator + type mismatch: i32? and i32. It might be missing: x ?? other gives another value then, and if let takes it out
+fn f(k: i32, b: i32?) -> i32
+  mut c = b
+  if k > 0 and c != null
+    [1, 2].each(fn(x) => c = null)
+    return c + 1
+  -1
+
+fn main()
+  print(f(1, 2))

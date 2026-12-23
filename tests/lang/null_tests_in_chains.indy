@@ -1,0 +1,160 @@
+# A test for null anywhere in a chain says that the value is there in what
+# comes after it, and in a match guard for its arm too.
+struct Node
+  value: i32
+  next: Node?
+
+mut asked = 0
+
+fn ask(yes: bool) -> bool
+  asked += 1
+  yes
+
+fn guard(k: i32, a: i32?, b: string?) -> string => match k
+  1 if a != null and a > 2 => "one \{a + 1}"
+  1 if a != null => "x \{a * 2}"
+  2 if ask(true) and a != null and b != null and b.len > a => b + str(a)
+  3 if a == null and b != null => "\{b.len}"
+  _ if b == null => "no b"
+  _ => "other"
+
+fn if_plain(k: i32, a: i32?) -> i32
+  if k > 1 and a != null
+    return a + k
+  -1
+
+fn if_else(k: i32, a: i32?, n: Node?) -> i32
+  if k > 1 and a != null and n != null
+    a + n.value
+  elif ask(k == 1) and n != null
+    n.value
+  else
+    0
+
+fn value(k: i32, a: i32?) -> i32 => if k > 1 and a != null then a * k else -k
+
+fn test(k: i32, a: i32?) -> bool => k > 1 and a != null and a > k
+
+fn either(k: i32, a: i32?) -> bool => k > 1 or a == null or a > 5
+
+fn leave(k: i32, a: i32?, b: i32?) -> i32
+  if k < 0 or a == null or a > 9 or b == null
+    return -1
+  a * 10 + b + k
+
+fn walk(first: Node?, most: i32) -> i32
+  mut n = first
+  mut left = most
+  mut sum = 0
+  while left > 0 and n != null
+    if n.value == 2
+      n = n.next
+      continue
+    sum += n.value
+    left -= 1
+    n = n.next
+  sum
+
+fn changed(k: i32, start: i32?) -> i32
+  mut a = start
+  if k > 0 and a != null
+    let before = a + 1
+    a = null
+    return before + (a ?? 100)
+  a ?? 7
+
+fn with_let(k: i32, a: i32?, b: i32?) -> i32
+  if let Some(x) = b and x > k and a != null
+    return a * x
+  if k > 3 and let Some(a) = b and a != 9
+    return a
+  0
+
+fn main()
+  print([guard(1, 3, null), guard(1, 1, null), guard(1, null, null), guard(2, 2, "abc"), guard(2, 4, "abc"), guard(3, null, "four"), guard(3, 1, "four")])
+  print(asked)
+  print([if_plain(1, 5), if_plain(2, 5), if_plain(2, null)])
+  let list = Node(1, Node(2, Node(3, Node(4, null))))
+  print([if_else(2, 5, list), if_else(2, null, list), if_else(1, null, list), if_else(1, null, null)])
+  print(asked)
+  print([value(2, 5), value(2, null), value(0, 1)])
+  print([test(2, 5), test(2, 2), test(2, null), test(0, 9)])
+  print([either(2, 0), either(0, null), either(0, 6), either(0, 5)])
+  print([leave(1, 2, 3), leave(-1, 2, 3), leave(1, null, 3), leave(1, 10, 3), leave(1, 2, null)])
+  print([walk(list, 2), walk(list, 9), walk(null, 3)])
+  print([changed(1, 1), changed(0, 1), changed(1, null)])
+  print([with_let(1, 2, 3), with_let(5, 2, 3), with_let(5, 2, 9), with_let(1, null, 3)])
+
+  # What a name that is there can do.
+  print([changed_in_loop(3, 1), changed_in_loop(9, 1), changed_in_loop(null, 1), changed_in_loop(3, 0)])
+  print(updates(1, 2, 3.0, Point(1, 2), "hi", 10))
+  print(updates(1, 2, 3.0, null, "hi", 10))
+  print([copies(1, 2), copies(1, null), copies(0, 3)])
+  print(opened(1, (1, "a"), [1, 2]) + opened(1, (2, "b"), [1, 2]) + opened(0, null, []))
+  print(own_map(3, Point(4, 5)))
+
+fn changed_in_loop(first: i32?, k: i32) -> i32
+  mut a = first
+  mut sum = 0
+  outer: while k > 0 and a != null
+    for i in 0..5
+      if i == a
+        a = null
+        continue outer
+      sum += a
+      if sum > 20
+        break outer
+  if a == null then sum else sum * a
+
+struct Point
+  x: i32
+  y: i32
+
+fn Point.add(self, o: Point) -> Point => Point(self.x + o.x, self.y + o.y)
+
+fn Point.map(self, k: i32) -> i32 => self.x * k
+
+fn updates(k: i32, a: i32?, d: f64?, p: Point?, s: string?, u: u32?) -> string
+  mut a = a
+  mut d = d
+  mut p = p
+  mut s = s
+  mut u = u
+  if k > 0 and a != null and d != null and p != null and s != null and u != null
+    a += 1
+    a <<= 2
+    a++
+    d *= 2.5
+    p += Point(1, 2)
+    p.x += 4
+    s += "!"
+    u += 250
+    return "\{a} \{d} \{p} \{s} \{u}"
+  "none"
+
+fn copies(k: i32, a: i32?) -> i32
+  if k > 0 and a != null
+    mut m = a
+    m += 5
+    return m + a
+  if k == 0 and a != null
+    mut m = a
+    if k == 0
+      m = null
+    return m ?? 100
+  -1
+
+fn opened(k: i32, a: (i32, string)?, xs: i32[]?) -> string
+  if k > 0 and a != null and xs != null
+    let (n, s) = a
+    xs[1] = n
+    match a
+      (1, _) => return "one \{xs} \{s}"
+      (x, y) => return "\{x + a.0} \{y} \{xs.len}"
+  "none"
+
+# Point has a map of its own, and unwrap is the Option's.
+fn own_map(k: i32, a: Point?) -> i32
+  if k > 0 and a != null
+    return a.map(k) + a.unwrap().y
+  0

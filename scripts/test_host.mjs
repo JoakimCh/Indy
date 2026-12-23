@@ -278,6 +278,7 @@ for (const dir of ["", "/", "src/", "/a/b/", "C:\\a\\", "/odd\\name/"]) {
     "a match on numbers": [`  match x\n${lines(n, (i) => `    ${i * 10} => ${i + 5}`)}\n    _ => 0`, (x) => (x % 10 === 0 ? x / 10 + 5 : 0)],
     "a match on strings": [`  match "k\\{x}"\n${lines(n, (i) => `    "k${i}" => ${i + 5}`)}\n    _ => 0`, (x) => x + 5],
     "early returns": [`${lines(n, (i) => `  if x == ${i}\n    return ${i * 7}`)}\n  0`, (x) => x * 7],
+    "tests for null": [`  let g = fn(k: i32) -> i32? => if k == x then null else k\n${lines(n, (i) => `  let y${i} = g(${i})\n  if y${i} == null\n    return y${Math.max(i - 1, 0)}${i ? "" : " ?? 0"}`)}\n  0`, (x) => Math.max(x - 1, 0)],
   };
   for (const [name, [body, expected]] of Object.entries(large)) {
     for (const optimize of [false, true, "size"]) {
@@ -301,13 +302,6 @@ for (const dir of ["", "/", "src/", "/a/b/", "C:\\a\\", "/odd\\name/"]) {
   } catch (error) {
     said = error.message;
   }
-  let nulls = "";
-  try {
-    compile(`fn g(x: i32) -> i32? => x\n\nexport fn f(x: i32) -> i32\n${lines(n, (i) => `  let y${i} = g(x)\n  if y${i} == null\n    return ${i}`)}\n  0\n`);
-  } catch (error) {
-    nulls = error.message;
-  }
-  assert("large function, tests for null", nulls.startsWith("5:3: this block has more than 256 tests for null"), nulls);
   assert("large function, let ... else", said.startsWith("260:3: this is one let ... else too many"), said);
 }
 

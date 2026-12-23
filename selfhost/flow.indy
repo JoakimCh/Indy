@@ -1,0 +1,368 @@
+# Which reads of a local see a value that a test for null found to be there.
+#
+# This follows a function's code in the order it runs, with the locals known
+# to be there at each point, and marks each read of one, as `there` on its
+# node. The checker takes such a read of a T? for a T (check_ident). It looks
+# at names alone, before there are types: a mark on what is no T? means
+# nothing.
+from node import Node, K
+from narrow import parts, is_null, is_copy, wants_option, option_methods
+from check_match import pattern_names
+
+# A set of small numbers, 64 to a word: quick to copy.
+struct Bits
+  words: List[i64]
+
+fn Bits.contains(self, i: i32) -> bool => self.words.get_or(i >> 6, 0) >> i64(i & 63) & 1 != 0
+
+fn Bits.add(self, i: i32)
+  while self.words.len <= i >> 6
+    self.words.push(0)
+  self.words[i >> 6] |= i64(1) << i64(i & 63)
+
+fn Bits.remove(self, i: i32)
+  if i >> 6 < self.words.len
+    self.words[i >> 6] &= ~(i64(1) << i64(i & 63))
+
+fn Bits.copy(self) -> Bits => Bits(self.words.copy())
+
+fn Bits.intersect(self, other: Bits) -> Bits
+  Bits((0..min(self.words.len, other.words.len)).map(fn(i) => self.words[i] & other.words[i]))
+
+# A place in the code: the declarations known to be there, or, with dead,
+# one that is never reached.
+struct State
+  known: Bits
+  dead: bool
+
+# A loop around the code: what holds where a break leaves it, and where a
+# continue starts a new turn.
+struct Loop
+  label: string
+  out: State
+  back: State
+
+struct Flow
+  # Reads a lambda kept elsewhere may change (narrow.indy).
+  shared: Set[i32]
+  # The names tested somewhere, and those given a new value.
+  tested: Set[string]
+  changed: Set[string]
+  # Each name in scope, as the number of its declaration.
+  scope: Map[string, i32]
+  # What each declaration in scope hid, to be put back where its block ends.
+  hidden: List[(string, i32)]
+  loops: List[Loop]
+  next: i32
+  now: State
+
+fn dead_end() -> State => State(Bits([]), true)
+
+fn State.copy(self) -> State => State(self.known.copy(), self.dead)
+
+fn join(a, b: State) -> State
+  if a.dead
+    return b.copy()
+  if b.dead
+    return a.copy()
+  State(a.known.intersect(b.known), false)
+
+# Marks the reads of body whose value is surely there.
+pub fn mark_known(body: Node, shared: Set[i32])
+  let tested = Set[string]()
+  find_tested(body, tested)
+  if tested.len == 0
+    return
+  let changed = Set[string]()
+  find_changed(body, changed)
+  let flow = Flow(shared, tested, changed, Map(), [], [], 0, State(Bits([]), false))
+  # Parameters, and names of the code around body.
+  for name in tested
+    flow.declare(name)
+  flow.visit(body)
+
+fn find_tested(n: Node, out: Set[string])
+  if let (name, _) = tested_name(n)
+    out.add(name)
+  for p in parts(n)
+    find_tested(p, out)
+
+# The name a test asks about, and whether the test holds when it is there.
+fn tested_name(e: Node) -> (string, bool)?
+  if e.kind == K.Binary and e.op in ["==", "!="]
+    for (x, other) in [(e.left(), e.right()), (e.right(), e.left())]
+      if is_null(other) and x.kind == K.Ident and x.type_args == null
+        return Some((x.name, e.op == "!="))
+  if e.kind == K.Call and e.list.len == 0 and let m = e.a and m.kind == K.Member and m.name in ["is_some", "is_none"] and m.object().kind == K.Ident
+    return Some((m.object().name, m.name == "is_some"))
+  null
+
+# The names that code gives a new value.
+fn find_changed(n: Node, out: Set[string])
+  for name in given(n)
+    out.add(name)
+  for p in parts(n)
+    find_changed(p, out)
+
+fn given(n: Node) -> List[string]
+  if n.kind not in [K.Assign, K.Update, K.MutArg]
+    return []
+  let target = n.target()
+  (if target.kind == K.TupleLit then target.list else [target]).filter(fn(t) => t.kind == K.Ident).map(.name)
+
+fn Flow.declare(self, name: string)
+  if name in self.tested
+    self.next += 1
+    self.hidden.push((name, self.scope.get_or(name, 0)))
+    self.scope[name] = self.next
+
+fn Flow.leave(self, before: i32)
+  while self.hidden.len > before
+    let (name, old) = self.hidden.pop()
+    self.scope[name] = old
+
+fn Flow.forget(self, names: Set[string])
+  for name in names
+    if name in self.tested
+      self.now.known.remove(self.scope[name])
+
+# The code here goes no further. What stands after it sees what was known.
+fn Flow.stop(self)
+  self.now.dead = true
+
+# Runs f, and forgets the names it declared.
+fn Flow.scoped(self, f: fn())
+  let before = self.hidden.len
+  f()
+  self.leave(before)
+
+fn Flow.visit_all(self, ns: List[Node])
+  for n in ns
+    self.visit(n)
+
+fn Flow.visit_opt(self, n: Node?)
+  if let x = n
+    self.visit(x)
+
+# A part of n: one that wants the T? a name holds is left as it is.
+fn Flow.visit_part(self, n, p: Node)
+  if p.kind != K.Ident
+    self.visit(p)
+  elif n.kind == K.Member and n.name in option_methods()
+    # xs.map(f) is the Option's, unless what is in xs has a map too: the
+    # checker can tell.
+    n.there = self.holds(p)
+  elif is_copy(n)
+    # mut m = n: narrow.indy says whether m is a T?.
+    n.there = self.holds(p)
+  elif not wants_option(n, p) and not (n.kind in [K.Match, K.MatchExpr] and n.list.any(fn(arm) => arm.list.any(.of_let)))
+    self.visit(p)
+
+fn Flow.holds(self, e: Node) -> bool
+  e.name in self.tested and e.id not in self.shared and self.scope[e.name] in self.now.known
+
+fn Flow.visit_parts(self, n: Node)
+  for p in parts(n)
+    self.visit_part(n, p)
+
+fn Flow.visit(self, n: Node)
+  match n.kind
+    Ident => n.there = self.holds(n)
+    # Marked and checked before: an expanded function's.
+    There => pass
+    Block => self.scoped(fn() => self.visit_all(n.list))
+    Let
+      self.visit_parts(n)
+      self.declare(n.name)
+      for name in n.names ?? []
+        self.declare(name)
+    Assign
+      let target = n.target()
+      for t in (if target.kind == K.TupleLit then target.list else [target])
+        if t.kind != K.Ident
+          self.visit(t)
+      self.visit(n.right())
+      self.forget_given(n)
+    Update
+      self.visit_opt(n.b)
+      if n.target().kind == K.Ident
+        # n += 1, where n is there, and still is after it.
+        n.there = self.holds(n.target())
+      else
+        self.visit(n.target())
+    MutArg
+      if n.target().kind != K.Ident
+        self.visit(n.target())
+      self.forget_given(n)
+    Return
+      self.visit_parts(n)
+      self.stop()
+    Break, Continue
+      if let loop = self.loop_of(n.text)
+        if n.kind == K.Break
+          loop.out = join(loop.out, self.now)
+        else
+          loop.back = join(loop.back, self.now)
+      self.stop()
+    Binary, Unary
+      if n.kind == K.Binary and n.op == "??"
+        self.visit_part(n, n.left())
+        let left = self.now.copy()
+        self.visit(n.right())
+        self.now = join(left, self.now)
+      elif n.op in ["and", "or", "not"]
+        let before = self.hidden.len
+        let (yes, no) = self.test(n)
+        self.leave(before)
+        self.now = join(yes, no)
+      else
+        self.visit_parts(n)
+    If, IfExpr
+      let before = self.hidden.len
+      let (yes, no) = self.test(n.cond())
+      self.now = yes
+      self.visit(n.then_node())
+      let after = self.now
+      self.leave(before)
+      self.now = no
+      self.visit_opt(n.c)
+      self.now = join(after, self.now)
+    IfLet
+      self.visit_part(n, n.left())
+      let no = self.now.copy()
+      self.scoped(fn()
+        self.declare(n.name)
+        self.visit(n.right())
+      )
+      let after = self.now
+      self.now = no
+      self.visit_opt(n.c)
+      self.now = join(after, self.now)
+    Match, MatchExpr => self.visit_match(n)
+    While, For => self.visit_loop(n)
+    Lambda => self.visit_lambda(n)
+    Call
+      self.visit_parts(n)
+      if n.callee().kind == K.Ident and n.callee().name == "panic"
+        self.stop()
+    _ => self.visit_parts(n)
+
+fn Flow.forget_given(self, n: Node)
+  for name in given(n)
+    if name in self.tested
+      self.now.known.remove(self.scope[name])
+
+fn Flow.loop_of(self, label: string) -> Loop?
+  if label.len == 0 then self.loops.last() else self.loops.reversed().find(fn(l) => l.label == label)
+
+# What holds where the condition does, and where it does not. The names its
+# lets declare are left in scope.
+fn Flow.test(self, e: Node) -> (State, State)
+  if let (name, there) = tested_name(e)
+    let same = self.now.copy()
+    let known = self.now.copy()
+    if name in self.tested
+      known.known.add(self.scope[name])
+    return if there then (known, same) else (same, known)
+  if e.kind == K.Unary and e.op == "not"
+    let (yes, no) = self.test(e.expr())
+    return (no, yes)
+  if e.kind == K.Binary and e.op in ["and", "or"]
+    let both = e.op == "and"
+    let (yes, no) = self.test(e.left())
+    self.now = if both then yes else no
+    let (yes2, no2) = self.test(e.right())
+    return if both then (yes2, join(no, no2)) else (join(yes, yes2), no2)
+  if e.kind == K.MatchExpr and e.flag2
+    # let P = value and rest
+    self.visit_part(e, e.subject())
+    let no = self.now.copy()
+    let arm = e.list[0]
+    self.declare_all(arm)
+    let rest = arm.a else return (self.now.copy(), no)
+    let (yes, no2) = self.test(rest)
+    return (yes, join(no, no2))
+  self.visit(e)
+  (self.now.copy(), self.now.copy())
+
+fn Flow.declare_all(self, arm: Node)
+  for p in arm.list
+    for name in pattern_names(p)
+      self.declare(name)
+
+fn Flow.visit_match(self, n: Node)
+  self.visit_part(n, n.subject())
+  mut after = dead_end()
+  mut next = self.now
+  for arm in n.list
+    let before = self.hidden.len
+    self.declare_all(arm)
+    self.now = next.copy()
+    if let guard = arm.a
+      let (yes, no) = self.test(guard)
+      self.now = yes
+      next = join(next, no)
+    elif arm.list.any(fn(p) => p.kind in [K.PWildcard, K.PBind])
+      next = dead_end()
+    self.visit_opt(arm.b)
+    self.visit_opt(arm.c)
+    after = join(after, self.now)
+    self.leave(before)
+  self.now = join(after, next)
+
+# A turn of a loop starts with what holds both before the loop and at the end
+# of any turn, so the body is followed until that stays the same; past a few
+# loops in one another, what the loop changes is taken to be unknown.
+fn Flow.visit_loop(self, n: Node)
+  let before = self.hidden.len
+  if n.kind == K.For
+    self.visit_parts(n.left())
+  if self.loops.len >= 3
+    let changed = Set[string]()
+    find_changed(n, changed)
+    self.forget(changed)
+  mut start = self.now.copy()
+  while true
+    let loop = Loop(n.text, dead_end(), dead_end())
+    self.now = start.copy()
+    self.loops.push(loop)
+    mut no = self.now.copy()
+    if n.kind == K.For
+      self.declare(n.name)
+      if n.left().kind == K.EachHeader
+        self.declare(n.left().text)
+    else
+      let (yes, done) = self.test(n.cond())
+      self.now = yes
+      let forever = n.cond().kind == K.BoolLit and n.cond().flag
+      no = if forever then dead_end() else done
+    self.visit(n.right())
+    self.loops.pop()
+    self.leave(before)
+    let again = join(start, join(loop.back, self.now))
+    if n.kind == K.For
+      no = again
+    if again.dead or again.known.words == start.known.words
+      self.now = join(no, loop.out)
+      return
+    start = again
+
+# A lambda may run at any later time: it knows only what never changes. And
+# what it changes itself may have changed once it has been made.
+fn Flow.visit_lambda(self, n: Node)
+  let before = self.now.copy()
+  let loops = self.loops
+  self.loops = []
+  self.now.dead = false
+  self.forget(self.changed)
+  self.scoped(fn()
+    for p in n.list
+      self.declare(p.name)
+    self.visit_opt(n.a)
+    self.visit_opt(n.b)
+  )
+  self.loops = loops
+  self.now = before
+  let own = Set[string]()
+  find_changed(n, own)
+  self.forget(own)

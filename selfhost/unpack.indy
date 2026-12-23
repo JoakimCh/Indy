@@ -298,7 +298,7 @@ fn World.study(self, f: i32, flow: Flow)
     if to >= 0
       self.drop(to)
 
-# `local.set x` after an if that gives x's value goes to the end of both arms.
+# `local.set x`, or `local.tee x`, after an if that gives x's value goes to the end of both arms.
 # Wasm does not see that x is set then, so it is read as one that may be null.
 fn sink_sets(f: Func, loose: Map[string, i32])
   mut again = true
@@ -327,11 +327,12 @@ fn sink_sets(f: Func, loose: Map[string, i32])
             targeted.add(open[open.len - 1 - d])
       elif op == OP_END and open.len > 0
         let start = open.pop()
-        if body[start].op != OP_IF or targeted.has(start) or not else_of.has(start) or i + 1 >= body.len or body[i + 1].op != OP_LOCAL_SET
+        if body[start].op != OP_IF or targeted.has(start) or not else_of.has(start) or i + 1 >= body.len or body[i + 1].op not in [OP_LOCAL_SET, OP_LOCAL_TEE]
           continue
         if let Ty(t) = body[start].x and let Struct(name) = t and loose.has(name)
-          before[else_of[start]] = body[i + 1]
-          before[i] = body[i + 1]
+          let set = Ins(OP_LOCAL_SET, body[i + 1].a, pos: body[i + 1].pos)
+          before[else_of[start]] = set
+          before[i] = set
           gone.add(i + 1)
           plain.add(start)
     if gone.len == 0
@@ -346,6 +347,11 @@ fn sink_sets(f: Func, loose: Map[string, i32])
     let out = List[Ins]()
     for i, ins in body
       if gone.has(i)
+        # A local.tee's value is read after the if.
+        if ins.op == OP_LOCAL_TEE
+          out.push(Ins(OP_LOCAL_GET, ins.a, pos: ins.pos))
+          if sunk.has(ins.a)
+            out.push(Ins(OP_REF_AS_NON_NULL, pos: ins.pos))
         continue
       if let set = before.find(i)
         out.push(set)

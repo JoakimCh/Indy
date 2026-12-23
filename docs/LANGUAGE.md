@@ -2241,7 +2241,7 @@ fn describe(name: string?, age: i32?) -> string
   name
 ```
 
-It works on a local or a parameter, with `and`, `or`, `not`, `is_some()`, `is_none()`, and in `if ... then ... else` too. It lasts until `n` gets a new value, so a loop can walk a chain:
+It works on a local or a parameter, wherever the test stands: in a chain of `and`, `or`, and `not`, as `is_some()` or `is_none()`, in `if ... then ... else`, and in the guard of a match arm. It lasts until `n` gets a new value, so a loop can walk a chain:
 
 ```text
 fn total(first: Node?) -> i32
@@ -2253,7 +2253,7 @@ fn total(first: Node?) -> i32
   sum
 ```
 
-Where code uses `n` as a `T?` anyway, with `n.unwrap()` or `n ?? 0`, it still is one there. `mut m = n` makes `m` a `T?` only if the code after it tests `m` for `null` or gives it a `T?`, such as `m = null`; to choose, write the type: `mut m: i32? = n`. A test on a field, `if a.next != null`, does not narrow, since any call could change the field; use `if let next = a.next`. Nor is a `mut` that a lambda kept in a variable changes, for the same reason.
+Where code uses `n` as a `T?` anyway, with `n.unwrap()` or `n ?? 0`, it still is one there. `mut m = n` makes `m` a `T?` only if the code after it tests `m` for `null` or gives it a `T?`, such as `m = null`; to choose, write the type: `mut m: i32? = n`. A test on a field, `if a.next != null`, does not narrow, since any call could change the field; use `if let next = a.next`. Nor does a test on a `mut` say anything inside a lambda that uses it, or after one that changes it, when the lambda may run later.
 
 When one side of an `if` or `match` that gives a value is `null` or a bare `None`, the others' `T` becomes a `T?`: `if found then n else null` and `if found then n else None` are both an `i32?`. The values of an array join the same way: `[null, 4]` is an `i32?[]`.
 
