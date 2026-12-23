@@ -1,0 +1,4 @@
+fn main()
+  let s = "abc"
+  if s.contains('b')
+    print("y")

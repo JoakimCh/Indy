@@ -1,0 +1,2 @@
+fn main()
+  print("ff".parse_i32(16))

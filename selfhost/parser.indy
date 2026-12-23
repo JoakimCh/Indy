@@ -201,6 +201,20 @@ fn Parser.foreign(self, k: i32) -> string
     return "a comment starts with #; and 7 / 2 of whole numbers is 3 already"
   if before == Kind.EQEQ and kind == Kind.EQ
     return "== compares by value; there is no ==="
+  if kind == Kind.AS and self.kind(k + 1) == Kind.IDENT
+    return "a value is converted by calling the type, as in \{self.name(k + 1)}(x)"
+  if kind == Kind.PIPE and before not in [Kind.IDENT, Kind.INT, Kind.RPAREN, Kind.RBRACK]
+    return "a lambda is written fn(x) => x + 1"
+  if kind == Kind.IDENT and self.name(k) in ["step", "by"] and self.on_line_of(k, Kind.FOR)
+    return "the step of a range is written by: for i in 0..10 by 2"
+  if kind == Kind.STRING and before == Kind.IDENT and self.name(k - 1) in ["f", "F", "r", "b"]
+    return "a string has no letter before it: \"\\{x}\" puts a value in any"
+  if kind == Kind.RPAREN and before == Kind.LPAREN and self.kind(k - 2) == Kind.GT
+    return "types are given in [ ], as in List[i32]()"
+  if kind == Kind.CONST
+    return "a const is written at the top of a file; inside a function, a value that stays the same is let x = 1"
+  if kind in [Kind.ELIF, Kind.ELSE]
+    return "this \{self.written(k).replace("'", "")} has no if above it, at the same indentation"
   if before == Kind.ELSE and kind == Kind.IF
     return "else if is written elif"
   if before == Kind.QUESTION
@@ -622,6 +636,8 @@ fn Parser.parse_type_here(self) -> Type?
     if elements.len < 2
       return self.type_suffixes(elements[0], start)
     return self.type_suffixes(Type.Tuple(elements, self.span(start)), start)
+  if self.at(Kind.LBRACK)
+    return self.fail_at("an array is written i32[], and a list List[i32]", self.pos)
   let t = self.expect(Kind.IDENT, "expected type")?
   mut name = self.name(t)
   if self.at(Kind.DOT)
@@ -2250,6 +2266,8 @@ fn Parser.parse_struct(self) -> StructDef?
   while not self.at(Kind.DEDENT) and not self.at(Kind.EOF)
     if self.at(Kind.MUT) or self.at(Kind.LET)
       return self.fail_at("a field is written name: type, and can always be set: drop \{self.written(self.pos)}", self.pos)
+    if self.at(Kind.FN) or (self.at(Kind.PUB) and self.kind(self.pos + 1) == Kind.FN)
+      return self.fail_at("a method is written after the struct, on its own: fn \{self.name(name)}.size(self) -> i32", self.pos)
     let names = self.shared_names("expected field name")?
     self.expect_kind(Kind.COLON)?
     let at = self.pos

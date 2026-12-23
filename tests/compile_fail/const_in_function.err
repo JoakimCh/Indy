@@ -1,0 +1,1 @@
+2:3: a const is written at the top of a file; inside a function, a value that stays the same is let x = 1

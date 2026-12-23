@@ -35,6 +35,7 @@ fn familiar() -> List[(string, string)]
     ("clone", "copy"),
     ("dup", "copy"),
     ("to_list", "copy"),
+    ("contains", "has"),
     ("containsKey", "has"),
     ("contains_key", "has"),
     ("add", "push"),

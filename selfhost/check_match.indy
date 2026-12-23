@@ -364,6 +364,8 @@ fn check_variant_pattern(p: Node, subject: Type, ctx: Ctx, span: Span)
       err("\{type_name(subject)} may be missing: match the \{s.short_name} inside with Some(\{s.short_name}(...))", at)
     if p.flag2 and def.short_name.starts_with("Result")
       err("if let expects an Option or a nullable value, got \{type_name(subject)}; name what a Result holds: let Ok(x) = ... or let Err(e) = ...", at)
+    if name in ["Some", "None"] and def.short_name.starts_with("Result")
+      err("\{type_name(subject)} has no variant '\{name}': a Result is Ok or Err", at)
     if name in ["Some", "None"]
       err("this is a \{def.short_name}, which is never missing: match it without \{name}", at)
     err("\{def.short_name} has no variant '\{name}'. It has \{names.join(", ")}.", at)
@@ -681,7 +683,7 @@ pub fn Env.block_type(self, block: Node, expected: Type?) -> Type
 pub fn not_a_tuple(s: Node, t: Type)
   let names = s.names ?? []
   let what = if s.flag2 then "for " elif s.init().name.starts_with("arg.") then "" else "let "
-  let map_hint = if s.over_map and names.len == 2 then "; a loop over a Map gives its keys, and for \{names.join(", ")} in ... gives each key with its value" else ""
+  let map_hint = if s.over_map and names.len == 2 then "; a loop over a Map gives its keys, and for \{names.join(", ")} in ... gives each key with its value" elif s.flag2 and names.len == 2 then "; for \{names[0]}, \{names[1]} in ... gives each value with its index before it" else ""
   err("\{what}(\{names.join(", ")}) needs a tuple of \{names.len} values, got \{type_name(t)}\{map_hint}", s.init().span)
 
 # Gives the names of a let their types.

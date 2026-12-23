@@ -1,0 +1,1 @@
+3:12: an index counts from 0 at the start; the last value is xs[xs.len - 1]

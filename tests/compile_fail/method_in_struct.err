@@ -1,0 +1,1 @@
+3:3: a method is written after the struct, on its own: fn P.size(self) -> i32

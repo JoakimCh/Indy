@@ -10,7 +10,7 @@ from analyze import is_assignable, VarInfo
 from builtins import FuncInfo
 from tables import StructInfo
 from check import option_arg, enum_of, index_method, no_value_hint
-from check_expr import no_field, library_struct, all_digits, store_value_type
+from check_expr import check_condition, no_field, library_struct, all_digits, store_value_type
 from check_match import as_block, covers_or_warns, free_names, not_a_tuple, private_field, private_message
 from rewrite import become, become_method_call, int_lit
 from suggest import did_you_mean
@@ -497,8 +497,7 @@ fn emit_stmt_code(stmt: Node, st: St, cx: Cx) -> bool
           return true
     If
       let cond = stmt.cond()
-      if st.ty(cond) != Type.Bool
-        err("if condition must be bool", cond.span)
+      check_condition(st.ty(cond), "if", cond.span)
       st.emit(cond)
       body.if_(null)
       st.push_label()
@@ -520,8 +519,7 @@ fn emit_stmt_code(stmt: Node, st: St, cx: Cx) -> bool
     IfLet => return emit_if_let(stmt, st, cx)
     While
       check_label(stmt, st)
-      if st.ty(stmt.cond()) != Type.Bool
-        err("while condition must be bool", stmt.cond().span)
+      check_condition(st.ty(stmt.cond()), "while", stmt.cond().span)
       let l = if tools.optimize then emit_rotated_while(stmt, st, cx) else emit_plain_while(stmt, st, cx)
       return stmt.cond().kind == K.BoolLit and stmt.cond().flag and not l.has_break
     For

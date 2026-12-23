@@ -1,0 +1,1 @@
+3:6: if condition must be bool, got i32; compare it, as in x != 0

@@ -1,0 +1,1 @@
+2:14: operator % type mismatch: string and i32; a value is put in a text by "\{x}", or "\{x:.2}" with two decimals

@@ -26,8 +26,11 @@ pub mut thrown: CheckError? = null
 
 # Stops checking with an error at span.
 pub fn err(message: string, span: Span)
-  thrown = CheckError(message, span)
-  panic(message)
+  # The library's own names are not the program's: "x".parse_i32 is
+  # $std.string_parse_i32 in the compiler only.
+  let shown = message.replace("$std.string_", "string.").replace("$std.", "")
+  thrown = CheckError(shown, span)
+  panic(shown)
 
 # err, where a value is wanted.
 pub fn err_type(message: string, span: Span) -> Type

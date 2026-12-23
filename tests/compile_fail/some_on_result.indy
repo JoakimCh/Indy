@@ -1,0 +1,4 @@
+fn main()
+  match "1".parse_i32()
+    Some(n) => print(n)
+    None => print("no")

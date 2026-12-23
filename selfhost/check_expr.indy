@@ -440,6 +440,8 @@ fn own_operator(t: Type, op: string, params: i32, ctx: Ctx) -> string
 fn operator_hint(t: Type, op: string, ctx: Ctx) -> string
   if t == Type.Str and op == "*"
     return "; a text n times over is text.repeat(n)"
+  if t == Type.Str and op == "%"
+    return "; a value is put in a text by \"\\{x}\", or \"\\{x:.2}\" with two decimals"
   if not own_type(t, ctx)
     return ""
   "; \{op} works on a \{type_name(t)} on its left when it has fn \{type_name(t)}.\{operator_name(op)}(self, other: \{type_name(t)}) -> \{type_name(t)}"
@@ -830,8 +832,7 @@ fn Env.check_expression(self, expr: Node, expected: Type?) -> Type
       if self.narrow_if_expr(expr)
         ctx.expr_types.remove(expr.id)
         return self.check_expression(expr, expected)
-      if self.type_of(expr.cond()) != Type.Bool
-        err("if condition must be bool", expr.cond().span)
+      check_condition(self.type_of(expr.cond()), "if", expr.cond().span)
       let other = expr.c else
         let t = self.type_of(expr.then_node())
         if t != Type.Void
@@ -1352,6 +1353,17 @@ pub fn all_digits(s: string) -> bool
       return false
   true
 
+# if n, where n is no bool.
+pub fn check_condition(t: Type, what: string, span: Span)
+  if t == Type.Bool
+    return
+  let hint = match t
+    Nullable(_) => "; compare it, as in x != null, or take the value out with if let"
+    Str, Array(_, _) => "; compare its length, as in x.len > 0"
+    Struct(name) if name.starts_with("$std.Option[") => "; compare it, as in x != null, or take the value out with if let"
+    _ => if is_numeric(t) then "; compare it, as in x != 0" else ""
+  err("\{what} condition must be bool, got \{type_name(t)}\{hint}", span)
+
 fn Env.check_index_expr(self, expr: Node, expected: Type?) -> Type
   let ctx = self.ctx
   let obj = expr.object()
@@ -1375,6 +1387,9 @@ fn Env.check_index_expr(self, expr: Node, expected: Type?) -> Type
       err("\{type_name(obj_t)} has no get method, so it cannot be indexed", expr.span)
     become_method_call(expr, obj, "get", [expr.index()])
     return self.type_of(expr, expected)
+  let i = expr.index()
+  if i.kind == K.Unary and i.op == "-" and i.expr().kind == K.IntLit
+    err("an index counts from 0 at the start; the last value is xs[xs.len - 1]", i.span)
   let Array(element, _) = obj_t else
     err("index requires an array or memory view", expr.span)
     return Type.Void
@@ -1563,7 +1578,7 @@ fn Env.check_func_call(self, expr: Node, template: FuncInfo, receiver: Node?, ex
       if let m = ctx.main_memory and m.wide and not f.named and name.starts_with("view_")
         err("\{name}: views hold 32-bit offsets, so a memory64 main memory has none; use load_* and store_* with i64 addresses", expr.span)
       if args.len != f.params.len
-        err("\{name} expects \{f.params.len} args", expr.span)
+        err("\{name} expects \{f.params.len} args, got \{args.len}", expr.span)
       for i, a in args
         let pt = f.params[i].ty ?? Type.Void
         let store = i > 0 and name.contains("store_")
@@ -1591,7 +1606,8 @@ fn Env.check_func_call(self, expr: Node, template: FuncInfo, receiver: Node?, ex
     if not is_assignable(rt, want)
       err("self expects \{type_name(want)}, got \{type_name(rt)}", expr.span)
   if args.len != f.params.len - offset
-    err("\{name} expects \{f.params.len - offset} args", expr.span)
+    let radix = if name.contains("parse_") and args.len == 1 then "; it reads 0x, 0b and 0o by themselves: (\"0x\" + text).parse_i32()" else ""
+    err("\{name} expects \{f.params.len - offset} args, got \{args.len}\{radix}", expr.span)
   if let spec = f.simd
     if spec.lane
       let lane = args[1]

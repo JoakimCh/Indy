@@ -63,6 +63,8 @@ class View {
     if (!this.byName) {
       this.byName = new Map();
       for (const t of names(this.text)) {
+        // import geo and from geo import area name the file geo, not something in it.
+        if (/^\s*(from|import)\s+$/.test((this.lines[t.line - 1] ?? "").slice(0, t.col - 1))) continue;
         if (!this.byName.has(t.name)) this.byName.set(t.name, []);
         this.byName.get(t.name).push(t);
       }

@@ -1,0 +1,1 @@
+3:17: parameter 'part' is string, got i32. str(n) gives a number as text, and chr(c) a character
