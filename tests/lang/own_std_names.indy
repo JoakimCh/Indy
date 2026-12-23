@@ -1,0 +1,24 @@
+# A program's own types may be named like the library's: a T? is still one.
+struct List
+  a: i32
+
+struct Map[T]
+  b: T
+
+struct Option
+  c: i32
+
+struct Some
+  x: i32
+
+fn main()
+  let present: i32? = 3
+  print(present)
+  print(present == 3)
+  print(Some(1).x)
+  print(List(1).a)
+  print(Map(2).b)
+  print(Option(3))
+  let xs = "a b".split(" ")
+  print(xs)
+  print("4".parse_i32())

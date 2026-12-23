@@ -1,0 +1,8 @@
+[Some(None), Some(Some(3))]
+Some(true)
+None
+[Some(None)]
+Box(v: Some(None))
+Box(v: None)
+Box(v: Some(None))
+Box(v: None)

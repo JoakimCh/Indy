@@ -1,0 +1,14 @@
+# A function of the entry file that is named like a built-in hides it only here.
+import helper
+
+fn abs(s: i32) -> i32 => s * 100
+
+fn str(x: i32) -> string => "mine \{x}"
+
+fn print_all()
+  helper.go()
+
+fn main()
+  print(abs(-3))
+  print(str(4))
+  print_all()

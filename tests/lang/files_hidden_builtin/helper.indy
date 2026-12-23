@@ -1,0 +1,3 @@
+pub fn go()
+  print(abs(-3))
+  print(str(5))

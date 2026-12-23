@@ -1477,7 +1477,7 @@ pub fn emit_lambda(expr: Node, ft: Type, env: Env, st: St)
       tools.heaps.ensure_box(c.ty)
   for c in captures
     if c.boxed
-      st.captured_boxes.add(c.name)
+      st.captured_boxes.add(st.box_name(c.name))
   let params = List[Node]()
   let self_param = make(K.Param, expr.span)
   self_param.name = "$closure"

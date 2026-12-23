@@ -310,6 +310,9 @@ pub fn Env.lookup(self, name: string) -> Hit
 
 # The same outside every function.
 pub fn Ctx.lookup(self, name: string) -> Hit
+  if name.starts_with("$builtin.")
+    if let f = self.funcs.find(name) ?? self.funcs.find(name["$builtin.".len..])
+      return Hit.Func(f)
   let mod = self.current_mod()
   if let m = mod
     if let c = m.consts.find(name)
@@ -334,7 +337,15 @@ pub fn Ctx.lookup(self, name: string) -> Hit
     # program can write the name. mod.$as_Shape is one too.
     if f.builtin.len > 0 or f.is_extern or mod == null or name.starts_with("$std.") or name.contains("$as_")
       return Hit.Func(f)
+    # The entry file has a function named like a built-in: only there.
+    if let hidden = self.funcs.find("$builtin.\{name}")
+      return Hit.Func(hidden)
   Hit.NoHit
+
+# What the built-in called name goes by here: a program may have a function
+# of that name.
+pub fn Ctx.builtin_name(self, name: string) -> string
+  if let Func(f) = self.lookup(name) and f.builtin.len > 0 then name else "$builtin.\{name}"
 
 # The module called name, unless a local hides it.
 pub fn Env.module_named(self, name: string) -> ModuleInfo?

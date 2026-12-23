@@ -50,15 +50,16 @@ pub fn infer_type_args(template: Template, args: List[Node], type_args: List[ast
   for i, arg in args
     if arg.kind == K.FloatLit and i + offset < formal.len and formal[i + offset] is Func
       dot_number_lambda(arg)
-  # Plain literals go last: max_of(big, 0) takes T from big. After those
-  # comes null, which says nothing of T: pick(null, 3).
+  # Plain literals go last: max_of(big, 0) takes T from big, and in
+  # pick(list, [1]) the [1] is a List too. After those
+  # come null and [], which say nothing of T: pick(null, 3).
   for pass in 0..3
     for i, arg in args
       if i + offset >= formal.len
         continue
       let p = formal[i + offset]
       # A field left out of a struct: no type to learn from.
-      let turn = if says_nothing(arg) then 2 elif is_literal(arg) then 1 else 0
+      let turn = if says_nothing(arg) then 2 elif is_literal(arg) or arg.kind == K.ArrayLit then 1 else 0
       if turn != pass or arg.kind in [K.MutArg, K.Lambda] or arg.generic_value or arg.kind == K.Missing
         continue
       let hint = if pass > 0 then u.substitute(p) else null
@@ -102,7 +103,7 @@ pub fn infer_type_args(template: Template, args: List[Node], type_args: List[ast
     err("cannot tell what \{missing.join(" and ")} \{if missing.len == 1 then "is" else "are"} in this call to \{label}; write \{label}[\{params.join(", ")}](...) with types", span)
   bindings
 
-fn says_nothing(a: Node) -> bool => a.kind == K.NullLit or (a.kind == K.Ident and a.name == "None")
+fn says_nothing(a: Node) -> bool => a.kind == K.NullLit or (a.kind == K.Ident and a.name == "None") or (a.kind == K.ArrayLit and a.list.len == 0)
 
 struct Unifier
   params: List[string]

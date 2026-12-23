@@ -595,7 +595,7 @@ fn emit_let(stmt: Node, st: St, cx: Cx)
       if declared.has(name) or names.index_of(name) != i
         err("redeclaration of '\{name}'", stmt.span)
       let t = es[i]
-      indices.push(st.add_local(if kind_name(t) == "tuple" or (stmt.flag and st.boxed_names.has(name)) then "$box\{st.locals.len}" else name, t, stmt.flag, stmt.span))
+      indices.push(st.add_local(if kind_name(t) == "tuple" or (stmt.flag and st.boxed_names.has(st.box_name(name))) then "$box\{st.locals.len}" else name, t, stmt.flag, stmt.span))
     mut k = n - 1
     while k >= 0
       body.push(if indices[k] < 0 then ins.op("drop") else ins.set(indices[k]))
@@ -604,7 +604,7 @@ fn emit_let(stmt: Node, st: St, cx: Cx)
       if name == "_"
         continue
       let t = es[i]
-      if stmt.flag and st.boxed_names.has(name)
+      if stmt.flag and st.boxed_names.has(st.box_name(name))
         body.get(indices[i])
         st.share_value(name, t, stmt.span)
       elif let Tuple(parts) = t
@@ -648,7 +648,7 @@ fn emit_let(stmt: Node, st: St, cx: Cx)
     let fix = if init.kind == K.IntLit and init.op == "" and is_float(t) then ". Write \{str(init.raw)}.0" else conversion_hint(init_t, t)
     err("\{what} is declared \{type_name(t)}, but its value is \{type_name(init_t)}\{fix}\{list_hint}", stmt.span)
   st.emit(init, t)
-  if stmt.flag and st.boxed_names.has(name)
+  if stmt.flag and st.boxed_names.has(st.box_name(name))
     box_tuple(t, tools, body, st)
     st.share_value(name, t, stmt.span)
     env.types[name] = t

@@ -1551,7 +1551,7 @@ A `Map` remembers the order keys were first set in. Printing it, `m.keys()`, and
 | `m.get_or_add(k, value)` | the value for `k`; when `k` is not there, `value`, which is then there: `groups.get_or_add(key, []).push(x)` |
 | `m.update(k, start, f)` | sets the value for `k` to `f` of the value there, or of `start` when `k` is not there, and gives the new value: `counts.update(word, 0, fn(n) => n + 1)` |
 
-`for k in m` visits each key, and `for k, v in m` each key with its value, in the same order (`for k, (a, b) in m` when the values are pairs). Changing values inside the loop is fine; adding or removing keys there can make the loop skip or repeat a key.
+`for k in m` visits each key, and `for k, v in m` each key with its value, in the same order (`for k, (a, b) in m` when the values are pairs, and `for (a, b), v in m` when the keys are). Changing values inside the loop is fine; adding or removing keys there can make the loop skip or repeat a key.
 
 ```text
 for name, age in ages

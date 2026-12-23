@@ -1,0 +1,29 @@
+# An array literal takes its type from the other arguments.
+fn join[T](a, b: List[T]) -> List[T] => a + b
+fn both[T](a: T?, b: T) -> T => a ?? b
+fn pick[T](a, b: T) -> T => b
+fn has[T: Eq](xs: List[T], x: T) -> bool => xs.any(fn(y) => y == x)
+
+struct Two[T]
+  a: T
+  b: T
+
+fn main()
+  let big: List[i64] = [5]
+  print(join([1, 2], big))
+  print(join(big, []))
+  print(join([1], [2]))
+  let n: i64 = 7
+  print(has([1, 7], n))
+  print(pick(["a"], ["b"]))
+  print(pick([], ["b"]))
+  print(pick([1.5], [2.0]))
+  let none: List[i32]? = null
+  print(both(none, [3]))
+  let l: List[string] = []
+  print(pick(["x"], l))
+  let t = Two([1], big)
+  print(t)
+  let o: i32[] = [1]
+  print(pick(o, [3]))
+  print(pick([[1]], [[2], []]))

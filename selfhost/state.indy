@@ -180,6 +180,7 @@ pub struct Scope
   mutable: Map[string, bool]
   module_name: string
   aliases: Map[string, Type]?
+  body_name: string
 
 # A lambda passed straight to a function expanded here: what each call of
 # the parameter becomes.
@@ -245,6 +246,8 @@ pub struct St
   mut_results: List[(i32, Type)] = []
   # mut variables a lambda uses: by name, then by local once declared.
   boxed_names: Set[string] = Set()
+  # "trade." in the body of an inline fn trade expanded here, else "".
+  body_name: string = ""
   # Those a lambda uses, in a box or not.
   lambda_names: Set[string] = Set()
   boxed_locals: Set[i32] = Set()
@@ -288,7 +291,7 @@ pub fn St.pop_label(self) => self.label_stack.pop()
 pub fn St.branch_depth(self, target_idx: i32) -> i32 => self.body.open - self.label_stack[target_idx]
 
 pub fn St.scope_now(self) -> Scope
-  Scope(copy_types(self.env.types), copy_ints(self.local_index), copy_bools(self.mutable_locals), self.ctx.current_module, self.ctx.scope)
+  Scope(copy_types(self.env.types), copy_ints(self.local_index), copy_bools(self.mutable_locals), self.ctx.current_module, self.ctx.scope, self.body_name)
 
 # Puts the names of scope in view, in place of those now.
 pub fn St.swap_to(self, s: Scope)
@@ -303,6 +306,11 @@ pub fn St.swap_to(self, s: Scope)
     self.mutable_locals[k] = v
   self.ctx.current_module = s.module_name
   self.ctx.scope = s.aliases
+  self.body_name = s.body_name
+
+# What boxed_names knows a variable by: its name, after that of the function
+# expanded here that it belongs to.
+pub fn St.box_name(self, name: string) -> string => "\{self.body_name}\{name}"
 
 pub fn copy_types(m: Map[string, Type]) -> Map[string, Type]
   let out = Map[string, Type]()

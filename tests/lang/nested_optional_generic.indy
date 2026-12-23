@@ -1,0 +1,31 @@
+# Generic code works for a T that is itself optional.
+fn wrap[T](x: T) -> T? => x
+fn lift[T, U](x: T?, f: fn(T) -> U) -> U?
+  if x == null
+    return null
+  f(x)
+
+fn same[T](x: T?) -> T?
+  mut y = x
+  let z = y
+  y = null
+  y = z
+  y
+
+struct Box[T]
+  v: T?
+
+fn main()
+  let a: i32? = null
+  print([wrap(a), wrap(wrap(3))])
+  print(lift(wrap(a), fn(o) => o == null))
+  print(lift(a, fn(o) => o + 1))
+  print([same(wrap(a))])
+  let b = Box[i32?](a)
+  print(b)
+  let c = Box[i32?](null)
+  print(c)
+  let d = Box(wrap(a))
+  print(d)
+  let e = Box(a)
+  print(e)

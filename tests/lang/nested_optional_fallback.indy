@@ -1,0 +1,12 @@
+# a ?? b on an i32?? a: an i32? b stands in for the i32? inside.
+fn pick(a: (i32?)?, b: (i32?)?) -> (i32?)? => a ?? b
+
+fn one(a: i32??, b: i32?) -> i32? => a ?? b
+
+fn main()
+  print([one(null, 3), one(Some(null), 3), one(Some(4), 3)])
+  print(pick(null, Some(3)))
+  print(pick(Some(null), Some(3)))
+  let r: Result[Result[i32, string], string] = Err("x")
+  print(r ?? Ok(3))
+  print(r ?? Err("y"))

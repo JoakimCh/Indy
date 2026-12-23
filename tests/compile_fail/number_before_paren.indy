@@ -1,0 +1,3 @@
+module m
+  99999 (a: i32)
+    print(1)

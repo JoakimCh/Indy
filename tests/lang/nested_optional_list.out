@@ -1,0 +1,11 @@
+[Some(None), Some(Some(2))]
+4
+[Some(3), Some(1)]
+Some(None)
+1
+true
+Some(1)
+5
+Some(Some(4))
+Some(None)
+[None, Some(1), Some(3)]

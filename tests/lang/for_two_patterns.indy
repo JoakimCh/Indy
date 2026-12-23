@@ -1,0 +1,23 @@
+# A loop's key and its value can both be taken apart.
+struct Point
+  x: i32
+  y: i32
+
+fn main()
+  let m = Map[(i32, string), List[i32]]()
+  for i in 0..6
+    m.get_or_add((i % 2, "k"), List()).push(i)
+  for (n, s), xs in m
+    print("\{n}\{s} \{xs}")
+  let lines = Map[(i32, i32), Point]()
+  lines[(1, 2)] = Point(3, 4)
+  for (a, b), Point(x, y) in lines
+    if a == 2
+      continue
+    print(a * 1000 + b * 100 + x * 10 + y)
+    let add = fn() => a + y
+    print(add())
+  let deep = Map[(i32, (i32, i32)), i32]()
+  deep[(1, (2, 3))] = 4
+  for (a, (_, c)), v in deep
+    print([a, c, v])

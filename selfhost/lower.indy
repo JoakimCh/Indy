@@ -182,10 +182,10 @@ pub fn lower_function_once(f: FnNode, ctx: Ctx, tools: Tools, boxed_names, lambd
   Func(f.name, flat_types(param_types), return_type, extra_results: extra, sig_key: f.sig_key, body: body.list, locals: all.slice(param_count, all.len), all_locals: all)
 
 # A mut parameter's local: the parameter itself, or a box with its value when
-# a lambda uses it. called is what the box is known as: not the parameter's
-# name in a function expanded here, which may be a variable's in the caller.
-fn St.share_param(self, name, called: string, index: i32, t: Type) -> i32
-  if not self.boxed_names.has(name) or t is Tuple
+# a lambda uses it. key is what boxed_names knows it by, and called the name
+# of the box.
+fn St.share_param(self, key, called: string, index: i32, t: Type) -> i32
+  if not self.boxed_names.has(key) or t is Tuple
     return index
   self.read_local(index, t)
   self.body.typed("struct.new", self.tools.heaps.ensure_box(t))
@@ -327,9 +327,10 @@ fn St.expand_body(self, name: string, block: Node, bindings: List[Bound], result
     for t in parts
       r.push(self.add_local("$\{name}.result\{self.locals.len}", if ref_needs_init(t) then as_nullable(t) else t, true, 0))
     result = r
+  self.body_name = if let s = scope then s.body_name else "\{name}."
   if self.finds_boxes
-    for name in captured_mut_names(block, [])
-      self.boxed_names.add(name)
+    for n in captured_mut_names(block, [])
+      self.boxed_names.add(self.box_name(n))
   mark_shared_reads(block, self.ctx)
   self.body.block(null)
   self.push_label()
@@ -354,6 +355,7 @@ fn St.expand_body(self, name: string, block: Node, bindings: List[Bound], result
     self.loops.push(l)
   self.ctx.current_module = saved.module_name
   self.ctx.scope = saved.aliases
+  self.body_name = saved.body_name
   self.env.return_type = saved_type
   self.inline_return = saved_return
   self.in_loop = saved_in_loop
@@ -405,15 +407,16 @@ pub fn St.expand_inline(self, info: FuncInfo, call: Node, receiver: Node?, lambd
       err("'\{local}' is passed to two mut parameters of \{name}", arg.span)
     aliased.add(index)
     mut own = index
-    let called = "$\{name}.\{param.name}"
+    let key = "\{name}.\{param.name}"
+    let called = "$\{key}"
     if self.finds_boxes and uses_in_lambda(callee.body, param.name)
-      self.boxed_names.add(param.name)
-    if self.lambda_names.has(local) and not self.boxed_names.has(param.name)
+      self.boxed_names.add(key)
+    if self.lambda_names.has(self.box_name(local)) and not self.boxed_names.has(key)
       own = self.add_local(called, pt, true, 0)
       self.read_local(index, pt)
       self.body.set(own)
     else
-      own = self.share_param(param.name, called, index, pt)
+      own = self.share_param(key, called, index, pt)
     if own != index
       copies.push((own, index, pt))
     bindings.push(Bound(param.name, own, pt, true))

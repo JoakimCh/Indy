@@ -1,0 +1,16 @@
+# i32??: an i32? that may be missing too.
+fn find(m: Map[string, i32?], k: string) -> i32?? => m.find(k)
+
+fn pick(a: i32??, b: List[i32??]) -> i32 => (a ?? 1) ?? b.len
+
+fn main()
+  let m = Map[string, i32?]()
+  m["a"] = 1
+  m["b"] = null
+  for k in ["a", "b", "c"]
+    match find(m, k)
+      Some(Some(n)) => print("some \{n}")
+      Some(None) => print("null")
+      None => print("missing")
+  let none: i32?? = null
+  print([pick(none, []), pick(Some(null), [none]), pick(Some(7), [])])

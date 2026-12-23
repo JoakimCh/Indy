@@ -990,6 +990,9 @@ fn Analysis.add_function(self, f: FnDef)
       if unwrap_nullable(repr_type(t)) is Func
         crosses = true
   let info = FuncInfo(f.name, params, ret, node: f, is_extern: f.is_extern, is_async: f.is_async, crosses_fn: crosses, import_module: if f.import_module.len > 0 then f.import_module else "env", exported: exported, is_pub: f.is_pub or exported, global_ns: f.global_ns, module_name: f.module_name, short_name: label, method_of: f.method_of, inline: f.is_inline, has_mut: has_mut)
+  if let hidden = self.funcs.find(f.name)
+    # The built-in it hides here is still there for the other files.
+    self.funcs["$builtin.\{f.name}"] = hidden
   self.funcs[f.name] = info
   if f.module_name == "$std"
     # std string_split is the method s.split; strings_join is parts.join;

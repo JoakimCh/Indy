@@ -1,0 +1,5 @@
+[Some(3), None, Some(4)]
+Some(Some(3))
+Some(None)
+Ok(3)
+Err(y)

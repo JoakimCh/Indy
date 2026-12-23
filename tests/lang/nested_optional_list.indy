@@ -1,0 +1,18 @@
+# Lists of values that may be missing.
+fn main()
+  let f = fn(x: i32?) -> i32?? => x
+  print([f(null), f(2)])
+  let xs: List[i32?] = [3, null, 1]
+  print(xs.map(fn(x) => x ?? 0).sum())
+  print(xs.filter(fn(x) => x != null))
+  print(xs.find(fn(x) => x == null))
+  print(xs.index_of(null))
+  print(xs.contains(1))
+  print(xs.last())
+  xs.push(null)
+  xs.push(4)
+  print(xs.len)
+  print(xs.try_pop())
+  print(xs.try_pop())
+  let s = xs.sorted_by(fn(a, b) => (a ?? 0) < (b ?? 0))
+  print(s)

@@ -810,7 +810,7 @@ pub fn lex_from(source: string, first_line, first_col: i32, fragment: bool, name
         else
           kind = Kind.CARET
     if kind == Kind.EOF
-      let hint = foreign_here(src, i, line_at, delims.len > 0)
+      let hint = foreign_here(src, i, max(line_at, 0), delims.len > 0)
       return t.fail("unexpected character '\{src[i..i + 1]}'\{hint}", start_line, start_col)
     if kind in [Kind.RPAREN, Kind.RBRACK] and delims.len > 0
       if delims.last() == ch

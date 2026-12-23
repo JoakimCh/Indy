@@ -755,7 +755,10 @@ pub fn Env.variant_ref(self, expr: Node) -> VariantRef?
     if self.types.has(obj.name)
       return null
     hit = self.lookup(obj.name)
-    # Option and Result come with Indy.
+    # Option and Result come with Indy. "$std.Option" is that one, also in a
+    # program with an Option of its own.
+    if obj.name.starts_with("$std.")
+      hit = Hit.Struct(obj.name)
     if hit == Hit.NoHit and self.module_named(obj.name) == null
       if let std = ctx.structs.find("$std." + obj.name) and let d = std.def and d.variants != null
         hit = Hit.Struct("$std." + obj.name)
@@ -808,6 +811,14 @@ pub fn qualify_std_variant(node: Node)
   let object = make(K.Ident, node.span)
   object.name = owner
   node.a = object
+
+# Option's Some, or Result's Ok, whatever else the program calls that.
+pub fn std_variant(name: string, span: Span) -> Node
+  let node = make(K.Ident, span)
+  node.name = name
+  qualify_std_variant(node)
+  node.object().name = "$std.\{node.object().name}"
+  node
 
 # A variant of a generic enum, made concrete: Option[i32].Some. The types
 # come from where the value goes, or else from the values it carries.

@@ -577,6 +577,8 @@ async function mainThread() {
         // A generic method of a type that does not exist, and of string.
         `fn Stk.first[U](self, a: U) -> U\n  a\n`,
         main(`  print("k".pair(1))`) + `\nfn string.pair[T](self, a: T) -> T\n  a\n`,
+        // A ; in a value that is not closed, with the call it is in asked for.
+        `pub fn main()\n\\{  let a = [0; 5]\n`,
         // The formatter took quadratic time on trailing spaces.
         main(`${" ".repeat(150000)}print(1)`),
         main(`  print(1)${" ".repeat(150000)}`),

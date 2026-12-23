@@ -275,8 +275,9 @@ fn Parser.foreign(self, k: i32) -> string
     return "a name at the top level is const LIMIT = 10, or mut count = 0 to change it later"
   let follows = self.kind(first + 1)
   # foreach (x of xs), switch (x): a call, but for the block under it.
-  let headed = follows == Kind.LPAREN and (kind == Kind.INDENT or self.name(first) == "foreach")
-  if self.kind(first) != Kind.IDENT or not (headed or follows in [Kind.IDENT, Kind.STRING, Kind.INT, Kind.NEWLINE])
+  let named = self.kind(first) == Kind.IDENT
+  let headed = named and follows == Kind.LPAREN and (kind == Kind.INDENT or self.name(first) == "foreach")
+  if not named or not (headed or follows in [Kind.IDENT, Kind.STRING, Kind.INT, Kind.NEWLINE])
     return if kind == Kind.INDENT then "this line is indented more than the one above, which starts no block" else ""
   match self.name(first)
     "def", "func", "function", "fun", "sub", "proc" => "a function is written fn add(a: i32, b: i32) -> i32"
@@ -695,6 +696,10 @@ fn Parser.type_suffixes(self, first: Type, start: i32) -> Type
     elif self.at(Kind.QUESTION)
       let q = self.advance()
       ty = Type.Nullable(ty, self.span(q))
+    elif self.at(Kind.QQ)
+      # i32??: an i32? that may be missing too.
+      let q = self.advance()
+      ty = Type.Nullable(Type.Nullable(ty, self.span(q)), self.span(q))
     else
       break
   ty
@@ -1804,6 +1809,12 @@ fn let_binds(p: LetPattern, name: string) -> bool
     Name(n, _) => n == name and n != "_"
     Tuple(parts, _), Struct(_, parts, _) => parts.any(fn(q) => let_binds(q, name))
 
+# The names a let pattern binds.
+fn let_names(p: LetPattern) -> List[string]
+  match p
+    Name(n, _) => if n == "_" then [] else [n]
+    Tuple(parts, _), Struct(_, parts, _) => parts.flat_map(let_names)
+
 fn is_let_name(p: LetPattern) -> bool => p is Name
 
 # Whether a let or for pattern starts here: (a, b), Point(x, y) or
@@ -2248,7 +2259,7 @@ fn Parser.parse_for(self, out: List[Stmt]) -> i32?
     name = self.hidden_for(first_open)
   else
     name = self.name(self.expect(Kind.IDENT, "expected loop variable")?)
-  if first_tuple == null and self.at(Kind.COMMA)
+  if self.at(Kind.COMMA)
     self.advance()
     let index_name = name
     mut value_tuple: LetPattern? = null
@@ -2258,16 +2269,19 @@ fn Parser.parse_for(self, out: List[Stmt]) -> i32?
       let tp = self.parse_let_pattern()?
       value_tuple = tp
       value_name = self.hidden_for(value_open)
-      if let_binds(tp, index_name)
+      if let_binds(tp, index_name) or (if let first = first_tuple then let_names(first).any(fn(n) => let_binds(tp, n)) else false)
         return self.fail_at("loop index and value need distinct names", value_open)
     else
       value_name = self.name(self.expect(Kind.IDENT, "expected value variable")?)
-      if value_name == index_name
+      if value_name == index_name or (if let first = first_tuple then let_binds(first, value_name) else false)
         return self.fail_at("loop index and value need distinct names", value_open)
     self.expect(Kind.IN, "expected in")?
     let iter = self.parse_expr()?
     self.expect(Kind.NEWLINE, "expected the end of the line after for")?
-    return self.finish_for(value_name, value_tuple, value_open, ForHeader.Each(iter, index_name), start, out)
+    let takes = List[Stmt]()
+    self.loop_takes(index_name, first_tuple, first_open, takes)
+    self.loop_takes(value_name, value_tuple, value_open, takes)
+    return self.finish_for(value_name, takes, ForHeader.Each(iter, index_name), start, out)
   self.expect(Kind.IN, "expected in")?
   let first = self.parse_expr()?
   if self.at(Kind.DOTDOT) or self.at(Kind.DOTDOTEQ)
@@ -2285,18 +2299,22 @@ fn Parser.parse_for(self, out: List[Stmt]) -> i32?
   if self.at_word("by")
     return self.fail_at("by goes right after a range written out, as in for i in 0..n by 2; a range kept in a name has its step already, so give it there: let r = 0..n by 2", self.pos)
   self.expect(Kind.NEWLINE, "expected the end of the line after for")?
-  self.finish_for(name, first_tuple, first_open, ForHeader.Each(first, null), start, out)
+  let takes = List[Stmt]()
+  self.loop_takes(name, first_tuple, first_open, takes)
+  self.finish_for(name, takes, ForHeader.Each(first, null), start, out)
 
-fn Parser.finish_for(self, value_name: string, tuple: LetPattern?, open: i32, header: ForHeader, start: i32, out: List[Stmt]) -> i32?
+# The lets that take apart a loop's hidden variable, name.
+fn Parser.loop_takes(self, name: string, pattern: LetPattern?, open: i32, out: List[Stmt])
+  let tp = pattern else return
+  let s = self.span(open)
+  let first = out.len
+  self.pattern_lets(tp, null, Expr.Ident(name, null, s), false, s, out)
+  out[first] = loop_tuple(out[first])
+
+fn Parser.finish_for(self, value_name: string, takes: List[Stmt], header: ForHeader, start: i32, out: List[Stmt]) -> i32?
   let body = self.parse_block()?
-  if let tp = tuple
-    let s = self.span(open)
-    let takes = List[Stmt]()
-    self.pattern_lets(tp, null, Expr.Ident(value_name, null, s), false, s, takes)
-    takes[0] = loop_tuple(takes[0])
-    for st in body.stmts
-      takes.push(st)
-    body.stmts = takes
+  if takes.len > 0
+    body.stmts = [..takes, ..body.stmts]
   out.push(Stmt.For(value_name, header, body, "", 0, self.span(start)))
   0
 

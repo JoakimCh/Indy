@@ -1,0 +1,33 @@
+# A program's own functions may be named like built-ins: the library, and
+# texts with values in them, go on using the built-ins.
+fn str(x: i32) -> i32 => x + 1
+fn min(a, b: i32) -> i32 => 100
+fn max(a, b: i32) -> i32 => 200
+fn abs(a: i32) -> i32 => 300
+fn pow(a, b: f64) -> f64 => 0.0
+
+fn chr(a: i32) -> i32 => 5
+fn hash(a: i32) -> i32 => 6
+fn assert(a: i32) -> i32 => 7
+fn select(a: i32) -> i32 => 8
+fn random() -> i32 => 9
+fn count_ones(a: i32) -> i32 => 10
+
+fn main()
+  print("\{str(1)} \{2} \{[3, 4]} \{Some("x")}")
+  let xs = List[i32]()
+  for i in 0..20
+    xs.push((i * 7) % 20)
+  xs.sort()
+  print(xs)
+  let m = Map[string, i32]()
+  m["a"] = 1
+  m["b"] = 2
+  print(m)
+  print([str(1), min(1, 2), max(1, 2), abs(1), chr(1), hash(1), assert(1), select(1), random(), count_ones(1)])
+  print("abc".upper().split("B"))
+  print("x".repeat(3).pad_start(5))
+  print(xs.map(fn(x) => x * 2).filter(fn(x) => x > 30))
+  print("12".parse_i32())
+  print("1.5e3".parse_f64())
+  print([2.0 ** 3.0, pow(2.0, 3.0)])
