@@ -1217,7 +1217,7 @@ fn Parser.if_let_head(self, need_then: string) -> (Pattern, Expr, Expr?)?
     Pattern.IfLet(self.name(name), self.span(name))
   else
     Pattern.Let(self.parse_pattern()?)
-  self.expect(Kind.EQ, "expected = in if let")?
+  self.expect(Kind.EQ, "expected = after the pattern")?
   let (subject, guard) = self.guarded_value()?
   if need_then.len > 0
     if not self.at_word("then")
@@ -2182,7 +2182,7 @@ fn Parser.if_let_stmt(self, start: i32) -> Stmt?
     return Stmt.Match(subject, if_let_arms(pattern, guard, null, null, Stmt.Body(then_block), no, s), s)
   self.advance()
   let name = self.expect(Kind.IDENT, "expected name after if let")?
-  self.expect(Kind.EQ, "expected = in if let")?
+  self.expect(Kind.EQ, "expected = after the pattern")?
   let (init, guard) = self.guarded_value()?
   self.expect(Kind.NEWLINE, "expected the end of the line after if let")?
   let then_block = self.parse_block()?

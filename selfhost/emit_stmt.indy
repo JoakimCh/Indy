@@ -859,7 +859,7 @@ fn emit_if_let(stmt: Node, st: St, cx: Cx) -> bool
     stmt.list = [first, second]
     return emit_stmt(stmt, st, cx)
   if not is_nullable(init_t)
-    err("if let expects an Option or a nullable value, got \{type_name(init_t)}\{env.find_hint(init)}", init.span)
+    err("expected an Option or a nullable value for this let to test, got \{type_name(init_t)}\{env.find_hint(init)}", init.span)
   let inner = unwrap_nullable(init_t)
   let tmp = st.add_local("$iflet\{st.locals.len}", init_t, true, 0)
   st.emit(init, init_t)

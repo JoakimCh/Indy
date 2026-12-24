@@ -39,7 +39,7 @@ pub fn Env.check_match(self, node: Node) -> Type
   let is_tuple = subject is Tuple or plain_struct(subject, ctx) != null
   let arms = node.arms()
   if not is_enum and arms.len > 0 and arms[0].patterns().len > 0 and arms[0].patterns()[0].kind == K.PVariant and arms[0].patterns()[0].flag2
-    err("if let expects an Option or a nullable value, got \{type_name(subject)}\{self.find_hint(subject_expr)}", subject_expr.span)
+    err("expected an Option or a nullable value for this let to test, got \{type_name(subject)}\{self.find_hint(subject_expr)}", subject_expr.span)
   if arms.len > 0 and arms[0].patterns().len > 0 and arms[0].patterns()[0].of_let
     arms[0].list = [when_there(arms[0].patterns()[0], subject, ctx)]
   if not node.membership and not matchable(subject) and not is_enum and not is_tuple and item_type(subject, ctx) == null
@@ -397,7 +397,7 @@ fn check_variant_pattern(p: Node, subject: Type, ctx: Ctx, span: Span)
     if let inner = option_arg(subject, ctx) and let s = plain_struct(inner, ctx) and s.is_called(ctx.pattern_type(p.name))
       err("\{type_name(subject)} may be missing: match the \{s.short_name} inside with Some(\{s.short_name}(...))", at)
     if p.flag2 and def.short_name.starts_with("Result")
-      err("if let expects an Option or a nullable value, got \{type_name(subject)}; name what a Result holds: let Ok(x) = ... or let Err(e) = ...", at)
+      err("expected an Option or a nullable value for this let to test, got \{type_name(subject)}; name what a Result holds: let Ok(x) = ... or let Err(e) = ...", at)
     if name in ["Some", "None"] and def.short_name.starts_with("Result")
       err("\{type_name(subject)} has no variant '\{name}': a Result is Ok or Err", at)
     if name in ["Some", "None"]

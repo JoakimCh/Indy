@@ -14,11 +14,13 @@
  *   shaded   every body starts with variables named like that
  *   mut      every let is a mut
  *   typed    every let says the type that an editor shows after it
+ *   listed   a function is called as one of a list of functions
  *   mixed    a lambda in a match in a lambda, in an inline fn, in a module
- *   tuple, option, list, called, generic, branch, struct, map, iflet, chain, caught
+ *   tuple, option, list, called, generic, branch, struct, method, map, iflet, orelse, chain, caught
  *            every value a line sets, returns or tests goes through a tuple,
  *            an Option, a list, a lambda, a generic function, an if, a generic
- *            struct, a Map, an if let, a Result's map or catch_panic; a line the compiler refuses that way stays as it was
+ *            struct or its method, a Map, an if let, a let ... else, a Result's map or
+ *            catch_panic; a line the compiler refuses that way stays as it was
  *
  *   node scripts/test_rewrites.mjs            each in one of the three builds, and
  *                                             with one of the ways for values
@@ -158,6 +160,15 @@ const WAYS = {
     }
     return { source: lines.join("\n") };
   },
+  // Not where its name is that of a variable too, or it is no plain function.
+  listed(source) {
+    const plain = [...source.matchAll(/^(?:pub )?fn (\w+)\((?!.*\b(?:mut|inline)\b)(?!.*=.*\)(?: ->|$))/gm)].map((m) => m[1])
+      .filter((name) => !new RegExp(`\\b(let|mut|for|import) ${name}\\b|\\b${name}\\s*[:,)]`).test(source));
+    if (!plain.length) return null;
+    const call = new RegExp(`(?<![\\w.]|fn )(${plain.join("|")})\\((?!\\w+: )`, "g");
+    const lines = source.split("\n").map((line) => (/^\s/.test(line) && !/^\s*(fn|#)|"/.test(line) ? line.replace(call, "[$1][0](") : line));
+    return { source: lines.join("\n") };
+  },
   mixed(source) {
     for (const way of ["lambda", "match", "lambda", "inline"]) ({ source } = WAYS[way](source));
     return WAYS.module(source) ?? { source };
@@ -172,7 +183,9 @@ const THROUGH = {
   generic: (e) => `same_value(${e})`,
   branch: (e) => `(if same_value(1) == 1 then ${e} else panic("another branch"))`,
   struct: (e) => `HeldValue(${e}).held`,
+  method: (e) => `HeldValue(${e}).get_held()`,
   map: (e) => `[(1, ${e})].to_map()[1]`,
+  orelse: (e) => `Some(${e}) else panic("another branch")`,
   iflet: (e) => `(if let got_it = Some(${e}) then got_it else panic("another branch"))`,
   chain: (e) => `Ok[i32, string](1).map(fn(one_v) => ${e}).unwrap()`,
   caught: (e) => `rethrown(catch_panic(fn() => ${e}))`,
@@ -182,6 +195,8 @@ fn same_value[T](x: T) -> T => x
 
 struct HeldValue[T]
   held: T
+
+fn HeldValue[T].get_held(self) -> T => self.held
 
 fn rethrown[T](r: Result[T, string]) -> T
   match r
