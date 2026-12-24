@@ -2147,3 +2147,39 @@ fn main()
 fn main()
   let xs = ["a"].to_list()
   xs[0]++
+=== 6:11: a pattern has all the values in order, without names, and _ for one to skip: Point(a, _)
+struct Point
+  x: i32
+  y: i32
+fn main()
+  match Point(0, 1)
+    Point(x: 0) => print("on the axis")
+    _ => print("off")
+=== 4:5: a fraction cannot be a pattern; name the value and test it: n if n == 1.5 => ...
+fn main()
+  let x = 1.5
+  match x
+    1.5 => print("half")
+    _ => print("else")
+=== 7:12: is asks for one variant: x is A or x is B
+enum Kind
+  A
+  B
+  C
+fn main()
+  let k = Kind.B
+  if k is A, B
+    print("early")
+=== 7:18: is asks for one variant: x is A or x is B
+enum Kind
+  A
+  B
+  C
+fn main()
+  let k = Kind.B
+  print(if k is A, B then 1 else 2)
+=== 3:17: let takes one pattern here; a match can have two in an arm: A, B => ...
+fn main()
+  let k: i32? = 3
+  if let Some(1), Some(3) = k
+    print("odd")

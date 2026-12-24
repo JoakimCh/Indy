@@ -9,6 +9,8 @@
  *   number type, against JavaScript's answer, and how often the parts of the
  *   place are worked out: once.
  * - a value of each type written in each place that says its type.
+ * - each kind of pattern in each construct that takes one, with a value it
+ *   matches and one it does not.
  *
  * Each type is one program, with a function for each case. The plain, fast
  * and small builds must all print it.
@@ -449,13 +451,141 @@ fn take(v: T) -> T => v
   }
 }
 
+/** A type, a pattern, what to show of what it names, a value it matches, what that shows, and a value it does not match. */
+const PATTERNS = [
+  [`i32`, `5`, `"y"`, `5`, `y`, `6`],
+  [`i32`, `1..5`, `"y"`, `4`, `y`, `5`],
+  [`i32`, `1..=5`, `"y"`, `5`, `y`, `6`],
+  [`i32`, `..0`, `"y"`, `-1`, `y`, `0`],
+  [`i32`, `7..`, `"y"`, `7`, `y`, `6`],
+  [`i32`, `1, 3`, `"y"`, `3`, `y`, `2`],
+  [`i32`, `-2`, `"y"`, `-2`, `y`, `2`],
+  [`i32`, `K`, `"y"`, `42`, `y`, `41`],
+  [`i64`, `5000000000`, `"y"`, `5000000000`, `y`, `705032704`],
+  [`u32`, `4000000000`, `"y"`, `4000000000`, `y`, `5`],
+  [`u64`, `18446744073709551615`, `"y"`, `18446744073709551615`, `y`, `0`],
+  [`bool`, `true`, `"y"`, `1 < 2`, `y`, `1 > 2`],
+  [`string`, `"a"`, `"y"`, `"a"`, `y`, `"b"`],
+  [`string`, `"a", "b"`, `"y"`, `"b"`, `y`, `"c"`],
+  [`i32`, `'x'`, `"y"`, `'x'`, `y`, `'z'`],
+  [`i32?`, `Some(n)`, `n`, `Some(3)`, `3`, `null`],
+  [`i32?`, `None`, `"y"`, `null`, `y`, `Some(1)`],
+  [`i32?`, `Some(3)`, `"y"`, `Some(3)`, `y`, `Some(4)`],
+  [`i32?`, `Some(1..=3)`, `"y"`, `Some(3)`, `y`, `null`],
+  [`string?`, `Some(s)`, `s`, `Some("q")`, `q`, `null`],
+  [`i32?`, `Some(1), None`, `"y"`, `null`, `y`, `Some(4)`],
+  [`Color`, `Color.Green`, `"y"`, `Color.Green`, `y`, `Color.Red`],
+  [`Color`, `Green`, `"y"`, `Color.Green`, `y`, `Color.Blue`],
+  [`Color`, `Red, Green`, `"y"`, `Color.Red`, `y`, `Color.Blue`],
+  [`Shape`, `One(n)`, `n`, `Shape.One(3)`, `3`, `Shape.Two("a", null)`],
+  [`Shape`, `Two(s, Some(m))`, `s + str(m)`, `Shape.Two("a", Some(4))`, `a4`, `Shape.Two("a", null)`],
+  [`Shape`, `Two`, `"y"`, `Shape.Two("a", null)`, `y`, `Shape.One(1)`],
+  [`Shape`, `One(n), Two(_, Some(n))`, `n`, `Shape.Two("a", Some(6))`, `6`, `Shape.Two("a", null)`],
+  [`Shape`, `Two("a", _)`, `"y"`, `Shape.Two("a", null)`, `y`, `Shape.Two("b", null)`],
+  [`Result[i32, string]`, `Ok(n)`, `n`, `Ok(3)`, `3`, `Err("x")`],
+  [`Result[i32, string]`, `Err(s)`, `s`, `Err("x")`, `x`, `Ok(1)`],
+  [`(i32, string)`, `(1, s)`, `s`, `(1, "a")`, `a`, `(2, "a")`],
+  [`(i32, (i64, bool))`, `(n, (_, true))`, `n`, `(8, (1, true))`, `8`, `(8, (1, false))`],
+  [`(i32?, i32?)`, `(Some(a), Some(b))`, `a + b`, `(Some(1), Some(2))`, `3`, `(Some(1), null)`],
+  [`Point`, `Point(1, s)`, `s`, `Point(1, "a")`, `a`, `Point(2, "a")`],
+  [`List[i32]`, `[]`, `"y"`, `[]`, `y`, `[1]`],
+  [`List[i32]`, `[a, b]`, `a * 10 + b`, `[1, 2]`, `12`, `[1]`],
+  [`List[i32]`, `[a, ..]`, `a`, `[7, 2, 3]`, `7`, `[]`],
+  [`List[i32]`, `[.., z]`, `z`, `[7, 2, 3]`, `3`, `[]`],
+  [`List[i32]`, `[1, ..r]`, `r`, `[1, 2, 3]`, `[2, 3]`, `[2]`],
+  [`List[i32]`, `[a, .., 9]`, `a`, `[1, 5, 9]`, `1`, `[9]`],
+  [`string[]`, `["x", s]`, `s`, `["x", "w"]`, `w`, `["y", "w"]`],
+  [`Tree`, `Node(Leaf(a), Leaf(b))`, `a + b`, `Tree.Node(Tree.Leaf(1), Tree.Leaf(2))`, `3`, `Tree.Leaf(1)`],
+  [`Point?`, `Some(Point(n, _))`, `n`, `Some(Point(4, "a"))`, `4`, `null`],
+  [`List[(i32, i32)]`, `[(a, _), ..]`, `a`, `[(3, 4)]`, `3`, `[]`],
+  [`i32`, `n if n > 3`, `n`, `4`, `4`, `3`],
+  [`Shape`, `One(n) if n > 3`, `n`, `Shape.One(4)`, `4`, `Shape.One(3)`],
+];
+
+/** Each construct that takes a pattern. */
+const TAKES = {
+  "match": `match x
+  PAT => print("yes \\{SHOW}")
+  _ => print("no")`,
+  "match as a value": `let r = match x
+  PAT => "yes \\{SHOW}"
+  _ => "no"
+print(r)`,
+  "arm with a block": `match x
+  PAT
+    print("yes \\{SHOW}")
+  _
+    print("no")`,
+  "if let": `if let PAT = x
+  print("yes \\{SHOW}")
+else
+  print("no")`,
+  "if let as a value": `print(if let PAT = x then "yes \\{SHOW}" else "no")`,
+  "if let after and": `if x == x and let PAT = x and yes()
+  print("yes \\{SHOW}")
+else
+  print("no")`,
+  "let else": `let PAT = x else
+  print("no")
+  return
+print("yes \\{SHOW}")`,
+  "while let": `mut hit = false
+while let PAT = x
+  print("yes \\{SHOW}")
+  hit = true
+  break
+if not hit
+  print("no")`,
+  "in a tuple": `match (0, x)
+  (0, PAT) => print("yes \\{SHOW}")
+  _ => print("no")`,
+  "in Some": `let o: Option[T] = Some(x)
+match o
+  Some(PAT) => print("yes \\{SHOW}")
+  _ => print("no")`,
+  "in a list": `let o: List[T] = [x]
+match o
+  [PAT] => print("yes \\{SHOW}")
+  _ => print("no")`,
+  "read by a lambda": `match x
+  PAT
+    let f = fn() => "yes \\{SHOW}"
+    print(f())
+  _ => print("no")`,
+};
+
+async function patternGrid() {
+  const head = `${DECLS}
+const K = 42
+enum Tree
+  Leaf(v: i32)
+  Node(l: Tree, r: Tree)
+fn yes() -> bool => true
+`;
+  const bodies = new Map();
+  const want = new Map();
+  for (const [T, pattern, show, match, shown, other] of PATTERNS) for (const [taker, body] of Object.entries(TAKES)) {
+    // Two patterns for one arm, and a test after one, are for the arms of a match.
+    const arms = pattern.includes(" if ") || /^[^([]+, |\), /.test(pattern);
+    if (arms && !body.startsWith("match x") && !body.startsWith("let r = match x")) continue;
+    for (const [value, expected] of [[match, `yes ${shown}`], [other, "no"]]) {
+      const key = `${pattern}, ${taker}, ${value}`;
+      const code = body.replace("PAT", () => pattern).replace("SHOW", () => show).replace(/\bT\b/g, () => T);
+      bodies.set(key, `let x: ${T} = ${value}\n${code}`);
+      want.set(key, expected);
+    }
+  }
+  check("patterns", await outputs("patterns", head, bodies), want);
+}
+
 await libraryGrid();
 await updateGrid();
 await wantedGrid();
+await patternGrid();
 
 if (failures.length) {
   console.error(failures.slice(0, 20).join("\n"));
   console.error(`\n${failures.length} of ${cases} cases failed`);
   process.exit(1);
 }
-console.log(`ok  ${cases} cases: library methods, updates and values where a type is known`);
+console.log(`ok  ${cases} cases: library methods, updates, values where a type is known, and patterns`);
