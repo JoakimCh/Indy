@@ -1,0 +1,37 @@
+# ..x puts in a list whatever for walks.
+
+struct Ring[T]
+  xs: List[T]
+  len: i32
+fn Ring[T].get(self, i: i32) -> T => self.xs[i % self.xs.len]
+struct Count
+  n: i32
+fn Count.next(self) -> i32?
+  if self.n == 0
+    return null
+  self.n -= 1
+  self.n
+struct Bag[T]
+  m: Map[T, i32]
+fn Bag[T].iter(self) -> Map[T, i32] => self.m
+struct Two
+  c: i32
+fn Two.iter(self) -> Count => Count(self.c)
+struct Three
+  c: string
+fn Three.iter(self) -> string[] => self.c.split(" ").to_array()
+fn main()
+  let r = Ring(["a", "b"], 3)
+  print([..r])
+  print([..r, "z", ..Three("q w e")])
+  let l: List[i64] = [1, ..[2, 3]]
+  let s: Set[i32] = [..Count(3), 9, ..Two(2), ..Count(0)]
+  let b = Bag([("a", 1), ("b", 2)])
+  print((l, s, [..b], [..b, ("c", 4)]))
+  let m: Map[string, i32] = [..b, ("a", 7)]
+  let arr: i32[] = [..Count(2)]
+  print((m, arr))
+  print(show([("k", 1.5)], ["a", "a"]))
+
+# A list literal is a Map or a Set where a generic one goes, too.
+fn show[K, V](m: Map[K, V], s: Set[K]) -> string => "\{m} \{s}"

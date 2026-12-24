@@ -1153,3 +1153,30 @@ fn main()
   print(f == f)
   let xs = [f32x4_splat(1.0)].to_list()
   print(xs.contains(f32x4_splat(1.0)))
+=== 3:3: m.get_or_add(key, value) gives a Map a value for a key it has none for
+fn main()
+  mut m: Map[string, i32] = []
+  m["a"] ??= 3
+=== 3:3: ?? needs a value that may be missing on its left, and i32 never is
+fn main()
+  mut n = 3
+  n ??= 4
+=== 3:3: 'n' is not mutable — did you mean `mut n`?
+fn main()
+  let n: i32? = 3
+  n ??= 4
+=== 5:9: the power after ** is an i32 for i32, got f64. Convert with i32(...)
+fn main()
+  mut n = 3
+  n **= 4
+  print(n)
+  n **= 2.0
+=== 3:9: this branch should give i32?, but its value is string
+fn main()
+  mut n: i32? = 3
+  n ??= "a"
+=== 4:11: operator + type mismatch: i32? and i32. It might be missing: x ?? other gives another value then, and if let takes it out
+fn main()
+  mut n: i32? = 3
+  n ??= null
+  print(n + 1)

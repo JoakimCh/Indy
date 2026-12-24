@@ -634,6 +634,9 @@ pub fn stmt_node(st: Stmt) -> Node
       return n
     Assign(target, value, s) => return two(K.Assign, s, target, value)
     Update(target, op, value, s)
+      if op in ["??=", "**="] and target is Expr.Ident
+        # x ??= y is x = x ?? y, which says that x is there after it.
+        return two(K.Assign, s, target, Expr.Binary(op[0..2], target, value.unwrap(), s))
       let n = make(K.Update, s)
       n.a = expr_node(target)
       n.op = op

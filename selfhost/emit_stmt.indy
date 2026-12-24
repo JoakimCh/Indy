@@ -9,7 +9,7 @@ from ctx import Ctx, Note, Env, Hit, err, visible_member
 from analyze import is_assignable, VarInfo
 from builtins import FuncInfo
 from tables import StructInfo
-from check import option_arg, enum_of, index_method, no_value_hint
+from check import option_arg, enum_of, index_method, template_name, no_value_hint
 from check_expr import check_condition, no_field, reject_missing, library_struct, all_digits, store_value_type
 from check_match import as_count
 from check_match import as_block, covers_or_warns, free_names, not_a_tuple, private_field, private_message
@@ -85,6 +85,8 @@ pub fn update_bin(op: string) -> string
     "<<=" => "<<"
     ">>=" => ">>"
     ">>>=" => ">>>"
+    "??=" => "??"
+    "**=" => "**"
     _ => ""
 
 pub fn Env.reject_const_table_write(self, target: Node)
@@ -309,6 +311,8 @@ pub fn emit_index_update(stmt: Node, obj_t: Type, env: Env, st: St)
   for name in ["get", "set"]
     if index_method(obj_t, name, ctx) == null
       err("\{type_name(obj_t)} has no \{name} method, so \{stmt.op} cannot update it", stmt.span)
+  if stmt.op == "??=" and template_name(obj_t, ctx) == "$std.Map"
+    err("m.get_or_add(key, value) gives a Map a value for a key it has none for", stmt.span)
   let target = stmt.target()
   let object = hold(target.object(), obj_t, env, st)
   let getter = index_method(obj_t, "get", ctx)
@@ -346,12 +350,12 @@ fn hold(expr: Node, t: Type, env: Env, st: St) -> Node
 fn update_own(stmt: Node, st: St, cx: Cx) -> bool
   let env = st.env
   let target = stmt.target()
-  if stmt.op not in ["+=", "-=", "*=", "/=", "%=", "&=", "|=", "^="] or target.kind not in [K.Ident, K.Member, K.Index, K.GlobalRef]
+  if stmt.op not in ["+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "??=", "**="] or target.kind not in [K.Ident, K.Member, K.Index, K.GlobalRef]
     return false
   if target.kind == K.Index and kind_name(env.type_of(target.object())) == "struct"
     return false
   let t = env.type_of(target)
-  if not is_vector(t) and (kind_name(t) != "struct" or stmt.op in ["&=", "|=", "^="])
+  if stmt.op not in ["??=", "**="] and not is_vector(t) and (kind_name(t) != "struct" or stmt.op in ["&=", "|=", "^="])
     return false
   let place = shallow_copy(target)
   if target.kind in [K.Member, K.Index]
@@ -362,7 +366,7 @@ fn update_own(stmt: Node, st: St, cx: Cx) -> bool
     place.b = hold(target.index(), env.type_of(target.index(), Type.I32), env, st)
   place.id = make(K.Missing, 0).id
   let value = make(K.Binary, stmt.span)
-  value.op = stmt.op[0..1]
+  value.op = stmt.op[0..stmt.op.len - 1]
   value.a = place
   value.b = stmt.b
   let set = make(K.Assign, stmt.span)

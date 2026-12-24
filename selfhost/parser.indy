@@ -479,6 +479,8 @@ fn compound_op(k: Kind) -> string
     Kind.SHL_EQ => "<<="
     Kind.SHR_EQ => ">>="
     Kind.USHR_EQ => ">>>="
+    Kind.QQ_EQ => "??="
+    Kind.STARSTAR_EQ => "**="
     _ => ""
 
 # What a parameter's default can be, as far as its form goes. Whether a name

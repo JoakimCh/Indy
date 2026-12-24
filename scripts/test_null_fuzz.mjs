@@ -146,6 +146,10 @@ function nullProgram(seed) {
       }
       const e = int(known, 1);
       const value = below(3) === 0 ? both("null") : { int: () => e, text: () => ({ i: `str(${e.i})`, j: `String(${e.j})` }), node: () => (known.has("m") ? both("m.next") : known.has("n") ? both("n.next") : { i: `N(${e.i}, m)`, j: `node(${e.j}, m)` }) }[MAYBE[name]]();
+      if (below(3) === 0) {
+        line(depth, `${name} ??= ${value.i}`, `${name} ??= ${value.j};`);
+        return /^null$|next$/.test(value.i) ? known : new Set([...known, name]);
+      }
       line(depth, `${name} = ${value.i}`, `${name} = ${value.j};`);
       return new Set([...known].filter((x) => x !== name));
     }

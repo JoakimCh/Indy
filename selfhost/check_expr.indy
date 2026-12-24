@@ -615,8 +615,9 @@ fn Env.target_of(self, expr: Node) -> Target
         if callee.name.starts_with("_") and not callee.internal and m.module_name.starts_with("$") and not ctx.current_module.starts_with("$")
           err("'\{callee.name}' is private", expr.span)
         # A method an interface asks for can be called by the generic code
-        # that asked, in whatever module.
-        if not m.is_pub and m.module_name.len > 0 and m.module_name != ctx.current_module and not ctx.interface_methods.has(m.name)
+        # that asked, in whatever module; so can what __and_each walks with.
+        let asked = ctx.interface_methods.has(m.name) or (ctx.current_module == "$std" and callee.name in ["next", "get"])
+        if not m.is_pub and m.module_name.len > 0 and m.module_name != ctx.current_module and not asked
           err("'\{callee.name}' is private", expr.span)
         return Target.Func(m, obj)
       let plain = method_as_it_is(t, callee.name, expr.list.len, ctx)
@@ -1176,8 +1177,11 @@ fn Env.check_spread_list(self, expr: Node, expected: Type?) -> Type
       if not type_equals(given, el)
         err("the list holds \{type_name(el)}, but the values of this are \{type_name(given)}", e.expr().span)
       value = e.expr()
-      let t = self.type_of(value)
-      method = "__and_all"
+      mut t = self.type_of(value)
+      if walked_by_iter(t, ctx) and let m = index_method(t, "iter", ctx)
+        value = call(member(value, "iter", e.span), [], e.span)
+        t = m.ret ?? Type.Void
+      method = if walked_element(t, e.span, ctx) == null then "__and_all" else "__and_each"
       if kind_name(t) == "array"
         method = "__and_array"
       elif template_name(t, ctx) == "$std.Set"
@@ -1203,7 +1207,11 @@ fn Env.check_spread_list(self, expr: Node, expected: Type?) -> Type
 fn Env.spread_element(self, e: Node, want: Type?) -> Type
   let ctx = self.ctx
   let hint = if let el = want and e.expr().kind == K.ArrayLit then Some(Type.Array(el, false)) else null
-  let t = self.type_of(e.expr(), hint)
+  mut t = self.type_of(e.expr(), hint)
+  if walked_by_iter(t, ctx) and let m = index_method(t, "iter", ctx)
+    t = m.ret ?? Type.Void
+  if let element = walked_element(t, e.span, ctx)
+    return element
   if let Array(element, _) = t
     return element
   if template_name(t, ctx) in ["$std.List", "$std.Set"] and let Struct(name) = t
@@ -1212,8 +1220,34 @@ fn Env.spread_element(self, e: Node, want: Type?) -> Type
     return Type.Tuple(ctx.struct_of(name).type_args)
   if t == Type.Struct("$std.Range")
     return Type.I32
-  err("..xs in a list takes a List, an array, a Set, a Map or a range, not \{type_name(t)}\{if t == Type.Str then "; ..s.chars() gives its characters" else ""}", e.expr().span)
+  err("..xs in a list takes a List, an array, a Set, a Map, a range or a struct that for walks, not \{type_name(t)}\{if t == Type.Str then "; ..s.chars() gives its characters" else ""}", e.expr().span)
   Type.Void
+
+# Whether for walks what the iter(self) of a value of type t gives.
+fn walked_by_iter(t: Type, ctx: Ctx) -> bool
+  let m = index_method(t, "iter", ctx) else return false
+  not is_library(t, ctx) and m.params.len == 1 and index_method(t, "next", ctx) == null
+
+# What for gets from a struct of the program's own, by its next or by its
+# get and len; None if it has neither.
+fn walked_element(t: Type, at: Span, ctx: Ctx) -> Type?
+  if t is not Struct or is_library(t, ctx)
+    return null
+  if let next = index_method(t, "next", ctx) and next.params.len == 1
+    reachable(next, at, ctx)
+    return option_arg(next.ret, ctx)
+  if let get = index_method(t, "get", ctx) and get.params.len == 2 and type_field_names(t, ctx).contains("len")
+    reachable(get, at, ctx)
+    return get.ret
+  null
+
+fn reachable(m: FuncInfo, at: Span, ctx: Ctx)
+  if not m.is_pub and m.module_name.len > 0 and m.module_name != ctx.current_module
+    err("'\{m.name.split(".").last()}' is private", at)
+
+fn is_library(t: Type, ctx: Ctx) -> bool
+  let Struct(name) = t else return false
+  template_name(t, ctx) in ["$std.List", "$std.Set", "$std.Map"] or name == "$std.Range"
 
 fn base_label(expr: Node) -> string
   if let b = expr.a and b.kind == K.Ident

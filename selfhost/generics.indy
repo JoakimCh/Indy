@@ -143,6 +143,14 @@ fn Unifier.unify(self, node: ast.Type, t: Type, soft: bool)
           # [a, b] passed where a List[T] goes: T is the values' type.
           self.unify(args[0], element, soft)
           return
+        if let Array(element, _) = t and name in ["Set", "$std.Set"]
+          self.unify(args[0], element, soft)
+          return
+        # [("a", 1)] passed where a Map[K, V] goes.
+        if let Array(element, _) = t and name in ["Map", "$std.Map"] and let Tuple(pair) = element and pair.len == 2 and args.len == 2
+          self.unify(args[0], pair[0], soft)
+          self.unify(args[1], pair[1], soft)
+          return
         let Struct(sname) = t else
           self.fail(node, t, soft)
           return

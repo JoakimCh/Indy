@@ -140,7 +140,7 @@ fn moved(line: string, by, margin: i32) -> string
   line[cut..]
 
 fn is_binary(k: Kind) -> bool
-  k in [Kind.PLUS, Kind.STAR, Kind.STARSTAR, Kind.SLASH, Kind.PERCENT, Kind.EQEQ, Kind.NE, Kind.LT, Kind.GT, Kind.LE, Kind.GE, Kind.EQ, Kind.PLUS_EQ, Kind.MINUS_EQ, Kind.STAR_EQ, Kind.SLASH_EQ, Kind.PERCENT_EQ, Kind.AMP_EQ, Kind.PIPE_EQ, Kind.CARET_EQ, Kind.SHL_EQ, Kind.SHR_EQ, Kind.USHR_EQ, Kind.AMP, Kind.PIPE, Kind.CARET, Kind.SHL, Kind.SHR, Kind.USHR, Kind.QQ, Kind.ARROW, Kind.FATARROW]
+  k in [Kind.PLUS, Kind.STAR, Kind.STARSTAR, Kind.SLASH, Kind.PERCENT, Kind.EQEQ, Kind.NE, Kind.LT, Kind.GT, Kind.LE, Kind.GE, Kind.EQ, Kind.PLUS_EQ, Kind.MINUS_EQ, Kind.STAR_EQ, Kind.SLASH_EQ, Kind.PERCENT_EQ, Kind.AMP_EQ, Kind.PIPE_EQ, Kind.CARET_EQ, Kind.SHL_EQ, Kind.SHR_EQ, Kind.USHR_EQ, Kind.QQ_EQ, Kind.STARSTAR_EQ, Kind.AMP, Kind.PIPE, Kind.CARET, Kind.SHL, Kind.SHR, Kind.USHR, Kind.QQ, Kind.ARROW, Kind.FATARROW]
 
 # After these, a minus is a sign: -x.
 fn before_sign(k: Kind) -> bool

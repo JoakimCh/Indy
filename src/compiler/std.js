@@ -465,6 +465,11 @@ pub fn List[T].__and_array(self, xs: T[]) -> List[T]
   self._extend(xs, xs.len)
   self
 
+pub fn List[T].__and_each[W](self, walk: W) -> List[T]
+  for x in walk
+    self.push(x)
+  self
+
 # A List around an array itself, not a copy: xs.map(f) on an array. Nothing
 # keeps it, and the methods reached this way never change its length.
 pub fn List[T].__over(self, xs: T[]) -> List[T]

@@ -1303,7 +1303,7 @@ x++             # add 1
 x--             # subtract 1
 ```
 
-`+= -= *= /= %=` follow the same type rules as `+ - * / %`. `&= |= ^= <<= >>= >>>=` are integers only. `s += "!"` appends text when `s` is a string, and `s += 3` appends `"3"`.
+`+= -= *= /= %= **=` follow the same type rules as `+ - * / % **`. `n ??= 30` gives `n` the value 30 if it was missing (see [Missing values](#missing-values)). `&= |= ^= <<= >>= >>>=` are integers only. `s += "!"` appends text when `s` is a string, and `s += 3` appends `"3"`.
 
 `++` and `--` are statements, not expressions. `x++` and `++x` both mean "add one". You cannot write `print(x++)`. Write `x++` on its own line, then `print(x)`.
 
@@ -1479,7 +1479,7 @@ let prices: Map[string, i32] = [("tea", 3), ("milk", 2)]
 let sale: Map[string, i32] = [..prices, ("tea", 1)]
 ```
 
-`List[i32]()` makes an empty list; `List`, `Map` and `Set` take no values in their parentheses. `..xs` puts all the values of a list, an array, a `Set` or a range, or the pairs of a `Map`, in a new list: `[first, ..rest]`, `[..a, 0, ..b]`. `[1, 2, 3]` makes a list wherever a `List` is expected, so `let xs: List[i32] = [1, 2, 3]` and `total([1, 2])` with `fn total(xs: List[i32])` both work. An array has the methods of `List` that keep its length, without becoming one: `[3, 1, 2].map(f)`, `arr.sum()`, `arr.sort()`, `arr.contains(x)`. `map`, `filter`, and others that give new values give a `List`. An array already made becomes a list with `arr.to_list()`, which copies its values, so changing one does not change the other. `xs[i]` and `xs[i] = v` check `i` against `xs.len` and stop the program with a message when it is outside, as an array does.
+`List[i32]()` makes an empty list; `List`, `Map` and `Set` take no values in their parentheses. `..xs` puts all the values of a list, an array, a `Set`, a range or a struct of yours that `for` walks, or the pairs of a `Map`, in a new list: `[first, ..rest]`, `[..a, 0, ..b]`. `[1, 2, 3]` makes a list wherever a `List` is expected, so `let xs: List[i32] = [1, 2, 3]` and `total([1, 2])` with `fn total(xs: List[i32])` both work. An array has the methods of `List` that keep its length, without becoming one: `[3, 1, 2].map(f)`, `arr.sum()`, `arr.sort()`, `arr.contains(x)`. `map`, `filter`, and others that give new values give a `List`. An array already made becomes a list with `arr.to_list()`, which copies its values, so changing one does not change the other. `xs[i]` and `xs[i] = v` check `i` against `xs.len` and stop the program with a message when it is outside, as an array does.
 
 | List | What it does |
 |---|---|
@@ -2251,7 +2251,7 @@ fn describe(name: string?, age: i32?) -> string
   name
 ```
 
-It works on a local or a parameter, wherever the test stands: in a chain of `and`, `or`, and `not`, as `is_some()` or `is_none()`, in `if ... then ... else`, and in the guard of a match arm. After `assert(n != null)` it is the value too. And where a test has asked about `n`, giving it a plain value settles it, as in a default:
+It works on a local or a parameter, wherever the test stands: in a chain of `and`, `or`, and `not`, as `is_some()` or `is_none()`, in `if ... then ... else`, and in the guard of a match arm. After `assert(n != null)` it is the value too. And where a test has asked about `n`, giving it a plain value settles it:
 
 ```text
 fn wait_time(given: i32?) -> i32
@@ -2260,6 +2260,8 @@ fn wait_time(given: i32?) -> i32
     seconds = 30
   seconds * 1000
 ```
+
+`??=` does that in one line: `seconds ??= 30`. The right side runs only when there is nothing there. It also fills in a field or an element, as in `self.cache ??= compute()`.
 
 It lasts until `n` gets a new value that may be `null`, so a loop can walk a chain:
 

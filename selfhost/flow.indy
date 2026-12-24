@@ -118,8 +118,17 @@ pub fn mark_known(body: Node, shared: Set[i32])
 fn find_tested(n: Node, out: Set[string])
   if let (e, _) = tested_name(n)
     out.add(e.name)
+  if fills_in(n)
+    out.add(n.target().name)
   for p in parts(n)
     find_tested(p, out)
+
+# x = x ?? y asks whether x is there, too.
+pub fn fills_in(n: Node) -> bool
+  if n.kind != K.Assign or n.target().kind != K.Ident
+    return false
+  let value = n.right()
+  value.kind == K.Binary and value.op == "??" and value.left().kind == K.Ident and value.left().name == n.target().name
 
 # The name a test asks about, and whether the test holds when it is there.
 fn tested_name(e: Node) -> (Node, bool)?
@@ -222,6 +231,9 @@ fn Flow.visit(self, n: Node)
         if t.kind != K.Ident
           self.visit(t)
       self.visit(n.right())
+      if fills_in(n)
+        # Where x is there already, there is nothing to fill in.
+        self.mark(n.right(), n.right().left())
       self.forget_given(n)
     Update
       self.visit_opt(n.b)
@@ -305,7 +317,7 @@ fn Flow.forget_given(self, n: Node)
     if name not in self.tested
       continue
     let id = self.scope[name]
-    let said = id in self.now.known or id in self.now.gone
+    let said = id in self.now.known or id in self.now.gone or fills_in(n)
     self.now.forget(id)
     if one and said
       self.now.known.add(id)

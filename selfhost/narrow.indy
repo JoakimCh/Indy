@@ -4,7 +4,7 @@
 # where n is there.
 from node import Node, K, clone_tree
 from check import option_arg
-from flow import mark_known
+from flow import mark_known, fills_in
 from ctx import Ctx, Env, attempt, err
 from types import Type, type_equals
 
@@ -181,6 +181,8 @@ pub fn Env.gives_value(self, set: Node) -> bool
   yes
 
 fn Env.gives_one(self, set: Node, t: Type) -> bool
+  if fills_in(set) and self.surely_there(set.right())
+    return true
   let notes = self.ctx.notes
   self.ctx.notes = null
   let types = self.types

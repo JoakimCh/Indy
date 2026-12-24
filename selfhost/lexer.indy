@@ -48,6 +48,8 @@ pub enum Kind
   DEDENT
   EOF
   USHR_EQ
+  QQ_EQ
+  STARSTAR_EQ
   USHR
   DOTDOTEQ
   SHL_EQ
@@ -756,7 +758,10 @@ pub fn lex_from(source: string, first_line, first_col: i32, fragment: bool, name
         else
           kind = Kind.MINUS
       '?'
-        if next == '?'
+        if next == '?' and next2 == '='
+          kind = Kind.QQ_EQ
+          width = 3
+        elif next == '?'
           kind = Kind.QQ
           width = 2
         else
@@ -774,6 +779,9 @@ pub fn lex_from(source: string, first_line, first_col: i32, fragment: bool, name
         if next == '='
           kind = Kind.STAR_EQ
           width = 2
+        elif next == '*' and next2 == '='
+          kind = Kind.STARSTAR_EQ
+          width = 3
         elif next == '*'
           kind = Kind.STARSTAR
           width = 2
