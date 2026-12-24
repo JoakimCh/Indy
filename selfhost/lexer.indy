@@ -180,6 +180,7 @@ fn foreign_character(c: i32) -> string
 fn foreign_here(src: string, i, from: i32, inside: bool) -> string
   match src[i]
     '{' if is_name_char(src.at(i - 1)) => ": a struct is made with ( ), as Name(field: value)"
+    '{' if src[from..i].trim() in ["let", "mut", "const"] => ": a struct is taken apart by its type's name: let Point(x, y) = p"
     '{' if holds_value(src, i) => ": a Map is made of pairs, [(key, value)], where its type is known, and a struct is Name(field: value)"
     ';' if src[from..i].trim().starts_with("for") => ": a loop over numbers is for i in 0..10"
     ';' if inside => ": n of one value are [value].repeat(n), a List, and i32[n] is an array of n zeros"

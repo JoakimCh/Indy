@@ -221,7 +221,7 @@ pub fn fill_args(expr: Node, f: FuncInfo?, receiver: bool, ctx: Ctx)
       filled.push(given)
       continue
     let d = p.a else
-      err("missing value for '\{p.name}' in this call to \{label.strip_prefix("string_")}", expr.span)
+      err("missing value for '\{p.name}' in this call to \{label.strip_prefix("string_")}(\{params.map(.name).join(", ")})", expr.span)
       return
     settle_default(d, param_type_of(info, if receiver then j + 1 else j), node.module_name, ctx)
     filled.push(clone_tree(d))
@@ -887,3 +887,17 @@ pub fn Env.concrete_variant(self, r: VariantRef, args: List[Node], expected: Typ
   let Struct(name) = t else return r
   let def = ctx.struct_of(name)
   VariantRef(name, def, find_variant(def, r.variant_name))
+
+# What makes the value e, a t, the one that is wanted.
+pub fn value_hint(e: Node, t, want: Type, ctx: Ctx) -> string
+  if want == Type.Str and e.kind == K.IntLit and e.op == "'"
+    let c = i32(e.raw)
+    return if c >= ' ' and c < 127 and not c in ['"', '\\'] then ". A string is in double quotes: \"\{chr(c)}\"" else ". A string is in double quotes, not single ones"
+  if e.kind == K.IntLit and e.op == "" and is_float(want)
+    return ". Write \{str(e.raw)}.0"
+  # A List[Square] does not become a List[Shape] by itself.
+  let element = type_name(want).strip_prefix("List[").strip_suffix("]")
+  if type_name(t).starts_with("List[") and type_name(want).starts_with("List[") and let Struct(name) = want
+    if let def = ctx.structs.find(name) and def.type_args.len == 1 and let Struct(held) = def.type_args[0] and ctx.struct_of(held).interface
+      return ". Each value has to become one: xs.map(fn(x) -> \{element} => x)"
+  conversion_hint(t, want)

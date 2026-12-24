@@ -225,6 +225,17 @@ fn Parser.foreign(self, k: i32) -> string
     return "== compares by value; there is no ==="
   if kind == Kind.LT and before == Kind.IDENT and self.kind(k + 1) == Kind.IDENT and self.kind(k + 2) in [Kind.GT, Kind.COMMA]
     return "types are given in [ ], as in \{self.name(k - 1)}[\{self.name(k + 1)}]"
+  if before in [Kind.LET, Kind.MUT] and kind in [Kind.LET, Kind.MUT]
+    return "a variable is let x = 5, or mut x = 5 to change it later: one of the two"
+  if before in [Kind.LET, Kind.MUT, Kind.FN] and i32(kind) < i32(Kind.IDENT)
+    return "\{self.written(k)} is a word of the language, so nothing else can have it as its name"
+  if (kind == Kind.EQ and before == Kind.COLON) or (kind == Kind.COLON and self.kind(k + 1) == Kind.EQ)
+    return "a variable is made with let x = 5, or mut x = 5 to change it later"
+  if kind == Kind.NEWLINE and before == Kind.DOT and self.kind(k - 2) == Kind.INT
+    return "a whole f64 is written 5.0"
+  if before in [Kind.RPAREN, Kind.RBRACK] and kind in [Kind.IDENT, Kind.RETURN, Kind.BREAK, Kind.CONTINUE] and (self.on_line_of(k, Kind.IF) or self.on_line_of(k, Kind.WHILE) or self.on_line_of(k, Kind.FOR))
+    let short = if self.on_line_of(k, Kind.IF) then "; in one line, it is if x then y" else ""
+    return "what it does goes on the lines under it, indented\{short}"
   if before == Kind.DOTDOT and kind == Kind.LT
     return "0..3 stops before 3 already, and 0..=3 takes it along"
   if before == Kind.COLON and kind == Kind.QUESTION
@@ -1457,6 +1468,10 @@ fn Parser.parse_pattern_here(self) -> Pattern?
     return Pattern.Variant(path, bindings, sub, self.span(name))
   if kind == Kind.NULL
     return self.fail_at("a pattern for a missing value is None", k)
+  if kind == Kind.ELSE
+    return self.fail_at("the arm for all the rest is _ => ...", k)
+  if kind in [Kind.LT, Kind.LE, Kind.GT, Kind.GE]
+    return self.fail_at("an arm with a test names the value first: n if n > 3 => ...", k)
   self.fail_at("expected a match pattern: a number, a range, true, false, a string, [a, b], or _", k)
 
 # Arms of a match. `pattern => expr` puts the arm on one line; a pattern
@@ -1504,6 +1519,8 @@ fn Parser.parse_match_arms(self, expression_only: bool) -> List[Arm]?
           self.expect(Kind.FATARROW, "expected => after the pattern")?
         arms.push(Arm(patterns, guard, self.block_value()?, null, s))
       else
+        if self.kind(self.pos) in [Kind.COLON, Kind.ARROW]
+          return self.fail_at("an arm is written pattern => value", self.pos)
         self.expect(Kind.NEWLINE, "expected => or a newline after match pattern")?
         arms.push(Arm(patterns, guard, null, Stmt.Body(self.parse_block()?), s))
     self.skip_newlines()

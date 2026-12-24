@@ -9,7 +9,7 @@ from builtins import FuncInfo, ParamInfo
 from analyze import is_assignable
 from node import Node, K, make, shallow_copy, bends
 from ctx import *
-from check import std_variant_owner, option_arg, enum_of, can_stringify, template_name, no_variant
+from check import value_hint, std_variant_owner, option_arg, enum_of, can_stringify, template_name, no_variant
 from node import ErrorConversion
 from rewrite import become, call, ident
 
@@ -874,8 +874,8 @@ pub fn Env.unify_branches(self, all: List[Node], expected: Type?, span: Span, ar
       continue
     if not is_assignable(t, result)
       if expected != null
-        err("this branch should give \{type_name(result)}, but its value is \{type_name(t)}\{conversion_hint(t, result)}", span_or(e.span, span))
-      err("branches give different types: \{type_name(result)} and \{type_name(t)}\{conversion_hint(t, result)}", span_or(e.span, span))
+        err("this branch should give \{type_name(result)}, but its value is \{type_name(t)}\{value_hint(e, t, result, ctx)}", span_or(e.span, span))
+      err("branches give different types: \{type_name(result)} and \{type_name(t)}\{value_hint(e, t, result, ctx)}", span_or(e.span, span))
   result
 
 # T? for a T, and a T? as it is.
@@ -1097,7 +1097,7 @@ pub fn Env.lambda_type(self, expr: Node, expected: Type?) -> Type
     want_type = unwrap_nullable(e)
   let params = expr.list
   if let w = want and w.len != params.len
-    err("this lambda takes \{params.len} value\{if params.len == 1 then "" else "s"}, but \{type_name(want_type)} is expected here", expr.span)
+    err("this lambda takes \{params.len} value\{if params.len == 1 then "" else "s"}, but \{type_name(want_type).replace(" -> infer", "")} is expected here", expr.span)
   let types = List[Type]()
   for i, p in params
     if let written = p.ty
@@ -1134,7 +1134,7 @@ pub fn Env.lambda_type(self, expr: Node, expected: Type?) -> Type
     let vt = inner.type_of(value, hint)
     if let r = ret
       if r != Type.Void and not is_assignable(vt, r)
-        err("this lambda should give \{type_name(r)}, but its value is \{type_name(vt)}\{conversion_hint(vt, r)}", value.span)
+        err("this lambda should give \{type_name(r)}, but its value is \{type_name(vt)}\{value_hint(value, vt, r, ctx)}", value.span)
     else
       ret = vt
   elif ret == null

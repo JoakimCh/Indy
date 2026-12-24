@@ -221,7 +221,7 @@ pub fn Env.check_variant_args(self, r: VariantRef, expr: Node, expected: Type?) 
       err("a variant's value cannot be mut", arg.span)
     let t = self.type_of(arg, field.ty)
     if not is_assignable(t, field.ty)
-      err("\{label} \{field.name} expects \{type_name(field.ty)}, got \{type_name(t)}\{conversion_hint(t, field.ty)}", arg.span)
+      err("\{label} \{field.name} expects \{type_name(field.ty)}, got \{type_name(t)}\{value_hint(arg, t, field.ty, ctx)}", arg.span)
   r.args = ordered
   enum_type(r.name, ctx)
 
@@ -528,6 +528,8 @@ fn operator_hint(t: Type, op: string, ctx: Ctx) -> string
     return "; a value is put in a text by \"\\{x}\", or \"\\{x:.2}\" with two decimals"
   if op == "+" and t is Array
     return "; [..a, ..b] is a list of both"
+  if op == "*" and t is Array
+    return "; its values n times over are xs.repeat(n)"
   if op in ["+", "|", "&", "-"] and type_name(t).starts_with("Set[")
     return "; Sets have a.union(b), a.intersect(b) and a.difference(b)"
   if not own_type(t, ctx)
@@ -1151,7 +1153,7 @@ fn Env.check_array_lit(self, expr: Node, expected: Type?) -> Type
   for e in expr.list
     let given = self.type_of(e, el)
     if not is_assignable(given, el)
-      err("array literal element type mismatch: \{type_name(given)} where \{type_name(el)} is expected\{conversion_hint(given, el)}", e.span)
+      err("array literal element type mismatch: \{type_name(given)} where \{type_name(el)} is expected\{value_hint(e, given, el, ctx)}", e.span)
   Type.Array(el, false)
 
 fn is_missing(e: Node) -> bool => e.kind == K.NullLit or (e.kind == K.Ident and e.name == "None")
@@ -1233,7 +1235,7 @@ fn Env.check_spread_list(self, expr: Node, expected: Type?) -> Type
     else
       let given = self.type_of(e, el)
       if not is_assignable(given, el)
-        err("list element type mismatch: \{type_name(given)} where \{type_name(el)} is expected\{conversion_hint(given, el)}", e.span)
+        err("list element type mismatch: \{type_name(given)} where \{type_name(el)} is expected\{value_hint(e, given, el, ctx)}", e.span)
     let callee = member(made, method, e.span)
     callee.internal = true
     made = call(callee, [value], e.span)
@@ -1447,7 +1449,7 @@ fn Env.check_struct_new(self, expr: Node, expected: Type?) -> Type
         ctx.note(Note(a.span, a.name, ty: type_name(fi.ty), owner: type_name(Type.Struct(s.name)), role: "field"))
       let vt = self.type_of(a.value(), fi.ty)
       if not is_assignable(vt, fi.ty)
-        err("field '\{a.name}' expects \{type_name(fi.ty)}, got \{type_name(vt)}\{conversion_hint(vt, fi.ty)}", a.span)
+        err("field '\{a.name}' expects \{type_name(fi.ty)}, got \{type_name(vt)}\{value_hint(a.value(), vt, fi.ty, ctx)}", a.span)
     for f in s.fields
       if not given.has(f.name) and f.value == null and base == null
         err("missing field '\{f.name}'", expr.span)
@@ -1456,7 +1458,7 @@ fn Env.check_struct_new(self, expr: Node, expected: Type?) -> Type
       let ft = s.fields[i].ty
       let vt = self.type_of(a, ft)
       if not is_assignable(vt, ft)
-        err("field '\{s.fields[i].name}' expects \{type_name(ft)}, got \{type_name(vt)}\{conversion_hint(vt, ft)}", a.span)
+        err("field '\{s.fields[i].name}' expects \{type_name(ft)}, got \{type_name(vt)}\{value_hint(a, vt, ft, ctx)}", a.span)
       given.add(s.fields[i].name)
   for f in s.fields
     let default = f.value else continue
@@ -1649,7 +1651,7 @@ fn Env.check_closure_call(self, expr: Node, ft: Type) -> Type
       err("a function value takes plain values", a.span)
     let at = self.type_of(a, params[i])
     if not is_assignable(at, params[i])
-      err("value \{i + 1} of this call is \{type_name(params[i])}, got \{type_name(at)}\{conversion_hint(at, params[i])}", a.span)
+      err("value \{i + 1} of this call is \{type_name(params[i])}, got \{type_name(at)}\{value_hint(a, at, params[i], self.ctx)}", a.span)
   ret
 
 fn Env.check_call(self, expr: Node, expected: Type?) -> Type
@@ -1907,7 +1909,7 @@ fn Env.check_func_call(self, expr: Node, template: FuncInfo, receiver: Node?, ex
     let at = self.type_of(a, pt)
     if not is_assignable(at, pt) and not (f.any_slice and is_slice(at)) and not fits_simd(f, at, i)
       let which = if f.simd == null then "parameter '\{p.name}'" elif args.len == 1 then "the value for \{name}" else "value \{i + 1} of \{name}"
-      err("\{which} is \{type_name(pt)}, got \{type_name(at)}\{conversion_hint(at, pt)}", a.span)
+      err("\{which} is \{type_name(pt)}, got \{type_name(at)}\{value_hint(a, at, pt, ctx)}", a.span)
   f.ret ?? Type.Void
 
 fn is_slice(t: Type) -> bool
@@ -2019,7 +2021,7 @@ fn Env.check_binary(self, expr: Node, expected: Type?) -> Type
     let left_t = as_nullable(lt)
     let rt = self.type_of(expr.right(), left_t)
     if not is_assignable(rt, left_t)
-      err("?? default expects \{type_name(unwrap_nullable(left_t))}, got \{type_name(rt)}\{conversion_hint(rt, unwrap_nullable(left_t))}", expr.span)
+      err("?? default expects \{type_name(unwrap_nullable(left_t))}, got \{type_name(rt)}\{value_hint(expr.right(), rt, unwrap_nullable(left_t), ctx)}", expr.span)
     return if is_nullable(lt) then rt else lt
   if op in ["==", "!="] and (expr.left().kind == K.NullLit or expr.right().kind == K.NullLit)
     let other = if expr.left().kind == K.NullLit then expr.right() else expr.left()
@@ -2094,13 +2096,15 @@ fn Env.check_binary(self, expr: Node, expected: Type?) -> Type
       ctx.expr_types.remove(expr.id)
       return self.type_of(expr, expected)
     if not type_equals(lt, rt) or not is_numeric(lt)
-      err("operator \{op} type mismatch: \{type_name(lt)} and \{type_name(rt)}\{mixed(expr, lt, rt)}\{operator_hint(if lt == Type.Str or own_type(lt, ctx) then lt else rt, op, ctx)}", expr.span)
+      err("operator \{op} type mismatch: \{type_name(lt)} and \{type_name(rt)}\{mixed(expr, lt, rt)}\{operator_hint(if lt == Type.Str or lt is Array or own_type(lt, ctx) then lt else rt, op, ctx)}", expr.span)
     return lt
   if comparison(op)
     return self.check_comparison(expr, lt, rt, expected)
   if op in ["and", "or"]
     if not type_equals(lt, Type.Bool) or not type_equals(rt, Type.Bool)
-      err("\{op} expects bool", expr.span)
+      let other = if type_equals(lt, Type.Bool) then rt else lt
+      let instead = if op == "or" and type_name(lt).ends_with("?") then "; x ?? other gives another value for a missing one" else ""
+      err("\{op} works on bools, not \{type_name(other)}\{instead}", expr.span)
     return Type.Bool
   err("unknown operator \{op}", expr.span)
   Type.Void

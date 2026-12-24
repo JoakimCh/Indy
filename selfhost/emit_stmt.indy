@@ -9,7 +9,7 @@ from ctx import Ctx, Note, Env, Hit, err, visible_member
 from analyze import is_assignable, VarInfo
 from builtins import FuncInfo
 from tables import StructInfo
-from check import option_arg, enum_of, index_method, template_name, no_value_hint
+from check import value_hint, option_arg, enum_of, index_method, template_name, no_value_hint
 from check_expr import check_condition, no_field, reject_missing, library_struct, all_digits, store_value_type
 from check_match import as_count
 from check_match import as_block, covers_or_warns, free_names, not_a_tuple, private_field, private_message
@@ -485,7 +485,7 @@ fn emit_stmt_code(stmt: Node, st: St, cx: Cx) -> bool
         if cx.expected_return == Type.Void and t != Type.Void
           err("this gives back \{type_name(t)}, but the function does not say it gives anything: write -> \{type_name(t)} after its ( )", stmt.span)
         if not is_assignable(t, cx.expected_return)
-          err("return \{type_name(t)} but expected \{type_name(cx.expected_return)}\{conversion_hint(t, cx.expected_return)}", stmt.span)
+          err("return \{type_name(t)} but expected \{type_name(cx.expected_return)}\{value_hint(value, t, cx.expected_return, ctx)}", stmt.span)
         if emit_tail_return(value, st, cx)
           return true
         if emit_branched_return(value, st, cx)
@@ -518,7 +518,7 @@ fn emit_stmt_code(stmt: Node, st: St, cx: Cx) -> bool
         return true
       if cx.implicit_result and t != Type.Void
         # The last line gives the function's result, but of another type.
-        err("this function gives \{type_name(cx.expected_return)}, but its last line is \{type_name(t)}\{conversion_hint(t, cx.expected_return)}", e.span)
+        err("this function gives \{type_name(cx.expected_return)}, but its last line is \{type_name(t)}\{value_hint(e, t, cx.expected_return, ctx)}", e.span)
       if t != Type.Void
         warn_of_lost_value(e, written, t, ctx)
       st.emit(e, if cx.implicit_result then cx.expected_return else null)
@@ -665,7 +665,7 @@ fn emit_let(stmt: Node, st: St, cx: Cx)
     if struct_name(t).starts_with("$std.List[") and kind_name(init_t) == "array"
       list_hint = ". An array does not become a List by itself: \{if init.kind == K.Ident then init.name else "the array"}.to_list() copies it into one"
     let what = if name.contains(".") then "this value" else "'\{name}'"
-    let fix = if init.kind == K.IntLit and init.op == "" and is_float(t) then ". Write \{str(init.raw)}.0" else conversion_hint(init_t, t)
+    let fix = value_hint(init, init_t, t, ctx)
     err("\{what} is declared \{type_name(t)}, but its value is \{type_name(init_t)}\{fix}\{list_hint}", stmt.span)
   st.emit(init, t)
   if stmt.flag and st.boxed_names.has(st.box_name(name))
@@ -701,9 +701,9 @@ fn emit_let(stmt: Node, st: St, cx: Cx)
   declared.add(name)
   body.set(idx)
 
-fn type_mismatch(vt, t: Type, span: Span, place: string)
+fn type_mismatch(value: Node, vt, t: Type, span: Span, place: string, ctx: Ctx)
   if not is_assignable(vt, t)
-    err("\{place} holds \{type_name(t)}, but this value is \{type_name(vt)}\{conversion_hint(vt, t)}", span)
+    err("\{place} holds \{type_name(t)}, but this value is \{type_name(vt)}\{value_hint(value, vt, t, ctx)}", span)
 
 # Tells an editor the type of what is assigned to, which is not read.
 fn note_target(target: Node, t: Type, owner: string, ctx: Ctx)
@@ -730,7 +730,7 @@ fn emit_assign(stmt: Node, st: St, cx: Cx)
         err(not_mutable(name, st), stmt.span)
       let ft = st.ty(target)
       let vt = st.ty(value, ft)
-      type_mismatch(vt, ft, stmt.span, "'.\{target.name}'")
+      type_mismatch(value, vt, ft, stmt.span, "'.\{target.name}'", ctx)
       st.emit(value, ft)
       box_tuple(ft, tools, body, st)
       let (base, i) = (st.local_index.find(name) ?? 0, target.name.parse_i32().unwrap_or(0))
@@ -746,7 +746,7 @@ fn emit_assign(stmt: Node, st: St, cx: Cx)
     let rec = env.assignable_var(target, st.self_name.starts_with("$init."))
     note_target(target, rec.ty, "", ctx)
     let vt = st.ty(value, rec.ty)
-    type_mismatch(vt, rec.ty, stmt.span, "'\{target.name}'")
+    type_mismatch(value, vt, rec.ty, stmt.span, "'\{target.name}'", ctx)
     st.emit(value, rec.ty)
     box_tuple(rec.ty, tools, body, st)
     body.global_set(rec.gid)
@@ -760,7 +760,7 @@ fn emit_assign(stmt: Node, st: St, cx: Cx)
       err(not_mutable(name, st), target.span)
     note_target(target, t, "", ctx)
     let vt = st.ty(value, t)
-    type_mismatch(vt, t, stmt.span, "'\{target.name}'")
+    type_mismatch(value, vt, t, stmt.span, "'\{target.name}'", ctx)
     let index = st.local_index.find(name) ?? -1
     if st.boxed_locals.has(index)
       body.get(index)
@@ -797,14 +797,14 @@ fn emit_assign(stmt: Node, st: St, cx: Cx)
       let vt = st.ty(value, store_value_type(value, el))
       let same_bits = is_int(vt) and is_int(el) and wasm_kind(vt) == wasm_kind(el)
       if not is_assignable(vt, el) and not same_bits
-        err("this \{type_name(obj_t)} holds \{type_name(el)}, but this value is \{type_name(vt)}\{conversion_hint(vt, el)}", stmt.span)
+        err("this \{type_name(obj_t)} holds \{type_name(el)}, but this value is \{type_name(vt)}\{value_hint(value, vt, el, ctx)}", stmt.span)
       emit_mem_view_store(obj_t, target.object(), target.index(), value, env, st)
       return
     if kind_name(obj_t) != "array"
       err(not_settable(obj_t), stmt.span)
     let el = element_of(obj_t)
     let vt = st.ty(value, el)
-    type_mismatch(vt, el, stmt.span, "this \{type_name(obj_t)}")
+    type_mismatch(value, vt, el, stmt.span, "this \{type_name(obj_t)}", ctx)
     let type_idx = tools.heaps.ensure_array(el, false)
     st.emit(target.object())
     st.emit(target.index())
@@ -832,7 +832,7 @@ fn emit_assign(stmt: Node, st: St, cx: Cx)
     let ft = s.fields[field_idx].ty
     note_target(target, ft, type_name(obj_t), ctx)
     let vt = st.ty(value, ft)
-    type_mismatch(vt, ft, stmt.span, "field '\{target.name}'")
+    type_mismatch(value, vt, ft, stmt.span, "field '\{target.name}'", ctx)
     st.emit(target.object())
     st.emit(value, ft)
     box_tuple(ft, tools, body, st)
