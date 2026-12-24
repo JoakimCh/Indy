@@ -1,0 +1,39 @@
+# A literal takes its type from a value beside it, also when it is in an if,
+# a match, an array, a tuple or a Some.
+struct Box[T]
+  t: T
+fn two[T](a, b: T) -> string => "\{a} \{b}"
+fn main()
+  let v = i64("5000000000")
+  print([[1], [v]])
+  print([Some(1), Some(v)])
+  print([(1, "a"), (v, "b")])
+  print([Box(1), Box(v)])
+  print("\{(1, 2) == (v, i64(1))} \{Some(1) == Some(v)} \{[1] == [v]} \{Box(1) == Box(v)}")
+  print(if v == 1 then Some(1) else Some(v))
+  print(if v == 1 then [1] else [v])
+  print(two(Some(1), Some(v)))
+  print(two([1], [v]))
+  print(two((1, 2), (v, v)))
+  assert_eq(Some(5000000000), Some(v))
+  let e = if v > 1 then (if v > 2 then 7 else 8) else v
+  print(e)
+  print([if v > 1 then -1 else 2, v, 3])
+  print([None, Some(1), Some(v), null])
+  print([[], [1], [v]])
+  print(two(if v > 1 then 1 else 2, v))
+  print(if v > 1 then 1.5 else 0.5)
+  results(3)
+  results(1)
+  results(0)
+
+fn results(n: i64)
+  let r = if n > 1 then Ok(4) else (if n > 0 then Ok(n) else Err("small"))
+  print(r)
+  let q = match n
+    1 => Ok(1)
+    2 => Err("b")
+    _ => Ok(n)
+  print(q)
+  let o = if n > 1 then Some(1) elif n > 0 then None else Some(n)
+  print(o)

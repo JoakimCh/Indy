@@ -7,7 +7,7 @@ from types import *
 from tables import StructInfo, VariantInfo
 from builtins import FuncInfo, ParamInfo
 from analyze import is_assignable
-from node import Node, K, make, shallow_copy, bends
+from node import Node, K, make, shallow_copy, looseness
 from ctx import *
 from check import only_literals, value_hint, std_variant_owner, option_arg, enum_of, can_stringify, template_name, no_variant
 from node import ErrorConversion
@@ -943,9 +943,11 @@ pub fn Env.unify_branches(self, all: List[Node], expected: Type?, span: Span, ar
     mut bare_none = false
     let types = List[Type]()
     # In `if c then [] else xs` the xs says what [] is.
-    let told = exprs.any(fn(e) => not bends(e) and e.kind != K.NullLit and not (e.kind == K.Ident and e.name == "None"))
+    # An Ok(n) with an Err("a") says a part, and so does the Err.
+    let loose = exprs.map(fn(e) => if looseness(e) == 2 and half_a_result(e) then 1 else looseness(e))
+    let least = loose.min()
     for i, e in exprs
-      if e.kind == K.NullLit or (told and bends(e))
+      if e.kind == K.NullLit or (loose[i] < 3 and loose[i] > least)
         continue
       # Checking a bare None names it Option.None in place.
       let none = e.kind == K.Ident and e.name == "None"
@@ -999,6 +1001,8 @@ pub fn Env.unify_branches(self, all: List[Node], expected: Type?, span: Span, ar
       err("branches give different types: \{type_name(result)} and \{type_name(t)}\{value_hint(e, t, result, ctx)}", span_or(e.span, span))
   result
 
+fn half_a_result(e: Node) -> bool => (if e.kind == K.Call then e.callee().name else e.name) in ["Ok", "Err"]
+
 # T? for a T, and a T? as it is.
 pub fn Ctx.or_missing(self, t: Type, span: Span) -> Type
   if is_nullable(t) or option_arg(t, self) != null
@@ -1019,6 +1023,8 @@ fn Env.panic_type(self, e: Node) -> Type
 fn Env.join_std_variants(self, exprs: List[Node], type_at: fn(i32, Type?) -> Type) -> Type?
   let ctx = self.ctx
   let found = Map[string, Type]()
+  # How sure each of them is: of Ok(1) and Ok(n), the n says what T is.
+  let loose = Map[string, i32]()
   mut owner = ""
   for e in exprs
     if e.kind == K.NullLit
@@ -1038,7 +1044,9 @@ fn Env.join_std_variants(self, exprs: List[Node], type_at: fn(i32, Type?) -> Typ
     if e.list.len != 1 or e.list[0].kind == K.LabeledArg
       return null
     let param = if name == "Err" then "E" else "T"
-    if not found.has(param)
+    let l = looseness(e.list[0])
+    if l < loose.get_or(param, 4)
+      loose[param] = l
       found[param] = self.type_of(e.list[0])
   let template = ctx.structs.find("$std.\{owner}") else return null
   let args = List[Type]()

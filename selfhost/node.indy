@@ -301,9 +301,37 @@ pub fn bends(n: Node) -> bool
       let made = if callee.kind == K.Member then capital(callee) else callee.name in ["Ok", "Err", "Some"]
       made and n.type_args == null
     Member => names_variant(n)
+    # if c then 3 else 0, and a match of such values.
+    IfExpr => if let no = n.c then branches_bend([n.b.unwrap(), no]) else false
+    MatchExpr => n.list.all(fn(a) => a.b != null) and branches_bend(n.list.map(fn(a) => a.b.unwrap()))
     _ => false
 
-fn unsettled(n: Node) -> bool => n.kind == K.NullLit or (n.kind == K.Ident and n.name == "None") or bends(n)
+# How little a value says of its type, to those that share it: 0 all of it,
+# 1 a part, as Some(n) or [n, 1], 2 none, as Some(1) or [1], 3 a null.
+pub fn looseness(n: Node) -> i32
+  if is_nothing(n)
+    return 3
+  if not bends(n)
+    return 0
+  if all_literal(n) then 2 else 1
+
+fn is_nothing(n: Node) -> bool => n.kind == K.NullLit or (n.kind == K.Ident and n.name == "None")
+
+fn all_literal(n: Node) -> bool
+  match n.kind
+    IntLit, FloatLit, BoolLit, StringLit, NullLit => true
+    Ident => n.name == "None"
+    Unary => all_literal(n.expr())
+    LabeledArg => all_literal(n.value())
+    ArrayLit, TupleLit, StructNew => n.list.all(all_literal)
+    Call => bends(n) and n.list.all(all_literal)
+    IfExpr => bends(n) and all_literal(n.b.unwrap()) and all_literal(n.c.unwrap())
+    MatchExpr => bends(n) and n.list.all(fn(a) => all_literal(a.b.unwrap()))
+    _ => false
+
+fn branches_bend(all: List[Node]) -> bool => all.any(bends) and all.all(unsettled)
+
+fn unsettled(n: Node) -> bool => is_nothing(n) or bends(n)
 
 fn names_variant(n: Node) -> bool
   let object = n.object()

@@ -7,7 +7,7 @@ import ast
 from ast import Span
 from types import Type, is_int, is_float, type_name, values_only, type_key, type_equals, unwrap_nullable
 from builtins import FuncInfo, ParamInfo
-from node import Node, K, bends, clone_tree
+from node import Node, K, looseness, clone_tree
 from ctx import Ctx, FnNode, Partly, err, attempt, rethrow
 from tables import endless, shortened
 from check import option_arg, check_bounds
@@ -59,17 +59,17 @@ pub fn infer_type_args(template: Template, args: List[Node], type_args: List[ast
   # Plain literals go last: max_of(big, 0) takes T from big, and in
   # pick(list, [1]) the [1] is a List too. After those
   # come null and [], which say nothing of T: pick(null, 3).
-  for pass in 0..3
+  for pass in 0..4
     for i, arg in args
       if i + offset >= formal.len
         continue
       let p = formal[i + offset]
       # A field left out of a struct: no type to learn from.
-      let turn = if says_nothing(arg) then 2 elif is_literal(arg) or bends(arg) then 1 else 0
+      let turn = if says_nothing(arg) then 3 elif is_literal(arg) then 2 else min(looseness(arg), 2)
       if turn != pass or arg.kind in [K.MutArg, K.Lambda] or arg.generic_value or arg.kind == K.Missing
         continue
       mut hint = if pass > 0 then u.substitute(p) else null
-      if hint == null and pass == 1 and is_literal(arg) and let Named(name, _, _) = p and name in params
+      if hint == null and pass == 2 and is_literal(arg) and let Named(name, _, _) = p and name in params
         by_literal[name] = arg
         if let r = template.ret and ast.type_text(r) == name
           hint = result

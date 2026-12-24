@@ -8,7 +8,7 @@ from types import *
 from tables import StructInfo, FieldInfo, VariantInfo
 from builtins import FuncInfo, ParamInfo
 from analyze import is_assignable
-from node import Node, K, make, shallow_copy, replace_node, clone_tree, VariantRef, expr_node, bends
+from node import Node, K, make, shallow_copy, replace_node, clone_tree, VariantRef, expr_node, bends, looseness
 from ctx import *
 from suggest import did_you_mean, closest, foreign_method, foreign_name, foreign_type
 from check import *
@@ -780,7 +780,7 @@ pub fn Env.binary_types(self, expr: Node, expected: Type?) -> Sides
   # [1] + xs, xs + [1]: the [1] is a List too.
   let joins = expr.op == "+" and (expr.left().kind == K.ArrayLit) != (expr.right().kind == K.ArrayLit)
   # [1] == xs, Box(3) == b: the other side says what the literal is.
-  if (joins or comparison(expr.op)) and composite(expr.left()) and not composite(expr.right())
+  if (joins or comparison(expr.op)) and composite(expr.left()) and looseness(expr.left()) > looseness(expr.right())
     # Not so if that is a None or an Err(e), which asks the literal.
     if let Ok(right) = attempt(fn() => self.type_of(expr.right(), context))
       return Sides(self.type_of(expr.left(), right), right)
@@ -1224,9 +1224,14 @@ fn Env.joined_element(self, expr: Node) -> Type
   if first == expr.list.len
     return self.type_of(expr.list[0])
   # In [0, x] the x says what the 0 is.
-  let sure = expr.list.find_index(fn(e) => not is_missing(e) and not bends(e))
-  if sure >= 0
-    first = sure
+  mut least = looseness(expr.list[first])
+  for i in first + 1..expr.list.len
+    if least == 0
+      break
+    let l = looseness(expr.list[i])
+    if l < least
+      least = l
+      first = i
   let el = self.type_of(expr.list[first])
   if el == Type.Void or is_nullable(el) or option_arg(el, ctx) != null
     return el
@@ -2309,7 +2314,7 @@ fn Env.check_comparison(self, expr: Node, lt, rt: Type, expected: Type?) -> Type
 pub fn Env.assert_eq_type(self, expr: Node) -> Type
   if expr.list.len != 2
     err("assert_eq takes the actual value and the expected one", expr.span)
-  if composite(expr.list[0]) and not composite(expr.list[1])
+  if composite(expr.list[0]) and looseness(expr.list[0]) > looseness(expr.list[1])
     if let Ok(known) = attempt(fn() => self.type_of(expr.list[1]))
       if type_equals(self.type_of(expr.list[0], known), known)
         return known

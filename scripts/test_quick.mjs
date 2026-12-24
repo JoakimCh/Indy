@@ -40,6 +40,7 @@ const SUITES = [
   ["address_fuzz", "scripts/test_address_fuzz.mjs"],
   ["grid", "scripts/test_grid.mjs"],
   ["pairs", "scripts/test_pairs.mjs"],
+  ["values", "scripts/test_values.mjs"],
   ["const_fuzz", "scripts/test_const_fuzz.mjs", "--jobs", "1"],
   ["library", "scripts/test_library.mjs"],
   ["lang", "scripts/test_lang.mjs"],
