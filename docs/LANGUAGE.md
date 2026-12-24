@@ -934,7 +934,7 @@ for i in 3..=0 by -1    # 3, 2, 1, 0
 
 The step is any number of the loop's type other than `0`, or an `i32` for a `u32` range and an `i64` for a `u64` one. It is read once, after the start and the end, and its sign picks the direction: with a negative step the range counts down, and it is empty unless the start is above the end (or equal, with `..=`). A step of `0` is a compile error when it is a constant and a panic when it is not. A range never runs past its end, even near the largest number of its type.
 
-`for x in xs` walks an array, a `List`, a slice, a string, a `Map` or a `Set` from the first value to the last, and [your own types](#your-own-types-in---and-for) too. `for i, x in xs` also gives you the index, starting at `0`. The collection expression is evaluated once before the loop starts.
+`for x in xs` walks an array, a `List`, a slice, a string, a `Map` or a `Set` from the first value to the last, and [your own types](#your-own-types-in---and-for) too. `for i, x in xs` also gives you the index, starting at `0`. So does `for i, x in 10..20 by 2`, for numbers that fit an `i32`. The collection expression is evaluated once before the loop starts.
 
 When the values are tuples, name their parts in parentheses, as `let (a, b) = ...` does:
 

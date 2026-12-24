@@ -11,6 +11,7 @@
  * - a value of each type written in each place that says its type.
  * - each kind of pattern in each construct that takes one, with a value it
  *   matches and one it does not.
+ * - each kind of loop body over each thing a loop walks.
  *
  * Each type is one program, with a function for each case. The plain, fast
  * and small builds must all print it.
@@ -578,14 +579,149 @@ fn yes() -> bool => true
   check("patterns", await outputs("patterns", head, bodies), want);
 }
 
+/** What a loop needs first, what it walks, the values that gives, and whether it gives them without an index. */
+const WALKED = [
+  [``, `0..5`, `0 1 2 3 4`],
+  [``, `0..=4`, `0 1 2 3 4`],
+  [``, `0..5 by 2`, `0 2 4`],
+  [``, `5..0`, ``],
+  [``, `4..=0 by -1`, `4 3 2 1 0`],
+  [``, `4..-1 by -2`, `4 2 0`],
+  [`let low = 3`, `low - 3..low + 2`, `0 1 2 3 4`],
+  [`let k = -1`, `3..0 by k`, `3 2 1`],
+  [`let r = 1..4`, `r`, `1 2 3`],
+  [`let r = 1..4`, `r.rev()`, `3 2 1`],
+  [`let a: i64 = 5000000000`, `a..a + 3`, `5000000000 5000000001 5000000002`, true],
+  [`let u: u32 = 4294967293`, `u..4294967295`, `4294967293 4294967294`, true],
+  [`let u: u64 = 18446744073709551613`, `u..=18446744073709551615`, `18446744073709551613 18446744073709551614 18446744073709551615`, true],
+  [``, `2147483645..=2147483647`, `2147483645 2147483646 2147483647`],
+  [`let xs = [7, 8, 9]`, `xs`, `7 8 9`],
+  [`let xs: List[i32] = [7, 8, 9]`, `xs`, `7 8 9`],
+  [`let xs: List[i32] = [7, 8, 9]`, `xs[1..]`, `8 9`],
+  [`let xs = [7, 8, 9]`, `xs[..2]`, `7 8`],
+  [`let xs: List[i32] = []`, `xs`, ``],
+  [`let xs: List[i32] = [7, 8, 9]`, `xs.map(fn(x) => x * 2)`, `14 16 18`],
+  [`let xs: List[i32] = [7, 8, 9]`, `xs.filter(fn(x) => x != 8)`, `7 9`],
+  [`let xs: List[i32] = [7, 8, 9]`, `xs.reversed()`, `9 8 7`],
+  [`let s: Set[i32] = [3, 1, 3]`, `s`, `3 1`, true],
+  [`let s: Set[i32] = [3, 1]`, `s.values()`, `3 1`],
+  [`let m: Map[i32, i32] = [(4, 5), (6, 7)]`, `m.keys()`, `4 6`],
+  [`let m: Map[i32, i32] = [(4, 5), (6, 7)]`, `m.values()`, `5 7`],
+  [``, `"a-b"`, `97 45 98`],
+  [``, `"a b c".split(" ")`, `a b c`],
+  [``, `[1.5, 2.5]`, `1.5 2.5`],
+  [`let xs: List[string] = ["p", "q"]`, `xs`, `p q`],
+  [``, `[Color.Red, Color.Green]`, `Red Green`],
+  [``, `up(3)`, `0 1 2`],
+  [``, `Lists([4, 5].to_list()).xs`, `4 5`],
+];
+
+/** A loop over ITEMS, and what it prints for the values xs. */
+const LOOPS = [
+  [`for x in ITEMS
+  print(x)`, (xs) => xs],
+  [`for i, x in ITEMS
+  print("\\{i}:\\{x}")`, (xs) => xs.map((x, i) => `${i}:${x}`)],
+  [`mut count = 0
+for _ in ITEMS
+  count++
+print(count)`, (xs) => [xs.length]],
+  [`for i, x in ITEMS
+  if i == 1
+    break
+  print(x)
+print("end")`, (xs) => [...xs.slice(0, 1), "end"]],
+  [`for i, x in ITEMS
+  if i == 1 then continue
+  print(x)`, (xs) => xs.filter((_, i) => i !== 1)],
+  [`outer: for x in ITEMS
+  for j in 0..3
+    if j == 1 then continue outer
+    print("\\{x}\\{j}")`, (xs) => xs.map((x) => `${x}0`)],
+  [`outer: for x in ITEMS
+  for j in 0..3
+    if j == 1 then break outer
+    print("\\{x}\\{j}")`, (xs) => xs.slice(0, 1).map((x) => `${x}0`)],
+  [`let fs = List[fn() -> string]()
+for i, x in ITEMS
+  fs.push(fn() => "\\{i}\\{x}")
+for f in fs
+  print(f())`, (xs) => xs.map((x, i) => `${i}${x}`)],
+  [`let fs = List[fn() -> i32]()
+for x in ITEMS
+  mut c = 0
+  fs.push(fn() -> i32
+    c++
+    c
+  )
+  fs[0]()
+for f in fs
+  print(f())`, (xs) => xs.map((_, i) => (i ? 1 : xs.length + 1))],
+  [`let f = fn() -> string
+  for i, x in ITEMS
+    if i == 1 then return "\\{x}"
+  "none"
+print(f())`, (xs) => [xs[1] ?? "none"]],
+  [`for x in ITEMS
+  for i, y in ITEMS
+    if i > 0 then break
+    print("\\{x}\\{y}")`, (xs) => xs.map((x) => `${x}${xs[0]}`)],
+  [`for x in ITEMS
+  let t = match "\\{x}"
+    "8" => continue
+    "9" => break
+    _ => "ok"
+  print(t)`, (xs) => (xs.includes("9") ? xs.slice(0, xs.indexOf("9")) : xs).filter((x) => x !== "8").map(() => "ok")],
+  [`for x in ITEMS
+  let r = catch_panic(fn() -> i32
+    if "\\{x}" == "8"
+      panic("p")
+    1
+  )
+  print(r.is_ok())`, (xs) => xs.map((x) => x !== "8")],
+  [`mut c = 0
+let g = fn() -> i32
+  c++
+  0
+for x in ITEMS
+  g()
+print(c)`, (xs) => [xs.length]],
+];
+
+async function loopGrid() {
+  const head = `${DECLS}
+struct Lists
+  xs: List[i32]
+struct Up
+  n: i32
+  at: i32
+fn up(n: i32) -> Up => Up(n, 0)
+fn Up.next(self) -> i32?
+  if self.at == self.n
+    return null
+  self.at++
+  self.at - 1
+`;
+  const bodies = new Map();
+  const want = new Map();
+  for (const [first, items, values, noIndex] of WALKED) for (const [loop, prints] of LOOPS) {
+    if (noIndex && /for i, \w+ in ITEMS/.test(loop)) continue;
+    const key = `${first}, ${loop.replaceAll("ITEMS", () => items)}`;
+    bodies.set(key, `${first}\n${loop.replaceAll("ITEMS", () => items)}`.trim());
+    want.set(key, prints(values ? values.split(" ") : []).join("\n"));
+  }
+  check("loops", await outputs("loops", head, bodies), want);
+}
+
 await libraryGrid();
 await updateGrid();
 await wantedGrid();
 await patternGrid();
+await loopGrid();
 
 if (failures.length) {
   console.error(failures.slice(0, 20).join("\n"));
   console.error(`\n${failures.length} of ${cases} cases failed`);
   process.exit(1);
 }
-console.log(`ok  ${cases} cases: library methods, updates, values where a type is known, and patterns`);
+console.log(`ok  ${cases} cases: library methods, updates, values where a type is known, patterns and loops`);

@@ -2522,7 +2522,7 @@ fn Parser.parse_for(self, out: List[Stmt]) -> i32?
       if value_name == index_name or (if let first = first_tuple then let_binds(first, value_name) else false)
         return self.fail_at("loop index and value need distinct names", value_open)
     self.expect(Kind.IN, "expected in")?
-    let iter = self.parse_expr()?
+    let iter = self.parse_value()?
     self.expect(Kind.NEWLINE, "expected the end of the line after for")?
     let takes = List[Stmt]()
     self.loop_takes(index_name, first_tuple, first_open, takes)
