@@ -12,7 +12,7 @@ mut calls = 0
 fn seen(k: i32)
   calls += 1
   log = (log * 31 + k) % 1000003
-  if calls % 97 == 96
+  if calls == LIMIT
     panic("call \\{calls}")
 
 struct V
@@ -67,6 +67,7 @@ class Effects {
     this.random = mulberry32(seed);
     this.scope = [];
     this.made = 0;
+    this.inLambda = false;
   }
   below(n) {
     return Math.floor(this.random() * n);
@@ -76,6 +77,11 @@ class Effects {
   }
   chance(p) {
     return this.random() < p;
+  }
+
+  /** The names of lambdas from V to V. */
+  functions() {
+    return this.scope.filter((s) => s.type === "function").map((s) => s.name);
   }
 
   /** A value of a type without anything inside. */
@@ -160,6 +166,7 @@ class Effects {
         () => `${x("list")}.reduce(${x("V")}, fn(a, b) => a + b)`,
         () => `${x("W")}.v`,
         () => `${x("pair")}.0`,
+        ...this.functions().map((f) => () => `${f}(${x("V")})`),
       ],
       W: [() => `W(${x("V")}, ${x("int")})`],
       E: [() => `E.A(${x("V")})`, () => `E.B(${x("int")})`],
@@ -169,6 +176,7 @@ class Effects {
         () => `${x("list")}.filter(${each("V", "bool")})`,
         () => `${x("list")}.sorted()`,
         () => `${x("ints")}.map(${each("int", "V")})`,
+        ...this.functions().map((f) => () => `${x("list")}.map(${f})`),
       ],
       maybe: [
         () => `Some(${x("V")})`,
@@ -189,7 +197,7 @@ class Effects {
   }
 
   statement(out, by, depth) {
-    const kind = this.below(6);
+    const kind = this.below(12);
     const changing = this.scope.filter((s) => s.mutable);
     if (kind === 0 && changing.length) {
       const to = this.pick(changing);
@@ -203,6 +211,43 @@ class Effects {
       const name = `n${this.made++}`;
       out.push(`${by}for ${name} in 0..3`);
       this.inBlock(out, `${by}  `, depth + 1, 2, [{ name, type: "int" }]);
+    } else if (kind === 3 && depth < 2) {
+      // Runs at most as often as its counter says.
+      const [turns, name] = [`t${this.made++}`, `y${this.made++}`];
+      out.push(`${by}mut ${turns} = 0`, `${by}while ${turns} < 4 and ${this.make("bool", 2)}`, `${by}  ${turns} += 1`);
+      this.inBlock(out, `${by}  `, depth + 1, 1);
+      out.push(`${by}  if let ${name} = ${this.make("maybe", 2)}`);
+      this.inBlock(out, `${by}    `, depth + 2, 1, [{ name, type: "V" }]);
+      out.push(`${by}    ${this.pick(["continue", "break", "seen(3)"])}`);
+      this.inBlock(out, `${by}  `, depth + 2, 1);
+    } else if (kind === 4 && depth < 2) {
+      out.push(`${by}match ${this.make("E", 2)}`);
+      const v = `y${this.made++}`;
+      out.push(`${by}  A(${v}) if ${this.make("bool", 1)}`);
+      this.inBlock(out, `${by}    `, depth + 1, 1, [{ name: v, type: "V" }]);
+      out.push(`${by}  B(${v})`);
+      this.inBlock(out, `${by}    `, depth + 1, 1, [{ name: v, type: "int" }]);
+      out.push(`${by}  _`);
+      this.inBlock(out, `${by}    `, depth + 1, 1);
+    } else if (kind === 5 && depth < 2) {
+      // A lambda with statements, which may change the variables around it.
+      const [name, given] = [`h${this.made++}`, `y${this.made++}`];
+      out.push(`${by}let ${name} = fn(${given}: V) -> V`);
+      const outside = this.scope;
+      this.scope = [...outside, { name: given, type: "V" }];
+      const within = this.inLambda;
+      this.inLambda = true;
+      this.statement(out, `${by}  `, depth + 1);
+      out.push(`${by}  ${this.make("V", 2)}`);
+      this.inLambda = within;
+      this.scope = [...outside, { name, type: "function" }];
+    } else if (kind === 6 && depth > 0) {
+      out.push(`${by}if ${this.make("bool", 2)}`, `${by}  ${this.inLambda ? "seen(5)" : `return ${this.make("text", 1)}`}`);
+    } else if (kind === 7 && changing.some((s) => ["V", "int"].includes(s.type))) {
+      const to = this.pick(changing.filter((s) => ["V", "int"].includes(s.type)));
+      out.push(`${by}${to.name} += ${this.make(to.type, 2)}`);
+    } else if (kind === 8 && this.scope.some((s) => s.type === "list")) {
+      out.push(`${by}${this.pick(this.scope.filter((s) => s.type === "list")).name}.push(${this.make("V", 2)})`);
     } else {
       const type = this.pick(Object.keys(TYPES));
       const name = `x${this.made++}`;
@@ -223,7 +268,8 @@ class Effects {
       functions.push(`fn f${f}(a, b: V, xs: List[V], k: i32) -> string\n  let nothing: V? = null\n${body.join("\n")}\n  ${this.make("text", 2)}\n`);
       calls.push(`  print(catch_panic(fn() => f${f}(V(1), V(2), [V(1), V(0), V(2)].to_list(), ${this.below(4)})))\n  print("\\{log} \\{calls}")\n`);
     }
-    return `${HEAD}\n${functions.join("\n")}\nfn main()\n${calls.join("")}`;
+    // Some stop halfway, and are to stop at the same call.
+    return `${HEAD.replace("LIMIT", this.pick([90, 700, 1000000]))}\n${functions.join("\n")}\nfn main()\n${calls.join("")}`;
   }
 }
 
