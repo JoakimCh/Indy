@@ -222,6 +222,8 @@ fn Linker.name_for(self, im: Import, entry: Items, seen: List[Loaded]) -> string
     n++
   "\{im.name}$\{n}"
 
+fn built_in(name: string) -> string => if name in ["math", "Math", "std", "string", "io", "sys", "os"] then ". What Indy comes with needs no import: sqrt(x), xs.sort(), print(x)" else ""
+
 # Reads what a file named mod_name imports, and what that imports.
 fn Linker.load_imports(self, items: Items, mod_name, file: string, entry: Items, seen: List[Loaded])
   let called = Map[string, string]()
@@ -241,7 +243,7 @@ fn Linker.load_imports(self, items: Items, mod_name, file: string, entry: Items,
     return
   if file.len == 0
     let im = imports[0]
-    self.fail("import \{im.name} needs a file on disk; write a module block, or compile the entry .indy file", im.span)
+    self.fail("import \{im.name} needs a file on disk; write a module block, or compile the entry .indy file\{built_in(im.name)}", im.span)
     return
   let dir = file[..name_at(file)]
   for im in imports
@@ -271,7 +273,7 @@ fn Linker.load_imports(self, items: Items, mod_name, file: string, entry: Items,
       if "\{dir}\{im.name}.indy" == file
         self.fail("this file is '\{im.name}': it cannot import itself, and what it has is used by its plain name", im.span)
         return
-      self.fail("cannot read module '\{im.name}' (\{im.name}.indy next to the importer, or in lib/)", im.span)
+      self.fail("cannot read module '\{im.name}' (\{im.name}.indy next to the importer, or in lib/)\{built_in(im.name)}", im.span)
       return
     if not old
       im.full = self.name_for(im, entry, seen)

@@ -432,6 +432,16 @@ fn held_place(target: Node, env: Env, st: St) -> Node
   place.id = make(K.Missing, 0).id
   place
 
+# How a value of type t takes more, which is not by +=.
+fn growing(t: Type, ctx: Ctx) -> string?
+  if t is Array
+    return "an array has a fixed length; .to_list() copies it into a List, which has push and extend"
+  match template_name(t, ctx)
+    "$std.List" => "a List grows with xs.push(value), or by another List with xs.extend(ys)"
+    "$std.Set" => "a Set grows with s.add(value), or by another Set with s.extend(t)"
+    "$std.Map" => "a Map takes a value with m[key] = value"
+    _ => null
+
 # a += b on a struct or a vector is a = a + b, with the place a names worked out once.
 fn update_own(stmt: Node, st: St, cx: Cx) -> bool
   let env = st.env
@@ -441,6 +451,8 @@ fn update_own(stmt: Node, st: St, cx: Cx) -> bool
   if target.kind == K.Index and kind_name(env.type_of(target.object())) == "struct"
     return false
   let t = place_type(target, env)
+  if stmt.op == "+=" and let how = growing(t, env.ctx)
+    err(how, stmt.span)
   if stmt.op not in ["??=", "**="] and not is_vector(t) and (kind_name(t) != "struct" or stmt.op in ["&=", "|=", "^="])
     return false
   let place = held_place(target, env, st)

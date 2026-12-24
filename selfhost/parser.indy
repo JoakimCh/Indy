@@ -2174,6 +2174,8 @@ fn Parser.binding(self, start: i32, mutable: bool, out: List[Stmt]) -> i32?
   if self.at(Kind.COLON)
     self.advance()
     ty = self.parse_type()?
+  if ty == null and self.at(Kind.IDENT) and self.kind(self.pos + 1) == Kind.EQ
+    return self.fail_at("the type comes after the name: \{self.name(self.pos)}: \{self.name(name)} = ...", name)
   self.expect(Kind.EQ, "expected =")?
   let init = self.parse_value()?
   out.push(Stmt.Let(self.name(name), null, ty, init, mutable, self.span(name), false, self.span(start)))
