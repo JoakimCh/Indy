@@ -452,7 +452,9 @@ fn update_own(stmt: Node, st: St, cx: Cx) -> bool
     return false
   let t = place_type(target, env)
   if stmt.op == "+=" and let how = growing(t, env.ctx)
-    err(how, stmt.span)
+    # xs += ys on two Lists is xs = xs + ys.
+    if template_name(t, env.ctx) != "$std.List" or not type_equals(env.type_of(clone_tree(stmt.b.unwrap()), t), t)
+      err(how, stmt.span)
   if stmt.op not in ["??=", "**="] and not is_vector(t) and (kind_name(t) != "struct" or stmt.op in ["&=", "|=", "^="])
     return false
   let place = held_place(target, env, st)
@@ -486,9 +488,8 @@ pub fn emit_update(stmt: Node, env: Env, st: St)
     if not is_numeric(pt)
       err("\{stmt.op} expects a number, got \{type_name(pt)}", stmt.span)
   elif stmt.op == "+=" and pt == Type.Str
-    let rt = env.type_of(value)
-    if not is_numeric(rt) and rt != Type.Str and rt != Type.Bool
-      err("+= on string expects a string, number, or bool, got \{type_name(rt)}", stmt.span)
+    # Any value goes that has a text; emit_str says so of one that has none.
+    pass
   elif stmt.op in ["&=", "|=", "^=", "<<=", ">>=", ">>>="]
     if not is_int(pt)
       err("\{stmt.op} expects an integer, got \{type_name(pt)}", stmt.span)

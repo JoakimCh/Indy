@@ -561,6 +561,8 @@ fn operator_hint(t: Type, op: string, ctx: Ctx) -> string
     return "; a value is put in a text by \"\\{x}\", or \"\\{x:.2}\" with two decimals"
   if op == "+" and t is Array
     return "; [..a, ..b] is a list of both"
+  if op == "+" and std_list(t, ctx)
+    return "; [..xs, value] is a list with one more"
   if op == "*" and t is Array
     return "; its values n times over are xs.repeat(n)"
   if op in ["+", "|", "&", "-"] and type_name(t).starts_with("Set[")
@@ -775,8 +777,10 @@ pub fn Env.binary_types(self, expr: Node, expected: Type?) -> Sides
   let wanted = option_arg(expected, self.ctx) ?? expected
   let context: Type? = if integer_binary(expr.op) and (int_type(wanted) or is_f32(wanted)) then wanted else null
   let matching = integer_binary(expr.op) or comparison(expr.op)
+  # [1] + xs, xs + [1]: the [1] is a List too.
+  let joins = expr.op == "+" and (expr.left().kind == K.ArrayLit) != (expr.right().kind == K.ArrayLit)
   # [1] == xs, Box(3) == b: the other side says what the literal is.
-  if comparison(expr.op) and composite(expr.left()) and not composite(expr.right())
+  if (joins or comparison(expr.op)) and composite(expr.left()) and not composite(expr.right())
     # Not so if that is a None or an Err(e), which asks the literal.
     if let Ok(right) = attempt(fn() => self.type_of(expr.right(), context))
       return Sides(self.type_of(expr.left(), right), right)
@@ -792,11 +796,11 @@ pub fn Env.binary_types(self, expr: Node, expected: Type?) -> Sides
       return Sides(self.type_of(expr.left(), right), right)
   # opt == None: a bare None or Err takes its type from the other side.
   mut hint = context
-  if matching
+  if matching or joins
     if left == Type.I32 and only_literals(expr.left())
       # 1 + (if c then a else b), with an i64 a: the i64 is on the right.
       hint = context
-    elif is_int(left) or left == Type.F32 or (comparison(expr.op) and (left is Struct or composite(expr.right())))
+    elif is_int(left) or left == Type.F32 or (comparison(expr.op) and (left is Struct or composite(expr.right()))) or (joins and std_list(left, self.ctx))
       hint = left
   let shift = expr.op in ["<<", ">>", ">>>"] and is_int(left)
   let right = if shift then self.count_type(expr.right(), hint) else self.type_of(expr.right(), hint)

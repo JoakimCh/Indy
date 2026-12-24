@@ -1,0 +1,30 @@
+# xs + ys on lists, also when one is a literal, and += on lists and texts.
+struct Point
+  x: i32
+
+struct Held
+  xs: List[i64]
+fn main()
+  mut xs: List[i32] = [1, 2]
+  let old = xs
+  let ys: List[i32] = [5]
+  xs += ys
+  xs += [3, 4]
+  xs = xs + [6]
+  xs = [0] + xs
+  print("\{xs} \{old} \{xs + []} \{[] + ys} \{[1] + [2.5].to_list().map(fn(x) => i32(x))}")
+  let h = Held([1])
+  h.xs += [5000000000]
+  let a = "s" + [1] + ([2] + "t")
+  print("\{h.xs} \{a}")
+  mut p = "z"
+  p += [1]
+  print(p)
+  p += Point(1)
+  p += Some((2, "b"))
+  print(p)
+  print("\{1..4} \{0..9 by 3:>12}|")
+  # An emoji is one character of the text, and half of one is one too.
+  for s in ["ab😀", "", "😀😀x", "\u{D83D}a", "a"]
+    let chars = s.split("")
+    print("\{chars.len} \{chars.join("|") == s} \{chars.join("") == s}")

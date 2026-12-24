@@ -95,9 +95,17 @@ pub fn string_repeat(s: string, count: i32) -> string
 # An empty separator splits into single characters (UTF-16 units).
 pub fn string_split(s: string, sep: string) -> string[]
   if sep.len == 0
-    let chars = string[s.len]
-    for i in 0..s.len
-      chars[i] = __substring(s, i, i + 1)
+    # The characters: an emoji, two units, stays whole.
+    mut pairs = 0
+    for i in 0..s.len - 1
+      if __code_point(s, i).1 == 2
+        pairs += 1
+    let chars = string[s.len - pairs]
+    mut from = 0
+    for i in 0..chars.len
+      let end = from + __code_point(s, from).1
+      chars[i] = __substring(s, from, end)
+      from = end
     return chars
   mut count = 1
   mut at = __indy_str_index_of(s, sep, 0)

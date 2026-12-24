@@ -758,7 +758,7 @@ fn parse_interpolation(outer: Parser, source: string, line, col: i32) -> Expr?
     return outer.fail(t.error, t.error_line, t.error_col)
   # An interpolation counts as nested inside the string around it.
   let p = Parser(t, depth: outer.depth + 1, file: outer.file)
-  if let e = p.parse_expr()
+  if let e = p.parse_value()
     p.skip_newlines()
     if p.at(Kind.EOF)
       return e

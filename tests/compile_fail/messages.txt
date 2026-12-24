@@ -595,10 +595,6 @@ fn main()
 fn main()
   mut a = "x"
   a -= "x"
-=== 3:3: += on string expects a string, number, or bool, got i32[]
-fn main()
-  mut a = "x"
-  a += [1]
 === 3:3: &= expects an integer, got f64
 fn main()
   mut a = 1.5
@@ -2193,15 +2189,6 @@ fn main()
 fn main()
   mut xs: List[i32] = [1, 2]
   xs += 3
-=== 3:3: a List grows with xs.push(value), or by another List with xs.extend(ys)
-fn main()
-  mut xs: List[i32] = [1, 2]
-  xs += [3]
-=== 4:3: a List grows with xs.push(value), or by another List with xs.extend(ys)
-fn main()
-  let xs: List[i32] = [1, 2]
-  let ys: List[i32] = [1, 2]
-  xs += ys
 === 3:3: a Set grows with s.add(value), or by another Set with s.extend(t)
 fn main()
   let xs = Set[i32]()

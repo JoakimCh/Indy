@@ -397,7 +397,7 @@ const models = {
     const out = [show(b), line(c, false, c[0]), "true false"];
     const names = [];
     const intern = (t) => (names.includes(t) ? names.indexOf(t) : names.push(t) - 1);
-    const ids = s.split("").flatMap((p) => [intern(p), intern(p + name)]);
+    const ids = [...s].flatMap((p) => [intern(p), intern(p + name)]);
     for (let i = 0; i < s.length; i++) ids.push(intern(s.slice(i, i + 2)));
     out.push(line(ids, ids.map((i) => names[i]), names.length, names.includes(name) ? { some: names.indexOf(name) } : null));
     return out.join("\n");

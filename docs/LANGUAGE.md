@@ -948,7 +948,7 @@ for i, (x, y) in points
   print("\{i}: \{x + y}")
 ```
 
-A range of `i32` is also a value where it stands alone: in parentheses, after `=`, `=>` or `return`, as an argument, or as the last line of a function. It is a `Range`, and `for x in r` walks it without making a list:
+A range of `i32` is also a value where it stands alone: in parentheses, after `=`, `=>` or `return`, as an argument, in `\{ }`, or as the last line of a function. It is a `Range`, and `for x in r` walks it without making a list:
 
 ```text
 let r = 1..=10 by 3
@@ -1318,7 +1318,7 @@ x++             # add 1
 x--             # subtract 1
 ```
 
-`+= -= *= /= %= **=` follow the same type rules as `+ - * / % **`. `n ??= 30` gives `n` the value 30 if it was missing (see [Missing values](#missing-values)). `&= |= ^= <<= >>= >>>=` are integers only. `s += "!"` appends text when `s` is a string, and `s += 3` appends `"3"`.
+`+= -= *= /= %= **=` follow the same type rules as `+ - * / % **`. `n ??= 30` gives `n` the value 30 if it was missing (see [Missing values](#missing-values)). `&= |= ^= <<= >>= >>>=` are integers only. `s += "!"` appends text when `s` is a string, and `s += 3` or `s += p` the text of any other value. `xs += ys` on a `List` makes a new one, as `xs = xs + ys` does; `xs.extend(ys)` adds to the one there is.
 
 `++` and `--` are statements, not expressions. `x++` and `++x` both mean "add one". You cannot write `print(x++)`. Write `x++` on its own line, then `print(x)`.
 
@@ -1795,7 +1795,7 @@ fn main()
   print(21.double())        # 42
 ```
 
-Mutating `self.x` changes the struct value the caller holds, because a struct is a reference. Replacing `self` itself (`self = Enemy(0.0, 0.0)`) only changes the parameter.
+Mutating `self.x` changes the struct value the caller holds, because a struct is a reference. `self` itself cannot be assigned, like any other parameter.
 
 `print`, `str`, and `"\{p}"` show a struct as it is made, `Point(x: 1, y: 2)`, whichever file or module it is from. Give it a `to_str` method to show it another way. An enum can have one too.
 
@@ -1804,7 +1804,7 @@ fn Point.to_str(self) -> string
   "(\{self.x}, \{self.y})"
 ```
 
-A field's type can name any struct in the same file, earlier or later. That is how `Node` can contain `next: Node?`. A `type` alias is stricter: it can only mention structs and aliases that are already declared above it.
+A field's type can name any type in the same file, earlier or later. That is how `Node` can contain `next: Node?`.
 
 ## Generics
 
