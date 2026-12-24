@@ -1,0 +1,14 @@
+any after a load stops: index out of range
+any after a view stops: index out of range
+any after a table stops: index out of range
+find after an index stops: index out of range
+all after a division stops: division by zero
+all after a rest stops: remainder by zero
+any after a text stops: string slice 7..8 is outside 0..3
+any after unwrap: true
+two reasons stops: index out of range
+load, then divide stops: index out of range
+divide, then load stops: division by zero
+filter, then map stops: division by zero
+sum: 22
+sum stops stops: index out of range

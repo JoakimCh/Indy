@@ -1,0 +1,34 @@
+# Steps that can stop the program, in a chain of List methods: each step is
+# done with the whole List before the next starts, so what a step would
+# stop at shows even where the last one is done early.
+memory 1
+
+const TABLE = [10, 20, 30]
+
+fn shown(name: string, f: fn() -> string)
+  match catch_panic(f)
+    Ok(s) => print("\{name}: \{s}")
+    Err(m) => print("\{name} stops: \{m}")
+
+fn main()
+  let far = 1 << 20
+  store_i32(4, 5)
+  let at = [4, 0, far].to_list()
+  let n = [1, 0, 7].to_list()
+  let xs = [3, 4]
+  shown("any after a load", fn() => str(at.map(fn(p) => load_i32(p)).any(fn(v) => v == 5)))
+  shown("any after a view", fn() => str(at.map(fn(p) => view_i32(0)[p]).any(fn(v) => v == 0)))
+  shown("any after a table", fn() => str(n.map(fn(i) => TABLE[i]).any(fn(v) => v == 20)))
+  shown("find after an index", fn() => str(n.map(fn(i) => xs[i]).find(fn(v) => v == 4)))
+  shown("all after a division", fn() => str(n.map(fn(i) => 7 / i).all(fn(v) => v > 7)))
+  shown("all after a rest", fn() => str(n.filter(fn(i) => 7 % i == 0).all(fn(v) => v > 7)))
+  shown("any after a text", fn() => str(n.map(fn(i) => "abc"[i..i + 1]).any(fn(v) => v == "b")))
+  shown("any after unwrap", fn() => str(n.map(fn(i) => "\{i}".parse_i32().unwrap()).any(fn(v) => v == 1)))
+  # The first step's reason, not that of the first value.
+  shown("two reasons", fn() => str([0, 9].to_list().map(fn(i) => xs[i]).map(fn(v) => v / (v - 3)).sum()))
+  shown("load, then divide", fn() => str([0, far].to_list().map(fn(p) => load_i32(p)).map(fn(v) => 1 / v).sum()))
+  shown("divide, then load", fn() => str([1, 0].to_list().map(fn(p) => far / p).map(fn(v) => load_i32(v)).sum()))
+  shown("filter, then map", fn() => str([1, 0].to_list().filter(fn(p) => 5 / p > 0).map(fn(v) => xs[v + 5]).sum()))
+  # One step that can stop, and one end that looks at everything.
+  shown("sum", fn() => str(n.map(fn(i) => xs[i & 1]).map(fn(v) => v * 2).sum()))
+  shown("sum stops", fn() => str(n.map(fn(i) => i * 2).map(fn(v) => xs[v]).sum()))
