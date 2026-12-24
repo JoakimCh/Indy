@@ -1,0 +1,17 @@
+# 1 + (if c then a else b): the literal takes the type on its right.
+fn f(a, b: i64) -> i64 => 1 + (if a < b then a else b)
+fn g(a: f32) -> f32 => 2.0 * (if a > 1.0 then a else 0.5)
+fn h(a: i64, c: i32) -> bool => 3 * 2 < (match c
+  1 => a
+  _ => 7
+)
+fn main()
+  print("\{f(1, 2)} \{g(3.0)} \{h(7, 1)} \{h(5, 1)} \{h(5, 2)}")
+  let xs: List[i64] = [1, 2, 3]
+  print(10 - xs.map(fn(x) => 2 * (if x > 1 then x else 0)).sum())
+  print(1 + (if xs.len > 2 then 1 else 2))
+  print(-1 == (if xs.len > 2 then xs[0] else 2))
+  let n: u64 = 1 + (if xs.len > 2 then 1 else 2) << 40
+  print(n)
+  let m: i64? = 1 + (if xs.len > 2 then xs[0] else 2)
+  print(m)

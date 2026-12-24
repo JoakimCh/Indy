@@ -1,6 +1,12 @@
 # Addresses that differ by a constant are worked out once, and what has just
 # been read from memory is not read again.
 #
+# A constant that an address surely does not wrap past goes into the
+# instruction: K + x * 4 with x masked or shifted to be small. The build that
+# favors small code does this first; the fast build only for addresses that
+# are not shared, as two loads at a + K and a + L run faster from one address
+# that has the constant in it (measured on a hash table).
+#
 # The address of each load and store is taken as a sum: locals times factors,
 # and a constant. The first of those with the same sum goes in a local, and
 # the others add to that what their constants differ by. Where memory has
@@ -336,6 +342,108 @@ fn Sharer.share(self, group: Group)
     else
       t.kids[0] = plus_const(get, more)
 
+const MAX_U32: i64 = 0xFFFF_FFFF
+
+# The most that i32 values can be, read as unsigned.
+struct Bounds
+  func: Func
+  # The values each local is set to.
+  sets: Map[i32, List[Tree]] = Map()
+  # What the locals looked at so far are at most.
+  known: Map[i32, i64] = Map()
+
+fn Bounds.find_sets(self, t: Tree)
+  for k in t.kids
+    self.find_sets(k)
+  if t.ins.op == OP_LOCAL_SET or t.ins.op == OP_LOCAL_TEE
+    if t.kids.len == 1
+      self.sets.get_or_add(t.ins.a, []).push(t.kids[0])
+    else
+      self.known[t.ins.a] = MAX_U32
+  if t.keep >= 0 and t.ins.op != OP_DROP
+    self.sets.get_or_add(t.keep, []).push(t)
+
+fn Bounds.of_local(self, x: i32) -> i64
+  if x < self.func.params.len
+    return MAX_U32
+  if let known = self.known.find(x)
+    return known
+  # For a local that is set from itself.
+  self.known[x] = MAX_U32
+  mut most: i64 = 0
+  for t in self.sets.get_or(x, [])
+    most = max(most, self.of(t))
+  self.known[x] = most
+  most
+
+fn Bounds.of(self, t: Tree) -> i64
+  let op = t.ins.op
+  if op == OP_I32_CONST
+    return x_int(t.ins) & MAX_U32
+  if op == OP_LOCAL_GET
+    return self.of_local(t.ins.a)
+  if op == OP_I32_LOAD8_U
+    return 255
+  if op == OP_I32_LOAD16_U
+    return 65535
+  if op in [OP_I32_CLZ, OP_I32_CTZ, OP_I32_POPCNT]
+    return 32
+  if op == OP_I32_EQZ or op == OP_I64_EQZ or op in OP_I32_EQ..=OP_F64_GE
+    return 1
+  if op == OP_LOCAL_TEE
+    return self.of(t.kids[0])
+  if op == OP_SELECT
+    return max(self.of(t.kids[0]), self.of(t.kids[1]))
+  if op not in [OP_I32_ADD, OP_I32_MUL, OP_I32_SHL, OP_I32_SHR_U, OP_I32_AND, OP_I32_OR, OP_I32_XOR, OP_I32_DIV_U, OP_I32_REM_U]
+    return MAX_U32
+  let a = self.of(t.kids[0]), b = self.of(t.kids[1])
+  if op == OP_I32_AND
+    return min(a, b)
+  if op == OP_I32_OR or op == OP_I32_XOR
+    # All the bits up to the highest that either may have.
+    return if a == 0 and b == 0 then 0 else (i64(1) << 64 - clz(a | b)) - 1
+  if op == OP_I32_ADD
+    return min(a + b, MAX_U32)
+  if op == OP_I32_MUL
+    return if a < 65536 and b < 65536 or a == 0 or b <= MAX_U32 / a then a * b else MAX_U32
+  if t.kids[1].ins.op != OP_I32_CONST
+    return if op == OP_I32_SHL then MAX_U32 else a
+  if op == OP_I32_SHL
+    return min(a << (b & 31), MAX_U32)
+  if op == OP_I32_SHR_U
+    return a >> (b & 31)
+  if b == 0
+    return a
+  if op == OP_I32_DIV_U then a / b else min(a, b - 1)
+
+# Moves constants of addresses into the loads and stores.
+fn fold_constants(f: Func, all: List[Tree]) -> bool
+  let bounds = Bounds(f)
+  for t in all
+    bounds.find_sets(t)
+  mut changed = false
+  for t in all
+    changed = bounds.fold(t) or changed
+  changed
+
+# The same for one tree.
+fn Bounds.fold(self, t: Tree) -> bool
+  mut changed = false
+  for k in t.kids
+    changed = self.fold(k) or changed
+  if not is_memory(t.ins.op) or t.kids.len == 0 or t.kids[0].ins.op != OP_I32_ADD
+    return changed
+  let sides = t.kids[0].kids
+  for i in 0..2
+    let rest = sides[1 - i]
+    if sides[i].ins.op == OP_I32_CONST and rest.ins.op != OP_I32_CONST
+      let offset = (x_int(sides[i].ins) & MAX_U32) + i64(t.ins.a)
+      if t.ins.a >= 0 and offset <= 0x7FFF_FFFF and self.of(rest) + offset <= MAX_U32
+        t.ins = t.ins.with_a(i32(offset))
+        t.kids[0] = rest
+        return true
+  changed
+
 fn write(t: Tree, out: List[Ins])
   for k in t.kids
     write(k, out)
@@ -362,30 +470,37 @@ fn Sharer.pass(self, ins: Ins)
   elif op not in [OP_BR, OP_BR_IF, OP_BR_TABLE, OP_RETURN, OP_DROP, OP_SELECT] and operands_of(op) < 0 or is_memory(op)
     self.loads.clear()
 
-pub fn share_addresses(f: Func)
+pub fn share_addresses(f: Func, small: bool)
   if not f.body.any(fn(ins) => is_memory(ins.op))
     return
   let ends = stretch_ends(f.body)
   let s = Sharer(f, watched: i32[f.all_locals.len + f.body.len])
   let all = List[Tree]()
+  # Where the trees of a stretch end in all, and what is no part of a tree.
+  let apart = Set[i32]()
   let items = List[Tree]()
   for i, ins in f.body
     if ends[i] != 0
-      for t in items
-        s.visit(t)
       all.extend(items)
       items.clear()
-      s.pass(ins)
+      apart.add(all.len)
       all.push(Tree(ins, [], [], [], false, false, 0))
       continue
     let kids = items[items.len - operands_of(ins.op)..]
     for _ in kids
       items.pop()
     items.push(tree_of(ins, kids))
-  for t in items
-    s.visit(t)
   all.extend(items)
+  if small
+    s.shared = fold_constants(f, all)
+  for i, t in all
+    if apart.has(i)
+      s.pass(t.ins)
+    else
+      s.visit(t)
   s.leave(-1)
+  if not small
+    s.shared = fold_constants(f, all) or s.shared
   if s.shared
     let out = List[Ins]()
     for t in all

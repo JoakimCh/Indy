@@ -768,6 +768,10 @@ pub struct Sides
 # A literal with values in it, whose types can be told from outside.
 fn composite(n: Node) -> bool => n.kind in [K.TupleLit, K.StructNew] or (n.kind not in [K.IntLit, K.FloatLit, K.Unary] and bends(n))
 
+# Whether an expression is made of number literals alone, so that what stands
+# beside it says its type.
+fn only_literals(e: Node) -> bool => is_plain_literal(e) or e.kind == K.Binary and integer_binary(e.op) and only_literals(e.left()) and only_literals(e.right())
+
 pub fn Env.binary_types(self, expr: Node, expected: Type?) -> Sides
   # An integer literal takes its type from the other operand, or from the
   # surrounding expression when both sides are literals. An i64? expected
@@ -793,7 +797,10 @@ pub fn Env.binary_types(self, expr: Node, expected: Type?) -> Sides
   # opt == None: a bare None or Err takes its type from the other side.
   mut hint = context
   if matching
-    if is_int(left) or left == Type.F32 or (comparison(expr.op) and (left is Struct or composite(expr.right())))
+    if left == Type.I32 and only_literals(expr.left())
+      # 1 + (if c then a else b), with an i64 a: the i64 is on the right.
+      hint = context
+    elif is_int(left) or left == Type.F32 or (comparison(expr.op) and (left is Struct or composite(expr.right())))
       hint = left
   let shift = expr.op in ["<<", ">>", ">>>"] and is_int(left)
   let right = if shift then self.count_type(expr.right(), hint) else self.type_of(expr.right(), hint)

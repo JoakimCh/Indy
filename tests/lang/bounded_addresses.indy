@@ -1,0 +1,42 @@
+# The constant part of an address goes into the load where it surely does not
+# wrap; where the sum wraps past 2^32, it stays an addition.
+memory 1
+
+fn mixed(x: u32) -> u32 => (x * 0x9E37_79B1) >> 24
+
+fn walk(start: u32) -> u32
+  let table = view_u32(1024)
+  mut at = start & 63, sum: u32 = 0
+  for i in 0..100
+    sum = sum * 7 + table[i32(at)]
+    table[i32(at)] += 1
+    at = at + mixed(sum) & 63
+  sum
+
+fn wrapped(x: i32) -> u32
+  # -8 + 0..15: before 0 the address is near 2^32, and stops the program.
+  load_u8((x & 15) + 0xFFFF_FFF8)
+
+fn parts(x: i32, y: i32) -> u32
+  let a = load_u8((x & 7 | 8) + 512), b = load_u8(512 + (y >>> 28) * 3)
+  let c = load_u16((clz(x) + popcnt(y)) * 2 + 1024), d = load_u8(i32(load_u8(x & 31)) + 256)
+  a + b * 1000 + c * 7 + d
+
+fn from_self(n: i32) -> u32
+  mut p = 0
+  for i in 0..n
+    p = p + 3
+  load_u8(p + 512)
+
+fn main()
+  for i in 0..2048
+    store_u8(i, u32(i * 7 + (i >> 5)))
+  print(walk(5))
+  print(walk(4294967295))
+  print("\{wrapped(8)} \{wrapped(15)} \{wrapped(-1)}")
+  print(catch_panic(fn() => wrapped(7)))
+  print(catch_panic(fn() => wrapped(16)))
+  for (x, y) in [(0, 0), (-1, -1), (5, 1 << 30), (1 << 20, -77)]
+    print(parts(x, y))
+  print("\{from_self(0)} \{from_self(100)}")
+  print(catch_panic(fn() => from_self(30000)))

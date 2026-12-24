@@ -365,6 +365,37 @@ export fn run(a, b, c, d: i32) -> i64 => wide(a + 1, b * 3) + wide(b * 5, c - 1)
     never: ["local.set", "local.tee"],
   },
   {
+    name: "the constant of an address that cannot wrap",
+    source: `memory 1
+export fn run(x: u32) -> u32
+  let a = view_u32(8192)
+  mut at = i32(x >> 20)
+  while a[at] != x
+    at = at + 1 & 4095
+  a[at]`,
+    gone: ["i32.const 8192"],
+  },
+  {
+    name: "a small function every pass of a loop calls",
+    source: `memory 1
+fn find(key: u32) -> i32
+  mut at = i32(key >> 22)
+  while load_u32(at * 4) != 0 and load_u32(at * 4 + 4096) != key
+    at = at + 1 & 1023
+  at
+
+export fn run(n: i32) -> i32
+  mut sum = 0
+  for i in 0..n
+    sum += find(u32(i))
+  for i in 0..n
+    sum ^= find(u32(i * 3))
+  for i in 0..n
+    sum -= find(u32(i * 5))
+  sum`,
+    gone: ["call"],
+  },
+  {
     name: "a value that nothing reads",
     source: `export fn run(n: i32) -> i32
   let waste = n * n

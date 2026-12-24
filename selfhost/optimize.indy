@@ -29,6 +29,10 @@ const SMALL_FUNCTION_OVERHEAD = 6
 const SMALL_LOOP_CALLEE_INSTRUCTIONS = 12
 
 const MAX_INLINE_GROWTH = 512
+# What more a function may grow by calls that every pass of a loop makes, in
+# a module with no struct or array. In one that has them V8 inlines such
+# calls itself, and the copies gain nothing.
+const MAX_HOT_GROWTH = 128
 # A callee this small, with no loop, is always copied in: the copy costs
 # about what the call does, and the caller's budget, spent in order, may be
 # gone on cold code (error paths) before it reaches a hot loop.
@@ -128,10 +132,11 @@ fn inlinable(f: Func) -> bool
     return false
   not calls_itself(f) and zero_inits(f.body, f.params.len, f.all_locals, identity(f.all_locals.len)) != null
 
-fn inline_small_functions(functions: List[Func], roots: Set[string], small: bool)
+fn inline_small_functions(functions: List[Func], roots: Set[string], small, plain: bool)
   let growth_left = List[i32]()
   for f in functions
     growth_left.push(min(MAX_INLINE_GROWTH, max(100, f.body.len)))
+  let hot_growth_left = functions.map(fn(_) => if plain and not small then MAX_HOT_GROWTH else 0)
   for pass in 0..6
     # Read one version of the callees per pass so declaration order doesn't
     # change what gets expanded, and check size after previous expansions.
@@ -182,9 +187,12 @@ fn inline_small_functions(functions: List[Func], roots: Set[string], small: bool
           # module smaller, and a small one in a loop.
           let tiny = callee.body.len <= TINY_CALLEE_INSTRUCTIONS and not has_loop(callee.body)
           let fits = if small then not callee.loop_only or in_loop else tiny or cost <= growth_left[index]
-          if (single or fits) and not (runs_seldom(open) and callee.body.len > TINY_CALLEE_INSTRUCTIONS and has_loop(callee.body))
+          let hot = not fits and in_loop and not runs_seldom(open) and cost <= hot_growth_left[index]
+          if (single or fits or hot) and not (runs_seldom(open) and callee.body.len > TINY_CALLEE_INSTRUCTIONS and has_loop(callee.body))
             let expanded = expand_inline(caller, callee)
-            if not single
+            if hot
+              hot_growth_left[index] -= expanded.len - 1
+            elif not single
               growth_left[index] -= expanded.len - 1
             next.extend(expanded)
             changed = true
@@ -815,7 +823,7 @@ pub fn optimize_functions(functions: List[Func], heap_types: List[HeapType], imp
   let sizes = Map[string, i32]()
   for f in functions
     sizes[f.name] = f.body.len
-  inline_small_functions(functions, roots, small)
+  inline_small_functions(functions, roots, small, heap_types.len == 0)
   # A function inlined into every caller is gone: the rest of the work is
   # only for those still called. (Cleanup can drop calls, never add one.)
   let live = reachable(functions, roots)
@@ -836,7 +844,7 @@ pub fn optimize_functions(functions: List[Func], heap_types: List[HeapType], imp
         cleanup_function(f, false, false)
       thread_jumps(f)
     hoist_still_values(f)
-    share_addresses(f)
+    share_addresses(f, small)
     strength_reduce(f, small)
   for f in open
     cleanup_function(f, true, true)
