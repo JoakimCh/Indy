@@ -106,7 +106,8 @@ pub enum Expr
   StructNew(name: string, args: List[Expr], type_args: List[Type]?, base: Expr?, base_span: Span, span: Span)
   Index(object: Expr, index: Expr, span: Span)
   SliceRange(object: Expr, start: Expr?, end: Expr?, span: Span)
-  Member(object: Expr, name: string, span: Span)
+  # type_args: of the enum in geo.Tree[i32].Leaf.
+  Member(object: Expr, name: string, type_args: List[Type]?, span: Span)
   Binary(op: string, left: Expr, right: Expr, span: Span)
   Unary(op: string, expr: Expr, span: Span)
   Try(expr: Expr, span: Span)

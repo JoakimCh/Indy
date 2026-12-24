@@ -247,7 +247,8 @@ class Effects {
       const to = this.pick(changing.filter((s) => ["V", "int"].includes(s.type)));
       out.push(`${by}${to.name} += ${this.make(to.type, 2)}`);
     } else if (kind === 8 && this.scope.some((s) => s.type === "list")) {
-      out.push(`${by}${this.pick(this.scope.filter((s) => s.type === "list")).name}.push(${this.make("V", 2)})`);
+      const { name } = this.pick(this.scope.filter((s) => s.type === "list"));
+      out.push(`${by}if ${name}.len < 9`, `${by}  ${name}.push(${this.make("V", 2)})`);
     } else {
       const type = this.pick(Object.keys(TYPES));
       const name = `x${this.made++}`;

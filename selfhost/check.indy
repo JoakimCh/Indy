@@ -6,7 +6,8 @@ from ast import Span, FieldDef, NOT_A_DEFAULT
 from types import *
 from tables import StructInfo, FieldInfo, VariantInfo
 from builtins import FuncInfo
-from node import Node, K, make, clone_tree, expr_node, replace_node, VariantRef
+from rewrite import expr_from_type, become
+from node import Node, K, make, shallow_copy, clone_tree, expr_node, replace_node, VariantRef
 from ctx import *
 from suggest import did_you_mean
 from analyze import is_assignable
@@ -89,9 +90,33 @@ pub fn Env.capital_value(self, name: string) -> bool
     Func(f) => f.builtin.len == 0
     _ => false
 
+# Whether a name, or a member, is a value and not a function or a type.
+fn Env.is_value(self, e: Node) -> bool
+  mut hit = Hit.Local
+  if e.kind == K.Ident
+    hit = self.lookup(e.name)
+  elif e.object().kind == K.Ident and let m = self.module_named(e.object().name)
+    hit = visible_member(m, e.name, self.ctx, e.span)
+  hit is Local or hit is Const or hit is Var
+
 # K[i] parses as "new array of K" because a capitalized name usually is a
 # type. When K is a value (a const table or a local) it is indexing.
 pub fn Env.subscript_as_index(self, expr: Node)
+  if let written = expr.type_args and expr.kind in [K.Ident, K.Member]
+    # ROWS[FIRST].Name reads as an enum with a type and its variant. Where
+    # ROWS is a value FIRST is one too.
+    if written.len != 1 or not self.is_value(expr)
+      return
+    let at = expr_from_type(written[0]) else return
+    let hit = if at.kind == K.Ident then self.lookup(at.name) else Hit.Local
+    if hit is Struct or hit is NoHit or hit is Func
+      return
+    let object = shallow_copy(expr)
+    object.type_args = null
+    become(expr, K.Index, expr.span)
+    expr.a = object
+    expr.b = at
+    return
   if expr.kind != K.ArrayNew
     return
   let Named(name, _, tspan) = expr.ty ?? ast.Type.Tuple([], 0) else return
@@ -739,6 +764,8 @@ pub fn Env.variant_ref(self, expr: Node) -> VariantRef?
         return VariantRef("", null, null, template: def, variant_name: expr.name, fields: v.fields, span: expr.span)
     no_variant(def, expr.name, written_variant_names(def), expr.span)
   if let targs = obj.type_args
+    if written == null
+      err("\{def.short_name} is a struct: it has no variants", expr.span)
     if not def.generic
       err("\{def.short_name} takes no type arguments", obj.span)
     if targs.len != def.type_params.len

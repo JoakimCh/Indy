@@ -490,7 +490,7 @@ fn is_default(e: Expr) -> bool
     Unary(op, inner, _) => op == "-" and is_number_literal(inner)
     ArrayLit(elements, _) => elements.len == 0
     Ident(_, type_args, _) => type_args == null
-    Member(object, _, _) => is_path(object)
+    Member(object, _, type_args, _) => type_args == null and is_path(object)
     TupleLit(elements, _) => elements.all(fn(x) => is_default(x))
     _ => false
 
@@ -498,7 +498,7 @@ fn is_default(e: Expr) -> bool
 fn is_path(e: Expr) -> bool
   match e
     Ident(_, type_args, _) => type_args == null
-    Member(object, _, _) => object is Ident
+    Member(object, _, type_args, _) => type_args == null and object is Ident
     _ => false
 
 fn is_text(p: Part) -> bool => p is Text
@@ -836,12 +836,12 @@ fn struct_new(name: string, args: List[Expr], type_args: List[Type]?, s: Span) -
 # f(..x) is not a call: only a struct's name takes a value to copy.
 fn Parser.call(self, callee: Expr, args: List[Expr], type_args: List[Type]?, s: Span) -> Expr?
   # geo.Point(..p, x: 1): the checker sees whether geo is a module.
-  let in_module = if let Expr.Member(Expr.Ident(_, _, _), name, _) = callee then looks_like_type_name(name) else false
+  let in_module = if let Expr.Member(Expr.Ident(_, _, _), name, _, _) = callee then looks_like_type_name(name) else false
   for i, a in args
     if let Expr.SpreadArg(_, at) = a and (i > 0 or not in_module)
       return self.fail_span("..value copies a struct: write Type(..value, field: new value)", at)
   # A call of a method is where the method's name is: a long chain has many.
-  let at = if let Expr.Member(_, _, name_at) = callee then name_at else s
+  let at = if let Expr.Member(_, _, _, name_at) = callee then name_at else s
   Expr.Call(callee, args, type_args, at)
 
 # fn(a, b) => a + b, or fn(x) followed by an indented body. A parameter's
@@ -1511,14 +1511,18 @@ fn Parser.parse_suffixes(self, first: Expr) -> Expr?
       let name = self.pos
       if self.at(Kind.INT)
         self.advance()
-        e = Expr.Member(e, "\{self.t.value[name]}", self.span(name))
+        e = Expr.Member(e, "\{self.t.value[name]}", null, self.span(name))
       else
         self.expect(Kind.IDENT, "expected member name")?
-        e = Expr.Member(e, self.name(name), self.span(name))
+        let object = e
+        e = Expr.Member(object, self.name(name), null, self.span(name))
         # xs.map[string](f): a generic method with its types given.
         let save = self.pos
-        if let type_args = self.try_type_args(false)
-          if type_args.all(fn(a) => surely_type(a))
+        if let type_args = self.try_type_args(object is Ident and starts_capital(self.name(name)))
+          if type_args.all(fn(a) => surely_type(a)) and self.at(Kind.DOT)
+            # geo.Tree[i32].Leaf
+            e = Expr.Member(object, self.name(name), type_args, self.span(name))
+          elif type_args.all(fn(a) => surely_type(a))
             let start = self.advance()
             let args = self.parse_args()?
             self.expect(Kind.RPAREN, "expected )")?
@@ -1936,7 +1940,7 @@ fn Parser.pattern_lets(self, pattern: LetPattern, ty: Type?, init: Expr, mutable
       continue
     let holder = Expr.Ident(hidden, null, at)
     let part_at = self.span(let_tok(p))
-    let access = if type_name.len > 0 then Expr.FieldAt(holder, type_name, parts.len, i, part_at) else Expr.Member(holder, "\{i}", part_at)
+    let access = if type_name.len > 0 then Expr.FieldAt(holder, type_name, parts.len, i, part_at) else Expr.Member(holder, "\{i}", null, part_at)
     self.pattern_lets(p, null, access, mutable, s, out)
 
 fn Parser.parse_binding(self, mutable: bool, out: List[Stmt]) -> i32?
@@ -2522,9 +2526,9 @@ fn add_interface_value(s: StructDef, items: Items)
     s.fields.push(FieldDef("_\{m.name}", Type.Func(types, m.result, m.span), null, m.span))
     let own = [Param("self", me, span: m.span)].to_list()
     own.extend(m.params)
-    let called = Expr.Call(Expr.Member(Expr.Ident("self", null, m.span), "_\{m.name}", m.span), args, null, m.span)
+    let called = Expr.Call(Expr.Member(Expr.Ident("self", null, m.span), "_\{m.name}", null, m.span), args, null, m.span)
     items.funcs.push(FnDef("\{s.name}.\{m.name}", m.name, s.name, own, m.result, gives(called, m.result, m.span), m.span, is_pub: true, made: true))
-    let passed = Expr.Call(Expr.Member(Expr.Ident("$it", null, m.span), m.name, m.span), args, null, m.span)
+    let passed = Expr.Call(Expr.Member(Expr.Ident("$it", null, m.span), m.name, null, m.span), args, null, m.span)
     makers.push(Expr.Lambda(m.params, m.result, null, gives(passed, m.result, m.span), m.span))
   if methods.len == 0
     return

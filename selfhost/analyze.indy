@@ -371,7 +371,7 @@ fn ConstFolding.lookup(self, expr: Expr, mod_name: string) -> Folded?
       if found < 0
         found = self.global_const(name)
     GlobalRef(name, _) => found = self.global_const(name)
-    Member(object, name, _)
+    Member(object, name, _, _)
       if let Ident(m, _, _) = object and let theirs = self.a.tables.module_called(m, mod_name)
         for i, x in self.list
           if x.module_name == theirs and x.short_name == name and (x.module_name == mod_name or x.is_pub)
@@ -882,7 +882,9 @@ pub fn each_expr_type(e: Expr, visit: fn(ast.Type))
         each_expr_type(s, visit)
       if let x = end
         each_expr_type(x, visit)
-    Member(o, _, _) => each_expr_type(o, visit)
+    Member(o, _, type_args, _)
+      each_expr_type(o, visit)
+      each_types(type_args, visit)
     Binary(_, l, r, _)
       each_expr_type(l, visit)
       each_expr_type(r, visit)

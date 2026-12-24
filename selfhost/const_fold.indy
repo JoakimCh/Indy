@@ -85,7 +85,7 @@ fn Folder.evaluate(self, expr: Expr, want: Type?, tuples: bool) -> Folded
           Text(value) => text += value
           Interp(_, _) => return self.fail("a const string cannot interpolate", span)
       Folded(Type.Str, Value.Str(text))
-    Ident(_, _, _), Member(_, _, _), GlobalRef(_, _)
+    Ident(_, _, _), Member(_, _, _, _), GlobalRef(_, _)
       let span = expr.span
       let hit = self.lookup(expr)
       if self.failed()

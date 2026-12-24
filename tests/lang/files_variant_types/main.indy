@@ -1,0 +1,12 @@
+import tree
+
+const K = 0
+
+fn main()
+  print(tree.Tree[i64].Node(3))
+  print(tree.Tree.Node[i64](3))
+  print(tree.Tree[tree.Tree[i32]].Node(tree.Tree.Leaf))
+  print(tree.Pair[i32, string].Both(1, "a"))
+  print(tree.Pair[i32, string].No == tree.Pair.No)
+  # Not types, but an index.
+  print(tree.ROWS[K].X + tree.ROWS[tree.LAST].X)

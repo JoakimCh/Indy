@@ -1013,3 +1013,88 @@ fn f(x: i32?) -> i32
   n
 fn main()
   print(f(1))
+=== 2:24: Option[string].Some value expects string, got i32. str(n) gives a number as text, and chr(c) a character
+fn main()
+  let x = Some[string](1)
+  print(x)
+=== 5:29: Tree[string].Node v expects string, got i32. str(n) gives a number as text, and chr(c) a character
+enum Tree[T]
+  Leaf
+  Node(v: T)
+fn main()
+  let z = Tree.Node[string](3)
+  print(z)
+=== 8:15: Red takes no type arguments
+enum Tree[T]
+  Leaf
+  Node(v: T)
+enum Color
+  Red(n: i32)
+  Blue
+fn main()
+  print(Color.Red[i32](3))
+=== 5:19: Node takes no type arguments: its enum has them
+enum Tree[T]
+  Leaf
+  Node(v: T)
+fn main()
+  print(Tree[i32].Node[i32](3))
+=== 2:9: Option takes 1 type argument, got 2
+fn main()
+  print(Some[i32, i64](3))
+=== 2:9: Result takes 2 type arguments, got 1
+fn main()
+  print(Ok[i32](3))
+=== 2:16: to_list takes no type arguments
+fn main()
+  print([1, 2].to_list[i32]())
+=== 2:9: str takes no type arguments
+fn main()
+  print(str[i32](3))
+=== 4:9: S takes no type arguments
+struct S
+  v: i32
+fn main()
+  print(S[i32](..S(1)))
+=== 2:26: sorted takes no type arguments
+fn main()
+  print([3, 2].to_list().sorted[string]())
+=== 10:11: get takes no type arguments
+struct P[T]
+  v: T
+  w: i32
+fn P[T].get(self) -> T => self.v
+fn P[T].put[U](self, u: U) -> U => u
+fn main()
+  let p = P(1, 2)
+  print(P[i32](..p, w: 3))
+  print(p.put[string]("a"))
+  print(p.get[string]())
+=== 6:16: ..p copies a P[i64], but it is P[i32]
+struct P[T]
+  v: T
+  w: i32
+fn main()
+  let p = P(1, 2)
+  print(P[i64](..p, w: 3))
+=== 3:47: this lambda should give string, but its value is i32. str(n) gives a number as text, and chr(c) a character
+fn main()
+  print([1, 2].to_list().map[i64](fn(x) => 3))
+  print([1, 2].to_list().map[string](fn(x) => 3))
+=== 2:16: to_map() alone is for pairs, and these are i32; give the key and value of each: to_map(fn(x) => (key, value))
+fn main()
+  print([1, 2].to_map())
+=== 8:21: to_map() alone is for pairs, and these are (i32, i32, i32); give the key and value of each: to_map(fn(x) => (key, value))
+struct Bag
+  n: i32
+fn Bag.to_map(self, k: i32) -> i32 => k
+fn main()
+  let xs = [1, 2, 3]
+  print(xs.enumerate().to_map()[2])
+  print(xs.zip(["a", "b", "c"]).to_map())
+  print([(1, 2, 3)].to_map())
+=== 4:18: Box is a struct: it has no variants
+struct Box[T]
+  v: T
+fn main()
+  print(Box[i32].Foo)

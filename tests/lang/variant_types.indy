@@ -1,0 +1,30 @@
+# A generic enum's types can be written after the variant, and pairs make a
+# Map as they are.
+
+enum Tree[T]
+  Leaf
+  Node(v: T)
+
+fn gen[T](x: T) -> Result[T, string] => Ok[T, string](x)
+
+fn build[K, V](pairs: List[(K, V)]) -> Map[K, V] => pairs.to_map()
+
+fn f() -> Map[string, i64] => [("a", 1), ("b", 2)].to_map()
+
+fn main()
+  print(Some[i64](1) ?? 9_000_000_000)
+  let y: i64? = Some[i64](2)
+  print(y)
+  print(Tree.Node[f64](3.0))
+  print(Tree[i64].Node(3))
+  print(Ok[i32, string](1).map(fn(v) => v + 4).unwrap())
+  let e = Err[i32, string]("no")
+  let o: Result[i32, string] = e
+  print(o)
+  print(gen("a"))
+  print(f())
+  print(build([(1, true)]))
+  let m = [("a", 1), ("b", 2)].to_map()
+  print(m.entries().filter(fn(e) => e.1 > 1).to_map())
+  print([(1, 2)].to_map(f: fn(p) => (p.1, p.0)))
+  print([4, 5].enumerate().to_map()[1])

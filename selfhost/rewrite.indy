@@ -142,7 +142,8 @@ pub fn index_to_type_args(n: Node, ty: ast.Type) -> Node
 pub fn expr_from_type(t: ast.Type) -> Node?
   match t
     Named(name, args, s)
-      let named = ident(name, s)
+      let dot = name.find(".")
+      let named = if dot < 0 then ident(name, s) else member(ident(name[..dot], s), name[dot + 1..], s)
       if args.len == 0
         return named
       if args.len > 1

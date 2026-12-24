@@ -541,6 +541,8 @@ fn Env.target_of(self, expr: Node) -> Target
         err("'\{callee.name}' is gone: write \{to}(x), which converts from any number type", callee.span)
       # f32x4(a, b, c, d): a splat of the first, with the others put in.
       if let shape = shapes().find(fn(s) => s.name == callee.name)
+        if expr.type_args != null
+          err("\{shape.name} takes no type arguments", expr.span)
         if expr.list.len != shape.lanes
           err("\{shape.name} takes a value for each of its \{shape.lanes} lanes, got \{expr.list.len}; \{shape.name}_splat(x) puts one in every lane", expr.span)
         for a in expr.list
@@ -558,7 +560,13 @@ fn Env.target_of(self, expr: Node) -> Target
     if let all = self.all_variants(expr)
       return Target.Construct(all)
     if let v = self.variant_ref(callee)
-      return Target.Variant(v)
+      let written = expr.type_args else return Target.Variant(v)
+      if v.template == null
+        err("\{callee.name} takes no type arguments\{if callee.object().type_args != null then ": its enum has them" else ""}", callee.span)
+      # Some[i64](1) is Option[i64].Some(1).
+      callee.object().type_args = written
+      expr.type_args = null
+      return self.resolve_call(expr)
     let obj = callee.object()
     # scratch.load_i32(p): a method of a named memory.
     if obj.kind == K.Ident and let mem_info = self.memory_named(obj.name)
@@ -585,6 +593,8 @@ fn Env.target_of(self, expr: Node) -> Target
         if callee.name == "to_list"
           if expr.list.len > 0
             err("to_list takes no arguments", expr.span)
+          if expr.type_args != null
+            err("to_list takes no type arguments", expr.span)
           let list = ctx.instantiate(ctx.struct_of("$std.List"), [element], expr.span)
           ctx.note(Note(span_or(callee.span, expr.span), "to_list", signature: "fn \{type_name(t)}.to_list(self) -> \{type_name(list)}"))
           if let Struct(list_name) = list
@@ -1210,7 +1220,9 @@ fn Env.check_struct_new(self, expr: Node, expected: Type?) -> Type
   let found_opt = (if own then ctx.structs.find(name) else null) ?? ctx.structs.find(other ?? "$std.\{name}")
   if found_opt == null and std_variant_owner(expr.name).len > 0 and self.lookup(expr.name) == Hit.NoHit
     # Some(3): a variant of Option, written alone.
+    let written = expr.type_args
     become_method_call(expr, ident(self.owner_of_bare(name), expr.span), name, expr.list)
+    expr.type_args = written
     return self.type_of(expr, expected)
   if found_opt == null and expr.a == null and self.capital_value(expr.name)
     # F(x) or HANDLERS[i](x), where the name is a value or a function: a call.
@@ -1258,6 +1270,9 @@ fn Env.check_struct_new(self, expr: Node, expected: Type?) -> Type
   mut s = found
   if base != null
     s = from_base ?? found
+    # P[i64](..p) is to be one, and p says which it is.
+    if found.generic and expr.type_args != null and let Struct(inst) = self.struct_instance(found, expr, null) and inst != s.name
+      err("..\{base_label(expr)} copies a \{type_name(Type.Struct(inst))}, but it is \{type_name(base_t)}", span_or(expr.span2, expr.span))
   elif found.generic and let Struct(inst) = self.struct_instance(found, expr, expected)
     s = ctx.struct_of(inst)
   let short = if s.short_name.len > 0 then s.short_name else s.name
@@ -1429,6 +1444,8 @@ fn Env.check_member(self, expr: Node, expected: Type?) -> Type
   let obj = expr.object()
   if obj.kind == K.Ident and let m = self.module_named(obj.name)
     let hit = visible_member(m, expr.name, ctx, expr.span)
+    if expr.type_args != null and (hit is Const or hit is Var)
+      err("'\{m.name}.\{expr.name}' is a value, so no type can follow it in [ ]", expr.span)
     match hit
       NoHit
         no_member(m, expr.name, ctx, expr.span)
@@ -1442,6 +1459,8 @@ fn Env.check_member(self, expr: Node, expected: Type?) -> Type
         return function_value_type(f, "\{m.name}.\{expr.name}", expr.span)
       _ => pass
     err("'\{m.name}.\{expr.name}' is a type, not a value", expr.span)
+  if expr.type_args != null
+    err("'.\{expr.name}' is a value, so no type can follow it in [ ]", expr.span)
   let obj_t = self.type_of(obj)
   if is_nullable(obj_t)
     reject_missing(obj_t, ".\{expr.name}", expr.span, ctx)
@@ -1557,6 +1576,7 @@ fn Env.check_call(self, expr: Node, expected: Type?) -> Type
     let makes = match callee.name
       "to_list" => "$std.List"
       "to_set" => "$std.Set"
+      "to_map" => "$std.Map"
       _ => ""
     if makes.len > 0 and makes == wanted and expr.list.len == 0
       ctx.note(Note(span_or(callee.span, expr.span), callee.name, signature: "fn \{callee.name}(self) -> \{type_name(want)}"))
@@ -1579,13 +1599,19 @@ fn literal_arg(a: Node) -> bool
 
 fn Env.check_func_call(self, expr: Node, template: FuncInfo, receiver: Node?, expected: Type?) -> Type
   let ctx = self.ctx
+  # pairs.to_map(): the pairs are the keys and values as they are.
+  if expr.list.len == 0 and not expr.args_filled and template.short_name == "to_map" and template.module_name == "$std" and let r = receiver and let item = item_type(self.type_of(r), ctx)
+    if let Tuple(es) = item and es.len == 2
+      expr.list = [as_it_is(expr.span)]
+    else
+      err("to_map() alone is for pairs, and these are \{type_name(item)}; give the key and value of each: to_map(fn(x) => (key, value))", expr.span)
   fill_args(expr, template, receiver != null, ctx)
   mut f = template
   if template.generic
     f = self.instantiate_call(template, expr, expected, receiver)
     ctx.calls[expr.id] = Target.Func(f, receiver)
-  elif expr.type_args != null and f.instance_of.len == 0
-    err("\{if f.short_name.len > 0 then f.short_name else "this"} takes no type arguments", expr.span)
+  elif expr.type_args != null and (f.instance_of.len == 0 or (f.method_of != null and not f.short_name.contains("[")))
+    err("\{if f.short_name.len > 0 then f.short_name else expr.callee().name} takes no type arguments", expr.span)
   let name = f.name
   let args = expr.list
   if ctx.notes != null and f.params.all(fn(p) => p.ty != null)

@@ -169,7 +169,7 @@ fn Scopes.change(self, e: Expr)
     Ident(name, _, _)
       if let b = self.bound(name, "local")
         b.changed = true
-    Member(object, _, _), Index(object, _, _) => self.change(object)
+    Member(object, _, _, _), Index(object, _, _) => self.change(object)
     _ => pass
 
 fn Scopes.leave(self, mark: i32)
@@ -263,9 +263,10 @@ fn Scopes.expr(self, e: Expr)
       self.maybe(start)
       self.maybe(end)
     GlobalRef(name, _) => self.see(name)
-    Member(object, name, _)
+    Member(object, name, type_args, _)
       self.see(name)
       self.expr(object)
+      self.maybe_types(type_args)
     Binary(_, left, right, _)
       self.expr(left)
       self.expr(right)
@@ -316,7 +317,7 @@ fn Scopes.expr(self, e: Expr)
 fn Scopes.labels_of(self, callee: Expr, args: List[Expr])
   let of = match callee
     Ident(name, _, _) => name
-    Member(_, name, _) => ".\{name}"
+    Member(_, name, _, _) => ".\{name}"
     _ => ""
   for a in args
     if let LabeledArg(name, _, s) = a

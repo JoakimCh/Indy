@@ -216,7 +216,7 @@ function through(source, way) {
     let depth = 0;
     for (const c of found[2]) depth += "([{".includes(c) ? 1 : ")]}".includes(c) ? -1 : 0;
     // A return in a lambda is the lambda's, and what is caught is no tail call.
-    if (/^(called|caught|chain)$/.test(way) && (/\breturn\b/.test(found[2]) || /return$/.test(found[1]))) continue;
+    if (/^(called|caught|chain|map)$/.test(way) && (/\breturn\b/.test(found[2]) || /return$/.test(found[1]))) continue;
     if (depth === 0 && !/, \w+ = /.test(found[2])) changed.set(i, `${found[1]} ${THROUGH[way](found[2].trimEnd())}`);
   }
   for (;;) {
@@ -234,6 +234,10 @@ function through(source, way) {
 }
 const throughs = Object.keys(THROUGH);
 for (const way of throughs) WAYS[way] = (source) => through(source, way);
+// A way that is refused everywhere would test nothing.
+for (const way of throughs) {
+  if (!through("fn main()\n  let x = 5\n  print(x)\n", way)?.source.includes(THROUGH[way]("5"))) throw new Error(`the way '${way}' is refused in the plainest program`);
+}
 
 // What these ways cannot say, with the compiler right to refuse.
 const REFUSED = {

@@ -1,0 +1,40 @@
+# ROWS[FIRST].X looks like a generic enum with its type and variant, and is an
+# index where ROWS is a value, wherever ROWS and FIRST come from.
+
+const FIRST = 0
+const SECOND = 1
+
+struct Cell
+  X: i32
+  XS: i32[]
+
+struct Grid
+  ROWS: Cell[]
+
+let ROWS: Cell[] = [Cell(1, [10, 11]), Cell(2, [20, 21])]
+
+fn last(cells: Cell[]) -> i32
+  let N = cells.len - 1
+  let get = fn() => cells[N].X
+  let CELLS = cells
+  let more = fn() => CELLS[N].X
+  get() + more()
+
+fn main()
+  print(ROWS[SECOND].X)
+  let grid = Grid(ROWS)
+  print(grid.ROWS[FIRST].X)
+  mut AT = 0
+  while AT < ROWS.len
+    print(grid.ROWS[AT].XS[SECOND])
+    AT += 1
+  grid.ROWS[SECOND].X = 7
+  ROWS[FIRST].X += 4
+  print((ROWS[FIRST].X, grid.ROWS[SECOND].X))
+  print(last(ROWS))
+  let M = [((1, 2), Cell(5, [6]))].to_map()
+  let A = 1
+  let B = 2
+  print(M[(A, B)].X)
+  if grid.ROWS[AT - 1].X > 3 and ROWS[FIRST].X > 3
+    print("both")

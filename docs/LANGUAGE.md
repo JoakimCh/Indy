@@ -1534,7 +1534,7 @@ let sale: Map[string, i32] = [..prices, ("tea", 1)]
 | `xs.join(sep)` | each value as text, with `sep` between: `[1, 2].to_list().join(", ")` is `"1, 2"` |
 | `xs.zip(ys)` | a new `List` of pairs `(xs[i], ys[i])`, as long as the shorter list |
 | `xs.enumerate()` | a new `List` of pairs `(i, xs[i])` |
-| `xs.to_map(f)` | a `Map` of the `(key, value)` that `f` gives for each value: `users.to_map(fn(u) => (u.id, u))` |
+| `xs.to_map(f)` | a `Map` of the `(key, value)` that `f` gives for each value: `users.to_map(fn(u) => (u.id, u))`. `pairs.to_map()` takes pairs as they are |
 | `xs.group_by(f)` | a `Map` from each key `f` gives to the `List` of the values with that key: `words.group_by(fn(w) => w.len)` |
 
 `for x in xs` visits each value; `for i, x in xs` also gives the index. The loop checks `xs.len` each time round, so values pushed inside the loop are visited too.
@@ -2141,7 +2141,7 @@ enum Result[T, E]
   Err(error: E)
 ```
 
-An `Option` is a value that may be missing. A `Result` is a value, or the reason there is none. Their variants can be written alone, as `Some(5)`, `None`, `Ok(x)`, and `Err("too big")`. Use `match` or `if let` to look inside, or these methods:
+An `Option` is a value that may be missing. A `Result` is a value, or the reason there is none. Their variants can be written alone, as `Some(5)`, `None`, `Ok(x)`, and `Err("too big")`. Where nothing else tells the types, write them: `Some[i64](1)`, `Option[i64].None`. Use `match` or `if let` to look inside, or these methods:
 
 | Method | What it gives |
 |---|---|

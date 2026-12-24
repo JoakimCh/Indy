@@ -1,0 +1,13 @@
+pub enum Tree[T]
+  Leaf
+  Node(v: T)
+
+pub enum Pair[A, B]
+  No
+  Both(a: A, b: B)
+
+pub struct Cell
+  X: i32
+
+pub const LAST = 1
+pub let ROWS = [Cell(4), Cell(5)]

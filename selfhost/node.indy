@@ -385,10 +385,11 @@ pub fn expr_node(e: Expr) -> Node
       n.b = opt_expr(start)
       n.c = opt_expr(end)
       return n
-    Member(object, name, s)
+    Member(object, name, type_args, s)
       let n = make(K.Member, s)
       n.a = expr_node(object)
       n.name = name
+      n.type_args = type_args
       return n
     Binary(op, left, right, s)
       let n = two(K.Binary, s, left, right)

@@ -1,0 +1,10 @@
+# A variable can have the name of a type, and is an index all the same.
+fn main()
+  let xs = [[1, 2], [3, 4]]
+  let i64 = 1
+  let view_u8 = 0
+  xs[i64][view_u8] = 9
+  xs[i64][view_u8] += 2
+  print(xs[i64][view_u8])
+  let get = fn() => xs[i64]
+  print(get())
