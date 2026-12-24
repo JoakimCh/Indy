@@ -1,1 +1,1 @@
-'speak' is a method; call it with parentheses
+'speak' is a method: call it, .speak(...), or write fn(x) => it.speak(x) where a function is wanted

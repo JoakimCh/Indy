@@ -383,6 +383,9 @@ fn member_names(t: Type, ctx: Ctx) -> List[string]
   if let table = ctx.methods.find(method_key(t))
     for k, _ in table
       names.push(k)
+  if let table = ctx.generic_methods.find(method_key(t))
+    for k, _ in table
+      names.push(k)
   if let Struct(name) = t
     let def = ctx.structs.find(name)
     for f in visible_fields(def, ctx)
@@ -1065,6 +1068,9 @@ pub fn reject_missing(t: Type, part: string, span: Span, ctx: Ctx)
   if is_nullable(t) or option_arg(t, ctx) != null
     err("\{type_name(t)} might be missing; reach \{part} with if let or ?? first", span)
 
+# A method written without its ( ).
+fn not_called(name: string) -> string => "'\{name}' is a method: call it, .\{name}(...), or write fn(x) => it.\{name}(x) where a function is wanted"
+
 pub fn no_field(name: string, t: Type, ctx: Ctx) -> string
   mut hint = member_hint(name, t, ctx)
   if let inner = option_arg(t, ctx)
@@ -1073,7 +1079,7 @@ pub fn no_field(name: string, t: Type, ctx: Ctx) -> string
     return "no field '\{name}' on \{type_name(t)}, which might be missing: take the value out with if let or ?? first"
   # A method with that name, written without its ( ).
   if member_names(t, ctx).contains(name)
-    return "'\{name}' is a method of \{type_name(t)}: write .\{name}()"
+    return not_called(name)
   if type_name(t).starts_with("Map[")
     return "no field '\{name}' on \{type_name(t)}; what it holds is m[key]"
   if hint.len == 0
@@ -1641,7 +1647,7 @@ fn Env.check_member(self, expr: Node, expected: Type?) -> Type
   if obj_t is Slice and expr.name == "offset"
     return Type.I32
   if obj_t == Type.Str and let table = ctx.methods.find("string") and table.has(expr.name)
-    err("'\{expr.name}' is a method; call it with parentheses", expr.span)
+    err(not_called(expr.name), expr.span)
   let Struct(sname) = obj_t else
     err("\{type_name(obj_t)} has no field '\{expr.name}'\{member_hint(expr.name, obj_t, ctx)}", expr.span)
     return Type.Void
@@ -1652,7 +1658,7 @@ fn Env.check_member(self, expr: Node, expected: Type?) -> Type
     if f.name == expr.name and field == null
       field = f
   if field == null and ((ctx.methods.find(sname) ?? Map()).has(expr.name) or (ctx.tables.defaults.has(expr.name) and find_method(obj_t, expr.name, ctx, 0) != null))
-    err("'\{expr.name}' is a method; call it with parentheses", expr.span)
+    err(not_called(expr.name), expr.span)
   if field == null and not library_struct(s, ctx) and private_field(s, expr.name, ctx) and expr.name in field_names(s.fields)
     err(private_message(s, expr.name), expr.span)
   let fi = field else

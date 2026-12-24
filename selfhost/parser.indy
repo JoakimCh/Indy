@@ -2670,6 +2670,8 @@ fn Parser.parse_interface(self) -> StructDef?
       for (pname, _) in names
         self.pos = at
         params.push(Param(self.name(pname), self.parse_type()?, span: self.span(pname)))
+      if self.at(Kind.EQ)
+        return self.fail_at("a method in an interface takes every value, without defaults: a type's own \{self.name(mname)} may have others", self.pos)
     self.expect(Kind.RPAREN, "expected )")?
     mut result: Type? = null
     if self.at(Kind.ARROW)

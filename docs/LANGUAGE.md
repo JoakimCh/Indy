@@ -328,6 +328,8 @@ greet("cy", times: 2)                # greeting "Hello"
 greet(times: 2, name: "dee")
 ```
 
+The values are worked out in the order the function lists its parameters, whatever order the call writes them in.
+
 A default is a literal (a string without `\{...}`), a `const`, a variant without values such as `Color.Red`, `null`, `None`, `[]` (a new empty list each call), or a tuple of these, such as `at: (i32, i32) = (0, 0)`. Its names mean what they mean where the function is written. The default is put in at each call that leaves the value out, so it costs no more than writing it there. Methods and generic functions take defaults and names too. A `mut` parameter cannot have a default and is always passed in order.
 
 `fn main` is the entry point. It is exported to the host. Other functions stay inside the program unless you mark them `export fn`. The host (JavaScript, or `indy.mjs run`) can call an exported function by name.

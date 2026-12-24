@@ -1849,7 +1849,7 @@ fn main()
 fn main()
   let m: Map[string, i32] = [("a", 1)]
   print(m.entries().filter(fn(k, v) => v > 0))
-=== 2:27: 'unwrap' is a method of Result[i32, string]: write .unwrap()
+=== 2:27: 'unwrap' is a method: call it, .unwrap(...), or write fn(x) => it.unwrap(x) where a function is wanted
 fn main()
   let n = "5".parse_i32().unwrap
   print(n)
@@ -2183,3 +2183,9 @@ fn main()
   let k: i32? = 3
   if let Some(1), Some(3) = k
     print("odd")
+=== 3:33: a method in an interface takes every value, without defaults: a type's own twice may have others
+interface Shape
+  fn at(self, a: i32) -> i32
+  fn twice(self, a: i32, b: i32 = 5) -> i32 => self.at(a + b) * 2
+fn main()
+  print(1)

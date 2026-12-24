@@ -1,1 +1,1 @@
-'upper' is a method; call it with parentheses
+'upper' is a method: call it, .upper(...), or write fn(x) => it.upper(x) where a function is wanted
