@@ -92,7 +92,10 @@ function eachBody(source, wrap) {
     if (!head || / => |\bmut \w+\s*[:,)]|\) -> .*\) -> /.test(lines[i]) || !lines[i + 1]?.startsWith(by)) continue;
     const body = [];
     while (i + 1 < lines.length && (lines[i + 1].startsWith(by) || !lines[i + 1].trim())) body.push(lines[++i]);
-    out.push(wrap(body.join("\n"), by, head[2]?.replace(/\s+#.*/, "")));
+    const result = head[2]?.replace(/\s+#.*/, "");
+    // f: fn(i32) -> i32) ends the parameters: the function itself gives nothing.
+    const own = result && result.split(")").length <= result.split("(").length;
+    out.push(wrap(body.join("\n"), by, own ? result : undefined));
   }
   return out.join("\n");
 }

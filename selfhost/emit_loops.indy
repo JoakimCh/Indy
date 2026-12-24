@@ -1018,7 +1018,7 @@ pub fn emit_for_each(stmt: Node, st: St, cx: Cx)
       element = storage_value_type(s)
     Str => is_text = true
     Array(e, _) => element = e
-    _ => err("for-in expects an array, slice, string, List, Map or Set, got \{type_name(iter_t)}\{if iter_t == Type.Void then no_value_hint(iter) else missing_hint(iter_t)}", iter.span)
+    _ => err("for-in expects an array, slice, string, List, Map or Set, got \{type_name(iter_t)}\{if iter_t == Type.Void then no_value_hint(iter) elif is_int(iter_t) then "; a loop over numbers is for i in 0..n" else missing_hint(iter_t)}", iter.span)
   let slice = storage.len > 0
   # A loop over a const table reads the table itself, which it cannot change.
   mut table_gid = ""

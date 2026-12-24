@@ -285,6 +285,18 @@ fn Parser.foreign(self, k: i32) -> string
     return "a function of several lines has no =>: write fn(x) or fn(x: i32) -> i32, and its lines indented under it"
   if kind == Kind.IDENT and self.name(k) == "do"
     return "the line ends here, without do; the body is indented under it"
+  if before == Kind.RPAREN and self.kind(k - 3) == Kind.LPAREN and self.kind(k - 2) == Kind.IDENT and is_number_type(self.name(k - 2)) and kind in [Kind.INT, Kind.FLOAT, Kind.IDENT]
+    return "a value is converted by calling the type, as in \{self.name(k - 2)}(x)"
+  if kind == Kind.IDENT and self.name(k) == "of" and self.on_line_of(k, Kind.FOR)
+    return "a loop over values is for x in xs"
+  if kind == Kind.IDENT and self.name(k) in ["mod", "div"]
+    return if self.name(k) == "mod" then "the rest of a division is a % b" else "a / b of whole numbers leaves out the rest"
+  if kind == Kind.IDENT and before == Kind.IDENT and self.name(k - 1) == "lambda"
+    return "a lambda is written fn(x) => x + 1"
+  if kind == Kind.RBRACK and before == Kind.LBRACK and self.kind(k - 2) == Kind.IDENT
+    return "an empty array says its type before the =: let xs: \{self.name(k - 2)}[] = []"
+  if kind == Kind.RPAREN and not self.in_brackets(self.line_start(k), k)
+    return "this ) closes nothing"
   # The first token of the line, or for a line indented too far, of the one
   # above.
   mut first = min(k, self.t.kind.len - 1)
@@ -310,7 +322,8 @@ fn Parser.foreign(self, k: i32) -> string
   if kind in [Kind.PIPE, Kind.EQ] and (heads == Kind.TYPE or word_at(k - 2) == "enum")
     return "an enum has its variants in lines under it: enum Shape, then Circle(r: f64) and Dot"
   if kind == Kind.IDENT and before == Kind.IDENT and k == first + 1 and not top and (names_a_type(self.name(k)) or names_a_type(self.name(k - 1)))
-    return "the type comes after the name: \{self.name_first(k - 1)}"
+    let maker = if self.kind(k + 1) == Kind.EQ then "let " else ""
+    return "the type comes after the name: \{maker}\{self.name_first(k - 1)}"
   if heads in [Kind.FN, Kind.PUB, Kind.EXPORT] and before == Kind.RPAREN and not self.in_brackets(first, k)
     if kind == Kind.IDENT
       return "a function's result type comes after ->, as in fn f() -> i32"
@@ -338,6 +351,10 @@ fn Parser.foreign(self, k: i32) -> string
       return "what a program does goes in a function: fn main(), and its lines indented under it"
   if top and self.kind(first) == Kind.LET
     return "a name at the top level is const LIMIT = 10, or mut count = 0 to change it later"
+  if not top and k == first and kind in [Kind.STRUCT, Kind.EXTERN, Kind.TYPE, Kind.MEMORY, Kind.EXPORT]
+    return "\{self.written(k).replace("'", "")} is written at the top of a file, not in a function"
+  if not top and k == first + 1 and kind == Kind.COLON and heads == Kind.IDENT
+    return "a variable is made with let \{self.name(first)}: i32 = 5, or mut to change it later"
   let follows = self.kind(first + 1)
   # foreach (x of xs), switch (x): a call, but for the block under it.
   let named = self.kind(first) == Kind.IDENT
@@ -358,7 +375,11 @@ fn Parser.foreign(self, k: i32) -> string
     "switch", "case", "when", "select" => "this is a match: match x, then an arm on each line, 1 => ..., _ => ..."
     "from" => "an import is written at the top of a file; sqrt, sin and the like need none"
     "async" => "every function can wait: one that calls an extern async fn does, and says nothing about it"
+    "yield" => "a function gives its values in a List, or calls a function it is given for each"
+    "await" => "every function can wait: one that calls an extern async fn does, and says nothing about it"
+    "echo", "puts", "println" => "print is a function: write print(...)"
     "delete", "del" => "a List or a Map gives up a value with remove: m.remove(key)"
+    "for" => "a loop over values is for x in xs"
     "foreach" => "a loop over values is for x in xs"
     "loop", "repeat", "do" => "a loop without an end is while true"
     "unless", "until" => "write it with not: if not x, while not x"
@@ -773,6 +794,8 @@ fn Parser.parse_type_here(self) -> Type?
     return self.type_suffixes(Type.Tuple(elements, self.span(start)), start)
   if self.at(Kind.LBRACK)
     return self.fail_at("an array is written i32[], and a list List[i32]", self.pos)
+  if self.at(Kind.INT) and self.kind(self.pos - 1) == Kind.LBRACK
+    return self.fail_at("an array's type has no length: it is i32[], and i32[5] makes one of five zeros", self.pos)
   let t = self.expect(Kind.IDENT, "expected type")?
   mut name = self.name(t)
   if self.at(Kind.DOT)
@@ -1114,7 +1137,9 @@ fn Parser.parse_primary(self) -> Expr?
     return Expr.MatchExpr(subject, arms, self.span(start))
   if kind == Kind.GLOBAL
     let g = self.advance()
-    self.expect(Kind.DOT, "expected .name after global")?
+    if not self.at(Kind.DOT)
+      return self.fail_at("a global is made at the top of a file, and read as global.name", self.pos)
+    self.advance()
     let name = self.expect(Kind.IDENT, "expected global name")?
     return Expr.GlobalRef(self.name(name), self.span(g))
   if kind == Kind.IDENT

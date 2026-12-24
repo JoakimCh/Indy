@@ -1842,3 +1842,72 @@ fn main()
       Move(_, x, y) => print(x * y)
   xs[0].at = 9
   print(xs[0])
+=== 2:42: this lambda gets one value, the tuple (i32, i32): name its parts in ( ), as in fn((i, x)) => ...
+fn main()
+  print([5, 6].to_list().enumerate().map(fn(i, x) => i * x))
+=== 3:28: this lambda gets one value, the tuple (string, i32): name its parts in ( ), as in fn((k, v)) => ...
+fn main()
+  let m: Map[string, i32] = [("a", 1)]
+  print(m.entries().filter(fn(k, v) => v > 0))
+=== 2:27: 'unwrap' is a method of Result[i32, string]: write .unwrap()
+fn main()
+  let n = "5".parse_i32().unwrap
+  print(n)
+=== 3:3: no field 'a' on Map[string, i32]; what it holds is m[key]
+fn main()
+  let m = Map[string, i32]()
+  m.a = 1
+=== 2:18: a lambda is written fn(x) => x + 1
+fn main()
+  let f = lambda x: x + 1
+=== 2:12: for-in expects an array, slice, string, List, Map or Set, got i32; a loop over numbers is for i in 0..n
+fn main()
+  for i in 3
+    print(i)
+=== 2:9: a loop over values is for x in xs
+fn main()
+  for x of [1]
+    print(x)
+=== 2:15: an empty array says its type before the =: let xs: i32[] = []
+fn main()
+  let a = i32[]
+  print(a)
+=== 2:14: an array's type has no length: it is i32[], and i32[5] makes one of five zeros
+fn main()
+  let a: i32[5] = [0]
+=== 2:14: a value is converted by calling the type, as in i32(x)
+fn main()
+  print((i32)5.5)
+=== 2:11: the rest of a division is a % b
+fn main()
+  print(5 mod 2)
+=== 2:9: undefined variable 'math'; sqrt, sin, floor and the rest are functions of their own: sqrt(x)
+fn main()
+  print(math.floor(2.5))
+=== 2:9: undefined variable 'self'; only a method has one: fn Point.size(self)
+fn main()
+  print(self)
+=== 2:10: a global is made at the top of a file, and read as global.name
+fn main()
+  global x = 5
+=== 2:9: a function gives its values in a List, or calls a function it is given for each
+fn main()
+  yield 1
+=== 2:9: every function can wait: one that calls an extern async fn does, and says nothing about it
+fn main()
+  await f()
+=== 2:3: struct is written at the top of a file, not in a function
+fn main()
+  struct P
+=== 2:4: a variable is made with let x: i32 = 5, or mut to change it later
+fn main()
+  x: i32 = 5
+=== 2:7: the type comes after the name: let x: i32
+fn main()
+  int x = 5
+=== 2:8: print is a function: write print(...)
+fn main()
+  echo "a"
+=== 2:11: this ) closes nothing
+fn main()
+  print(1))

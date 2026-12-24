@@ -1052,6 +1052,11 @@ pub fn no_field(name: string, t: Type, ctx: Ctx) -> string
     if name in type_field_names(inner, ctx) or name in member_names(inner, ctx)
       return "\{type_name(t)} might be missing; reach .\{name} with if let or ?? first"
     return "no field '\{name}' on \{type_name(t)}, which might be missing: take the value out with if let or ?? first"
+  # A method with that name, written without its ( ).
+  if member_names(t, ctx).contains(name)
+    return "'\{name}' is a method of \{type_name(t)}: write .\{name}()"
+  if type_name(t).starts_with("Map[")
+    return "no field '\{name}' on \{type_name(t)}; what it holds is m[key]"
   if hint.len == 0
     hint = missing_hint(t)
   if hint.len == 0 and enum_of(t, ctx) != null
