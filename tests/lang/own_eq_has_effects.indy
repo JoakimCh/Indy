@@ -1,0 +1,28 @@
+# An eq of a type's own runs before what comes after the comparison, though
+# it is reached through a list, a tuple or another struct.
+mut g = 0
+struct V
+  x: i32
+fn V.eq(self, o: V) -> bool
+  g += 1
+  self.x == o.x
+struct W
+  v: V
+fn main()
+  let a = V(1), b = V(1)
+  let r = if [a] == [b] then g else 100
+  print(r)
+  let r2 = if (a, 1) == (b, 1) then g else -g
+  print(r2)
+  let r3 = if W(a) == W(b) then g else -g
+  let wa = W(a), wb = W(b)
+  let r4 = if wa == wb then g else -g
+  let la = [a], lb = [b]
+  let r5 = if la == lb then g else -g
+  let ta = (a, 1), tb = (b, 1)
+  let r6 = if ta == tb then g else -g
+  let r7 = if ta != tb then g else -g
+  let r8 = if la == lb and wa == wb then g else -g
+  let r9 = (if la == lb then 1 else 0) + g
+  print([r3, r4, r5, r6, r7, r8, r9])
+  print(g)

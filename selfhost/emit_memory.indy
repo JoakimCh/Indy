@@ -419,7 +419,7 @@ pub fn Env.is_pure(self, expr: Node) -> bool
     Member => self.is_pure(expr.object())
     Index => self.is_pure(expr.object()) and self.is_pure(expr.index())
     Unary => self.is_pure(expr.expr())
-    Binary => self.is_pure(expr.left()) and self.is_pure(expr.right())
+    Binary => not self.compares_parts(expr) and self.is_pure(expr.left()) and self.is_pure(expr.right())
     Call
       if expr.callee().kind != K.Ident
         return false

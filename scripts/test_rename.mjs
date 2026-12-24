@@ -32,7 +32,9 @@ const below = (n) => {
 };
 const read = (path) => readFileSync(path, "utf8");
 const indyIn = (dir) => readdirSync(join(root, dir), { recursive: true }).filter((f) => f.endsWith(".indy")).map((f) => join(root, dir, f));
-const files = positionals.length ? positionals.map((f) => resolve(f)) : [...indyIn("tests/lang"), ...indyIn("examples")];
+// A bare Ok is there of an own enum only while that is called Result.
+const BY_NAME = "own_option_enum.indy";
+const files = positionals.length ? positionals.map((f) => resolve(f)) : [...indyIn("tests/lang"), ...indyIn("examples")].filter((f) => !f.endsWith(BY_NAME));
 // These import each other: every name is tried, and every file must compile.
 const filesWith = (file) => (/files_\w+$/.test(dirname(file)) ? files.filter((f) => dirname(f) === dirname(file)) : null);
 

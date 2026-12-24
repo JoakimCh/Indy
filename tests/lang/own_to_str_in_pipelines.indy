@@ -1,0 +1,20 @@
+# A to_str and an eq of a type's own run for every item of each stage, as
+# without the optimizer.
+struct V
+  x: i32
+struct W
+  v: V
+fn V.eq(self, o: V) -> bool
+  print("eq \{self.x}")
+  self.x == o.x
+fn V.to_str(self) -> string
+  print("str \{self.x}")
+  "V\{self.x}"
+fn main()
+  let vs = [V(1), V(2), V(3)].to_list()
+  print(vs.map(fn(v) => W(v) == W(V(1))).any(fn(b) => b))
+  print(vs.map(fn(v) => "\{[v].to_list()}").any(fn(b) => b.len > 1))
+  print(vs.map(fn(v) => "\{(v, 1)}").any(fn(b) => b.len > 1))
+  print(vs.map(fn(v) => "\{W(v)}").any(fn(b) => b.len > 1))
+  print(vs.map(fn(v) => str(Some(v))).any(fn(b) => b.len > 1))
+  print(vs.map(fn(v) => [v].to_list().join("-")).any(fn(b) => b.len > 1))

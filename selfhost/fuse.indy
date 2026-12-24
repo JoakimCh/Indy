@@ -12,6 +12,7 @@ from ctx import Env, Ctx, Target, fn_node_of
 from builtins import FuncInfo, ParamInfo
 from state import St
 from parser import parse
+from check import find_method
 from check_match import free_names
 
 const STD = "$std"
@@ -88,7 +89,33 @@ fn only_computes(n: Node, ctx: Ctx) -> bool
         return false
     elif t is Closure
       return false
+  # [v] == [w] and "\{v}" call the eq and to_str that v's type has.
+  if n.kind in [K.Call, K.Binary, K.In, K.Interp]
+    let given = children(n)
+    if let callee = n.a and callee.kind == K.Member
+      given.extend(children(callee))
+    for x in given
+      for _, t in ctx.expr_types.get_or(x.id, Map())
+        if has_own_code(t, ctx, Set())
+          return false
   children(n).all(fn(y) => only_computes(y, ctx))
+
+# Whether comparing or showing a value of type t runs a method that the
+# program wrote, for t itself or for something in it.
+fn has_own_code(t: Type, ctx: Ctx, seen: Set[string]) -> bool
+  match t
+    Array(e, _) => has_own_code(e, ctx, seen)
+    Nullable(e) => has_own_code(e, ctx, seen)
+    Tuple(es) => es.any(fn(e) => has_own_code(e, ctx, seen))
+    Struct(name)
+      if not seen.add(name)
+        return false
+      for method in ["to_str", "eq", "cmp", "hash"]
+        if let f = find_method(t, method, ctx, 0) and not from_std(f)
+          return true
+      let s = ctx.struct_of(name)
+      s.interface or s.fields.any(fn(f) => has_own_code(f.ty, ctx, seen)) or (s.variants ?? []).any(fn(v) => v.fields.any(fn(f) => has_own_code(f.ty, ctx, seen)))
+    _ => false
 
 # A lambda that only computes: one value after =>, reading no variable
 # that can change, and calling only the library's plain functions.

@@ -951,7 +951,7 @@ fn emit_if_expr(expr: Node, t: Type, env: Env, st: St)
       if a == 0
         body.op("i32.eqz")
       return
-    if st.tools.optimize and is_cheap(yes, 0) and is_cheap(no, 0) and (is_numeric(t) or t == Type.Bool)
+    if st.tools.optimize and env.is_cheap(yes, 0) and env.is_cheap(no, 0) and (is_numeric(t) or t == Type.Bool)
       # Both sides are cheap and cannot trap: compute both, pick one.
       emit_choice(expr.cond(), yes, no, t, env.is_pure(expr.cond()) or (st.is_fixed(yes) and st.is_fixed(no)), env, st)
       return
@@ -1172,13 +1172,23 @@ fn Env.cheap_leaf(self, e: Node) -> bool
 
 # Literals, names, and arithmetic that cannot trap: safe to compute even
 # when not chosen.
-pub fn is_cheap(expr: Node, depth: i32) -> bool
+# Whether e compares what two values hold, as [a] == [b] does: that takes a
+# while, and runs the eq of what they hold, which can do anything.
+pub fn Env.compares_parts(self, e: Node) -> bool
+  if e.op not in ["==", "!=", "<", "<=", ">", ">="] or e.left().kind == K.NullLit or e.right().kind == K.NullLit
+    return false
+  match self.type_of(e.left())
+    Struct(name) => not self.ctx.struct_of(name).unit_enum
+    Array(_, _), Tuple(_), Nullable(_) => true
+    _ => false
+
+fn Env.is_cheap(self, expr: Node, depth: i32) -> bool
   if depth > 4
     return false
   match expr.kind
     IntLit, FloatLit, BoolLit, Ident => true
-    Unary => is_cheap(expr.expr(), depth + 1)
-    Binary => not (expr.op in ["/", "%", "??", "and", "or"]) and is_cheap(expr.left(), depth + 1) and is_cheap(expr.right(), depth + 1)
+    Unary => self.is_cheap(expr.expr(), depth + 1)
+    Binary => not (expr.op in ["/", "%", "??", "and", "or"]) and not self.compares_parts(expr) and self.is_cheap(expr.left(), depth + 1) and self.is_cheap(expr.right(), depth + 1)
     _ => false
 
 fn number_op_name(op: string) -> string

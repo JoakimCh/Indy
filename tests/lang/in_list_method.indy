@@ -1,0 +1,11 @@
+# x in [a, b].f() is in what f gives; x in [a, b..c] tests each.
+fn main()
+  let a = 3, b = 4
+  print(3 in [a, b].to_list())
+  print(5 not in [a, b].to_list().map(fn(x) => x + 1))
+  print((a in [[1, 2], [3, 4]][1]))
+  print(a in [[1, 2], [3, 4]][0] or b in [a, 4])
+  print(a in [1..3, 3])
+  let c = a in [b,
+    a]
+  print(c)

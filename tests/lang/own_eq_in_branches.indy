@@ -1,0 +1,16 @@
+# [a] == [b] in a branch not taken does not run.
+struct V
+  x: i32
+fn V.eq(self, o: V) -> bool
+  print("eq \{self.x}")
+  self.x == o.x
+fn main()
+  let la = [V(1)], lb = [V(1)]
+  let c = la.len == 2
+  let r = if c then la == lb else c
+  print(r)
+  let n = if not c then 3 else 4
+  print(n + (if la != lb then 1 else 0))
+  print(la == lb or c)
+  let p: V? = null
+  print(if p == null then n else 0)

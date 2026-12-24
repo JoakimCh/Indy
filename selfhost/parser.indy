@@ -1615,11 +1615,27 @@ fn Parser.parse_is(self, value: Expr, op: i32) -> Expr?
   let pattern = Pattern.Is(name, self.span(at))
   Expr.MatchExpr(value, if_let_arms(pattern, null, Expr.Bool(not negate, s), Expr.Bool(negate, s), null, null, s), s)
 
+# The token after the ( ) or [ ] that starts at open.
+fn Parser.past_brackets(self, open: i32) -> i32
+  mut depth = 0
+  mut k = open
+  while k < self.t.kind.len
+    let kind = self.kind(k)
+    k += 1
+    if kind in [Kind.LPAREN, Kind.LBRACK]
+      depth += 1
+    elif kind in [Kind.RPAREN, Kind.RBRACK]
+      depth -= 1
+      if depth == 0
+        break
+  k
+
 # The right side of x in ...: [a, b, lo..=hi] tests x against each, a range
 # tests its bounds, and anything else is a collection with contains.
 fn Parser.parse_in(self, value: Expr, negate: bool, op: i32) -> Expr?
   let s = self.span(op)
-  if self.at(Kind.LBRACK)
+  # x in [a, b].sorted() is in the list that gives.
+  if self.at(Kind.LBRACK) and self.kind(self.past_brackets(self.pos)) not in [Kind.DOT, Kind.LBRACK]
     self.advance()
     let items = List[Expr]()
     while not self.at(Kind.RBRACK)
