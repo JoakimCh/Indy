@@ -1157,7 +1157,7 @@ The two sides of `+ - * / %` must be the same numeric type. `"ab" + "c"` is the 
 
 `==` equal, `!=` not equal, `<` `>` `<=` `>=` ordered.
 
-Everything compares by what it holds: strings by their text, arrays, `List`s, `Map`s and `Set`s by their elements, structs field by field, or by their [`eq`](#interfaces) when they have one. Function values and JavaScript values (`Extern`) have nothing to look into, and are equal when they are the same one.
+Everything compares by what it holds: strings by their text, arrays, `List`s, `Map`s and `Set`s by their elements, structs and enums by their values, or by their [`eq`](#interfaces) when they have one. Function values and JavaScript values (`Extern`) have nothing to look into, and are equal when they are the same one.
 
 ```indy
 fn main()
@@ -1580,14 +1580,13 @@ for name, age in ages
   print("\{name} is \{age}")
 ```
 
-`m[k] += 1` reads and writes the value once each, and works out `m` and `k` only once. A key can be a number, `bool`, `string`, or an enum without values. A struct can be a key when it says how: give it `hash(self) -> i32` and `eq(self, other: Self) -> bool` methods (see [Interfaces](#interfaces)). Two keys that are `eq` must have the same `hash`.
+`m[k] += 1` reads and writes the value once each, and works out `m` and `k` only once. A key can be a number, `bool`, `string`, or a struct, enum, tuple or `T?` made of those: `m[Point(3, 4)]` finds what was set for another `Point(3, 4)`, as `==` finds them equal. Do not change a struct while it is a key, or the `Map` no longer finds it. A type with arrays, `List`s, `Map`s or `Set`s in it is no key by itself.
+
+A type can also say what makes it the same key, with `hash(self) -> i32` and `eq(self, other: Self) -> bool` methods (see [Interfaces](#interfaces)). Two keys that are `eq` must have the same `hash`, so a type with its own `eq` needs its own `hash` too.
 
 ```text
-fn Point.hash(self) -> i32
-  hash(self.x * 31 + self.y)
-
-fn Point.eq(self, other: Point) -> bool
-  self.x == other.x and self.y == other.y
+fn Name.hash(self) -> i32 => hash(self.text.lower())
+fn Name.eq(self, other: Name) -> bool => self.text.lower() == other.text.lower()
 ```
 
 `Set[T]` holds each value once, in the order they were first added. Its values can be anything a `Map` key can be. `[1, 2, 3]` makes a `Set` wherever one is expected, and `Set[string]()` an empty one.
@@ -1704,7 +1703,7 @@ fn main()
 
 ### hash
 
-`hash(x)` turns a number, `bool`, `string`, or enum without values into a well-mixed `i32`. Equal values give equal hashes. `Map` uses it. For a struct with a `hash` method (and `eq`), `hash(x)` calls that method. A tuple of those hashes its values together. It is the same in every run, so do not use it where an attacker chooses the keys.
+`hash(x)` turns a number, `bool`, `string`, or a struct, enum, tuple or `T?` made of those into a well-mixed `i32`. Equal values give equal hashes. `Map` uses it. For a type with a `hash` method, `hash(x)` calls that method. It is the same in every run, so do not use it where an attacker chooses the keys.
 
 ## Structs
 
@@ -1967,7 +1966,7 @@ A value becomes a `Shape` where one is wanted. That makes a small object with a 
 
 A method an interface asks for can be called by the generic code that asked, even from another module, without `pub`.
 
-`Key` comes with Indy. It is what a `Map` key needs, and you can use it too: `fn count[K: Key](xs: List[K])`. Numbers, `bool`, `string`, plain enums, and tuples of keys are keys already.
+`Key` comes with Indy. It is what a `Map` key needs, and you can use it too: `fn count[K: Key](xs: List[K])`. Numbers, `bool`, `string`, and structs, enums and tuples of keys are keys already.
 
 ```text
 interface Key
@@ -1985,7 +1984,7 @@ interface Eq
   fn eq(self, other: Self) -> bool
 ```
 
-What compares with `<` or `==` as it is needs no method: numbers, `string`, plain enums and tuples of those have an order (`5.cmp(9)` is `-1`), and every type that `==` takes fits `Eq`. Give a struct `cmp` and it can use `<`, `<=`, `>`, and `>=`, and `xs.sort()` sorts a `List` of it. Give it `eq` and `==` and `!=` use it; without `eq`, `==` compares two structs field by field.
+What compares with `<` or `==` as it is needs no method: numbers, `string`, plain enums and tuples of those have an order (`5.cmp(9)` is `-1`), and every type that `==` takes fits `Eq`. Give a struct or an enum `cmp` and it can use `<`, `<=`, `>`, and `>=`, and `xs.sort()` sorts a `List` of it. Give it `eq` and `==` and `!=` use it; without `eq`, `==` compares what two values hold.
 
 ```text
 fn Version.cmp(self, other: Version) -> i32

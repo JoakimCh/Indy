@@ -1,8 +1,7 @@
 struct P
   x: i32
 
-fn P.hash(self) -> i32
-  self.x
+fn P.eq(self, other: P) -> bool => self.x % 2 == other.x % 2
 
 fn main()
   let m = Map[P, i32]()

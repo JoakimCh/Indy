@@ -306,7 +306,7 @@ pub fn unordered(t: Type, ctx: Ctx) -> Type?
     return null
   if is_numeric(t) or t == Type.Str or t is Enum
     return null
-  if t is Struct and operator_method(t, t, "<", ctx) == "cmp"
+  if operator_method(t, t, "<", ctx) == "cmp"
     return null
   t
 
@@ -324,7 +324,7 @@ fn comparable(t: Type, ctx: Ctx) -> bool
 fn fits_as_it_is(t: Type, def_name: string, ctx: Ctx) -> bool
   match def_name
     "$std.Eq" => comparable(t, ctx) and find_method(t, "eq", ctx, 0) == null
-    "$std.Ord" => (t is Tuple or t is Enum) and unordered(t, ctx) == null
+    "$std.Ord" => (t is Tuple or (t is Enum and find_method(t, "cmp", ctx, 0) == null)) and unordered(t, ctx) == null
     "$std.Key" => hashable(t, ctx) and not key_methods(t, ctx)
     _ => false
 
@@ -371,18 +371,61 @@ pub fn incomparable(t: Type, ctx: Ctx, seen: Set[string] = []) -> string?
   null
 
 # Whether hash() and Map keys accept a value of type t.
-pub fn hashable(t: Type, ctx: Ctx) -> bool
-  if let Tuple(elements) = t
-    return elements.all(fn(e) => hashable(e, ctx))
+pub fn hashable(t: Type, ctx: Ctx) -> bool => without_hash(t, ctx) == null
+
+# The type in t that keeps it from having a hash: t itself, or what it holds.
+# A type hashes by what it holds, as it compares, or by a hash of its own. One
+# with only an eq of its own does not: equal values must have the same hash.
+# An array, List, Map or Set does not, as it is made to change.
+pub fn without_hash(t: Type, ctx: Ctx, seen: Set[string] = []) -> Type?
+  let first_of = fn(types: List[Type]) -> Type?
+    for part in types
+      if let bad = without_hash(part, ctx, seen)
+        return Some(bad)
+    null
   match t
-    Bool, Str, Enum(_) => true
-    _ => is_numeric(t) or key_methods(t, ctx)
+    Bool, Str => return null
+    Tuple(elements) => return first_of(elements)
+    Nullable(inner) => return without_hash(inner, ctx, seen)
+    Enum(_), Struct(_)
+      if find_method(t, "hash", ctx, 0) != null
+        # An interface's values may be of two types, so they need an eq too.
+        let fits = if let Struct(name) = t and ctx.struct_of(name).interface then key_methods(t, ctx) else hash_method(t, ctx) != null
+        return if fits then null else Some(t)
+      if operator_method(t, t, "==", ctx).len > 0
+        return Some(t)
+      let Struct(name) = t else return null
+      if not seen.add(name)
+        return null
+      let def = ctx.struct_of(name)
+      if def.interface or def.placeholder or (def.module_name == "$std" and def.variants == null)
+        return Some(t)
+      if let bad = first_of(def.fields.map(.ty))
+        return Some(bad)
+      for v in def.variants ?? []
+        if let bad = first_of(v.fields.map(.ty))
+          return Some(bad)
+      return null
+    _ => return if is_numeric(t) then null else Some(t)
 
 # The first value in a tuple that a Key cannot hold, or the type itself.
 fn unhashable(t: Type, ctx: Ctx) -> Type
   if let Tuple(elements) = t and let bad = elements.find(fn(e) => not hashable(e, ctx))
     return unhashable(bad, ctx)
   t
+
+# Whether a value of type t holds a float, whose NaN == does not find equal
+# to itself, though it is one key.
+pub fn holds_float(t: Type, ctx: Ctx, seen: Set[string] = []) -> bool
+  let any_of = fn(types: List[Type]) => types.any(fn(part) => holds_float(part, ctx, seen))
+  match unwrap_nullable(t)
+    Tuple(elements) => any_of(elements)
+    Struct(name)
+      if not seen.add(name)
+        return false
+      let def = ctx.struct_of(name)
+      any_of(def.fields.map(.ty)) or (def.variants ?? []).any(fn(v) => any_of(v.fields.map(.ty)))
+    _ => is_float(t)
 
 pub fn enum_of(t: Type?, ctx: Ctx) -> StructInfo?
   let name = match t ?? Type.Void
@@ -395,13 +438,11 @@ pub fn enum_of(t: Type?, ctx: Ctx) -> StructInfo?
 pub fn enum_type(name: string, ctx: Ctx) -> Type
   if ctx.struct_of(name).unit_enum then Type.Enum(name) else Type.Struct(name)
 
-# The method an operator on two values of struct type means: cmp for <,
+# The method an operator on two values of a struct or an enum means: cmp for <,
 # <=, > and >= when it has cmp(self, other: Self) -> i32; eq for == and !=
 # when it has eq(self, other: Self) -> bool. Otherwise "".
 pub fn operator_method(lt, rt: Type, op: string, ctx: Ctx) -> string
-  if lt is not Struct
-    return ""
-  if not type_equals(lt, rt) or enum_of(lt, ctx) != null
+  if (lt is not Struct and lt is not Enum) or not type_equals(lt, rt)
     return ""
   let name = if op in ["==", "!="] then "eq" else "cmp"
   let m = find_method(lt, name, ctx, 0) else return ""
@@ -420,19 +461,20 @@ fn fits_method(m: FuncInfo?, params: List[Type], ret: Type) -> bool
       return false
   type_equals(f.ret ?? Type.Void, ret)
 
-# Whether a struct has hash(self) -> i32 and eq(self, other: Self) -> bool.
-pub fn key_methods(t: Type, ctx: Ctx) -> bool
-  if t is not Struct
-    return false
+# The hash(self) -> i32 that a struct or an enum has of its own.
+pub fn hash_method(t: Type, ctx: Ctx) -> FuncInfo?
+  if t is not Struct and t is not Enum
+    return null
   let hash = find_method(t, "hash", ctx, 0)
-  let eq = find_method(t, "eq", ctx, 0)
-  if not (fits_method(hash, [], Type.I32) and fits_method(eq, [t], Type.Bool))
-    return false
+  if not fits_method(hash, [], Type.I32)
+    return null
   if let h = hash
     ctx.interface_methods.add(h.name)
-  if let e = eq
-    ctx.interface_methods.add(e.name)
-  true
+  hash
+
+# Whether a type has hash(self) -> i32 and eq(self, other: Self) -> bool.
+pub fn key_methods(t: Type, ctx: Ctx) -> bool
+  hash_method(t, ctx) != null and operator_method(t, t, "==", ctx).len > 0
 
 # The text of an interface's method, as written: fn area(self) -> f64.
 fn method_text(name: string, params: List[string], types: List[Type], ret: Type) -> string
@@ -465,10 +507,14 @@ pub fn check_bounds(bounds: List[ast.Bound]?, params: List[string], args: List[T
         if fits_as_it_is(t, def.name, ctx)
           continue
         let bad = misfit(t, def, ctx, span) else continue
+        let role = if label.starts_with("$as_") then "used as a \{def.short_name}" elif label == "Map" and param == "K" then (if via.len > 0 then "a key of \{via}" else "a Map key") else "the \{param} in \{if via.len > 0 then via else label}"
+        if def.name == "$std.Key" and find_method(t, "hash", ctx, 0) == null and let part = without_hash(t, ctx)
+          ctx.failed_bounds.add(type_name(whole))
+          let why = if type_equals(part, t) then (if operator_method(t, t, "==", ctx).len > 0 and not is_library(t, ctx) then "it has an eq of its own, so it needs a hash(self) -> i32 too, that is the same for equal values" else "it has no hash") else "it holds \{type_name(part)}, which has no hash; a hash(self) -> i32 of its own makes it one"
+          err("\{type_name(t)} cannot be \{role}: \{why}", span)
         mut has = ", which \{type_name(t)} does not have"
         if let h = bad.have and not h.generic
           has = ", but \{type_name(t)} has \{method_text(h.short_name, h.params[1..].map(.name), param_types(h)[1..], h.ret ?? Type.Void)}"
-        let role = if label.starts_with("$as_") then "used as a \{def.short_name}" elif label == "Map" and param == "K" then (if via.len > 0 then "a key of \{via}" else "a Map key") else "the \{param} in \{if via.len > 0 then via else label}"
         # The library's methods on this type would fail too: one error says it.
         ctx.failed_bounds.add(type_name(whole))
         err("\{type_name(t)} cannot be \{role}: \{def.short_name} needs \{bad.wanted}\{has}", span)
@@ -901,3 +947,7 @@ pub fn value_hint(e: Node, t, want: Type, ctx: Ctx) -> string
     if let def = ctx.structs.find(name) and def.type_args.len == 1 and let Struct(held) = def.type_args[0] and ctx.struct_of(held).interface
       return ". Each value has to become one: xs.map(fn(x) -> \{element} => x)"
   conversion_hint(t, want)
+
+pub fn is_library(t: Type, ctx: Ctx) -> bool
+  let Struct(name) = t else return false
+  template_name(t, ctx) in ["$std.List", "$std.Set", "$std.Map"] or name == "$std.Range"

@@ -1287,10 +1287,6 @@ fn reachable(m: FuncInfo, at: Span, ctx: Ctx)
   if not m.is_pub and m.module_name.len > 0 and m.module_name != ctx.current_module
     err("'\{m.name.split(".").last()}' is private", at)
 
-fn is_library(t: Type, ctx: Ctx) -> bool
-  let Struct(name) = t else return false
-  template_name(t, ctx) in ["$std.List", "$std.Set", "$std.Map"] or name == "$std.Range"
-
 fn base_label(expr: Node) -> string
   if let b = expr.a and b.kind == K.Ident
     return b.name
@@ -1743,13 +1739,15 @@ fn Env.check_func_call(self, expr: Node, template: FuncInfo, receiver: Node?, ex
     if args.len != 1
       err("hash takes one value", expr.span)
     let t = self.type_of(args[0])
-    if key_methods(t, ctx)
-      # A struct with hash(self) -> i32 hashes itself.
+    if hash_method(t, ctx) != null
+      # A type with hash(self) -> i32 hashes itself.
       ctx.calls.remove(expr.id)
       become_method_call(expr, args[0], "hash", [])
       return self.type_of(expr)
     if not hashable(t, ctx)
-      err("hash works on numbers, bool, string, plain enums, structs with hash and eq methods, and tuples of those, not \{type_name(t)}", args[0].span)
+      let part = without_hash(t, ctx) ?? t
+      let why = if not type_equals(part, t) then ": it holds \{type_name(part)}" elif operator_method(t, t, "==", ctx).len > 0 then ", which has an eq of its own and no hash(self) -> i32" else ""
+      err("hash works on numbers, bool, string, and enums, structs and tuples of those, not \{type_name(t)}\{why}", args[0].span)
     if let Tuple(elements) = t
       if elements.len > TUPLE_MOST
         err("hash works on tuples of at most \{TUPLE_MOST} values", expr.span)
@@ -1768,13 +1766,15 @@ fn Env.check_func_call(self, expr: Node, template: FuncInfo, receiver: Node?, ex
     expr.flag = kept
     return Type.Bool
   elif kind == "same"
-    # __same(a, b), for keys: a.eq(b) for a struct that has it, otherwise a == b.
+    # __same(a, b), for keys: a.eq(b) for a type that has it, otherwise a == b.
     # NaN is the same key as NaN, or each one would be a new entry.
     let a = args[0]
     let b = args[1]
     let t = self.type_of(a)
+    if operator_method(t, t, "==", ctx).len == 0 and (t is Struct or t is Nullable) and holds_float(t, ctx)
+      return Type.Bool
     ctx.calls.remove(expr.id)
-    if key_methods(t, ctx)
+    if operator_method(t, t, "==", ctx).len > 0
       become_method_call(expr, a, "eq", [b])
     elif is_float(t)
       become_call(expr, ident("$std.__same_\{kind_name(t)}", expr.span), [a, b])

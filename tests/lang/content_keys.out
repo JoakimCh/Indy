@@ -1,0 +1,20 @@
+(21, true, false)
+{Line(from: Point(x: 1, y: 2), to: Point(x: 3, y: 4), name: None): c, Line(from: Point(x: 1, y: 2), to: Point(x: 3, y: 4), name: Some(x)): b}
+{Idle: 2, At(Point(x: 1, y: 2), 0.5): 2, Both((1, a), Some(Idle)): 2, Both((1, a), None): 1}
+1
+false
+2
+[2, 1]
+[2, 1]
+{Some(3): 2, None: 2, Some(0): 1}
+{(Point(x: 1, y: 2), Idle): 2}
+{Ok(1), Err(a)}
+[2, 2]
+(true, true)
+[2, 1]
+(5, true)
+(false, [High, Mid, Low], 1)
+(true, [Small, Of(1), Of(3)], true)
+(true, true)
+(true, true, true)
+tails

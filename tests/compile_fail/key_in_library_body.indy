@@ -1,5 +1,5 @@
 struct P
-  x: i32
+  x: i32[]
 fn main()
-  let s = [P(1)].to_set()
+  let s = [P([1])].to_set()
   print(s.len)

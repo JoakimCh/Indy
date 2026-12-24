@@ -723,8 +723,8 @@ pub struct Map[K, V]
   _hashes: i32[] = []
   len: i32 = 0
 
-# What a struct needs to be a Map key. A number, bool, string, or plain
-# enum is a key as it is.
+# What a type needs to be a Map key. A number, bool, string, or a struct,
+# enum or tuple of those is a key as it is.
 pub interface Key
   fn hash(self) -> i32
   fn eq(self, other: Self) -> bool

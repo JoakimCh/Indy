@@ -1,1 +1,1 @@
-4:18: P cannot be a key of Set[P]
+4:20: P cannot be a key of Set[P]: it holds i32[]

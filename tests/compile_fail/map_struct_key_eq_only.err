@@ -1,0 +1,1 @@
+P cannot be a Map key: it has an eq of its own, so it needs a hash(self) -> i32 too, that is the same for equal values

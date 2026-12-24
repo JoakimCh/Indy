@@ -7,7 +7,7 @@ from ins import Code
 from node import Node, K, make, VariantRef
 from ctx import Ctx, Env, err
 from tables import StructInfo, FieldInfo, VariantInfo
-from check import find_method
+from check import hash_method, find_method
 from builtins import FuncInfo
 from check_match import is_catch_all, item_type, lets_of, pattern_names, plain_struct, split_last, typed_names
 from rewrite import int_lit, member
@@ -698,18 +698,20 @@ pub fn emit_there(expr: Node, env: Env, st: St)
 
 # Replaces two values of type t on the stack with whether they are equal:
 # by value for numbers, strings and enums with values, by a struct's eq
-# method when it has one, and by identity for other references.
-pub fn emit_value_eq(t: Type, st: St)
+# method when it has one, and by identity for other references. as_keys: a NaN
+# is the same as another.
+pub fn emit_value_eq(t: Type, st: St, as_keys: bool = false)
   let body = st.body
   let ctx = st.ctx
+  let mark = if as_keys then "$same" else "$eq"
+  if let eq = eq_method(t, ctx)
+    body.call(eq.name)
+    return
   if let Struct(name) = t
     if let def = ctx.structs.find(name) and def.is_enum()
       let params = [as_nullable(t), as_nullable(t)].to_list()
-      let helper = st.tools.helper("$eq.\{name}", params, Type.Bool, null, false, fn(h) => emit_enum_eq_body(t, def, h))
+      let helper = st.tools.helper("\{mark}.\{name}", params, Type.Bool, null, false, fn(h) => emit_enum_eq_body(t, def, h, as_keys))
       body.call(helper)
-      return
-    if let eq = eq_method(t, ctx)
-      body.call(eq.name)
       return
   # Structs and arrays by what they hold, in a helper for the type.
   let whole = unwrap_nullable(t)
@@ -717,8 +719,8 @@ pub fn emit_value_eq(t: Type, st: St)
   if kind in ["struct", "array"]
     let missing = is_nullable(t)
     let params = [as_nullable(whole), as_nullable(whole)].to_list()
-    let name = "$eq\{if missing then "?" else ""}.\{type_name(whole)}"
-    body.call(st.tools.helper(name, params, Type.Bool, null, false, fn(h) => emit_content_eq_body(whole, missing, h)))
+    let name = "\{mark}\{if missing then "?" else ""}.\{type_name(whole)}"
+    body.call(st.tools.helper(name, params, Type.Bool, null, false, fn(h) => emit_content_eq_body(whole, missing, h, as_keys)))
     return
   if let Tuple(es) = t
     # Two boxed tuples, as a variant holds them: equal when each value is.
@@ -732,7 +734,7 @@ pub fn emit_value_eq(t: Type, st: St)
       body.field("struct.get", type_idx, i)
       body.get(b)
       body.field("struct.get", type_idx, i)
-      emit_value_eq(e, st)
+      emit_value_eq(e, st, as_keys)
       if i > 0
         body.op("i32.and")
     return
@@ -745,13 +747,101 @@ pub fn emit_value_eq(t: Type, st: St)
   if is_ref_type(t)
     body.op("ref.eq")
     return
+  if as_keys and is_float(t)
+    body.call("$std.__same_\{kind_name(t)}")
+    return
   if t == Type.F64
     body.op("f64.eq")
     return
   body.op("\{wasm_kind(t)}.eq")
 
-# A struct's own eq(self, other: Self) -> bool, which == uses.
+# Replaces a value of type t on the stack with its hash, an i32: the same for
+# two that are equal.
+pub fn emit_value_hash(t: Type, st: St)
+  let body = st.body
+  if let own = hash_method(t, st.ctx)
+    body.call(own.name)
+    return
+  if t is Struct or t is Nullable
+    let name = "$hash\{if is_nullable(t) then "?" else ""}.\{type_name(unwrap_nullable(t))}"
+    body.call(st.tools.helper(name, [as_nullable(t)], Type.I32, null, false, fn(h) => emit_hash_body(t, h)))
+    return
+  if let Tuple(es) = t
+    # A boxed tuple, as a struct or a variant holds it.
+    let type_idx = st.tools.heaps.ensure_tuple(t)
+    let whole = st.add_local("$hashbox\{st.locals.len}", as_nullable(t), true, 0)
+    body.set(whole)
+    for i, e in es
+      if i > 0
+        body.i32(31)
+        body.op("i32.mul")
+      body.get(whole)
+      body.field("struct.get", type_idx, i)
+      emit_value_hash(e, st)
+      if i > 0
+        mix_hash(body)
+    return
+  if t == Type.F32
+    body.op("f64.promote_f32")
+  body.call(if t == Type.Str then "$std.hash_string" elif is_float(t) then "$std.hash_f64" elif t == Type.I64 or t == Type.U64 then "$std.hash_u64" else "$std.hash_u32")
+
+# The hash of what came before, times 31, and that of one more value: of both.
+fn mix_hash(body: Code)
+  body.op("i32.add")
+  body.call("$std.hash_u32")
+
+# The hash of a struct or an enum with values, by what it holds.
+fn emit_hash_body(t: Type, st: St)
+  let body = st.body
+  let whole = unwrap_nullable(t)
+  let def = st.ctx.struct_of(struct_name(whole))
+  let inner = null_rep_of(def.name)
+  if inner != null or is_nullable(t)
+    body.get(0)
+    body.op("ref.is_null")
+    return_if(0, body)
+    body.get(0)
+    body.op("ref.as_non_null")
+    emit_value_hash(inner ?? whole, st)
+    body.op("return")
+    return
+  let type_idx = st.tools.heaps.ensure_struct(def.name)
+  if let variants = def.variants
+    for v in variants
+      if v.fields.len == 0
+        continue
+      body.get(0)
+      body.field("struct.get", type_idx, 0)
+      body.i32(v.tag)
+      body.op("i32.eq")
+      body.if_(null)
+      body.i32(v.tag)
+      for f in v.fields
+        body.i32(31)
+        body.op("i32.mul")
+        load_variant_field(0, def, f, st.tools, body)
+        emit_value_hash(f.ty, st)
+        mix_hash(body)
+      body.op("return")
+      body.end()
+    body.get(0)
+    body.field("struct.get", type_idx, 0)
+    body.call("$std.hash_u32")
+  else
+    body.i32(def.fields.len)
+    for i, f in def.fields
+      body.i32(31)
+      body.op("i32.mul")
+      body.get(0)
+      body.field("struct.get", type_idx, i)
+      emit_value_hash(f.ty, st)
+      mix_hash(body)
+  body.op("return")
+
+# A type's own eq(self, other: Self) -> bool, which == uses.
 fn eq_method(t: Type, ctx: Ctx) -> FuncInfo?
+  if t is not Struct and t is not Enum
+    return null
   let Some(eq) = find_method(t, "eq", ctx, 0) else return null
   if eq.generic or eq.params.len != 2 or not type_equals(eq.params[1].ty ?? Type.Void, t) or eq.ret != Type.Bool
     return null
@@ -766,7 +856,7 @@ fn return_if(value: i32, body: Code)
 
 # Whether two structs, or two arrays, hold equal values. The same one twice
 # is equal without a look inside. missing: either may be null.
-fn emit_content_eq_body(t: Type, missing: bool, st: St)
+fn emit_content_eq_body(t: Type, missing: bool, st: St, as_keys: bool)
   let body = st.body
   body.get(0)
   body.get(1)
@@ -786,7 +876,7 @@ fn emit_content_eq_body(t: Type, missing: bool, st: St)
       body.op("ref.as_non_null")
       body.get(1)
       body.op("ref.as_non_null")
-      emit_value_eq(t, st)
+      emit_value_eq(t, st, as_keys)
       body.op("return")
       return
     let type_idx = st.tools.heaps.ensure_struct(name)
@@ -794,7 +884,7 @@ fn emit_content_eq_body(t: Type, missing: bool, st: St)
       for x in [0, 1]
         body.get(x)
         body.field("struct.get", type_idx, i)
-      emit_value_eq(f.ty, st)
+      emit_value_eq(f.ty, st, as_keys)
       body.op("i32.eqz")
       return_if(0, body)
   elif let Array(element, readonly) = t
@@ -817,7 +907,7 @@ fn emit_content_eq_body(t: Type, missing: bool, st: St)
       body.get(x)
       body.get(at)
       body.typed("array.get", type_idx)
-    emit_value_eq(element, st)
+    emit_value_eq(element, st, as_keys)
     body.op("i32.eqz")
     return_if(0, body)
     body.get(at)
@@ -830,7 +920,7 @@ fn emit_content_eq_body(t: Type, missing: bool, st: St)
   body.i32(1)
   body.op("return")
 
-pub fn emit_enum_eq_body(t: Type, def: StructInfo, st: St)
+fn emit_enum_eq_body(t: Type, def: StructInfo, st: St, as_keys: bool)
   let body = st.body
   let a = 0
   let b = 1
@@ -854,7 +944,7 @@ pub fn emit_enum_eq_body(t: Type, def: StructInfo, st: St)
     body.op("ref.as_non_null")
     body.get(b)
     body.op("ref.as_non_null")
-    emit_value_eq(inner, st)
+    emit_value_eq(inner, st, as_keys)
     body.op("return")
     return
   let type_idx = st.tools.heaps.ensure_struct(def.name)
@@ -884,7 +974,7 @@ pub fn emit_enum_eq_body(t: Type, def: StructInfo, st: St)
     for f in v.fields
       load_variant_field(a, def, f, st.tools, body)
       load_variant_field(b, def, f, st.tools, body)
-      emit_value_eq(f.ty, st)
+      emit_value_eq(f.ty, st, as_keys)
       body.op("i32.eqz")
       body.if_(null)
       body.i32(0)

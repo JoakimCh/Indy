@@ -1,1 +1,1 @@
-P cannot be a Map key: Key needs fn hash(self) -> i32, which P does not have
+P cannot be a Map key: it holds i32[], which has no hash; a hash(self) -> i32 of its own makes it one

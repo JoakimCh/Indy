@@ -35,15 +35,13 @@ fn largest[T](xs: List[T]) -> T
       best = x
   best
 
-# A struct with hash and eq can be a Map key.
-struct Point
-  x, y: i32
+# With hash and eq, a type says which values are the same Map key.
+struct Name
+  text: string
 
-fn Point.hash(self) -> i32
-  hash(self.x * 31 + self.y)
+fn Name.hash(self) -> i32 => hash(self.text.lower())
 
-fn Point.eq(self, other: Point) -> bool
-  self.x == other.x and self.y == other.y
+fn Name.eq(self, other: Name) -> bool => self.text.lower() == other.text.lower()
 
 fn main()
   let circles: List[Circle] = [Circle(1.0), Circle(2.5)]
@@ -53,7 +51,6 @@ fn main()
   print(largest([3, 9, 2]))
   print(largest(["pear", "zoo", "apple"]))
 
-  let visited = Map[Point, bool]()
-  visited[Point(1, 2)] = true
-  print(visited.has(Point(1, 2)))
-  print(visited.has(Point(2, 1)))
+  let ages: Map[Name, i32] = [(Name("Ann"), 31), (Name("bo"), 27)]
+  print(ages[Name("ANN")])
+  print(ages.has(Name("Cy")))

@@ -1,0 +1,115 @@
+# Structs, enums with values and options are Map keys by what they hold, as
+# == compares them; a type's own hash and eq count when it has them.
+module far
+  pub struct Point
+    x: string
+    y: f64
+
+struct Point
+  x, y: i32
+
+struct Line
+  from, to: Point
+  name: string? = null
+
+enum State
+  Idle
+  At(p: Point, speed: f64)
+  Both(pair: (i32, string), next: State?)
+
+struct Tree
+  value: i64
+  left: Tree? = null
+  right: Tree? = null
+
+struct Pair[A, B]
+  a: A
+  b: B
+
+# Its own way to be equal, and a hash that goes with it.
+enum Word
+  Text(s: string)
+  Nothing
+
+fn Word.low(self) -> string => match self
+  Text(s) => s.lower()
+  Nothing => ""
+
+fn Word.eq(self, other: Word) -> bool => self.low() == other.low()
+fn Word.hash(self) -> i32 => hash(self.low())
+
+# Only a hash: == is by content.
+struct Id
+  n: i32
+  text: string
+
+fn Id.hash(self) -> i32 => self.n
+
+enum Level
+  Low
+  Mid
+  High
+
+# The other way around.
+fn Level.cmp(self, other: Level) -> i32 => i32(other) - i32(self)
+
+enum Size
+  Small
+  Of(n: i32)
+
+fn Size.number(self) -> i32 => match self
+  Small => 0
+  Of(n) => n
+fn Size.cmp(self, other: Size) -> i32 => self.number() - other.number()
+
+enum Coin
+  Heads
+  Tails
+fn Coin.eq(self, other: Coin) -> bool => true
+
+struct Purse
+  coin: Coin
+  word: Word
+
+fn count[K: Key](xs: List[K]) -> Map[K, i32]
+  let out: Map[K, i32] = []
+  for x in xs
+    out[x] = out.get_or(x, 0) + 1
+  out
+
+fn main()
+  let seen: Set[Point] = []
+  for i in 0..100
+    seen.add(Point(i % 7, i % 3))
+  print((seen.len, Point(6, 2) in seen, Point(7, 0) in seen))
+  let lines: Map[Line, string] = [(Line(Point(1, 2), Point(3, 4)), "a")]
+  lines[Line(Point(1, 2), Point(3, 4), Some("x"))] = "b"
+  lines[Line(Point(1, 2), Point(3, 4))] = "c"
+  print(lines)
+  print(count([State.Idle, State.At(Point(1, 2), 0.5), State.Idle, State.At(Point(1, 2), 0.5), State.Both((1, "a"), Some(State.Idle)), State.Both((1, "a"), None), State.Both((1, "a"), Some(State.Idle))].to_list()))
+
+  # NaN is one key, as it is by itself.
+  let nan = 0.0 / 0.0
+  print(count([State.At(Point(1, 2), nan), State.At(Point(1, 2), nan)].to_list()).len)
+  print(State.At(Point(1, 2), nan) == State.At(Point(1, 2), nan))
+  print(count([far.Point("a", nan), far.Point("a", nan), far.Point("a", 0.0), far.Point("a", -0.0)].to_list()).len)
+
+  print(count([Tree(1, Some(Tree(2))), Tree(1, null, Some(Tree(2))), Tree(1, Some(Tree(2)))].to_list()).values())
+  print(count([Pair(1, "a"), Pair(2, "a"), Pair(1, "a")].to_list()).values())
+  print(count([Some(3), None, Some(3), None, Some(0)].to_list()))
+  print(count([(Point(1, 2), State.Idle), (Point(1, 2), State.Idle)].to_list()))
+  let fails: Set[Result[i32, string]] = [Ok(1), Err("a"), Ok(1), Err("a")].to_set()
+  print(fails)
+
+  print(count([Word.Text("Ab"), Word.Text("aB"), Word.Nothing, Word.Text("")].to_list()).values())
+  print((Word.Text("Ab") == Word.Text("aB"), Word.Text("Ab") != Word.Nothing))
+  print(count([Id(1, "a"), Id(1, "b"), Id(1, "a")].to_list()).values())
+  print((hash(Id(5, "x")), hash(Some(Point(1, 2))) == hash(Some(Point(1, 2)))))
+
+  print((Level.Low < Level.High, [Level.Low, Level.High, Level.Mid].sorted(), Level.Mid.cmp(Level.High)))
+  print((Size.Of(3) > Size.Small, [Size.Of(3), Size.Small, Size.Of(1)].sorted(), (Size.Of(1), 2) < (Size.Of(1), 3)))
+  print((Coin.Heads == Coin.Tails, Purse(Coin.Heads, Word.Text("A")) == Purse(Coin.Tails, Word.Text("a"))))
+  print(([Coin.Heads] == [Coin.Tails], Some(Word.Text("a")) == Some(Word.Text("A")), [Word.Text("a")].contains(Word.Text("A"))))
+  match Coin.Tails
+    Heads => print("heads")
+    Tails => print("tails")

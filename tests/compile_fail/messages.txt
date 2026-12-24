@@ -740,13 +740,13 @@ fn main()
 global extern fn f() -> i32
 fn main()
   print(1)
-=== 2:11: a Map key must be a number, bool, string, plain enum, struct with hash and eq methods, or tuple of those, not f32x4
+=== 2:11: a Map key must be a number, bool or string, or an enum, struct or tuple of those, not f32x4
 fn main()
   let m = Map[f32x4, i32]()
   print(m.len)
-=== 4:11: P cannot be a Map key: Key needs fn hash(self) -> i32, which P does not have
+=== 4:11: P cannot be a Map key: it holds i32[], which has no hash; a hash(self) -> i32 of its own makes it one
 struct P
-  x: i32
+  x: i32[]
 fn main()
   let m = Map[P, i32]()
   print(m.len)
@@ -1098,9 +1098,9 @@ struct Box[T]
   v: T
 fn main()
   print(Box[i32].Foo)
-=== 4:11: P cannot be a Map key: Key needs fn hash(self) -> i32, which P does not have
+=== 4:11: P cannot be a Map key: it holds i32[], which has no hash; a hash(self) -> i32 of its own makes it one
 struct P
-  x: i32
+  x: i32[]
 fn main()
   let m = Map[(i32, (P, i32)), i32]()
   print(m.len)
@@ -1114,7 +1114,7 @@ fn main()
 === 2:14: a range between [ ] stands in ( ): [..(0..n)] holds its numbers, and [(0..n)] the range
 fn main()
   let xs = [0..3]
-=== 7:11: Named cannot be a Map key: Key needs fn hash(self) -> i32, which Named does not have
+=== 7:11: Named cannot be a Map key: it has no hash
 interface Named
   fn name(self) -> string
 struct Dog
@@ -1124,7 +1124,7 @@ fn main()
   let m = Map[(Named, i32), i32]()
   let x: Named = Dog("a")
   m[(x, 1)] = 2
-=== 7:11: List[Named] cannot be a Map key: Key needs fn hash(self) -> i32, which List[Named] does not have
+=== 7:11: List[Named] cannot be a Map key: it has no hash
 interface Named
   fn name(self) -> string
 struct Dog
@@ -1232,18 +1232,6 @@ fn main()
 fn main()
   let x: Result[i32, string] = Ok(1)
   print(x.and_then(fn(p) => if p > 1 then Ok(p) else Err(4)))
-=== 2:10: a Map key must be a number, bool, string, plain enum, struct with hash and eq methods, or tuple of those, not i64?
-fn f0()
-  let x: Set[i64?] = [3, null, 3]
-  let y = x.any(fn(p) => true)
-  print(y)
-fn f1()
-  let x: Set[i64?] = [3, null, 3]
-  let y = x.any(fn(p) => true)
-  print(y)
-fn main()
-  f0()
-  f1()
 === 1:1: import math needs a file on disk; write a module block, or compile the entry .indy file
 import math
 fn main()

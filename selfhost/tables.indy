@@ -257,16 +257,10 @@ fn Tables.use_struct(self, def: StructInfo, written_args: List[ast.Type], span: 
 
 fn Tables.can_key(self, k: Type) -> bool
   match k
-    Bool, Str, Enum(_) => true
-    Struct(name) => not self.is_enum_struct(name)
+    Bool, Str, Enum(_), Struct(_) => true
     Tuple(elements)
       elements.all(fn(e) => self.can_key(e))
     _ => is_numeric(k)
-
-fn Tables.is_enum_struct(self, name: string) -> bool
-  if let s = self.structs.find(name)
-    return s.is_enum()
-  false
 
 # Whether types nest so deep, or name so many, that they are made from each
 # other without an end: Box[Box[Box[...]]]. key is what type_key gives.
@@ -308,7 +302,7 @@ pub fn Tables.instantiate(self, def: StructInfo, args: List[Type], at: Span) -> 
       return self.bad("void cannot be a type argument", span)
   let key = args[0]
   if def.name == "$std.Map" and not self.can_key(key)
-    return self.bad("a Map key must be a number, bool, string, plain enum, struct with hash and eq methods, or tuple of those, not \{type_name(key)}", span)
+    return self.bad("a Map key must be a number, bool or string, or an enum, struct or tuple of those, not \{type_name(key)}", span)
   mut label = ""
   mut keys = ""
   for i, a in args
@@ -327,7 +321,7 @@ pub fn Tables.instantiate(self, def: StructInfo, args: List[Type], at: Span) -> 
   let via = if let o = origin then o.name else ""
   if let bounds = def.bounds
     self.bound_checks.push(BoundCheck(bounds, def.type_params, args, asked, def.short_name, via, def.module_name))
-  if def.name == "$std.Map" and (key is Struct or key is Tuple)
+  if def.name == "$std.Map" and (key is Struct or key is Tuple or key is Enum)
     let key_bound = Bound("K", [ast.Type.Named("$std.Key", [], 0)])
     self.bound_checks.push(BoundCheck([key_bound], def.type_params, args, asked, "Map", via, def.module_name))
   let saved = self.origin

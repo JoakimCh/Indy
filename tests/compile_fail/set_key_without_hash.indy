@@ -1,7 +1,7 @@
 struct K
-  a: i32
+  a: i32[]
 
 fn main()
   let s = Set[K]()
-  s.add(K(1))
+  s.add(K([1]))
   print(s.len)

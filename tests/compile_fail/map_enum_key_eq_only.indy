@@ -1,0 +1,10 @@
+enum K
+  A
+  B
+
+fn K.eq(self, other: K) -> bool => true
+
+fn main()
+  let m = Map[K, i32]()
+  m[K.A] = 2
+  print(m.len)

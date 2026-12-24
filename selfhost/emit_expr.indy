@@ -19,7 +19,7 @@ from heaps import box_name
 from node import VariantRef
 from state import St, Tools
 from emit_enums import (
-  emit_is_first, emit_there, emit_try, emit_value_eq, emit_variant, emit_arm_test, emit_jump_match, jump_table,
+  emit_is_first, emit_there, emit_try, emit_value_eq, emit_value_hash, emit_variant, emit_arm_test, emit_jump_match, jump_table,
   with_arm, with_tested_arm,
 )
 from emit_stmt import Cx, emit_stmt
@@ -445,16 +445,13 @@ fn emit_func_call(expr: Node, f: FuncInfo, receiver: Node?, t: Type, env: Env, s
   if kind == "hash"
     let at = env.type_of(args[0])
     emit_expr(args[0], env, st, at)
-    if at == Type.Str
-      body.push(std_call("hash_string"))
-    elif at == Type.F64 or at == Type.F32
-      if at == Type.F32
-        body.op("f64.promote_f32")
-      body.push(std_call("hash_f64"))
-    elif at == Type.I64 or at == Type.U64
-      body.push(std_call("hash_u64"))
-    else
-      body.push(std_call("hash_u32"))
+    emit_value_hash(at, st)
+    return
+  if kind == "same"
+    let at = env.type_of(args[0])
+    emit_expr(args[0], env, st, at)
+    emit_expr(args[1], env, st, at)
+    emit_value_eq(at, st, true)
     return
   if kind == "identical"
     # same(a, b): one struct, array or JavaScript value, or two.

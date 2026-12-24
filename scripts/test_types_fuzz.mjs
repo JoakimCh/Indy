@@ -253,7 +253,8 @@ fn main()
   let y: ${t} = ${b}
   m[x] = 1
   m[y] = 2
-  m[x] += 5
+  let again: ${t} = ${a}
+  m[again] += 5
   print((m[x], m[y], m.len))
 `,
 };
@@ -358,8 +359,11 @@ for (let seed = start; seed < start + seeds; seed++) {
     }
     outs.push(lines.join("; "));
   }
-  const right = outs[0].startsWith("refused") ? REFUSED[place]?.test(outs[0]) : !/stopped/.test(outs[0]) || (place === "method" && /stopped: (-|unwrap)/.test(outs[0]));
+  let right = outs[0].startsWith("refused") ? REFUSED[place]?.test(outs[0]) : !/stopped/.test(outs[0]) || (place === "method" && /stopped: (-|unwrap)/.test(outs[0]));
   if (outs[0].startsWith("refused")) refused++;
+  // Everything is a key that holds nothing which can change or has no ==, and is found by an equal one.
+  const noKey = /List|Map|\[\]|fn|slice|view|x\d|Named|Range/.test(type) && outs[0].startsWith("refused");
+  if (place === "key" && !noKey && outs[0] !== "(6, 2, 2)") right = false;
   if (right && new Set(outs).size === 1) continue;
   failed++;
   if (failed <= 8) console.error(`FAIL seed ${seed}: ${place} of ${type}, with ${a} and ${b}\n  ${[...new Set(outs)].join("\n  ").slice(0, 600)}`);

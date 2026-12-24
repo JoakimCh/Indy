@@ -31,7 +31,7 @@ export const EXAMPLES = [
   { id: "lists", title: "lists", group: "Data", blurb: "List: push, sort, map, filter, find" },
   { id: "maps", title: "maps", group: "Data", blurb: "Map: count words, for k, v in m" },
   { id: "tuples", title: "tuples", group: "Data", blurb: "let (q, r), zip, enumerate, Point(..p, x: 10)" },
-  { id: "interfaces", title: "interfaces", group: "Data", blurb: "generics, T: Shape, struct keys" },
+  { id: "interfaces", title: "interfaces", group: "Data", blurb: "generics, T: Shape, keys of your own" },
   { id: "structs", title: "structs", group: "Data", blurb: "nested Vec2 and Rect" },
   { id: "matrix", title: "matrix", group: "Data", blurb: "3×3 multiply" },
   { id: "nullable", title: "nullable", group: "Data", blurb: "T?, null, if let, ??" },

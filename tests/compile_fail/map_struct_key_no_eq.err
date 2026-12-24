@@ -1,1 +1,0 @@
-P cannot be a Map key: Key needs fn eq(self, other: P) -> bool, which P does not have
