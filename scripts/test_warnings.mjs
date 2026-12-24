@@ -305,6 +305,14 @@ warns("a range that goes the wrong way", `fn main()
   for i in 3..=0 by -1
     print(i)
 `, [[3, /never runs: it counts up; 2..=0 by -1/], [5, /counts down from 0; xs.len - 1..=0 by -1/], [7, /never runs: it counts down; 5..=1 by -1/]]);
+warns("a range with an end below zero", `fn main()
+  for i in 3..-2
+    print(i)
+  for i in -5..-3 by -1
+    print(i)
+  for i in -5..-3
+    print(i)
+`, [[2, /never runs: it counts up; 2..=-2 by -1/], [4, /never runs: it counts down; -4..=-5 by -1/]]);
 warns("a const only a default or a type names", `const SIDE = 3
 struct Box
   w: i32 = SIDE

@@ -1735,6 +1735,33 @@ export class Program {
       for (const v of vars) scope.ints.push({ name: v, mut: true });
       return;
     }
+    if (choice < 18 && nest && this.chance(0.25)) {
+      // for over a wider or unsigned range, now and then up to the type's own
+      // end, where one more step would wrap. The twin counts in BigInts.
+      const [type, bits, starts] = this.pick([
+        ["i64", 64, ["0", "-3", "2147483645", "-9223372036854775808", "9223372036854775802"]],
+        ["u32", 32, ["0", "8", "2147483645", "4294967290"]],
+        ["u64", 64, ["0", "8", "4294967293", "9223372036854775805", "18446744073709551610"]],
+      ]);
+      const wrap = (x) => (type === "i64" ? `BigInt.asIntN(64, ${x})` : `BigInt.asUintN(${bits}, ${x})`);
+      const [i, a, b, k] = ["i", "a", "b", "n"].map((x) => this.fresh(x));
+      const step = this.pick([1, 1, 1, 2, 3, -1, -2]);
+      const inclusive = this.chance(0.4);
+      const start = this.pick(starts);
+      const limit = this.int(scope, 2);
+      this.line(depth, `let ${a}: ${type} = ${start}`, `{ const ${a} = ${start}n;`);
+      this.line(depth, `let ${b} = ${a} ${step > 0 ? "+" : "-"} ${type}(${limit.i} & 7)`, `const ${b} = ${wrap(`${a} ${step > 0 ? "+" : "-"} BigInt(${limit.j} & 7)`)};`);
+      const test = step > 0 ? (inclusive ? "<=" : "<") : (inclusive ? ">=" : ">");
+      const { label, inner } = this.loopLabel(flags);
+      this.line(depth, `${label}for ${i} in ${this.chance(0.5) ? start : a}${inclusive ? "..=" : ".."}${b}${step !== 1 ? ` by ${step}` : ""}`, `${label}for (let ${i} = ${a}; ${i} ${test} ${b}; ${i} += ${step}n) {`);
+      this.line(depth + 1, `let ${k} = i32(${i})`, `const ${k} = Number(BigInt.asIntN(32, ${i}));`);
+      const wides = type === "i64" ? [...scope.wides, { name: i, mut: false }] : scope.wides;
+      this.block({ ...scope, wides, ints: [...scope.ints, { name: k, mut: false }] }, depth + 1, 1 + this.below(3), inner);
+      if (inner.labels?.length && this.chance(0.5)) this.jump(scope, depth + 1, inner);
+      this.line(depth, "", "} }");
+      this.indy.pop();
+      return;
+    }
     if (choice < 18 && nest) {
       // for over a range, in one of its forms.
       const i = this.fresh("i");

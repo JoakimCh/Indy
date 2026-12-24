@@ -862,7 +862,10 @@ export const featureMethods = {
           const lo = this.below(14) - 5;
           const hi = lo + 1 + this.below(8);
           const inclusive = this.chance(0.4);
-          arm(`${lo}${inclusive ? "..=" : ".."}${hi}`, `${t} >= ${lo} && ${t} ${inclusive ? "<=" : "<"} ${hi}`, [], !table && this.chance(0.3));
+          const open = this.below(8); // ..hi, lo.., or both ends
+          const from = open === 0 ? "" : lo;
+          const to = open === 1 ? "" : `${inclusive ? "=" : ""}${hi}`;
+          arm(`${from}..${to}`, [from !== "" && `${t} >= ${lo}`, to !== "" && `${t} ${inclusive ? "<=" : "<"} ${hi}`].filter(Boolean).join(" && "), [], !table && this.chance(0.3));
         } else {
           const v = this.fresh("n");
           arm(v, "true", [{ name: v, j: t, op: false }], true);
@@ -907,8 +910,10 @@ export const featureMethods = {
       } else if (form === 1) {
         const lo = this.below(14) - 5;
         const hi = lo + 1 + this.below(20);
-        parts.push(`${lo}..${hi}`);
-        tests.push(`${at} >= ${lo} && ${at} < ${hi}`);
+        const open = this.below(5);
+        parts.push(`${open ? lo : ""}..${open === 1 ? "" : hi}`);
+        if (open) tests.push(`${at} >= ${lo}`);
+        if (open !== 1) tests.push(`${at} < ${hi}`);
       } else if (form === 2) {
         const v = this.fresh("n");
         parts.push(v);
