@@ -246,6 +246,8 @@ fn Folder.binary(self, op: string, left, right: Expr, span: Span, want: Type?) -
     # An unsigned value of 32 bits is already zero-extended.
     ">>" => if t == Type.U64 then x >>> n else x >> n
     _ => (if bits == 32 then x & 0xFFFF_FFFF else x) >>> n
+  if op == "/" and literal and x % y != 0
+    self.odd.push((whole_part(x, y), span))
   if shift and y >= bits
     self.odd.push((far_shift(t, y), right.span))
   if t == Type.I32 and op in ["+", "-", "*"] and value != wrap(value, t)
@@ -286,6 +288,10 @@ pub fn far_shift(t: Type, count: i64) -> string
   let bits: i64 = if is_wide(t) then 64 else 32
   let wider = if bits == 64 or count >= 64 then "" elif t == Type.U32 then "; a u64 has 64" else "; an i64 has 64"
   "\{type_name(t)} has \{bits} bits, so this shifts by \{count & (bits - 1)}\{wider}"
+
+# And of 1 / 2.
+pub fn whole_part(a, b: i64) -> string
+  "\{a} / \{b} of whole numbers is \{a / b}, without the rest; \{a}.0 / \{b}.0 is \{f64(a) / f64(b):.3}"
 
 pub fn overflow(exact: i64) -> string
   "this is \{exact}, which no i32 holds, so it becomes \{i32(exact)}; with i64(...) around the first number it is an i64"

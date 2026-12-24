@@ -618,12 +618,14 @@ fn binary_level(k: Kind) -> i32
     Kind.OR => 1
     Kind.AND => 2
     Kind.EQEQ, Kind.NE, Kind.LT, Kind.GT, Kind.LE, Kind.GE => 3
-    Kind.PIPE => 4
-    Kind.CARET => 5
-    Kind.AMP => 6
-    Kind.SHL, Kind.SHR, Kind.USHR => 7
-    Kind.PLUS, Kind.MINUS => 8
-    Kind.STAR, Kind.SLASH, Kind.PERCENT => 9
+    # n < best ?? 0 is n < (best ?? 0): a comparison is never missing.
+    Kind.QQ => 4
+    Kind.PIPE => 5
+    Kind.CARET => 6
+    Kind.AMP => 7
+    Kind.SHL, Kind.SHR, Kind.USHR => 8
+    Kind.PLUS, Kind.MINUS => 9
+    Kind.STAR, Kind.SLASH, Kind.PERCENT => 10
     _ => 0
 
 fn binary_op(k: Kind) -> string
@@ -1810,6 +1812,9 @@ fn Parser.parse_or(self, min: i32) -> Expr?
       left = self.parse_in(left, kind == Kind.NOT, op)?
     elif kind == Kind.IDENT
       left = self.parse_is(left, op)?
+    elif kind == Kind.QQ
+      let right = if self.at_leave() then self.parse_branch()? else self.parse_or(level + 1)?
+      left = Expr.Binary("??", left, right, self.span(op))
     else
       let right = self.parse_or(level + 1)?
       left = Expr.Binary(binary_op(kind), left, right, self.span(op))
@@ -1909,15 +1914,9 @@ fn Parser.parse_value(self) -> Expr?
 
 fn Parser.parse_expr(self) -> Expr?
   self.deeper(self.pos)?
-  mut left = self.parse_or(1)?
-  let start = self.depth
-  while self.at(Kind.QQ)
-    let op = self.advance()
-    self.deeper(op)?
-    let right = if self.at_leave() then self.parse_branch()? else self.parse_or(1)?
-    left = Expr.Binary("??", left, right, self.span(op))
-  self.depth = start - 1
-  left
+  let value = self.parse_or(1)?
+  self.depth -= 1
+  value
 
 # ---- Statements
 

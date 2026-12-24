@@ -126,11 +126,14 @@ function nullProgram(seed) {
 
   // mut q = a, with a known to be there, and a loop that gives q new values:
   // some that may be missing, or none, and then q is used as the i32 it is.
+  // Now and then a second copy trades values with the first.
   function copy(from, known, depth) {
     const q = `q${names++}`;
     const missing = below(3) > 0;
     const loop = pick(["i", "each", "both", "while"]);
     line(depth, `mut ${q} = ${from}`, `let ${q} = ${from};`);
+    const r = below(3) === 0 && `r${names}`;
+    if (r) line(depth, `mut ${r} = ${from}`, `let ${r} = ${from};`);
     const before = ints;
     const still = new Set([...known].filter((x) => !CHANGES.includes(x)));
     const [n, at] = [`n${names}`, `at${names++}`];
@@ -147,6 +150,17 @@ function nullProgram(seed) {
       const e = int(still, 1);
       line(depth + 1, `let ${v} = ${e.i}`, `const ${v} = ${e.j};`);
       ints = [v, ...ints];
+    }
+    if (r) {
+      const e = int(still, 1);
+      const gives = missing && below(2) ? both(`part(${n})`) : pick([both(q), { i: `(${q} * 2 + ${e.i})`, j: `((Math.imul(${q}, 2) + ${e.j}) | 0)` }, e]);
+      if (missing && gives.i.includes("*")) gives.i = gives.j = q;
+      if (below(2)) line(depth + 1, `(${q}, ${r}) = (${r}, ${gives.i})`, `[${q}, ${r}] = [${r}, ${gives.j}];`);
+      else {
+        line(depth + 1, `let old${q} = ${gives.i}`, `const old${q} = ${gives.j};`);
+        line(depth + 1, `${q} = ${r}`, `${q} = ${r};`);
+        line(depth + 1, `${r} = old${q}`, `${r} = old${q};`);
+      }
     }
     for (let k = 0; k < 1 + below(2); k++) {
       const e = int(still, 1);
@@ -173,6 +187,7 @@ function nullProgram(seed) {
       else line(depth + 1, `${q} = ${e.i}`, `${q} = ${e.j};`);
     }
     line(depth, null, "}");
+    if (r) line(depth, `print(shown(${r}))`, `print(shown(${r}));`);
     if (missing || below(2)) line(depth, `print(shown(${q}))`, `print(shown(${q}));`);
     else line(depth, `print(${q} + 1)`, `print((${q} + 1) | 0);`);
     ints = before;

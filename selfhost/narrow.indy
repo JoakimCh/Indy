@@ -90,8 +90,38 @@ fn Env.mark_copy(self, stmts: List[Node], i: i32, name: string, t: Type)
       self.types[x] = inner
   # First the copies of the copy.
   self.mark_copies(after, s.name, t)
+  self.add_fellows(after, tested)
   s.implicit = not after.any(fn(x) => self.maybe_missing(x, s.name, t, tested))
   self.types = before
+
+# mut b = y, further on: in a = b and b = a % b, each is a value if the other
+# is. All of them are taken for one, until what the code gives one says no;
+# tested has the names that are.
+fn Env.add_fellows(self, stmts: List[Node], tested: Set[string])
+  mut fellows = List[(i32, Type)]()
+  for i, s in stmts
+    if is_copy(s) and s.there and (s.needs ?? []).len == 0 and let from = s.a and from.kind == K.Ident and not s.name in tested
+      if let inner = option_arg(self.types.find(from.name), self.ctx)
+        fellows.push((i, inner))
+        tested.add(s.name)
+  let types = self.types
+  while fellows.len > 0
+    let stay = List[(i32, Type)]()
+    self.types = types.copy()
+    for (i, t) in fellows
+      self.types[stmts[i].name] = t
+    for (i, t) in fellows
+      let name = stmts[i].name
+      # A mut t = b on the way from b to a.
+      self.mark_copies(stmts[i + 1..], name, t)
+      if stmts[i + 1..].any(fn(x) => self.maybe_missing(x, name, t, tested))
+        tested.remove(name)
+      else
+        stay.push((i, t))
+    if stay.len == fellows.len
+      break
+    fellows = stay
+  self.types = types
 
 fn Env.mark_inside(self, n: Node, name: string, t: Type)
   for p in parts(n)

@@ -2684,18 +2684,6 @@ fn f(ys: List[i32?]) -> i32
   s
 fn main()
   print(f([Some(1), null]))
-=== 9:5: operator - type mismatch: i32? and i32?. It might be missing: x ?? other gives another value then, and if let takes it out
-fn f(x: i32?, y: i32?) -> i32
-  if x == null or y == null
-    return 0
-  mut a = x
-  mut b = y
-  let t = a
-  a = b
-  b = t
-  a - b
-fn main()
-  print(f(1, 2))
 === 4:11: 'P' is a type, not a value; P(...) makes one
 struct P
   x: i32 = 0
@@ -2717,3 +2705,11 @@ enum E
 fn main()
   let p = E
   print(p)
+=== 3:22: a + b ?? c is (a + b) ?? c, and it is b that may be missing: write a + (b ?? c)
+fn main()
+  let a: i32? = null
+  print([1, 2].len + a ?? 0)
+=== 3:17: a + b ?? c is (a + b) ?? c, and it is b that may be missing: write a + (b ?? c)
+fn main()
+  let name: string? = "Ann"
+  print("hi " + name ?? "you")

@@ -1243,13 +1243,13 @@ From tightest (happens first) to loosest:
 | 7 | `&` |
 | 8 | `^` |
 | 9 | `\|` |
-| 10 | `== != < > <= >=`, `in`, `not in`, `is`, `is not` |
-| 11 | `not` |
-| 12 | `and` |
-| 13 | `or` |
-| 14 | `??` |
+| 10 | `??` |
+| 11 | `== != < > <= >=`, `in`, `not in`, `is`, `is not` |
+| 12 | `not` |
+| 13 | `and` |
+| 14 | `or` |
 
-So `1 & 1 == 1` means `(1 & 1) == 1`, `2 << 1 + 1` means `2 << (1 + 1)`, and `not a == b` means `not (a == b)`, as in Python. Comparisons do not chain: write `a < b and b < c`. When you are unsure, add parentheses.
+So `1 & 1 == 1` means `(1 & 1) == 1`, `2 << 1 + 1` means `2 << (1 + 1)`, `n < best ?? 0` means `n < (best ?? 0)`, and `not a == b` means `not (a == b)`, as in Python. Comparisons do not chain: write `a < b and b < c`. When you are unsure, add parentheses.
 
 ### Bits
 
@@ -2784,6 +2784,8 @@ Some code compiles but is likely a mistake. The compiler says so and makes the m
 | the function 'area' is never used | Nothing in the file uses a function, struct, enum, type, const, variable or import, and it is not `pub` or `export`. |
 | this is 1000000000000, which no i32 holds | `1000000 * 1000000` on written `i32` numbers wraps around. Write `i64(1000000) * 1000000`, or give the `let` the type `i64`. |
 | i32 has 32 bits, so this shifts by 8 | `1 << 40` wraps the count around. Shift an `i64`: `i64(1) << 40`. |
+| x ?? 0 + n is x ?? (0 + n) | `m.find(k) ?? 0 + 1` adds the 1 to the 0 alone. Write `(m.find(k) ?? 0) + 1`. |
+| 9 / 5 of whole numbers is 1 | `/` on two `i32` drops the rest. Write `9.0 / 5.0`, or `c * 9 / 5`. |
 | ^ is exclusive or | `2 ^ 3` is `1`. A power is `2 ** 3`. |
 | this puts the character's number in the text | `text + s[i]` adds `97`, not `a`. Write `chr(s[i])`, or `"\{s[i]}"` for the number on purpose. |
 | no Node can be made | A struct whose field needs another of the same struct first. Write `next: Node?`. |

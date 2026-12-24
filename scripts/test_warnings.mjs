@@ -349,6 +349,27 @@ let g = 65536 * 65536
 fn main()
   print((A, D, E, F, T[0], g))
 `, [[1, /this is 4294967296/], [3, /shifts by 8/], [5, /this is 4294967296/], [6, /this is 4294967296/]]);
+warns("a sum after ??", `fn main()
+  let m = Map[string, i32]()
+  let n = 3
+  m["a"] = m.find("a") ?? 0 + 1
+  m["b"] = m.find("a") ?? 0 - n
+  m["c"] = (m.find("a") ?? 0) + 1
+  m["d"] = m.find("a") ?? n + 1
+  m["e"] = m.find("a") ?? 10 - n
+  let s: string? = null
+  print(s ?? "" + "x")
+  print(m)
+`, [[4, /x \?\? 0 \+ n is x \?\? \(0 \+ n\)/], [5, /0 - n/], [10, /gets nothing added/]]);
+warns("a division of written whole numbers", `const HALF = 1 / 2
+const DOZENS = 144 / 12
+fn main()
+  let c = 100
+  print(c * (9 / 5) + HALF + DOZENS)
+  print(c * 9 / 5)
+  print(1.0 / 2.0)
+  print(8 / 2)
+`, [[1, /1 \/ 2 of whole numbers is 0, without the rest; 1.0 \/ 2.0 is 0.500/], [5, /9 \/ 5 of whole numbers is 1/]]);
 warns("^ for a power", `fn main()
   let a = 10 ^ 3
   print(a ^ 3)

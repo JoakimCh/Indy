@@ -3,7 +3,7 @@
 # becomes Some(x), a ?? b becomes a match, x in [..] becomes comparisons,
 # a == b on a struct with eq becomes a.eq(b)).
 import ast
-from const_fold import overflow, far_shift
+from const_fold import overflow, far_shift, whole_part
 from ast import Span, span_line, span_col, is_number_type
 from types import *
 from tables import StructInfo, FieldInfo, VariantInfo
@@ -2099,10 +2099,29 @@ fn Env.check_unary(self, expr: Node, expected: Type?) -> Type
 fn one_char(e: Node) -> bool
   e.kind == K.StringLit and e.list.len == 1 and e.list[0].kind == K.Text and e.list[0].text.chars().len == 1
 
+# m.find(k) ?? 0 + 1, which is 1 for a k that is not there, and what m has for
+# one that is: the 1 is added to the 0 alone.
+fn warn_of_added_default(e: Node, ctx: Ctx)
+  if e.kind != K.Binary or e.op not in ["+", "-"]
+    return
+  let a = e.left()
+  let empty = (a.kind == K.IntLit and a.op != "'" and a.raw == 0) or (a.kind == K.FloatLit and a.num == 0.0) or (a.kind == K.StringLit and a.list.all(fn(p) => p.kind == K.Text and p.text.len == 0))
+  if empty
+    ctx.warn("x ?? 0 \{e.op} n is x ?? (0 \{e.op} n), so a value that is there gets nothing added: write (x ?? 0) \{e.op} n", span_or(e.span, a.span))
+
+fn Env.gives_optional(self, e: Node) -> bool
+  let Ok(t) = attempt(fn() => self.type_of(clone_tree(e))) else return false
+  option_arg(t, self.ctx) != null or is_nullable(t)
+
 fn Env.check_binary(self, expr: Node, expected: Type?) -> Type
   let ctx = self.ctx
   let op = expr.op
   if op == "??"
+    let sum = expr.left()
+    # n + maybe ?? 0, where maybe is a T? and the sum is none.
+    if sum.kind == K.Binary and sum.op != "??" and self.gives_optional(sum.right()) and not self.gives_optional(sum)
+      err("a \{sum.op} b ?? c is (a \{sum.op} b) ?? c, and it is b that may be missing: write a \{sum.op} (b ?? c)", span_or(sum.right().span, expr.span))
+    warn_of_added_default(expr.right(), ctx)
     let left_type = self.type_of(expr.left())
     let of_result = result_arg(left_type, ctx)
     let tag = if of_result != null then "Ok" else "Some"
@@ -2251,6 +2270,13 @@ pub fn Env.warn_of_overflow(self, expr: Node)
   let exact = self.exact_value(expr) else return
   if exact != i64(i32(exact))
     self.ctx.warn(overflow(exact), expr.span)
+
+# 1 / 2, which is 0.
+pub fn warn_of_lost_part(expr: Node, ctx: Ctx)
+  let a = expr.left()
+  let b = expr.right()
+  if a.kind == K.IntLit and b.kind == K.IntLit and b.raw > 0 and a.raw > 0 and a.raw % b.raw != 0
+    ctx.warn(whole_part(a.raw, b.raw), expr.span)
 
 # n << 40 on an i32, which shifts by 8.
 pub fn warn_of_far_shift(count: Node, t: Type, ctx: Ctx)

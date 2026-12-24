@@ -1,0 +1,31 @@
+# a ?? b goes before comparisons, not, and, or; and after sums and bits.
+fn first_even(xs: List[i32]) -> i32? => xs.find(fn(x) => x % 2 == 0)
+
+fn least(xs: List[i32]) -> i32?
+  mut best: i32? = null
+  for x in xs
+    if best == null or x < best ?? 0
+      best = x
+  best
+
+fn half(n: i32) -> Result[i32, string] => if n % 2 == 0 then Ok(n / 2) else Err("odd")
+
+fn check(n: i32) -> bool
+  let h = half(n) ?? return false
+  h > 2 and half(h) ?? -1 != -1
+
+fn main()
+  let a: i32? = null
+  let b: bool? = true
+  let xs: List[i32]? = [1, 2]
+  print(3 < a ?? 5)
+  print(a ?? 5 == 5 and b ?? false)
+  print(not b ?? false)
+  print(1 in xs ?? [])
+  print(a ?? 4 | 3)
+  print(a ?? 2 * 3)
+  print(b ?? false or true)
+  print(a ?? first_even([3, 4]) ?? 9)
+  print(if first_even([1]) ?? 0 > 0 then "even" else "none")
+  print([least([3, 1, 2]), least([])])
+  print([check(8), check(6), check(7)])

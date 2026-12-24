@@ -1,6 +1,6 @@
 # Wasm for expressions: values, operators, calls, lambdas, and the labels
 # that branches count.
-from check_expr import warn_of_far_shift
+from check_expr import warn_of_lost_part, warn_of_far_shift
 from ast import Span
 from types import *
 from ir import Ins
@@ -911,6 +911,8 @@ fn emit_binary(expr: Node, t: Type, env: Env, st: St, expected: Type?)
   let rt = sides.right
   if lt == Type.I32 and op in ["+", "-", "*"]
     env.warn_of_overflow(expr)
+  if op == "/" and is_int(lt)
+    warn_of_lost_part(expr, ctx)
   if op in ["<<", ">>", ">>>"]
     warn_of_far_shift(right, lt, ctx)
   if tools.optimize and is_int(lt) and emit_idiom(expr, lt, env, st)
