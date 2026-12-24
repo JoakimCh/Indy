@@ -752,7 +752,7 @@ fn emit_let(stmt: Node, st: St, cx: Cx)
   let init_t = st.ty(init, annotation)
   let t = annotation ?? init_t
   if ctx.notes != null
-    ctx.note(Note(stmt.span2, name, ty: type_name(t), role: if stmt.ty == null then "let" else "typed"))
+    ctx.note(Note(stmt.span2, if name.starts_with("$_") then "_" else name, ty: type_name(t), role: if stmt.ty == null then "let" else "typed"))
   if init_t == Type.Void
     err("initializer must produce a value\{no_value_hint(init)}", init.span)
   if stmt.ty != null and not is_assignable(init_t, t)
@@ -854,6 +854,8 @@ fn emit_assign(stmt: Node, st: St, cx: Cx)
     let name = target.name
     if env.lookup(name) is Const
       err("cannot assign to const '\{name}'", stmt.span)
+    if name == "_"
+      err("to leave a value unused, write let _ = value", stmt.span)
     let Some(t) = env.types.find(name) else return err(undeclared(name, env), stmt.span)
     if not (st.mutable_locals.find(name) ?? false)
       err(not_mutable(name, st), target.span)

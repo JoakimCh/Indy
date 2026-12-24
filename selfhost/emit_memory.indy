@@ -134,7 +134,11 @@ pub fn emit_slice_range(expr: Node, t: Type, env: Env, st: St)
   body.set(slice)
   emit_expr(expr.b.unwrap(), env, st)
   body.set(start)
-  emit_expr(expr.c.unwrap(), env, st)
+  if let e = expr.c
+    emit_expr(e, env, st)
+  else
+    body.get(slice)
+    emit_slice_length_to(body)
   body.set(end)
   body.get(start)
   body.get(end)

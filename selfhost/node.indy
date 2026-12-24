@@ -622,7 +622,8 @@ pub fn stmt_node(st: Stmt) -> Node
   match st
     Let(name, names, ty, init, mutable, name_span, loop_tuple, s)
       let n = make(K.Let, s)
-      n.name = name ?? ""
+      # _ is no name: two of them in a block are two values nobody wants.
+      n.name = if name == "_" then "$_\{n.id}" else name ?? ""
       n.names = names
       n.ty = ty
       n.a = expr_node(init)

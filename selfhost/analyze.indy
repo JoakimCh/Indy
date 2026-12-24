@@ -997,7 +997,7 @@ fn Analysis.add_function(self, f: FnDef)
   let names = Set[string]()
   let params = List[ParamInfo]()
   for p in f.params
-    if not names.add(p.name)
+    if not names.add(p.name) and p.name != "_"
       self.fail("duplicate parameter '\{p.name}'", p.span)
     let t = if let written = p.ty then self.tables.resolve(written, mod_name, null) else Type.I32
     if p.mutable and t is Tuple

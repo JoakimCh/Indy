@@ -1,0 +1,30 @@
+# A memory slice can leave out a bound, as an array can.
+memory 1..2
+memory scratch 1
+
+mut calls = 0
+
+fn three() -> i32
+  calls += 1
+  3
+
+fn show(s: slice_i32) -> string
+  mut out = ""
+  for x in s
+    out += " \{x}"
+  "\{s.len}:\{out}"
+
+fn main()
+  assert(arena_init(1))
+  let s = arena_i32(5)
+  for i in 0..s.len
+    s[i] = i * 10
+  print("\{show(s[3..])}, \{show(s[..2])}, \{show(s[1..=2])}, \{show(s[..])}, \{show(s[..=0])}")
+  print("\{show(s[5..])} \{show(s[1..][1..][..1])} \{show(s[three()..])} \{calls}")
+  # It is the same memory.
+  s[4..][0] = 7
+  print("\{s[4]} \{s[4..].offset - s.offset}")
+  let far = scratch.slice_u8(8, 4)
+  far[2..][0] = 300
+  print("\{far[2]} \{far[1..].len}")
+  print(catch_panic(fn() => s[6..].len))

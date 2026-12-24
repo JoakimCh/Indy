@@ -1009,9 +1009,6 @@ fn Env.check_expression(self, expr: Node, expected: Type?) -> Type
         _ => false
       if not sliceable
         err("range slicing works on a string, array, List, slice_f32, or slice_f64", expr.span)
-      let is_array = object is Array
-      if expr.c == null and not is_array
-        err("this slice needs an end: s[a..b]", expr.span)
       for bound in [expr.b, expr.c]
         let b = bound else continue
         let t = self.type_of(b)
@@ -1098,6 +1095,8 @@ pub fn no_field(name: string, t: Type, ctx: Ctx) -> string
 
 fn Env.check_ident(self, expr: Node, expected: Type?) -> Type
   let ctx = self.ctx
+  if expr.name == "_"
+    err("_ stands for a value that is not wanted, so it cannot be read; give the value a name", expr.span)
   let hit = self.lookup(expr.name)
   if expr.type_args != null and (hit is Const or hit is Var or hit is Local)
     err("'\{expr.name}' is a value, so no type can follow it in [ ]", expr.span)

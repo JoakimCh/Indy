@@ -2210,3 +2210,15 @@ fn main()
 import math
 fn main()
   print(math.sqrt(2.0))
+=== 3:9: _ stands for a value that is not wanted, so it cannot be read; give the value a name
+fn main()
+  let _ = 5
+  print(_)
+=== 4:3: to leave a value unused, write let _ = value
+fn f() -> i32 => 1
+
+fn main()
+  _ = f()
+=== 2:16: ..= includes the end, so it needs one; up to the last is a..
+fn main()
+  print("abc"[1..=])

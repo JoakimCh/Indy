@@ -2414,7 +2414,7 @@ for i, sample in window
   print("sample \{i}: \{sample}")
 ```
 
-`samples[start..end]` returns an alias of the elements from `start` up to but excluding `end`. Both bounds are required, and each is evaluated once. Both must be `i32` values satisfying `0 <= start <= end <= samples.len`. Equal bounds give an empty slice. Invalid bounds panic (`slice range 1..9 is outside 0..4`). The result shares storage with the original slice and its indices start at zero.
+`samples[start..end]` returns an alias of the elements from `start` up to but excluding `end`. `samples[start..]`, `samples[..end]` and `samples[start..=last]` work as they do on an array. The bounds are `i32` values satisfying `0 <= start <= end <= samples.len`, and each is evaluated once. Equal bounds give an empty slice. Invalid bounds panic (`slice range 1..9 is outside 0..4`). The result shares storage with the original slice and its indices start at zero.
 
 `samples.sub(start, length)` is the same kind of view, by start and length. It returns an empty slice instead of panicking when the range does not fit, so it suits ranges computed at run time:
 

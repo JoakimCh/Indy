@@ -1,0 +1,32 @@
+# _ is no name: any number of values can be left unused in one place.
+mut calls = 0
+
+fn next() -> i32
+  calls += 1
+  calls
+
+struct Point
+  x: i32
+
+fn Point.g(self, _: i32, _: string) -> i32 => self.x
+
+fn first(a: i32, _: i32, _: i32) -> i32
+  let _ = a
+  a
+
+fn main()
+  let _ = next()
+  let _ = "text"
+  let _: Point = Point(next())
+  let _ = (1, next())
+  let _ = fn(x: i32) => x
+  mut _ = next()
+  let (_, _) = (next(), 2)
+  mut a = 0
+  (a, _) = (next(), 5)
+  let pick: fn(i32, i32) -> i32 = fn(_, _) => 8
+  print("\{calls} \{a} \{pick(1, 2)} \{Point(3).g(1, "a")} \{first(4, 5, 6)}")
+  for _ in 0..2
+    for _ in 0..2
+      let _ = next()
+  print(calls)
