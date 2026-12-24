@@ -3,9 +3,11 @@
 # whether `mut m = n` makes m a T? too. flow.indy follows the code to see
 # where n is there.
 from node import Node, K, clone_tree
-from check import option_arg
+from check import option_arg, find_method
+from check_match import item_type
 from flow import mark_known, fills_in
-from ctx import Ctx, Env, attempt, err
+from ctx import Ctx, Env, CheckError, attempt, err
+from builtins import FuncInfo
 from types import Type, type_equals
 
 # Finds the names in a body that a lambda kept in a variable, a field or a
@@ -117,6 +119,13 @@ fn Env.maybe_missing(self, n: Node, m: string, t: Type, tested: Set[string]) -> 
           return true
     elif target.kind == K.Ident and target.name == m
       return self.gives_missing(value, -1, t) or self.maybe_missing(value, m, t, tested)
+  if n.kind == K.For
+    let outside = self.types
+    self.types = outside.copy()
+    self.declare_loop(n)
+    let found = self.maybe_missing(n.a.unwrap(), m, t, tested) or self.maybe_missing(n.b.unwrap(), m, t, tested)
+    self.types = outside
+    return found
   for p in parts(n)
     # f(mut m) keeps m a value when the call takes one.
     if p.kind == K.MutArg and p.target().kind == K.Ident and p.target().name == m
@@ -136,7 +145,7 @@ fn Env.maybe_missing(self, n: Node, m: string, t: Type, tested: Set[string]) -> 
 # Gives the names of a let their types, before the code around it is checked.
 # One whose type cannot be told yet has none.
 fn Env.declare_early(self, n: Node)
-  let given = attempt(fn() => if let ty = n.ty then self.ctx.resolve(ty) else self.type_of(clone_tree(n.init())))
+  let given = if let ty = n.ty then attempt(fn() => self.ctx.resolve(ty)) else self.type_ahead(n.init())
   if let names = n.names
     for i, name in names
       self.types.remove(name)
@@ -147,6 +156,39 @@ fn Env.declare_early(self, n: Node)
     if let Ok(t) = given
       self.types[n.name] = t
 
+# Gives a loop's own names their types, where they can be told.
+fn Env.declare_loop(self, n: Node)
+  let header = n.a.unwrap()
+  self.types.remove(n.name)
+  if header.text.len > 0
+    self.types[header.text] = Type.I32
+  let Ok(from) = self.type_ahead(header.a.unwrap()) else return
+  if header.kind == K.RangeHeader
+    self.types[n.name] = from
+    if from == Type.I32 and let Ok(to) = self.type_ahead(header.b.unwrap())
+      self.types[n.name] = to
+  elif from == Type.Str
+    self.types[n.name] = Type.I32
+  elif let element = item_type(from, self.ctx)
+    self.types[n.name] = element
+
+# The type of a value further on. One that uses a name not known yet, such as
+# look(i) with the i of a loop, has none, but a call has what it gives.
+fn Env.type_ahead(self, value: Node) -> Result[Type, CheckError]
+  let known = attempt(fn() => self.type_of(clone_tree(value)))
+  if value.kind == K.Call and known.is_err()
+    let callee = value.callee()
+    mut called: FuncInfo? = null
+    if callee.kind == K.Ident and let Func(f) = self.lookup(callee.name)
+      called = f
+    elif callee.kind == K.Member and callee.object().kind == K.Ident and let m = self.module_named(callee.object().name)
+      called = m.funcs.find(callee.name)
+    elif callee.kind == K.Member and let Ok(t) = self.type_ahead(callee.object())
+      called = find_method(t, callee.name, self.ctx, callee.span)
+    if let f = called and not f.generic and let ret = f.ret
+      return Ok(ret)
+  known
+
 # Whether a value, or its part at when it is a tuple, is a T? and not a T.
 # Where it cannot be told, since the value uses a name declared further on,
 # it is taken for a T, unless it has a null.
@@ -155,7 +197,7 @@ fn Env.gives_missing(self, value: Node, at: i32, t: Type) -> bool
     return self.gives_missing(value.list[at], -1, t)
   if is_null(value)
     return true
-  let Ok(whole) = attempt(fn() => self.type_of(clone_tree(value))) else return has_null(value)
+  let Ok(whole) = self.type_ahead(value) else return has_null(value)
   let given = if at < 0 then whole else (if let Tuple(parts) = whole and at < parts.len then parts[at] else Type.Void)
   if let inner = option_arg(given, self.ctx) then type_equals(inner, t) else false
 

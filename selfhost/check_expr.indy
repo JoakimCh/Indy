@@ -420,7 +420,7 @@ fn pair_value_hint(e: Node, given, pair: Type, ctx: Ctx) -> string
 
 # How to make the two sides of x * y one type: 3 beside an f64 is 3.0.
 fn mixed(expr: Node, lt, rt: Type, ctx: Ctx) -> string
-  if is_numeric(lt) and is_numeric(rt) then pair_hint(expr.left(), lt, expr.right(), rt, ctx) else mix_hint(lt, rt)
+  if is_numeric(lt) and is_numeric(rt) then pair_hint(expr.left(), lt, expr.right(), rt, ctx) elif type_equals(lt, rt) then missing_hint(lt) else mix_hint(lt, rt)
 
 # For a name used alone: the enum variants it could be, written in full.
 fn variant_hint(name: string, ctx: Ctx) -> string

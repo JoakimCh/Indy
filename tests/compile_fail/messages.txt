@@ -2642,3 +2642,57 @@ fn main()
 fn main()
   let xs = [i32](3)
   print(xs)
+=== 5:5: operator + type mismatch: i32? and i32. It might be missing: x ?? other gives another value then, and if let takes it out
+fn f(x: i32?, how: i32) -> i32
+  if x == null
+    if how == 0
+      return -1
+  x + 1
+fn main()
+  print(f(1, 0))
+=== 7:5: operator + type mismatch: i32? and i32. It might be missing: x ?? other gives another value then, and if let takes it out
+fn f(x: i32?, how: i32) -> i32
+  if x == null
+    if how == 0
+      return -1
+    else
+      print("on")
+  x + 1
+fn main()
+  print(f(1, 0))
+=== 6:7: += type mismatch: i32 and i32?. It might be missing: x ?? other gives another value then, and if let takes it out
+fn f() -> i32
+  mut a: i32? = 1
+  mut s = 0
+  if a != null
+    for i in 0..4
+      s += a
+      a = null
+  s
+fn main()
+  print(f())
+=== 7:5: += type mismatch: i32 and i32?. It might be missing: x ?? other gives another value then, and if let takes it out
+fn f(ys: List[i32?]) -> i32
+  mut a: i32? = 1
+  if a == null
+    return 0
+  mut s = 0
+  for y in ys
+    s += a
+    let b = y
+    a = b
+  s
+fn main()
+  print(f([Some(1), null]))
+=== 9:5: operator - type mismatch: i32? and i32?. It might be missing: x ?? other gives another value then, and if let takes it out
+fn f(x: i32?, y: i32?) -> i32
+  if x == null or y == null
+    return 0
+  mut a = x
+  mut b = y
+  let t = a
+  a = b
+  b = t
+  a - b
+fn main()
+  print(f(1, 2))

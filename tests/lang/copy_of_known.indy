@@ -1,0 +1,112 @@
+# mut m = x, where x is known to be there: whether m may be null is told by
+# what the code after it does with m.
+struct Finder
+  least: i32
+
+fn Finder.look(self, n: i32) -> i32?
+  if n > self.least then Some(n * 10) else null
+
+fn look(n: i32) -> i32?
+  if n > 1 then Some(n * 10) else null
+
+fn two(n: i32) -> (i32, string?)
+  (n, if n > 1 then Some("b") else null)
+
+fn by_call(x: i32?) -> string
+  if x == null
+    return "none"
+  mut m = x
+  for i in 0..3
+    m = look(i)
+  "\{m}"
+
+fn by_method(x: i32?) -> string
+  if x == null
+    return "none"
+  mut m = x
+  let finder = Finder(5)
+  for i in 0..3
+    m = finder.look(i)
+  "\{m}"
+
+fn by_tuple(x: string?) -> string
+  if x == null
+    return "none"
+  mut m = x
+  for i in 0..3
+    let (k, v) = two(i)
+    m = v
+    if k == 0
+      print(m)
+  "\{m}"
+
+fn by_null_in_tuple(x: string?) -> string
+  if x == null
+    return "none"
+  mut m = x
+  mut k = 0
+  (k, m) = (1, null)
+  "\{k} \{m}"
+
+fn by_element(x: i32?, ys: List[i32?]) -> i32
+  if x == null
+    return 0
+  mut m = x
+  for y in ys
+    m = y
+  m ?? -5
+
+fn null_first(x: i32?) -> i32
+  if null == x
+    return -1
+  mut m = x
+  mut n = 0
+  while null != m
+    n += 1
+    if n > 2
+      m = null
+  n
+
+fn stays(x: i32?) -> i32
+  if x == null
+    return 0
+  mut m = x
+  for i in 0..3
+    m = m * 2 + i
+  m
+
+fn by_loop_names(x: i32?, ys: List[i32], t: string) -> string
+  if x == null
+    return "none"
+  mut m = x
+  for y in ys
+    m = if y > 1 then look(y) else null
+  mut k = x
+  for i, y in ys
+    let z = i + y
+    k = look(z)
+  mut c = x
+  for u in t
+    c = look(u)
+  "\{m} \{k} \{c}"
+
+fn every_way_out(x: i32?, how: i32) -> i32
+  if x == null
+    if how == 0
+      return -1
+    elif how == 1
+      return -2
+    else
+      panic("no such way")
+  x + 1
+
+fn main()
+  print([by_call(1), by_call(null)])
+  print(by_method(1))
+  print(by_tuple("a"))
+  print(by_null_in_tuple("a"))
+  print(by_element(1, [Some(2), null]))
+  print([null_first(5), null_first(null)])
+  print(stays(4))
+  print(by_loop_names(1, [5, 1], "a"))
+  print([every_way_out(1, 0), every_way_out(null, 0), every_way_out(null, 1)])
