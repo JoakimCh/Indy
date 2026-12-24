@@ -423,7 +423,7 @@ print(nested.0.1)                  # 2
 
 `==` and `!=` compare two tuples value by value, and `<`, `<=`, `>` and `>=` order them by their first values, then the next, as a dictionary orders words; each value must have an order of its own. `hash` mixes a tuple's values, so a tuple of keys is itself a key. Tuples of up to eight values compare and hash whole.
 
-A tuple in a local, a parameter or a result costs nothing more than its values: each value is a local or a Wasm parameter of its own, and a function returns them all at once (WebAssembly multi-value). Where Wasm holds one value (a field, an element, a global, a value of another tuple) the tuple is a small struct that never changes, made when it is stored. A tuple local's values can change (`t.0 = 5`); a tuple in a field or a `List` is replaced whole (`e.ends = (4, 5)`). A `mut` parameter cannot be a tuple, and neither can a parameter of a function JavaScript calls. JavaScript receives a returned tuple as an array.
+A tuple in a local, a parameter or a result costs nothing more than its values: each value is a local or a Wasm parameter of its own, and a function returns them all at once (WebAssembly multi-value). Where Wasm holds one value (a field, an element, a global, a value of another tuple) the tuple is a small struct that never changes, made when it is stored. A tuple's values can change where it is kept: `t.0 = 5` in a `mut` local, `e.ends.1 += 2` in a field, `xs[i].0 = 3` in a `List`. In a field or a `List` that stores a new tuple, so another name for the old one keeps what it had. A `mut` parameter cannot be a tuple, and neither can a parameter of a function JavaScript calls. JavaScript receives a returned tuple as an array.
 
 ### Functions as values
 

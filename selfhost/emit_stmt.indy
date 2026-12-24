@@ -337,7 +337,11 @@ pub fn emit_index_update(stmt: Node, obj_t: Type, env: Env, st: St)
   let key = hold(target.index(), kt, env, st)
   let current = become_method_call(make(K.Call, stmt.span), object, "get", [key])
   let op = if stmt.op == "++" then "+" elif stmt.op == "--" then "-" else stmt.op[0..stmt.op.len - 1]
-  let value = if stmt.op in ["++", "--"] then int_lit(1, stmt.span) else stmt.b.unwrap()
+  let steps = stmt.op in ["++", "--"]
+  let item: Type? = if steps then env.type_of(current) else null
+  if let it = item and not is_numeric(it)
+    err("\{stmt.op} expects a number, got \{type_name(it)}", stmt.span)
+  let value = if not steps then stmt.b.unwrap() elif item in [Some(Type.F32), Some(Type.F64)] then one_point(stmt.span) else int_lit(1, stmt.span)
   let update = make(K.Binary, stmt.span)
   update.op = op
   update.a = current
@@ -347,6 +351,11 @@ pub fn emit_index_update(stmt: Node, obj_t: Type, env: Env, st: St)
   emit_expr(call, env, st)
   if t != Type.Void
     st.body.op("drop")
+
+fn one_point(span: Span) -> Node
+  let n = make(K.FloatLit, span)
+  n.num = 1.0
+  n
 
 fn hold(expr: Node, t: Type, env: Env, st: St) -> Node
   let name = "$at\{st.locals.len}"
@@ -358,6 +367,71 @@ fn hold(expr: Node, t: Type, env: Env, st: St) -> Node
   n.name = name
   n
 
+# Whether target is a value of a tuple that is held whole: d.at.0 for a
+# field at, xs[i].0, or t.0.1. In a local, each value of a tuple is a local.
+fn in_whole_tuple(target: Node, env: Env) -> bool
+  if target.kind != K.Member or not all_digits(target.name)
+    return false
+  let object = target.object()
+  (object.kind != K.Ident or not env.types.has(object.name)) and place_type(object, env) is Tuple
+
+# The type of what a place holds. Asking for the type of xs[i] makes it the
+# call that reads it, which is no place to store into, so a copy is asked.
+fn place_type(place: Node, env: Env) -> Type => env.type_of(clone_tree(place))
+
+# d.at.1 = v is d.at = (d.at.0, v): a tuple in a field never changes itself.
+fn set_in_tuple(target: Node, value: Node, st: St, cx: Cx)
+  let env = st.env
+  let place = held_place(target.object(), env, st)
+  let ty = place_type(place, env)
+  let Tuple(es) = ty else return
+  let changed = target.name.parse_i32().unwrap_or(es.len)
+  if changed >= es.len
+    err("a \{type_name(ty)} has fields .0 to .\{es.len - 1}", target.span)
+  let given = st.ty(value, es[changed])
+  type_mismatch(value, given, es[changed], value.span, "'.\{target.name}'", st.ctx)
+  # Before the others are read, since it may change them.
+  let held = hold(value, es[changed], env, st)
+  let whole = make(K.TupleLit, target.span)
+  for i in 0..es.len
+    let part = make(K.Member, target.span)
+    part.a = clone_tree(place)
+    part.name = str(i)
+    whole.list.push(if i == changed then held else part)
+  let set = make(K.Assign, target.span)
+  set.a = place
+  set.b = whole
+  emit_assign(set, st, cx)
+
+# d.at.1 += v: the value is updated in a local, and put back.
+fn update_in_tuple(stmt: Node, st: St, cx: Cx)
+  let env = st.env
+  let place = held_place(stmt.target(), env, st)
+  let local = hold(clone_tree(place), place_type(place, env), env, st)
+  st.mutable_locals[local.name] = true
+  let update = shallow_copy(stmt)
+  update.a = local
+  emit_update(update, env, st)
+  set_in_tuple(clone_tree(place), clone_tree(local), st, cx)
+
+# The place a target names, with what it is in and its index worked out.
+fn held_place(target: Node, env: Env, st: St) -> Node
+  env.subscript_as_index(target)
+  let place = shallow_copy(target)
+  if target.kind in [K.Member, K.Index]
+    let object = target.object()
+    # Not a module's variable, mod.x, whose object is no value.
+    if target.kind == K.Index or env.types.has(object.name) or object.kind != K.Ident
+      let t = place_type(object, env)
+      # A tuple is changed where it is: t.0 in t, and p.at.0 in p.
+      place.a = if t is Tuple then held_place(object, env, st) else hold(object, t, env, st)
+  if target.kind == K.Index
+    let getter = index_method(env.type_of(target.object()), "get", env.ctx)
+    let key: Type? = if let g = getter and g.params.len > 1 then g.params[1].ty else null
+    place.b = hold(target.index(), env.type_of(target.index(), key ?? Type.I32), env, st)
+  place.id = make(K.Missing, 0).id
+  place
+
 # a += b on a struct or a vector is a = a + b, with the place a names worked out once.
 fn update_own(stmt: Node, st: St, cx: Cx) -> bool
   let env = st.env
@@ -366,17 +440,10 @@ fn update_own(stmt: Node, st: St, cx: Cx) -> bool
     return false
   if target.kind == K.Index and kind_name(env.type_of(target.object())) == "struct"
     return false
-  let t = env.type_of(target)
+  let t = place_type(target, env)
   if stmt.op not in ["??=", "**="] and not is_vector(t) and (kind_name(t) != "struct" or stmt.op in ["&=", "|=", "^="])
     return false
-  let place = shallow_copy(target)
-  if target.kind in [K.Member, K.Index]
-    # Not a module's variable, mod.x, whose object is no value.
-    if target.kind == K.Index or env.types.has(target.object().name) or target.object().kind != K.Ident
-      place.a = hold(target.object(), env.type_of(target.object()), env, st)
-  if target.kind == K.Index
-    place.b = hold(target.index(), env.type_of(target.index(), Type.I32), env, st)
-  place.id = make(K.Missing, 0).id
+  let place = held_place(target, env, st)
   let value = make(K.Binary, stmt.span)
   value.op = stmt.op[0..stmt.op.len - 1]
   value.a = place
@@ -488,7 +555,11 @@ fn emit_stmt_code(stmt: Node, st: St, cx: Cx) -> bool
         set.b = value
         emit_assign(set, st, cx)
         return false
-      if not update_own(stmt, st, cx)
+      if update_own(stmt, st, cx)
+        pass
+      elif in_whole_tuple(stmt.target(), env)
+        update_in_tuple(stmt, st, cx)
+      else
         emit_update(stmt, env, st)
     Assign => emit_assign(stmt, st, cx)
     Return
@@ -753,6 +824,9 @@ fn emit_assign(stmt: Node, st: St, cx: Cx)
       else
         body.set(base + i)
       return
+  if in_whole_tuple(target, env)
+    set_in_tuple(target, value, st, cx)
+    return
   env.subscript_as_index(target)
   if env.global_target(target)
     let rec = env.assignable_var(target, st.self_name.starts_with("$init."))
