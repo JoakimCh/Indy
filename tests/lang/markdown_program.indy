@@ -1,0 +1,61 @@
+# Markdown to HTML, with a function that shares what is around it.
+fn inline_md(s: string) -> string
+  mut out = "", i = 0
+  while i < s.len
+    let rest = s[i..]
+    if rest.starts_with("**")
+      let end = rest[2..].find("**")
+      if end >= 0
+        out += "<b>\{inline_md(rest[2..end + 2])}</b>"
+        i += end + 4
+        continue
+    if rest.starts_with("`")
+      let end = rest[1..].find("`")
+      if end >= 0
+        out += "<code>\{rest[1..end + 1]}</code>"
+        i += end + 2
+        continue
+    let close = rest.find("](")
+    if s[i] == '[' and close > 0
+      let stop = rest[close..].find(")")
+      if stop > 0
+        out += "<a href='\{rest[close + 2..close + stop]}'>\{inline_md(rest[1..close])}</a>"
+        i += close + stop + 1
+        continue
+    out += match s[i]
+      '<' => "&lt;"
+      '&' => "&amp;"
+      c => chr(c)
+    i += 1
+  out
+fn md(text: string) -> string
+  let out = List[string]()
+  mut in_list = false, para = List[string]()
+  let flush = fn()
+    if para.len > 0
+      out.push("<p>\{inline_md(para.join(" "))}</p>")
+      para = []
+  for line in [..text.split("\n"), ""]
+    let item = line.starts_with("- ")
+    if in_list and not item
+      out.push("</ul>")
+      in_list = false
+    if line.trim() == ""
+      flush()
+    elif line.starts_with("#")
+      flush()
+      mut n = 0
+      while n < line.len and line[n] == '#'
+        n += 1
+      out.push("<h\{n}>\{inline_md(line[n..].trim())}</h\{n}>")
+    elif item
+      flush()
+      if not in_list
+        out.push("<ul>")
+        in_list = true
+      out.push("<li>\{inline_md(line[2..])}</li>")
+    else
+      para.push(line)
+  out.join("\n")
+fn main()
+  print(md("# Hi **you**\n\nSome `code <b>` and\n[a link](http://x.y) & more\n- one\n- two **b\n\n## End"))

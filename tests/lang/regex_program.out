@@ -1,0 +1,9 @@
+a*b aaab true
+a*b aaa false
+(ab|c)+ abcab true
+[a-c]+[^0-9] abcx true
+[a-c]+[^0-9] abc1 false
+h.llo? hell true
+x\.y x.y true
+x\.y xzy false
+(a|b)*abb ababbabb true

@@ -1976,3 +1976,20 @@ const xs = [1, 2, 3]
 xs[0] = 5
 fn main()
   print(xs)
+=== 5:17: field 'next' expects Node, got Node?. Only a type that ends in ? may be null: Node?
+struct Node
+  v: i32
+  next: Node
+fn main()
+  print(Node(1, null))
+=== 3:11: parameter 's' is string, got string?. Only a type that ends in ? may be null: string?
+fn f(s: string) -> i32 => s.len
+fn main()
+  print(f(null))
+=== 2:21: expected an Option or a nullable value for this let to test, got i32; .find(...) gives -1 where there is none, so compare it: >= 0
+fn main()
+  if let at = "a:b".find(":")
+    print(at)
+=== 2:25: ?? needs a value that may be missing on its left, and i32 never is; .find(...) gives -1 where there is none, so compare it: >= 0
+fn main()
+  print("a:b".find(":") ?? 0)

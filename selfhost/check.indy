@@ -945,6 +945,8 @@ pub fn value_hint(e: Node, t, want: Type, ctx: Ctx) -> string
     return if c >= ' ' and c < 127 and not c in ['"', '\\'] then ". A string is in double quotes: \"\{chr(c)}\"" else ". A string is in double quotes, not single ones"
   if e.kind == K.IntLit and e.op == "" and is_float(want)
     return ". Write \{str(e.raw)}.0"
+  if e.kind == K.NullLit
+    return ". Only a type that ends in ? may be null: \{type_name(want)}?"
   # A List[Square] does not become a List[Shape] by itself.
   let element = type_name(want).strip_prefix("List[").strip_suffix("]")
   if type_name(t).starts_with("List[") and type_name(want).starts_with("List[") and let Struct(name) = want

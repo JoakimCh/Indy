@@ -93,6 +93,8 @@ pub fn Env.find_hint(self, e: Node) -> string
     return "; name what a Result holds: let Ok(x) = ... or let Err(e) = ..."
   if e.kind == K.Index and type_name(self.type_of(e.object())).starts_with("Map[")
     return "; .find(key) gives one, and [key] stops the program when the key is missing"
+  if e.kind == K.Call and e.callee().kind == K.Member and e.callee().name in ["find", "find_from", "find_last", "index_of", "find_index"] and self.type_of(e) == Type.I32
+    return "; .\{e.callee().name}(...) gives -1 where there is none, so compare it: >= 0"
   if e.kind != K.Call or e.callee().kind != K.Member or e.callee().name not in ["get", "pop"]
     return ""
   if e.callee().name == "pop"

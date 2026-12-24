@@ -1,0 +1,74 @@
+# A small matcher for regular expressions, with a function for what comes next.
+enum Re
+  Char(i32)
+  Any
+  Set(List[(i32, i32)], bool)
+  Seq(List[Re])
+  Alt(Re, Re)
+  Many(Re, i32)
+struct Parser
+  s: string
+  at: i32
+fn Parser.peek(self) -> i32 => if self.at < self.s.len then self.s[self.at] else -1
+fn Parser.alt(self) -> Re
+  let left = self.seq()
+  if self.peek() == '|'
+    self.at += 1
+    return Re.Alt(left, self.alt())
+  left
+fn Parser.seq(self) -> Re
+  let out = List[Re]()
+  while self.peek() != -1 and self.peek() != '|' and self.peek() != ')'
+    mut one = self.atom()
+    while true
+      match self.peek()
+        '*' => one = Re.Many(one, 0)
+        '+' => one = Re.Many(one, 1)
+        '?' => one = Re.Alt(one, Re.Seq([]))
+        _ => break
+      self.at += 1
+    out.push(one)
+  Re.Seq(out)
+fn Parser.atom(self) -> Re
+  let c = self.peek()
+  self.at += 1
+  match c
+    '.' => Re.Any
+    '('
+      let e = self.alt()
+      self.at += 1
+      e
+    '['
+      let ranges = List[(i32, i32)]()
+      let not_in = self.peek() == '^'
+      if not_in
+        self.at += 1
+      while self.peek() != ']'
+        let lo = self.peek()
+        self.at += 1
+        if self.peek() == '-'
+          self.at += 1
+          ranges.push((lo, self.peek()))
+          self.at += 1
+        else
+          ranges.push((lo, lo))
+      self.at += 1
+      Re.Set(ranges, not_in)
+    '\\'
+      self.at += 1
+      Re.Char(self.s[self.at - 1])
+    _ => Re.Char(c)
+fn Re.run(self, s: string, at: i32, then: fn(i32) -> bool) -> bool
+  match self
+    Char(c) => at < s.len and s[at] == c and then(at + 1)
+    Any => at < s.len and then(at + 1)
+    Set(rs, neg) => at < s.len and rs.any(fn((lo, hi)) => s[at] in lo..=hi) != neg and then(at + 1)
+    Seq(xs) => match xs
+      [] => then(at)
+      [first, ..rest] => first.run(s, at, fn(k) => Re.Seq(rest).run(s, k, then))
+    Alt(a, b) => a.run(s, at, then) or b.run(s, at, then)
+    Many(e, least) => e.run(s, at, fn(k) => k > at and Re.Many(e, max(least - 1, 0)).run(s, k, then)) or least == 0 and then(at)
+fn matches(re, s: string) -> bool => Parser(re, 0).alt().run(s, 0, fn(k) => k == s.len)
+fn main()
+  for (re, s) in [("a*b", "aaab"), ("a*b", "aaa"), ("(ab|c)+", "abcab"), ("[a-c]+[^0-9]", "abcx"), ("[a-c]+[^0-9]", "abc1"), ("h.llo?", "hell"), ("x\\.y", "x.y"), ("x\\.y", "xzy"), ("(a|b)*abb", "ababbabb")]
+    print("\{re} \{s} \{matches(re, s)}")
