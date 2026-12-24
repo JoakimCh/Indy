@@ -1,0 +1,64 @@
+# A function given a lambda is often expanded where it is called. Not when it
+# does more with the lambda than call it, or gives its name to something else.
+struct Box
+  f: fn(i32) -> i32
+
+fn keep(f: fn(i32) -> i32, n: i32) -> Box
+  print(f(n))
+  Box(f)
+
+fn later(f: fn(i32) -> i32) -> fn() -> i32
+  let first = f(1)
+  fn() => f(2) + first
+
+fn hidden_by_let(f: fn(i32) -> i32, n: i32) -> i32
+  let a = f(n)
+  if a > 3
+    let f = fn(x: i32) => x + 100
+    return f(a)
+  f(a)
+
+fn hidden_by_loop(f: fn(i32) -> i32) -> i32
+  mut s = f(1)
+  for f in [1, 2, 3]
+    s += f
+  s + f(2)
+
+fn hidden_by_pattern(f: fn(i32) -> i32, m: i32?) -> i32
+  let s = f(1)
+  if let f = m
+    return s + f
+  s + f(9)
+
+fn inner(f: fn(i32) -> i32) -> i32 => f(3) + f(4)
+
+fn outer(f: fn(i32) -> i32) -> i32 => inner(f) * f(2)
+
+fn chosen(f, g: fn(i32) -> i32, first: bool) -> i32
+  let h = if first then f else g
+  h(1) + f(2)
+
+fn main()
+  mut total = 0
+  let b = keep(fn(x)
+    total += x
+    total
+  , 5)
+  print(b.f(7))
+  print(total)
+  mut calls = 0
+  let g = later(fn(x)
+    calls += 1
+    x * 10
+  )
+  print([g(), g(), calls])
+  print([hidden_by_let(fn(x) => x * 2, 1), hidden_by_let(fn(x) => x * 2, 5)])
+  print(hidden_by_loop(fn(x) => x * 2))
+  print([hidden_by_pattern(fn(x) => x * 2, 5), hidden_by_pattern(fn(x) => x * 2, null)])
+  mut n = 0
+  print(outer(fn(x)
+    n += 1
+    x + n
+  ))
+  print(n)
+  print([chosen(fn(x) => x, fn(x) => -x, true), chosen(fn(x) => x, fn(x) => -x, false)])

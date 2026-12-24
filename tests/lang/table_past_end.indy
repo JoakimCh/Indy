@@ -1,0 +1,59 @@
+# A const table's index is checked, but for a loop's counter that never
+# leaves the table. One step past either end stops.
+const K = [10, 20, 30, 40]
+# What lies next to it in memory.
+const NEXT = [7, 7, 7, 7]
+
+fn inside() -> i32
+  mut s = 0
+  for i in 0..4
+    s += K[i]
+  for i in 0..=3
+    s += K[i]
+  for i in 3..=0 by -1
+    s += K[i]
+  for i in 0..9
+    s += K[i & 3]
+  s
+
+fn up() -> i32
+  mut s = 0
+  for i in 0..5
+    s += K[i]
+  s
+
+fn up_whole() -> i32
+  mut s = 0
+  for i in 0..=4
+    s += K[i]
+  s
+
+fn down() -> i32
+  mut s = 0
+  for i in 2..=-1 by -1
+    s += K[i]
+  s
+
+fn by_steps() -> i32
+  mut s = 0
+  for i in 0..7 by 3
+    s += K[i]
+  s
+
+fn moved() -> i32
+  mut s = 0
+  for i in 0..4
+    s += K[i + 1]
+  s
+
+fn masked() -> i32
+  mut s = 0
+  for i in 0..9
+    s += K[i & 7]
+  s
+
+fn main()
+  print(inside() + NEXT[0])
+  print([catch_panic(up).is_ok(), catch_panic(up_whole).is_ok(), catch_panic(down).is_ok()])
+  print([catch_panic(by_steps).is_ok(), catch_panic(moved).is_ok(), catch_panic(masked).is_ok()])
+  print(catch_panic(inside).is_ok())

@@ -1148,7 +1148,7 @@ fn Env.check_ident(self, expr: Node, expected: Type?) -> Type
   if hit == Hit.NoHit and expr.name == "pass"
     return Type.Void
   if let Struct(n) = hit and let def = ctx.structs.find(n)
-    err("'\{expr.name}' is a type, not a value\{if def.unit_enum then "; \{expr.name}.all() gives its variants" else ""}", expr.span)
+    err("'\{expr.name}' is a type, not a value\{if def.unit_enum then "; \{expr.name}.all() gives its variants" elif def.variants == null and not def.interface then "; \{expr.name}(...) makes one" else ""}", expr.span)
   if self.is_own_field(expr.name)
     err("undefined variable '\{expr.name}'; a method reaches a field through self: self.\{expr.name}", expr.span)
   let hint = foreign_name(expr.name) + variant_hint(expr.name, ctx) + ctx.clash(expr.name) + ctx.import_hint(expr.name) + ctx.entry_only(expr.name)
@@ -1721,6 +1721,10 @@ fn Env.check_index_expr(self, expr: Node, expected: Type?) -> Type
     index_to_type_args(expr, as_type)
     return self.type_of(expr, expected)
   let obj_t = self.type_of(obj)
+  # T[1][0] is the zero of a type.
+  if obj.kind == K.ArrayNew and let Array(element, _) = obj_t and not (expr.index().kind == K.IntLit and expr.index().raw == 0)
+    let of = type_name(element)
+    err("this makes an array and takes one value out of it; for rows and columns, make one array, \{of}[rows * columns], and use g[y * columns + x]", expr.span)
   reject_missing(obj_t, "its elements", expr.span, ctx)
   let is_struct = obj_t is Struct
   if not is_struct

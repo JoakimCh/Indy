@@ -244,8 +244,10 @@ fn respace(t: Tokens, line: string, first, last, end: i32) -> string
     if kind == Kind.QQ and (k == last or t.kind[k + 1] in [Kind.EQ, Kind.COMMA, Kind.RPAREN, Kind.RBRACK, Kind.FATARROW])
       gap = ""
     let next = piece(t, line, k, last, end)
-    # Two signs written apart, as . .5 is, may not become one.
-    if gap.len == 0 and text.len > 0 and next.len > 0 and t.end_col(k - 1) < t.col[k] and joins(text[text.len - 1], next[0])
+    # Two signs written apart, as . .5 is, may not become one, nor may . 0xf
+    # become .0 and a name.
+    let hex = prev == Kind.DOT and next.len > 1 and next[0] == '0' and next[1] in ['x', 'b']
+    if gap.len == 0 and text.len > 0 and next.len > 0 and t.end_col(k - 1) < t.col[k] and (joins(text[text.len - 1], next[0]) or hex)
       gap = " "
     text = text + gap + next
     sign = is_sign

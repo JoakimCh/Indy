@@ -191,13 +191,13 @@ fn Env.type_ahead(self, value: Node) -> Result[Type, CheckError]
 
 # Whether a value, or its part at when it is a tuple, is a T? and not a T.
 # Where it cannot be told, since the value uses a name declared further on,
-# it is taken for a T, unless it has a null.
+# it is taken for a T, unless one of the ways it can go gives a null.
 fn Env.gives_missing(self, value: Node, at: i32, t: Type) -> bool
   if value.kind == K.TupleLit and at >= 0 and at < value.list.len
     return self.gives_missing(value.list[at], -1, t)
   if is_null(value)
     return true
-  let Ok(whole) = self.type_ahead(value) else return has_null(value)
+  let Ok(whole) = self.type_ahead(value) else return self.outcomes(value).any(fn(x) => self.gives_missing(x, at, t))
   let given = if at < 0 then whole else (if let Tuple(parts) = whole and at < parts.len then parts[at] else Type.Void)
   if let inner = option_arg(given, self.ctx) then type_equals(inner, t) else false
 
@@ -248,7 +248,14 @@ pub fn Env.check_given(self, set: Node)
   if self.gives_value(set) and let t = option_arg(self.types.find(name), self.ctx) and not self.gives_one(set, t)
     err("'\{name}' is taken to be there where the loop starts again, but this may be null", set.span)
 
-fn has_null(n: Node) -> bool => is_null(n) or parts(n).any(has_null)
+# What a value that is an if, a match or a block may be: what each way gives.
+fn Env.outcomes(self, value: Node) -> List[Node]
+  match value.kind
+    IfExpr => [value.b, value.c].to_list().filter_map(fn(x) => x)
+    MatchExpr => value.list.filter_map(fn(arm) => arm.b)
+    Block => if value.list.len > 0 and value.list[value.list.len - 1].kind == K.ExprStmt then [value.list[value.list.len - 1].expr()] else []
+    Binary => if value.op == "??" then [value.right()] else []
+    _ => []
 
 fn optional_side(x: Node?) -> bool
   let e = x else return false

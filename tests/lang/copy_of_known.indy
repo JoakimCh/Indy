@@ -90,6 +90,15 @@ fn by_loop_names(x: i32?, ys: List[i32], t: string) -> string
     c = look(u)
   "\{m} \{k} \{c}"
 
+# A null that is only compared with is not one that is given.
+fn by_condition(x: i32?, t: string?) -> i32
+  if x == null
+    return 0
+  mut m = x
+  for i in 0..3
+    m = m * 2 - (if t != null and t.len > i then i else 3)
+  m + 1
+
 fn every_way_out(x: i32?, how: i32) -> i32
   if x == null
     if how == 0
@@ -108,5 +117,6 @@ fn main()
   print(by_element(1, [Some(2), null]))
   print([null_first(5), null_first(null)])
   print(stays(4))
+  print([by_condition(9, "ab"), by_condition(9, null)])
   print(by_loop_names(1, [5, 1], "a"))
   print([every_way_out(1, 0), every_way_out(null, 0), every_way_out(null, 1)])

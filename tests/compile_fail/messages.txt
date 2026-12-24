@@ -2696,3 +2696,24 @@ fn f(x: i32?, y: i32?) -> i32
   a - b
 fn main()
   print(f(1, 2))
+=== 4:11: 'P' is a type, not a value; P(...) makes one
+struct P
+  x: i32 = 0
+fn main()
+  let p = P
+  print(p.x)
+=== 2:17: this makes an array and takes one value out of it; for rows and columns, make one array, i32[rows * columns], and use g[y * columns + x]
+fn main()
+  let g = i32[3][4]
+  g[1][1] = 5
+  print(g)
+=== 3:15: this makes an array and takes one value out of it; for rows and columns, make one array, f64[rows * columns], and use g[y * columns + x]
+fn main()
+  let w = 3
+  print(f64[w][w])
+=== 4:11: 'E' is a type, not a value
+enum E
+  A(n: i32)
+fn main()
+  let p = E
+  print(p)

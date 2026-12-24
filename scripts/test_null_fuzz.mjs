@@ -6,7 +6,8 @@
  * elsewhere as the T? it is, with assignments between that end what a test
  * said. The same function runs in JavaScript, and every build must print what
  * it does. Every other program also uses values that may well be missing: the
- * compiler must refuse it, or be right that they are there.
+ * compiler must refuse it, or be right that they are there. A copy of a value
+ * known to be there is a T or a T?, by what the code after it gives the copy.
  *
  *   node scripts/test_null_fuzz.mjs [--seeds 1000] [--start 1]   (prints the program when --seeds is 1)
  */
@@ -123,6 +124,61 @@ function nullProgram(seed) {
     return open.length ? new Set([...known].filter((name) => open.every((e) => e.has(name)))) : null;
   };
 
+  // mut q = a, with a known to be there, and a loop that gives q new values:
+  // some that may be missing, or none, and then q is used as the i32 it is.
+  function copy(from, known, depth) {
+    const q = `q${names++}`;
+    const missing = below(3) > 0;
+    const loop = pick(["i", "each", "both", "while"]);
+    line(depth, `mut ${q} = ${from}`, `let ${q} = ${from};`);
+    const before = ints;
+    const still = new Set([...known].filter((x) => !CHANGES.includes(x)));
+    const [n, at] = [`n${names}`, `at${names++}`];
+    if (loop === "while") {
+      line(depth, `mut ${n} = 0`, `let ${n} = 0;`);
+      line(depth, `while ${n} < 3`, `while (${n} < 3) {`);
+      line(depth + 1, `${n} += 1`, `${n}++;`);
+    } else if (loop === "i") line(depth, `for ${n} in 0..3`, `for (let ${n} = 0; ${n} < 3; ${n}++) {`);
+    else if (loop === "each") line(depth, `for ${n} in [4, 0, 2].to_list()`, `for (const ${n} of [4, 0, 2]) {`);
+    else line(depth, `for ${at}, ${n} in [3, 1]`, `for (const [${at}, ${n}] of [3, 1].entries()) {`);
+    ints = loop === "both" ? [n, at, n, at] : [n, n, ...ints];
+    if (below(2)) {
+      const v = `v${names++}`;
+      const e = int(still, 1);
+      line(depth + 1, `let ${v} = ${e.i}`, `const ${v} = ${e.j};`);
+      ints = [v, ...ints];
+    }
+    for (let k = 0; k < 1 + below(2); k++) {
+      const e = int(still, 1);
+      const way = missing ? below(6) : 6 + below(3);
+      const w = `w${names++}`;
+      if (way === 0) line(depth + 1, `${q} = part(${e.i})`, `${q} = part(${e.j});`);
+      else if (way === 1) {
+        line(depth + 1, `let ${w} = part(${e.i})`, `const ${w} = part(${e.j});`);
+        line(depth + 1, `${q} = ${w}`, `${q} = ${w};`);
+      } else if (way === 2) {
+        line(depth + 1, `let (${w}, z${w}) = pair(${e.i})`, `const [${w}, z${w}] = pair(${e.j});`);
+        line(depth + 1, `${q} = z${w}`, `${q} = z${w};`);
+        ints = [w, ...ints];
+      } else if (way === 3) {
+        line(depth + 1, `mut ${w} = 0`, `let ${w} = 0;`);
+        line(depth + 1, `(${w}, ${q}) = pair(${e.i})`, `[${w}, ${q}] = pair(${e.j});`);
+        ints = [w, ...ints];
+      } else if (way === 4) line(depth + 1, `${q} = if ${e.i} > 2 then null else part(${n})`, `${q} = ${e.j} > 2 ? null : part(${n});`);
+      else if (way === 5) {
+        line(depth + 1, `if ${e.i} > 2`, `if (${e.j} > 2) {`);
+        line(depth + 2, `${q} = null`, `${q} = null; }`);
+      } else if (way === 6) line(depth + 1, `${q} += ${e.i}`, `${q} = (${q} + ${e.j}) | 0;`);
+      else if (way === 7) line(depth + 1, `${q} = ${q} * 2 - ${e.i}`, `${q} = (Math.imul(${q}, 2) - ${e.j}) | 0;`);
+      else line(depth + 1, `${q} = ${e.i}`, `${q} = ${e.j};`);
+    }
+    line(depth, null, "}");
+    if (missing || below(2)) line(depth, `print(shown(${q}))`, `print(shown(${q}));`);
+    else line(depth, `print(${q} + 1)`, `print((${q} + 1) | 0);`);
+    ints = before;
+    return known;
+  }
+
   function statement(known, depth, inLoop) {
     const c = below(depth < 4 ? 14 : 6);
     if (c < 2) {
@@ -130,6 +186,8 @@ function nullProgram(seed) {
       line(depth, `print(${e.i})`, `print(${e.j});`);
       return known;
     }
+    const sure = ["a", "b", "c"].filter((x) => known.has(x));
+    if (c < 3 && sure.length && below(2)) return copy(pick(sure), known, depth);
     if (c < 3) {
       const name = `v${names++}`;
       const e = int(known, 2);
@@ -239,6 +297,9 @@ function nullProgram(seed) {
   for (const text of [
     "struct N", "  value: i32", "  next: N?", "",
     "fn say(n: i32) -> i32", "  print(n)", "  n", "",
+    "fn part(n: i32) -> i32? => if n % 2 == 0 then Some(n + 7) else null", "",
+    "fn pair(n: i32) -> (i32, i32?) => (n, part(n))", "",
+    "fn shown(n: i32?) -> i32 => n ?? -9", "",
     "fn f(j, k: i32, a, b: i32?, s: string?, n: N?, g: (fn(i32) -> i32)?, xs: List[i32]?) -> i32",
     "  mut c: i32? = b", "  mut t: string? = s", "  mut m: N? = n",
   ]) line(0, text, null);
@@ -255,7 +316,7 @@ function nullProgram(seed) {
   for (const args of ['0, 1, 1, 2, "one", list, twice, null', "1, 0, null, 2, null, list, null, [7]", '2, 3, 4, null, "three", null, twice, [8, 9]', "3, 2, null, null, null, null, null, null"]) line(1, `print(f(${args}))`, `print(f(${args}));`);
   return {
     indy: `${indy.join("\n")}\n`,
-    js: `const out = []; const print = (x) => { out.push(String(x)); }; const say = (n) => { print(n); return n; }; const there = (x) => { if (x === null) throw new Error("null taken for a value"); return x; }; const node = (value, next) => ({ value, next });\n${js.join("\n")}\nreturn out;`,
+    js: `const out = []; const print = (x) => { out.push(String(x)); }; const say = (n) => { print(n); return n; }; const there = (x) => { if (x === null) throw new Error("null taken for a value"); return x; }; const node = (value, next) => ({ value, next }); const part = (n) => (n % 2 === 0 ? (n + 7) | 0 : null); const pair = (n) => [n, part(n)]; const shown = (n) => n ?? -9;\n${js.join("\n")}\nreturn out;`,
   };
 }
 

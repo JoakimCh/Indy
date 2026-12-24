@@ -77,4 +77,12 @@ for (const path of indyFiles(join(root, "tests/lang"))) {
     moved++;
   }
 }
+// Not programs, but formatting them twice is formatting them once.
+for (const odd of [". 0xf", ". .5", "- - 1", "a. 0b1", "x ? ?"]) {
+  const once = format(odd);
+  if (format(once) !== once) {
+    console.error(`${JSON.stringify(odd)} formats to ${JSON.stringify(once)}, and that to ${JSON.stringify(format(once))}`);
+    process.exit(1);
+  }
+}
 console.log(`all ${count} Indy files are formatted, and ${moved} indented otherwise are the same programs once they are`);
