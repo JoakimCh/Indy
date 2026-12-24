@@ -1726,6 +1726,19 @@ fn Env.check_func_call(self, expr: Node, template: FuncInfo, receiver: Node?, ex
     if not is_numeric(from)
       err("\{name}(...) converts a number, not \{type_name(from)}", args[0].span)
     return convert
+  if name in ["min", "max", "clamp"] and args.len == (if name == "clamp" then 3 else 2) and args.all(fn(a) => a.kind != K.LabeledArg)
+    # Values of any type with an order, in the library.
+    let t = self.type_of(args[0])
+    if not is_numeric(t) and not is_vector(t)
+      if unordered(t, ctx) != null
+        err("\{name} takes values that < compares, not \{type_name(t)}\{missing_hint(t)}", args[0].span)
+      for a in args[1..]
+        let other = self.type_of(a, t)
+        if not type_equals(t, other)
+          err("\{name} takes values of one type, got \{type_name(t)} and \{type_name(other)}\{value_hint(a, other, t, ctx)}", a.span)
+      ctx.calls.remove(expr.id)
+      become_call(expr, ident("$std.__\{name}_of", expr.span), args.copy())
+      return self.type_of(expr, expected)
   if f.int_op != null or f.builtin == "select"
     return self.int_op_types(expr, f, expected).result
   let kind = f.builtin

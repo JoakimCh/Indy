@@ -1271,7 +1271,7 @@ Two more rewrites save an instruction each, so the plain form costs nothing. `(a
 
 `select(c, a, b)` is `a` when `c` is true and `b` otherwise. It is the same choice as an `if` that gives a value, but it evaluates both `a` and `b` and then picks one, without a branch. That is faster in a tight loop when the condition is unpredictable. Use `if` when one side is expensive or has an effect.
 
-`min(a, b)`, `max(a, b)`, and `abs(x)` work on every number type, `f64` and `f32` included. They compare `u32` and `u64` as unsigned. `abs` of the smallest `i32` is itself, because its positive value does not fit. `clamp(x, low, high)` keeps `x` between two values: it is `min(max(x, low), high)`.
+`min(a, b)`, `max(a, b)`, and `abs(x)` work on every number type, `f64` and `f32` included. They compare `u32` and `u64` as unsigned. `abs` of the smallest `i32` is itself, because its positive value does not fit. `clamp(x, low, high)` keeps `x` between two values: it is `min(max(x, low), high)`. `min`, `max` and `clamp` also take any other type that `<` compares, such as strings, tuples, and a struct with a `cmp`: `max("pear", "apple")` is `"pear"`.
 
 `sqrt(x)`, `floor(x)`, `ceil(x)`, `trunc(x)`, and `round(x)` take an `f64` or an `f32` and give the same type, and each is one WebAssembly instruction. `trunc` drops the fraction, so `trunc(-1.7)` is `-1.0`. `round` goes to the nearest whole number, and a half goes to the even one: `round(2.5)` is `2.0` and `round(3.5)` is `4.0`. The rest of the usual math has no instruction, so each calls JavaScript's `Math`. They need no declaration and take an `f64` or an `f32` too; an `f32` is worked out as an `f64` and rounded back:
 

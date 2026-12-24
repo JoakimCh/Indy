@@ -936,6 +936,13 @@ pub fn __equals[T](a, b: T) -> bool => a == b
 
 pub fn __order[T](a, b: T) -> i32 => if a < b then -1 elif b < a then 1 else 0
 
+# min, max and clamp of what is no number; a when they are equal.
+pub fn __min_of[T](a, b: T) -> T => if b < a then b else a
+
+pub fn __max_of[T](a, b: T) -> T => if a < b then b else a
+
+pub fn __clamp_of[T](x, low, high: T) -> T => __min_of(__max_of(x, low), high)
+
 pub fn __hash_of[T](a: T) -> i32 => hash(a)
 
 pub fn i32_eq(a: i32, b: i32) -> bool

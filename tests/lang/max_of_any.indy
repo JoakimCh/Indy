@@ -1,0 +1,28 @@
+# min and max of any two values that < compares. Of two equal ones, a.
+struct Card
+  name: string
+  rank: i32
+
+fn Card.cmp(self, other: Card) -> i32 => self.rank - other.rank
+
+enum Size
+  Small
+  Large
+
+fn said(s: string) -> string
+  print("said \{s}")
+  s
+
+fn main()
+  print((max("pear", "apple"), min("pear", "apple")))
+  print((max((1, "b"), (1, "a")), min((2, 0.5), (1, 9.0))))
+  let a = Card("a", 3)
+  let b = Card("b", 3)
+  let c = Card("c", 7)
+  print((max(a, c), min(a, c), max(a, b).name, min(a, b).name, max(b, a).name))
+  print(max(Size.Small, Size.Large))
+  print(max(said("x"), said("y")))
+  print((clamp("m", "c", "k"), clamp(Card("d", 9), a, c)))
+  print(["b", "c", "a"].reduce("", max))
+  print([a, c].reduce(b, max).name)
+  print((max(1, 2), max(1.5, 0.0 / 0.0), min(3, 2)))
