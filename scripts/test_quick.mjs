@@ -38,6 +38,7 @@ const SUITES = [
   ["failure_fuzz", "scripts/test_failure_fuzz.mjs"],
   ["wrap_fuzz", "scripts/test_wrap_fuzz.mjs", "--jobs", "1"],
   ["address_fuzz", "scripts/test_address_fuzz.mjs"],
+  ["grid", "scripts/test_grid.mjs"],
   ["const_fuzz", "scripts/test_const_fuzz.mjs", "--jobs", "1"],
   ["library", "scripts/test_library.mjs"],
   ["lang", "scripts/test_lang.mjs"],
