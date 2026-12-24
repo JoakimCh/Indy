@@ -283,6 +283,34 @@ pub fn replace_node(dst, src: Node)
   dst.asked = src.asked
   dst.gives = src.gives
 
+# Whether a value as written takes its type from where it goes: 3, [1, 2],
+# (1, "a"), Box(3), Tree.Node([]). Alone, a 3 in it is an i32, so where other
+# values can tell the type, they are asked first.
+pub fn bends(n: Node) -> bool
+  match n.kind
+    IntLit, FloatLit, ArrayLit => true
+    Unary => n.op == "-" and bends(n.expr())
+    TupleLit => n.list.any(unsettled)
+    LabeledArg => unsettled(n.value())
+    Lambda => n.params().any(fn(p) => p.ty == null)
+    # Ok("a") does not say what an Err holds.
+    StructNew => n.type_args == null and n.a == null and (n.name in ["Ok", "Err", "Some"] or n.list.len == 0 or n.list.any(unsettled))
+    Call
+      # A variant with its values, or a struct through its module: geo.Box(3).
+      let callee = n.callee()
+      let made = if callee.kind == K.Member then capital(callee) else callee.name in ["Ok", "Err", "Some"]
+      made and n.type_args == null
+    Member => names_variant(n)
+    _ => false
+
+fn unsettled(n: Node) -> bool => n.kind == K.NullLit or (n.kind == K.Ident and n.name == "None") or bends(n)
+
+fn names_variant(n: Node) -> bool
+  let object = n.object()
+  capital(n) and object.type_args == null and object.kind in [K.Ident, K.Member] and (object.name.starts_with("$std.") or capital(object))
+
+fn capital(n: Node) -> bool => n.name.at(0) in ['A'..='Z']
+
 # A copy of a node alone, with an id of its own.
 pub fn shallow_copy(n: Node) -> Node
   let out = make(n.kind, n.span)

@@ -1,0 +1,4 @@
+(true, false, [Box(v: (4, None)), Box(v: (3, Some(1.5)))])
+true
+([Box(v: 3)], 3)
+(false, Link(2, End))

@@ -1,0 +1,52 @@
+# A literal takes its type from the value beside it, on either side.
+
+struct Box[T]
+  v: T
+
+enum Chain[T]
+  End
+  Link(v: T, rest: Chain[T])
+
+fn second[T](x: T, y: T) -> T => y
+
+fn length(c: Chain[i64]) -> i32
+  match c
+    End => 0
+    Link(_, rest) => 1 + length(rest)
+
+fn main()
+  let xs: List[i64] = [1, 2]
+  print((xs == [1, 2], [1, 2] == xs, [] == xs, [1] != xs))
+  let yes = xs.len == 2
+  print((if yes then [] else xs, if yes then [7] else xs, [[], xs, [4]]))
+
+  let row: i64[] = [3]
+  print((row == [3], [3] == row, second([4], row), second(row, [4])))
+
+  let b: Box[(i64, f32?)] = Box((3, 1.5))
+  print((Box((3, 1.5)) == b, b == Box((3, null)), [Box((3, null)), b]))
+
+  let end: Chain[i64] = Chain.End
+  let c = if yes then Chain.Link(1, end) else end
+  print((Chain.Link(1, Chain.End) == c, Chain.End == c, length(second(end, Chain.Link(5, c)))))
+
+  let r: Result[string, i32] = Ok("a")
+  print((Ok("a") == r, r == Err(1), [Ok("b"), r], if yes then Err(4) else r))
+
+  let small: f32? = 1.5
+  let big: u64? = 1
+  print((1.5 == small, 1 == big, 2 == big))
+  assert_eq(1.5, small)
+  assert_eq(1, big)
+  assert_eq([1, 2], xs)
+  assert_eq(Ok("a"), r)
+
+  let add = if yes then fn(x) => x + 1 else fn(x: i64) => x
+  print(add(4))
+
+  # What is wanted of the call says what the lambda gives.
+  let wide: List[i64] = [1, 2].map(fn(n) => 3)
+  let links: List[Box[u32]?] = [1, 2].map(fn(n) => if n == 1 then Box(3) else null)
+  let one: i32? = 1
+  let other: i64? = one.map(fn(n) => 4)
+  print((wide, links, other))

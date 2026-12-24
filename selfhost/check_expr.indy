@@ -8,7 +8,7 @@ from types import *
 from tables import StructInfo, FieldInfo, VariantInfo
 from builtins import FuncInfo, ParamInfo
 from analyze import is_assignable
-from node import Node, K, make, shallow_copy, replace_node, clone_tree, VariantRef, expr_node
+from node import Node, K, make, shallow_copy, replace_node, clone_tree, VariantRef, expr_node, bends
 from ctx import *
 from suggest import did_you_mean, closest, foreign_name, foreign_type
 from check import *
@@ -692,6 +692,9 @@ pub struct Sides
   left: Type
   right: Type
 
+# A literal with values in it, whose types can be told from outside.
+fn composite(n: Node) -> bool => n.kind in [K.TupleLit, K.StructNew] or (n.kind not in [K.IntLit, K.FloatLit, K.Unary] and bends(n))
+
 pub fn Env.binary_types(self, expr: Node, expected: Type?) -> Sides
   # An integer literal takes its type from the other operand, or from the
   # surrounding expression when both sides are literals. An i64? expected
@@ -699,6 +702,11 @@ pub fn Env.binary_types(self, expr: Node, expected: Type?) -> Sides
   let wanted = option_arg(expected, self.ctx) ?? expected
   let context: Type? = if integer_binary(expr.op) and (int_type(wanted) or is_f32(wanted)) then wanted else null
   let matching = integer_binary(expr.op) or comparison(expr.op)
+  # [1] == xs, Box(3) == b: the other side says what the literal is.
+  if comparison(expr.op) and composite(expr.left()) and not composite(expr.right())
+    # Not so if that is a None or an Err(e), which asks the literal.
+    if let Ok(right) = attempt(fn() => self.type_of(expr.right(), context))
+      return Sides(self.type_of(expr.left(), right), right)
   let lr = attempt(fn() => self.type_of(expr.left(), context))
   mut left = Type.Void
   match lr
@@ -712,14 +720,14 @@ pub fn Env.binary_types(self, expr: Node, expected: Type?) -> Sides
   # opt == None: a bare None or Err takes its type from the other side.
   mut hint = context
   if matching
-    let is_struct = left is Struct
-    if is_int(left) or left == Type.F32 or (comparison(expr.op) and is_struct)
+    if is_int(left) or left == Type.F32 or (comparison(expr.op) and (left is Struct or composite(expr.right())))
       hint = left
   let shift = expr.op in ["<<", ">>", ">>>"] and is_int(left)
   let right = if shift then self.count_type(expr.right(), hint) else self.type_of(expr.right(), hint)
   # A float literal on the left of an f32 is an f32 too.
-  if matching and ((left == Type.I32 and is_int(right) and right != Type.I32) or (left == Type.F64 and right == Type.F32))
-    left = self.type_of(expr.left(), right)
+  let told = option_arg(right, self.ctx) ?? right
+  if matching and ((left == Type.I32 and is_int(told) and told != Type.I32) or (left == Type.F64 and told == Type.F32))
+    left = self.type_of(expr.left(), told)
   Sides(left, right)
 
 # A name, a literal, or a field of one: reading it twice reads the same
@@ -1116,6 +1124,10 @@ fn Env.joined_element(self, expr: Node) -> Type
     first += 1
   if first == expr.list.len
     return self.type_of(expr.list[0])
+  # In [0, x] the x says what the 0 is.
+  let sure = expr.list.find_index(fn(e) => not is_missing(e) and not bends(e))
+  if sure >= 0
+    first = sure
   let el = self.type_of(expr.list[first])
   if el == Type.Void or is_nullable(el) or option_arg(el, ctx) != null
     return el
@@ -1123,7 +1135,7 @@ fn Env.joined_element(self, expr: Node) -> Type
     return ctx.or_missing(el, expr.span)
   for i in first + 1..expr.list.len
     let e = expr.list[i]
-    if e.kind in [K.Ident, K.Call, K.Member, K.Index] and let Ok(t) = attempt(fn() => self.type_of(e))
+    if e.kind in [K.Ident, K.Call, K.Member, K.Index] and not bends(e) and let Ok(t) = attempt(fn() => self.type_of(e))
       if is_nullable(t) or option_arg(t, ctx) != null
         return t
   el
@@ -1589,7 +1601,10 @@ fn Env.check_call(self, expr: Node, expected: Type?) -> Type
     ctx.calls[expr.id] = found
     found
   match target
-    Construct(n) => return self.type_of(n, expected)
+    Construct(n)
+      # geo.Point(1, 2) is a Point(1, 2) from here on.
+      replace_node(expr, n)
+      return self.type_of(expr, expected)
     Variant(r) => return self.check_variant_args(r, expr, expected)
     Closure(ft) => return self.check_closure_call(expr, ft)
     Func(f, receiver) => return self.check_func_call(expr, f, receiver, expected)
@@ -2114,10 +2129,15 @@ fn Env.check_comparison(self, expr: Node, lt, rt: Type, expected: Type?) -> Type
 pub fn Env.assert_eq_type(self, expr: Node) -> Type
   if expr.list.len != 2
     err("assert_eq takes the actual value and the expected one", expr.span)
+  if composite(expr.list[0]) and not composite(expr.list[1])
+    if let Ok(known) = attempt(fn() => self.type_of(expr.list[1]))
+      if type_equals(self.type_of(expr.list[0], known), known)
+        return known
   mut t = self.type_of(expr.list[0])
   let other = self.type_of(expr.list[1], t)
-  if t == Type.I32 and is_int(other) and expr.list[0].kind == K.IntLit
-    t = other
+  let told = option_arg(other, self.ctx) ?? other
+  if (t == Type.I32 and is_int(told)) or (t == Type.F64 and told == Type.F32)
+    t = self.type_of(expr.list[0], told)
   if let inner = option_arg(other, self.ctx) and type_equals(inner, t)
     t = other
   if not type_equals(t, other)

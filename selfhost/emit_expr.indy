@@ -415,7 +415,7 @@ fn emit_call(expr: Node, t: Type, env: Env, st: St, expected: Type?)
       body.get(held)
       body.field("struct.get", c.base, 0)
       body.typed("call_ref", c.sig)
-    Construct(n) => emit_expr(n, env, st)
+    Construct(n) => emit_expr(n, env, st, t)
     Variant(r) => emit_variant(r, env, st)
     Func(f, receiver) => emit_func_call(expr, f, receiver, t, env, st, expected)
 
@@ -912,7 +912,7 @@ fn emit_binary(expr: Node, t: Type, env: Env, st: St, expected: Type?)
   body.op(number_op(op, lt))
 
 fn hinted(x: Type) -> Type?
-  if is_numeric(x) or kind_name(x) == "struct"
+  if is_numeric(x) or kind_name(x) in ["struct", "array"]
     return x
   null
 

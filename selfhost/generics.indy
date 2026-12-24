@@ -7,7 +7,7 @@ import ast
 from ast import Span
 from types import Type, type_name, values_only, type_key, type_equals, unwrap_nullable
 from builtins import FuncInfo, ParamInfo
-from node import Node, K
+from node import Node, K, bends
 from ctx import Ctx, FnNode, err, attempt
 from tables import endless, shortened
 from check import option_arg, check_bounds
@@ -59,7 +59,7 @@ pub fn infer_type_args(template: Template, args: List[Node], type_args: List[ast
         continue
       let p = formal[i + offset]
       # A field left out of a struct: no type to learn from.
-      let turn = if says_nothing(arg) then 2 elif is_literal(arg) or arg.kind == K.ArrayLit then 1 else 0
+      let turn = if says_nothing(arg) then 2 elif is_literal(arg) or bends(arg) then 1 else 0
       if turn != pass or arg.kind in [K.MutArg, K.Lambda] or arg.generic_value or arg.kind == K.Missing
         continue
       let hint = if pass > 0 then u.substitute(p) else null
@@ -67,6 +67,13 @@ pub fn infer_type_args(template: Template, args: List[Node], type_args: List[ast
   # Lambdas after that: their parameters' types come from what is known by
   # now, and their result can tell the rest (xs.map(fn(x) => str(x)) makes
   # U string).
+  # let r: List[i64] = xs.map(fn(x) => 3): what the call is to give tells
+  # what the lambda is to.
+  let wanted = Unifier(params, bindings.copy(), ctx, span, label, template.module_name)
+  if let r = template.ret and let e = expected and not (r is Named and ast.type_text(r) in params)
+    # A List[U] goes where a List[i64]? is wanted; an Option[U] is that whole.
+    let optional = r is Nullable or ast.type_text(r).starts_with("Option[")
+    wanted.unify(r, if optional then e else option_arg(e, ctx) ?? e, true)
   for i, arg in args
     if i + offset >= formal.len
       continue
@@ -84,7 +91,7 @@ pub fn infer_type_args(template: Template, args: List[Node], type_args: List[ast
         else
           all = false
       if all
-        let ret = if let r = fret then u.substitute(r) ?? Type.Infer else Type.Void
+        let ret = if let r = fret then u.substitute(r) ?? wanted.substitute(r) ?? Type.Infer else Type.Void
         hint = Type.Func(types, ret)
     u.unify(p, arg_type(i, hint), false)
   for i, arg in args

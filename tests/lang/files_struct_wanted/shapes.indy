@@ -1,0 +1,6 @@
+pub struct Box[T]
+  v: T
+
+pub enum Chain[T]
+  End
+  Link(v: T, rest: Chain[T])

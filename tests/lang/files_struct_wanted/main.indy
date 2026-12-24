@@ -1,0 +1,13 @@
+# A struct made through its module takes its types from where it goes.
+import shapes
+
+fn wrap(n: i64) -> shapes.Box[(i64, f32?)] => shapes.Box((n, 1.5))
+
+fn main()
+  let b: shapes.Box[(i64, f32?)] = shapes.Box((3, 1.5))
+  print((shapes.Box((3, 1.5)) == b, b == shapes.Box((3, null)), [shapes.Box((4, null)), b]))
+  print(wrap(3) == b)
+  let boxes: List[shapes.Box[u32]] = [shapes.Box(3)]
+  print((boxes, boxes.map(.v).sum()))
+  let end: shapes.Chain[i64] = shapes.Chain.End
+  print((shapes.Chain.Link(1, shapes.Chain.End) == end, if boxes.len == 1 then shapes.Chain.Link(2, end) else end))

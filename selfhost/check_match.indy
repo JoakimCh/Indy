@@ -7,7 +7,7 @@ from types import *
 from tables import StructInfo, VariantInfo
 from builtins import FuncInfo, ParamInfo
 from analyze import is_assignable
-from node import Node, K, make, shallow_copy
+from node import Node, K, make, shallow_copy, bends
 from ctx import *
 from check import std_variant_owner, option_arg, enum_of, can_stringify, template_name, no_variant
 from node import ErrorConversion
@@ -819,8 +819,10 @@ pub fn Env.unify_branches(self, all: List[Node], expected: Type?, span: Span, ar
     # A bare None, like null, makes the others' T a T?.
     mut bare_none = false
     let types = List[Type]()
+    # In `if c then [] else xs` the xs says what [] is.
+    let told = exprs.any(fn(e) => not bends(e) and e.kind != K.NullLit and not (e.kind == K.Ident and e.name == "None"))
     for i, e in exprs
-      if e.kind == K.NullLit
+      if e.kind == K.NullLit or (told and bends(e))
         continue
       # Checking a bare None names it Option.None in place.
       let none = e.kind == K.Ident and e.name == "None"

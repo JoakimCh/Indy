@@ -204,6 +204,25 @@ fn main()
   let all: ${t}[] = [${b}, ${a}]
   print((xs.len, m.len, all.len))
 `,
+  beside: (t, a, b) => ((a = a.replaceAll(".to_list()", "")), (b = b.replaceAll(".to_list()", ""))) && `fn two[T](x: T, y: T) -> T => y
+
+fn main()
+  let x: ${t} = ${a}
+  let c = [x].len == 1
+  print((x == ${a}, ${a} == x, x != ${b}, x in [${b}]))
+  assert_eq(x, ${a})
+  assert_eq(${a}, x)
+  let p = if c then ${b} else x
+  let q = match c
+    true => ${b}
+    _ => x
+  let r = two(${b}, x)
+  let s = two(x, ${b})
+  let l = [${b}, x, ${a}]
+  let m: List[${t}] = [1, 2].map(fn(n) => ${b})
+  let o = [x].find(fn(v) => true) ?? ${b}
+  print((p == q, r == s, l[0] == m[1], o == l[2]))
+`,
   mut: (t, a, b) => `fn set(mut x: ${t}, y: ${t})
   x = y
 
@@ -236,12 +255,19 @@ fn main()
   print((m[x], m[y], m.len))
 `,
 };
+const [MEMORIES, DECLARED] = [TYPES.slice(0, TYPES.indexOf("enum")), TYPES.slice(TYPES.indexOf("enum"))];
+/** The same types declared in a file of their own, and used through its name. */
+const SHAPES = DECLARED.replace(/^(enum|struct|interface|fn) /gm, "pub $1 ");
+const through = (code) => code.replace(/\b(Unit|Part|Tree|Point|Key2|Box|Named|Dog)\b/g, "shapes.$1");
+
 /** Why each place may be refused some types. */
 const REFUSED = {
   global: /a global cannot hold/,
   mut: /a mut parameter cannot be a tuple/,
   equal: /comparison functions for vectors|compares lane by lane|values do not compare/,
   text: /cannot turn .* into text/,
+  // x in [0..3] asks whether x is in the range; functions and Named have no ==.
+  beside: /Range and i32|give 'x' a type|mismatch: .*Named|has no ==|comparison functions for vectors|compares lane by lane|values do not compare|cannot turn .* into text/,
   key: /a Map key must be|cannot be a Map key/,
 };
 
@@ -258,12 +284,13 @@ for (let seed = start; seed < start + seeds; seed++) {
     if (!next[0].endsWith("??")) [type, a, b] = next;
   }
   const place = pick(Object.keys(PLACES));
-  const source = `${TYPES}\n${PLACES[place](type, a, b)}`;
+  const code = PLACES[place](type, a, b);
+  const source = random() < 0.5 ? `${TYPES}\n${code}` : `import shapes\n\n${MEMORIES}\n${through(code)}`;
   const outs = [];
   for (const optimize of [false, true, "size"]) {
     const lines = [];
     try {
-      const { bytes, neededEnv } = compile(source, { optimize });
+      const { bytes, neededEnv } = compile(source, { optimize, file: "main.indy", readFile: () => SHAPES });
       (await instantiateIndy(bytes, (line) => lines.push(line), neededEnv)).exports.main();
     } catch (error) {
       lines.push(error.span ? `refused: ${error.message}` : `stopped: ${error.message}`);

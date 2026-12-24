@@ -124,6 +124,8 @@ print(0.1 + 0.2)     # 0.30000000000000004: f64
 
 A float literal is an `f32` wherever an `f32` is expected: in `let x: f32 = 1.5`, as an argument to an `f32` parameter, and next to an `f32` in arithmetic or a comparison. `f32` and `f64` do not mix: `a * x` with an `f32` `a` and an `f64` `x` is an error. Convert one side with `f32(x)` or `f64(a)`. `print` and `\{a}` show the shortest decimal that reads back as the same `f32`.
 
+The same goes for literals with other values in them: beside an `xs` of type `List[i64]`, `xs == [1, 2]`, `if c then [] else xs` and `[[3], xs]` all hold `i64` lists.
+
 Integers can also be written in hexadecimal (`0xff`), binary (`0b1010`), or octal (`0o17`). An underscore between digits is ignored, so `1_000_000` and `0xFFFF_FFFF` are easier to read. `0xFFFF_FFFF` as an `i32` is `-1`, the same bits.
 
 To convert, call the type you want. These are single instructions, not host calls:
