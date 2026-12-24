@@ -269,7 +269,9 @@ fn Parser.foreign(self, k: i32) -> string
     return "types are given in [ ], as in List[i32]()"
   if kind in [Kind.PLUSPLUS, Kind.MINUSMINUS]
     return "n++ is a line of its own and gives no value: change n before or after this line"
-  if (kind == Kind.EQ or compound_op(kind).len > 0) and before in [Kind.IDENT, Kind.RBRACK] and self.t.col[self.line_start(k)] > 1 and not self.on_line_of(k, Kind.FOR)
+  if kind == Kind.EQ and before == Kind.IDENT and self.kind(k - 2) == Kind.COLON
+    return "only a function's parameter and a struct's field can have a default, not what a lambda takes or a variant holds"
+  if (kind == Kind.EQ or compound_op(kind).len > 0) and before in [Kind.IDENT, Kind.RBRACK] and self.kind(k - 2) != Kind.COLON and self.t.col[self.line_start(k)] > 1 and not self.on_line_of(k, Kind.FOR)
     return "a change such as n = 1 or n += 1 is a line of its own and gives no value; == compares"
   if kind == Kind.CONST
     return "a const is written at the top of a file; inside a function, a value that stays the same is let x = 1"
@@ -277,6 +279,8 @@ fn Parser.foreign(self, k: i32) -> string
     return "a range in an if stands in parentheses: if c then (0..2) else (1..9)"
   if kind == Kind.ELSE and self.on_line_of(k, Kind.LET) and self.t.col[self.line_start(k)] == 1
     return "let ... else leaves a function when there is no value, so it stands in one"
+  if kind == Kind.ELSE and (self.kind(self.line_start(k)) == Kind.IDENT) and before not in [Kind.NEWLINE, Kind.DEDENT, Kind.INDENT]
+    return "an else for a value that may be missing goes with a let: let v = ... else return, and v on the next line"
   if kind in [Kind.ELIF, Kind.ELSE]
     return "this \{self.written(k).replace("'", "")} has no if above it, at the same indentation"
   if before == Kind.ELSE and kind == Kind.IF
@@ -745,7 +749,7 @@ fn parse_interpolation(outer: Parser, source: string, line, col: i32) -> Expr?
     if p.at(Kind.EOF)
       return e
     if p.at(Kind.COLON)
-      return outer.fail("not a format; there is :8 for a width, :<8, :>8 and :^8 to align, :05 for zeros, :.2 for digits after the point, and :x, :X, :b and :o for a base", p.t.line[p.pos], p.t.col[p.pos])
+      return outer.fail("not a format; there is :8 for a width, :<8, :>8 and :^8 to align, :05 for zeros, :.2 for digits after the point, and :x, :X, :b and :o for a base; a width that varies is s.pad_start(n)", p.t.line[p.pos], p.t.col[p.pos])
     return outer.fail("unexpected \{p.written(p.pos).strip_prefix("the ")} in \"\\{...}\"", p.t.line[p.pos], p.t.col[p.pos])
   outer.fail(p.error, p.error_line, p.error_col)
 

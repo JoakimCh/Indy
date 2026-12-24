@@ -1993,7 +1993,7 @@ fn main()
 === 2:25: ?? needs a value that may be missing on its left, and i32 never is; .find(...) gives -1 where there is none, so compare it: >= 0
 fn main()
   print("a:b".find(":") ?? 0)
-=== 2:19: not a format; there is :8 for a width, :<8, :>8 and :^8 to align, :05 for zeros, :.2 for digits after the point, and :x, :X, :b and :o for a base
+=== 2:19: not a format; there is :8 for a width, :<8, :>8 and :^8 to align, :05 for zeros, :.2 for digits after the point, and :x, :X, :b and :o for a base; a width that varies is s.pad_start(n)
 fn main()
   print("\{3.14159:5.2f}")
 === 1:13: 'Num' is not an interface; there are Ord, Eq and Key, and one you write; + and the like, and print, need none
@@ -2021,18 +2021,6 @@ fn main()
 fn main()
   let n = Names()
   n.add("x")
-=== 5:28: Shape.Rect has no value 'width'; it has w, h
-enum Shape
-  Rect(w: f64, h: f64)
-  Dot
-fn main()
-  print(Shape.Rect(h: 2.0, width: 3.0))
-=== 5:17: unknown field 'z'; P has x, y
-struct P
-  x: i32
-  y: i32
-fn main()
-  print(P(x: 1, z: 3))
 === 5:28: Shape.Rect has no value 'width'; it has w, h
 enum Shape
   Rect(w: f64, h: f64)
@@ -2115,3 +2103,21 @@ fn main()
 === 2:15: f64[n] is n zeros, and [value].repeat(n).to_array() is an array of n of one value
 fn main()
   let a = f64[](8, 1.0)
+=== 3:14: unexpected character '\': the width in a format is a number; s.pad_start(n) and s.pad_end(n) make a text n wide
+fn main()
+  let s = "a", n = 5
+  print("\{s:\{n}}")
+=== 3:28: an else for a value that may be missing goes with a let: let v = ... else return, and v on the next line
+fn main()
+  mut x = 1
+  x = "5".parse_i32().ok() else return
+=== 3:17: only a function's parameter and a struct's field can have a default, not what a lambda takes or a variant holds
+enum Side
+  Left
+  Right(by: i32 = 3)
+fn main()
+  print(Side.Right())
+=== 2:21: only a function's parameter and a struct's field can have a default, not what a lambda takes or a variant holds
+fn main()
+  let f = fn(a: i32 = 3) => a
+  print(f())
