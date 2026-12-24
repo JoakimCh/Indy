@@ -1,0 +1,23 @@
+# What and_then's function gives takes the error type from the Result it is called on.
+
+fn half(n: i32) -> Result[i32, string] => if n % 2 == 0 then Ok(n / 2) else Err("odd")
+fn main()
+  let r = half(8).and_then(half).and_then(fn(x) => Ok("\{x}!"))
+  print(r)
+  let q = half(8).and_then(fn(x) => Ok((x, [x])))
+  print(q)
+  let w: Result[i64, string] = half(3).and_then(fn(x) => Ok(3))
+  print(w)
+  let o: Option[i32] = 4
+  print(o.and_then(fn(x) => Some([x])))
+  let e: Result[i64, string] = half(2).and_then(fn(x) => Err("no \{x}"))
+  print(e)
+  let block = half(2).and_then(fn(x)
+    if x > 100
+      return Err("big")
+    let y = x + 1
+    Ok(f64(y))
+  )
+  print(block)
+  let m = half(4).map(fn(x) => if x > 1 then Some(x) else None)
+  print(m)

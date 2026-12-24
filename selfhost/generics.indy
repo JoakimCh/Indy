@@ -8,7 +8,7 @@ from ast import Span
 from types import Type, type_name, values_only, type_key, type_equals, unwrap_nullable
 from builtins import FuncInfo, ParamInfo
 from node import Node, K, bends
-from ctx import Ctx, FnNode, err, attempt
+from ctx import Ctx, FnNode, Partly, err, attempt, rethrow
 from tables import endless, shortened
 from check import option_arg, check_bounds
 from rewrite import dot_number_lambda
@@ -29,7 +29,7 @@ fn no_type() -> ast.Type => ast.Type.Tuple([], 0)
 # The type arguments for a call to template, by parameter name. arg_type(i,
 # hint) gives the type of the call's i-th value; receiver is set for a
 # method call, whose first parameter is the receiver.
-pub fn infer_type_args(template: Template, args: List[Node], type_args: List[ast.Type]?, receiver: Type?, span: Span, ctx: Ctx, arg_type: fn(i32, Type?) -> Type, is_literal: fn(Node) -> bool, expected: Type?) -> Map[string, Type]
+pub fn infer_type_args(template: Template, args: List[Node], type_args: List[ast.Type]?, receiver: Type?, span: Span, ctx: Ctx, arg_type: fn(i32, Type?) -> Type, is_literal: fn(Node) -> bool, expected: Type?, known: Map[string, Type]? = null) -> Map[string, Type]
   let params = template.type_params
   let bindings = Map[string, Type]()
   let label = template.short_name
@@ -93,13 +93,22 @@ pub fn infer_type_args(template: Template, args: List[Node], type_args: List[ast
       if all
         let ret = if let r = fret then u.substitute(r) ?? wanted.substitute(r) ?? Type.Infer else Type.Void
         hint = Type.Func(types, ret)
-    u.unify(p, arg_type(i, hint), false)
+    let outer = ctx.partly
+    ctx.partly = if let Func(_, fret, _) = node and let r = fret then wanted.partly(r) else null
+    let given = attempt(fn() => arg_type(i, hint))
+    ctx.partly = outer
+    match given
+      Ok(t) => u.unify(p, t, false)
+      Err(e) => rethrow(e)
   for i, arg in args
     if arg.kind == K.MutArg and i + offset < formal.len
       u.unify(formal[i + offset], arg_type(i, null), false)
   if let r = template.ret and let e = expected
     u.unify(r, e, true)
   let missing = List[string]()
+  for p, t in known ?? Map()
+    if not bindings.has(p)
+      bindings[p] = t
   for p in params
     if not bindings.has(p)
       missing.push(p)
@@ -190,9 +199,23 @@ fn Unifier.unify(self, node: ast.Type, t: Type, soft: bool)
       for i, e in elements
         self.unify(e, tes[i], soft)
 
+# What is known of a Result[U, E], by the names that Result has for the two.
+fn Unifier.partly(self, node: ast.Type) -> Partly?
+  let Named(name, args, _) = node else return null
+  let def = self.ctx.structs.find(if name.starts_with("$std.") then name else "$std.\{name}") else return null
+  if def.type_params.len != args.len or args.len == 0
+    return null
+  let known = Map[string, Type]()
+  for i, a in args
+    if let t = self.substitute(a)
+      known[def.type_params[i]] = t
+  Some(Partly(def.name, known))
+
 fn Unifier.fail(self, node: ast.Type, t: Type, soft: bool)
   if soft
     return
+  if self.label == "and_then" and node is Named and t is not Func and t != Type.Void
+    err("and_then takes a function that gives \{if ast.type_text(node).starts_with("Option") then "an Option" else "a Result"}, and this gives \{type_name(t)}; map takes one that gives a plain value", self.span)
   err("\{self.label} expects \{ast.type_text(node)}, got \{type_name(t)}\{if values_only(t) and ast.type_text(node).starts_with("List[") then ". Make it a List with .to_list()" else ""}", self.span)
 
 # Whether a type names a type parameter that is not known yet.

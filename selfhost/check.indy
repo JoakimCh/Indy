@@ -868,8 +868,9 @@ pub fn Env.concrete_variant(self, r: VariantRef, args: List[Node], expected: Typ
     let types = List[ast.Type]()
     for f in r.fields
       types.push(f.ty)
+    let partly: Map[string, Type]? = if let p = ctx.partly and p.template == template.name then p.known else null
     let tpl = Template(template.type_params, "\{template.short_name}.\{r.variant_name}", types, null, template.module_name)
-    let result = attempt(fn() => infer_type_args(tpl, ordered, null, null, r.span, ctx, fn(i: i32, hint: Type?) => self.type_of(ordered[i], hint), is_plain_literal, null))
+    let result = attempt(fn() => infer_type_args(tpl, ordered, null, null, r.span, ctx, fn(i: i32, hint: Type?) => self.type_of(ordered[i], hint), is_plain_literal, null, known: partly))
     mut bindings = Map[string, Type]()
     match result
       Ok(b)

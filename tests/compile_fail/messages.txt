@@ -1220,3 +1220,27 @@ fn main()
   let xs: List[Shape] = [Sq(4.0)]
   for Shape(a) in xs
     print(1)
+=== 3:11: and_then takes a function that gives a Result, and this gives i32; map takes one that gives a plain value
+fn main()
+  let x: Result[i32, string] = Ok(1)
+  print(x.and_then(fn(p) => p + 1))
+=== 3:11: and_then takes a function that gives an Option, and this gives i32; map takes one that gives a plain value
+fn main()
+  let x: i32? = 1
+  print(x.and_then(fn(p) => p + 1))
+=== 3:58: Result[i32, string].Err error expects string, got i32. str(n) gives a number as text, and chr(c) a character
+fn main()
+  let x: Result[i32, string] = Ok(1)
+  print(x.and_then(fn(p) => if p > 1 then Ok(p) else Err(4)))
+=== 2:10: a Map key must be a number, bool, string, plain enum, struct with hash and eq methods, or tuple of those, not i64?
+fn f0()
+  let x: Set[i64?] = [3, null, 3]
+  let y = x.any(fn(p) => true)
+  print(y)
+fn f1()
+  let x: Set[i64?] = [3, null, 3]
+  let y = x.any(fn(p) => true)
+  print(y)
+fn main()
+  f0()
+  f1()

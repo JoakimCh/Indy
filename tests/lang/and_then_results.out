@@ -1,0 +1,7 @@
+Ok(2!)
+Ok((4, [4]))
+Err(odd)
+Some([4])
+Err(no 1)
+Ok(2)
+Ok(Some(2))

@@ -14,6 +14,11 @@ from analyze import Analysis, ConstInfo, VarInfo, ModuleInfo, GlobalNames, MemIn
 from node import Node, K, make, param_nodes, block_node, clone_tree, VariantRef
 
 # A mistake in the program.
+# A generic type of which only some parameters are known.
+pub struct Partly
+  template: string
+  known: Map[string, Type]
+
 pub struct CheckError
   message: string
   span: Span
@@ -162,6 +167,9 @@ pub struct Ctx
   lowering: FnNode? = null
   # Methods an interface asked for, by name: callable from any module.
   interface_methods: Set[string] = Set()
+  # What is known of the type a lambda is to give, while its body is asked:
+  # in r.and_then(fn(x) => Ok(x)) a Result whose E is r's.
+  partly: Partly? = null
   failed_bounds: Set[string] = Set()
   # The methods find_default is looking for, "type name": one that an
   # interface asks for in turn is not there by that alone.
@@ -318,7 +326,11 @@ pub fn Ctx.instantiate(self, def: StructInfo, args: List[Type], span: Span) -> T
 pub fn Ctx.struct_of(self, name: string) -> StructInfo
   self.structs.find(name) ?? self.missing_struct(name)
 
-fn Ctx.missing_struct(self, name: string) -> StructInfo => panic("no struct '\{name}'")
+fn Ctx.missing_struct(self, name: string) -> StructInfo
+  if name.len == 0
+    # A field whose type was refused has none: the _m of a Set[f32x4].
+    thrown = CheckError("no such type", self.tables.used_at, follow_on: true)
+  panic("no struct '\{name}'")
 
 # What a plain name means: a local, a const, a global, a function or a
 # struct.

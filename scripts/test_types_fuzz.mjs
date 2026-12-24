@@ -2,11 +2,13 @@
  * Every kind of value in every kind of place: a type made at random (a slice in
  * a Result in a tuple) is held by globals, lambdas, loops, generic functions and
  * struct fields, compared, used as a key and shown. The three builds must agree,
- * and what the compiler refuses must be something it is right to refuse.
+ * and what the compiler refuses must be something it is right to refuse. One of
+ * the places is a call of any method of the library, made from its signature.
  *
  *   node scripts/test_types_fuzz.mjs [--seeds N] [--start M]
  */
 
+import { readFileSync } from "node:fs";
 import { compile, instantiateIndy } from "../src/indy.js";
 import { mulberry32 } from "./fuzz_mutate.mjs";
 
@@ -255,6 +257,64 @@ fn main()
   print((m[x], m[y], m.len))
 `,
 };
+/** The library's methods of List, Map, Set, Option and Result, read from its source. */
+const METHODS = readFileSync(new URL("../src/compiler/std.js", import.meta.url), "utf8").split("\n").flatMap((line) => {
+  const start = line.match(/^pub fn (List|Map|Set|Option|Result)\[[\w, ]+\]\.([a-z]\w*)(?:\[[\w, ]+\])?\(self(?:, )?/);
+  if (!start) return [];
+  let end = start[0].length;
+  for (let depth = 1; depth; end++) depth += line[end] === "(" ? 1 : line[end] === ")" ? -1 : 0;
+  const params = parts(line.slice(start[0].length, end - 1)).map((p) => p.slice(p.indexOf(":") + 1).split("=")[0].trim());
+  return [{ owner: start[1], name: start[2], params, gives: line.slice(end).split(" => ")[0].startsWith(" -> ") }];
+});
+
+/** Splits at the commas that are in no brackets. */
+function parts(text) {
+  const out = [""];
+  let depth = 0;
+  for (const c of text) {
+    if ("([".includes(c)) depth++;
+    if (")]".includes(c)) depth--;
+    if (c === "," && !depth) out.push("");
+    else out[out.length - 1] += c;
+  }
+  return out.map((p) => p.trim()).filter((p) => p);
+}
+
+/** A value of the type a parameter is written with, where T, K and U are the type tested. */
+function argument(type, a, b, first) {
+  const plain = { T: a, K: a, U: b, V: "1", A: "2", B: "3", E: '"e"', F: "4", i32: "1", bool: "true", string: '"-"' };
+  if (plain[type]) return first || !["T", "K"].includes(type) ? plain[type] : b;
+  const lambda = type.match(/^fn\((.*?)\)(?: -> (.*))?$/);
+  if (lambda) {
+    const takes = parts(lambda[1]);
+    const names = ["p", "q", "r"].slice(0, takes.length);
+    // A test of two is an order, and nothing comes before anything here.
+    const same = takes.findIndex((t) => t === lambda[2]);
+    const gives = lambda[2] === "bool" ? String(takes.length !== 2 || takes[0] !== takes[1]) : same >= 0 ? names[same] : lambda[2] && argument(lambda[2], a, b, true);
+    return `fn(${names.join(", ")}) => ${gives ?? "print(1)"}`;
+  }
+  const held = type.match(/^(\w*)(?:\[(.*)\])$/);
+  if (held?.[1] === "Option") return `Some(${argument(held[2], a, b, true)})`;
+  if (held?.[1] === "Result") return `Ok(${argument(parts(held[2])[0], a, b, true)})`;
+  if (held?.[1] === "Map") return `[(${argument(parts(held[2])[0], a, b, true)}, ${argument(parts(held[2])[1], a, b, true)})]`;
+  if (held?.[1]) return `[${argument(held[2], a, b, true)}, ${argument(held[2], a, b, false)}]`;
+  return type.endsWith("[]") ? `[${argument(type.slice(0, -2), a, b, true)}]` : `(${parts(type.slice(1, -1)).map((t) => argument(t, a, b, true)).join(", ")})`;
+}
+
+PLACES.method = (t, a, b, pick) => {
+  const { owner, name, params, gives } = pick(METHODS);
+  const own = { List: `List[${t}]`, Set: `Set[${t}]`, Map: `Map[${t}, i32]`, Option: `Option[${t}]`, Result: `Result[${t}, string]` }[owner];
+  const values = { List: `[${a}, ${b}, ${a}]`, Set: `[${a}, ${b}]`, Map: `[(${a}, 1), (${b}, 2)]`, Option: pick([`Some(${b})`, "None"]), Result: pick([`Ok(${b})`, 'Err("no")']) }[owner];
+  const call = `x.${name}(${params.map((p, i) => argument(p, a, b, i === 0)).join(", ")})`;
+  return `fn main()
+  let x: ${own} = ${values}
+${gives ? `  let y = ${call}\n  print([y].to_list().len)` : `  ${call}`}
+  match 1
+    1 => print(${owner === "Option" || owner === "Result" ? "2" : "x.len"})
+    _ => print("no")
+`;
+};
+
 const [MEMORIES, DECLARED] = [TYPES.slice(0, TYPES.indexOf("enum")), TYPES.slice(TYPES.indexOf("enum"))];
 /** The same types declared in a file of their own, and used through its name. */
 const SHAPES = DECLARED.replace(/^(enum|struct|interface|fn) /gm, "pub $1 ");
@@ -268,6 +328,7 @@ const REFUSED = {
   text: /cannot turn .* into text/,
   // x in [0..3] asks whether x is in the range; functions and Named have no ==.
   beside: /Range and i32|give 'x' a type|mismatch: .*Named|has no ==|comparison functions for vectors|compares lane by lane|values do not compare|cannot turn .* into text/,
+  method: /a Map key must be|cannot be a Map key|cannot be a key of|cannot work here|cannot tell|nothing (here )?says|null needs a type|more than the most|does not fit in|this lambda takes 2 values/,
   key: /a Map key must be|cannot be a Map key/,
 };
 
@@ -284,7 +345,7 @@ for (let seed = start; seed < start + seeds; seed++) {
     if (!next[0].endsWith("??")) [type, a, b] = next;
   }
   const place = pick(Object.keys(PLACES));
-  const code = PLACES[place](type, a, b);
+  const code = PLACES[place](type, a, b, pick);
   const source = random() < 0.5 ? `${TYPES}\n${code}` : `import shapes\n\n${MEMORIES}\n${through(code)}`;
   const outs = [];
   for (const optimize of [false, true, "size"]) {
@@ -297,7 +358,7 @@ for (let seed = start; seed < start + seeds; seed++) {
     }
     outs.push(lines.join("; "));
   }
-  const right = outs[0].startsWith("refused") ? REFUSED[place]?.test(outs[0]) : !/stopped/.test(outs[0]);
+  const right = outs[0].startsWith("refused") ? REFUSED[place]?.test(outs[0]) : !/stopped/.test(outs[0]) || (place === "method" && /stopped: (-|unwrap)/.test(outs[0]));
   if (outs[0].startsWith("refused")) refused++;
   if (right && new Set(outs).size === 1) continue;
   failed++;
