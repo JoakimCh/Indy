@@ -334,6 +334,14 @@ const WRITTEN = [
   [`Pair`, `Pair(5000000000, 0.1)`, `Pair(1, 2.0)`],
   [`Wrap[i64]`, `Wrap(5000000000)`, `Wrap(1)`],
   [`fn(i64) -> i64`, `fn(x) => x + 5000000000`, `fn(x) => 1`],
+  [`Named`, `Dog("a")`, `Cat(1)`],
+  [`Named?`, `Dog("a")`, `null`],
+  [`List[Named]`, `[Dog("a"), Cat(1)]`, `[]`],
+  [`(i32, Named)`, `(1, Dog("a"))`, `(1, Cat(1))`],
+  [`Map[string, Named]`, `[("k", Dog("a"))]`, `[]`],
+  [`Result[Named, string]`, `Ok(Dog("a"))`, `Err("x")`],
+  [`Wrap[Named]`, `Wrap(Dog("a"))`, `Wrap(Cat(1))`],
+  [`fn(i64) -> Named`, `fn(_) => Dog("a")`, `fn(_) => Cat(1)`],
 ];
 
 /** Places that say the type T of the value V written there. */
@@ -428,6 +436,17 @@ async function wantedGrid() {
   for (const [T, V, W] of WRITTEN) {
     const put = (text) => text.replace(/\b[TVW]\b/g, (n) => ({ T: T.startsWith("fn") ? `(${T})` : T, V, W })[n]);
     const head = put(`${DECLS}
+interface Named
+  fn name(self) -> string
+  fn to_str(self) -> string
+struct Dog
+  s: string
+fn Dog.name(self) -> string => self.s
+fn Dog.to_str(self) -> string => "dog \\{self.s}"
+struct Cat
+  n: i32
+fn Cat.name(self) -> string => "cat"
+fn Cat.to_str(self) -> string => "cat \\{self.n}"
 struct Pair
   a: i64
   b: f32
