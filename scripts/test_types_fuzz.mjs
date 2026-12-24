@@ -1,0 +1,283 @@
+/**
+ * Every kind of value in every kind of place: a type made at random (a slice in
+ * a Result in a tuple) is held by globals, lambdas, loops, generic functions and
+ * struct fields, compared, used as a key and shown. The three builds must agree,
+ * and what the compiler refuses must be something it is right to refuse.
+ *
+ *   node scripts/test_types_fuzz.mjs [--seeds N] [--start M]
+ */
+
+import { compile, instantiateIndy } from "../src/indy.js";
+import { mulberry32 } from "./fuzz_mutate.mjs";
+
+const option = (name, or) => (process.argv.includes(name) ? Number(process.argv[process.argv.indexOf(name) + 1]) : or);
+const seeds = option("--seeds", 250);
+const start = option("--start", 1);
+
+const TYPES = `memory 1
+memory big 1
+
+enum Unit
+  Red
+  Blue
+
+enum Part
+  Num(n: i32)
+  Text(s: string)
+  Gone
+
+enum Tree[T]
+  Leaf
+  Node(v: T, rest: Tree[T])
+
+struct Point
+  x: i32
+  s: string
+
+struct Key2
+  x: i32
+
+fn Key2.hash(self) -> i32 => self.x
+
+fn Key2.eq(self, o: Key2) -> bool => self.x == o.x
+
+struct Box[T]
+  v: T
+
+interface Named
+  fn name(self) -> string
+
+struct Dog
+  n: string
+
+fn Dog.name(self) -> string => self.n
+`;
+
+/** Types, with two different values of each. */
+const PLAIN = {
+  i32: ["1", "2"],
+  u32: ["4_000_000_000", "2"],
+  i64: ["5_000_000_000", "2"],
+  u64: ["1", "18_446_744_073_709_551_615"],
+  f32: ["1.5", "2.0"],
+  f64: ["1.5", "2.0"],
+  bool: ["true", "false"],
+  string: ['"a"', '"b"'],
+  Unit: ["Unit.Red", "Unit.Blue"],
+  Part: ["Part.Num(1)", 'Part.Text("q")'],
+  Point: ['Point(1, "a")', 'Point(2, "b")'],
+  Key2: ["Key2(1)", "Key2(2)"],
+  Range: ["(0..3)", "(1..2)"],
+  slice_u8: ["slice_u8(0, 4)", "slice_u8(8, 2)"],
+  slice_f64: ["slice_f64(0, 4)", "slice_f64(8, 2)"],
+  view_i32: ["view_i32(0)", "view_i32(4)"],
+  "big.slice_i32": ["big.slice_i32(0, 4)", "big.slice_i32(0, 5)"],
+  f32x4: ["f32x4_splat(1.0)", "f32x4_splat(2.0)"],
+  i64x2: ["i64x2_splat(1)", "i64x2_splat(2)"],
+  "(fn(i32) -> i32)": ["(fn(x) => x + 1)", "(fn(x) => x + 2)"],
+  Named: ['Dog("a")', 'Dog("b")'],
+};
+/** What holds one: its type, and two values made of a and b. */
+const HOLDERS = [
+  (t, a, b) => [`${t}?`, a, "null"],
+  (t, a, b) => [`${t}[]`, `[${a}]`, `[${b}, ${a}]`],
+  (t, a, b) => [`List[${t}]`, `[${a}].to_list()`, `[${a}, ${b}].to_list()`],
+  (t, a, b) => [`(${t}, i32)`, `(${a}, 1)`, `(${b}, 1)`],
+  (t, a, b) => [`(string, ${t})`, `("k", ${a})`, `("k", ${b})`],
+  (t, a, b) => [`Result[${t}, string]`, `Ok(${a})`, 'Err("x")'],
+  (t, a, b) => [`Result[f64, ${t}]`, "Ok(1.5)", `Err(${b})`],
+  (t, a, b) => [`Box[${t}]`, `Box(${a})`, `Box(${b})`],
+  (t, a, b) => [`Tree[${t}]`, `Tree.Node(${a}, Tree.Leaf)`, `Tree.Node(${b}, Tree.Node(${a}, Tree.Leaf))`],
+  (t, a, b) => [`Map[i32, ${t}]`, `[(1, ${a})]`, `[(1, ${b}), (2, ${a})]`],
+];
+const PLACES = {
+  global: (t, a, b) => `mut held: ${t} = ${a}
+
+fn main()
+  let old = held
+  held = ${b}
+  held = old
+  print("ok")
+`,
+  branches: (t, a, b) => `fn pick(c: bool) -> ${t} => if c then ${a} else ${b}
+
+fn main()
+  let x = pick(true)
+  let y = pick(false)
+  let z: ${t} = if "ab".len > 1 then x else y
+  for i in 0..2
+    let v = match i
+      0 => z
+      _ => y
+    let (w, k) = (v, i)
+    print(k)
+`,
+  lambda: (t, a, b) => `fn main()
+  mut x: ${t} = ${a}
+  let set = fn()
+    x = ${b}
+  set()
+  let get = fn() -> ${t} => x
+  let y = get()
+  print("ok")
+`,
+  loop: (t, a, b) => `fn main()
+  mut x: ${t} = ${a}
+  for i in 0..3
+    let y: ${t} = ${b}
+    if i == 1
+      x = y
+  let xs: List[${t}] = [x, x].to_list()
+  xs.reverse()
+  xs.pop()
+  xs.insert(0, x)
+  xs.push(xs[1])
+  print(xs.len)
+`,
+  generic: (t, a, b) => `fn same[T](x: T) -> T => x
+
+fn maybe[T](x: T, c: bool) -> T?
+  if c
+    return x
+  null
+
+fn main()
+  let x: ${t} = ${a}
+  let y = same(x)
+  let z = maybe(y, true)
+  print(maybe(x, false) == null)
+  print(if let q = z then "some" else "none")
+`,
+  caught: (t, a, b) => `fn risky(n: i32) -> ${t}
+  if n > 3
+    panic("big")
+  ${a}
+
+fn main()
+  print(catch_panic(fn() => risky(5)).is_ok())
+  print(catch_panic(fn() => risky(1)).is_ok())
+`,
+  fields: (t, a, b) => `struct Two
+  v: ${t}
+  w: ${t}
+
+fn main()
+  let h = Two(${a}, ${b})
+  let k = Two(..h, w: h.v)
+  h.v = k.w
+  let Two(v, w) = k
+  let p: ${t} = v
+  print("ok")
+`,
+  given: (t, a, b) => `struct Holds
+  v: ${t}
+
+fn take(x: ${t}, y: ${t}) -> i32 => 1
+
+fn made(c: bool) -> ${t}
+  if c
+    return ${a}
+  match c
+    true => ${b}
+    _ => ${a}
+
+fn main()
+  print(take(${a}, y: ${b}))
+  let xs = List[${t}]()
+  xs.push(${a})
+  xs.push(${b})
+  xs[0] = ${b}
+  let m = Map[string, ${t}]()
+  m["a"] = ${a}
+  m["a"] = ${b}
+  let h = Holds(${b})
+  h.v = ${a}
+  let get: fn(i32) -> ${t} = fn(n) => ${a}
+  h.v = get(1)
+  mut x: ${t} = ${b}
+  x = ${a}
+  x = if xs.len > 1 then ${b} else ${a}
+  let none: (${t})? = null
+  let y = none ?? x
+  let pair: (${t}, ${t}) = (${a}, ${b})
+  let (p, q) = pair
+  let all: ${t}[] = [${b}, ${a}]
+  print((xs.len, m.len, all.len))
+`,
+  mut: (t, a, b) => `fn set(mut x: ${t}, y: ${t})
+  x = y
+
+fn main()
+  mut x: ${t} = ${a}
+  set(mut x, ${b})
+  let keep = x
+  print("ok")
+`,
+  equal: (t, a, b) => `fn main()
+  let x: ${t} = ${a}
+  let y: ${t} = ${b}
+  let z: ${t} = ${a}
+  print((x == y, x == z, y != x, [x].to_list().contains(z), x in [y, z]))
+`,
+  text: (t, a, b) => `fn main()
+  let x: ${t} = ${a}
+  let y: ${t} = ${b}
+  print(x)
+  print("\\{y}!")
+  print([x, y])
+`,
+  key: (t, a, b) => `fn main()
+  let m = Map[${t}, i32]()
+  let x: ${t} = ${a}
+  let y: ${t} = ${b}
+  m[x] = 1
+  m[y] = 2
+  m[x] += 5
+  print((m[x], m[y], m.len))
+`,
+};
+/** Why each place may be refused some types. */
+const REFUSED = {
+  global: /a global cannot hold/,
+  mut: /a mut parameter cannot be a tuple/,
+  equal: /comparison functions for vectors|compares lane by lane|values do not compare/,
+  text: /cannot turn .* into text/,
+  key: /a Map key must be|cannot be a Map key/,
+};
+
+let failed = 0;
+let refused = 0;
+for (let seed = start; seed < start + seeds; seed++) {
+  const random = mulberry32(seed);
+  const pick = (xs) => xs[Math.floor(random() * xs.length)];
+  let type = pick(Object.keys(PLAIN));
+  let [a, b] = PLAIN[type];
+  for (let depth = pick([0, 1, 1, 2, 2, 3]); depth > 0; depth--) {
+    // A ?? is a ? with a type in between, which has no value of its own to write here.
+    const next = pick(HOLDERS)(type, a, b);
+    if (!next[0].endsWith("??")) [type, a, b] = next;
+  }
+  const place = pick(Object.keys(PLACES));
+  const source = `${TYPES}\n${PLACES[place](type, a, b)}`;
+  const outs = [];
+  for (const optimize of [false, true, "size"]) {
+    const lines = [];
+    try {
+      const { bytes, neededEnv } = compile(source, { optimize });
+      (await instantiateIndy(bytes, (line) => lines.push(line), neededEnv)).exports.main();
+    } catch (error) {
+      lines.push(error.span ? `refused: ${error.message}` : `stopped: ${error.message}`);
+    }
+    outs.push(lines.join("; "));
+  }
+  const right = outs[0].startsWith("refused") ? REFUSED[place]?.test(outs[0]) : !/stopped/.test(outs[0]);
+  if (outs[0].startsWith("refused")) refused++;
+  if (right && new Set(outs).size === 1) continue;
+  failed++;
+  if (failed <= 8) console.error(`FAIL seed ${seed}: ${place} of ${type}, with ${a} and ${b}\n  ${[...new Set(outs)].join("\n  ").slice(0, 600)}`);
+}
+if (failed) {
+  console.error(`${failed} of ${seeds} failed; --seeds 1 --start SEED runs one`);
+  process.exit(1);
+}
+console.log(`OK  ${seeds} types in a place agree in the plain, fast and small builds (${refused} rightly refused)`);

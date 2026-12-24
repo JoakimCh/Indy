@@ -461,6 +461,9 @@ pub fn throw_in_instance(e: CheckError, lowered: FnNode, ctx: Ctx)
   let wrapped = if at == 0 then e elif f.module_name == "$std" then CheckError("\{label} cannot work here: \{why}", at) else CheckError("\{e.message} (in \{label}, used at line \{span_line(at)}:\{span_col(at)})", e.span)
   wrapped.in_instance = true
   if f.module_name == "$std" and ctx.failed_bounds.len > 0 and let owner = f.method_of
+    # Where List[List[P]] is no key, List[P].eq has the same mistake.
+    if ctx.failed_bounds.values().any(fn(t) => t.contains(type_name(Type.Struct(owner))))
+      wrapped.follow_on = true
     if let s = ctx.structs.find(owner)
       for t in s.type_args
         if ctx.failed_bounds.has(type_name(t))

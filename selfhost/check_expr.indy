@@ -2064,6 +2064,10 @@ fn Env.check_comparison(self, expr: Node, lt, rt: Type, expected: Type?) -> Type
     if let c = char_side
       err("s[i] is a character's number, not a string; compare it with '\{c.list[0].text}'", expr.span)
     err("comparison type mismatch: \{type_name(lt)} and \{type_name(rt)}\{mixed(expr, lt, rt)}", expr.span)
+  if op in ["==", "!="] and let why = incomparable(lt, ctx)
+    if let Struct(sname) = lt and ctx.struct_of(sname).interface
+      err("two \{type_name(lt)} values do not compare: each may hold a value of a type of its own", expr.span)
+    err("\{type_name(lt)} values do not compare with \{op}: they hold \{why}", expr.span)
   if let Tuple(elements) = lt
     # Value by value, in the library: (a, b) < (c, d) is __tuple_lt2(...).
     let n = elements.len
@@ -2074,8 +2078,6 @@ fn Env.check_comparison(self, expr: Node, lt, rt: Type, expected: Type?) -> Type
     let right = expr.right()
     let tuple_call = fn(name: string) => call(ident("$std.__tuple_\{name}\{n}", span), [left, right], span)
     if op in ["==", "!="]
-      if let shape = vector_inside(lt, ctx, Set())
-        err("\{type_name(lt)} values do not compare with \{op}: they hold \{shape}, which compares lane by lane", span)
       let eq = tuple_call("eq")
       replace_node(expr, if op == "==" then eq else unary("not", eq, span))
     else
@@ -2100,11 +2102,6 @@ fn Env.check_comparison(self, expr: Node, lt, rt: Type, expected: Type?) -> Type
   let equality = op in ["==", "!="]
   if lt is Struct and enum_of(lt, ctx) != null and not equality
     err("\{type_name(lt)} values support only == and !=; use match to look inside", expr.span)
-  if equality
-    if let Struct(sname) = lt and ctx.struct_of(sname).interface
-      err("two \{type_name(lt)} values do not compare: each may hold a value of a type of its own", expr.span)
-    if let shape = vector_inside(lt, ctx, Set())
-      err("\{type_name(lt)} values do not compare with \{op}: they hold \{shape}, which compares lane by lane", expr.span)
   if is_ref_type(lt) and not equality and not (lt == Type.Str and rt == Type.Str)
     if let Struct(lname) = lt
       if let d = ctx.structs.find(lname) and d.placeholder

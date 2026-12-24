@@ -103,6 +103,7 @@ Seven fuzzers run a few seeds with every test. After a change to the part each o
 - [`test_typing.mjs`](../scripts/test_typing.mjs) edits the test programs as a person types, and checks that each answer of the language server is about a place in the text as it is.
 - [`test_effects_fuzz.mjs`](../scripts/test_effects_fuzz.mjs) gives types an `eq`, `cmp`, `hash` and `to_str` that keep a log. All three builds must call them as often, in the same order.
 - [`test_boundary_fuzz.mjs`](../scripts/test_boundary_fuzz.mjs) sends random values and functions to JavaScript and back, and checks that they are what they were.
+- [`test_types_fuzz.mjs`](../scripts/test_types_fuzz.mjs) puts random types (a slice in a `Result` in a tuple) in every kind of place: globals, lambdas, generic functions, fields, `==`, map keys. The builds must agree, and a refusal must have a good reason.
 - [`test_lsp_fuzz.mjs`](../scripts/test_lsp_fuzz.mjs) types into programs, mostly breaking them, and asks the language server everything at random places.
 - [`test_loop_fuzz.mjs`](../scripts/test_loop_fuzz.mjs) writes loops over memory with addresses of several parts and regions that overlap, and code that reads and writes close to a few names. All three builds must leave the same bytes.
 - [`test_failure_fuzz.mjs`](../scripts/test_failure_fuzz.mjs) writes programs in which most values may stop the program. All three builds must stop for the same reason, with the same things done before it.

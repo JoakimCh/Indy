@@ -138,9 +138,11 @@ pub fn is_plain_literal(a: Node) -> bool
 # Pair(first: 1, second: "x"): the Pair[i32, string] it makes.
 pub fn Env.struct_instance(self, def: StructInfo, expr: Node, expected: Type?) -> Type
   let ctx = self.ctx
-  if expr.type_args == null and let Struct(want) = expected ?? Type.Void and let w = ctx.structs.find(want)
-    if let tpl = w.template and tpl.name == def.name
-      return Type.Struct(want)
+  # Where a Box[i64]? is wanted, Box(1) is the Box in it.
+  for from in [expected, option_arg(expected, ctx)]
+    if expr.type_args == null and let Struct(want) = unwrap_nullable(from ?? Type.Void) and let w = ctx.structs.find(want)
+      if let tpl = w.template and tpl.name == def.name
+        return Type.Struct(want)
   let fields = if let d = def.def then d.fields else List[FieldDef]()
   mut labeled = expr.list.len > 0
   for a in expr.list
@@ -314,7 +316,7 @@ fn comparable(t: Type, ctx: Ctx) -> bool
     let def = ctx.struct_of(name)
     if def.interface or def.placeholder
       return false
-  t != Type.Void and vector_inside(t, ctx, Set()) == null and not is_vector(t)
+  t != Type.Void and incomparable(t, ctx) == null
 
 # Whether a type without the method that one of the library's interfaces asks
 # for does what it says anyway: Eq is whatever == takes, Ord whatever < does,
@@ -337,26 +339,34 @@ pub fn method_as_it_is(t: Type, name: string, given: i32, ctx: Ctx) -> string
     return "$std.__hash_of"
   ""
 
-# A vector type that == on a value of type t would meet, or None.
-pub fn vector_inside(t: Type, ctx: Ctx, seen: Set[string]) -> string?
+# What == on two values of type t would meet that does not compare, and why
+# it does not; None if it can compare them.
+pub fn incomparable(t: Type, ctx: Ctx, seen: Set[string] = []) -> string?
+  let any_of = fn(types: List[Type]) -> string?
+    for part in types
+      if let why = incomparable(part, ctx, seen)
+        return Some(why)
+    null
   match unwrap_nullable(t)
-    Vector(shape) => return Some(shape)
-    Array(element, _) => return vector_inside(element, ctx, seen)
-    Tuple(elements)
-      for e in elements
-        if let shape = vector_inside(e, ctx, seen)
-          return Some(shape)
+    Vector(shape) => return Some("\{shape}, which compares lane by lane")
+    Array(element, _) => return incomparable(element, ctx, seen)
+    Tuple(elements) => return any_of(elements)
     Struct(name)
-      if not seen.add(name) or operator_method(t, t, "==", ctx).len > 0
+      if not seen.add(name)
         return null
       let def = ctx.struct_of(name)
-      for f in def.fields
-        if let shape = vector_inside(f.ty, ctx, seen)
-          return Some(shape)
+      if def.module_name == "$std" and def.variants == null and def.type_args.len > 0
+        # A List's eq compares what it holds. Asking for that eq would make it.
+        return any_of(def.type_args)
+      if operator_method(t, t, "==", ctx).len > 0
+        return null
+      if def.interface
+        return Some("\{type_name(t)}, which may hold a value of a type of its own")
+      if let why = any_of(def.fields.map(.ty))
+        return Some(why)
       for v in def.variants ?? []
-        for f in v.fields
-          if let shape = vector_inside(f.ty, ctx, seen)
-            return Some(shape)
+        if let why = any_of(v.fields.map(.ty))
+          return Some(why)
     _ => return null
   null
 
@@ -460,7 +470,7 @@ pub fn check_bounds(bounds: List[ast.Bound]?, params: List[string], args: List[T
           has = ", but \{type_name(t)} has \{method_text(h.short_name, h.params[1..].map(.name), param_types(h)[1..], h.ret ?? Type.Void)}"
         let role = if label.starts_with("$as_") then "used as a \{def.short_name}" elif label == "Map" and param == "K" then (if via.len > 0 then "a key of \{via}" else "a Map key") else "the \{param} in \{if via.len > 0 then via else label}"
         # The library's methods on this type would fail too: one error says it.
-        ctx.failed_bounds.add(type_name(t))
+        ctx.failed_bounds.add(type_name(whole))
         err("\{type_name(t)} cannot be \{role}: \{def.short_name} needs \{bad.wanted}\{has}", span)
 
 # xs[i] on a struct means xs.get(i), and xs[i] = v means xs.set(i, v): the
@@ -835,10 +845,12 @@ pub fn Env.concrete_variant(self, r: VariantRef, args: List[Node], expected: Typ
   let template = r.template ?? ctx.struct_of("$std.Option")
   mut t = Type.Void
   mut found = false
-  if let Struct(want) = unwrap_nullable(expected ?? Type.Void) and let w = ctx.structs.find(want)
-    if let tpl = w.template and tpl.name == template.name
-      t = Type.Struct(want)
-      found = true
+  # Where a Result[i32, string]? is wanted, Ok(1) is the Result in it.
+  for from in [expected, option_arg(expected, ctx)]
+    if not found and let Struct(want) = unwrap_nullable(from ?? Type.Void) and let w = ctx.structs.find(want)
+      if let tpl = w.template and tpl.name == template.name
+        t = Type.Struct(want)
+        found = true
   if not found
     mut labeled = args.len > 0
     for a in args

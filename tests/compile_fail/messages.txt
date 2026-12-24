@@ -1114,3 +1114,42 @@ fn main()
 === 2:14: a range between [ ] stands in ( ): [..(0..n)] holds its numbers, and [(0..n)] the range
 fn main()
   let xs = [0..3]
+=== 7:11: Named cannot be a Map key: Key needs fn hash(self) -> i32, which Named does not have
+interface Named
+  fn name(self) -> string
+struct Dog
+  n: string
+fn Dog.name(self) -> string => self.n
+fn main()
+  let m = Map[(Named, i32), i32]()
+  let x: Named = Dog("a")
+  m[(x, 1)] = 2
+=== 7:11: List[Named] cannot be a Map key: Key needs fn hash(self) -> i32, which List[Named] does not have
+interface Named
+  fn name(self) -> string
+struct Dog
+  n: string
+fn Dog.name(self) -> string => self.n
+fn main()
+  let m = Map[List[Named], i32]()
+=== 3:11: Map[i32, List[f32x4]] values do not compare with ==: they hold f32x4, which compares lane by lane
+fn main()
+  let m = Map[i32, List[f32x4]]()
+  print(m == m)
+=== 10:11: S values do not compare with ==: they hold Named, which may hold a value of a type of its own
+interface Named
+  fn name(self) -> string
+struct Dog
+  n: string
+fn Dog.name(self) -> string => self.n
+struct S
+  n: Named
+fn main()
+  let s = S(Dog("a"))
+  print(s == s)
+=== 5:12: List[f32x4].index_of cannot work here: use f32x4 comparison functions for vectors, such as f32x4_eq and f32x4_lt
+fn main()
+  let f = [fn(x: i32) => x]
+  print(f == f)
+  let xs = [f32x4_splat(1.0)].to_list()
+  print(xs.contains(f32x4_splat(1.0)))

@@ -1,0 +1,30 @@
+# Where a T? is wanted, a value of T written there takes its types from it.
+
+struct Box[T]
+  v: T
+
+enum Tree[T]
+  Leaf
+  Node(v: T)
+
+fn value(b: Box[u64]?) -> u64 => if let c = b then c.v else 0
+
+fn made(c: bool) -> Box[i64]?
+  if c
+    return Box(4)
+  null
+
+fn parsed(n: i32) -> Result[i64, string]? => if n > 0 then Ok(5) else null
+
+fn main()
+  let r: Result[i32, string]? = Ok(1)
+  let e: Result[i32, string]? = Err("no")
+  print((r, e, parsed(0), parsed(1)))
+  let x: Box[i64]? = Box(v: 1)
+  print((value(Box(3)), value(null), made(true), x))
+  let y: List[i64]? = List()
+  print(y)
+  let t: Box[Tree[f64]]? = Box(Tree.Node(1.5))
+  print(t)
+  let leaf: Tree[string]? = Tree.Leaf
+  print(leaf)
