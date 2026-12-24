@@ -284,54 +284,63 @@ pub fn replace_node(dst, src: Node)
   dst.gives = src.gives
 
 # Whether a value as written takes its type from where it goes: 3, [1, 2],
-# (1, "a"), Box(3), Tree.Node([]). Alone, a 3 in it is an i32, so where other
-# values can tell the type, they are asked first.
-pub fn bends(n: Node) -> bool
+# (1, "a"), Box(3), Tree.Node([]), if c then 3 else 0. Alone, a 3 in it is an
+# i32, so where other values can tell the type, they are asked first.
+pub fn bends(n: Node) -> bool => looseness(n) in [1, 2]
+
+# How little a value says of its type, to those that share it: 0 all of it,
+# 1 a part, as Some(n) or [n, 1], 2 nothing, as Some(1) or [1], 3 a null.
+pub fn looseness(n: Node) -> i32
+  let l = rank(n)
+  if l == SETTLED_LITERAL then 0 else l
+
+# "a" or true: settled, but no part of what it is in says more than it.
+const SETTLED_LITERAL = 4
+
+# One walk over the value: a nested one is as deep as the program likes.
+fn rank(n: Node) -> i32
   match n.kind
-    IntLit, FloatLit, ArrayLit => true
-    Unary => n.op == "-" and bends(n.expr())
-    TupleLit => n.list.any(unsettled)
-    LabeledArg => unsettled(n.value())
-    Lambda => n.params().any(fn(p) => p.ty == null)
+    NullLit => 3
+    Ident => if n.name == "None" then 3 else 0
+    IntLit, FloatLit => 2
+    BoolLit, StringLit => SETTLED_LITERAL
+    Unary => if n.op == "-" then rank(n.expr()) else 0
+    LabeledArg => rank(n.value())
+    Lambda => if n.params().any(fn(p) => p.ty == null) then 1 else 0
+    ArrayLit => rank_of_parts(n.list, true)
+    TupleLit => rank_of_parts(n.list, false)
     # Ok("a") does not say what an Err holds.
-    StructNew => n.type_args == null and n.a == null and (n.name in ["Ok", "Err", "Some"] or n.list.len == 0 or n.list.any(unsettled))
+    StructNew => if n.type_args != null or n.a != null then 0 else rank_of_parts(n.list, n.name in ["Ok", "Err", "Some"] or n.list.len == 0)
     Call
       # A variant with its values, or a struct through its module: geo.Box(3).
       let callee = n.callee()
       let made = if callee.kind == K.Member then capital(callee) else callee.name in ["Ok", "Err", "Some"]
-      made and n.type_args == null
-    Member => names_variant(n)
-    # if c then 3 else 0, and a match of such values.
-    IfExpr => if let no = n.c then branches_bend([n.b.unwrap(), no]) else false
-    MatchExpr => n.list.all(fn(a) => a.b != null) and branches_bend(n.list.map(fn(a) => a.b.unwrap()))
-    _ => false
+      if made and n.type_args == null then rank_of_parts(n.list, true) else 0
+    Member => if names_variant(n) then 1 else 0
+    IfExpr => if let no = n.c then rank_of_branches([n.b.unwrap(), no]) else 0
+    MatchExpr => if n.list.all(fn(a) => a.b != null) then rank_of_branches(n.list.map(fn(a) => a.b.unwrap())) else 0
+    _ => 0
 
-# How little a value says of its type, to those that share it: 0 all of it,
-# 1 a part, as Some(n) or [n, 1], 2 none, as Some(1) or [1], 3 a null.
-pub fn looseness(n: Node) -> i32
-  if is_nothing(n)
-    return 3
-  if not bends(n)
-    return 0
-  if all_literal(n) then 2 else 1
+# Of a value with parts; open says that its own type has more to it.
+fn rank_of_parts(parts: List[Node], open: bool) -> i32
+  mut least = SETTLED_LITERAL
+  mut loose = open
+  for p in parts
+    let r = rank(p)
+    least = min(least, r)
+    if r in 1..=3
+      loose = true
+  if loose then (if least >= 2 then 2 else 1) else least
 
-fn is_nothing(n: Node) -> bool => n.kind == K.NullLit or (n.kind == K.Ident and n.name == "None")
-
-fn all_literal(n: Node) -> bool
-  match n.kind
-    IntLit, FloatLit, BoolLit, StringLit, NullLit => true
-    Ident => n.name == "None"
-    Unary => all_literal(n.expr())
-    LabeledArg => all_literal(n.value())
-    ArrayLit, TupleLit, StructNew => n.list.all(all_literal)
-    Call => bends(n) and n.list.all(all_literal)
-    IfExpr => bends(n) and all_literal(n.b.unwrap()) and all_literal(n.c.unwrap())
-    MatchExpr => bends(n) and n.list.all(fn(a) => all_literal(a.b.unwrap()))
-    _ => false
-
-fn branches_bend(all: List[Node]) -> bool => all.any(bends) and all.all(unsettled)
-
-fn unsettled(n: Node) -> bool => is_nothing(n) or bends(n)
+# Of an if or a match: one branch that is settled settles it.
+fn rank_of_branches(all: List[Node]) -> i32
+  mut least = 3
+  for e in all
+    let r = rank(e)
+    if r in [0, SETTLED_LITERAL]
+      return 0
+    least = min(least, r)
+  if least == 3 then 0 else least
 
 fn names_variant(n: Node) -> bool
   let object = n.object()

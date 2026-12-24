@@ -1,0 +1,7 @@
+# Asking each part of a long chain what it says must not double the work.
+fn pick(v: i64) -> i64?
+  let a = if v == 0 then 0 else if v == 1 then null else if v == 2 then null else if v == 3 then 3 else if v == 4 then null else if v == 5 then null else if v == 6 then 6 else if v == 7 then null else if v == 8 then null else if v == 9 then 9 else if v == 10 then null else if v == 11 then null else if v == 12 then 12 else if v == 13 then null else if v == 14 then null else if v == 15 then 15 else if v == 16 then null else if v == 17 then null else if v == 18 then 18 else if v == 19 then null else if v == 20 then null else if v == 21 then 21 else if v == 22 then null else if v == 23 then null else if v == 24 then 24 else if v == 25 then null else if v == 26 then null else if v == 27 then 27 else if v == 28 then null else if v == 29 then null else if v == 30 then 30 else if v == 31 then null else if v == 32 then null else if v == 33 then 33 else if v == 34 then null else if v == 35 then null else if v == 36 then 36 else if v == 37 then null else if v == 38 then null else if v == 39 then 39 else if v == 40 then null else if v == 41 then null else if v == 42 then 42 else if v == 43 then null else if v == 44 then null else if v == 45 then 45 else if v == 46 then null else if v == 47 then null else v
+  a
+
+fn main()
+  print("\{pick(0)} \{pick(1)} \{pick(45)} \{pick(46)} \{pick(5000000000)}")

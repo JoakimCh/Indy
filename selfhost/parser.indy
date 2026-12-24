@@ -1716,6 +1716,9 @@ fn Parser.parse_suffixes(self, first: Expr) -> Expr?
       let name = self.pos
       if self.at(Kind.INT)
         self.advance()
+        # .0 of a tuple: not .'a' or .0x1, which are whole numbers too.
+        if not self.t.src[self.t.start[name]..self.t.stop[name]].chars().all(fn(c) => c.is_digit())
+          return self.fail_at("expected member name", name)
         e = Expr.Member(e, "\{self.t.value[name]}", null, self.span(name))
       else
         self.expect(Kind.IDENT, "expected member name\{keyword_method(self.t.src[self.t.start[name]..self.t.stop[name]])}")?

@@ -380,9 +380,8 @@ fn function_hint(name: string, t: Type, ctx: Ctx) -> string?
 # The methods and fields a value of this type has, for a hint.
 fn member_names(t: Type, ctx: Ctx) -> List[string]
   let names = List[string]()
-  if let table = ctx.methods.find(method_key(t))
-    for k, _ in table
-      names.push(k)
+  # A method of List[T] is also here once made for this type: not named twice.
+  let own = ctx.methods.find(method_key(t)) ?? Map()
   if let table = ctx.generic_methods.find(method_key(t))
     for k, _ in table
       names.push(k)
@@ -393,6 +392,9 @@ fn member_names(t: Type, ctx: Ctx) -> List[string]
     if let d = def and let tpl = d.template and let table = ctx.generic_methods.find(tpl.name)
       for k, _ in table
         names.push(k)
+  for k, _ in own
+    if k not in names
+      names.push(k)
   match t
     Str => names.push("len")
     Array(_, _)

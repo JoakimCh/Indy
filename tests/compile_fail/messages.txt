@@ -2259,3 +2259,11 @@ fn main()
     1
   else
     2
+=== 3:11: expected member name
+fn main()
+  let p = (1, 2)
+  print(p.'a')
+=== 3:11: expected member name
+fn main()
+  let p = (1, 2)
+  print(p.0x1)

@@ -190,6 +190,10 @@ const helpers = {
     xs[i] = xs[lidx(xs, j)];
     xs[j] = a;
   },
+  // A list can be its own argument, and grow past what a spread can pass.
+  ladd_all: (xs, ys) => {
+    for (let i = 0, n = ys.length; i < n; i++) xs.push(ys[i]);
+  },
   ldedup: (xs) => {
     const kept = xs.filter((x, i) => i === 0 || x !== xs[i - 1]);
     xs.length = 0;
@@ -1636,7 +1640,7 @@ export const featureMethods = {
         this.line(depth, `${xs}.swap(${i.i} % 5, ${j.i} & 3)`, `lswap(${xs}, ${i.j} % 5, ${j.j} & 3);`);
       } else if (f === "extend") {
         const ys = this.pick(scope.lists);
-        this.line(depth, `${xs}.extend(${ys})`, `${xs}.push(...${ys});`);
+        this.line(depth, `${xs}.extend(${ys})`, `ladd_all(${xs}, ${ys});`);
       } else if (f === "dedup") {
         this.line(depth, `${xs}.dedup()`, `ldedup(${xs});`);
       } else {
