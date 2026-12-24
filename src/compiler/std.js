@@ -435,6 +435,10 @@ fn __slice_index_failed(index: i32, length: i32, width: i32)
     panic("slice index \\{index} is outside 0..\\{length}")
   panic("slice lanes \\{index}..\\{i64(index) + i64(width)} are outside 0..\\{length}")
 
+# xs[a..b] past the ends of an array.
+fn __array_slice_failed(start: i32, end: i32, length: i32)
+  panic("array slice \\{start}..\\{end} is outside 0..\\{length}")
+
 # A slice range outside the slice.
 fn __slice_range_failed(start: i32, end: i32, length: i32)
   panic("slice range \\{start}..\\{end} is outside 0..\\{length}")
@@ -1055,6 +1059,9 @@ pub fn List[T].copy(self) -> List[T]
   self.slice(0, self.len)
 
 pub fn Map[K, V].copy(self) -> Map[K, V]
+  # Its arrays as they are, unless little of them is in use.
+  if self.len > 0 and self.len * 4 >= self._keys.len
+    return Map(self._keys[..], self._values[..], self._alive[..], self._count, self._slots[..], self._hashes[..], self.len)
   let out = Map[K, V]()
   for i in 0..self._count
     if self._alive[i]

@@ -293,19 +293,16 @@ pub fn St.pop_label(self) => self.label_stack.pop()
 pub fn St.branch_depth(self, target_idx: i32) -> i32 => self.body.open - self.label_stack[target_idx]
 
 pub fn St.scope_now(self) -> Scope
-  Scope(copy_types(self.env.types), copy_ints(self.local_index), copy_bools(self.mutable_locals), self.ctx.current_module, self.ctx.scope, self.body_name, self.ctx.lowering)
+  Scope(self.env.types, self.local_index, self.mutable_locals, self.ctx.current_module, self.ctx.scope, self.body_name, self.ctx.lowering)
+
+# The scope with name tables of its own, so more names in view change nothing.
+pub fn Scope.copied(self) -> Scope => Scope(..self, types: self.types.copy(), local_index: self.local_index.copy(), mutable: self.mutable.copy())
 
 # Puts the names of scope in view, in place of those now.
 pub fn St.swap_to(self, s: Scope)
-  self.env.types.clear()
-  self.local_index.clear()
-  self.mutable_locals.clear()
-  for k, v in s.types
-    self.env.types[k] = v
-  for k, v in s.local_index
-    self.local_index[k] = v
-  for k, v in s.mutable
-    self.mutable_locals[k] = v
+  self.env.types = s.types
+  self.local_index = s.local_index
+  self.mutable_locals = s.mutable
   self.ctx.current_module = s.module_name
   self.ctx.scope = s.aliases
   self.body_name = s.body_name
@@ -314,21 +311,3 @@ pub fn St.swap_to(self, s: Scope)
 # What boxed_names knows a variable by: its name, after that of the function
 # expanded here that it belongs to.
 pub fn St.box_name(self, name: string) -> string => "\{self.body_name}\{name}"
-
-pub fn copy_types(m: Map[string, Type]) -> Map[string, Type]
-  let out = Map[string, Type]()
-  for k, v in m
-    out[k] = v
-  out
-
-pub fn copy_ints(m: Map[string, i32]) -> Map[string, i32]
-  let out = Map[string, i32]()
-  for k, v in m
-    out[k] = v
-  out
-
-pub fn copy_bools(m: Map[string, bool]) -> Map[string, bool]
-  let out = Map[string, bool]()
-  for k, v in m
-    out[k] = v
-  out

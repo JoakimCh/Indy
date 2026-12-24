@@ -1,0 +1,39 @@
+# m.copy(): a Map of its own, with removed keys left behind.
+struct P
+  x: i32
+enum E
+  A(v: i32)
+  B
+fn main()
+  let m = Map[string, i32]()
+  for i in 0..100
+    m[str(i)] = i
+  for i in 0..100
+    if i % 3 == 0
+      m.remove(str(i))
+  let c = m.copy()
+  c["new"] = 5
+  m["0"] = 77
+  print("\{c.len} \{m.len} \{c == m} \{c.get_or("0", -1)} \{c["new"]} \{c.keys()[..4]}")
+  for i in 0..100
+    m.remove(str(i))
+  let d = m.copy()
+  d["x"] = 1
+  print("\{d} \{m}")
+  let q = Map[P, E]()
+  q[P(1)] = E.A(3)
+  let r = q.copy()
+  r[P(1)] = E.B
+  r.remove(P(1))
+  r[P(2)] = E.B
+  print("\{q} \{r}")
+  let s = [3, 1, 2].to_set()
+  let t = s.copy()
+  t.remove(1)
+  t.add(9)
+  print("\{s} \{t}")
+  let z = Map[i32, (string, i32?)]()
+  z[3] = ("a", null)
+  let y = z.copy()
+  y[4] = ("b", 3)
+  print("\{z} \{y} \{Map[i32, i32]().copy().len}")

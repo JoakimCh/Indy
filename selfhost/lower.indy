@@ -214,15 +214,9 @@ fn St.hand_back(self, from, to: i32, t: Type)
 # then left on the stack.
 pub fn St.check_block(self, block: Node, expected_return: Type, bindings: List[string], function_body: bool, value: Type? = null) -> bool
   let env = self.env
-  let type_snap = Map[string, Type]()
-  # Only the names in env.types are put back below, so only theirs are
-  # kept: local_index also holds every hidden temporary made so far.
-  let local_snap = Map[string, i32?]()
-  let mut_snap = Map[string, bool?]()
-  for name, t in env.types
-    type_snap[name] = t
-    local_snap[name] = self.local_index.find(name)
-    mut_snap[name] = self.mutable_locals.find(name)
+  let types = env.types.copy()
+  let local_index = self.local_index.copy()
+  let mutable = self.mutable_locals.copy()
   let declared = Set[string]()
   # The locals this block finds to be addresses inside the memory.
   let placed = List[i32]()
@@ -255,31 +249,10 @@ pub fn St.check_block(self, block: Node, expected_return: Type, bindings: List[s
   for local in placed
     self.address_locals.remove(local)
   self.placed_in_block = placed
-  let now = List[string]()
-  for name, _ in env.types
-    now.push(name)
-  for name in now
-    if let t = type_snap.find(name)
-      env.types[name] = t
-      put(self.local_index, name, local_snap[name])
-      put_bool(self.mutable_locals, name, mut_snap[name])
-    else
-      env.types.remove(name)
-      self.local_index.remove(name)
-      self.mutable_locals.remove(name)
+  env.types = types
+  self.local_index = local_index
+  self.mutable_locals = mutable
   terminates
-
-fn put(m: Map[string, i32], name: string, v: i32?)
-  if let x = v
-    m[name] = x
-  else
-    m.remove(name)
-
-fn put_bool(m: Map[string, bool], name: string, v: bool?)
-  if let x = v
-    m[name] = x
-  else
-    m.remove(name)
 
 # A local the expanded body binds a name to.
 pub struct Bound
@@ -302,16 +275,9 @@ fn St.expand_body(self, name: string, span: Span, block: Node, bindings: List[Bo
   # The caller's loops are out of reach of break and continue here, but
   # the body still runs once per iteration.
   self.in_loop = saved_in_loop or saved_loops.len > 0
-  self.env.types.clear()
-  self.local_index.clear()
-  self.mutable_locals.clear()
-  if let s = scope
-    for k, v in s.types
-      self.env.types[k] = v
-    for k, v in s.local_index
-      self.local_index[k] = v
-    for k, v in s.mutable
-      self.mutable_locals[k] = v
+  self.env.types = if let s = scope then s.types.copy() else Map()
+  self.local_index = if let s = scope then s.local_index.copy() else Map()
+  self.mutable_locals = if let s = scope then s.mutable.copy() else Map()
   if aliases != null
     self.ctx.scope = aliases
   self.env.return_type = result_type
@@ -352,15 +318,9 @@ fn St.expand_body(self, name: string, span: Span, block: Node, bindings: List[Bo
     rethrow(e)
   self.pop_label()
   self.body.end()
-  self.env.types.clear()
-  self.local_index.clear()
-  self.mutable_locals.clear()
-  for k, v in saved.types
-    self.env.types[k] = v
-  for k, v in saved.local_index
-    self.local_index[k] = v
-  for k, v in saved.mutable
-    self.mutable_locals[k] = v
+  self.env.types = saved.types
+  self.local_index = saved.local_index
+  self.mutable_locals = saved.mutable
   for l in saved_loops
     self.loops.push(l)
   self.ctx.current_module = saved.module_name
@@ -444,7 +404,7 @@ fn St.bind_value(self, pname: string, pt: Type, arg: Node, name: string, lambda_
     mut passed_on: InlineLambda? = null
     if arg.kind == K.Ident and let l = self.local_index.find(arg.name)
       passed_on = self.inline_lambdas.find(l)
-    self.inline_lambdas[index] = passed_on ?? InlineLambda(arg, pt, self.scope_now())
+    self.inline_lambdas[index] = passed_on ?? InlineLambda(arg, pt, self.scope_now().copied())
     bindings.push(Bound(pname, index, pt, false))
     return
   let index = self.bind_arg("$\{name}.\{pname}", pt, arg)
@@ -496,7 +456,7 @@ pub fn St.expand_lambda(self, inlined: InlineLambda, call: Node)
 # the names where the lambda was written.
 pub fn St.materialize_lambda(self, inlined: InlineLambda)
   let saved = self.scope_now()
-  self.swap_to(inlined.scope)
+  self.swap_to(inlined.scope.copied())
   emit_expr(inlined.lambda, self.env, self, inlined.ty)
   self.swap_to(saved)
 
