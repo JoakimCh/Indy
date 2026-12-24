@@ -814,7 +814,8 @@ fn rewrite_in(expr: Node, method: string)
   if let collection = expr.b
     test = call(member(collection, method, span), [value], span)
   else
-    let plain = is_plain_read(value)
+    # With one value to compare to, x is worked out once as it is.
+    let plain = is_plain_read(value) or (expr.list.len == 1 and expr.list[0].kind != K.RangeValue)
     let name = if plain then "" else "in.\{span_line(span)}.\{span_col(span)}"
     let x = fn() -> Node
       if plain
@@ -2036,6 +2037,8 @@ fn Env.check_binary(self, expr: Node, expected: Type?) -> Type
         if let Ok(t) = attempt(fn() => self.type_of(clone_tree(right), left_type)) and type_equals(t, left_type)
           right_hint = left_type
       let right_type = self.type_of(right, right_hint)
+      if (is_numeric(right_type) or right_type in [Type.Str, Type.Bool]) and not is_assignable(right_type, inner)
+        err("the value after ?? is \{type_name(right_type)}, and the one it stands in for is \{type_name(inner)}\{value_hint(right, right_type, inner, ctx)}", span_or(right.span, span))
       # On an i32?? a, an i32? b is a fallback for the i32? inside a.
       let keep_some = (if of_result != null then result_arg(right_type, ctx) else option_arg(right_type, ctx)) != null and not type_equals(right_type, inner)
       let keep = if keep_some then call(std_variant(tag, span), [ident(name, span)], span) else ident(name, span)

@@ -210,6 +210,12 @@ fn Parser.line_start(self, k: i32) -> i32
 
 fn Parser.on_line_of(self, k: i32, first: Kind) -> bool => self.kind(self.line_start(k)) == first
 
+fn Parser.tokens_have(self, from, to: i32, kind: Kind) -> bool
+  for i in from..to
+    if self.kind(i) == kind
+      return true
+  false
+
 # What to write in Indy where token k, or its line, is how other languages
 # write it, or "".
 fn Parser.foreign(self, k: i32) -> string
@@ -249,6 +255,8 @@ fn Parser.foreign(self, k: i32) -> string
     return "unequal is written x != y"
   if kind == Kind.AS and self.on_line_of(k, Kind.IDENT) and self.name(self.line_start(k)) == "from"
     return "a name is imported as it is; import file as f gives f.name"
+  if kind == Kind.AS and self.on_line_of(k, Kind.EXTERN)
+    return "what an extern has is called by its own name alone, so it takes no other"
   if kind == Kind.AS and self.kind(k + 1) == Kind.IDENT
     return "a value is converted by calling the type, as in \{self.name(k + 1)}(x)"
   if kind == Kind.PIPE and before not in [Kind.IDENT, Kind.INT, Kind.RPAREN, Kind.RBRACK]
@@ -261,6 +269,10 @@ fn Parser.foreign(self, k: i32) -> string
     return "types are given in [ ], as in List[i32]()"
   if kind == Kind.CONST
     return "a const is written at the top of a file; inside a function, a value that stays the same is let x = 1"
+  if kind == Kind.ELSE and self.kind(k - 2) in [Kind.DOTDOT, Kind.DOTDOTEQ]
+    return "a range in an if stands in parentheses: if c then (0..2) else (1..9)"
+  if kind == Kind.ELSE and self.on_line_of(k, Kind.LET) and self.t.col[self.line_start(k)] == 1
+    return "let ... else leaves a function when there is no value, so it stands in one"
   if kind in [Kind.ELIF, Kind.ELSE]
     return "this \{self.written(k).replace("'", "")} has no if above it, at the same indentation"
   if before == Kind.ELSE and kind == Kind.IF
@@ -318,6 +330,8 @@ fn Parser.foreign(self, k: i32) -> string
       return "a tuple's parts go in parentheses: let (a, b) = ..."
     if heads == Kind.IDENT and before == Kind.IDENT and k == first + 1 and not top
       return if self.kind(k + 2) == Kind.EQ then "two variables are set together in parentheses: (a, b) = (b, a)" else "each variant of an enum has a line of its own, and a tuple is written in parentheses: (a, b)"
+    if heads == Kind.FOR and self.tokens_have(first, k, Kind.IN)
+      return "a loop walks one thing: for (a, b) in xs.zip(ys) takes two along, and a loop in a loop gives every pair"
     return "a tuple is written in parentheses: (a, b)"
   if kind in [Kind.PIPE, Kind.EQ] and (heads == Kind.TYPE or word_at(k - 2) == "enum")
     return "an enum has its variants in lines under it: enum Shape, then Circle(r: f64) and Dot"

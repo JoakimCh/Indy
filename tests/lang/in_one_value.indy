@@ -1,0 +1,11 @@
+# x in [y]: x is worked out once, and takes its type from y.
+fn next(xs: List[i32]) -> i32
+  xs.push(xs.len)
+  xs.len
+
+fn main()
+  let xs = [1, 2].to_list()
+  print("\{[1, 2] in [xs]} \{[1] in [xs]} \{[] not in [xs]}")
+  print("\{next(xs) in [3]} \{xs}")
+  print("\{next(xs) not in [next(xs)]} \{xs}")
+  print("\{next(xs) in [6..=6]} \{xs}")

@@ -26,6 +26,8 @@ pub struct Template
 
 fn no_type() -> ast.Type => ast.Type.Tuple([], 0)
 
+fn is_void_function(t: Type) -> bool => if let Func(_, gives) = t then gives == Type.Void else false
+
 # The type arguments for a call to template, by parameter name. arg_type(i,
 # hint) gives the type of the call's i-th value; receiver is set for a
 # method call, whose first parameter is the receiver.
@@ -64,6 +66,7 @@ pub fn infer_type_args(template: Template, args: List[Node], type_args: List[ast
         continue
       let hint = if pass > 0 then u.substitute(p) else null
       u.unify(p, arg_type(i, hint), false)
+  mut gives_nothing = false
   # Lambdas after that: their parameters' types come from what is known by
   # now, and their result can tell the rest (xs.map(fn(x) => str(x)) makes
   # U string).
@@ -98,7 +101,9 @@ pub fn infer_type_args(template: Template, args: List[Node], type_args: List[ast
     let given = attempt(fn() => arg_type(i, hint))
     ctx.partly = outer
     match given
-      Ok(t) => u.unify(p, t, false)
+      Ok(t)
+        gives_nothing = is_void_function(t)
+        u.unify(p, t, false)
       Err(e) => rethrow(e)
   for i, arg in args
     if arg.kind == K.MutArg and i + offset < formal.len
@@ -116,6 +121,8 @@ pub fn infer_type_args(template: Template, args: List[Node], type_args: List[ast
     # catch_panic gives Ok with f's value, so f must give one.
     if template.module_name == "$std" and label == "catch_panic"
       err("catch_panic runs a function that gives a value, and gives it back in Ok: give the function a result, as in fn() -> i32", span)
+    if receiver != null and args.len > 0 and (gives_nothing or args[args.len - 1].kind != K.Lambda and is_void_function(arg_type(args.len - 1, null)))
+      err("\{label} works with what the function gives, and this one gives nothing; .each(f) calls it for each value", span)
     err("cannot tell what \{missing.join(" and ")} \{if missing.len == 1 then "is" else "are"} in this call to \{label}; write \{label}[\{params.join(", ")}](...) with types", span)
   bindings
 

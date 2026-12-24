@@ -1171,7 +1171,7 @@ fn main()
   n **= 4
   print(n)
   n **= 2.0
-=== 3:9: this branch should give i32?, but its value is string
+=== 3:9: the value after ?? is string, and the one it stands in for is i32
 fn main()
   mut n: i32? = 3
   n ??= "a"
@@ -1911,3 +1911,40 @@ fn main()
 === 2:11: this ) closes nothing
 fn main()
   print(1))
+=== 2:20: map works with what the function gives, and this one gives nothing; .each(f) calls it for each value
+fn main()
+  [1, 2].to_list().map(print)
+=== 2:10: map works with what the function gives, and this one gives nothing; .each(f) calls it for each value
+fn main()
+  [1, 2].map(print)
+=== 3:9: the value after ?? is string, and the one it stands in for is i32
+fn main()
+  mut n: i32? = null
+  n ??= "a"
+  print(n)
+=== 1:15: let ... else leaves a function when there is no value, so it stands in one
+let x = foo() else return
+fn main()
+  pass
+=== 2:15: a loop walks one thing: for (a, b) in xs.zip(ys) takes two along, and a loop in a loop gives every pair
+fn main()
+  for i in [1], j in [2]
+    print(i + j)
+=== 3:27: a range in an if stands in parentheses: if c then (0..2) else (1..9)
+fn main()
+  let c = true
+  for i in if c then 0..2 else 1..9
+    print(i)
+=== 4:29: map works with what the function gives, and this one gives nothing; .each(f) calls it for each value
+fn show(x: i32)
+  print(x)
+fn main()
+  let ys = [1, 2].to_list().map(show)
+=== 1:15: what an extern has is called by its own name alone, so it takes no other
+extern "Math" as js
+  fn hypot(a, b: f64) -> f64
+fn main()
+  print(js.hypot(3.0, 4.0))
+=== 2:29: map works with what the function gives, and this one gives nothing; .each(f) calls it for each value
+fn main()
+  let ys = [1, 2].to_list().map(fn(x) => print(x))
