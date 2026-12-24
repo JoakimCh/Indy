@@ -1575,6 +1575,7 @@ fn Env.check_field_at(self, expr: Node, expected: Type?) -> Type
   let wanted = expr.text
   let def: StructInfo? = if let Struct(n) = t then ctx.structs.find(n) else null
   let named = if let d = def then d.is_called(ctx.pattern_type(wanted)) else false
+  ctx.check_public(wanted, ctx.current_module, expr.span)
   if let d = def and d.variants != null
     if let inner = option_arg(t, ctx) and wanted not in ["Some", "None"]
       err("let cannot take apart \{type_name(t)}, which may be missing: if let it = ... gives the \{type_name(inner)} when there is one, and let \{wanted}(...) = it takes that apart", expr.span)
@@ -1625,6 +1626,10 @@ fn Env.check_member(self, expr: Node, expected: Type?) -> Type
     expr.member_of = type_name(made)
     return made
   let obj = expr.object()
+  # num.Id.MAX is i64.MAX.
+  if obj.kind == K.Member and let m = self.module_before(obj)
+    become(obj, K.Ident, obj.span)
+    obj.name = m.name
   if obj.kind == K.Ident and let m = self.module_named(obj.name)
     let hit = visible_member(m, expr.name, ctx, expr.span)
     if expr.type_args != null and (hit is Const or hit is Var)

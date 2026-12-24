@@ -386,6 +386,7 @@ fn to_struct_pattern(p: Node, def: StructInfo, ctx: Ctx, span: Span)
   let fields = def.fields.map(fn(f) => f.name).join(", ")
   if def.interface
     err("a \{def.short_name} is any struct with its methods, and a pattern cannot ask which; a method of \{def.short_name} can tell", at)
+  ctx.check_public(p.name, ctx.current_module, at)
   if not def.is_called(ctx.pattern_type(p.name))
     err("'\{p.name}' does not match a \{def.short_name}: a pattern for one is \{def.short_name}(\{fields})", at)
   let names = p.names else
@@ -473,6 +474,7 @@ fn check_variant_pattern(p: Node, subject: Type, ctx: Ctx, span: Span)
     return
   let def = info
   let (written, name) = split_last(p.name)
+  ctx.check_public(written, ctx.current_module, at)
   let prefix = ctx.pattern_type(written)
   let tpl_short = if let t = def.template then t.short_name else ""
   if prefix.len > 0 and prefix != def.short_name and prefix != def.name and not def.name.ends_with(".\{prefix}") and prefix != tpl_short

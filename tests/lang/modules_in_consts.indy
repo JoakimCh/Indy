@@ -1,0 +1,55 @@
+# What a module gives is usable where only constants are, and its types can
+# get methods from outside, whichever way they are named.
+module geo
+  pub const TEN = 10
+  pub const SIDES: i32[] = [3, 4]
+  pub type Id = i64
+  pub const TOP = Id.MAX
+
+  pub struct Point
+    x: i32
+    y: i32 = TEN
+
+  pub struct Box[T]
+    it: T
+
+  pub type Spot = Point
+
+  pub enum Shape
+    Dot
+    Circle(i32)
+
+module far
+  pub const FAR = geo.TEN * 100
+
+  pub fn geo.Point.far(self) -> i32 => self.x + FAR
+
+from geo import TEN, Id, TOP
+
+const TWENTY = TEN * 2
+const ALL: i32[] = [TEN, TWENTY, geo.TEN + 1, far.FAR]
+const LOW = geo.Id.MIN
+
+fn geo.Point.sum(self) -> i32 => self.x + self.y
+fn geo.Spot.minus(self) -> i32 => self.x - self.y
+fn geo.Box[T].open(self) -> T => self.it
+fn geo.Box[T].change[U](self, f: fn(T) -> U) -> geo.Box[U] => geo.Box(f(self.it))
+fn geo.Shape.size(self) -> i32
+  match self
+    Dot => 0
+    Circle(r) => r
+
+fn above(n: i64, least: i64 = geo.Id.MAX) -> bool => n >= least
+fn times(n: i32 = TEN) -> i32 => n * TWENTY
+
+fn main()
+  print(ALL)
+  print("\{TWENTY} \{LOW} \{geo.Id.MAX == TOP} \{Id.MAX == TOP}")
+  print("\{above(5)} \{above(5, 4)} \{times()}")
+  let p = geo.Point(1)
+  print("\{p.sum()} \{p.minus()} \{p.far()}")
+  print("\{geo.Box(4).change(fn(n) => "<\{n}>").open()} \{geo.Shape.Circle(7).size()}")
+  print(match LOW
+    geo.Id.MIN => "lowest"
+    _ => "other"
+  )

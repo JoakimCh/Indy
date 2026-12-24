@@ -2375,3 +2375,68 @@ fn main()
   mut a = 1
   a =+ 1
   print(a)
+=== 4:9: 'num.P' is private
+module num
+  struct P
+    x: i32
+fn f(p: num.P?) -> i32 => 1
+fn main()
+  print(f(null))
+=== 4:9: 'num.E' is private
+module num
+  interface E
+    fn go(self) -> i32
+fn f(p: num.E?) -> i32 => 1
+fn main()
+  print(f(null))
+=== 4:9: 'num.E' is private
+module num
+  interface E
+    fn go(self) -> i32
+fn f[T: num.E](p: T) -> i32 => p.go()
+fn i32.go(self) -> i32 => self
+fn main()
+  print(f(3))
+=== 6:7: 'num.P' is private
+module num
+  struct P
+    x: i32
+  pub fn make() -> P => P(3)
+fn main()
+  let num.P(x) = num.make()
+  print(x)
+=== 8:5: 'num.P' is private
+module num
+  enum P
+    A(i32)
+    B
+  pub fn make() -> P => P.A(3)
+fn main()
+  print(match num.make()
+    num.P.A(x) => x
+    _ => 0
+  )
+=== 4:4: method geo.P.extra needs self as the first parameter; without one it is a function of its own: fn p_extra(...)
+module geo
+  pub struct P
+    x: i32
+fn geo.P.extra(n: i32) -> i32 => 1
+fn main()
+  print(1)
+=== 1:4: unknown type 'geo.P'
+fn geo.P.extra(self) -> i32 => 1
+fn main()
+  print(1)
+=== 4:11: expected (, got '.'
+module geo
+  pub struct P
+    x: i32
+fn geo.P.a.b(self) -> i32 => 1
+fn main()
+  print(1)
+=== 4:10: 'num.Hid' is private
+module num
+  type Hid = u32
+fn main()
+  let x: num.Hid = 3
+  print(x)

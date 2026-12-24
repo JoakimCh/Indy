@@ -2867,6 +2867,14 @@ fn Parser.parse_signature(self) -> Signature?
     owner_params = type_params
     # fn List[T].map[U](...): U is the method's own.
     type_params = self.parse_type_params()?
+    if self.at(Kind.DOT) and owner_params.len == 0
+      # fn geo.Box[T].open(...): Box is of the module geo.
+      self.advance()
+      let last = self.expect(Kind.IDENT, "expected method name")?
+      method_of = "\{self.name(name_tok)}.\{name}"
+      name = self.name(last)
+      owner_params = type_params
+      type_params = self.parse_type_params()?
   self.expect_kind(Kind.LPAREN)?
   let params = List[Param]()
   if not self.at(Kind.RPAREN)
@@ -2907,7 +2915,8 @@ fn Parser.parse_signature(self) -> Signature?
   self.expect_kind(Kind.RPAREN)?
   if let owner = method_of
     if params.len == 0 or params[0].name != "self"
-      return self.fail_at("method \{owner}.\{name} needs self as the first parameter\{if name in ["new", "from", "make", "create"] then "; one that makes a \{owner} is a function of its own: fn new_\{owner.lower()}(...) -> \{owner}" else "; without one it is a function of its own: fn \{owner.lower()}_\{name}(...)"}", name_tok)
+      let short = owner[owner.find_last(".") + 1..].lower()
+      return self.fail_at("method \{owner}.\{name} needs self as the first parameter\{if name in ["new", "from", "make", "create"] then "; one that makes a \{owner} is a function of its own: fn new_\{short}(...) -> \{owner}" else "; without one it is a function of its own: fn \{short}_\{name}(...)"}", name_tok)
     if params[0].ty == null
       let s = self.span(name_tok)
       let args = List[Type]()

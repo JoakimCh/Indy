@@ -273,7 +273,7 @@ fn Env.settle_name(self, d: Node, want: Type?) -> bool
   mut hit = Hit.NoHit
   if d.kind == K.Ident
     hit = self.lookup(d.name)
-  elif d.object().kind == K.Ident and let m = self.module_named(d.object().name)
+  elif let m = self.module_before(d.object())
     hit = visible_member(m, d.name, ctx, d.span)
   let Const(c) = hit else return err_bool(NOT_A_DEFAULT, d.span)
   if c.table != null
@@ -512,6 +512,7 @@ pub fn check_bounds(bounds: List[ast.Bound]?, params: List[string], args: List[T
         let Named(iname, _, ispan) = node else continue
         let found = ctx.interface_named(iname, mod_name)
         let def = found ?? ctx.struct_of("$std.Option")
+        ctx.check_public(iname, mod_name, if ispan != 0 then ispan else span)
         if found == null or not def.interface
           # Only what is written here with interface, and a few of the library.
           let help = if found == null then "; there are Ord, Eq and Key, and one you write; + and the like, and print, need none" else ""

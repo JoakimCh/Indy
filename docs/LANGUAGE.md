@@ -1795,6 +1795,8 @@ fn main()
   print(21.double())        # 42
 ```
 
+A type from another module gets methods the same way, named as you name the type: `fn geo.Point.area(self)`, or `fn Point.area(self)` after `from geo import Point`.
+
 Mutating `self.x` changes the struct value the caller holds, because a struct is a reference. `self` itself cannot be assigned, like any other parameter.
 
 `print`, `str`, and `"\{p}"` show a struct as it is made, `Point(x: 1, y: 2)`, whichever file or module it is from. Give it a `to_str` method to show it another way. An enum can have one too.

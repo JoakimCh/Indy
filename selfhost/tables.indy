@@ -170,6 +170,17 @@ fn is_word(s: string) -> bool
       return false
   true
 
+# Whether geo.Hidden is a type of geo's own, seen from another module.
+pub fn Tables.is_private(self, name, written, mod_name: string) -> bool
+  if not written.contains(".") or written.starts_with("$")
+    return false
+  let theirs = self.module_called(written.split_once(".").unwrap().0, mod_name) ?? mod_name
+  if theirs == mod_name
+    return false
+  if self.private_aliases.has(name)
+    return true
+  if let def = self.structs.find(name) then not def.is_pub else false
+
 # The type a type as written means, in module mod_name, with the type
 # parameters in scope.
 pub fn Tables.resolve(self, node: ast.Type, mod_name: string, scope: Map[string, Type]?) -> Type
@@ -187,7 +198,10 @@ pub fn Tables.resolve(self, node: ast.Type, mod_name: string, scope: Map[string,
       # A type parameter comes before a type of the same name.
       if let s = scope and let t = s.find(written)
         return t
-      self.resolve_named(self.full_name(written, mod_name), args, span, mod_name, scope)
+      let name = self.full_name(written, mod_name)
+      if self.is_private(name, written, mod_name)
+        return self.bad("'\{written}' is private", span)
+      self.resolve_named(name, args, span, mod_name, scope)
     Array(element, _) => Type.Array(self.resolve(element, mod_name, scope), false)
     Func(params, result, _)
       let ps = List[Type]()

@@ -37,6 +37,10 @@ class View {
     this.imports = this.path ? imports.map((im) => ({ ...im, uri: server.files.uriOf(server.files.beside(this.path, `${im.name}.indy`)) })) : [];
     this.lines = text.split(/\r\n?|\n/);
     const { lines } = this;
+    // from geo import area, where geo is a module of this file.
+    const written = new Set(symbols.filter((s) => s.kind === "module").map((s) => s.name));
+    this.near = imports.filter((im) => written.has(im.name));
+    this.imports = this.imports.filter((im) => !written.has(im.name));
     // The lines of each module written in this file.
     this.modules = symbols.filter((s) => s.kind === "module").map((s) => {
       let end = s.line;
@@ -64,7 +68,7 @@ class View {
       this.byName = new Map();
       for (const t of names(this.text)) {
         // import geo and from geo import area name the file geo, not something in it.
-        if (/^\s*(from|import)\s+$/.test((this.lines[t.line - 1] ?? "").slice(0, t.col - 1))) continue;
+        if (!this.near.some((im) => im.name === t.name) && /^\s*(from|import)\s+$/.test((this.lines[t.line - 1] ?? "").slice(0, t.col - 1))) continue;
         if (!this.byName.has(t.name)) this.byName.set(t.name, []);
         this.byName.get(t.name).push(t);
       }
@@ -94,13 +98,16 @@ class View {
   /** The top-level name that a word means on a line, as an id, or null. */
   topLevel(word, line, qualifier, others) {
     if (qualifier) {
-      if (this.top.has(`${qualifier}.${word}`)) return id(this.uri, `${qualifier}.${word}`);
+      const near = this.near.find((im) => im.alias === qualifier)?.name ?? qualifier;
+      if (this.top.has(`${near}.${word}`)) return id(this.uri, `${near}.${word}`);
       const im = this.imports.find((i) => i.alias === qualifier && others(i.uri)?.top.has(word));
       return im ? id(im.uri, word) : null;
     }
     const inside = this.moduleAt(line);
     if (inside && this.top.has(`${inside}.${word}`)) return id(this.uri, `${inside}.${word}`);
     if (this.top.has(word)) return id(this.uri, word);
+    const beside = this.near.find((im) => this.top.has(`${im.name}.${word}`) && (im.names.includes(word) || (im.all && this.top.get(`${im.name}.${word}`).pub)));
+    if (beside) return id(this.uri, `${beside.name}.${word}`);
     const im = this.imports.find((i) => i.names.includes(word)) ?? this.imports.find((i) => i.all && others(i.uri)?.top.get(word)?.pub);
     if (im && others(im.uri)?.top.has(word)) return id(im.uri, word);
     // A global is there in every file of the program.
@@ -216,8 +223,21 @@ class Uses {
     return this.all.filter((v) => found.has(v.uri));
   }
 
-  /** The id of a type as the compiler writes it in a file, or as the file itself does on a line. */
+  /** The id of a type as the compiler writes it in a file, or as the file itself does on a line. With type Spot = Point, Spot is Point. */
   typeId(view, written, line = 0) {
+    let found = this.typeNamed(view, written, line);
+    for (let i = 0; i < 20 && found; i++) {
+      const [uri, name] = found.split(" ");
+      const home = this.views.get(uri);
+      const symbol = home?.top.get(name);
+      const other = symbol?.kind === "type" && /^type [\w.]+ = ([\w.]+)(\[.*\])?$/.exec(symbol.detail)?.[1];
+      if (!other) break;
+      found = this.typeNamed(home, other, symbol.line);
+    }
+    return found;
+  }
+
+  typeNamed(view, written, line) {
     const plain = String(written).replace(/\?$/, "").replace(/\[.*$/, "");
     if (plain.startsWith("$std.")) return id(LIBRARY, plain.slice(5));
     const dot = plain.lastIndexOf(".");

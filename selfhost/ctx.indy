@@ -415,6 +415,15 @@ pub fn Env.builtin_name(self, name: string) -> string
 pub fn Env.module_named(self, name: string) -> ModuleInfo?
   if self.types.has(name) then null else self.ctx.module_called(name)
 
+# The same for what stands before a dot: num, or num.Id with a pub type
+# Id = i64 in num, which is what has i64.MAX.
+pub fn Env.module_before(self, n: Node) -> ModuleInfo?
+  if n.kind == K.Ident
+    return self.module_named(n.name)
+  if n.kind != K.Member or n.type_args != null or n.object().kind != K.Ident or self.module_named(n.object().name) == null
+    return null
+  self.ctx.module_called("\{n.object().name}.\{n.name}")
+
 # The same outside every function.
 pub fn Ctx.module_called(self, name: string) -> ModuleInfo?
   let full = self.tables.module_called(name, self.current_module) else return null
@@ -433,6 +442,11 @@ pub fn Ctx.import_hint(self, name: string) -> string
 # A name as written, g.Point or Point, with its module's own name: geo.Point.
 pub fn Ctx.with_module(self, name: string) -> string
   if name.contains(".") then self.tables.full_name(name, self.current_module) else name
+
+# Stops where a file names a type that is another module's own.
+pub fn Ctx.check_public(self, written, mod_name: string, span: Span)
+  if self.tables.is_private(self.tables.full_name(written, mod_name), written, mod_name)
+    err("'\{written}' is private", span)
 
 # The type a pattern names, by its full name: what an alias stands for.
 pub fn Ctx.pattern_type(self, name: string) -> string

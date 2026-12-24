@@ -110,6 +110,15 @@ fn extern_key(f: FnDef) -> string
   let from_module = if f.import_module.len > 0 then f.import_module else "env"
   "\{from_module}:\{f.name}(\{params})->\{if let t = f.result then type_text(t) else ""}"
 
+# geo.Point as the file that wrote it means it: import shapes as geo makes
+# that shapes.Point, and the entry file's types have no module in their names.
+fn Linker.through_module(self, written: string, items: Items) -> string
+  let (prefix, name) = written.split_once(".") ?? ("", written)
+  for im in items.imports
+    if im.alias == prefix
+      return if im.full == self.entry then name else "\{im.full}.\{name}"
+  written
+
 # What a type name written in the module means: its structs, the names it
 # imports, and its aliases. Methods get their owner's full name.
 fn Linker.qualify(self, mod_name: string, items: Items, shadowed: Map[string, string])
@@ -133,7 +142,7 @@ fn Linker.qualify(self, mod_name: string, items: Items, shadowed: Map[string, st
       known[short] = full
   for f in items.funcs
     if let owner = f.method_of
-      let full = known.get_or(owner, owner)
+      let full = if owner.contains(".") then self.through_module(owner, items) else known.get_or(owner, owner)
       f.method_of = full
       f.name = "\{full}.\{f.short_name}"
   self.known[mod_name] = known
