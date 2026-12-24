@@ -1,0 +1,45 @@
+# for over ranges of each whole number type, and slices that include their end.
+struct Fnv
+  hash: u64
+
+fn Fnv.mix(self, from, count: u64) -> u64
+  for i in from..from + count
+    self.hash = (self.hash ^ i) * 1099511628211
+  self.hash
+
+fn is_prime(n: i64) -> bool
+  for d in 2..n
+    if d * d > n
+      break
+    if n % d == 0
+      return false
+  n > 1
+
+fn pairs(n: u32, step: i32) -> List[(u32, i32)]
+  let out = List[(u32, i32)]()
+  for i, k in [10, 20]
+    for j in n - 1..=0 by step
+      out.push((j, k + i))
+  out
+
+fn main()
+  print(Fnv(14695981039346656037).mix(9223372036854775800, 16))
+  print([1000003, 1000005].to_list().map(fn(n) => is_prime(i64(n))))
+  print(pairs(5, -2))
+  let far: i64 = 5000000000
+  mut sum: i64 = 0
+  outer: for i in 0..=far by 1000000000
+    for j in i..i + 3
+      if j == 2000000001
+        continue outer
+      sum += j
+  print(sum)
+  for i in u64.MAX - 1..=u64.MAX
+    print(i)
+  let later = List[fn() -> i64]()
+  for i in far..far + 2
+    later.push(fn() => i * 2)
+  print(later.map(fn(f) => f()))
+  let xs = [1, 2, 3, 4].to_list()
+  let ys = [1.5, 2.5, 3.5]
+  print("\{xs[1..=2]} \{ys[..=1]} \{"hello"[1..=3]} \{"hello"[4..=4]}")

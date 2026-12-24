@@ -1586,11 +1586,16 @@ fn Parser.parse_subscript(self, object: Expr, array_type: Type?, array_span: Spa
   let bracket = self.expect_kind(Kind.LBRACK)?
   # xs[a..b], or with an end left open: xs[..b] from the start, xs[a..] to the end.
   mut first: Expr? = null
-  if not self.at(Kind.DOTDOT)
+  if not self.at(Kind.DOTDOT) and not self.at(Kind.DOTDOTEQ)
     first = self.parse_expr()?
-  if self.at(Kind.DOTDOT)
-    self.advance()
-    let end: Expr? = if not self.at(Kind.RBRACK) then self.parse_expr()? else null
+  if self.at(Kind.DOTDOT) or self.at(Kind.DOTDOTEQ)
+    let dots = self.advance()
+    let inclusive = self.kind(dots) == Kind.DOTDOTEQ
+    if inclusive and self.at(Kind.RBRACK)
+      return self.fail_at("..= includes the end, so it needs one; up to the last is \{if first == null then ".." else "a.."}", dots)
+    mut end: Expr? = if not self.at(Kind.RBRACK) then self.parse_expr()? else null
+    if inclusive and let last = end
+      end = Expr.Binary("+", last, Expr.Int(1, "", last.span), last.span)
     self.expect(Kind.RBRACK, "expected ] after slice range")?
     return Expr.SliceRange(object, first, end, self.span(bracket))
   self.expect(Kind.RBRACK, "expected ]")?

@@ -955,7 +955,7 @@ fn Env.check_expression(self, expr: Node, expected: Type?) -> Type
         let x = part else continue
         let t = self.type_of(x, Type.I32)
         if t != Type.I32
-          err("a range counts in i32, got \{type_name(t)}\{conversion_hint(t, Type.I32)}", span_or(x.span, expr.span))
+          err("a range as a value counts in i32, got \{type_name(t)}\{conversion_hint(t, Type.I32)}", span_or(x.span, expr.span))
       let span = expr.span
       let step = expr.c ?? int_lit(1, span)
       let args = [expr.left(), expr.right(), step, bool_lit(expr.flag, span)].to_list()

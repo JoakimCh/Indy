@@ -919,7 +919,7 @@ for i, x in xs
   print(x)
 ```
 
-`0..n` is the integers `0, 1, …, n - 1`. The end is not included, so `0..3` is `0`, `1`, `2`. `n` is an `i32`.
+`0..n` is the integers `0, 1, …, n - 1`. The end is not included, so `0..3` is `0`, `1`, `2`. The ends are of any whole number type, and so is `i`: with an `i64` in `n` it is an `i64`.
 
 Write `..=` to include the end, and `by` to take bigger steps or count down:
 
@@ -932,7 +932,7 @@ for i in 3..=0 by -1    # 3, 2, 1, 0
 
 `by` goes right after a range written out. A range kept in a name, `for i in r`, has its step already: give it where the range is made, `let r = 0..n by 2`.
 
-The step is any `i32` other than `0`. It is read once, after the start and the end, and its sign picks the direction: with a negative step the range counts down, and it is empty unless the start is above the end (or equal, with `..=`). A step of `0` is a compile error when it is a constant and a panic when it is not. A range never runs past its end, even near the largest `i32`.
+The step is any number of the loop's type other than `0`, or an `i32` for a `u32` range and an `i64` for a `u64` one. It is read once, after the start and the end, and its sign picks the direction: with a negative step the range counts down, and it is empty unless the start is above the end (or equal, with `..=`). A step of `0` is a compile error when it is a constant and a panic when it is not. A range never runs past its end, even near the largest number of its type.
 
 `for x in xs` walks an array, a `List`, a slice, a string, a `Map` or a `Set` from the first value to the last, and [your own types](#your-own-types-in---and-for) too. `for i, x in xs` also gives you the index, starting at `0`. The collection expression is evaluated once before the loop starts.
 
@@ -946,7 +946,7 @@ for i, (x, y) in points
   print("\{i}: \{x + y}")
 ```
 
-A range is also a value where it stands alone: in parentheses, after `=`, `=>` or `return`, as an argument, or as the last line of a function. It is a `Range`, and `for x in r` walks it without making a list:
+A range of `i32` is also a value where it stands alone: in parentheses, after `=`, `=>` or `return`, as an argument, or as the last line of a function. It is a `Range`, and `for x in r` walks it without making a list:
 
 ```text
 let r = 1..=10 by 3
@@ -1390,7 +1390,7 @@ A character's number has methods that sort it: `c.is_digit()`, `c.is_alpha()` (a
 | `s.len` | number of UTF-16 units (letters, for most text) |
 | `s[i]` | the unit at `i`, an `i32`. Past the end stops the program. |
 | `s.at(i)` | the unit at `i`, or `-1` past either end: for looking ahead, `s.at(i + 1) == '='` |
-| `s[a..b]` | the text from `a` up to but not including `b`. `s[a..]` goes to the end and `s[..b]` starts at `0`. |
+| `s[a..b]` | the text from `a` up to but not including `b`. `s[a..=b]` includes `b`, `s[a..]` goes to the end and `s[..b]` starts at `0`. |
 | `for c in s` | each unit in turn, as an `i32`. An emoji is two units, so `c == '😀'` is never true, and gives a warning; loop over `s.chars()` for whole characters. |
 | `s.find(part)` | first index of `part`, or `-1` |
 | `s.find_from(part, i)` | first index at or after `i`, or `-1` |
@@ -1458,7 +1458,7 @@ for x in xs
 
 Array slots can be assigned when the array lives in a `mut` or `let` binding. The binding's `let` stops you from replacing the array itself; it does not freeze the slots. `let xs = [1, 2]` then `xs[0] = 9` is allowed. `xs = [0, 0]` is not.
 
-`xs[a..b]` is a new array with a copy of the values from `a` up to but not including `b`; `xs[a..]` goes to the end and `xs[..b]` starts at `0`. `xs.copy()` copies all of it. Changing the copy leaves `xs` alone. `xs.fill(7)` makes every value `7`. A range outside `0..xs.len` stops the program with a message. `print(xs)` shows `[3, 1, 4]`.
+`xs[a..b]` is a new array with a copy of the values from `a` up to but not including `b`; `xs[a..=b]` includes it, `xs[a..]` goes to the end and `xs[..b]` starts at `0`. `xs.copy()` copies all of it. Changing the copy leaves `xs` alone. `xs.fill(7)` makes every value `7`. A range outside `0..xs.len` stops the program with a message. `print(xs)` shows `[3, 1, 4]`.
 
 An array cannot grow: its length is chosen when it is created. For a list that grows, use a [List](#lists-and-maps). For a buffer whose size changes in bytes, use [memory](#memory).
 

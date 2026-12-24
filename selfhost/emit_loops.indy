@@ -1,14 +1,14 @@
 # Wasm for loops: while, for over ranges, arrays, slices, strings, Lists,
 # Maps and Sets, with unrolling.
 from ast import Span
-from types import Type, type_name, conversion_hint, missing_hint, is_linear_view, storage_stride, storage_value_type
+from types import Type, type_name, type_equals, is_int, is_unsigned, wasm_kind, conversion_hint, missing_hint, is_linear_view, storage_stride, storage_value_type
 from node import Node, K, make
 from ctx import Ctx, err
 from check import enum_of, index_method, option_arg, no_value_hint
 from check_expr import is_wide_char, WIDE_CHAR
 from rewrite import become_method_call, member, bool_lit
 from state import St, LoopInfo, SliceFacts, Range
-from emit_expr import emit_expr, add_value_local, set_value_local, unbox_tuple
+from emit_expr import emit_expr, int_ins, add_value_local, set_value_local, unbox_tuple
 from emit_memory import const_value, emit_slice_length, non_negative, emit_view_load
 from emit_stmt import Cx, emit_stmt, save_binding, restore_binding
 
@@ -485,42 +485,64 @@ fn warn_of_empty_range(h: Node, st: St)
     return
   st.ctx.warn("this loop never runs: \{why}", start.span)
 
+# The type a range counts in: a whole number, where a literal end takes the
+# type of the other.
+fn range_type(stmt: Node, st: St) -> Type
+  let h = header(stmt)
+  let both = make(K.Binary, stmt.span)
+  both.op = "<"
+  both.a = h.a
+  both.b = h.b
+  let sides = st.env.binary_types(both, null)
+  for (bound, t) in [(h.a.unwrap(), sides.left), (h.b.unwrap(), sides.right)]
+    if not is_int(t)
+      err("a range counts in whole numbers, got \{type_name(t)}\{conversion_hint(t, Type.I32)}", if bound.span != 0 then bound.span else stmt.span)
+  if not type_equals(sides.left, sides.right)
+    err("a range goes from \{type_name(sides.left)} to \{type_name(sides.right)}: both ends are of one type\{conversion_hint(sides.right, sides.left)}", h.b.unwrap().span)
+  sides.left
+
+# A step may go down, so an unsigned range takes a signed one.
+fn step_type(t: Type) -> Type
+  match t
+    U32 => Type.I32
+    U64 => Type.I64
+    _ => t
+
 pub fn emit_for_range(stmt: Node, st: St, cx: Cx)
   let env = st.env
   let body = st.body
   let h = header(stmt)
   let start = h.a.unwrap()
   let end = h.b.unwrap()
-  for bound in [start, end]
-    let t = st.ty(bound)
-    if t != Type.I32
-      err("a for range counts in i32, got \{type_name(t)}\{conversion_hint(t, Type.I32)}", if bound.span != 0 then bound.span else stmt.span)
+  let t = range_type(stmt, st)
   warn_of_empty_range(h, st)
-  let step = range_step(stmt, st)
-  if st.tools.optimize and try_unroll_range(stmt, st, cx)
+  let step = range_step(stmt, t, st)
+  if t == Type.I32 and st.tools.optimize and try_unroll_range(stmt, st, cx)
     return
   let Some(step_value) = step else
-    emit_runtime_step_range(stmt, st, cx)
+    emit_runtime_step_range(stmt, t, st, cx)
     return
   if step_value != 1 or h.flag
-    emit_stepped_range(stmt, st, cx, step_value)
+    emit_stepped_range(stmt, t, st, cx, step_value)
     return
+  let kind = wasm_kind(t)
+  let sign = if is_unsigned(t) then "u" else "s"
   let slice_range = slice_range_of(stmt, st)
   let saved = save_binding(st, stmt.name)
-  let end_local = st.add_local("$end\{st.locals.len}", Type.I32, false, 0)
-  st.emit(start)
-  st.emit(end)
+  let end_local = st.add_local("$end\{st.locals.len}", t, false, 0)
+  st.emit(start, t)
+  st.emit(end, t)
   body.set(end_local)
-  let idx = st.add_local(stmt.name, Type.I32, true, stmt.span)
+  let idx = st.add_local(stmt.name, t, true, stmt.span)
   st.mark_loop_var(stmt.name)
-  env.types[stmt.name] = Type.I32
+  env.types[stmt.name] = t
   body.set(idx)
   let rotate = st.tools.optimize
-  if rotate and non_negative(start, env, st)
+  if rotate and not is_unsigned(t) and non_negative(start, env, st)
     # The counter runs from start up to end, so it stays non-negative.
     st.non_neg_locals.add(idx)
   # A counter between two constants stays between them: K[i] needs no check.
-  if let first = const_value(start, env, st) and let last = const_value(end, env, st) and first < last
+  if t == Type.I32 and let first = const_value(start, env, st) and let last = const_value(end, env, st) and first < last
     st.range_locals[idx] = Range(first, last - 1)
   body.block(null)
   st.push_label()
@@ -528,9 +550,9 @@ pub fn emit_for_range(stmt: Node, st: St, cx: Cx)
     # Check once on entry, then at the bottom of each iteration.
     body.get(idx)
     body.get(end_local)
-    body.op("i32.ge_s")
+    body.op("\{kind}.ge_\{sign}")
     body.br_if(0)
-    if not st.tools.small and passes_stand_alone(stmt, st)
+    if t == Type.I32 and not st.tools.small and passes_stand_alone(stmt, st)
       emit_pairs(stmt, st, cx, slice_range, idx, end_local)
       body.end()
       st.pop_label()
@@ -541,18 +563,18 @@ pub fn emit_for_range(stmt: Node, st: St, cx: Cx)
   if not rotate
     body.get(idx)
     body.get(end_local)
-    body.op("i32.ge_s")
+    body.op("\{kind}.ge_\{sign}")
     body.br_if(1)
   if let r = slice_range
     r.index_local = idx
   emit_for_body(stmt, st, cx, slice_range, 0)
   body.get(idx)
-  body.i32(1)
-  body.op("i32.add")
+  body.push(int_ins(t, 1))
+  body.op("\{kind}.add")
   if rotate
     body.tee(idx)
     body.get(end_local)
-    body.op("i32.lt_s")
+    body.op("\{kind}.lt_\{sign}")
     body.br_if(0)
   else
     body.set(idx)
@@ -565,10 +587,16 @@ pub fn emit_for_range(stmt: Node, st: St, cx: Cx)
 
 # The step of a `for` range: 1, the constant after `by`, or None when the
 # step is known only at run time.
-fn range_step(stmt: Node, st: St) -> i64?
+fn range_step(stmt: Node, t: Type, st: St) -> i64?
   let Some(step) = header(stmt).c else return Some(i64(1))
-  if st.ty(step) != Type.I32
-    err("the step after by must be an i32", step.span)
+  let want = step_type(t)
+  if st.ty(step, want) != want
+    err("the step after by must be an \{type_name(want)}, not \{type_name(st.ty(step))}\{conversion_hint(st.ty(step), want)}", step.span)
+  if t != Type.I32
+    let written = written_int(step)
+    if written == Some(i64(0))
+      err("the step after by cannot be 0", step.span)
+    return written
   let value = const_value(step, st.env, st)
   if value == Some(i64(0))
     # A 0 the optimizer found stops the program when it gets here, as it
@@ -581,41 +609,43 @@ fn range_step(stmt: Node, st: St) -> i64?
 # `for i in a..b by s` where s is known only at run time. The step is read
 # once, after the start and the end: 0 panics, and its sign picks the
 # direction. Otherwise the loop is the one emit_stepped_range makes.
-fn emit_runtime_step_range(stmt: Node, st: St, cx: Cx)
+fn emit_runtime_step_range(stmt: Node, t: Type, st: St, cx: Cx)
   let env = st.env
   let body = st.body
   let h = header(stmt)
   let inclusive = h.flag
+  let kind = wasm_kind(t)
+  let sign = if is_unsigned(t) then "u" else "s"
   let saved = save_binding(st, stmt.name)
-  let end_local = st.add_local("$end\{st.locals.len}", Type.I32, false, 0)
-  let step_local = st.add_local("$step\{st.locals.len}", Type.I32, false, 0)
+  let end_local = st.add_local("$end\{st.locals.len}", t, false, 0)
+  let step_local = st.add_local("$step\{st.locals.len}", t, false, 0)
   let up_local = st.add_local("$up\{st.locals.len}", Type.I32, false, 0)
-  let size_local = st.add_local("$size\{st.locals.len}", Type.I32, false, 0)
-  st.emit(h.a.unwrap())
-  st.emit(h.b.unwrap())
+  let size_local = st.add_local("$size\{st.locals.len}", t, false, 0)
+  st.emit(h.a.unwrap(), t)
+  st.emit(h.b.unwrap(), t)
   body.set(end_local)
   # The step is read before the counter is bound, so it sees the outer names.
-  st.emit(h.c.unwrap())
+  st.emit(h.c.unwrap(), step_type(t))
   body.tee(step_local)
-  body.op("i32.eqz")
+  body.op("\{kind}.eqz")
   body.if_(null)
   body.str(st.tools.heaps.intern("the step after by is 0"))
   body.call_import("env.__indy_panic")
   body.op("unreachable")
   body.end()
-  let idx = st.add_local(stmt.name, Type.I32, true, stmt.span)
+  let idx = st.add_local(stmt.name, t, true, stmt.span)
   st.mark_loop_var(stmt.name)
-  env.types[stmt.name] = Type.I32
+  env.types[stmt.name] = t
   body.set(idx)
   body.get(step_local)
-  body.i32(0)
-  body.op("i32.gt_s")
+  body.push(int_ins(t, 0))
+  body.op("\{kind}.gt_s")
   body.set(up_local)
   # The size of one step: |step|, read as unsigned so the smallest i32 works.
   body.get(step_local)
-  body.i32(0)
+  body.push(int_ins(t, 0))
   body.get(step_local)
-  body.op("i32.sub")
+  body.op("\{kind}.sub")
   body.get(up_local)
   body.select(null)
   body.set(size_local)
@@ -624,10 +654,10 @@ fn emit_runtime_step_range(stmt: Node, st: St, cx: Cx)
   # Skip the loop when the range is empty.
   body.get(idx)
   body.get(end_local)
-  body.op(if inclusive then "i32.gt_s" else "i32.ge_s")
+  body.op(if inclusive then "\{kind}.gt_\{sign}" else "\{kind}.ge_\{sign}")
   body.get(idx)
   body.get(end_local)
-  body.op(if inclusive then "i32.lt_s" else "i32.le_s")
+  body.op(if inclusive then "\{kind}.lt_\{sign}" else "\{kind}.le_\{sign}")
   body.get(up_local)
   body.select(null)
   body.br_if(0)
@@ -639,17 +669,17 @@ fn emit_runtime_step_range(stmt: Node, st: St, cx: Cx)
   # wrap, when nothing reads it any more.
   body.get(end_local)
   body.get(idx)
-  body.op("i32.sub")
+  body.op("\{kind}.sub")
   body.get(idx)
   body.get(end_local)
-  body.op("i32.sub")
+  body.op("\{kind}.sub")
   body.get(up_local)
   body.select(null)
   body.get(size_local)
-  body.op(if inclusive then "i32.ge_u" else "i32.gt_u")
+  body.op(if inclusive then "\{kind}.ge_u" else "\{kind}.gt_u")
   body.get(idx)
   body.get(step_local)
-  body.op("i32.add")
+  body.op("\{kind}.add")
   body.set(idx)
   body.br_if(0)
   body.end()
@@ -661,25 +691,27 @@ fn emit_runtime_step_range(stmt: Node, st: St, cx: Cx)
 # `for i in a..b by s` and `a..=b`. The loop stops before the counter would
 # pass the end, comparing the distance left instead of the next value, so
 # a range that ends near the largest i32 does not overflow.
-fn emit_stepped_range(stmt: Node, st: St, cx: Cx, step: i64)
+fn emit_stepped_range(stmt: Node, t: Type, st: St, cx: Cx, step: i64)
   let env = st.env
   let body = st.body
   let h = header(stmt)
   let start = h.a.unwrap()
   let end = h.b.unwrap()
   let inclusive = h.flag
+  let kind = wasm_kind(t)
+  let sign = if is_unsigned(t) then "u" else "s"
   let up = step > 0
   let size = if step < 0 then 0 - step else step
   let saved = save_binding(st, stmt.name)
-  let end_local = st.add_local("$end\{st.locals.len}", Type.I32, false, 0)
-  st.emit(start)
-  st.emit(end)
+  let end_local = st.add_local("$end\{st.locals.len}", t, false, 0)
+  st.emit(start, t)
+  st.emit(end, t)
   body.set(end_local)
-  let idx = st.add_local(stmt.name, Type.I32, true, stmt.span)
+  let idx = st.add_local(stmt.name, t, true, stmt.span)
   st.mark_loop_var(stmt.name)
-  env.types[stmt.name] = Type.I32
+  env.types[stmt.name] = t
   body.set(idx)
-  if st.tools.optimize
+  if st.tools.optimize and not is_unsigned(t)
     let bound = if up then start else end
     if non_negative(bound, env, st)
       st.non_neg_locals.add(idx)
@@ -688,7 +720,7 @@ fn emit_stepped_range(stmt: Node, st: St, cx: Cx, step: i64)
   # Skip the loop when the range is empty.
   body.get(idx)
   body.get(end_local)
-  body.op(if up then (if inclusive then "i32.gt_s" else "i32.ge_s") else (if inclusive then "i32.lt_s" else "i32.le_s"))
+  body.op(if up then (if inclusive then "\{kind}.gt_\{sign}" else "\{kind}.ge_\{sign}") else (if inclusive then "\{kind}.lt_\{sign}" else "\{kind}.le_\{sign}"))
   body.br_if(0)
   body.loop()
   st.push_label()
@@ -698,12 +730,12 @@ fn emit_stepped_range(stmt: Node, st: St, cx: Cx, step: i64)
   # wrap, when nothing reads it any more.
   body.get(if up then end_local else idx)
   body.get(if up then idx else end_local)
-  body.op("i32.sub")
-  body.i32(i32(size))
-  body.op(if inclusive then "i32.ge_u" else "i32.gt_u")
+  body.op("\{kind}.sub")
+  body.push(int_ins(t, size))
+  body.op(if inclusive then "\{kind}.ge_u" else "\{kind}.gt_u")
   body.get(idx)
-  body.i32(i32(step))
-  body.op("i32.add")
+  body.push(int_ins(t, step))
+  body.op("\{kind}.add")
   body.set(idx)
   body.br_if(0)
   body.end()

@@ -1,11 +1,12 @@
 #!/usr/bin/env node
 /**
- * Random matches on whole numbers, alone, in pairs and in lists, with numbers
- * and ranges that lie at the ends of their type. A model in BigInt says which
- * arm each value takes, and whether the arms leave any value out: then the
- * compiler must ask for one more, and otherwise it must not.
+ * Whole numbers of each type at the ends of what it holds, in matches and
+ * loops, against a model in BigInt. For a match, alone or on pairs and
+ * lists, the model says which arm each value takes, and whether the arms
+ * leave any value out: then the compiler must ask for one more, and otherwise
+ * it must not. For a loop over a range, it says which numbers come by.
  *
- *   node scripts/test_match_fuzz.mjs [--seeds 1500] [--start 1]   (prints the program when --seeds is 1)
+ *   node scripts/test_number_fuzz.mjs [--seeds 1500] [--start 1]   (prints the program when --seeds is 1)
  */
 import { parseArgs } from "node:util";
 import { compile, instantiateIndy, runMain } from "../src/indy.js";
@@ -14,7 +15,53 @@ const { values } = parseArgs({ options: { seeds: { type: "string" }, start: { ty
 
 const TYPES = { i32: [-(2n ** 31n), 2n ** 31n - 1n], u32: [0n, 2n ** 32n - 1n], i64: [-(2n ** 63n), 2n ** 63n - 1n], u64: [0n, 2n ** 64n - 1n] };
 
-/** One program: { source, covered, expected }, expected the arm that each printed value takes. */
+/** A loop with the ends and the step written in it, or given at run time: { source, expected }. */
+function loopProgram(seed) {
+  let state = (seed * 2654435761) >>> 0;
+  const below = (n) => {
+    state = (Math.imul(state ^ (state >>> 15), 2246822519) + 0x9e3779b9) >>> 0;
+    return ((state ^ (state >>> 13)) >>> 0) % n;
+  };
+  const pick = (xs) => xs[below(xs.length)];
+  const type = pick(Object.keys(TYPES));
+  const [least, most] = TYPES[type];
+  const signed = type.replace("u", "i");
+  const inType = (n) => (n < least ? least : n > most ? most : n);
+  const lines = [];
+  const calls = [];
+  const expected = [];
+  const say = (n) => (n === TYPES[signed][0] || (least < 0n && n === least) ? `${signed}.MIN` : `${n}`);
+  for (let k = 0; k < 4; k++) {
+    const from = pick([least, least + 3n, most, most - 2n, (least + most) / 2n, 0n, 7n]);
+    // A step so small that few passes end it, or one that steps far.
+    const far = below(3) === 0;
+    const size = far ? pick([most / 3n, TYPES[signed][1], TYPES[signed][1] - 1n, most / 5n + 7n]) : BigInt(1 + below(3));
+    const up = below(2) === 0;
+    const step = up ? size : below(6) === 0 && far ? TYPES[signed][0] : -size;
+    const to = far ? pick([least, most, most - 1n, least + 1n]) : inType(from + BigInt(below(12) - 3) * (up ? 1n : -1n));
+    const inclusive = below(2) === 0;
+    const range = `${inclusive ? "..=" : ".."}`;
+    const seen = [];
+    for (let i = from; up ? (inclusive ? i <= to : i < to) : inclusive ? i >= to : i > to; i += step) seen.push(i);
+    const atRunTime = below(3) === 0;
+    const by = atRunTime ? " by s" : step === 1n ? "" : ` by ${say(step)}`;
+    const [a, b] = below(3) === 0 && !(from < 0n && least === 0n) ? [`${type}(${say(from)})`, say(to)] : ["a", "b"];
+    const skip = below(4) === 0;
+    lines.push(`fn loop${k}(a, b: ${type}, s: ${signed})
+  mut passes = 0
+  for i in ${a}${range}${b}${by}
+    passes += 1
+    if passes > 40
+      break
+${skip ? "    if passes == 2\n      continue\n" : ""}    print(i)
+`);
+    calls.push(`  loop${k}(${say(from)}, ${say(to)}, ${say(step)})`);
+    expected.push(...seen.filter((_, i) => !(skip && i === 1)));
+  }
+  return { source: `${lines.join("\n")}\nfn main()\n${calls.join("\n")}\n`, covered: false, needsRest: false, expected };
+}
+
+/** One match: { source, covered, expected }, expected the arm that each printed value takes. */
 function matchProgram(seed) {
   let state = (seed * 2654435761) >>> 0;
   const below = (n) => {
@@ -80,7 +127,7 @@ const fail = (seed, why) => {
   if (failed++ < 5) console.log(`FAIL seed ${seed}: ${why}`);
 };
 for (let seed = start; seed < start + count; seed++) {
-  const program = matchProgram(seed);
+  const program = seed % 3 === 0 ? loopProgram(seed) : matchProgram(seed);
   if (count === 1) console.log(program.source);
   if (program.covered) whole++;
   for (const optimize of [false, true, "size"]) {
@@ -101,7 +148,7 @@ for (let seed = start; seed < start + count; seed++) {
     }
     const out = [];
     try {
-      runMain(await instantiateIndy(module.bytes, (line) => out.push(Number(line)), module.neededEnv, {}));
+      runMain(await instantiateIndy(module.bytes, (line) => out.push(String(line)), module.neededEnv, {}));
     } catch (e) {
       fail(seed, `optimize ${optimize}: ${e.message}`);
       break;
@@ -113,7 +160,7 @@ for (let seed = start; seed < start + count; seed++) {
   }
 }
 if (failed > 0) {
-  console.log(`${failed} matches go wrong`);
+  console.log(`${failed} programs go wrong`);
   process.exit(1);
 }
-console.log(`OK  ${count} matches on numbers take the right arm in every build; ${whole} of them have one for every number, and ${refused} were refused for leaving some out`);
+console.log(`OK  ${count} programs do with numbers at the ends of their type what BigInt says, in every build; ${whole} matches have an arm for every number, and ${refused} were refused for leaving some out`);

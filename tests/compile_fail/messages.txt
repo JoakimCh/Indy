@@ -477,7 +477,7 @@ fn main()
 fn main()
   let a = assert_eq([1], [1])
   print(a)
-=== 2:20: the step after by must be an i32
+=== 2:20: the step after by must be an i32, not f64. Convert with i32(...)
 fn main()
   for i in 0..4 by 1.5
     print(i)
@@ -1780,3 +1780,35 @@ fn f(n: u32) -> string => match n
   20.. => "pos"
 fn main()
   print(f(1))
+=== 4:15: a range goes from i64 to u64: both ends are of one type. Convert with i64(...)
+fn main()
+  let a: i64 = 1
+  let b: u64 = 5
+  for i in a..b
+    print(i)
+=== 2:12: a range counts in whole numbers, got f64. Convert with i32(...)
+fn main()
+  for i in 0.0..1.0
+    print(i)
+=== 4:20: the step after by must be an i64, not i32. Convert with i64(...)
+fn main()
+  let a: i64 = 1
+  let s = 2
+  for i in 0..a by s
+    print(i)
+=== 3:20: the step after by cannot be 0
+fn main()
+  let a: i64 = 1
+  for i in 0..a by 0
+    print(i)
+=== 3:12: -1 cannot be a u32, which has no negative values; write u32(-1) if you mean its bits
+fn main()
+  let a: u32 = 5
+  for i in -1..a
+    print(i)
+=== 2:18: ..= includes the end, so it needs one; up to the last is a..
+fn main()
+  print("hello"[1..=])
+=== 2:17: ..= includes the end, so it needs one; up to the last is ..
+fn main()
+  print("hello"[..=])
