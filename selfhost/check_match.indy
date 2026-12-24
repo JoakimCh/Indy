@@ -522,57 +522,51 @@ pub fn split_last(s: string) -> (string, string)
 # The names a pattern binds, nested ones included.
 pub fn pattern_names(p: Node) -> List[string]
   let out = List[string]()
-  add_pattern_names(p, out)
+  let add = fn(q: Node)
+    match q.kind
+      PBind => out.push(q.name)
+      PTuple, PStruct => q.list.each(add)
+      PList
+        q.list.each(add)
+        if q.name.len > 0
+          out.push(q.name)
+      PVariant
+        for name in q.names ?? []
+          if name != "_"
+            out.push(name)
+        q.list2.each(add)
+      _ => pass
+  add(p)
   out
-
-fn add_pattern_names(p: Node, out: List[string])
-  match p.kind
-    PBind => out.push(p.name)
-    PTuple, PStruct
-      for q in p.list
-        add_pattern_names(q, out)
-    PList
-      for q in p.list
-        add_pattern_names(q, out)
-      if p.name.len > 0
-        out.push(p.name)
-    PVariant
-      for name in p.names ?? []
-        if name != "_"
-          out.push(name)
-      for q in p.list2
-        add_pattern_names(q, out)
-    _ => pass
 
 # The names a pattern binds with their types.
 pub fn typed_names(p: Node, t: Type, ctx: Ctx) -> List[(string, Type)]
   let out = List[(string, Type)]()
-  add_typed_names(p, t, ctx, out)
-  out
-
-fn add_typed_names(q: Node, t: Type, ctx: Ctx, out: List[(string, Type)])
-  if q.kind == K.PBind
-    out.push((q.name, t))
-  if q.kind == K.PTuple and let Tuple(elements) = t
-    for i, e in q.list
-      add_typed_names(e, elements[i], ctx, out)
-  if q.kind == K.PStruct and let def = plain_struct(t, ctx)
-    for i, e in q.list
-      add_typed_names(e, def.fields[i].ty, ctx, out)
-  if q.kind == K.PList and let element = item_type(t, ctx)
-    for e in q.list
-      add_typed_names(e, element, ctx, out)
-    if q.name.len > 0
+  let add = fn(q: Node, t: Type)
+    if q.kind == K.PBind
       out.push((q.name, t))
-  if q.kind != K.PVariant
-    return
-  let variant = q.pvariant else return
-  for i, name in q.names ?? []
-    if name != "_"
-      out.push((name, variant.fields[i].ty))
-  for i, sub in q.list2
-    if sub.kind != K.Missing
-      add_typed_names(sub, variant.fields[i].ty, ctx, out)
+    if q.kind == K.PTuple and let Tuple(elements) = t
+      for i, e in q.list
+        add(e, elements[i])
+    if q.kind == K.PStruct and let def = plain_struct(t, ctx)
+      for i, e in q.list
+        add(e, def.fields[i].ty)
+    if q.kind == K.PList and let element = item_type(t, ctx)
+      for e in q.list
+        add(e, element)
+      if q.name.len > 0
+        out.push((q.name, t))
+    if q.kind != K.PVariant
+      return
+    let variant = q.pvariant else return
+    for i, name in q.names ?? []
+      if name != "_"
+        out.push((name, variant.fields[i].ty))
+    for i, sub in q.list2
+      if sub.kind != K.Missing
+        add(sub, variant.fields[i].ty)
+  add(p, t)
+  out
 
 # Runs f with names set to their types in env, then puts env back.
 pub fn with_names[T](typed: List[(string, Type)], env: Env, f: fn(Env) -> T) -> T

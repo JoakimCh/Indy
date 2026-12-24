@@ -83,8 +83,8 @@ fn warn_of_endless_structs(ctx: Ctx)
   for name, s in ctx.structs
     if s.generic or s.interface or s.variants != null
       continue
-    let path = List[StructInfo]()
-    if needs(s, name, path, ctx, Set()) and not path.any(fn(p) => told.has(p.name))
+    let path = way_back(s, name, ctx)
+    if path.len > 0 and not path.any(fn(p) => told.has(p.name))
       told.add(name)
       for p in path
         told.add(p.name)
@@ -119,18 +119,24 @@ fn inside(t: Type) -> List[string]
     _ => return out
   out
 
-# Whether making an s takes a struct named goal; path is the way there.
-fn needs(s: StructInfo, goal: string, path: List[StructInfo], ctx: Ctx, seen: Set[string]) -> bool
-  for f in s.fields
-    for name in inside(f.ty)
-      let next = ctx.structs.find(name) else continue
-      if next.variants != null or not (name == goal or seen.add(name))
-        continue
-      path.push(next)
-      if name == goal or needs(next, goal, path, ctx, seen)
-        return true
-      path.pop()
-  false
+# The structs that making an s takes one after another, up to the one named
+# goal; none when it does not take that one.
+fn way_back(s: StructInfo, goal: string, ctx: Ctx) -> List[StructInfo]
+  let path = List[StructInfo]()
+  let seen = Set[string]()
+  let needs = fn(s: StructInfo) -> bool
+    for f in s.fields
+      for name in inside(f.ty)
+        let next = ctx.structs.find(name) else continue
+        if next.variants != null or not (name == goal or seen.add(name))
+          continue
+        path.push(next)
+        if name == goal or needs(next)
+          return true
+        path.pop()
+    false
+  needs(s)
+  path
 
 fn fail(e: CheckError, paths: List[string]) -> i32
   errors = [e]
