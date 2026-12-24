@@ -587,7 +587,7 @@ pub fn shown_fields(t: Type, ctx: Ctx) -> List[FieldInfo]?
   let def = ctx.structs.find(name) else return null
   if def.is_enum() or def.interface or def.module_name == "$std"
     return null
-  Some(def.fields.filter(fn(f) => not f.name.starts_with("_")))
+  Some(def.fields.filter(fn(f) => not f.name.at(0) in ['_', '$']))
 
 fn library_args(t: Type, ctx: Ctx) -> List[Type]
   if let Struct(name) = t and let def = ctx.structs.find(name)

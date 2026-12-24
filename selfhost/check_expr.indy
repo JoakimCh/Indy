@@ -994,7 +994,7 @@ pub fn no_field(name: string, t: Type, ctx: Ctx) -> string
   if hint.len == 0 and enum_of(t, ctx) != null
     hint = "; what a variant holds is reached by a match, or if let Name(x) = value"
   if hint.len == 0 and let Struct(s) = t
-    let names = visible_fields(ctx.structs.find(s), ctx).map(.name).filter(fn(n) => not n.starts_with("_"))
+    let names = visible_fields(ctx.structs.find(s), ctx).map(.name).filter(fn(n) => not n.at(0) in ['_', '$'])
     if names.len > 0
       hint = "; it has \{first_few(names)}"
   "no field '\{name}' on \{type_name(t)}\{hint}"
@@ -1447,6 +1447,8 @@ fn Env.check_field_at(self, expr: Node, expected: Type?) -> Type
   if not named
     err("let \{wanted}(...) takes apart a \{wanted}, not \{type_name(t)}", expr.span)
   let d = def ?? ctx.struct_of("?")
+  if d.interface
+    err("\{wanted} is an interface: a value of one has methods, and no fields to take apart", expr.span)
   let count = i32(expr.raw)
   if d.fields.len != count
     let names = List[string]()

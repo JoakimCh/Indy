@@ -292,6 +292,8 @@ pub fn StructInfo.is_called(self, name: string) -> bool
 fn to_struct_pattern(p: Node, def: StructInfo, ctx: Ctx, span: Span)
   let at = span_or(p.span, span)
   let fields = def.fields.map(fn(f) => f.name).join(", ")
+  if def.interface
+    err("a \{def.short_name} is any struct with its methods, and a pattern cannot ask which; a method of \{def.short_name} can tell", at)
   if not def.is_called(ctx.pattern_type(p.name))
     err("'\{p.name}' does not match a \{def.short_name}: a pattern for one is \{def.short_name}(\{fields})", at)
   let names = p.names else

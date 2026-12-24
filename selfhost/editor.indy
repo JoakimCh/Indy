@@ -64,7 +64,7 @@ fn struct_signature(s: StructDef) -> string
       lines.push("  \{v.name}\{variant_fields(v)}")
   else
     for f in s.fields
-      if not f.name.starts_with("_")
+      if not f.name.at(0) in ['_', '$']
         lines.push("  \{f.name}: \{type_text(f.ty)}")
   out + lines.join("\n")
 
@@ -118,7 +118,7 @@ fn Outline.items(self, items: Items, pre: string)
     self.add(pre + short, struct_kind(s), null, struct_signature(s), self.comment(s.span), s.span, s.is_pub, false)
     if s.variants == null and s.methods == null
       for f in s.fields
-        if not f.name.starts_with("_")
+        if not f.name.at(0) in ['_', '$']
           self.add(f.name, "field", short, "\{short}.\{f.name}: \{type_text(f.ty)}", self.comment(f.span), f.span, s.is_pub, true)
     for m in s.methods ?? []
       let rest = params_text(m.params, false)

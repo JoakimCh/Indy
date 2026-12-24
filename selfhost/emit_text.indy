@@ -63,7 +63,7 @@ fn build_struct_str(h: St, t: Type)
   let type_idx = h.tools.heaps.ensure_struct(def.name)
   mut before = "\{def.short_name.split("[")[0].split(".").last()}("
   for i, f in def.fields
-    if f.name.starts_with("_")
+    if f.name.at(0) in ['_', '$']
       continue
     body.str(h.tools.heaps.intern("\{before}\{f.name}: "))
     if before != ", "

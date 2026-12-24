@@ -1180,3 +1180,43 @@ fn main()
   mut n: i32? = 3
   n ??= null
   print(n + 1)
+=== 9:5: a Shape is any struct with its methods, and a pattern cannot ask which; a method of Shape can tell
+interface Shape
+  fn area(self) -> f64
+struct Sq
+  s: f64
+fn Sq.area(self) -> f64 => self.s * self.s
+fn main()
+  let x: Shape = Sq(4.0)
+  match x
+    Sq(s) => print(s)
+    _ => print("other")
+=== 8:11: no field '_area' on Shape; did you mean .area()?
+interface Shape
+  fn area(self) -> f64
+struct Sq
+  s: f64
+fn Sq.area(self) -> f64 => self.s * self.s
+fn main()
+  let x: Shape = Sq(4.0)
+  print(x._area)
+=== 8:7: Shape is an interface: a value of one has methods, and no fields to take apart
+interface Shape
+  fn area(self) -> f64
+struct Sq
+  s: f64
+fn Sq.area(self) -> f64 => self.s * self.s
+fn main()
+  let x: Shape = Sq(4.0)
+  let Shape(a) = x
+  print(1)
+=== 8:7: Shape is an interface: a value of one has methods, and no fields to take apart
+interface Shape
+  fn area(self) -> f64
+struct Sq
+  s: f64
+fn Sq.area(self) -> f64 => self.s * self.s
+fn main()
+  let xs: List[Shape] = [Sq(4.0)]
+  for Shape(a) in xs
+    print(1)

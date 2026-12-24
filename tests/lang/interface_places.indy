@@ -1,0 +1,33 @@
+# Interface values in lists, maps, tuples, results, branches and globals.
+
+interface Shape
+  fn area(self) -> f64
+  fn name(self) -> string => "shape"
+struct Sq
+  s: f64
+fn Sq.area(self) -> f64 => self.s * self.s
+enum E
+  A(x: f64)
+  B
+fn E.area(self) -> f64
+  match self
+    A(x) => x
+    B => 0.0
+fn E.name(self) -> string => "e"
+struct G[T]
+  v: T
+  n: i32
+fn G[T].area(self) -> f64 => f64(self.n)
+fn all(xs: List[Shape]) -> f64 => xs.map(fn(s) => s.area()).sum()
+fn pick(b: bool) -> Shape => if b then Sq(2.0) else E.A(3.0)
+fn opt(b: bool) -> Shape?
+  if b
+    return G("x", 4)
+  null
+fn main()
+  print(all([Sq(1.0), E.A(2.0), E.B, G(3, 5)]))
+  let m: Map[string, Shape] = [("a", Sq(3.0)), ("b", E.B)]
+  m["c"] = G([1], 2)
+  for k, v in m
+    print("\{k} \{v.name()} \{v.area()}")
+  print((pick(true).area(), pick(false).name(), opt(true).map(fn(s) => s.area())))
