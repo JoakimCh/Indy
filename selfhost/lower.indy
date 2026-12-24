@@ -381,7 +381,8 @@ pub fn St.expand_inline(self, info: FuncInfo, call: Node, receiver: Node?, lambd
     let called = "$\{key}"
     if self.finds_boxes and uses_in_lambda(callee.body, param.name)
       self.boxed_names.add(key)
-    if self.lambda_names.has(self.box_name(local)) and not self.boxed_names.has(key)
+    # A box is seen by others, even after a panic in here: no changes before the end.
+    if (self.lambda_names.has(self.box_name(local)) or self.boxed_locals.has(index)) and not self.boxed_names.has(key)
       own = self.add_local(called, pt, true, 0)
       self.read_local(index, pt)
       self.body.set(own)

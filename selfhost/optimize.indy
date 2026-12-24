@@ -317,7 +317,7 @@ fn scratch(s: Scratch, kind: string) -> i32
     s.f.all_locals.push(Local("$mul_i32", Type.I32))
   s.i32_local
 
-fn mul_by_const(kind: string, k: i64, s: Scratch) -> List[Ins]?
+fn mul_by_const(kind: string, k: i64, s: Scratch, small: bool) -> List[Ins]?
   let bits = if kind == "i64" then 64 else 32
   let out = List[Ins]()
   if k == 0
@@ -337,6 +337,8 @@ fn mul_by_const(kind: string, k: i64, s: Scratch) -> List[Ins]?
     out.push(con(kind, i64(sh)))
     out.push(op_of(kind, OP_I32_SHL, OP_I64_SHL))
     return out
+  if small
+    return null
   for sh in 1..bits
     let p: i64 = i64(1) << i64(sh)
     # (1 << 63) + 1 is no i64 at all.
@@ -358,7 +360,9 @@ fn mul_by_const(kind: string, k: i64, s: Scratch) -> List[Ins]?
       return out
   null
 
-fn strength_reduce(f: Func)
+# Multiplying by a constant with shifts. A build that favors small code keeps
+# the multiplication where that takes more than one.
+fn strength_reduce(f: Func, small: bool)
   let s = Scratch(f)
   let out = List[Ins]()
   let body = f.body
@@ -367,11 +371,11 @@ fn strength_reduce(f: Func)
     let a = body[i]
     if i + 1 < body.len
       let b = body[i + 1]
-      if a.op == OP_I32_CONST and b.op == OP_I32_MUL and let repl = mul_by_const("i32", i64(i32(x_int(a))), s)
+      if a.op == OP_I32_CONST and b.op == OP_I32_MUL and let repl = mul_by_const("i32", i64(i32(x_int(a))), s, small)
         out.extend(repl)
         i += 2
         continue
-      if a.op == OP_I64_CONST and b.op == OP_I64_MUL and let repl = mul_by_const("i64", x_int(a), s)
+      if a.op == OP_I64_CONST and b.op == OP_I64_MUL and let repl = mul_by_const("i64", x_int(a), s, small)
         out.extend(repl)
         i += 2
         continue
@@ -833,7 +837,7 @@ pub fn optimize_functions(functions: List[Func], heap_types: List[HeapType], imp
       thread_jumps(f)
     hoist_still_values(f)
     share_addresses(f)
-    strength_reduce(f)
+    strength_reduce(f, small)
   for f in open
     cleanup_function(f, true, true)
   # Once cleanup has put each returned struct.new right before its return.

@@ -1620,6 +1620,87 @@ export class Program {
     }
   }
 
+  // h = h * 31 + x in a loop, in many shapes: the optimizer does several
+  // passes of it at a time. n trips, from none to a few times that many.
+  recurrenceLoop(scope, depth) {
+    const h = this.fresh("h");
+    const wide = this.chance(0.3);
+    const [type, wrap, mul, num] = wide
+      ? ["i64", (x) => `W(${x})`, (a, b) => `W(${a} * ${b})`, (n) => `${n}n`]
+      : ["i32", (x) => `((${x}) | 0)`, (a, b) => `Math.imul(${a}, ${b})`, String];
+    const start = this.pick([0, 1, 5381, -7]);
+    this.line(depth, `mut ${h}: ${type} = ${start}`, `let ${h} = ${num(start)};`);
+    // The values a pass adds: of the counter, the item, a let of its own or outside.
+    const names = [...scope.ints].slice(-3).map((v) => v.name);
+    const list = scope.lists.length && this.chance(0.5) ? this.pick(scope.lists) : null;
+    const x = this.fresh("x");
+    const k = this.fresh("k");
+    const indexed = list && this.chance(0.4);
+    names.push(x);
+    if (indexed) names.push(k);
+    const plain = () => {
+      const a = this.pick(names);
+      const b = this.pick([...names, "3", "-5", "1000003"]);
+      const e = this.pick([
+        { i: a, j: a },
+        { i: `(${a} ^ ${b})`, j: `(${a} ^ ${b})` },
+        { i: `${a} * ${b}`, j: `Math.imul(${a}, ${b})` },
+        { i: `(${a} >> 3)`, j: `(${a} >> 3)` },
+        { i: `popcnt(${a})`, j: `popcnt32(${a})` },
+      ]);
+      return wide ? { i: `i64(${e.i})`, j: `BigInt(${e.j})` } : e;
+    };
+    const factor = () => this.pick([31, 33, 1, 2, -1, 0, 16777619, 65599, 1000000007]);
+    // Something of h times a number, plus what has nothing to do with it.
+    const linear = (d) => {
+      if (d === 0) return { i: h, j: h };
+      const a = linear(d - 1);
+      const c = factor();
+      const n = this.below(6);
+      switch (this.below(7)) {
+        case 0: return { i: `(${a.i}) * ${c}`, j: mul(a.j, num(c)) };
+        case 1: return { i: `${c} * (${a.i})`, j: mul(num(c), a.j) };
+        case 2: return { i: `((${a.i}) << ${n})`, j: wide ? wrap(`${a.j} << ${n}n`) : `(${a.j} << ${n})` };
+        case 3: return { i: `(${a.i} - (${plain().i}) * 0)`, j: a.j };
+        case 4: { const p = plain(); return { i: `(${p.i} - (${a.i}))`, j: wrap(`${p.j} - ${a.j}`) }; }
+        case 5: { const b = linear(d - 1); return { i: `((${a.i}) + ${b.i})`, j: wrap(`${a.j} + ${b.j}`) }; }
+        default: { const p = plain(); return { i: `(${a.i} + ${p.i})`, j: wrap(`${a.j} + ${p.j}`) }; }
+      }
+    };
+    if (list) {
+      this.line(depth, `for ${indexed ? `${k}, ` : ""}${x} in ${list}`, `for (const [${k}, ${x}] of [...${list}].entries()) {`);
+    } else {
+      const from = this.pick([0, 0, 1, -6, 2147483620]);
+      const limit = this.int(scope, 1);
+      const end = this.fresh("end");
+      this.line(depth, `let ${end} = ${from} + (${limit.i} & 27)`, `const ${end} = (${from} + (${limit.j} & 27)) | 0;`);
+      this.line(depth, `for ${x} in ${from}..${end}`, `for (let ${x} = ${from}; ${x} < ${end}; ${x}++) {`);
+    }
+    if (this.chance(0.4)) {
+      const a = this.pick(names);
+      const v = this.fresh("t");
+      this.line(depth + 1, `let ${v} = ${a} * 7 ^ ${x}`, `const ${v} = Math.imul(${a}, 7) ^ ${x};`);
+      names.push(v);
+    }
+    for (let n = this.pick([1, 1, 1, 2, 3]); n > 0; n--) {
+      const c = this.pick([31, 33, -3, 1099511627]);
+      const p = plain();
+      const e = linear(1 + this.below(3));
+      const [i, j] = this.pick([
+        [`${h} = ${h} * ${c} + ${p.i}`, wrap(`${mul(h, num(c))} + ${p.j}`)],
+        [`${h} = ${e.i}`, e.j],
+        [`${h} *= ${c}`, mul(h, num(c))],
+        [`${h} += ${p.i}`, wrap(`${h} + ${p.j}`)],
+        [`${h} -= ${p.i}`, wrap(`${h} - ${p.j}`)],
+        [`${h} <<= 3`, wide ? wrap(`${h} << 3n`) : `(${h} << 3)`],
+      ]);
+      this.line(depth + 1, i, `${h} = ${j};`);
+    }
+    this.line(depth, "", "}");
+    this.indy.pop();
+    (wide ? scope.wides : scope.ints).push({ name: h, mut: true });
+  }
+
   statement(scope, depth, flags) {
     if (!flags.noFeature && this.chance(T.featStatement)) {
       this.featureStatement(scope, depth, flags);
@@ -1735,6 +1816,7 @@ export class Program {
       for (const v of vars) scope.ints.push({ name: v, mut: true });
       return;
     }
+    if (choice < 18 && nest && this.chance(0.25)) return this.recurrenceLoop(scope, depth);
     if (choice < 18 && nest && this.chance(0.25)) {
       // for over a wider or unsigned range, now and then up to the type's own
       // end, where one more step would wrap. The twin counts in BigInts.

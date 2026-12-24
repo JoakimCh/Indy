@@ -410,7 +410,7 @@ export fn mem(n: i32) -> i32
     assert.equal(fast.mixk(x), slow.mixk(x));
     assert.equal(fast.mem(x), slow.mem(x));
   }
-  const plain = `export fn spin(n: i32) -> i32\n  mut s = n\n  for i in 0..64\n    s = s * 31 + i\n  s\n`;
+  const plain = `export fn spin(n: i32) -> i32\n  mut s = n\n  for i in 0..64\n    s = s * 31 ^ i\n  s\n`;
   const rolled = compile(plain).bytes.length;
   assert(rolled < 120, `a loop that indexes nothing should stay rolled (${rolled} bytes)`);
 }

@@ -68,8 +68,31 @@ function failingProgram(seed) {
     return out;
   };
 
-  const parts = ["memory 1\n\nstruct P\n  x: i32\n\nmut count = 0\n"];
+  // Functions that change what they are given, and may stop halfway.
+  const stepper = (n) => {
+    const change = () => pick("a = a * b + 1", "a += 9 / c", "b = b % a", "a = b - a", "b += K[c]", "count += a", "a = f1(a, b, c)", ...(n > 0 ? [`step${n - 1}(mut a, mut b, c)`, `step${n - 1}(mut b, mut a, c - 1)`] : []));
+    const lines = Array.from({ length: 1 + below(3) }, () => `  ${pick(`${change()}`, `${change()}`, `if a > ${below(4)}\n    ${change()}`, `for i in 0..c\n    ${change()}`, `let show${n} = fn() => a + b\n  count += show${n}()`)}`);
+    return `${pick("inline fn", "fn", "fn")} step${n}(mut a: i32, mut b: i32, c: i32)\n${[...new Set(lines)].join("\n")}`;
+  };
+  // Variables of the function around it, changed in a catch_panic.
+  const changing = (n) => {
+    const names = ["here", "there"];
+    const lines = Array.from({ length: 2 + below(4) }, () => pick(`step${below(3)}(mut ${pick("here, mut there", "there, mut here")}, ${pick("k", "z", "i", "here")})`, `${pick(...names)} = ${value(1, names)}`, `${pick(...names)} += ${value(1, names)}`, `(here, there) = (${value(1, names)}, ${value(1, names)})`));
+    return `
+fn change${n}(i, k, z, far: i32)
+  let xs = [4, 5, 6], ys: List[i32] = [1, 2, 3], p = P(2)
+  mut here = 3, there = i
+  count = 0
+  print(catch_panic(fn() -> i32
+${lines.map((line) => `    ${line}`).join("\n")}
+    here - there
+  ))
+  print("\\{here} \\{there} \\{count}")`;
+  };
+
+  const parts = ["memory 1\n\nstruct P\n  x: i32\n\nmut count = 0\n\nconst K: i32[] = [2, 0, 5]\n"];
   for (let n = 0; n < 4; n++) parts.push(helper(n));
+  for (let n = 0; n < 3; n++) parts.push(stepper(n));
   const calls = [];
   for (let n = 0; n < 4; n++) {
     parts.push(`
@@ -83,6 +106,10 @@ fn try${n}(i, k, z, far: i32)
   print(catch_panic(fn() => g${n}(xs, ys, p, i, k, z, far)))
   print("\\{xs} \\{p} \\{count} \\{load_i32(4)} \\{load_i32(8)}")`);
     for (const given of ["0, 1, 0", "1, 2, 1", "2, 1, 1", "5, 3, 2"]) calls.push(`  try${n}(${given}, ${pick(400000, 64)})`);
+  }
+  for (let n = 0; n < 3; n++) {
+    parts.push(changing(n));
+    for (const given of ["0, 1, 0", "1, 2, 1", "2, 1, 1", "5, 3, 2"]) calls.push(`  change${n}(${given}, 64)`);
   }
   return `${parts.join("\n")}\n\nfn main()\n${calls.join("\n")}\n`;
 }

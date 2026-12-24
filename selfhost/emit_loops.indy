@@ -4,9 +4,9 @@ from ast import Span
 from types import Type, type_name, type_equals, is_int, is_unsigned, wasm_kind, conversion_hint, missing_hint, is_linear_view, storage_stride, storage_value_type
 from node import Node, K, make
 from ctx import Ctx, err
-from check import enum_of, index_method, option_arg, no_value_hint
+from check import template_name, enum_of, index_method, option_arg, no_value_hint
 from check_expr import is_wide_char, WIDE_CHAR
-from rewrite import become_method_call, member, bool_lit
+from rewrite import become_method_call, member, bool_lit, binary, int_lit
 from state import St, LoopInfo, SliceFacts, Range
 from emit_expr import emit_expr, int_ins, add_value_local, set_value_local, unbox_tuple
 from emit_memory import const_value, emit_slice_length, non_negative, emit_view_load
@@ -22,6 +22,11 @@ pub const UNROLL_BUDGET = 8000
 # A loop whose passes do not wait for each other does two at a time if its
 # body is no bigger than this.
 const PAIR_MAX_SIZE: i64 = 60
+# The same for a body that calls builtins: sqrt(x) takes longer than the
+# counting that a second pass saves.
+const PAIR_MAX_CALLING: i64 = 24
+# How many passes of a recurrence go together, as emit_chunks does them.
+const CHUNK = 4
 
 # ---- Walking the tree
 
@@ -378,19 +383,23 @@ fn try_unroll_range(stmt: Node, st: St, cx: Cx) -> bool
   restore_binding(st, stmt.name, saved)
   true
 
-# Whether an expression only calculates and reads: no call of a function of
-# the program, and nothing with a body of its own.
+# Whether an expression only calculates, reads and writes memory: no call of
+# a function of the program, and nothing with a body of its own.
 fn is_plain_work(n: Node?, st: St) -> bool
   let Some(x) = n else return true
   st.env.subscript_as_index(x)
   match x.kind
     IntLit, FloatLit, BoolLit, Ident => true
-    Binary, Unary, Index => children(x).all(fn(y) => is_plain_work(y, st))
+    Binary, Unary, Index, Member => children(x).all(fn(y) => is_plain_work(y, st))
     Call
-      if x.callee().kind != K.Ident or st.ctx.funcs.has(x.callee().name) or st.env.types.has(x.callee().name)
+      let Func(f) = st.env.lookup(x.callee().name) else return false
+      let instruction = if let op = f.int_op then not op.op.starts_with("js:") else false
+      if x.callee().kind != K.Ident or not (instruction or f.convert != null or f.builtin == "memory" and is_address_builtin(f.name))
         return false
       x.list.all(fn(y) => is_plain_work(y, st))
     _ => false
+
+fn has_call(n: Node) -> bool => n.kind == K.Call or children(n).any(has_call)
 
 # Whether each pass of a loop works on memory of its own, from the counter
 # and from what the loop does not change.
@@ -412,7 +421,7 @@ fn passes_stand_alone(stmt: Node, st: St) -> bool
         if e.kind != K.Call or not is_plain_work(e, st)
           return false
       _ => return false
-  ast_size(block, st, Set()) <= PAIR_MAX_SIZE and indexes_with(block.list, counter_names(block.list, stmt.name), st)
+  ast_size(block, st, Set()) <= (if has_call(block) then PAIR_MAX_CALLING else PAIR_MAX_SIZE) and indexes_with(block.list, counter_names(block.list, stmt.name), st)
 
 # Does two passes at a time, and the last one alone if there is one over.
 # The counter and the end are known to be in order here.
@@ -463,6 +472,142 @@ fn emit_pairs(stmt: Node, st: St, cx: Cx, slice_range: SliceFacts?, idx, end_loc
   test("i32.gt_s", 0)
   pass_with(idx)
 
+# ---- Recurrences: h = h * 31 + x
+
+# A loop that only works out name = name * factor + something.
+struct Recurrence
+  name: string
+  ty: Type
+  local: i32
+  factor: i64
+
+# The c in e = name * c + rest, where rest has nothing to do with name.
+fn factor_of(e: Node, names: Set[string], st: St) -> i64?
+  if not mentions(e, names)
+    return if is_plain_work(e, st) then Some(i64(0)) else null
+  if e.kind == K.Ident
+    return i64(1)
+  if e.kind == K.Unary and e.op == "-" and let c = factor_of(e.expr(), names, st)
+    return -c
+  if e.kind != K.Binary
+    return null
+  let left = e.left()
+  let right = e.right()
+  match e.op
+    "+", "-"
+      let Some(a) = factor_of(left, names, st) else return null
+      let Some(b) = factor_of(right, names, st) else return null
+      if e.op == "+" then a + b else a - b
+    "*", "<<"
+      let at_left = mentions(left, names)
+      if not at_left and e.op == "<<"
+        return null
+      let Some(by) = whole_constant(if at_left then right else left, st) else return null
+      let Some(c) = factor_of(if at_left then left else right, names, st) else return null
+      if e.op == "*"
+        return c * by
+      if by in 0..32 then Some(c << by) else null
+    _ => null
+
+fn whole_constant(e: Node, st: St) -> i64? => if e.kind == K.IntLit then Some(e.raw) else const_value(e, st.env, st)
+
+# What a loop's body works out, if that is a recurrence and nothing else.
+fn recurrence_of(stmt: Node, st: St) -> Recurrence?
+  let block = stmt.b.unwrap()
+  let names = Set[string]()
+  let own = Set[string]()
+  mut factor: i64 = 1
+  for s in block.list
+    match s.kind
+      Let
+        if s.name.len == 0 or s.flag
+          return null
+        own.add(s.name)
+      Assign, Update
+        if s.target().kind != K.Ident
+          return null
+        names.add(s.target().name)
+      _ => return null
+  if names.len != 1
+    return null
+  let name = names.to_list()[0]
+  let Some(local) = st.local_index.find(name) else return null
+  let t = st.env.types.find(name) ?? Type.Void
+  if own.has(name) or name == stmt.name or not is_int(t) or st.boxed_locals.has(local) or not (st.mutable_locals.find(name) ?? false)
+    return null
+  for s in block.list
+    if s.kind == K.Let
+      if mentions(s.a, names) or not is_plain_work(s.a, st)
+        return null
+      continue
+    let value = s.b ?? return null
+    if s.kind == K.Assign
+      factor *= factor_of(value, names, st) ?? return null
+      continue
+    if mentions(value, names) or not is_plain_work(value, st)
+      return null
+    match s.op
+      "+=", "-=" => pass
+      "*=" => factor *= whole_constant(value, st) ?? return null
+      "<<="
+        let by = whole_constant(value, st) ?? return null
+        if by not in 0..32
+          return null
+        factor = factor << by
+      _ => return null
+  if wasm_kind(t) == "i32"
+    factor = i64(i32(factor))
+  # Plain sums wait for one addition at most.
+  if factor in -1..=1 or ast_size(block, st, Set()) > PAIR_MAX_SIZE
+    return null
+  Recurrence(name, t, local, factor)
+
+# Does CHUNK passes at a time, as long as there are that many. Every pass
+# waits for the one before it, but h * 31 + a, times 31, + b is as well
+# h * 31 * 31 + (a * 31 + b): the passes run on a value of their own that
+# starts at 0, and h takes that in one step. The next ones need not wait.
+# pass does one, with its counter in a local: idx, or idx + k in one of its own.
+fn emit_chunks(r: Recurrence, st: St, span: Span, idx, end_local: i32, pass_at: fn(i32, i32))
+  let body = st.body
+  let kind = wasm_kind(r.ty)
+  # The counter is not past the end, so what is left fits an unsigned number.
+  let left = fn(op: string)
+    body.get(end_local)
+    body.get(idx)
+    body.op("i32.sub")
+    body.i32(CHUNK)
+    body.op(op)
+    body.br_if(0)
+  body.block(null)
+  st.push_label()
+  left("i32.lt_u")
+  body.loop()
+  st.push_label()
+  let saved = save_binding(st, r.name)
+  let part = st.add_local(r.name, r.ty, true, span)
+  body.push(int_ins(r.ty, 0))
+  body.set(part)
+  mut times: i64 = 1
+  for k in 0..CHUNK
+    times *= r.factor
+    pass_at(idx, k)
+  restore_binding(st, r.name, saved)
+  body.get(r.local)
+  body.push(int_ins(r.ty, if kind == "i32" then i64(i32(times)) else times))
+  body.op("\{kind}.mul")
+  body.get(part)
+  body.op("\{kind}.add")
+  body.set(r.local)
+  body.get(idx)
+  body.i32(CHUNK)
+  body.op("i32.add")
+  body.set(idx)
+  left("i32.ge_u")
+  body.end()
+  st.pop_label()
+  body.end()
+  st.pop_label()
+
 # The number e is written as.
 fn written_int(e: Node) -> i64?
   if e.kind == K.Unary and e.op == "-" and let n = written_int(e.expr())
@@ -508,6 +653,34 @@ fn step_type(t: Type) -> Type
     U64 => Type.I64
     _ => t
 
+# The chunks of a recurrence over a range that is not empty, with up to CHUNK
+# passes left to do. False when the loop is none.
+fn emit_range_chunks(stmt: Node, st: St, cx: Cx, slice_range: SliceFacts?, idx, end_local: i32) -> bool
+  if st.tools.small
+    return false
+  let Some(r) = recurrence_of(stmt, st) else return false
+  let body = st.body
+  let counter = save_binding(st, stmt.name)
+  emit_chunks(r, st, stmt.span, idx, end_local, fn(from, k)
+    # A local for each pass, since what is known of one is not true of the next.
+    let at = if k == 0 then from else st.add_local(stmt.name, Type.I32, false, stmt.span)
+    if k > 0
+      st.mark_loop_var(stmt.name)
+      if st.non_neg_locals.has(from)
+        st.non_neg_locals.add(at)
+      if let range = st.range_locals.find(from)
+        st.range_locals[at] = range
+      body.get(from)
+      body.i32(k)
+      body.op("i32.add")
+      body.set(at)
+    if let s = slice_range
+      s.index_local = at
+    emit_for_body(stmt, st, cx, slice_range, 0)
+  )
+  restore_binding(st, stmt.name, counter)
+  true
+
 pub fn emit_for_range(stmt: Node, st: St, cx: Cx)
   let env = st.env
   let body = st.body
@@ -522,16 +695,22 @@ pub fn emit_for_range(stmt: Node, st: St, cx: Cx)
   let Some(step_value) = step else
     emit_runtime_step_range(stmt, t, st, cx)
     return
-  if step_value != 1 or h.flag
+  # 1..=9 is 1..10, unless that is past the largest i32.
+  let top = const_value(end, env, st)
+  let whole = t == Type.I32 and step_value == 1 and h.flag and top != null and top != Some(i64(i32.MAX))
+  if step_value != 1 or (h.flag and not whole)
     emit_stepped_range(stmt, t, st, cx, step_value)
     return
   let kind = wasm_kind(t)
   let sign = if is_unsigned(t) then "u" else "s"
-  let slice_range = slice_range_of(stmt, st)
+  let slice_range = if whole then null else slice_range_of(stmt, st)
   let saved = save_binding(st, stmt.name)
   let end_local = st.add_local("$end\{st.locals.len}", t, false, 0)
   st.emit(start, t)
   st.emit(end, t)
+  if whole
+    body.i32(1)
+    body.op("i32.add")
   body.set(end_local)
   let idx = st.add_local(stmt.name, t, true, stmt.span)
   st.mark_loop_var(stmt.name)
@@ -542,8 +721,8 @@ pub fn emit_for_range(stmt: Node, st: St, cx: Cx)
     # The counter runs from start up to end, so it stays non-negative.
     st.non_neg_locals.add(idx)
   # A counter between two constants stays between them: K[i] needs no check.
-  if t == Type.I32 and let first = const_value(start, env, st) and let last = const_value(end, env, st) and first < last
-    st.range_locals[idx] = Range(first, last - 1)
+  if t == Type.I32 and let first = const_value(start, env, st) and let last = top and first <= last and (whole or first < last)
+    st.range_locals[idx] = Range(first, if whole then last else last - 1)
   body.block(null)
   st.push_label()
   if rotate
@@ -558,6 +737,11 @@ pub fn emit_for_range(stmt: Node, st: St, cx: Cx)
       st.pop_label()
       restore_binding(st, stmt.name, saved)
       return
+    if t == Type.I32 and emit_range_chunks(stmt, st, cx, slice_range, idx, end_local)
+      body.get(idx)
+      body.get(end_local)
+      body.op("i32.ge_s")
+      body.br_if(0)
   body.loop()
   st.push_label()
   if not rotate
@@ -722,6 +906,9 @@ fn emit_stepped_range(stmt: Node, t: Type, st: St, cx: Cx, step: i64)
   body.get(end_local)
   body.op(if up then (if inclusive then "\{kind}.gt_\{sign}" else "\{kind}.ge_\{sign}") else (if inclusive then "\{kind}.lt_\{sign}" else "\{kind}.le_\{sign}"))
   body.br_if(0)
+  if st.tools.optimize and t == Type.I32 and step == 1 and inclusive
+    # At least the pass for the end is left after these.
+    emit_range_chunks(stmt, st, cx, null, idx, end_local)
   body.loop()
   st.push_label()
   emit_for_body(stmt, st, cx, null, 0)
@@ -953,6 +1140,31 @@ fn emit_for_each_struct(stmt: Node, iter_t: Type, st: St, cx: Cx)
   if let n = idx_name
     index_local = st.add_local(n, Type.I32, false, stmt.span)
     st.mark_loop_var(n)
+  # Puts the item at i + k in the loop's variable.
+  let take = fn(k: i32)
+    let at = if k == 0 then i.ident() else binary("+", i.ident(), int_lit(i64(k), span), span)
+    if index_local >= 0
+      st.emit(at, Type.I32)
+      body.set(index_local)
+    let call = become_method_call(make(K.Call, span), list.ident(), "get", [at])
+    env.type_of(call)
+    emit_expr(call, env, st)
+    set_value_local(val_local, element, body)
+  # The loop's own names are visible only in its body.
+  let in_body = fn()
+    env.types[stmt.name] = element
+    if let n = idx_name
+      env.types[n] = Type.I32
+  if st.tools.optimize and not st.tools.small and template_name(iter_t, ctx) == "$std.List"
+    in_body()
+    if let r = recurrence_of(stmt, st) and r.name != (idx_name ?? "")
+      let count = st.add_local("$count\{st.locals.len}", Type.I32, false, 0)
+      emit_expr(member(list.ident(), "len", span), env, st)
+      body.set(count)
+      emit_chunks(r, st, stmt.span, i.index, count, fn(_, k)
+        take(k)
+        emit_for_body(stmt, st, cx, null, 0)
+      )
   body.block(null)
   st.push_label()
   body.loop()
@@ -961,17 +1173,8 @@ fn emit_for_each_struct(stmt: Node, iter_t: Type, st: St, cx: Cx)
   emit_expr(member(list.ident(), "len", span), env, st)
   body.op("i32.ge_s")
   body.br_if(1)
-  if index_local >= 0
-    body.get(i.index)
-    body.set(index_local)
-  let call = become_method_call(make(K.Call, span), list.ident(), "get", [i.ident()])
-  env.type_of(call)
-  emit_expr(call, env, st)
-  set_value_local(val_local, element, body)
-  # The loop's own names are visible only in its body.
-  env.types[stmt.name] = element
-  if let n = idx_name
-    env.types[n] = Type.I32
+  take(0)
+  in_body()
   emit_for_body(stmt, st, cx, null, 0)
   body.get(i.index)
   body.i32(1)
@@ -1055,14 +1258,10 @@ pub fn emit_for_each(stmt: Node, st: St, cx: Cx)
   if let n = idx_name
     index_local = st.add_local(n, Type.I32, false, stmt.span)
     env.types[n] = Type.I32
-  body.block(null)
-  st.push_label()
-  body.loop()
-  st.push_label()
-  body.get(i_local)
-  if loose.len > 0
-    body.i32(loose.len)
-  else
+  let length = fn()
+    if loose.len > 0
+      body.i32(loose.len)
+      return
     body.get(arr_local)
     if slice
       emit_slice_length(st)
@@ -1070,6 +1269,39 @@ pub fn emit_for_each(stmt: Node, st: St, cx: Cx)
       body.call_import("wasm:js-string.length")
     else
       body.op("array.len")
+  if st.tools.optimize and not st.tools.small and loose.len == 0 and not is_text and element is not Tuple and let r = recurrence_of(stmt, st) and r.name != (idx_name ?? "")
+    let count = st.add_local("$count\{st.locals.len}", Type.I32, false, 0)
+    length()
+    body.set(count)
+    emit_chunks(r, st, stmt.span, i_local, count, fn(from, k)
+      let at = fn()
+        body.get(from)
+        if k > 0
+          body.i32(k)
+          body.op("i32.add")
+      if index_local >= 0
+        at()
+        body.set(index_local)
+      body.get(arr_local)
+      if slice
+        body.op("i32.wrap_i64")
+        body.get(from)
+        body.i32(storage_stride(storage))
+        body.op("i32.mul")
+        body.op("i32.add")
+        emit_view_load(iter_t, body, k * storage_stride(storage))
+      else
+        at()
+        body.typed("array.get", st.tools.heaps.ensure_array(element, table_gid.len > 0))
+      set_value_local(val_local, element, body)
+      emit_for_body(stmt, st, cx, null, 0)
+    )
+  body.block(null)
+  st.push_label()
+  body.loop()
+  st.push_label()
+  body.get(i_local)
+  length()
   body.op("i32.ge_s")
   body.br_if(1)
   if index_local >= 0

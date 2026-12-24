@@ -86,7 +86,7 @@ export function loopProgram(seed) {
         const from = pick(["0", "0", "0", "1", "n - 3", "m", "-2"]);
         const to = pick(["n", "n", "m", "n - 1", "m + 1", "3", "9"]);
         const by = pick(["", "", "", " by 3", " by 2", " by -2", " by m"]);
-        out.push(`${pad}for ${name} in ${from}..${to}${by}`, ...(next(2) ? block([...inside, name], vars, indent + 1, depth - 1) : block([...inside, name], [], indent + 1, 0)));
+        out.push(`${pad}for ${name} in ${from}..${next(4) ? "" : "="}${to}${by}`, ...(next(2) ? block([...inside, name], vars, indent + 1, depth - 1) : block([...inside, name], [], indent + 1, 0)));
       }
     }
     if (out.length === 0) out.push(`${pad}ints[${place(inside)}] = ${int(inside, 1)}`);
@@ -160,7 +160,39 @@ export function loopProgram(seed) {
     }
     return out.length ? out : [`${pad}sum += ${read()}`];
   };
+  // h = h * 31 + x and its like, of which the optimizer does several passes
+  // at a time; and some that look like it and are not.
+  const recurrence = (k) => {
+    const type = pick(["i32", "i32", "u32", "i64", "u64"]);
+    const long = type.endsWith("64");
+    const over = pick(["range", "range", "range", "array", "list", "slice", "table"]);
+    const scope = [over === "range" ? "i" : "x", "a", ...(over !== "range" && next(2) ? ["i"] : [])];
+    // Any number, or one that depends on the pass; now and then it stops the program.
+    const one = () => {
+      const v = pick(scope);
+      return pick([v, v, `${v} * ${pick(scope)}`, `(${v} ^ 77)`, `popcnt(${v})`, `rotl(${v}, 3)`, `xs[${v} & 7]`, "i32(load_u8(1024 + (a & 7)))", ...(next(6) ? [] : [`xs[${v}]`, `100 / (${v} - 9)`])]);
+    };
+    const term = () => (type === "i32" ? one() : `${type}(${one()})`);
+    const times = () => pick(["31", "33", "3", "2", "1", "0", "16777619", "65599", ...(type === "i32" ? ["MANY"] : []), ...(long ? ["1099511628211", "6364136223846793005"] : []), ...(type[0] === "i" ? ["-1", "-7"] : [])]);
+    const linear = (d) => {
+      if (d === 0) return "h";
+      const e = linear(d - 1);
+      return pick([`(${e}) * ${times()}`, `${times()} * (${e})`, `((${e}) << ${next(9)})`, `(${e} + ${term()})`, `(${term()} + ${e})`, `(${e} - ${term()})`, `(${term()} - ${e})`, `(${e} + ${linear(d - 1)})`, `(${e} - ${linear(d - 1)})`, ...(type[0] === "i" ? [`-(${e})`] : []), ...(next(5) ? [] : [`(${e} ^ ${term()})`, `(${e}) * (${term()})`, `(${e} >> 1)`, `(${times()} << (${e}))`])]);
+    };
+    const head = { range: pick(["for i in from..to", "for i in from..to", "for i in to - len..=to - 2", "for i in 1..=19", "for i in 2147483630..=2147483647", "for i in -3..16"]), array: "in xs", list: "in list", slice: "in part", table: "in K" }[over];
+    const out = [`  mut h${k}: ${type} = ${pick(["0", "1", "5381"])}`, over === "range" ? `  ${head}` : `  for ${scope.includes("i") ? "i, x" : "x"} ${head}`];
+    if (next(3) === 0) {
+      out.push(`    let t = ${next(6) || type !== "i32" ? one() : linear(1)}`);
+      scope.push("t");
+    }
+    for (let n = pick([1, 1, 1, 2, 3]); n > 0; n--) {
+      out.push(`    ${pick([`h = ${linear(1 + next(3))}`, `h = h * ${times()} + ${term()}`, `h *= ${times()}`, `h += ${term()}`, `h -= ${term()}`, `h <<= ${next(5)}`, ...(next(8) ? [] : [`h += ${linear(1)}`, `h -= ${linear(1)}`, "h *= h"]), ...(next(8) ? [] : [`h ^= ${term()}`, "a += 1"])])}`);
+    }
+    return out.map((line) => line.replace(/\bh\b/g, `h${k}`));
+  };
   return `memory 1
+
+const MANY = 1000003
 
 # In front of K, so that a read before K finds something.
 const FIRST: i32[] = [77, 88, 99]
@@ -224,6 +256,15 @@ export fn close(from, to, start: i32) -> i32
 ${close(1, 3).join("\n")}
   sum = mix(sum, p * 5 + q)
   sum + turns
+
+export fn sums(from, to, len: i32) -> i32
+  let xs = i32[len]
+  for i in 0..len
+    xs[i] = i * 77 - 100
+  let list = xs.to_list(), part = slice_i32(1024, len)
+  mut a = from
+${[0, 1, 2, 3].map((k) => recurrence(k).join("\n")).join("\n")}
+  i32(h0) ^ i32(h1) ^ i32(h2) ^ i32(h3) ^ a
 `;
 }
 
@@ -232,6 +273,8 @@ const LOW = -2147483648;
 const HIGH = 2147483647;
 const CLOSE = [[0, 0, 0], [1, 2, 1], [-3, 4, 2], [5, -4, 7], [-6, -5, 3]];
 const EDGES = [[HIGH, LOW], [HIGH - 1, HIGH], [HIGH - 2, HIGH], [HIGH - 5, HIGH], [LOW, LOW], [LOW, LOW + 1], [LOW, LOW + 4], [LOW, LOW + 7]];
+
+const SUMS = [[0, 0, 0], [0, 3, 3], [-2, 2, 4], [0, 8, 8], [-9, 0, 9], [3, 26, 23], [HIGH - 6, HIGH, 11], [LOW, LOW + 13, 12]];
 
 /** What every function of a loop program gives, and leaves in memory. */
 export function loopResults(exports) {
@@ -252,6 +295,7 @@ export function loopResults(exports) {
   };
   for (const args of RUNS) note("run", args);
   for (const args of CLOSE) note("close", args);
+  for (const args of SUMS) note("sums", args);
   for (const args of EDGES) note("edges", args);
   return seen;
 }

@@ -236,6 +236,28 @@ export fn run(n: i32)
     times: { "f64.mul": 3 },
   },
   {
+    name: "two passes at a time with a call",
+    source: `memory 1
+
+export fn run(n: i32)
+  let a = view_f64(1024)
+  for i in 0..n
+    a[i] = sqrt(a[i])`,
+    gone: [],
+    times: { "f64.sqrt": 3 },
+  },
+  {
+    name: "four passes of a recurrence at a time",
+    source: `export fn run(n: i32) -> i32
+  mut h = 7
+  for i in 0..n
+    h = h * 1000003 + i
+  h`,
+    gone: [],
+    // The factor three times, its fourth power, and it for the passes left over.
+    times: { "i32.mul": 5 },
+  },
+  {
     name: "values worked out where they are used",
     source: `export fn run(a, b: i32) -> i32
   let x = a * 3 + b

@@ -39,7 +39,7 @@ A generic function is a template. Each set of types it is called with gets a cop
 
 `ctx.err` reports a mistake by recording it and panicking. `attempt` catches that, and so the checker can try one reading of some code and then another. A mistake ends its own function, and the others are still checked.
 
-A few things are decided while lowering, in optimized builds: loops with constant bounds are unrolled, and others do two passes at a time where they do not wait for each other ([`emit_loops.indy`](../selfhost/emit_loops.indy)), and `xs.filter(p).map(f).count(t)` becomes one loop ([`fuse.indy`](../selfhost/fuse.indy)). Pipelines are joined only when the lambdas just compute, and when running them item by item cannot change which panic comes first.
+A few things are decided while lowering, in optimized builds: loops with constant bounds are unrolled, and others do two passes at a time where they do not wait for each other, or four of `h = h * 31 + x` ([`emit_loops.indy`](../selfhost/emit_loops.indy)), and `xs.filter(p).map(f).count(t)` becomes one loop ([`fuse.indy`](../selfhost/fuse.indy)). Pipelines are joined only when the lambdas just compute, and when running them item by item cannot change which panic comes first.
 
 ### Instructions
 

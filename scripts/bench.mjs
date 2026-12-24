@@ -37,10 +37,8 @@ export fn run() -> i32
   sum: `
 export fn run() -> i32
   mut s = 1
-  mut i = 1
-  while i <= ${SUM_N}
+  for i in 1..=${SUM_N}
     s = s * 33 + i
-    i = i + 1
   s
 `,
   sieve: `
@@ -301,7 +299,7 @@ Indy and JavaScript land in the same order of magnitude on numeric work. On this
 
 Recursive Fibonacci is where Wasm pulls ahead of JavaScript: Indy takes ${ratio(fib.indy, fib.js)} as long, C ${fib.c ? ratio(fib.c, fib.js) : "was not measured"}. That kernel is almost nothing but calls, and a Wasm call is cheaper here than a JavaScript call. Both compilers turn the second call, \`fib(n - 1) + fib(n - 2)\`, into a loop that adds into an accumulator, so only half the calls remain.
 
-The integer mix is where C stays ahead. Each step is \`s = s * 33 + i\`, so every step waits for the one before it. Clang rewrites the recurrence algebraically to compute several steps at once from \`33^k\` and partial sums of \`i\`. That breaks the dependency chain. Indy keeps the steps in order and is bound by the latency of one multiply and one add per step. The [hashes and ciphers](#hashes-and-ciphers-against-c) above are closer to real code.
+The integer mix is a chain: each step is \`s = s * 33 + i\`, so every step waits for the one before it. Clang and Indy both rewrite it to do several steps at once with a power of 33, which breaks the chain. The [hashes and ciphers](#hashes-and-ciphers-against-c) above are closer to real code.
 
 None of this is a frame of a game. It does not include painting pixels, calling back into the host, or waiting on the microphone. It is the cost of the computation once it is already inside one function.
 
