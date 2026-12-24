@@ -69,6 +69,7 @@ export function runMain(instance) {
   if (typeof main !== "function") {
     throw new Error("the program has no main to run: add fn main()");
   }
+  if (main.length > 0) throw new Error("main takes values, and a run gives it none: write fn main()");
   return main();
 }
 

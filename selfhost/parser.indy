@@ -3,6 +3,7 @@
 # passes that up: the first error of an item is kept in the Parser.
 from lexer import Kind, Tokens, lex, lex_from, end_of_quoted
 from ast import *
+from suggest import foreign_type
 
 # How deeply code may nest: brackets, operators in a row, a chain of calls
 # or members, blocks, elif branches, patterns and types each count one
@@ -298,6 +299,7 @@ fn Parser.foreign(self, k: i32) -> string
   if kind == Kind.COLON and before == Kind.RPAREN and self.kind(first) in [Kind.FN, Kind.PUB, Kind.EXPORT, Kind.EXTERN]
     return "a function's result type comes after ->, as in fn f() -> i32"
   let top = self.t.col[first] == 1
+  let word_at = fn(i: i32) -> string => if i >= first and self.kind(i) == Kind.IDENT then self.name(i) else ""
   let heads = self.kind(first)
   if kind == Kind.COMMA and self.kind(k + 1) != Kind.NEWLINE and not self.in_brackets(first, k)
     if heads in [Kind.LET, Kind.MUT] and before == Kind.IDENT and k == first + 2
@@ -305,9 +307,22 @@ fn Parser.foreign(self, k: i32) -> string
     if heads == Kind.IDENT and before == Kind.IDENT and k == first + 1 and not top
       return if self.kind(k + 2) == Kind.EQ then "two variables are set together in parentheses: (a, b) = (b, a)" else "each variant of an enum has a line of its own, and a tuple is written in parentheses: (a, b)"
     return "a tuple is written in parentheses: (a, b)"
+  if kind in [Kind.PIPE, Kind.EQ] and (heads == Kind.TYPE or word_at(k - 2) == "enum")
+    return "an enum has its variants in lines under it: enum Shape, then Circle(r: f64) and Dot"
+  if kind == Kind.IDENT and before == Kind.IDENT and k == first + 1 and not top and (names_a_type(self.name(k)) or names_a_type(self.name(k - 1)))
+    return "the type comes after the name: \{self.name_first(k - 1)}"
+  if heads in [Kind.FN, Kind.PUB, Kind.EXPORT] and before == Kind.RPAREN and not self.in_brackets(first, k)
+    if kind == Kind.IDENT
+      return "a function's result type comes after ->, as in fn f() -> i32"
+  if kind == Kind.EQ and heads in [Kind.FN, Kind.PUB, Kind.EXPORT] and not self.in_brackets(first, k) and not self.on_line_of(k, Kind.LET)
+    return "a function of one line is written with =>: fn twice(n: i32) -> i32 => n * 2"
+  if kind == Kind.NEWLINE and heads in [Kind.LET, Kind.MUT] and not top and self.kind(first + 2) == Kind.COLON and before != Kind.EQ
+    return "a variable gets its first value where it is made: mut x: i32 = 0"
+  if word_at(k - 2) == "interface" and before == Kind.IDENT and kind != Kind.NEWLINE and self.kind(k + 1) != Kind.NEWLINE
+    return if kind == Kind.LBRACK then "an interface takes no types of its own" else "an interface is not made from another: a type can have the methods of several, as in T: Shape + Named"
   if kind == Kind.LPAREN and heads in [Kind.STRUCT, Kind.PUB] and before == Kind.IDENT and self.kind(k - 2) == Kind.STRUCT
     return "a struct's fields are lines under it, each name: type; one struct cannot be made from another, but hold it as a field"
-  if kind == Kind.IDENT and before == Kind.IDENT and self.kind(k - 2) == Kind.STRUCT
+  if kind in [Kind.IDENT, Kind.COLON] and before == Kind.IDENT and self.kind(k - 2) == Kind.STRUCT and self.kind(k + 1) != Kind.NEWLINE
     return "one struct cannot be made from another, but hold it as a field; an interface says what several can do"
   if kind == Kind.EQ and heads == Kind.FOR
     return "a loop over numbers is for i in 0..10"
@@ -335,6 +350,7 @@ fn Parser.foreign(self, k: i32) -> string
     "def", "func", "function", "fun", "sub", "proc" => "a function is written fn add(a: i32, b: i32) -> i32"
     "class", "record", "object" => "a class is a struct, with its methods under it: fn Point.size(self) -> i32"
     "impl" => "a method is written on its own, as fn Point.size(self) -> i32"
+    "test" => "a test is written test \"what it checks\", and its lines indented under it"
     "trait", "protocol" => "this is an interface in Indy: interface Shape"
     "var", "val", "auto" => if top then "a name at the top level is const LIMIT = 10, or mut count = 0 to change it later" else "a variable is let x = 1, or mut x = 1 to change it later"
     "use", "using", "include", "require", "package" => "a file next to this one is used with import name"
@@ -415,6 +431,30 @@ fn Parser.no_keyword(self, word: i32) -> i32?
   if self.kind(self.pos) in [Kind.CONST, Kind.LET, Kind.MUT, Kind.PUB, Kind.GLOBAL, Kind.EXTERN, Kind.EXPORT, Kind.FN]
     return self.fail_at("this is in a block of \{self.written(word)}, which goes for every line: drop \{self.written(self.pos)}, or end the block", self.pos)
   0
+
+# What a parameter without a type may be meant as.
+fn Parser.no_type[T](self, name: i32, owner: string, first: bool) -> T?
+  let word = self.name(name)
+  if first and owner.len > 0 and word == "this"
+    return self.fail_at("a method's first parameter is self: fn \{owner}.size(self)", name)
+  if self.at(Kind.IDENT)
+    return self.fail_at("the type comes after the name: \{self.name_first(name)}", name)
+  if self.at(Kind.QUESTION)
+    return self.fail_at("a type that may be missing has its ? at the end: \{word}: i32?", self.pos)
+  self.fail_at("expected : and a type after '\{word}'", name)
+
+# "x: i32" for the two names at k, whichever comes first.
+fn Parser.name_first(self, k: i32) -> string
+  let a = self.name(k)
+  let b = self.name(k + 1)
+  if names_a_type(a) then "\{b}: \{indy_type(a)}" else "\{a}: \{indy_type(b)}"
+
+fn names_a_type(word: string) -> bool => starts_capital(word) or word in ["bool", "string"] or is_number_type(word) or foreign_type(word).len > 0
+
+# The type that a word of another language stands for.
+fn indy_type(word: string) -> string
+  let told = foreign_type(word).strip_prefix("; Indy's is ")
+  if told.len > 0 and not told.contains(" ") then told else word
 
 # The names before the `: type` they share: x, y, z: f64. mut goes for one name.
 fn Parser.shared_names(self, message: string) -> List[(i32, bool)]?
@@ -1762,6 +1802,8 @@ fn Parser.parse_expr(self) -> Expr?
 
 fn Parser.parse_block(self) -> Block?
   self.deeper(self.pos)?
+  if not self.at(Kind.INDENT) and self.kind(self.pos - 1) == Kind.NEWLINE and self.on_line_of(self.pos - 1, Kind.FN)
+    return self.fail_at("a function has its lines indented under it, or => and a value; pass is a line that does nothing", self.pos)
   self.expect(Kind.INDENT, "expected indented block")?
   mut stmts = List[Stmt]()
   self.skip_newlines()
@@ -2720,7 +2762,7 @@ fn Parser.parse_signature(self) -> Signature?
           self.advance()
           ptype = self.parse_type()?
         elif not (method_of != null and params.len == 0 and pn == "self")
-          return self.fail_at("expected : and a type after '\{pn}'", pname)
+          return self.no_type(pname, method_of ?? "", params.len == 0)
         let param = Param(pn, ptype, span: self.span(pname))
         if mutable
           if method_of != null and params.len == 0

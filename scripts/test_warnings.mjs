@@ -149,6 +149,13 @@ fn main()
   show("a")
 `, [[2, /value is not used/]]);
 
+// A last line may have been meant as the result.
+warns("a result without its type", `fn twice(n: i32) => n * 2
+
+fn main()
+  twice(2)
+`, [[1, /says its type: write -> i32 after its/]]);
+
 // A syntax error in each item is told, not only the first; past a bracket
 // nobody closed there is nothing to read.
 const places = (source) => {

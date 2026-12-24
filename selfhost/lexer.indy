@@ -181,6 +181,7 @@ fn foreign_here(src: string, i, from: i32, inside: bool) -> string
   match src[i]
     '{' if is_name_char(src.at(i - 1)) => ": a struct is made with ( ), as Name(field: value)"
     '{' if src[from..i].trim() in ["let", "mut", "const"] => ": a struct is taken apart by its type's name: let Point(x, y) = p"
+    '{' if makes_struct(src[from..i].trim()) => ": a struct is made with ( ), as Name(field: value)"
     '{' if holds_value(src, i) => ": a Map is made of pairs, [(key, value)], where its type is known, and a struct is Name(field: value)"
     ';' if src[from..i].trim().starts_with("for") => ": a loop over numbers is for i in 0..10"
     ';' if inside => ": n of one value are [value].repeat(n), a List, and i32[n] is an array of n zeros"
@@ -270,6 +271,11 @@ fn holds_value(src: string, i: i32) -> bool
 
 # Each takes -1, what s.at(i) gives past the end, as no character.
 fn is_digit(c: i32) -> bool => c in ['0'..='9']
+
+# let p = Point {: a type's name, but in no line that declares something.
+fn makes_struct(before: string) -> bool
+  let words = before.split(" ")
+  words.last().at(0) in ['A'..='Z'] and words[0] in ["let", "mut", "return", "const", words.last()] and words.all(fn(w) => w != "fn")
 
 fn is_name_char(c: i32) -> bool => c in ['a'..='z', 'A'..='Z', '0'..='9', '_']
 

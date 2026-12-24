@@ -1473,3 +1473,104 @@ module m
   pub fn f() -> i32 => 3
 fn main()
   m.f = 4
+=== 2:5: the type comes after the name: x: i32
+struct P
+  x i32
+fn main()
+  pass
+=== 2:7: the type comes after the name: x: i32
+struct P
+  int x
+fn main()
+  pass
+=== 1:9: one struct cannot be made from another, but hold it as a field; an interface says what several can do
+struct P: Q
+  x: i32
+fn main()
+  pass
+=== 1:8: an enum has its variants in lines under it: enum Shape, then Circle(r: f64) and Dot
+enum E = A | B
+fn main()
+  pass
+=== 1:12: an enum has its variants in lines under it: enum Shape, then Circle(r: f64) and Dot
+type E = A | B
+fn main()
+  pass
+=== 1:12: an interface takes no types of its own
+interface I[T]
+  fn get(self) -> T
+fn main()
+  pass
+=== 1:13: an interface is not made from another: a type can have the methods of several, as in T: Shape + Named
+interface I extends J
+  fn a(self)
+fn main()
+  pass
+=== 1:14: a function's result type comes after ->, as in fn f() -> i32
+fn f(x: i32) i32
+  x
+fn main()
+  pass
+=== 1:6: the type comes after the name: x: i32
+fn f(int x) -> i32 => x
+fn main()
+  pass
+=== 1:7: a type that may be missing has its ? at the end: x: i32?
+fn f(x?: i32) -> i32 => x
+fn main()
+  pass
+=== 1:15: a function of one line is written with =>: fn twice(n: i32) -> i32 => n * 2
+fn f() -> i32 = 5
+fn main()
+  pass
+=== 2:1: a function has its lines indented under it, or => and a value; pass is a line that does nothing
+fn f()
+fn main()
+  pass
+=== 2:13: a variable gets its first value where it is made: mut x: i32 = 0
+fn main()
+  let x: i32
+  x = 5
+=== 3:10: a method's first parameter is self: fn P.size(self)
+struct P
+  x: i32
+fn P.get(this) -> i32 => this.x
+fn main()
+  pass
+=== 4:13: unexpected character '{': a struct is made with ( ), as Name(field: value)
+struct P
+  x: i32
+fn main()
+  let p = P { x: 1 }
+=== 1:1: a test is written test "what it checks", and its lines indented under it
+test a
+  assert(1 == 1)
+fn main()
+  pass
+=== 3:26: undefined variable 'x'; a method reaches a field through self: self.x
+struct P
+  x: i32
+fn P.get(self) -> i32 => x + 1
+fn main()
+  print(P(1).get())
+=== 4:24: unknown function 'a'; a method calls another through self: self.a(...)
+struct P
+  x: i32
+fn P.a(self) -> i32 => 1
+fn P.b(self) -> i32 => a() + 1
+fn main()
+  print(P(1).b())
+=== 4:3: cannot assign to 'x': it is not declared; a method reaches a field through self: self.x
+struct P
+  x: i32
+fn P.set(self)
+  x = 5
+fn main()
+  P(1).set()
+=== 4:51: undefined variable 'x'; a method reaches a field through self: self.x
+struct P
+  x: i32
+  ys: List[i32]
+fn P.sum(self) -> i32 => self.ys.map(fn(y) => y + x).sum()
+fn main()
+  print(P(1, []).sum())

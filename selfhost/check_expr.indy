@@ -536,6 +536,12 @@ fn operator_hint(t: Type, op: string, ctx: Ctx) -> string
     return ""
   "; \{op} works with \{type_name(t)} on its left when it has fn \{type_name(t)}.\{operator_name(op)}(self, other: \{type_name(t)}) -> \{type_name(t)}"
 
+# Whether this is a method, of a struct with a field of that name.
+pub fn Env.is_own_field(self, name: string) -> bool
+  if let me = self.types.find("self") and let Struct(owner) = me
+    return self.ctx.struct_of(owner).fields.any(fn(f) => f.name == name)
+  false
+
 # f[A](x), once f is known to be a value: a call of f[A].
 fn Env.call_of_index(self, expr: Node, written: List[ast.Type]) -> Target
   let callee = expr.callee()
@@ -588,6 +594,8 @@ fn Env.target_of(self, expr: Node) -> Target
           vector = call(ident(self.builtin_name(shape.name + "_replace_lane"), expr.span), [vector, int_lit(i64(i), expr.span), expr.list[i]], expr.span)
         become_call(expr, vector.callee(), vector.list)
         return self.resolve_call(expr)
+      if let me = self.types.find("self") and find_method(me, callee.name, ctx, 0) != null
+        err("unknown function '\{callee.name}'; a method calls another through self: self.\{callee.name}(...)", callee.span)
       let hint = foreign_name(callee.name) + variant_hint(callee.name, ctx) + ctx.clash(callee.name) + self.method_hint(expr)
       err("unknown function '\{callee.name}'\{if hint.len > 0 then hint else did_you_mean(callee.name, self.visible_names())}", callee.span)
   elif callee.kind == K.Member
@@ -1082,6 +1090,8 @@ fn Env.check_ident(self, expr: Node, expected: Type?) -> Type
     return Type.Void
   if let Struct(n) = hit and let def = ctx.structs.find(n)
     err("'\{expr.name}' is a type, not a value\{if def.unit_enum then "; \{expr.name}.all() gives its variants" else ""}", expr.span)
+  if self.is_own_field(expr.name)
+    err("undefined variable '\{expr.name}'; a method reaches a field through self: self.\{expr.name}", expr.span)
   let hint = foreign_name(expr.name) + variant_hint(expr.name, ctx) + ctx.clash(expr.name) + ctx.import_hint(expr.name) + ctx.entry_only(expr.name)
   err("undefined variable '\{expr.name}'\{if hint.len > 0 then hint else did_you_mean(expr.name, self.visible_names())}", expr.span)
   Type.Void

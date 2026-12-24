@@ -44,6 +44,8 @@ pub struct Cx
   declared: Set[string]
   given: List[string]
   expected_return: Type
+  # The last line of a function that says no result type.
+  last_of_void: bool = false
 
 pub fn Cx.plain(self) -> Cx => Cx(false, self.declared, self.given, self.expected_return)
 
@@ -58,6 +60,8 @@ fn undeclared(name: string, env: Env) -> string
     return "cannot assign to const '\{name}'"
   if env.lookup(name) is Func
     return "cannot assign to '\{name}': it is a function"
+  if env.is_own_field(name)
+    return "cannot assign to '\{name}': it is not declared; a method reaches a field through self: self.\{name}"
   let locals = env.outer.copy()
   for n, _ in env.types
     if is_word(n)
@@ -528,7 +532,7 @@ fn emit_stmt_code(stmt: Node, st: St, cx: Cx) -> bool
         # The last line gives the function's result, but of another type.
         err("this function gives \{type_name(cx.expected_return)}, but its last line is \{type_name(t)}\{value_hint(e, t, cx.expected_return, ctx)}", e.span)
       if t != Type.Void
-        warn_of_lost_value(e, written, t, ctx)
+        warn_of_lost_value(e, written, t, cx.last_of_void, ctx)
       st.emit(e, if cx.implicit_result then cx.expected_return else null)
       if let Tuple(es) = t
         for _ in 0..es.len
@@ -579,13 +583,13 @@ fn emit_stmt_code(stmt: Node, st: St, cx: Cx) -> bool
 
 # A line whose value goes nowhere: an error nobody looks at, or a line that
 # does nothing.
-fn warn_of_lost_value(e: Node, written: K, t: Type, ctx: Ctx)
+fn warn_of_lost_value(e: Node, written: K, t: Type, last: bool, ctx: Ctx)
   if let def = enum_of(t, ctx) and let template = def.template and template.name == "$std.Result"
     ctx.warn("this Result is not looked at, so an error in it goes unseen: use ? or match, or let _ = ... to ignore it", e.span)
     return
   match written
     Binary, In, Unary, Ident, Member, Index, SliceRange, RangeValue, IntLit, FloatLit, BoolLit, StringLit, Interp, ArrayLit, TupleLit, Lambda, StructNew
-      ctx.warn(if written == K.Binary and e.op == "==" then "this comparison does nothing; to store a value, write =" else "this value is not used", e.span)
+      ctx.warn(if written == K.Binary and e.op == "==" then "this comparison does nothing; to store a value, write =" elif last then "this value is not used; to give it back, the function says its type: write -> \{type_name(t)} after its ( )" else "this value is not used", e.span)
     _ => return
 
 # Declares a mut variable that a lambda uses, with the value on the stack: it

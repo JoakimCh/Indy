@@ -240,6 +240,8 @@ pub fn St.check_block(self, block: Node, expected_return: Type, bindings: List[s
       self.emit(stmt.expr(), value)
       break
     let cx = Cx(function_body and i == stmts.len - 1 and expected_return != Type.Void, declared, bindings, expected_return)
+    if function_body and i == stmts.len - 1 and expected_return == Type.Void and stmt.kind == K.ExprStmt and self.self_name != "main"
+      cx.last_of_void = true
     let addresses = self.addresses_used(stmt)
     if emit_stmt(stmt, self, cx)
       terminates = true
