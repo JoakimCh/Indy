@@ -2561,6 +2561,8 @@ fn Parser.parse_enum(self) -> StructDef?
       self.advance()
     if self.at(Kind.EQ)
       return self.fail_at("variants are numbered from 0 in the order they are written, and take no number of their own; i32(v) gives it", self.pos)
+    if self.at(Kind.COLON)
+      return self.fail_at("an enum lists its variants, and a value they all have stands in each: Key(at: i32, code: i32) and Quit(at: i32)", self.pos)
     self.expect(Kind.NEWLINE, "expected the end of the line after the variant")?
     variants.push(Variant(self.name(vname), fields, self.span(vname)))
     self.skip_newlines()

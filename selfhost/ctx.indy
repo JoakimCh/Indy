@@ -445,6 +445,9 @@ pub fn no_member(mod: ModuleInfo, name: string, ctx: Ctx, span: Span)
   if is_number_type(mod.name)
     let least = if mod.name in ["f32", "f64"] then "; its least number is -\{mod.name}.MAX" else ""
     err("\{mod.name} has no '\{name}', only \{mod.consts.keys().join(" and ")}\{least}", span)
+  let shared = ctx.global_ns
+  if shared.vars.has(name) or shared.consts.has(name) or shared.funcs.has(name)
+    err("'\{mod.name}' has no '\{name}'; every file shares the global one, so write \{name} alone", span)
   let own = mod.name == ctx.current_module
   let known = List[string]()
   for short, f in mod.funcs

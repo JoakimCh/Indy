@@ -1,0 +1,5 @@
+import shapes
+
+fn main()
+  shapes.hit()
+  print(shapes.hits)

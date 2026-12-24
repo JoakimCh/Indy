@@ -1,0 +1,1 @@
+'hits' is global, which every file shares without an import

@@ -1812,3 +1812,33 @@ fn main()
 === 2:17: ..= includes the end, so it needs one; up to the last is ..
 fn main()
   print("hello"[..=])
+=== 15:14: is asks which variant an enum value is, not Named; an interface value does not say what it is made of: give the interface a method that answers
+interface Named
+  fn name(self) -> string
+interface Loud
+  fn shout(self) -> string
+struct Dog
+  n: string
+fn Dog.name(self) -> string => self.n
+fn Dog.shout(self) -> string => self.n.upper()
+fn both[T: Named + Loud](xs: List[T]) -> string => xs.map(fn(x) => x.name() + x.shout()).join(" ")
+fn pick[T: Named](a, b: T, f: fn(T, T) -> bool) -> T => if f(a, b) then a else b
+fn main()
+  print(both([Dog("a"), Dog("b")]))
+  print(pick(Dog("x"), Dog("y"), fn(a, b) => a.name() > b.name()).name())
+  let n: Named = Dog("z")
+  print(n is Dog)
+=== 2:5: an enum lists its variants, and a value they all have stands in each: Key(at: i32, code: i32) and Quit(at: i32)
+enum Ev
+  at: i32
+  Key(code: i32)
+  Move(x, y: i32)
+fn main()
+  let xs: List[Ev] = [Ev.Key(1, 65), Ev.Move(2, 3, 4)]
+  print(xs.map(.at).sum())
+  for e in xs
+    match e
+      Key(at, c) => print("\{at} \{c}")
+      Move(_, x, y) => print(x * y)
+  xs[0].at = 9
+  print(xs[0])

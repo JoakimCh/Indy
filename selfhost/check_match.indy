@@ -318,7 +318,8 @@ fn check_pattern(p: Node, subject: Type, ctx: Ctx, span: Span)
         pattern_fail("string", p, subject, span)
     PVariant
       if p.raw == 1 and enum_of(subject, ctx) == null
-        err("is asks which variant an enum value is, not \{type_name(subject)}", span_or(p.span, span))
+        let instead = if let Struct(name) = subject and ctx.struct_of(name).interface then "; an interface value does not say what it is made of: give the interface a method that answers" else ""
+        err("is asks which variant an enum value is, not \{type_name(subject)}\{instead}", span_or(p.span, span))
       if takes_const(p, subject, ctx, span)
         return
       if let def = plain_struct(subject, ctx) and (p.names != null or def.is_called(ctx.pattern_type(p.name)))
@@ -1215,6 +1216,8 @@ pub fn Env.lambda_type(self, expr: Node, expected: Type?) -> Type
     want_type = unwrap_nullable(e)
   let params = expr.list
   if let w = want and w.len != params.len
+    if w.len == 1 and let Tuple(parts) = w[0] and parts.len == params.len
+      err("this lambda gets one value, the tuple \{type_name(w[0])}: name its parts in ( ), as in fn((\{params.map(.name).join(", ")})) => ...", expr.span)
     err("this lambda takes \{params.len} value\{if params.len == 1 then "" else "s"}, but \{type_name(want_type).replace(" -> infer", "")} is expected here", expr.span)
   let types = List[Type]()
   for i, p in params

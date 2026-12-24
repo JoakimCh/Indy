@@ -563,5 +563,7 @@ fn Linker.import_names(self, p: Program, importer: string, imports: List[Import]
             for there, full in from_names.of_kind(kind)
               if is_pub(p, kind, im.full, there) == Some(true)
                 known.push(there)
+          if p.vars.any(fn(v) => v.global_ns and v.name == name) or p.consts.any(fn(c) => c.global_ns and c.name == name) or p.funcs.any(fn(f) => f.global_ns and f.name == name)
+            return self.fail("'\{name}' is global, which every file shares without an import", span)
           return self.fail("module '\{im.name}' has no '\{name}'\{did_you_mean(name, known)}", span)
   true

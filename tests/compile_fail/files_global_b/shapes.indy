@@ -1,0 +1,5 @@
+global mut hits = 0
+
+pub fn hit() -> i32
+  hits += 1
+  hits

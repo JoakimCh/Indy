@@ -1,0 +1,4 @@
+from shapes import hit, hits
+
+fn main()
+  print(hit() + hits)
