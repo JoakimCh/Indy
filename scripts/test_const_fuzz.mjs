@@ -71,8 +71,15 @@ class Maker {
 }
 
 const NAMES = Object.entries(VALUES).flatMap(([t, list]) => list.map((v, i) => ({ t, v, name: `${t}_${i}` })));
+const written = (t, i) => (VALUES[t][i].startsWith("-") ? `(${VALUES[t][i]})` : VALUES[t][i]);
+// 5 < u64_3: a value itself takes its type from the other side, when that is
+// more than a number. Shifts take theirs from what is wanted.
+const besideAnother = (e, random) =>
+  e
+    .replace(/\((u32|i64|u64)_(\d+) (?!<<|>>)(\S+) (?=\(|\1\()/g, (all, t, i, op) => (random() < 0.5 ? `(${written(t, i)} ${op} ` : all))
+    .replace(/\((u32|i64|u64)_(\d+) (?!<<|>>)(\S+) \1_(\d+)\)/g, (all, t, i, op, j) => (random() < 0.4 ? `(${written(t, i)} ${op} C_${t}_${j})` : random() < 0.6 ? `(C_${t}_${i} ${op} ${written(t, j)})` : all));
 // In a const, a name is another const or the value itself.
-const inConst = (e, random) => e.replace(/\b(i32|u32|i64|u64|f64|bool|string)_(\d+)\b/g, (name, t, i) => (random() < 0.5 || (t !== "i32" && t !== "bool" && t !== "string") ? `C_${name}` : VALUES[t][i].startsWith("-") ? `(${VALUES[t][i]})` : VALUES[t][i]));
+const inConst = (e, random) => besideAnother(e, random).replace(/\b(i32|u32|i64|u64|f64|bool|string)_(\d+)\b/g, (name, t, i) => (random() < 0.5 || (t !== "i32" && t !== "bool" && t !== "string") ? `C_${name}` : written(t, i)));
 
 function programOf(cases, how) {
   return [

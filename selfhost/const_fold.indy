@@ -145,6 +145,19 @@ fn float_of(f: Folded) -> f64
 
 fn adopts(t: Type) -> bool => is_int(t) or t == Type.F32
 
+# 5, -5 and 5 * 2: a number whose type is that of the value beside it.
+fn is_literal(e: Expr) -> bool
+  match e
+    Int(_, _, _), Float(_, _) => true
+    Unary(_, inner, _) => is_literal(inner)
+    Binary(_, left, right, _) => is_literal(left) and is_literal(right)
+    _ => false
+
+fn as_float(e: Expr) -> string
+  match e
+    Int(value, "", _) => ". Write \{value}.0"
+    _ => ""
+
 fn Folder.binary(self, op: string, left, right: Expr, span: Span, want: Type?) -> Folded
   if op in ["and", "or"]
     let a = self.evaluate(left, want, false)
@@ -161,23 +174,21 @@ fn Folder.binary(self, op: string, left, right: Expr, span: Span, want: Type?) -
   if op == "**"
     return self.power(left, right, span, want)
   let compare = op in ["==", "!=", "<", "<=", ">", ">="]
-  # Integer literals take the type of the other side.
   let side_want = if compare then null else want
-  mut a = self.evaluate(left, side_want, false)
-  if self.failed()
-    return nothing()
-  mut b = self.evaluate(right, side_want, false)
-  if self.failed()
-    return nothing()
   let shift = op in ["<<", ">>", ">>>"]
-  if a.literal and not b.literal and adopts(b.ty) and not (shift and want != null)
-    a = self.evaluate(left, b.ty, false)
-  elif b.literal and not a.literal and adopts(a.ty)
-    b = self.evaluate(right, a.ty, false)
+  let from_right = is_literal(left) and not is_literal(right) and not (shift and want != null)
+  # A literal takes the type of the other side, which comes first then.
+  let first = self.evaluate(if from_right then right else left, side_want, false)
   if self.failed()
     return nothing()
+  let second_want = if adopts(first.ty) and (from_right or (is_literal(right) and not is_literal(left))) then first.ty else side_want
+  let second = self.evaluate(if from_right then left else right, second_want, false)
+  if self.failed()
+    return nothing()
+  let (a, b) = if from_right then (second, first) else (first, second)
   if not shift and not type_equals(a.ty, b.ty)
-    return self.fail("\{op} needs both sides of one type, not \{type_name(a.ty)} and \{type_name(b.ty)}", span)
+    let hint = if is_float(b.ty) then as_float(left) elif is_float(a.ty) then as_float(right) else ""
+    return self.fail("\{op} needs both sides of one type, not \{type_name(a.ty)} and \{type_name(b.ty)}\{hint}", span)
   let t = a.ty
   let literal = a.literal and b.literal
   if compare

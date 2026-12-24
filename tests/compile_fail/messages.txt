@@ -1993,3 +1993,31 @@ fn main()
 === 2:25: ?? needs a value that may be missing on its left, and i32 never is; .find(...) gives -1 where there is none, so compare it: >= 0
 fn main()
   print("a:b".find(":") ?? 0)
+=== 2:19: not a format; there is :8 for a width, :<8, :>8 and :^8 to align, :05 for zeros, :.2 for digits after the point, and :x, :X, :b and :o for a base
+fn main()
+  print("\{3.14159:5.2f}")
+=== 1:13: 'Num' is not an interface; there are Ord, Eq and Key, and one you write; + and the like, and print, need none
+fn total[T: Num](xs: List[T]) -> T => xs[0]
+fn main()
+  print(total([1, 2, 3]))
+=== 1:10: a type alias has no type parameters: it is another name for one type, as in type Pair = (i32, i32)
+type Pair[T] = (T, T)
+fn main()
+  print(1)
+=== 1:13: < needs both sides of one type, not i32 and f64. Write 2.0
+const G = 2 < 2.5
+fn main()
+  print(G)
+=== 4:1: a function has its lines indented under it, or => and a value; pass is a line that does nothing
+struct P
+  x: i32
+fn main()
+=== 4:10: Box[i32] has no method 'get'; one is written fn Box[T].get(self)
+struct Box[T]
+  v: T
+fn main()
+  Box(1).get()
+=== 3:5: Names has no method 'add'; it has intern, intern_part, find, get
+fn main()
+  let n = Names()
+  n.add("x")

@@ -1,0 +1,19 @@
+# Neither branch says the whole type, but together they do.
+fn sized(n: i32) -> string
+  let r = if n > 1 then Ok(n) else Err("small \{n}")
+  "\{r} \{r.is_ok()}"
+
+fn main()
+  print("\{sized(1)} \{sized(2)}")
+  let x = 3
+  let m = match x
+    1 => Err("one")
+    2 => Err("two")
+    _ => Ok(2.5)
+  print(m)
+  let o = if x > 5 then None else Some("a")
+  print(o)
+  let q = if x > 1 then Result.Err('a') else Result.Ok("text")
+  print(q)
+  let f = fn(k: i32) => if k > 1 then Ok(k) else Err("no")
+  print("\{f(1)} \{f(2)}")

@@ -1,0 +1,16 @@
+# The first and last of each kind of character, values that are equal, and
+# the first number past the end.
+fn one(b: bool) -> string => if b then "x" else "."
+
+fn main()
+  for c in "/09:@AZ[`az{ \t\r\n"
+    print("\{c}: \{one(c.is_digit())}\{one(c.is_alpha())}\{one(c.is_alnum())}\{one(c.is_upper())}\{one(c.is_lower())}\{one(c.is_space())}")
+  print("\{(3).cmp(3)} \{(3).cmp(4)} \{(4).cmp(3)}")
+  let a: i64 = 3, b: u32 = 3, d: u64 = 3
+  print("\{a.cmp(a)} \{a.cmp(4)} \{a.cmp(2)} \{b.cmp(b)} \{b.cmp(4)} \{b.cmp(2)} \{d.cmp(d)} \{d.cmp(4)} \{d.cmp(2)}")
+  print("\{(1.5).cmp(1.5)} \{(1.5).cmp(2.0)} \{(1.5).cmp(1.0)} \{"b".cmp("b")} \{"b".cmp("c")} \{"b".cmp("a")}")
+  print("\{(1, "a").cmp((1, "a"))} \{(1, "a").cmp((1, "b"))}")
+  let names = Names()
+  print("\{names.intern("a")} \{names.intern("b")} \{names.intern("a")} \{names.len}")
+  print("\{names[1]} \{catch_panic(fn() => names[2])} \{catch_panic(fn() => names[-1])}")
+  print("\{names.find("b")} \{names.find("c")}")

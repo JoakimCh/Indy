@@ -333,6 +333,21 @@ fn member_hint(name: string, t: Type, ctx: Ctx) -> string
       return if grows(hit) then "; an array's length is fixed: .to_list() copies it into a List, which has \{hit}" else "; did you mean .\{hit}()?"
   ""
 
+# The same for a call, where a struct or an enum may say what it does have.
+fn method_hint(name: string, t: Type, ctx: Ctx) -> string
+  let hint = member_hint(name, t, ctx)
+  if hint.len > 0 or t is not Struct and t is not Enum
+    return hint
+  let fields = type_field_names(t, ctx)
+  let own = member_names(t, ctx).filter(fn(m) => not m in fields and m.at(0) not in ['_', '$'])
+  if own.len > 0
+    return "; it has \{first_few(own)}"
+  if template_name(t, ctx).starts_with("$std.")
+    return ""
+  let d = if let Struct(n) = t then ctx.struct_of(n) else enum_of(t, ctx) ?? return ""
+  let params = if let whole = d.template then "[\{whole.type_params.join(", ")}]" else ""
+  "; one is written fn \{d.short_name.split("[")[0]}\{params}.\{name}(self)"
+
 # What foreign_method calls the kind of a type, "" for one it knows nothing of.
 fn kind_of_value(t: Type, ctx: Ctx) -> string
   if t == Type.Str
@@ -700,14 +715,14 @@ fn Env.target_of(self, expr: Node) -> Target
           if d.placeholder
             err("\{d.short_name} has no method '\{callee.name}': \{d.promise}", callee.span)
           if d.variants == null and field == null
-            err("\{type_name(t)} has no method '\{callee.name}'\{if t == Type.Void then no_value_hint(callee.object()) else member_hint(callee.name, t, ctx)}", callee.span)
+            err("\{type_name(t)} has no method '\{callee.name}'\{if t == Type.Void then no_value_hint(callee.object()) else method_hint(callee.name, t, ctx)}", callee.span)
       # s.len(): len is a field, read without parentheses.
       if callee.name in type_field_names(t, ctx)
         err("'\{callee.name}' is a field of \{type_name(t)}, not a method: write .\{callee.name} without parentheses", callee.span)
       if callee.name.len > 0
         if let inside = option_arg(t, ctx) and member_names(inside, ctx).contains(callee.name)
           err("\{type_name(t)} might be missing; reach .\{callee.name}() with if let or ?? first", callee.span)
-        err("\{type_name(t)} has no method '\{callee.name}'\{if t == Type.Void then no_value_hint(callee.object()) else member_hint(callee.name, t, ctx)}", callee.span)
+        err("\{type_name(t)} has no method '\{callee.name}'\{if t == Type.Void then no_value_hint(callee.object()) else method_hint(callee.name, t, ctx)}", callee.span)
   else
     # make_adder(2)(3), handlers[i](x): any value that is a function.
     return closure_target(self.type_of(callee), callee)
@@ -1212,6 +1227,8 @@ fn Env.joined_element(self, expr: Node) -> Type
         return t
   el
 
+const SPREAD_RUN = 16
+
 # [a, ..xs, b]: a new List, made value by value. xs is a List, an array,
 # a Set or a range.
 fn Env.check_spread_list(self, expr: Node, expected: Type?) -> Type
@@ -1240,19 +1257,33 @@ fn Env.check_spread_list(self, expr: Node, expected: Type?) -> Type
   mut made = make(K.StructNew, expr.span)
   made.name = list_name
   made.internal = true
+  # Many plain values in a row go in as one array.
+  mut run = List[Node]()
+  let add = fn(method: string, value: Node, at: Span)
+    let callee = member(made, method, at)
+    callee.internal = true
+    made = call(callee, [value], at)
+  let add_run = fn()
+    if run.len < SPREAD_RUN
+      for e in run
+        add("__and", e, e.span)
+    else
+      let values = make(K.ArrayLit, run[0].span)
+      values.list = run
+      add("__and_array", values, run[0].span)
+    run = []
   for e in expr.list
-    mut value = e
-    mut method = "__and"
     if e.kind == K.SpreadArg
+      add_run()
       let given = self.spread_element(e, el)
       if not type_equals(given, el)
         err("the list holds \{type_name(el)}, but the values of this are \{type_name(given)}", e.expr().span)
-      value = e.expr()
+      mut value = e.expr()
       mut t = self.type_of(value)
       if walked_by_iter(t, ctx) and let m = index_method(t, "iter", ctx)
         value = call(member(value, "iter", e.span), [], e.span)
         t = m.ret ?? Type.Void
-      method = if walked_element(t, e.span, ctx) == null then "__and_all" else "__and_each"
+      mut method = if walked_element(t, e.span, ctx) == null then "__and_all" else "__and_each"
       if kind_name(t) == "array"
         method = "__and_array"
       elif template_name(t, ctx) == "$std.Set"
@@ -1261,13 +1292,13 @@ fn Env.check_spread_list(self, expr: Node, expected: Type?) -> Type
         value = call(member(value, "entries", e.span), [], e.span)
       elif t == Type.Struct("$std.Range")
         value = call(member(value, "to_list", e.span), [], e.span)
+      add(method, value, e.span)
     else
       let given = self.type_of(e, el)
       if not is_assignable(given, el)
         err("list element type mismatch: \{type_name(given)} where \{type_name(el)} is expected\{value_hint(e, given, el, ctx)}", e.span)
-    let callee = member(made, method, e.span)
-    callee.internal = true
-    made = call(callee, [value], e.span)
+      run.push(e)
+  add_run()
   if to.len > 0
     made = call(member(made, to, expr.span), if to == "to_map" then [as_it_is(expr.span)] else [], expr.span)
   replace_node(expr, made)

@@ -5,6 +5,8 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { effectsProgram } from "./fuzz_effects.mjs";
+import { failingProgram } from "./fuzz_failures.mjs";
 import { loopProgram } from "./fuzz_loops.mjs";
 import { Program } from "./fuzz_program.mjs";
 import { structProgram } from "./fuzz_structs.mjs";
@@ -27,6 +29,8 @@ export function testPrograms(fuzz) {
     programs.push({ name: `fuzz program ${seed}`, source: new Program(seed).build().indy, options: {} });
     programs.push({ name: `loop program ${seed}`, source: loopProgram(seed), options: {}, loops: true });
     if (seed % 2) programs.push({ name: `struct program ${seed}`, source: structProgram(seed), options: {} });
+    if (seed % 2) programs.push({ name: `failure program ${seed}`, source: failingProgram(seed), options: {} });
+    if (seed % 3 === 1) programs.push({ name: `effects program ${seed}`, source: effectsProgram(seed), options: {} });
     if (seed % 4 === 1) programs.push({ name: `wrap program ${seed}`, source: programOf(casesOf(seed)), options: {} });
   }
   for (const dir of ["lang", "compile_fail"]) {

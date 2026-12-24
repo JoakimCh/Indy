@@ -1,0 +1,5 @@
+Err(small 1) false Ok(2) true
+Ok(2.5)
+Some(a)
+Err(97)
+Err(no) Ok(2)

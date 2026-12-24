@@ -737,6 +737,8 @@ fn parse_interpolation(outer: Parser, source: string, line, col: i32) -> Expr?
     p.skip_newlines()
     if p.at(Kind.EOF)
       return e
+    if p.at(Kind.COLON)
+      return outer.fail("not a format; there is :8 for a width, :<8, :>8 and :^8 to align, :05 for zeros, :.2 for digits after the point, and :x, :X, :b and :o for a base", p.t.line[p.pos], p.t.col[p.pos])
     return outer.fail("unexpected \{p.written(p.pos).strip_prefix("the ")} in \"\\{...}\"", p.t.line[p.pos], p.t.col[p.pos])
   outer.fail(p.error, p.error_line, p.error_col)
 
@@ -2722,6 +2724,8 @@ fn names_self(t: Type?) -> bool
 fn Parser.parse_type_alias(self) -> TypeAlias?
   let start = self.advance()
   let name = self.type_name("expected type alias name")?
+  if self.at(Kind.LBRACK)
+    return self.fail_at("a type alias has no type parameters: it is another name for one type, as in type Pair = (i32, i32)", self.pos)
   self.expect(Kind.EQ, "expected = in type alias")?
   let ty = self.parse_type()?
   self.expect(Kind.NEWLINE, "expected the end of the line after type alias")?

@@ -1,0 +1,18 @@
+# A literal in a const has the type of the value beside it, however big it is.
+const A: u64 = 5
+const FAR = A < 18446744073709551615
+const NEAR = 9223372036854775808 <= A
+const SUM = A + 18446744073709551610
+const REST: u64 = 18446744073709551615 - A
+const B: u32 = 5
+const BITS = B | 4294967290
+const UNDER = 4294967295 > B
+const C: i64 = -5
+const WIDE = C * 4294967296
+const F: f32 = 1.5
+const HALF = F + 0.1
+const TEXT = "a" < "b" and "a" == "a"
+
+fn main()
+  print("\{FAR} \{NEAR} \{SUM} \{REST}")
+  print("\{BITS} \{UNDER} \{WIDE} \{HALF} \{TEXT}")
