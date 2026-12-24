@@ -118,8 +118,8 @@ fn Outline.items(self, items: Items, pre: string)
     self.add(pre + short, struct_kind(s), null, struct_signature(s), self.comment(s.span), s.span, s.is_pub, false)
     if s.variants == null and s.methods == null
       for f in s.fields
-        if not f.name.at(0) in ['_', '$']
-          self.add(f.name, "field", short, "\{short}.\{f.name}: \{type_text(f.ty)}", self.comment(f.span), f.span, s.is_pub, true)
+        if f.name.at(0) != '$'
+          self.add(f.name, "field", short, "\{short}.\{f.name}: \{type_text(f.ty)}", self.comment(f.span), f.span, s.is_pub and f.name[0] != '_', true)
     for m in s.methods ?? []
       let rest = params_text(m.params, false)
       self.add(m.name, "method", short, "fn \{short}.\{m.name}(self\{if rest.len > 0 then ", " + rest else ""})\{result_text(m.result)}", self.comment(m.span), m.span, s.is_pub, true, m.body != null)

@@ -106,16 +106,111 @@ function memberOf(type) {
 /** The methods a type has from the interfaces it fits: those with a body there. */
 function givenBy(all, own) {
   const has = new Set(own.filter((s) => s.kind === "method").map((s) => s.name));
-  const fits = (i) => all.every((s) => s.owner !== i.name || s.uri !== i.uri || s.given || has.has(s.name));
-  const fitted = all.filter((s) => s.kind === "interface" && fits(s));
-  return all.filter((s) => s.given && fitted.some((i) => i.name === s.owner && i.uri === s.uri));
+  const fits = (i) => all.every((s) => s.owner !== ownerName(i.name) || s.uri !== i.uri || s.given || has.has(s.name));
+  // A method given by one can be what another asks for.
+  for (;;) {
+    const fitted = all.filter((s) => s.kind === "interface" && fits(s));
+    const given = all.filter((s) => s.given && fitted.some((i) => ownerName(i.name) === s.owner && i.uri === s.uri));
+    const more = given.filter((s) => !has.has(s.name));
+    if (!more.length) return given;
+    for (const s of more) has.add(s.name);
+  }
 }
+
+/**
+ * What a dot can be followed by after the name of an enum, a module or a
+ * number's type: [name, kind, about]. Null when path names none of them.
+ */
+function namesIn(path, all, inside, indexed) {
+  for (let hops = 0; hops < 8; hops++) {
+    // type C = Color goes by the names of Color.
+    const alias = all.find((s) => s.kind === "type" && s.name === path);
+    const target = alias?.detail.split("\n")[0].match(/= *([\w.]+)/)?.[1];
+    if (!target) break;
+    const module = path.includes(".") ? path.slice(0, path.lastIndexOf(".") + 1) : "";
+    path = all.some((s) => s.name === module + target) ? module + target : target;
+  }
+  if (indexed && /^[iuf](32|64)$/.test(path)) return null;
+  if (/^[iu](32|64)$/.test(path)) return ["MAX", "MIN"].map((name) => [name, 21, `${path}.${name}: ${path}`]);
+  if (/^f(32|64)$/.test(path)) return ["MAX", "INFINITY"].map((name) => [name, 21, `${path}.${name}: ${path}`]);
+  const own = all.find((s) => s.kind === "enum" && s.name === path);
+  if (own) {
+    const variants = all.filter((s) => s.kind === "variant" && s.owner === ownerName(path) && s.uri === own.uri);
+    const names = variants.map((s) => [s.name, 20, s.detail.split("\n")[0]]);
+    // An enum whose variants hold nothing can be walked.
+    if (!variants.some((s) => s.detail.includes("("))) names.push(["all", 2, `fn all() -> ${path}[]`]);
+    return names;
+  }
+  if (path === "Option") return [["Some", 20, "Option.Some(value: T)"], ["None", 20, "Option.None"]];
+  if (path === "Result") return [["Ok", 20, "Result.Ok(value: T)"], ["Err", 20, "Result.Err(error: E)"]];
+  if (path === "global") return all.filter((s) => s.kind === "variable" && !s.member && !s.name.includes(".")).map((s) => [s.name, 6, s.detail.split("\n")[0]]);
+  if (!all.some((s) => s.name.startsWith(`${path}.`))) return null;
+  const KIND = { function: 3, struct: 22, enum: 13, interface: 8, type: 25, const: 21 };
+  return all.filter((s) => s.name.startsWith(`${path}.`) && (s.pub || inside === path)).map((s) => [s.name.slice(path.length + 1), KIND[s.kind] ?? 6, s.detail.split("\n")[0]]);
+}
+
+/** The types in `i32, Map[string, i32]`. */
+function splitTypes(text) {
+  const out = [""];
+  let depth = 0;
+  for (const c of text) {
+    if ("([".includes(c)) depth++;
+    if (")]".includes(c)) depth--;
+    if (c === "," && !depth) out.push("");
+    else out[out.length - 1] += c;
+  }
+  return out.map((t) => t.trim());
+}
+
+/** What closes the brackets, strings and \\{ that a line leaves open. */
+function openBrackets(line) {
+  const open = [];
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i];
+    if (open.at(-1) === '"') {
+      if (c === "\\" && line[++i] === "{") open.push("}");
+      else if (c === '"') open.pop();
+    } else if (c === '"') open.push(c);
+    else if (c === "(") open.push(")");
+    else if (c === "[") open.push("]");
+    else if (c === open.at(-1)) open.pop();
+  }
+  return open.reverse().join("");
+}
+
+/** The end of a line, from the innermost bracket or comma that is open there. */
+function argumentAt(line) {
+  const from = [0];
+  let quoted = false;
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i];
+    if (quoted) {
+      if (c === "\\") i++;
+      else if (c === '"') quoted = false;
+    } else if (c === '"') quoted = true;
+    else if ("([".includes(c)) from.push(i + 1);
+    else if (")]".includes(c) && from.length > 1) from.pop();
+    else if (c === ",") from[from.length - 1] = i + 1;
+  }
+  return line.slice(from.at(-1)).trim();
+}
+
+/** A name nothing has, and how the compiler says of which type it is missing. */
+const PROBE = "zz_what_is_here_zz";
+const WITHOUT_PROBE = [
+  new RegExp(`^(.+?) has no (?:method|field|variant) '${PROBE}'`),
+  new RegExp(`^no field '${PROBE}' on ([^;]+?)(?:, which might be missing.*|;.*|\\. .*)?$`),
+  new RegExp(`^(.+?) might be missing; reach \\.${PROBE} `),
+  /^a (\(.+\)) has fields \.0 to /,
+];
 
 /** The members of a type that are written nowhere: [name, about]. */
 function builtinMembers(type) {
   const plain = String(type).replace(/\?$/, "");
   if (plain.endsWith("[]")) return [["len", "len: i32"], ["to_list", `fn to_list(self) -> List[${plain.slice(0, -2)}]`]];
   if (plain === "string") return [["len", "len: i32"]];
+  if (/^(Set|Range)\b/.test(plain)) return [["to_list", `fn to_list(self) -> List[${plain === "Range" ? "i32" : plain.slice(4, -1)}]`]];
+  if (plain.startsWith("(")) return splitTypes(plain.slice(1, -1)).map((t, i) => [String(i), `${i}: ${t}`]);
   if (plain.startsWith("slice_")) return [["len", "len: i32"], ["offset", "offset: i32"], ["sub", `fn sub(self, start: i32, length: i32) -> ${plain}`]];
   return [];
 }
@@ -170,6 +265,8 @@ export class IndyLanguageServer {
     // What the compiler found each name to be, per document, from the last
     // compile that got far enough to say.
     this.types = new Map();
+    // What typeBeforeDot last found, per file.
+    this.probed = new Map();
     // What uses.js knows of each file, until its text is another.
     this.views = new Map();
     // And what the compiler says of each program's files.
@@ -281,7 +378,17 @@ export class IndyLanguageServer {
     return [...found.values()];
   }
 
+  /** One tested for null is an i32 on some lines, and keeps the methods of an i32?. */
+  withMissing(uri, local, type) {
+    return local && this.localTypes(uri, local).includes(`${type}?`) ? `${type}?` : type;
+  }
+
   /** The type the compiler found for a local name, or null. */
+  localTypes(uri, binding) {
+    const at = new Set(binding.at.map(([l, c]) => `${l}:${c}`));
+    return (this.types.get(uri) ?? []).filter((t) => t.name === binding.name && t.type && at.has(`${t.line}:${t.col}`)).map((t) => t.type);
+  }
+
   localType(uri, binding) {
     const at = new Set(binding.at.map(([l, c]) => `${l}:${c}`));
     return (this.types.get(uri) ?? []).find((t) => t.name === binding.name && t.type && at.has(`${t.line}:${t.col}`)) ?? null;
@@ -323,7 +430,7 @@ export class IndyLanguageServer {
   receiverType(uri, position, qualifier) {
     const local = this.localsInScope(uri, position).find((b) => b.name === qualifier && b.kind === "local");
     const found = local && this.localType(uri, local);
-    if (found) return found.type;
+    if (found) return this.withMissing(uri, local, found.type);
     const seen = (this.types.get(uri) ?? []).filter((t) => t.name === qualifier && t.type && t.line <= position.line + 1);
     seen.sort((a, b) => b.line - a.line || b.col - a.col);
     return seen[0]?.type ?? null;
@@ -339,7 +446,7 @@ export class IndyLanguageServer {
     const lines = linesOf(this.docs.get(uri) ?? "");
     const after = (b) => (lines[b.at[0][0] - 1] ?? "").slice(b.at[0][1] - 1 + b.name.length);
     // a, b: T gives both the type.
-    const written = local && /^(?:\s*,\s*\w+)*\s*:\s*(\w+)\s*(?:[,)=]|$)/.exec(after(local))?.[1];
+    const written = local && name !== "self" && /^(?:\s*,\s*\w+)*\s*:\s*(\w+)\s*(?:[,)=]|$)/.exec(after(local))?.[1];
     const parameter = written && scope.find((b) => b.name === written && b.kind === "type");
     if (!parameter) return null;
     const bounds = /^:\s*([^,\]]+(?:\[[^\]]*\])?(?:\s*\+\s*\w+)*)/.exec(after(parameter))?.[1] ?? "";
@@ -378,6 +485,58 @@ export class IndyLanguageServer {
     const seen = this.typeAt(uri, position);
     const owned = seen?.variant ? variants.filter((s) => ownerName(s.owner) === ownerName(seen.owner)) : [];
     return owned.length ? owned : variants;
+  }
+
+  /**
+   * The type of whatever stands before the dot at a position, such as
+   * xs.map(f)[0] or a line above: what the compiler calls it when a member it
+   * cannot have is written there. Null when that says nothing.
+   */
+  typeBeforeDot(uri, position) {
+    const lines = [...linesOf(this.docs.get(uri) ?? "")];
+    const { word, start } = wordAt(lines.join("\n"), position.line, position.character);
+    const line = lines[position.line] ?? "";
+    const typed = line.slice(0, start) + PROBE;
+    lines[position.line] = typed + line.slice(start + word.length);
+    const text = lines.join("\n");
+    if (this.probed.get(uri)?.text === text) return this.probed.get(uri).type;
+    const ask = (source) => {
+      try {
+        compile(source, { file: this.files.pathOf(uri) ?? undefined, readFile: (p) => this.textOf(p), tests: true, optimize: false });
+      } catch (error) {
+        const here = (error.errors ?? []).filter((e) => e.span?.line === position.line + 1);
+        // In a generic function it says for which type: (in largest[i32], used at line 9:3).
+        const said = (e) => e.detail.replace(/ \(in [^']* used at line [\d:]+\)$/, "");
+        return here.map((e) => WITHOUT_PROBE.map((way) => said(e).match(way)?.[1]).find((t) => t)).find((t) => t) ?? null;
+      }
+      return null;
+    };
+    const began = performance.now();
+    let type = ask(text);
+    const head = line.match(/^( *)(if|elif|while|for|match)\b/);
+    // The block under it is not written yet, or the brackets on the line are not closed.
+    const block = head && `${head[1]}  ${head[2] === "match" ? "_ => pass" : "pass"}`;
+    const closed = typed + openBrackets(typed);
+    const above = lines.slice(0, position.line);
+    const below = lines.slice(position.line + 1);
+    const indent = (l) => l.search(/\S/);
+    // Or they are, and what follows under it was part of the line before.
+    let after = below.findIndex((l) => l.trim() && indent(l) <= indent(line));
+    if (after < 0) after = below.length;
+    while (/^ *[)\]]/.test(below[after] ?? "")) after++;
+    const alone = " ".repeat(indent(typed)) + argumentAt(typed);
+    for (const now of [
+      block && [lines[position.line], block, ...below],
+      [closed, ...below],
+      block && [closed, block, ...below],
+      [closed, ...(block ? [block] : []), ...below.slice(after)],
+      // Or the call around it wants more than there is.
+      [alone, ...below.slice(after)],
+    ]) {
+      if (!type && now) type = ask([...above, ...now].join("\n"));
+    }
+    this.probed.set(uri, { text, type, took: performance.now() - began });
+    return type;
   }
 
   /** What the compiler says of the names in a file and those it imports, and whether it got through; or what check last said of this one, when it says nothing. */
@@ -471,6 +630,8 @@ export class IndyLanguageServer {
   }
 
   check(uri) {
+    // What it declares, for when a mistake hides some of it.
+    if (this.docs.has(uri)) this.index(uri);
     const text = this.docs.get(uri);
     if (text === undefined) return;
     const path = this.files.pathOf(uri);
@@ -663,29 +824,41 @@ export class IndyLanguageServer {
           seen.add(label);
           items.push({ label, kind, detail, sortText: `${builtIn ? 1 : 0}${label}` });
         };
-        const known = afterDot && qualifier ? this.receiverType(uri, pos, qualifier) : null;
-        const bounds = known || (afterDot && qualifier) ? this.boundsOf(uri, pos, qualifier) : null;
+        const inside = moduleAt(text, pos.line);
         // scratch.: the methods of a named memory.
         const memoryLine = afterDot && qualifier && [...text.matchAll(/^memory(64)?[ \t]+(\w+)[ \t]/gm)].find((m) => m[2] === qualifier);
+        const path = typed.match(/([A-Za-z_][\w.]*)(?:\[[^()]*\])?\.$/)?.[1];
+        // fn Color.name(self) declares a method: any name will do.
+        const declares = /^\s*(?:(?:pub|global|inline) +)*fn +[\w.]+(?:\[[^\]]*\])?\.$/.test(typed);
+        const variable = path && this.localsInScope(uri, pos).find((b) => b.name === path.split(".")[0] && b.kind === "local");
+        const names = path && !variable && !declares ? namesIn(path, all, inside, typed.endsWith("].")) : null;
+        const apart = !afterDot || names || declares || (memoryLine && !variable);
+        // The compiler knows best what stands there, where it answers while someone types.
+        const quick = !(this.probed.get(uri)?.took > 100);
+        const last = () => (qualifier && this.receiverType(uri, pos, qualifier)) || null;
+        const seenAs = apart ? null : quick ? this.typeBeforeDot(uri, pos) ?? last() : last() ?? this.typeBeforeDot(uri, pos);
+        const known = seenAs && variable && variable.name === path ? this.withMissing(uri, variable, seenAs) : seenAs;
+        const bounds = known || (afterDot && qualifier) ? this.boundsOf(uri, pos, qualifier) : null;
         if (memoryLine && !known) {
           const addr = memoryLine[1] ? "i64" : "i32";
           for (const method of namedMemoryMethods(addr === "i64")) push(method, 2, `${qualifier}.${method} (${addr} addresses)`);
-        } else if (afterDot && /^[iu](32|64)$/.test(qualifier)) {
-          for (const name of ["MAX", "MIN"]) push(name, 21, `${qualifier}.${name}: ${qualifier}`);
-        } else if (afterDot && /^f(32|64)$/.test(qualifier)) {
-          for (const name of ["MAX", "INFINITY"]) push(name, 21, `${qualifier}.${name}: ${qualifier}`);
+        } else if (names) {
+          for (const [name, kind, about] of names) push(name, kind, about);
         } else if (bounds) {
-          for (const s of all) if (s.member && bounds.includes(s.owner)) push(s.name, 2, s.detail.split("\n")[0]);
+          const named = bounds.map((b) => all.find((s) => s.kind === "type" && s.name === b)?.detail.match(/= *(?:\w+\.)*(\w+)/)?.[1] ?? b);
+          for (const s of all) if (s.member && named.includes(s.owner)) push(s.name, 2, s.detail.split("\n")[0]);
         } else if (known && (all.some(memberOf(known)) || builtinMembers(known).length)) {
           // Only what a value of that type has.
           const has = memberOf(known);
           for (const [name, about] of builtinMembers(known)) push(name, about.startsWith("fn") ? 2 : 5, about);
-          const own = all.filter((s) => has(s) && s.kind !== "variant");
+          // A name that starts with _ is for the module its struct is in.
+          const here = (s) => s.uri === uri && all.some((o) => o.uri === uri && o.kind === "struct" && o.name === (inside ? `${inside}.` : "") + ownerName(s.owner));
+          const own = all.filter((s) => has(s) && s.kind !== "variant" && (!s.name.startsWith("_") || here(s)));
           for (const s of [...own, ...givenBy(all, own)]) push(s.name, s.kind === "field" ? 5 : 2, s.detail.split("\n")[0]);
         } else if (afterDot) {
           for (const s of all) {
             if (qualifier && s.name.startsWith(`${qualifier}.`)) push(s.name.slice(qualifier.length + 1), 3, s.detail.split("\n")[0]);
-            else if (s.member) push(s.name, s.kind === "field" ? 5 : s.kind === "variant" ? 20 : 2, s.detail.split("\n")[0]);
+            else if (s.member && !s.name.startsWith("_")) push(s.name, s.kind === "field" ? 5 : s.kind === "variant" ? 20 : 2, s.detail.split("\n")[0]);
           }
         } else {
           // break and continue take the name of a loop.
@@ -698,7 +871,6 @@ export class IndyLanguageServer {
           // A pattern names a variant alone: Circle(r) => ...
           for (const s of all) if (s.kind === "variant" && s.uri === uri) push(s.name, 20, s.detail.split("\n")[0]);
           // In a module, its own names stand without it.
-          const inside = moduleAt(text, pos.line);
           if (inside) for (const s of all) if (!s.member && s.uri === uri && s.name.startsWith(`${inside}.`)) push(s.name.slice(inside.length + 1), 6, s.detail.split("\n")[0]);
           for (const s of all) if (!s.member && !s.name.includes(".")) push(s.name, s.kind === "function" ? 3 : s.kind === "struct" ? 22 : 6, s.detail.split("\n")[0]);
           // Last, as the program's own names come before them.

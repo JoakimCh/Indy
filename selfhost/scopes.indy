@@ -401,7 +401,10 @@ fn Scopes.arms(self, arms: List[Arm], end: i32)
     let outer = self.end
     # An arm ends where the next one starts; those of let ... else are out
     # of order.
-    let next = if i + 1 < arms.len then span_line(arms[i + 1].span) else 0
+    mut next = if i + 1 < arms.len then span_line(arms[i + 1].span) else 0
+    # if let ... else: both arms are written at the if.
+    if next == span_line(arm.span) and let otherwise = arms[i + 1].body
+      next = span_line(stmt_span(otherwise))
     self.end = if next > span_line(arm.span) then next - 1 else end
     for p in arm.patterns
       self.pattern(p, mark)
@@ -460,8 +463,11 @@ fn Scopes.stmt(self, st: Stmt, end: i32)
       self.expr(e)
       self.end = outer
     If(cond, then_block, else_block, _)
+      let outer = self.end
+      self.end = until_else(else_block, then_block, end)
       self.expr(cond)
-      self.block(then_block, until_else(else_block, then_block, end))
+      self.block(then_block, self.end)
+      self.end = outer
       if let o = else_block
         self.stmt(o, end)
     IfLet(name, init, then_block, else_block, s)

@@ -584,6 +584,47 @@ fn main()
   assert.equal((await askKinds("definition", "i.label")).length, 2, "one for each variant");
   assert.equal((await askKinds("rename", "i.label", { newName: "title" })).changes[partUri].length, 4);
 
+  // After a dot, whatever stands before it, and whatever is not written yet.
+  const before = `module bank
+  pub enum Coin
+    Gold
+    Tin
+  pub struct Purse
+    coins: List[Coin]
+    _key: i32 = 0
+  fn hidden() -> i32 => 1
+type C = bank.Coin
+struct P
+  name: string
+  age: i32
+fn P.hi(self) -> string => self.name
+fn wants(a: P, b: i32) -> i32 => a.age + b
+fn main()
+  let ps: List[P] = [P("a", 1)]
+`;
+  let members;
+  const typing = new IndyLanguageServer((m) => (members = m.result), diskFiles);
+  typing.scheduleCheck = () => {};
+  const dotted = (typed) => {
+    const doc = { uri: "file:///dotted.indy" };
+    const text = `${before}  ${typed.replace("|", "")}\n  print(1)\n`;
+    const upTo = `${before}  ${typed.slice(0, typed.indexOf("|"))}`.split("\n");
+    typing.handle({ method: "textDocument/didOpen", params: { textDocument: { ...doc, text } } });
+    typing.handle({ id: 1, method: "textDocument/completion", params: { textDocument: doc, position: { line: upTo.length - 1, character: upTo.at(-1).length } } });
+    return members.map((c) => c.label).sort().join(" ");
+  };
+  for (const typed of ["ps[0].|", "let q = ps\n    .filter(fn(p) => p.age > 1)\n    .get(0)\n    .|", "if ps[0].|", "print(ps[0].na|", "wants(ps[0].|", "let q = ps.map(fn(p) => p.|", "ps.each(fn(p)\n    p.|\n  )", 'print("\\{ps[0].|', "for i in 0..ps[0].|", "match ps[0].|"]) {
+    assert.equal(dotted(typed), "age hi name", typed);
+  }
+  assert.equal(dotted("let t = (1, ps).|"), "0 1");
+  assert.equal(dotted("let c = bank.Coin.|"), "Gold Tin all");
+  assert.equal(dotted("let c = C.|"), "Gold Tin all");
+  assert.equal(dotted("let c = bank.|"), "Coin Purse", "what is not pub is not offered");
+  assert.equal(dotted("bank.Purse([]).|"), "coins", "nor is a private field");
+  assert.equal(dotted("let c = u32.|"), "MAX MIN");
+  assert.match(dotted("let c = ps[0].name.|"), /\blen\b.*\bsplit\b/);
+  assert.match(dotted("let c = ps.find(fn(p) => p.age > 1).|"), /\bunwrap\b/);
+
   // At every name the examples use, hover has an answer and completion
   // offers that name.
   const missing = [];
