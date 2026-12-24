@@ -294,7 +294,7 @@ fn main()
 fn main()
   let f = fn(x: i32) => x
   print(f(1, 2))
-=== 4:11: a function value takes plain values
+=== 4:11: a function kept as a value takes its values in order, without names, and none as mut
 fn main()
   let f = fn(x: i32) => x
   mut a = 1
@@ -1698,7 +1698,7 @@ fn main()
 fn main()
   let n: i32 = 5
   print(n.times(fn(i) => print(i)))
-=== 3:11: i32 has no method 'mod'; write a % b
+=== 3:11: i32 has no method 'mod'; mod is a function: mod(a, b), which is never below zero for a b above it
 fn main()
   let n: i32 = 5
   print(n.mod(3))
@@ -2459,3 +2459,36 @@ fn main()
 fn main()
   let f = fn(n: i32) -> i32 => if n == 0 then 0 else f("a")
   print(f(5))
+=== 1:6: a function takes a set number of values; for any number of them take an array, xs: i32[], and call it with f([1, 2])
+fn f(*xs: i32) -> i32 => 1
+fn main()
+  print(f(1, 2))
+=== 1:14: a function takes a set number of values; for any number of them take an array, xs: i32[], and call it with f([1, 2])
+fn f(a: i32, **xs: i32) -> i32 => 1
+fn main()
+  print(f(1, 2))
+=== 1:10: a function takes a set number of values; for any number of them take an array, xs: i32[], and call it with f([1, 2])
+fn f(xs: ...i32) -> i32 => xs.sum()
+fn main()
+  print(f(1, 2))
+=== 1:6: a function takes a set number of values; for any number of them take an array, xs: i32[], and call it with f([1, 2])
+fn f(...xs: i32) -> i32 => xs.sum()
+fn main()
+  print(f(1, 2))
+=== 3:11: sort has no parameter 'reverse'; it takes none
+fn main()
+  let xs = [3, 1, 2].to_list()
+  xs.sort(reverse: true)
+=== 3:15: a function kept as a value takes its values in order, without names, and none as mut
+fn main()
+  let power = fn(b: i32, n: i32) -> i32 => b * n
+  print(power(b: 3, n: 4))
+=== 2:14: i32 has no method 'rem_euclid'; mod is a function: mod(a, b), which is never below zero for a b above it
+fn main()
+  print((-7).rem_euclid(3))
+=== 2:13: mod expects numbers, got string
+fn main()
+  print(mod("a", 2))
+=== 2:9: mod expects matching numbers, got f64 and i32. Write 2.0
+fn main()
+  print(mod(-1.5, 2))

@@ -955,6 +955,23 @@ pub fn __max_of[T](a, b: T) -> T => if a < b then b else a
 
 pub fn __clamp_of[T](x, low, high: T) -> T => __min_of(__max_of(x, low), high)
 
+# mod(a, b): a % b, and b more where the two are on different sides of zero.
+pub fn __mod_i32(a, b: i32) -> i32
+  let left = a % b
+  if left != 0 and (left ^ b) < 0 then left + b else left
+
+pub fn __mod_i64(a, b: i64) -> i64
+  let left = a % b
+  if left != 0 and (left ^ b) < 0 then left + b else left
+
+pub fn __mod_f64(a, b: f64) -> f64
+  let left = a % b
+  if left != 0.0 and (left < 0.0) != (b < 0.0) then left + b else left + 0.0
+
+pub fn __mod_f32(a, b: f32) -> f32
+  let left = a % b
+  if left != 0.0 and (left < 0.0) != (b < 0.0) then left + b else left + 0.0
+
 pub fn __hash_of[T](a: T) -> i32 => hash(a)
 
 pub fn i32_eq(a: i32, b: i32) -> bool

@@ -7,6 +7,7 @@ import ins
 from ins import Code
 from ops import OP_BR, OP_RETURN, OP_LOCAL_SET, OP_LOCAL_GET, OP_STRUCT_GET
 from cleanup import over_values
+from rewrite import binary
 from node import Node, K, make, expr_node
 from ctx import *
 from analyze import ConstInfo, VarInfo
@@ -520,6 +521,9 @@ fn emit_func_call(expr: Node, f: FuncInfo, receiver: Node?, t: Type, env: Env, s
       if narrow
         body.op("f32.demote_f64")
       return
+    if op.op == "mod"
+      emit_mod(args[0], args[1], width, env, st)
+      return
     if op.op == "clamp"
       # The larger of x and low, then the smaller of that and high.
       emit_expr(args[0], env, st, width)
@@ -589,6 +593,36 @@ fn emit_func_call(expr: Node, f: FuncInfo, receiver: Node?, t: Type, env: Env, s
   while k >= 0
     st.store_local(copy_back[k], their_types[k])
     k -= 1
+
+# mod(a, b): what is left of a after taking b away until it fits, which has
+# the sign of b. The % where nothing is below zero, and a mask for 8.
+fn emit_mod(a, b: Node, width: Type, env: Env, st: St)
+  let body = st.body
+  let by = if st.tools.optimize and is_int(width) then wide_constant(b, is_wide(width), env, st) ?? 0 else 0
+  if is_unsigned(width) or by > 0 and non_negative(a, env, st)
+    emit_expr(binary("%", a, b, a.span), env, st, width)
+    return
+  if by <= 0
+    emit_expr(a, env, st, width)
+    emit_expr(b, env, st, width)
+    body.push(std_call("__mod_\{type_name(width)}"))
+    return
+  let kind = wasm_kind(width)
+  if by & (by - 1) == 0
+    emit_expr(a, env, st, width)
+    body.int_const("\{kind}.const", by - 1)
+    body.op("\{kind}.and")
+    return
+  # What % leaves is below zero or not: its sign says whether to add b.
+  let left = st.add_local("$left\{st.locals.len}", width, true, 0)
+  emit_expr(binary("%", a, b, a.span), env, st, width)
+  body.tee(left)
+  body.get(left)
+  body.int_const("\{kind}.const", if kind == "i64" then 63 else 31)
+  body.op("\{kind}.shr_s")
+  body.int_const("\{kind}.const", by)
+  body.op("\{kind}.and")
+  body.op("\{kind}.add")
 
 # Sets a local to the value on the stack, in its box if it is in one.
 fn St.store_local(self, index: i32, t: Type)

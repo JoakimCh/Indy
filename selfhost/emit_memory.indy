@@ -556,6 +556,8 @@ pub fn non_negative(expr: Node, env: Env, st: St) -> bool
       let Func(f) = env.lookup(expr.callee().name) else return false
       if let op = f.int_op and op.op in ["clz", "ctz", "popcnt"]
         return true
+      if let op = f.int_op and op.op == "mod"
+        return (wide_constant(expr.args()[1], is_wide(env.type_of(expr)), env, st) ?? 0) > 0
       if f.builtin == "memory" and f.name.starts_with("view_") and expr.args().len == 1
         return non_negative(expr.args()[0], env, st)
       # i64(x) of a u32, or of an i32 or i64 that is never negative. Not
@@ -569,7 +571,7 @@ pub fn non_negative(expr: Node, env: Env, st: St) -> bool
       return false
     _ => return false
 
-fn wide_constant(e: Node, wide: bool, env: Env, st: St) -> i64?
+pub fn wide_constant(e: Node, wide: bool, env: Env, st: St) -> i64?
   if not wide
     return const_value(e, env, st)
   if e.kind == K.IntLit and u64(e.raw) < u64(TWO_31)
@@ -622,6 +624,9 @@ pub fn index_range(expr: Node, env: Env, st: St) -> Range?
       return null
     return st.range_locals.find(idx)
   if expr.kind == K.Call
+    if expr.callee().kind == K.Ident and let Func(f) = env.lookup(expr.callee().name) and let op = f.int_op and op.op == "mod" and env.type_of(expr) == Type.I32
+      # mod(i, 16) is one of 16, whatever i is.
+      return if let by = const_value(expr.args()[1], env, st) and by > 0 then Some(Range(0, by - 1)) else null
     return small_load(expr, env)
   if expr.kind != K.Binary
     return null

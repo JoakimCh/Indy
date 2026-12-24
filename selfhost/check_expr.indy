@@ -1746,7 +1746,7 @@ fn Env.check_closure_call(self, expr: Node, ft: Type) -> Type
     err("this \{type_name(ft)} takes \{params.len} value\{plural(params.len)}, got \{expr.list.len}", expr.span)
   for i, a in expr.list
     if a.kind in [K.MutArg, K.LabeledArg]
-      err("a function value takes plain values", a.span)
+      err("a function kept as a value takes its values in order, without names, and none as mut", a.span)
     let at = self.type_of(a, params[i])
     if not is_assignable(at, params[i])
       err("value \{i + 1} of this call is \{type_name(params[i])}, got \{type_name(at)}\{value_hint(a, at, params[i], self.ctx)}", a.span)

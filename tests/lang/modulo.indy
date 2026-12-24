@@ -1,0 +1,28 @@
+# mod(a, b) has the sign of b, and goes round at both ends.
+const STEPS: i32[] = [10, 20, 30, 40, 50]
+
+fn plain(a, b: i32) -> i32 => mod(a, b)
+
+fn wide(a, b: i64) -> i64 => mod(a, b)
+
+fn at(i: i32) -> i32 => STEPS[mod(i, 5)]
+
+fn main()
+  for b in [5, -5, 8, -8, 1, -1]
+    print("\{b}: \{(-9..10 by 3).map(fn(a) => mod(a, b))}")
+  print((-9..10 by 3).map(fn(a) => mod(a, 7)))
+  print((-9..10 by 3).map(fn(a) => mod(a, 8)))
+  print((-9..10 by 3).map(fn(a) => mod(a, -7)))
+  print((-6..7).map(at))
+  print("\{plain(-1, 10)} \{plain(i32.MIN, -1)} \{plain(i32.MIN, 10)} \{plain(i32.MAX, i32.MIN)}")
+  print("\{wide(-1, 10)} \{wide(i64.MIN, 10)} \{wide(i64.MIN, -1)} \{wide(5, -10000000000)}")
+  let big: i64 = -30000000001
+  print("\{mod(big, 8)} \{mod(big, 10)} \{mod(big, 3000000000)} \{mod(big, 65536 * 65536)}")
+  print("\{mod(u32(7), 4)} \{mod(u64.MAX, 10)} \{mod(u32.MAX, 8)}")
+  for (a, b) in [(-7.5, 2.0), (7.5, -2.0), (-6.0, 3.0), (6.0, -4.0), (0.25, 1.0), (-0.25, 1.0)]
+    print(mod(a, b))
+  print("\{mod(f32(-0.5), 360.0)} \{mod(1.0, 0.0)}")
+  let f: fn(i32, i32) -> i32 = mod
+  print(f(-1, 5))
+  let none = 0
+  print(catch_panic(fn() => mod(5, none)).is_err())

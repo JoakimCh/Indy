@@ -325,6 +325,12 @@ export class Program {
       const op = this.pick(["/", "%"]);
       const di = `((${y.i} & 7) + 1)`;
       const dj = `((${y.j} & 7) + 1)`;
+      if (op === "%" && this.chance(0.4)) {
+        // mod has the sign of the right side, a number or a constant.
+        const k = this.pick([1, 2, 3, 7, 8, 10, 16, 255, 1000, -1, -3, -8]);
+        const [bi, bj] = this.pick([[di, dj], [`(-${di})`, `(-${dj})`], [`${k}`, `(${k})`]]);
+        return { i: `mod(${x.i}, ${bi})`, j: `(((${x.j} % ${bj}) + ${bj}) % ${bj} | 0)` };
+      }
       return { i: `(${x.i} ${op} ${di})`, j: op === "/" ? `div(${x.j}, ${dj})` : `(${x.j} % ${dj})` };
     }
     if (choice < 10) {

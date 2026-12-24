@@ -1164,7 +1164,7 @@ print(2.0 ** 0.5)   # 1.4142135623730951
 
 `a ** n` on an integer is `a.pow(n)`: the power is an `i32`, the result wraps on overflow as `*` does, and a negative power panics. On a float it is `pow(a, b)`, with both sides the same float type. `**` binds tighter than a leading `-` and groups to the right, as in Python: `-2 ** 2` is `-4` and `2 ** 3 ** 2` is `2 ** 9`.
 
-On `i32` and `i64`, `/` divides and drops the fractional part toward zero (`7 / 2` is `3`, `-7 / 2` is `-3`). `%` is the remainder of that division (`7 % 2` is `1`), with the sign of the left side (`-7 % 2` is `-1`).
+On `i32` and `i64`, `/` divides and drops the fractional part toward zero (`7 / 2` is `3`, `-7 / 2` is `-3`). `%` is the remainder of that division (`7 % 2` is `1`), with the sign of the left side (`-7 % 2` is `-1`); `mod(-7, 2)` is `1`.
 
 On `f64` and `f32`, `/` is ordinary division. `%` is the remainder of a division that drops the fractional part, as in C's `fmod`: `7.5 % 2.0` is `1.5`, `-7.5 % 2.0` is `-1.5`, and `x % 0.0` is `NaN`. The result is exact. Wasm has no float remainder, so `%` calls the host's, which is slower than the other operators.
 
@@ -1290,7 +1290,7 @@ Two more rewrites save an instruction each, so the plain form costs nothing. `(a
 
 `select(c, a, b)` is `a` when `c` is true and `b` otherwise. It is the same choice as an `if` that gives a value, but it evaluates both `a` and `b` and then picks one, without a branch. That is faster in a tight loop when the condition is unpredictable. Use `if` when one side is expensive or has an effect.
 
-`min(a, b)`, `max(a, b)`, and `abs(x)` work on every number type, `f64` and `f32` included. They compare `u32` and `u64` as unsigned. `abs` of the smallest `i32` is itself, because its positive value does not fit. `clamp(x, low, high)` keeps `x` between two values: it is `min(max(x, low), high)`. `min`, `max` and `clamp` also take any other type that `<` compares, such as strings, tuples, and a struct with a `cmp`: `max("pear", "apple")` is `"pear"`.
+`min(a, b)`, `max(a, b)`, and `abs(x)` work on every number type, `f64` and `f32` included. They compare `u32` and `u64` as unsigned. `abs` of the smallest `i32` is itself, because its positive value does not fit. `clamp(x, low, high)` keeps `x` between two values: it is `min(max(x, low), high)`. `mod(a, b)` is what is left of `a` with the sign of `b`, where `%` keeps the sign of `a`: `mod(-1, 5)` is `4`, so `xs[mod(i, xs.len)]` goes round at both ends. `min`, `max` and `clamp` also take any other type that `<` compares, such as strings, tuples, and a struct with a `cmp`: `max("pear", "apple")` is `"pear"`.
 
 `sqrt(x)`, `floor(x)`, `ceil(x)`, `trunc(x)`, and `round(x)` take an `f64` or an `f32` and give the same type, and each is one WebAssembly instruction. `trunc` drops the fraction, so `trunc(-1.7)` is `-1.0`. `round` goes to the nearest whole number, and a half goes to the even one: `round(2.5)` is `2.0` and `round(3.5)` is `4.0`. The rest of the usual math has no instruction, so each calls JavaScript's `Math`. They need no declaration and take an `f64` or an `f32` too; an `f32` is worked out as an `f64` and rounded back:
 

@@ -220,7 +220,7 @@ pub fn fill_args(expr: Node, f: FuncInfo?, receiver: bool, ctx: Ctx)
       let names = List[string]()
       for p in params
         names.push(p.name)
-      err("\{label} has no parameter '\{a.name}'; it has \{names.join(", ")}", a.span)
+      err("\{label} has no parameter '\{a.name}'; it \{if names.len == 0 then "takes none" else "has \{names.join(", ")}"}", a.span)
     if out[at] != null
       err("'\{a.name}' is given twice", a.span)
     if params[at].flag

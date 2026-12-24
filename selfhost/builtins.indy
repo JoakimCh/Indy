@@ -94,6 +94,7 @@ pub fn int_ops() -> List[(string, IntOp)]
     ("max", IntOp("max", 2, numeric: true)),
     ("clamp", IntOp("clamp", 3, numeric: true)),
     ("abs", IntOp("abs", 1, numeric: true)),
+    ("mod", IntOp("mod", 2, numeric: true)),
     ("sqrt", IntOp("sqrt", 1, float: true)),
     ("floor", IntOp("floor", 1, float: true)),
     ("ceil", IntOp("ceil", 1, float: true)),

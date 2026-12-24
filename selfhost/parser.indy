@@ -539,6 +539,8 @@ fn indy_type(word: string) -> string
   let told = foreign_type(word).strip_prefix("; Indy's is ")
   if told.len > 0 and not told.contains(" ") then told else word
 
+const ONE_BY_ONE = "a function takes a set number of values; for any number of them take an array, xs: i32[], and call it with f([1, 2])"
+
 # The names before the `: type` they share: x, y, z: f64. mut goes for one name.
 fn Parser.shared_names(self, message: string) -> List[(i32, bool)]?
   let names = List[(i32, bool)]()
@@ -546,6 +548,8 @@ fn Parser.shared_names(self, message: string) -> List[(i32, bool)]?
     let mutable = self.at(Kind.MUT)
     if mutable
       self.advance()
+    if self.at(Kind.STAR) or self.at(Kind.STARSTAR) or self.at(Kind.DOTDOT)
+      return self.fail_at(ONE_BY_ONE, self.pos)
     let name = self.expect(Kind.IDENT, message)?
     names.push((name, mutable))
     if not self.at(Kind.COMMA) or self.name(name) == "self" or self.kind(self.pos + 1) not in [Kind.IDENT, Kind.MUT]
@@ -852,6 +856,8 @@ fn Parser.parse_type_here(self) -> Type?
     return self.fail_at("an array is written i32[], and a list List[i32]", self.pos)
   if self.at(Kind.INT) and self.kind(self.pos - 1) == Kind.LBRACK
     return self.fail_at("an array's type has no length: it is i32[], and i32[5] makes one of five zeros", self.pos)
+  if self.at(Kind.DOTDOT)
+    return self.fail_at(ONE_BY_ONE, self.pos)
   let t = self.expect(Kind.IDENT, "expected type")?
   mut name = self.name(t)
   if self.at(Kind.DOT)
