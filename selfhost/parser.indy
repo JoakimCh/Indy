@@ -345,6 +345,12 @@ fn Parser.foreign(self, k: i32) -> string
   let top = self.t.col[first] == 1
   let word_at = fn(i: i32) -> string => if i >= first and self.kind(i) == Kind.IDENT then self.name(i) else ""
   let heads = self.kind(first)
+  if kind == Kind.NEWLINE and word_at(k - 1) == "then"
+    return "a block under an if has no then before it; end the line after the condition"
+  if k == first + 1 and word_at(first) in ["unless", "until"]
+    return "write it with not: if not x, while not x"
+  if kind == Kind.PIPE and self.tokens_have(first, k, Kind.COLON) and not self.tokens_have(first, k, Kind.EQ)
+    return "a value of one type or another is an enum: enum Id, then Num(i32) and Text(string) in lines under it"
   if kind == Kind.COMMA and self.kind(k + 1) != Kind.NEWLINE and not self.in_brackets(first, k)
     if heads in [Kind.LET, Kind.MUT] and before == Kind.IDENT and k == first + 2
       return "a tuple's parts go in parentheses: let (a, b) = ..."
@@ -420,6 +426,7 @@ fn Parser.foreign(self, k: i32) -> string
     "delete", "del" => "a List or a Map gives up a value with remove: m.remove(key)"
     "for" => "a loop over values is for x in xs"
     "foreach" => "a loop over values is for x in xs"
+    "repeat" if follows == Kind.INT => "a loop of so many rounds is for _ in 0..\{self.t.src[self.t.start[first + 1]..self.t.stop[first + 1]]}"
     "loop", "repeat", "do" => "a loop without an end is while true"
     "unless", "until" => "write it with not: if not x, while not x"
     _ => if kind == Kind.INDENT then "this line is indented more than the one above, which starts no block" else ""

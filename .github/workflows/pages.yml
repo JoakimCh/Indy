@@ -25,7 +25,7 @@ jobs:
     runs-on: ubuntu-latest
     environment:
       name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+      url: ${{ steps.deployment.outputs.page_url || steps.again.outputs.page_url }}
     steps:
       - name: Check that Pages deploys from Actions
         id: source
@@ -54,5 +54,14 @@ jobs:
       - uses: actions/deploy-pages@v4
         if: steps.source.outputs.type == 'workflow'
         id: deployment
+        continue-on-error: true
+        with:
+          artifact_name: github-pages-${{ github.run_attempt }}
+      # Now and then the upload above is not found yet, a second after it.
+      - if: steps.deployment.outcome == 'failure'
+        run: sleep 30
+      - uses: actions/deploy-pages@v4
+        if: steps.deployment.outcome == 'failure'
+        id: again
         with:
           artifact_name: github-pages-${{ github.run_attempt }}

@@ -2235,3 +2235,27 @@ fn sum[T: Num](a, b: T) -> T => a + b
 
 fn main()
   print(sum("a", "b"))
+=== 3:17: a block under an if has no then before it; end the line after the condition
+fn main()
+  let x = 1
+  if x == 1 then
+    print(1)
+=== 3:10: write it with not: if not x, while not x
+fn main()
+  let x = true
+  unless x
+    print(1)
+=== 2:10: a loop of so many rounds is for _ in 0..3
+fn main()
+  repeat 3
+    print(1)
+=== 2:14: a value of one type or another is an enum: enum Id, then Num(i32) and Text(string) in lines under it
+fn main()
+  let x: i32 | string = 1
+=== 3:25: a block under an if has no then before it; end the line after the condition
+fn main()
+  let x = 1
+  let y = if x == 1 then
+    1
+  else
+    2
