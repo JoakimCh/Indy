@@ -490,11 +490,11 @@ pub fn param_types(f: FuncInfo) -> List[Type]
 pub fn function_value_type(f: FuncInfo, name: string, span: Span) -> Type
   mut why = ""
   if f.builtin.len > 0
-    why = "is built in"
+    why = "is built in; pass it where a function is wanted, or write a lambda that calls it, as in fn(x: f64) => \{name}(x)"
   elif f.generic
     why = "is generic; pass a lambda that calls it, as in fn(x) => " + name + "(x)"
   elif f.inline
-    why = "is an inline fn"
+    why = "is an inline fn; pass it where a function is wanted, or write a lambda that calls it"
   elif f.has_mut
     why = "has mut parameters"
   if why.len > 0

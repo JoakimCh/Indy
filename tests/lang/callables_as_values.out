@@ -1,0 +1,18 @@
+[Ok(1.5), Ok(2)]
+P(a: 1, b: 2)
+6
+Some(3)
+[1, 5]
+true
+[3, 4]
+2
+[Circle(1.5), Circle(2)]
+[Named(1, a)]
+[Some(1.5), Some(2)]
+[Point(x: 1.5), Point(x: 2)]
+2+4
+5
+(2, 0)
+2
+x
+y

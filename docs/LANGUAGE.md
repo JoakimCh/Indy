@@ -460,6 +460,8 @@ fn main()
 
 A lambda's parameter types come from where it is used: `apply` says it wants `fn(i32) -> i32`, so `x` is an `i32`. Where nothing says, write them: `let f = fn(x: i32) => x + 1`. The result type is worked out from the value after `=>`. After `=>` there can also be one assignment, `fn(x) => total += x`, and then the lambda gives nothing. A lambda with a body on its own lines gives nothing unless its type says it does, as in `fn(x: i32) -> i32` followed by the body.
 
+Where a function is wanted, the name of anything you can call will do: `xs.map(str)`, `xs.reduce(0, max)`, `sizes.map(Box)` for a struct, `xs.map(Shape.Circle)` and `xs.map(Some)` for a variant.
+
 A parameter can take its value apart, as `let` and `for` do: a tuple with `fn((name, n))`, a struct with `fn(Point(x, y))`, which also says its type.
 
 ```text

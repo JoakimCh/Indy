@@ -5,7 +5,7 @@
 # place, keeping its id, so every pass after the checker sees only that form.
 import ast
 from ast import Span
-from node import Node, K, make, replace_node
+from node import Node, K, make, replace_node, shallow_copy
 
 # Makes n a fresh node of this kind, keeping its id: replaceNode.
 pub fn become(n: Node, kind: K, span: Span) -> Node
@@ -94,6 +94,19 @@ pub fn as_it_is(span: Span) -> Node
   out.list = [param]
   out.a = ident("p", span)
   out
+
+# xs.map(str), pairs.map(Point): fn(x) => str(x), fn(a, b) => Point(a, b).
+pub fn call_lambda(n: Node, takes: i32)
+  let span = n.span
+  let callee = shallow_copy(n)
+  let names = (0..takes).map(fn(i) => "$v\{i}")
+  become(n, K.Lambda, span)
+  n.list = names.map(fn(name) -> Node
+    let param = make(K.Param, span)
+    param.name = name
+    param
+  )
+  n.a = call(callee, names.map(fn(name) => ident(name, span)), span)
 
 # pairs.map(.1): the number .1 where a function is wanted is fn(x) => x.1.
 pub fn dot_number_lambda(n: Node)

@@ -130,6 +130,26 @@ fn Env.names_generic(self, e: Node) -> bool
     hit = visible_member(m, e.name, self.ctx, e.span)
   if let Func(f) = hit then f.generic and f.builtin.len == 0 else false
 
+# Whether e names something to call that is no function value by itself: a
+# function that is built in or inline, a struct, or a variant with values.
+# Where a function is wanted, it is a lambda that calls it.
+fn Env.only_called(self, e: Node) -> bool
+  if e.kind == K.Member and let r = self.variant_ref(e)
+    return r.fields.len > 0 or (if let v = r.variant then v.fields.len > 0 else false)
+  let hit = if e.kind == K.Ident
+    self.lookup(e.name)
+  elif e.kind == K.Member and e.object().kind == K.Ident and let m = self.module_named(e.object().name)
+    visible_member(m, e.name, self.ctx, e.span)
+  else
+    Hit.NoHit
+  match hit
+    Func(f) => f.builtin.len > 0 or f.inline
+    Struct(name)
+      let def = self.ctx.struct_of(name)
+      def.variants == null and not def.interface
+    NoHit => e.kind == K.Ident and e.name in ["Some", "Ok", "Err"]
+    _ => false
+
 # A function as it was called, with its types filled in.
 fn Env.instantiate_call(self, template: FuncInfo, expr: Node, expected: Type?, receiver: Node?) -> FuncInfo
   let ctx = self.ctx
@@ -140,7 +160,7 @@ fn Env.instantiate_call(self, template: FuncInfo, expr: Node, expected: Type?, r
   # A generic function passed as a value takes its types from the
   # parameter, like a lambda does: xs.reduce(0.0, largest).
   for a in expr.list
-    if a.type_args == null and self.names_generic(a)
+    if a.type_args == null and (self.names_generic(a) or self.only_called(a))
       a.generic_value = true
   let receiver_type: Type? = if let r = receiver then self.type_of(r) else null
   let bindings = infer_type_args(ctx.template_of(template), expr.list, expr.type_args, receiver_type, expr.span, ctx, arg_type, is_plain_literal, expected)
@@ -843,7 +863,11 @@ fn Env.check_expression(self, expr: Node, expected: Type?) -> Type
           if f.precision >= 0 and f.radix.len == 0 and not is_numeric(t)
             err(".\{f.precision} sets the digits after the point of a number, not \{type_name(t)}", p.value().span)
       return Type.Str
-    Ident => return self.check_ident(expr, expected)
+    Ident
+      if let Func(takes, _) = unwrap_nullable(option_arg(expected, ctx) ?? expected ?? Type.Void) and self.only_called(expr)
+        call_lambda(expr, takes.len)
+        return self.type_of(expr, expected)
+      return self.check_ident(expr, expected)
     GlobalRef
       if let v = ctx.global_ns.vars.find(expr.name)
         return v.ty
@@ -905,7 +929,11 @@ fn Env.check_expression(self, expr: Node, expected: Type?) -> Type
       ctx.expr_types.remove(expr.id)
       return self.type_of(expr, expected)
     FieldAt => return self.check_field_at(expr, expected)
-    Member => return self.check_member(expr, expected)
+    Member
+      if let Func(takes, _) = unwrap_nullable(option_arg(expected, ctx) ?? expected ?? Type.Void) and self.only_called(expr)
+        call_lambda(expr, takes.len)
+        return self.type_of(expr, expected)
+      return self.check_member(expr, expected)
     Index => return self.check_index_expr(expr, expected)
     SliceRange
       let object = self.type_of(expr.object())

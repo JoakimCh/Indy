@@ -1,0 +1,46 @@
+# Anything that can be called is a function value where one is wanted.
+
+enum Shape
+  Circle(r: f64)
+  Named(id: i32, name: string)
+  Nothing
+
+struct Point
+  x: f64
+
+inline fn twice(x: i32) -> i32 => x * 2
+
+fn apply(f: (fn(f64) -> f64)?, x: f64) -> f64 => if let g = f then g(x) else 0.0
+
+enum Tree[T]
+  Leaf
+  Node(l: Tree[T], v: T, r: Tree[T])
+struct P[T]
+  a: T
+  b: i32
+fn called()
+  print([1.5, 2.0].map(Result[f64, string].Ok))
+  let mk: fn(f64, i32) -> P[f64] = P
+  print(mk(1.0, 2))
+  print((1..4).map(f64).sum())
+  let o: i32? = 3
+  print(o.map(f64))
+  print([[1], [2, 3]].map(sum_of))
+  let r: Result[i32, string] = Err("a")
+  print(r.map_err(hash).is_err())
+  print([3, -4].map(abs))
+fn sum_of(xs: i32[]) -> i32 => xs.sum()
+
+fn main()
+  called()
+  print(["b", "a"].map(hash).len)
+  print([1.5, 2.0].map(Shape.Circle))
+  print([(1, "a")].map(fn((n, s)) => Shape.Named(n, s)))
+  print([1.5, 2.0].map(Some))
+  print([1.5, 2.0].map(Point))
+  print([1.5, 2.0].map(i32).map(twice).map(str).join("+"))
+  print([1, 5].reduce(3, max))
+  print((apply(sqrt, 4.0), apply(null, 1.0)))
+  let f: fn(f64) -> f64 = floor
+  print(f(2.5))
+  ["x", "y"].to_list().each(print)
