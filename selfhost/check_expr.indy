@@ -435,7 +435,7 @@ fn Env.list_method_on_array(self, expr: Node, element: Type) -> bool
   let span = callee.span
   let array = callee.object()
   if grows(name)
-    err("an array has a fixed length, so it has no \{name}; .to_list() copies it into a List, which has", span_or(span, expr.span))
+    err("an array has a fixed length, so it has no \{name}; .to_list() copies it into a List, which has one", span_or(span, expr.span))
   if name in ["sort", "sort_by", "sort_by_key", "reverse", "swap", "set", "fill"] and array.kind in [K.Ident, K.Member, K.GlobalRef]
     if let Array(_, fixed) = self.type_of(array) and (fixed or self.is_const(array))
       err("a const array cannot be changed; .to_list() gives a copy that can", span_or(span, expr.span))
@@ -2074,6 +2074,8 @@ fn Env.check_comparison(self, expr: Node, lt, rt: Type, expected: Type?) -> Type
     let right = expr.right()
     let tuple_call = fn(name: string) => call(ident("$std.__tuple_\{name}\{n}", span), [left, right], span)
     if op in ["==", "!="]
+      if let shape = vector_inside(lt, ctx, Set())
+        err("\{type_name(lt)} values do not compare with \{op}: they hold \{shape}, which compares lane by lane", span)
       let eq = tuple_call("eq")
       replace_node(expr, if op == "==" then eq else unary("not", eq, span))
     else

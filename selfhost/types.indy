@@ -123,11 +123,12 @@ pub fn is_linear_view(t: Type) -> bool
     _ => false
 
 # The Wasm value type behind a number type: u32 is an i32 and u64 an i64
-# whose operations treat the bits as unsigned. Another type gives its kind.
+# whose operations treat the bits as unsigned. A view is its address, and a
+# slice its offset and length in one i64. Another type gives its kind.
 pub fn wasm_kind(t: Type) -> string
   match t
-    I32, U32, Bool, Enum(_) => "i32"
-    I64, U64 => "i64"
+    I32, U32, Bool, Enum(_), View(_, _) => "i32"
+    I64, U64, Slice(_, _) => "i64"
     _ => kind_name(t)
 
 pub fn is_vector(t: Type) -> bool => t is Vector

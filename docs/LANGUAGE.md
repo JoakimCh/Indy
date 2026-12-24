@@ -932,7 +932,7 @@ for i, (x, y) in points
   print("\{i}: \{x + y}")
 ```
 
-A range is also a value where it stands alone: in parentheses, after `let`, as an argument, or after `return`. It is a `Range`, and `for x in r` walks it without making a list:
+A range is also a value where it stands alone: in parentheses, after `=`, `=>` or `return`, as an argument, or as the last line of a function. It is a `Range`, and `for x in r` walks it without making a list:
 
 ```text
 let r = 1..=10 by 3

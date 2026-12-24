@@ -327,7 +327,7 @@ pub fn Tables.instantiate(self, def: StructInfo, args: List[Type], at: Span) -> 
   let via = if let o = origin then o.name else ""
   if let bounds = def.bounds
     self.bound_checks.push(BoundCheck(bounds, def.type_params, args, asked, def.short_name, via, def.module_name))
-  if def.name == "$std.Map" and let Struct(key_name) = key and not self.is_enum_struct(key_name)
+  if def.name == "$std.Map" and (key is Struct or key is Tuple)
     let key_bound = Bound("K", [ast.Type.Named("$std.Key", [], 0)])
     self.bound_checks.push(BoundCheck([key_bound], def.type_params, args, asked, "Map", via, def.module_name))
   let saved = self.origin

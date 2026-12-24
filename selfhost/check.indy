@@ -368,6 +368,12 @@ pub fn hashable(t: Type, ctx: Ctx) -> bool
     Bool, Str, Enum(_) => true
     _ => is_numeric(t) or key_methods(t, ctx)
 
+# The first value in a tuple that a Key cannot hold, or the type itself.
+fn unhashable(t: Type, ctx: Ctx) -> Type
+  if let Tuple(elements) = t and let bad = elements.find(fn(e) => not hashable(e, ctx))
+    return unhashable(bad, ctx)
+  t
+
 pub fn enum_of(t: Type?, ctx: Ctx) -> StructInfo?
   let name = match t ?? Type.Void
     Enum(n), Struct(n) => n
@@ -435,7 +441,7 @@ pub fn Ctx.interface_named(self, name, mod_name: string) -> StructInfo?
 pub fn check_bounds(bounds: List[ast.Bound]?, params: List[string], args: List[Type], ctx: Ctx, span: Span, label, via, mod_name: string)
   let all = bounds else return
   for i, param in params
-    let t = args[i]
+    let whole = args[i]
     for b in all
       if b.name != param
         continue
@@ -445,6 +451,7 @@ pub fn check_bounds(bounds: List[ast.Bound]?, params: List[string], args: List[T
         let def = found ?? ctx.struct_of("$std.Option")
         if found == null or not def.interface
           err("'\{iname}' is not an interface", if ispan != 0 then ispan else span)
+        let t = if def.name == "$std.Key" then unhashable(whole, ctx) else whole
         if fits_as_it_is(t, def.name, ctx)
           continue
         let bad = misfit(t, def, ctx, span) else continue

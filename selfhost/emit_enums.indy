@@ -748,7 +748,7 @@ pub fn emit_value_eq(t: Type, st: St)
   if t == Type.F64
     body.op("f64.eq")
     return
-  body.op("\{if t == Type.Bool then "i32" else wasm_kind(t)}.eq")
+  body.op("\{wasm_kind(t)}.eq")
 
 # A struct's own eq(self, other: Self) -> bool, which == uses.
 fn eq_method(t: Type, ctx: Ctx) -> FuncInfo?
@@ -919,7 +919,7 @@ pub fn emit_zero(t: Type, tools: Tools, body: Code)
     body.i32(0)
     body.op("i32x4.splat")
     return
-  let kind = if t == Type.Bool then "i32" else wasm_kind(t)
+  let kind = wasm_kind(t)
   body.int_const("\{kind}.const", 0)
 
 # A variant value: the tag for a plain enum, or a new struct.

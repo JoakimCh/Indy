@@ -780,7 +780,7 @@ fn main()
 fn main()
   for a, a in [1, 2]
     print(a)
-=== 3:6: an array has a fixed length, so it has no push; .to_list() copies it into a List, which has
+=== 3:6: an array has a fixed length, so it has no push; .to_list() copies it into a List, which has one
 fn main()
   let xs = [1, 2]
   xs.push(3)
@@ -1098,3 +1098,19 @@ struct Box[T]
   v: T
 fn main()
   print(Box[i32].Foo)
+=== 4:11: P cannot be a Map key: Key needs fn hash(self) -> i32, which P does not have
+struct P
+  x: i32
+fn main()
+  let m = Map[(i32, (P, i32)), i32]()
+  print(m.len)
+=== 3:11: (f32x4, i32) values do not compare with ==: they hold f32x4, which compares lane by lane
+fn main()
+  let a = (f32x4_splat(1.0), 2)
+  print(a == a)
+=== 2:10: unknown type 'u8'; a variable holds a small number as an i32; view_u8, slice_u8 and Bytes keep it small in memory
+fn main()
+  let x: u8 = 3
+=== 2:14: a range between [ ] stands in ( ): [..(0..n)] holds its numbers, and [(0..n)] the range
+fn main()
+  let xs = [0..3]

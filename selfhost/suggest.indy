@@ -118,6 +118,7 @@ pub fn foreign_type(name: string) -> string
     "uint64" => "; Indy's is u64"
     "float", "double", "Double", "Float", "number", "float64" => "; Indy's is f64"
     "float32" => "; Indy's is f32"
+    "u8", "i8", "u16", "i16", "byte", "short" => "; a variable holds a small number as an i32; view_u8, slice_u8 and Bytes keep it small in memory"
     "str", "String", "text" => "; Indy's is string"
     "boolean", "Boolean", "Bool" => "; Indy's is bool"
     "Vec", "list", "ArrayList", "vector", "Vector" => "; Indy's is List[T]"

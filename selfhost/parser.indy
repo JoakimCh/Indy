@@ -891,7 +891,7 @@ fn Parser.parse_lambda(self) -> Expr?
   if self.at(Kind.FATARROW)
     self.advance()
     let from = self.pos
-    mut value = self.parse_expr()?
+    mut value = self.parse_value()?
     if self.at(Kind.EQ) or self.at(Kind.PLUSPLUS) or self.at(Kind.MINUSMINUS) or compound_op(self.kind(self.pos)).len > 0
       # fn(x) => count += x: a body of one statement.
       self.pos = from
@@ -975,6 +975,8 @@ fn Parser.parse_primary(self) -> Expr?
             return self.fail_at("a range after .. stands in ( ): ..(0..n)", self.pos)
         else
           elements.push(self.parse_expr()?)
+          if self.kind(self.pos) in [Kind.DOTDOT, Kind.DOTDOTEQ]
+            return self.fail_at("a range between [ ] stands in ( ): [..(0..n)] holds its numbers, and [(0..n)] the range", self.pos)
         if not self.at(Kind.COMMA)
           break
         self.advance()
@@ -1437,7 +1439,7 @@ fn Parser.parse_match_arms(self, expression_only: bool) -> List[Arm]?
       if self.at(Kind.NEWLINE)
         return self.fail_at("an arm with an indented block has no =>: end the line after the pattern", arrow)
       if expression_only
-        let value = self.parse_branch()?
+        let value = if self.at_leave() then self.parse_branch()? else self.parse_value()?
         self.expect(Kind.NEWLINE, "expected the end of the line after match arm")?
         arms.push(Arm(patterns, guard, value, null, s))
       else
@@ -1665,7 +1667,7 @@ fn Parser.parse_in(self, value: Expr, negate: bool, op: i32) -> Expr?
   Expr.In(value, items, null, negate, s)
 
 # An expression, or a range as a value where one is written alone:
-# (0..5), let r = 1..=n, f(0..10 by 2), return a..b.
+# (0..5), let r = 1..=n, f(0..10 by 2), return a..b, fn(n) => 0..n.
 fn Parser.parse_value(self) -> Expr?
   let start = self.pos
   let first = self.parse_expr()?
@@ -2049,7 +2051,7 @@ fn Parser.parse_inline_stmt(self) -> Stmt?
     self.advance()
     mut value: Expr? = null
     if self.kind(self.pos) not in [Kind.NEWLINE, Kind.ELSE, Kind.ELIF, Kind.RPAREN, Kind.RBRACK, Kind.COMMA]
-      value = self.parse_expr()?
+      value = self.parse_value()?
     return Stmt.Return(value, self.span(start))
   if self.at(Kind.BREAK)
     self.advance()
@@ -2059,10 +2061,10 @@ fn Parser.parse_inline_stmt(self) -> Stmt?
     self.advance()
     let (label, label_span) = self.loop_label()
     return Stmt.Continue(label, label_span, self.span(start))
-  let e = self.parse_expr()?
+  let e = self.parse_value()?
   if self.at(Kind.EQ)
     self.advance()
-    return Stmt.Assign(e, self.parse_expr()?, self.span(start))
+    return Stmt.Assign(e, self.parse_value()?, self.span(start))
   let compound = compound_op(self.kind(self.pos))
   if compound.len > 0
     self.advance()
@@ -2164,10 +2166,10 @@ fn Parser.parse_stmt(self, out: List[Stmt]) -> i32?
     self.end_statement("expected the end of the line")?
     out.push(Stmt.Update(target, if kind == Kind.PLUSPLUS then "++" else "--", null, self.span(start)))
     return 0
-  let e = self.parse_expr()?
+  let e = self.parse_value()?
   if self.at(Kind.EQ)
     self.advance()
-    let value = self.parse_expr()?
+    let value = self.parse_value()?
     self.end_statement("expected the end of the line")?
     out.push(Stmt.Assign(e, value, self.span(start)))
     return 0
@@ -2575,7 +2577,7 @@ fn Parser.parse_var(self, start: i32, fixed, is_pub, global_ns: bool) -> VarDef?
     self.advance()
     ty = self.parse_type()?
   self.expect(Kind.EQ, "expected =")?
-  let init = self.parse_expr()?
+  let init = self.parse_value()?
   VarDef(self.name(name), ty, init, self.span(start), is_pub, global_ns, fixed: fixed)
 
 fn Parser.parse_memory(self) -> MemoryDef?

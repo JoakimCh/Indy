@@ -2,7 +2,7 @@
 # callers, structs that never leave a function become locals, multiplying
 # by a constant becomes shifts, and a function that returns a small struct
 # it has just made returns the numbers instead.
-from types import Type, as_nullable, ref_needs_init, is_ref_type, flat_types
+from types import Type, wasm_kind, as_nullable, ref_needs_init, is_ref_type, flat_types
 from ops import *
 from ir import X, Ins, HeapKind, HeapType, Local, Func, Import
 from cleanup import opens, is_local, x_int, x_ints, int_ins, cleanup_function
@@ -56,16 +56,6 @@ fn call_sites(functions: List[Func]) -> CallSites
       elif ins.op == OP_REF_FUNC
         out.taken.add(x_name(ins))
   out
-
-# The Wasm number kind of a type: "i32", "i64", "f32", "f64", or another
-# kind's name.
-fn wasm_kind(t: Type) -> string
-  match t
-    I32, U32, Bool, Enum(_) => "i32"
-    I64, U64 => "i64"
-    F32 => "f32"
-    F64 => "f64"
-    _ => "other"
 
 # The locals of a function, other than its parameters, that it may read
 # before it writes them: they rely on the zero (or null) every local starts

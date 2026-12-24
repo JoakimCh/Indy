@@ -1,0 +1,42 @@
+# A range is a value wherever one stands alone, after => and = too.
+
+struct Span
+  at: Range
+
+mut SEEN: Range = 1..4
+
+fn upto(n: i32) -> Range => 0..n
+
+fn pick(n: i32) -> Range
+  match n
+    0 => 0..1
+    _ => 0..n
+
+fn last(n: i32) -> Range
+  if n > 2
+    return 0..n
+  1..=n
+
+fn main()
+  let f = fn(x: i32) => 0..x
+  print(f(3).to_list())
+  print([1, 2].map(fn(n) => 0..n).map(fn(r) => r.len))
+  print((fn() => 0..=10)().len)
+  print((upto(3), pick(4), last(3), last(1)))
+  let q = match 3
+    3 => 5..7
+    _ => 0..1
+  print(q)
+  mut r = 0..2
+  r = 3..=5
+  print(r)
+  let s = Span(0..1)
+  s.at = 1..9 by 3
+  print(s.at.to_list())
+  SEEN = 2..3
+  print(SEEN)
+  match r.len
+    3 => r = 7..8
+    _ => pass
+  if r.len == 1 then r = 9..r.start + 12
+  print(r)

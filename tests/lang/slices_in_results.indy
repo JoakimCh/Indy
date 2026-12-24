@@ -1,0 +1,32 @@
+# A slice or view of memory in an enum whose other variants hold none.
+
+memory 1
+memory big 1
+
+enum Part
+  Bytes(s: slice_u8, at: view_i32)
+  Words(s: big.slice_i32)
+  Text(s: string)
+
+fn first(n: i32) -> Result[slice_u8, string]
+  if n > 4
+    return Err("only 4 bytes")
+  Ok(slice_u8(0, n))
+
+fn main()
+  print(first(3).map(fn(s) => s.len))
+  match first(5)
+    Ok(s) => print(s.len)
+    Err(e) => print(e)
+  print(Ok[i32, string](1).map(fn(n) => view_u8(n)).unwrap()[0])
+  let r: Result[(slice_u8, i32), string] = Err("none")
+  print(r.unwrap_or((slice_u8(0, 7), 1)).0.len)
+  let a = Part.Bytes(slice_u8(0, 4), view_i32(8))
+  print(a == Part.Bytes(slice_u8(0, 4), view_i32(8)))
+  print(a == Part.Bytes(slice_u8(0, 3), view_i32(8)))
+  print(a == Part.Bytes(slice_u8(0, 4), view_i32(4)))
+  for p in [a, Part.Words(big.slice_i32(0, 6)), Part.Text("t")]
+    match p
+      Bytes(s, _) => print(s.len)
+      Words(s) => print(s.len)
+      Text(s) => print(s)
