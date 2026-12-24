@@ -2492,3 +2492,77 @@ fn main()
 === 2:9: mod expects matching numbers, got f64 and i32. Write 2.0
 fn main()
   print(mod(-1.5, 2))
+=== 5:5: a pattern names each value once
+struct P
+  x, y: i32
+fn main()
+  match P(1, 2)
+    P(a, a) => print(a)
+=== 2:12: .2 sets the digits after the point of a number, not string
+fn main()
+  print("\{"abc":.2}")
+=== 2:12: .0 sets the digits after the point of a number, not string
+fn main()
+  print("\{"abc":.0}")
+=== 2:12: .1 sets the digits after the point of a number, not bool
+fn main()
+  print("\{true:.1}")
+=== 2:3: this match gives a value, so it needs a `_ =>` arm for the cases the others miss
+fn f(n: i32, b: bool) -> i32
+  match (n, b)
+    (..0, _) => 1
+    (0..5, true) => 2
+    (5.., _) => 3
+=== 2:3: this match gives a value, so it needs a `_ =>` arm for the cases the others miss
+fn f(n: i32, b: bool) -> i32
+  match (n, b)
+    (..0, _) => 1
+    (0..5, true) => 2
+    (0..4, false) => 4
+    (5.., _) => 3
+=== 6:15: 'a.N' is private
+module a
+  const N = 1
+  pub fn x() -> i32 => N
+module b
+  pub const N = 2
+from a import N
+fn main()
+  print(N)
+=== 3:15: 'N' is already a name in this module
+module b
+  pub const N = 2
+from b import N
+const N = 3
+fn main()
+  print(N)
+=== 6:15: 'go' is already a name in this module
+module b
+  pub fn go() -> i32 => 2
+module c
+  pub fn go() -> i32 => 3
+from b import go
+from c import go
+fn main()
+  print(go())
+=== 7:3: this match gives a value, so it needs a `_ =>` arm for the cases the others miss
+fn f(xs: i32[]) -> i32
+  match xs
+    [] => 0
+    [a] => a
+    [a, .., b] => a + b
+fn g(xs: i32[]) -> i32
+  match xs
+    [] => 0
+    [a, b, ..] => a + b
+fn main()
+  print(f([1, 2]))
+=== 3:14: expected an Option or a nullable value for this let to test, got i32
+fn main()
+  let n = 3
+  if let m = n
+    print(m)
+=== 3:44: lane must be an integer literal from 0 to 3
+memory 1
+fn main()
+  print(i32x4_extract_lane(i32x4_splat(1), 4))
