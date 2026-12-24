@@ -756,9 +756,6 @@ fn Env.target_of(self, expr: Node) -> Target
   err("expected a function or method name", callee.span)
   Target.Closure(Type.Void)
 
-fn integer_binary(op: string) -> bool
-  op in ["+", "-", "*", "/", "%", "&", "|", "^", "<<", ">>", ">>>"]
-
 fn comparison(op: string) -> bool => op in ["==", "!=", "<", ">", "<=", ">="]
 
 pub struct Sides
@@ -767,10 +764,6 @@ pub struct Sides
 
 # A literal with values in it, whose types can be told from outside.
 fn composite(n: Node) -> bool => n.kind in [K.TupleLit, K.StructNew] or (n.kind not in [K.IntLit, K.FloatLit, K.Unary] and bends(n))
-
-# Whether an expression is made of number literals alone, so that what stands
-# beside it says its type.
-fn only_literals(e: Node) -> bool => is_plain_literal(e) or e.kind == K.Binary and integer_binary(e.op) and only_literals(e.left()) and only_literals(e.right())
 
 pub fn Env.binary_types(self, expr: Node, expected: Type?) -> Sides
   # An integer literal takes its type from the other operand, or from the

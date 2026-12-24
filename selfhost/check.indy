@@ -135,6 +135,13 @@ pub fn is_plain_literal(a: Node) -> bool
     return true
   a.kind == K.Unary and a.op == "-" and (a.expr().kind == K.IntLit or a.expr().kind == K.FloatLit)
 
+pub fn integer_binary(op: string) -> bool
+  op in ["+", "-", "*", "/", "%", "&", "|", "^", "<<", ">>", ">>>"]
+
+# Whether an expression is made of number literals alone, so that what stands
+# beside it says its type.
+pub fn only_literals(e: Node) -> bool => is_plain_literal(e) or e.kind == K.Binary and integer_binary(e.op) and only_literals(e.left()) and only_literals(e.right())
+
 # Pair(first: 1, second: "x"): the Pair[i32, string] it makes.
 pub fn Env.struct_instance(self, def: StructInfo, expr: Node, expected: Type?) -> Type
   let ctx = self.ctx

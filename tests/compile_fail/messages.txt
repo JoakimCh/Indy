@@ -2121,3 +2121,11 @@ fn main()
 fn main()
   let f = fn(a: i32 = 3) => a
   print(f())
+=== 3:19: this whole number is an i32, and the function works on f64: write 0.0
+fn main()
+  let xs: List[f64] = [1.0, 2.0]
+  print(xs.reduce(0, fn(s, x) => s + x))
+=== 3:19: this whole number is an i32, and the function works on f64: write -1.0
+fn main()
+  let xs: List[f64] = [1.0, 2.0]
+  print(xs.reduce(-1, fn(s, x) => max(s, x)))

@@ -1822,7 +1822,7 @@ fn main()
   print(largest[u32]([1, 4000000000]))   # 4000000000
 ```
 
-Indy works out `T` from the arguments, and from the type the result goes into. When it cannot, write the types yourself: `largest[u32](...)`. A plain whole number like `200` takes the type the other values settle on, so for `fn bigger[T](a: T, b: T) -> T` with `n: i64`, `bigger(n, 200)` uses `i64`. A string and a `string?` make `T` a `string?`.
+Indy works out `T` from the arguments, and from the type the result goes into. When it cannot, write the types yourself: `largest[u32](...)`. A plain whole number like `200` takes the type the other values settle on, so for `fn bigger[T](a: T, b: T) -> T` with `n: i64`, `bigger(n, 200)` uses `i64`. Where nothing else says it, the number has the type the result goes into, or else the one that a function given beside it works with: with an `xs` of `i64`, `xs.reduce(0, max)` starts from an `i64`. A string and a `string?` make `T` a `string?`.
 
 A struct can have type parameters too, and so can its methods. A method can also have type parameters of its own, after its name: `fn List[T].map[U](self, f: fn(T) -> U) -> List[U]`. The names in front of the dot are the method's own: `fn Stack[E].peek(self) -> E` is the same as writing it with `T`. A method of a struct without type parameters can have its own too. A parser can keep its first error and give back `null` as whatever its caller returns:
 

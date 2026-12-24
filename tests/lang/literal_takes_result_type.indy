@@ -1,0 +1,25 @@
+# A number literal given to a generic function takes its type from where the
+# result goes, or else from what the function given with it can work with.
+fn id[T](x: T) -> T => x
+fn pair[T](a, b: T) -> T => b
+fn f() -> i64 => id(5)
+fn main()
+  let longs: List[i64] = [1, 2], bits: List[u32] = [1, 2], halves: List[f32] = [1.5, 2.5]
+  print(longs.reduce(0, fn(s, x) => s + x) + longs[0])
+  print(longs.reduce(0, fn(s, x) => max(s, x)))
+  print(longs.reduce(0, max) + longs.reduce(5, pair))
+  print(bits.reduce(0, fn(s, x) => s * 31 + x) + bits[0])
+  print(bits.reduce(0, fn(count, _) => count + 1) + bits.len)
+  print(halves.reduce(0.0, fn(s, x) => s + x) + halves[0])
+  let product: i64 = (1..=20).reduce(1, fn(s, x) => s * i64(x))
+  print(product)
+  let n: i64 = id(5)
+  let m: f32 = id(1.5)
+  let o: i64? = id(5)
+  let p: u64 = pair(1, 18446744073709551615)
+  print("\{n} \{m} \{o} \{p} \{f()}")
+  print(max(1, 2) + n)
+  print(max(1, if n > 3 then n else 2))
+  print(clamp(7, 2, if n > 3 then n else 2))
+  let w: u32 = 9
+  print(min(1 + 2, if n > 3 then w else 2))

@@ -5,9 +5,9 @@
 # hand-written code.
 import ast
 from ast import Span
-from types import Type, type_name, values_only, type_key, type_equals, unwrap_nullable
+from types import Type, is_int, is_float, type_name, values_only, type_key, type_equals, unwrap_nullable
 from builtins import FuncInfo, ParamInfo
-from node import Node, K, bends
+from node import Node, K, bends, clone_tree
 from ctx import Ctx, FnNode, Partly, err, attempt, rethrow
 from tables import endless, shortened
 from check import option_arg, check_bounds
@@ -52,6 +52,10 @@ pub fn infer_type_args(template: Template, args: List[Node], type_args: List[ast
   for i, arg in args
     if arg.kind == K.FloatLit and i + offset < formal.len and formal[i + offset] is Func
       dot_number_lambda(arg)
+  # let n: i64 = xs.reduce(0, f): what the call gives is what the 0 is.
+  let result: Type? = if let e = expected then option_arg(e, ctx) ?? e else null
+  # The parameters that only a number literal has said something of.
+  let by_literal = Map[string, Node]()
   # Plain literals go last: max_of(big, 0) takes T from big, and in
   # pick(list, [1]) the [1] is a List too. After those
   # come null and [], which say nothing of T: pick(null, 3).
@@ -64,7 +68,11 @@ pub fn infer_type_args(template: Template, args: List[Node], type_args: List[ast
       let turn = if says_nothing(arg) then 2 elif is_literal(arg) or bends(arg) then 1 else 0
       if turn != pass or arg.kind in [K.MutArg, K.Lambda] or arg.generic_value or arg.kind == K.Missing
         continue
-      let hint = if pass > 0 then u.substitute(p) else null
+      mut hint = if pass > 0 then u.substitute(p) else null
+      if hint == null and pass == 1 and is_literal(arg) and let Named(name, _, _) = p and name in params
+        by_literal[name] = arg
+        if let r = template.ret and ast.type_text(r) == name
+          hint = result
       u.unify(p, arg_type(i, hint), false)
   mut gives_nothing = false
   # Lambdas after that: their parameters' types come from what is known by
@@ -84,6 +92,8 @@ pub fn infer_type_args(template: Template, args: List[Node], type_args: List[ast
     if arg.kind != K.Lambda and not arg.generic_value
       continue
     let node = if let Nullable(inner, _) = p then inner else p
+    if by_literal.len > 0
+      settle_literals(u, by_literal, args, i, node, arg_type)
     mut hint: Type? = null
     if let Func(fps, fret, _) = node
       let types = List[Type]()
@@ -125,6 +135,37 @@ pub fn infer_type_args(template: Template, args: List[Node], type_args: List[ast
       err("\{label} works with what the function gives, and this one gives nothing; .each(f) calls it for each value", span)
     err("cannot tell what \{missing.join(" and ")} \{if missing.len == 1 then "is" else "are"} in this call to \{label}; write \{label}[\{params.join(", ")}](...) with types", span)
   bindings
+
+# xs.reduce(0, fn(sum, x) => sum + x) with i64s in xs: the 0 is an i32 only
+# if the function can work with that, or else what xs holds. args[i] is the
+# function, and node the type its parameter is written with.
+fn settle_literals(u: Unifier, by_literal: Map[string, Node], args: List[Node], i: i32, node: ast.Type, arg_type: fn(i32, Type?) -> Type)
+  let Func(fps, fret, _) = node else return
+  let given = args[i]
+  let works = fn() -> bool
+    let types = List[Type]()
+    for n in fps
+      types.push(u.substitute(n) ?? return false)
+    let ret = if let r = fret then u.substitute(r) ?? Type.Infer else Type.Void
+    args[i] = clone_tree(given)
+    let ok = attempt(fn() => arg_type(i, Type.Func(types, ret))) is Ok
+    args[i] = given
+    ok
+  for name, literal in by_literal
+    let now = u.bindings.find(name) else continue
+    for n in fps
+      let other = u.substitute(n) else continue
+      let whole = not literal_is_float(literal), fits = if whole then is_int(other) else other == Type.F32
+      if type_equals(other, now) or not fits and not (whole and is_float(other)) or works()
+        continue
+      u.bindings[name] = other
+      if works()
+        if fits
+          return
+        err("this whole number is an i32, and the function works on \{type_name(other)}: write \{if literal.kind == K.Unary then "-\{literal.expr().raw}" else "\{literal.raw}"}.0", literal.span)
+      u.bindings[name] = now
+
+fn literal_is_float(e: Node) -> bool => e.kind == K.FloatLit or e.kind == K.Unary and e.expr().kind == K.FloatLit
 
 fn says_nothing(a: Node) -> bool => a.kind == K.NullLit or (a.kind == K.Ident and a.name == "None") or (a.kind == K.ArrayLit and a.list.len == 0)
 

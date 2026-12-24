@@ -9,7 +9,7 @@ from builtins import FuncInfo, ParamInfo
 from analyze import is_assignable
 from node import Node, K, make, shallow_copy, bends
 from ctx import *
-from check import value_hint, std_variant_owner, option_arg, enum_of, can_stringify, template_name, no_variant
+from check import only_literals, value_hint, std_variant_owner, option_arg, enum_of, can_stringify, template_name, no_variant
 from node import ErrorConversion
 from rewrite import become, call, ident
 
@@ -1127,8 +1127,11 @@ pub fn Env.int_op_types(self, expr: Node, f: FuncInfo, expected: Type?) -> IntOp
   if not accepts(f, width)
     err("\{name} expects \{what}, got \{type_name(width)}", values[0].span)
   let rotates = if let op = f.int_op then op.op in ["rotl", "rotr"] else false
+  # In max(1, if c then a else b), a and b say what the 1 is.
+  mut literal = only_literals(values[0])
   for value in values[1..]
-    let other = if rotates then self.count_type(value, width) else self.type_of(value, width)
+    let other = if rotates then self.count_type(value, width) else self.type_of(value, if literal then context else width)
+    literal = literal and only_literals(value)
     if rotates and let count = as_count(value, other, width)
       expr.list[1] = count
       break
