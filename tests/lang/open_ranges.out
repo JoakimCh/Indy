@@ -1,0 +1,27 @@
+-2147483648: negative, any
+-1: negative, any
+0: zero, any
+1: small and odd, any
+2: small and even, any
+9: small and odd, any
+10: big, any
+2147483647: big, any
+before letter after
+least
+negative
+negative
+not negative
+not negative
+1
+2
+2
+3
+3
+none some some
+1234
+empty, starts negative, ends negative, neither
+ten or more
+abc is first
+[abc, de]
+[abc]
+-2147483648 -1742810335

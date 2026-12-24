@@ -1,0 +1,66 @@
+# Range patterns without a start or an end, ranges up to the ends of each
+# whole number type, and matches that need no _ as their ranges take all.
+const LOW = 'a', HIGH = 'z'
+const NEGATED = f64(-(-2147483648)), POWER = i64(-(31 ** 7))
+
+fn sign(n: i32) -> string => match n
+  0 => "zero"
+  ..0 => "negative"
+  1..=9 if n % 2 == 0 => "small and even"
+  1..10 => "small and odd"
+  10.. => "big"
+
+fn letter(c: i32) -> string => match c
+  ..LOW => "before"
+  LOW..=HIGH => "letter"
+  _ => "after"
+
+fn wide(n: i64) -> string => match n
+  -9223372036854775807..0 => "negative"
+  0..=9223372036854775807 => "not negative"
+  _ => "least"
+
+fn unsigned(n: u64) -> i32 => match n
+  ..5 => 1
+  5..=9223372036854775807 => 2
+  9223372036854775808.. => 3
+
+fn small(n: u32) -> string => match n
+  0 => "none"
+  1..=4294967295 => "some"
+
+fn every(n: i32) -> string => match n
+  -2147483648..=2147483647 => "any"
+
+fn quadrant(x, y: i32) -> i32 => match (x, y)
+  (0.., 0..) => 1
+  (..0, 0..) => 2
+  (..0, ..0) => 3
+  (0.., ..0) => 4
+
+fn ends(xs: List[i32]) -> string => match xs
+  [] => "empty"
+  [..0, ..] => "starts negative"
+  [.., ..0] => "ends negative"
+  [0.., ..] => "neither"
+
+fn main()
+  for n in [i32.MIN, -1, 0, 1, 2, 9, 10, i32.MAX]
+    print("\{n}: \{sign(n)}, \{every(n)}")
+  print("\{letter('A')} \{letter('q')} \{letter('~')}")
+  for n in [i64.MIN, i64.MIN + 1, -1, 0, i64.MAX]
+    print(wide(n))
+  for n in [u64(4), u64(5), 9223372036854775807, 9223372036854775808, u64.MAX]
+    print(unsigned(n))
+  print("\{small(0)} \{small(1)} \{small(u32.MAX)}")
+  print("\{quadrant(1, 1)}\{quadrant(-1, 1)}\{quadrant(-1, -1)}\{quadrant(1, -1)}")
+  print("\{ends([])}, \{ends([-1])}, \{ends([1, -1])}, \{ends([1, 1])}")
+  let maybe: i32? = 12
+  if let 10.. = maybe
+    print("ten or more")
+  let words = ["abc", "de", ""].to_list()
+  if let "abc" = words.first()
+    print("abc is first")
+  while let..3 = words.try_pop().map(.len)
+    print(words)
+  print("\{NEGATED} \{POWER}")

@@ -364,7 +364,7 @@ fn Scopes.pattern(self, p: Pattern, mark: i32)
     Bind(name, s), IfLet(name, s) => self.bind_or_join(name, s, mark)
     Let(q) => self.pattern(q, mark)
     Is(name, _) => self.see(name)
-    Between(lo, hi, _, _)
+    Range(lo, hi, _, _)
       self.range_end(lo)
       self.range_end(hi)
     Variant(name, bindings, sub, s)
@@ -383,8 +383,8 @@ fn Scopes.pattern(self, p: Pattern, mark: i32)
     _ => return
 
 # An end of a range is a number or a const, and names nothing.
-fn Scopes.range_end(self, p: Pattern)
-  if let Variant(name, _, _, _) = p
+fn Scopes.range_end(self, p: Pattern?)
+  if let q = p and let Variant(name, _, _, _) = q
     self.see(name)
 
 fn Scopes.bind_or_join(self, name: string, s: Span, mark: i32, role: Role = Role.Part)

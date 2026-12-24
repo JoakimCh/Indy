@@ -317,11 +317,12 @@ fn Folder.conversion(self, callee: Expr, args: List[Expr], span: Span) -> Folded
   let t = target ?? Type.I32
   if args.len != 1
     return self.fail("\{name}(...) takes one value", span)
-  # A literal is read at the target type, or at 64 bits for a float; any
+  # A literal is read at the target type, or at 64 bits for a float, and so
+  # is one with a sign; anything more is worked out as its own type. Any
   # sign that a u32 or u64 cannot have, u32(-1), gives its bits.
   let want: Type? = match args[0]
     Int(_, _, _) => if is_int(t) then t else Type.I64
-    Unary(_, _, _) => if is_wide(t) or is_float(t) then Type.I64 else null
+    Unary(_, Int(_, _, _), _) => if is_wide(t) or is_float(t) then Type.I64 else null
     _ => null
   let a = self.evaluate(args[0], want, false)
   if self.failed()

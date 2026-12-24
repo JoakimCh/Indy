@@ -9,7 +9,7 @@ from ctx import Ctx, Env, err
 from tables import StructInfo, FieldInfo, VariantInfo
 from check import hash_method, find_method
 from builtins import FuncInfo
-from check_match import is_catch_all, item_type, lets_of, pattern_names, plain_struct, split_last, typed_names
+from check_match import bounds_of, is_catch_all, item_type, lets_of, pattern_names, plain_struct, split_last, typed_names
 from rewrite import int_lit, member
 from state import St, Tools
 from emit_expr import *
@@ -60,7 +60,7 @@ pub fn jump_table(arms: List[Node], subject: Type, ctx: Ctx) -> JumpPlan?
       elif not is_enum and p.kind == K.PInt
         values.push(i64(i32(p.raw)))
       elif not is_enum and p.kind == K.PRange
-        let hi = p.raw2 - (if p.flag then 0 else 1)
+        let hi = p.raw2
         if hi - p.raw > 256
           return null
         mut v = p.raw
@@ -156,16 +156,23 @@ pub fn emit_pattern_test(p: Node, tmp: i32, subject: Type, st: St)
       body.push(pattern_literal(subject, p.raw))
       body.op("\{kind}.eq")
     PRange
-      # lo <= x < hi as one unsigned comparison: (x - lo) < (hi - lo).
-      let width = p.raw2 - p.raw + (if p.flag then 1 else 0)
-      if width <= 0
+      let (least, most) = bounds_of(subject)
+      let sign = if is_unsigned(subject) then "u" else "s"
+      if p.raw == 1 and p.raw2 == 0
         body.i32(0)
-        return
-      body.get(tmp)
-      body.push(pattern_literal(subject, p.raw))
-      body.op("\{kind}.sub")
-      body.push(pattern_literal(subject, width))
-      body.op("\{kind}.lt_u")
+      elif p.raw == least and p.raw2 == most
+        body.i32(1)
+      elif p.raw == least or p.raw2 == most
+        body.get(tmp)
+        body.push(pattern_literal(subject, if p.raw == least then p.raw2 else p.raw))
+        body.op("\{kind}.\{if p.raw == least then "le" else "ge"}_\{sign}")
+      else
+        # lo <= x <= hi as one unsigned comparison: (x - lo) < (hi - lo + 1).
+        body.get(tmp)
+        body.push(pattern_literal(subject, p.raw))
+        body.op("\{kind}.sub")
+        body.push(pattern_literal(subject, p.raw2 - p.raw + 1))
+        body.op("\{kind}.lt_u")
     PBool
       body.get(tmp)
       if not p.flag

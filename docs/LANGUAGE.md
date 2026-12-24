@@ -1013,6 +1013,7 @@ You can match an integer, a `bool`, a `string`, an enum (see [Enums](#enums)), a
 |---|---|
 | `0`, `-1`, `0xff` | that number |
 | `4..10`, `1..=9` | a range: `..` leaves out the end, `..=` includes it |
+| `..0`, `10..` | all numbers below `0`, and `10` or more |
 | `true`, `false` | that `bool` |
 | `"stop"` | that string |
 | `a, b, c` | any of them |
@@ -1112,7 +1113,7 @@ let price = match item
   Gift => 0
 ```
 
-A match that gives a value must cover every case, so it needs a `_` arm, or both `true` and `false` for a `bool`, or every variant of an enum; for a tuple, every combination of its values' cases; for a list, every length, as `[]` and `[first, ..rest]` do. A match used as a statement may skip cases; then nothing happens when no arm fits. On an enum the compiler [warns](#warnings) of the variants it skips, so that one added later is not forgotten: end with `_ => pass` to say the rest need nothing.
+A match that gives a value must cover every case, so it needs a `_` arm, or ranges that take every number (`..0`, `0` and `1..`), or both `true` and `false` for a `bool`, or every variant of an enum; for a tuple, every combination of its values' cases; for a list, every length, as `[]` and `[first, ..rest]` do. A match used as a statement may skip cases; then nothing happens when no arm fits. On an enum the compiler [warns](#warnings) of the variants it skips, so that one added later is not forgotten: end with `_ => pass` to say the rest need nothing.
 
 An arm can leave instead of giving a value, with `return`, `break`, `continue` or `panic(...)`. So can a branch of an `if` that gives a value, and the right side of `??`:
 

@@ -66,10 +66,10 @@ pub enum Pattern
   Wildcard
   Bool(value: bool)
   Str(value: string)
-  Int(value: i64)
-  Range(lo: i64, hi: i64, inclusive: bool)
-  # A range with an end that is a const's name.
-  Between(lo, hi: Pattern, inclusive: bool, span: Span)
+  # -5 is negative with the magnitude 5; written is "x" for bits in hex.
+  Int(magnitude: i64, written: string, negative: bool, span: Span)
+  # Each end is a number or a const's name, or null where it is left open.
+  Range(lo, hi: Pattern?, inclusive: bool, span: Span)
   Tuple(elements: List[Pattern], span: Span)
   # [a, 0, ..rest, z]: rest_at is how many patterns stand before the `..`, or
   # -1 without one; rest is its name, or "".

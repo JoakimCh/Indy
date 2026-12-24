@@ -62,6 +62,9 @@ fn when_there(p: Node, subject: Type, ctx: Ctx) -> Node
   let fits = match p.kind
     PTuple => inner is Tuple
     PList => item_type(inner, ctx) != null
+    PInt, PRange => is_int(inner)
+    PString => inner == Type.Str
+    PBool => inner == Type.Bool
     PVariant
       let name = split_last(p.name).1
       if let s = plain_struct(inner, ctx)
@@ -127,6 +130,7 @@ fn warn_of_dead_arms(node: Node, subject: Type, ctx: Ctx)
   let arms = node.list
   let end = first_dead_arm(arms, subject, ctx)
   let taken = Set[string]()
+  let ranges = List[Node]()
   for i, arm in arms
     if i == end
       # if let (a, b) = t: the arm for the rest is not one anyone wrote.
@@ -137,10 +141,49 @@ fn warn_of_dead_arms(node: Node, subject: Type, ctx: Ctx)
       return
     for p in arm.list
       let key = pattern_key(p)
-      if key.len > 0 and taken.has(key)
+      if key.len > 0 and taken.has(key) or p.kind in [K.PInt, K.PRange] and ranges.len > 0 and are_taken(p, ranges, subject)
         ctx.warn("this pattern is never reached: an arm before it takes the same values", span_or(p.span, arm.span))
       if key.len > 0 and arm.a == null and p.list2.all(fn(x) => bare(x))
         taken.add(key)
+      if p.kind == K.PRange and arm.a == null
+        ranges.push(p)
+
+# Whether the ranges take every number that p does.
+fn are_taken(p: Node, ranges: List[Node], t: Type) -> bool
+  let last = if p.kind == K.PRange then p.raw2 else p.raw
+  if goes_before(last, p.raw, t)
+    return false
+  let gap = first_missed(p.raw, last, ranges, t)
+  gap == null
+
+# The first number from lo to hi that none of the number patterns takes.
+fn first_missed(lo, hi: i64, patterns: List[Node], t: Type) -> i64?
+  mut at = lo
+  while true
+    mut last: i64? = null
+    for p in patterns
+      let end = if p.kind == K.PRange then p.raw2 else p.raw
+      if not goes_before(at, p.raw, t) and not goes_before(end, at, t) and not goes_before(end, last ?? end, t)
+        last = end
+    let end = last else return at
+    if not goes_before(end, hi, t)
+      return null
+    at = end + 1
+
+# "" or a number that the arms of a match on numbers miss.
+pub fn missed_number(arms: List[Node], subject: Type) -> string
+  let all = List[Node]()
+  for arm in arms
+    if arm.a == null
+      all.extend(arm.list.filter(fn(p) => p.kind in [K.PInt, K.PRange]))
+  if not is_int(subject) or all.all(fn(p) => p.kind == K.PInt)
+    return ""
+  let (least, most) = bounds_of(subject)
+  let missed = first_missed(least, most, all, subject) else return ""
+  # The one next to a number the program names says more than the least one.
+  let ends = all.filter(fn(p) => p.kind == K.PRange and goes_before(p.raw2, most, subject)).map(fn(p) => p.raw2 + 1)
+  let near = if missed == least then ends.find(fn(n) => first_missed(n, n, all, subject) != null) ?? missed else missed
+  if is_unsigned(subject) then "\{u64(near)}" else "\{near}"
 
 # The first arm after arms that leave nothing, or -1. More arms never leave
 # more, so one look at all but the last says whether there is one, and a
@@ -203,24 +246,70 @@ fn Env.check_guard(self, guard: Node) -> bool
 fn pattern_fail(what: string, p: Node, subject: Type, span: Span)
   err("a \{what} pattern cannot match \{type_name(subject)}", span_or(p.span, span))
 
+# What op holds once a number or range pattern has its value in raw (and
+# raw2), as the subject's type has it.
+const SETTLED = "settled"
+
+fn settle_number(p: Node, subject: Type, span: Span)
+  if p.op == SETTLED
+    return
+  if p.flag and is_unsigned(subject) and p.raw != 0
+    err("-\{u64(p.raw)} cannot be a \{type_name(subject)}, which has no negative values", span)
+  let misfit = literal_misfit(p.raw, p.op, subject, p.flag)
+  if misfit.len > 0
+    err(misfit, span)
+  hold_number(p, if p.flag then 0 - p.raw else p.raw, subject)
+
+fn hold_number(p: Node, value: i64, t: Type)
+  p.kind = K.PInt
+  p.raw = if is_wide(t) then value elif is_unsigned(t) then i64(u32(value)) else i64(i32(value))
+  p.op = SETTLED
+
+# A range pattern's first and last value, the type's own where it is open.
+# An empty one has its last before its first.
+fn settle_range(p: Node, subject: Type, ctx: Ctx, span: Span)
+  if p.op == SETTLED
+    return
+  let (least, most) = bounds_of(subject)
+  let lo = if p.list[0].kind == K.PInt then p.list[0].raw else least
+  let hi = if p.list[1].kind == K.PInt then p.list[1].raw else most
+  let open = p.list[1].kind != K.PInt
+  if goes_before(hi, lo, subject) or (hi == lo and not p.flag and not open)
+    ctx.warn("this range is empty, so nothing fits it", span)
+    p.raw = 1
+    p.raw2 = 0
+  else
+    p.raw = lo
+    p.raw2 = if p.flag or open then hi else hi - 1
+  p.flag = true
+  p.op = SETTLED
+  p.list.clear()
+
+# The least and the most a whole number type holds.
+pub fn bounds_of(t: Type) -> (i64, i64)
+  if is_wide(t)
+    return if is_unsigned(t) then (0, -1) else (i64.MIN, i64.MAX)
+  if is_unsigned(t) then (0, i64(u32.MAX)) else (i64(i32.MIN), i64(i32.MAX))
+
+# a < b, for values of t.
+fn goes_before(a, b: i64, t: Type) -> bool
+  if is_wide(t) and is_unsigned(t) then u64(a) < u64(b) else a < b
+
 fn check_pattern(p: Node, subject: Type, ctx: Ctx, span: Span)
   match p.kind
     PWildcard, PBind, Missing => return
     PInt
       if not is_int(subject)
         pattern_fail("number", p, subject, span)
+      settle_number(p, subject, span_or(p.span, span))
     PRange
       if not is_int(subject)
         pattern_fail("range", p, subject, span)
-      for i, end in p.list
+      for end in p.list
         check_pattern(end, subject, ctx, span_or(p.span, span))
-        if end.kind != K.PInt
+        if end.kind not in [K.PInt, K.Missing]
           err("a range goes from one number to another; '\{end.name}' is not a const", span_or(end.span, span))
-        if i == 0
-          p.raw = end.raw
-        else
-          p.raw2 = end.raw
-      p.list.clear()
+      settle_range(p, subject, ctx, span_or(p.span, span))
     PBool
       if subject != Type.Bool
         pattern_fail("true/false", p, subject, span)
@@ -341,12 +430,8 @@ fn takes_const(p: Node, subject: Type, ctx: Ctx, span: Span) -> bool
   if not type_equals(c.ty, subject)
     err("'\{p.name}' is \{type_name(c.ty)}, and this matches \{type_name(subject)}", at)
   match c.init
-    Int(value, _, _)
-      p.kind = K.PInt
-      p.raw = value
-    Unary("-", Int(value, _, _), _)
-      p.kind = K.PInt
-      p.raw = 0 - value
+    Int(value, _, _) => hold_number(p, value, subject)
+    Unary("-", Int(value, _, _), _) => hold_number(p, 0 - value, subject)
     Bool(value, _)
       p.kind = K.PBool
       p.flag = value
@@ -629,6 +714,8 @@ fn covers(rows: List[List[Node]], types: List[Type], ctx: Ctx) -> bool
       if not covers(kept, [..[element].repeat(len), ..rest], ctx)
         return false
     return true
+  if is_int(t) and rows.any(fn(row) => row[0].kind == K.PRange)
+    return covers_numbers(rows, t, rest, ctx)
   let named = rows.any(fn(row) => row[0].kind == K.PVariant or row[0].kind == K.PBool)
   if not named
     return covers(catch_all_rows(rows), rest, ctx)
@@ -667,6 +754,37 @@ fn covers(rows: List[List[Node]], types: List[Type], ctx: Ctx) -> bool
     if not covers(specialized, all, ctx)
       return false
   true
+
+# covers, where the first type is a whole number: its values fall into
+# stretches that all fit the same rows.
+fn covers_numbers(rows: List[List[Node]], t: Type, rest: List[Type], ctx: Ctx) -> bool
+  let (least, most) = bounds_of(t)
+  mut at = least
+  while true
+    # The rows that at fits, and the last value that fits the same.
+    mut last = most
+    let kept = List[List[Node]]()
+    for row in rows
+      let p = row[0]
+      if bare(p)
+        kept.push(rest_of(row))
+        continue
+      let lo = p.raw
+      let hi = if p.kind == K.PRange then p.raw2 else p.raw
+      if goes_before(hi, at, t) or goes_before(hi, lo, t)
+        continue
+      if goes_before(at, lo, t)
+        if goes_before(lo - 1, last, t)
+          last = lo - 1
+        continue
+      kept.push(rest_of(row))
+      if goes_before(hi, last, t)
+        last = hi
+    if not covers(kept, rest, ctx)
+      return false
+    if last == most
+      return true
+    at = last + 1
 
 # ---- branches ----
 

@@ -30,6 +30,7 @@ const SUITES = [
   ["fuzz_focus", "scripts/test_fuzz.mjs", "--seeds", "40", "--jobs", "1", "--focus", "panics,slices,shared,tables"],
   ["struct_fuzz", "scripts/test_struct_fuzz.mjs"],
   ["null_fuzz", "scripts/test_null_fuzz.mjs"],
+  ["match_fuzz", "scripts/test_match_fuzz.mjs"],
   ["effects_fuzz", "scripts/test_effects_fuzz.mjs", "--jobs", "1"],
   ["boundary_fuzz", "scripts/test_boundary_fuzz.mjs"],
   ["types_fuzz", "scripts/test_types_fuzz.mjs"],

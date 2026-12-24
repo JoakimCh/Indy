@@ -1382,25 +1382,29 @@ fn Parser.parse_pattern(self) -> Pattern?
   self.depth -= 1
   p
 
-fn Parser.pattern_number(self) -> i64?
-  mut sign: i64 = 1
-  if self.at(Kind.MINUS)
+fn Parser.pattern_number(self) -> Pattern?
+  let start = self.pos
+  let negative = self.at(Kind.MINUS)
+  if negative
     self.advance()
-    sign = -1
   let n = self.expect(Kind.INT, "expected a match pattern: a number, a range, true, false, a string, [a, b], or _")?
-  sign * self.t.value[n]
+  Pattern.Int(self.t.value[n], self.t.written(n), negative, self.span(start))
 
-# A range from lo, once at its `..`. An end can be a const's name.
-fn Parser.parse_range_pattern(self, lo: Pattern, at: i32) -> Pattern?
+# A range from lo, once at its `..`: 1..9, 1..=9, ..0 and 10.. An end can be
+# a const's name.
+fn Parser.parse_range_pattern(self, lo: Pattern?, at: i32) -> Pattern?
   let inclusive = self.kind(self.advance()) == Kind.DOTDOTEQ
-  if not self.at(Kind.IDENT)
-    let hi = self.pattern_number()?
-    if let Int(first) = lo
-      return Pattern.Range(first, hi, inclusive)
-    return Pattern.Between(lo, Pattern.Int(hi), inclusive, self.span(at))
   let name = self.pos
-  let path = self.parse_path()?
-  Pattern.Between(lo, Pattern.Variant(path, null, null, self.span(name)), inclusive, self.span(at))
+  if self.at(Kind.IDENT) and not self.at_word("then")
+    let path = self.parse_path()?
+    return Pattern.Range(lo, Pattern.Variant(path, null, null, self.span(name)), inclusive, self.span(at))
+  if self.at(Kind.INT) or self.at(Kind.MINUS)
+    return Pattern.Range(lo, self.pattern_number()?, inclusive, self.span(at))
+  if inclusive
+    return self.fail_at("..= includes the end of the range, so it needs one; a range without an end is 10..", at)
+  if lo == null
+    return self.fail_at("a range has an end or a start: ..0 or 10..; _ matches anything", at)
+  Pattern.Range(lo, null, false, self.span(at))
 
 # A name, or a module's: m.LIMIT.
 fn Parser.parse_path(self) -> string?
@@ -1430,7 +1434,7 @@ fn Parser.parse_list_pattern(self) -> Pattern?
   # Where the name of the rest is, for editors.
   mut at = self.span(start)
   while not self.at(Kind.RBRACK)
-    if self.at(Kind.DOTDOT)
+    if self.at(Kind.DOTDOT) and self.kind(self.pos + 1) not in [Kind.INT, Kind.MINUS]
       if rest_at >= 0
         return self.fail_at("a list pattern has one ..: what is between two would be a guess", self.pos)
       at = self.span(self.advance())
@@ -1469,8 +1473,10 @@ fn Parser.parse_pattern_here(self) -> Pattern?
   if kind in [Kind.INT, Kind.MINUS]
     let lo = self.pattern_number()?
     if self.at(Kind.DOTDOT) or self.at(Kind.DOTDOTEQ)
-      return self.parse_range_pattern(Pattern.Int(lo), k)
-    return Pattern.Int(lo)
+      return self.parse_range_pattern(lo, k)
+    return lo
+  if kind in [Kind.DOTDOT, Kind.DOTDOTEQ]
+    return self.parse_range_pattern(null, k)
   if kind == Kind.LPAREN
     # (x, 0): a tuple, each value against a pattern of its own; a name binds one.
     let start = self.advance()

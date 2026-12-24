@@ -1032,7 +1032,8 @@ fn Env.check_expression(self, expr: Node, expected: Type?) -> Type
         let missing = left_out(expr.list, subject, ctx)
         if missing.len > 0
           err("this match gives a value, but has no arm for \{first_few(missing)}; add one, or `_ =>` for the rest", expr.span)
-        err("this match gives a value, so it needs a `_ =>` arm for the cases the others miss", expr.span)
+        let number = missed_number(expr.list, subject)
+        err("this match gives a value, so it needs a `_ =>` arm for the cases the others miss\{if number.len > 0 then ", such as \{number}" else ""}", expr.span)
       return t
     _ => err("cannot type \{expr.kind}", expr.span)
   Type.Void

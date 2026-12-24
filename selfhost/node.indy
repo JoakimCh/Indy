@@ -541,6 +541,8 @@ fn arm_nodes(arms: List[Arm], kind: K) -> List[Node]
     out.push(n)
   out
 
+fn range_end(p: Pattern?) -> Node => if let q = p then pattern_node(q) else make(K.Missing, 0)
+
 pub fn pattern_node(p: Pattern) -> Node
   match p
     Wildcard => return make(K.PWildcard, 0)
@@ -552,18 +554,14 @@ pub fn pattern_node(p: Pattern) -> Node
       let n = make(K.PString, 0)
       n.text = value
       return n
-    Int(value)
-      let n = make(K.PInt, 0)
-      n.raw = value
+    Int(magnitude, written, negative, s)
+      let n = make(K.PInt, s)
+      n.raw = magnitude
+      n.op = written
+      n.flag = negative
       return n
-    Range(lo, hi, inclusive)
-      let n = make(K.PRange, 0)
-      n.raw = lo
-      n.raw2 = hi
-      n.flag = inclusive
-      return n
-    Between(lo, hi, inclusive, s)
-      let n = with_list(make(K.PRange, s), [pattern_node(lo), pattern_node(hi)])
+    Range(lo, hi, inclusive, s)
+      let n = with_list(make(K.PRange, s), [range_end(lo), range_end(hi)])
       n.flag = inclusive
       return n
     Tuple(elements, s) => return with_list(make(K.PTuple, s), pattern_nodes(elements))

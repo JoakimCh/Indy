@@ -1738,3 +1738,45 @@ fn main()
 === 2:15: missing value for 'part' in this call to count(part); how many there are in all is .len
 fn main()
   print("abc".count())
+=== 2:6: 2147483648 is more than the most an i32 holds, 2147483647; make it an i64 or a u32, as in let n: i64 = 2147483648, or write its bits in hex
+fn f(n: i32) -> string => match n
+  0..2147483648 => "pos"
+  _ => "neg"
+fn main()
+  print(f(5))
+=== 2:3: 4294967301 does not fit in 32 bits, so it cannot be i32; for a bigger number make it an i64: let n: i64 = 4294967301
+fn f(n: i32) -> string => match n
+  4294967301 => "wrapped"
+  _ => "neg"
+fn main()
+  print(f(5))
+=== 2:3: -1 cannot be a u32, which has no negative values
+fn f(n: u32) -> string => match n
+  -1 => "max"
+  _ => "none"
+fn main()
+  print(f(4294967295))
+=== 1:27: this match gives a value, so it needs a `_ =>` arm for the cases the others miss, such as 0
+fn f(n: i32) -> string => match n
+  ..0 => "neg"
+  1.. => "pos"
+fn main()
+  print(f(1))
+=== 2:3: ..= includes the end of the range, so it needs one; a range without an end is 10..
+fn f(n: i32) -> string => match n
+  ..= => "neg"
+  _ => "pos"
+fn main()
+  print(f(1))
+=== 2:3: a range has an end or a start: ..0 or 10..; _ matches anything
+fn f(n: i32) -> string => match n
+  .. => "neg"
+  _ => "pos"
+fn main()
+  print(f(1))
+=== 1:27: this match gives a value, so it needs a `_ =>` arm for the cases the others miss, such as 10
+fn f(n: u32) -> string => match n
+  5..10 => "a"
+  20.. => "pos"
+fn main()
+  print(f(1))
