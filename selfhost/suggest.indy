@@ -71,7 +71,161 @@ fn familiar() -> List[(string, string)]
     ("inject", "reduce"),
     ("toString", "str"),
     ("to_string", "str"),
+    ("has", "contains"),
+    ("includes", "has"),
+    ("exists", "has"),
+    ("has_key", "has"),
+    ("erase", "remove"),
+    ("discard", "remove"),
+    ("del", "remove"),
+    ("addAll", "extend"),
+    ("append", "add"),
+    ("select", "filter"),
+    ("where", "filter"),
+    ("total", "sum"),
+    ("maximum", "max"),
+    ("minimum", "min"),
+    ("order", "sort"),
+    ("head", "first"),
+    ("front", "first"),
+    ("peek", "last"),
+    ("limit", "take"),
+    ("drop", "skip"),
+    ("subList", "slice"),
+    ("nth", "get"),
+    ("lookup", "find"),
+    ("minus", "difference"),
+    ("subtract", "difference"),
+    ("begins_with", "starts_with"),
+    ("hasPrefix", "starts_with"),
+    ("hasSuffix", "ends_with"),
+    ("upcase", "upper"),
+    ("downcase", "lower"),
+    ("gsub", "replace"),
+    ("ljust", "pad_end"),
+    ("rjust", "pad_start"),
+    ("zfill", "pad_start"),
+    ("bytes", "utf8"),
+    ("to_bytes", "utf8"),
+    ("encode", "utf8"),
+    ("compareTo", "cmp"),
+    ("localeCompare", "cmp"),
+    ("get_or", "unwrap_or"),
+    ("getOrElse", "unwrap_or"),
+    ("isPresent", "is_some"),
+    ("isDefined", "is_some"),
+    ("is_present", "is_some"),
+    ("is_success", "is_ok"),
+    ("flatMap", "and_then"),
+    ("then", "and_then"),
+    ("error", "unwrap_err"),
+    ("setdefault", "get_or_add"),
+    ("or_insert", "get_or_add"),
+    ("computeIfAbsent", "get_or_add"),
+    ("get_or_insert", "get_or_add"),
+    ("foldl", "reduce"),
+    ("with_index", "enumerate"),
+    ("position", "find_index"),
+    ("findIndex", "find_index"),
+    ("back", "last"),
+    ("top", "last"),
+    ("lstrip", "trim_start"),
+    ("trim_left", "trim_start"),
+    ("trimLeft", "trim_start"),
+    ("rstrip", "trim_end"),
+    ("trim_right", "trim_end"),
+    ("trimRight", "trim_end"),
+    ("chomp", "trim_end"),
+    ("splitlines", "lines"),
+    ("split_lines", "lines"),
+    ("times", "repeat"),
+    ("pad_left", "pad_start"),
+    ("pad_right", "pad_end"),
   ]
+
+# What other languages have a method for and Indy writes another way, on a
+# value of a kind: "List", "Map", "Set", "Option", "Result", "string" or
+# "number". Or "".
+pub fn foreign_method(name, kind: string) -> string
+  match kind
+    "List" => match name
+      "unshift", "prepend", "push_front" => "; .insert(0, x) puts one first"
+      "tail", "rest" => "; xs[1..] is all but the first"
+      "step_by" => "; for i in 0..xs.len by 2 takes every second"
+      "cycle" => "; xs[i % xs.len] starts over at the end"
+      "find_last", "findLast" => "; .reversed().find(fn(x) => ...) looks from the end"
+      "lastIndexOf", "last_index_of", "rindex" => "; walk it from the end: for i in xs.len - 1..=0 by -1"
+      "distinct", "uniq", "unique" => "; .to_set() holds each value once, and .dedup() drops repeats in a row"
+      "flatten", "flat" => "; .flat_map(fn(x) => x) makes one List of its Lists"
+      "average", "avg", "mean" => "; divide .sum() by .len"
+      "at" => "; xs[i] is the value at i, and .get_or(i, other) allows for none"
+      "iter", "into_iter", "stream", "collect" => "; a List has map, filter and the rest itself, and for x in xs walks it"
+      "capacity", "ensureCapacity", "reserve", "resize" => "; a List grows by itself; [0].repeat(n) is one of n zeros"
+      "shuffle" => "; swap each i with one of i32(random() * f64(i + 1))"
+      "erase", "removeValue" => "; .remove(i) takes the one at i, and .retain(fn(x) => ...) keeps some"
+      _ => ""
+    "Map" => match name
+      "each", "forEach", "for_each", "iter", "map", "filter" => "; for key, value in m walks a Map, and .entries() is a List of its pairs"
+      "merge", "extend", "putAll", "addAll" => "; for key, value in other, then m[key] = value"
+      "add", "append", "push" => "; m[key] = value adds one"
+      "entry" => "; .get_or_add(key, value) is the value of key, put there if it is new, and .update(key, first, f) changes it"
+      "to_list", "toList", "to_array" => "; .entries() is a List of its pairs, with .keys() and .values() beside it"
+      "pop" => "; .find(key) gives the value, and .remove(key) takes it out"
+      "unwrap_or" => "; m.get_or(key, other) allows for a missing key"
+      _ => ""
+    "Set" => match name
+      "is_subset", "issubset", "isSubsetOf", "isSubset", "subset" => "; a.all(fn(x) => x in b) tells whether b holds all of a"
+      "symmetric_difference", "xor" => "; a.difference(b).union(b.difference(a)) is what only one has"
+      "forEach", "for_each", "each", "iter", "map", "filter" => "; for x in s walks a Set, and s.to_list() has map, filter and the rest"
+      "toArray", "to_array", "toList" => "; .to_list() makes a List of it"
+      "pop" => "; .remove(x) takes one out"
+      _ => ""
+    "Option" => match name
+      "get", "value" => "; if let x = maybe takes the value out, maybe ?? other gives another for none, and .unwrap() stops the program there"
+      "ifPresent", "if_present", "take" => "; if let x = maybe runs its lines when there is a value"
+      "isEmpty", "is_empty", "is_null", "isNull" => "; write maybe == null"
+      _ => ""
+    "Result" => match name
+      "get", "value" => "; match r tells Ok(x) from Err(e), r.unwrap_or(other) gives another value for an error, and r? hands it on"
+      "err" => "; match r with Err(e) => ... has the error, and .unwrap_err() is it when there is surely one"
+      "catch", "or_else" => "; match r with Err(e) => ... handles the error"
+      "success" => "; .is_ok() tells"
+      _ => ""
+    "string" => match name
+      "capitalize", "title" => "; s[..1].upper() + s[1..] starts with a capital"
+      "concat", "append", "push_str", "push" => "; a + b is both, and s += \"more\" adds to a mut"
+      "equals", "equalsIgnoreCase" => "; write a == b"
+      "toCharArray" => "; .chars() is a List of its characters, as numbers"
+      "ord" => "; s[i] is a character as a number, and 'a' is one too"
+      "sub" => "; .replace(a, b) changes a text, and s[a..b] is a part of it"
+      "isdigit", "is_digit", "isalpha", "is_alpha", "isnumeric", "isspace", "is_space", "isalnum", "is_alnum", "isupper", "is_upper", "islower", "is_lower" => "; ask its characters: s.chars().all(fn(c) => c.is_digit())"
+      "words" => "; .split(\" \") gives its words"
+      "join" => "; the List comes first: xs.join(\", \")"
+      "test", "match", "matches", "search" => "; there are no regular expressions; .contains(part) and .find(part) look for a text"
+      "center" => "; .pad_start(n) and .pad_end(n) fill one side"
+      "hashCode", "hash" => "; hash(s) is a number for it"
+      "insert", "remove", "set" => "; a string does not change: make a new one, as in s[..i] + \"x\" + s[i..]"
+      "first" => "; s[..1] is the first character, and s[0] its number"
+      "last" => "; s[s.len - 1..] is the last character"
+      "index" => "; .find(part) is where part starts, or -1"
+      "format" => "; \"\\{x}\" puts a value in a text, and \"\\{x:.2}\" with two decimals"
+      "to_i", "float", "to_f" => "; text.parse_i32() reads a number, as do parse_i64 and parse_f64: a Result, as the text may hold none"
+      _ => ""
+    "number" => match name
+      "toFixed", "to_fixed" => "; \"\\{x:.2}\" is its text with two decimals"
+      "to_hex", "hex" => "; \"\\{x:x}\" is its text in hex, and \"\\{x:b}\" in binary"
+      "to_char", "chr" => "; chr(c) gives a character as text"
+      "times" => "; a loop of n rounds is for i in 0..n"
+      "is_even", "is_odd" => "; write n % 2 == 0"
+      "mod", "rem" => "; write a % b"
+      "powi", "powf" => "; write x ** y"
+      "ln" => "; log is a function: log(x)"
+      "is_nan", "isNaN" => "; x != x is true for NaN alone"
+      "is_finite" => "; x - x == 0.0 is true for all but NaN and the infinities"
+      "to_int", "toInt", "as_int" => "; i32(x) converts a number"
+      "signum", "sign" => "; clamp(n, -1, 1) is the sign of a whole number"
+      _ => ""
+    _ => ""
 
 # The candidate closest to name, or None when none is close enough to be
 # a typo.
@@ -85,7 +239,11 @@ pub fn closest(name: string, candidates: List[string]) -> string?
       seen.push(c)
   # length, or a typo of it, for len.
   let lower = name.lower()
-  for (other, indy) in familiar()
+  let known = familiar()
+  for (other, indy) in known
+    if other == name and seen.contains(indy)
+      return indy
+  for (other, indy) in known
     if seen.contains(indy) and edit_distance(lower, other.lower()) <= (if other.len > 4 then 1 else 0)
       return indy
   for c in seen

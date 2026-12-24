@@ -173,6 +173,10 @@ pub fn Env.struct_instance(self, def: StructInfo, expr: Node, expected: Type?) -
     targs.push(bindings[p])
   ctx.instantiate(def, targs, expr.span)
 
+# What a call without values may be meant as: xs.count(), text.split().
+fn none_given(label: string) -> string
+  if label.ends_with("count") then "; how many there are in all is .len" elif label.ends_with("split") then "; .split(\" \") takes the words apart" else ""
+
 # f(1, size: 3): values given by name go to their parameters, and the
 # parameters left out get their default values. Rewrites expr's args, once.
 pub fn fill_args(expr: Node, f: FuncInfo?, receiver: bool, ctx: Ctx)
@@ -221,7 +225,7 @@ pub fn fill_args(expr: Node, f: FuncInfo?, receiver: bool, ctx: Ctx)
       filled.push(given)
       continue
     let d = p.a else
-      err("missing value for '\{p.name}' in this call to \{label.strip_prefix("string_")}(\{params.map(.name).join(", ")})", expr.span)
+      err("missing value for '\{p.name}' in this call to \{label.strip_prefix("string_")}(\{params.map(.name).join(", ")})\{if expr.list.len == 0 and node.module_name == "$std" then none_given(label) else ""}", expr.span)
       return
     settle_default(d, param_type_of(info, if receiver then j + 1 else j), node.module_name, ctx)
     filled.push(clone_tree(d))

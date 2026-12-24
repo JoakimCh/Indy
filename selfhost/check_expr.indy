@@ -10,7 +10,7 @@ from builtins import FuncInfo, ParamInfo
 from analyze import is_assignable
 from node import Node, K, make, shallow_copy, replace_node, clone_tree, VariantRef, expr_node, bends
 from ctx import *
-from suggest import did_you_mean, closest, foreign_name, foreign_type
+from suggest import did_you_mean, closest, foreign_method, foreign_name, foreign_type
 from check import *
 from check_match import *
 from generics import infer_type_args, instantiate_function
@@ -314,6 +314,9 @@ fn member_hint(name: string, t: Type, ctx: Ctx) -> string
     return "; .remove(0) takes the first"
   if name == "to_list" and type_name(t).starts_with("List[") or name == "to_set" and type_name(t).starts_with("Set[")
     return "; it is one already, and .copy() makes another"
+  let told = foreign_method(name, kind_of_value(t, ctx))
+  if told.len > 0
+    return told
   if let written = function_hint(name, t, ctx)
     return written
   if let hit = closest(name, member_names(t, ctx))
@@ -329,6 +332,15 @@ fn member_hint(name: string, t: Type, ctx: Ctx) -> string
     if let hit = closest(name, table.keys())
       return if grows(hit) then "; an array's length is fixed: .to_list() copies it into a List, which has \{hit}" else "; did you mean .\{hit}()?"
   ""
+
+# What foreign_method calls the kind of a type, "" for one it knows nothing of.
+fn kind_of_value(t: Type, ctx: Ctx) -> string
+  if t == Type.Str
+    return "string"
+  if is_numeric(t)
+    return "number"
+  let name = template_name(t, ctx)
+  if name.starts_with("$std.") then name[5..] else "none"
 
 # x.sqrt(), x.to_f64(): what is a function in Indy, and not a method.
 fn function_hint(name: string, t: Type, ctx: Ctx) -> string?

@@ -1574,3 +1574,167 @@ struct P
 fn P.sum(self) -> i32 => self.ys.map(fn(y) => y + x).sum()
 fn main()
   print(P(1, []).sum())
+=== 3:12: List[i32] has no method 'back'; did you mean .last()?
+fn main()
+  let xs: List[i32] = [1]
+  print(xs.back())
+=== 3:12: List[i32] has no method 'tail'; xs[1..] is all but the first
+fn main()
+  let xs: List[i32] = [1]
+  print(xs.tail())
+=== 3:12: List[i32] has no method 'position'; did you mean .find_index()?
+fn main()
+  let xs: List[i32] = [1]
+  print(xs.position(1))
+=== 3:12: List[i32] has no method 'total'; did you mean .sum()?
+fn main()
+  let xs: List[i32] = [1]
+  print(xs.total())
+=== 3:12: List[i32] has no method 'distinct'; .to_set() holds each value once, and .dedup() drops repeats in a row
+fn main()
+  let xs: List[i32] = [1]
+  print(xs.distinct())
+=== 3:12: List[i32] has no method 'unshift'; .insert(0, x) puts one first
+fn main()
+  let xs: List[i32] = [1]
+  print(xs.unshift(1))
+=== 3:12: List[i32] has no method 'average'; divide .sum() by .len
+fn main()
+  let xs: List[i32] = [1]
+  print(xs.average())
+=== 3:12: List[i32] has no method 'iter'; a List has map, filter and the rest itself, and for x in xs walks it
+fn main()
+  let xs: List[i32] = [1]
+  print(xs.iter())
+=== 3:12: List[i32] has no method 'addAll'; did you mean .extend()?
+fn main()
+  let xs: List[i32] = [1]
+  print(xs.addAll([1]))
+=== 3:11: string has no method 'rjust'; did you mean .pad_start()?
+fn main()
+  let s: string = "a"
+  print(s.rjust(3))
+=== 3:11: string has no method 'capitalize'; s[..1].upper() + s[1..] starts with a capital
+fn main()
+  let s: string = "a"
+  print(s.capitalize())
+=== 3:11: string has no method 'equals'; write a == b
+fn main()
+  let s: string = "a"
+  print(s.equals("b"))
+=== 3:11: string has no method 'insert'; a string does not change: make a new one, as in s[..i] + "x" + s[i..]
+fn main()
+  let s: string = "a"
+  print(s.insert(0, "a"))
+=== 3:11: string has no method 'isdigit'; ask its characters: s.chars().all(fn(c) => c.is_digit())
+fn main()
+  let s: string = "a"
+  print(s.isdigit())
+=== 3:11: string has no method 'append'; a + b is both, and s += "more" adds to a mut
+fn main()
+  let s: string = "a"
+  print(s.append("b"))
+=== 3:11: missing value for 'sep' in this call to split(sep); .split(" ") takes the words apart
+fn main()
+  let s: string = "a"
+  print(s.split())
+=== 3:11: expected member name; there are no regular expressions, but text.contains(part) and text.find(part), got 'match'
+fn main()
+  let s: string = "a"
+  print(s.match("a"))
+=== 3:11: string has no method 'splitlines'; did you mean .lines()?
+fn main()
+  let s: string = "a"
+  print(s.splitlines())
+=== 3:11: Map[string, i32] has no method 'entry'; .get_or_add(key, value) is the value of key, put there if it is new, and .update(key, first, f) changes it
+fn main()
+  let m: Map[string, i32] = [("a", 1)]
+  print(m.entry("a"))
+=== 3:11: Map[string, i32] has no method 'filter'; for key, value in m walks a Map, and .entries() is a List of its pairs
+fn main()
+  let m: Map[string, i32] = [("a", 1)]
+  print(m.filter(fn(k, v) => v > 1))
+=== 3:11: Map[string, i32] has no method 'merge'; for key, value in other, then m[key] = value
+fn main()
+  let m: Map[string, i32] = [("a", 1)]
+  print(m.merge(m))
+=== 3:11: Map[string, i32] has no method 'hasKey'; did you mean .has()?
+fn main()
+  let m: Map[string, i32] = [("a", 1)]
+  print(m.hasKey("a"))
+=== 3:12: Set[i32] has no method 'is_subset'; a.all(fn(x) => x in b) tells whether b holds all of a
+fn main()
+  let st: Set[i32] = [1]
+  print(st.is_subset(st))
+=== 3:12: Set[i32] has no method 'discard'; did you mean .remove()?
+fn main()
+  let st: Set[i32] = [1]
+  print(st.discard(1))
+=== 3:12: Set[i32] has no method 'toArray'; .to_list() makes a List of it
+fn main()
+  let st: Set[i32] = [1]
+  print(st.toArray())
+=== 3:11: i32? has no method 'get'; if let x = maybe takes the value out, maybe ?? other gives another for none, and .unwrap() stops the program there
+fn main()
+  let o: i32? = 3
+  print(o.get())
+=== 3:11: i32? has no method 'isPresent'; did you mean .is_some()?
+fn main()
+  let o: i32? = 3
+  print(o.isPresent())
+=== 3:11: i32? has no method 'isEmpty'; write maybe == null
+fn main()
+  let o: i32? = 3
+  print(o.isEmpty())
+=== 3:11: expected member name; maybe ?? other gives another value for none, got 'or'
+fn main()
+  let o: i32? = 3
+  print(o.or(1))
+=== 3:11: Result[i32, string] has no method 'get'; match r tells Ok(x) from Err(e), r.unwrap_or(other) gives another value for an error, and r? hands it on
+fn main()
+  let r: Result[i32, string] = Ok(1)
+  print(r.get())
+=== 3:11: Result[i32, string] has no method 'err'; match r with Err(e) => ... has the error, and .unwrap_err() is it when there is surely one
+fn main()
+  let r: Result[i32, string] = Ok(1)
+  print(r.err())
+=== 3:11: i32 has no method 'times'; a loop of n rounds is for i in 0..n
+fn main()
+  let n: i32 = 5
+  print(n.times(fn(i) => print(i)))
+=== 3:11: i32 has no method 'mod'; write a % b
+fn main()
+  let n: i32 = 5
+  print(n.mod(3))
+=== 3:11: i32 has no method 'to_hex'; "\{x:x}" is its text in hex, and "\{x:b}" in binary
+fn main()
+  let n: i32 = 5
+  print(n.to_hex())
+=== 3:11: f64 has no method 'toFixed'; "\{x:.2}" is its text with two decimals
+fn main()
+  let f: f64 = 1.5
+  print(f.toFixed(2))
+=== 3:11: f64 has no method 'isNaN'; x != x is true for NaN alone
+fn main()
+  let f: f64 = 1.5
+  print(f.isNaN())
+=== 3:11: f64 has no method 'ln'; log is a function: log(x)
+fn main()
+  let f: f64 = 1.5
+  print(f.ln())
+=== 5:14: missing value for 'n' in this call to count(n)
+struct P
+  x: i32
+fn P.count(self, n: i32) -> i32 => n
+fn main()
+  print(P(1).count())
+=== 3:9: missing value for 'n' in this call to count(n)
+fn count(n: i32) -> i32 => n
+fn main()
+  print(count())
+=== 2:26: missing value for 'test' in this call to count(test); how many there are in all is .len
+fn main()
+  print([1, 2].to_list().count())
+=== 2:15: missing value for 'part' in this call to count(part); how many there are in all is .len
+fn main()
+  print("abc".count())

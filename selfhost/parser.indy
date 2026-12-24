@@ -449,6 +449,14 @@ fn Parser.name_first(self, k: i32) -> string
   let b = self.name(k + 1)
   if names_a_type(a) then "\{b}: \{indy_type(a)}" else "\{a}: \{indy_type(b)}"
 
+# A method of another language that is a word of Indy's.
+fn keyword_method(word: string) -> string
+  match word
+    "or" => "; maybe ?? other gives another value for none"
+    "let" => "; if let x = maybe takes the value out"
+    "match" => "; there are no regular expressions, but text.contains(part) and text.find(part)"
+    _ => ""
+
 fn names_a_type(word: string) -> bool => starts_capital(word) or word in ["bool", "string"] or is_number_type(word) or foreign_type(word).len > 0
 
 # The type that a word of another language stands for.
@@ -1618,7 +1626,7 @@ fn Parser.parse_suffixes(self, first: Expr) -> Expr?
         self.advance()
         e = Expr.Member(e, "\{self.t.value[name]}", null, self.span(name))
       else
-        self.expect(Kind.IDENT, "expected member name")?
+        self.expect(Kind.IDENT, "expected member name\{keyword_method(self.t.src[self.t.start[name]..self.t.stop[name]])}")?
         let object = e
         e = Expr.Member(object, self.name(name), null, self.span(name))
         # xs.map[string](f): a generic method with its types given.
