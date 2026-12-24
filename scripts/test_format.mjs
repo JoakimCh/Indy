@@ -3,6 +3,8 @@
  * Every Indy file in the repository is as indy fmt writes it, except the
  * compile_fail tests, which are wrong on purpose, and files that start with
  * "# fmt: off".
+ * The programs of tests/lang, indented otherwise, are the same programs once
+ * formatted.
  *
  *   node scripts/test_format.mjs
  *   node scripts/indy.mjs fmt -w <file>    (to fix one it names)
@@ -10,6 +12,7 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
+import { compile } from "../src/indy.js";
 import { format } from "../src/compiler/index.js";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -45,4 +48,33 @@ if (format(loose) !== "fn main()\n  each(fn(x)\n    print(x)\n  )\n") {
   console.error(`a ) indented after a block is not put in its place:\n${format(loose)}`);
   process.exit(1);
 }
-console.log(`all ${count} Indy files are formatted`);
+// What moves the lines: three times the indent, or lines that go on moved apart.
+const ways = [(n) => n * 3, (n) => n && n * 2 + 1];
+const program = (source) => {
+  try {
+    return Buffer.from(compile(source, { optimize: false }).bytes).toString("base64");
+  } catch (error) {
+    return error.message.replace(/^[\d:]+/, "");
+  }
+};
+let moved = 0;
+for (const path of indyFiles(join(root, "tests/lang"))) {
+  const source = readFileSync(path, "utf8");
+  if (source.includes('"""') || path.includes("files_")) continue;
+  const wanted = program(source);
+  for (const way of ways) {
+    const other = source.replace(/^ +/gm, (s) => " ".repeat(way(s.length)));
+    let got;
+    try {
+      got = format(other);
+    } catch (error) {
+      got = String(error.message);
+    }
+    if (program(got) !== wanted || format(got) !== got) {
+      console.error(`${relative(root, path)}, indented otherwise, is another program once formatted:\n${got}`);
+      process.exit(1);
+    }
+    moved++;
+  }
+}
+console.log(`all ${count} Indy files are formatted, and ${moved} indented otherwise are the same programs once they are`);

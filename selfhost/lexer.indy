@@ -280,6 +280,35 @@ fn hex_value(c: i32) -> i32
 # Outside ( and [, or in a block inside them, lines and indentation count.
 fn layout(delims: List[i32]) -> bool => delims.len == 0 or delims.last() < 0
 
+# Whether the line that ends at src[i] goes on in the next one: that is
+# indented more, and it starts with .name, and, or or ??, or this one ends in
+# an operator.
+fn goes_on_below(t: Tokens, from: i32, src: string, i, indent: i32) -> bool
+  # Past blank lines and comments, to the first character of code.
+  mut at = i
+  mut start = i
+  while src.at(at) in ['\n', ' ', '#']
+    if src[at] == '\n'
+      start = at + 1
+    elif src[at] == '#'
+      while src.at(at + 1) not in ['\n', -1]
+        at += 1
+    at += 1
+  if at - start <= indent or at >= src.len
+    return false
+  let last = t.kind.last()
+  if last in [Kind.PLUS, Kind.MINUS, Kind.STAR, Kind.STARSTAR, Kind.SLASH, Kind.PERCENT, Kind.AMP, Kind.PIPE, Kind.CARET, Kind.SHL, Kind.SHR, Kind.USHR, Kind.QQ, Kind.EQEQ, Kind.NE, Kind.LT, Kind.GT, Kind.LE, Kind.GE, Kind.EQ, Kind.PLUS_EQ, Kind.MINUS_EQ, Kind.STAR_EQ, Kind.SLASH_EQ, Kind.PERCENT_EQ, Kind.QQ_EQ]
+    # from geo import * is whole.
+    return not (t.kind[from] == Kind.IDENT and t.kind[from + 1] == Kind.IDENT)
+  let c = src[at]
+  let after = src.at(at + 1)
+  if c == '.'
+    return after.is_alpha() or after == '_'
+  if c == '?'
+    return after == '?'
+  let word = if c == 'a' then "and " elif c == 'o' then "or " else return false
+  src[at..].starts_with(word)
+
 # Whether this line, inside ( or [, ends with what a block goes under: a
 # lambda's header, or `match value`.
 fn opens_block(kinds: List[Kind], from: i32) -> bool
@@ -442,8 +471,8 @@ pub fn lex_from(source: string, first_line, first_col: i32, fragment: bool, name
             delims.pop()
             resumed = true
             break
-        # The ) after a block may stand anywhere before the block's lines.
-        if spaces != indents.last() and not (resumed and src[i] in [')', ']'])
+        # The ) or comma after a block may stand anywhere before the block's lines.
+        if spaces != indents.last() and not (resumed and src[i] in [')', ']', ','])
           return t.fail("inconsistent indentation", line, 1)
       at_line_start = false
 
@@ -451,8 +480,7 @@ pub fn lex_from(source: string, first_line, first_col: i32, fragment: bool, name
     if ch == '\n'
       if not fragment and not layout(delims) and opens_block(t.kind, line_start)
         delims.push(-indents.last() - 1)
-      # A line that ends in `and` or `or` goes on in the next.
-      let goes_on = t.kind.len > line_start and t.kind.last() in [Kind.AND, Kind.OR]
+      let goes_on = t.kind.len > line_start and (t.kind.last() in [Kind.AND, Kind.OR] or goes_on_below(t, line_start, src, i, indents.last()))
       if not fragment and layout(delims) and not goes_on
         t.push(Kind.NEWLINE, line, i - line_at + 1, 0, i, i)
       i += 1

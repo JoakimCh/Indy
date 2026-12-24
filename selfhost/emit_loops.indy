@@ -463,6 +463,28 @@ fn emit_pairs(stmt: Node, st: St, cx: Cx, slice_range: SliceFacts?, idx, end_loc
   test("i32.gt_s", 0)
   pass_with(idx)
 
+# The number e is written as.
+fn written_int(e: Node) -> i64?
+  if e.kind == K.Unary and e.op == "-" and let n = written_int(e.expr())
+    return -n
+  if e.kind == K.IntLit then e.raw else null
+
+# for i in 3..0, and for i in 0..xs.len by -1, go the wrong way.
+fn warn_of_empty_range(h: Node, st: St)
+  let (start, end) = (h.a.unwrap(), h.b.unwrap())
+  let from = written_int(start) else return
+  let up = if let step = h.c then (written_int(step) ?? return) > 0 else true
+  let to = written_int(end)
+  let why = if up and let n = to and from > n
+    "it counts up; \{from - 1}..=\{n} by -1 counts down"
+  elif not up and let n = to and from < n
+    "it counts down; \{if h.flag then n else n - 1}..=\{from} by -1 starts at the top"
+  elif not up and from == 0 and end.kind == K.Member and end.name == "len"
+    "it counts down from 0; xs.len - 1..=0 by -1 starts at the top"
+  else
+    return
+  st.ctx.warn("this loop never runs: \{why}", start.span)
+
 pub fn emit_for_range(stmt: Node, st: St, cx: Cx)
   let env = st.env
   let body = st.body
@@ -473,6 +495,7 @@ pub fn emit_for_range(stmt: Node, st: St, cx: Cx)
     let t = st.ty(bound)
     if t != Type.I32
       err("a for range counts in i32, got \{type_name(t)}\{conversion_hint(t, Type.I32)}", if bound.span != 0 then bound.span else stmt.span)
+  warn_of_empty_range(h, st)
   let step = range_step(stmt, st)
   if st.tools.optimize and try_unroll_range(stmt, st, cx)
     return

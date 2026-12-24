@@ -223,6 +223,16 @@ fn Parser.foreign(self, k: i32) -> string
     return "a comment starts with #; and 7 / 2 of whole numbers is 3 already"
   if before == Kind.EQEQ and kind == Kind.EQ
     return "== compares by value; there is no ==="
+  if kind == Kind.LT and before == Kind.IDENT and self.kind(k + 1) == Kind.IDENT and self.kind(k + 2) in [Kind.GT, Kind.COMMA]
+    return "types are given in [ ], as in \{self.name(k - 1)}[\{self.name(k + 1)}]"
+  if before == Kind.DOTDOT and kind == Kind.LT
+    return "0..3 stops before 3 already, and 0..=3 takes it along"
+  if before == Kind.COLON and kind == Kind.QUESTION
+    return "a type that may be missing has its ? at the end: i32?"
+  if before == Kind.COLON and kind in [Kind.AMP, Kind.STAR]
+    return "a type is written alone: a struct, a list and a map are handed over as they are, not copied"
+  if kind == Kind.COLON and self.kind(k + 1) == Kind.COLON
+    return "what is in a type or a module follows a dot: Color.Red"
   if before == Kind.LT and kind == Kind.GT
     return "unequal is written x != y"
   if kind == Kind.AS and self.on_line_of(k, Kind.IDENT) and self.name(self.line_start(k)) == "from"
@@ -245,6 +255,10 @@ fn Parser.foreign(self, k: i32) -> string
     return "else if is written elif"
   if before == Kind.QUESTION
     return "a choice between two values is written `if a then b else c`"
+  if kind == Kind.FOR and before != Kind.NEWLINE
+    return "a List is made from another with map and filter: (0..n).map(fn(i) => i * 2)"
+  if kind == Kind.IMPORT
+    return "an import is written at the top of a file"
   if kind == Kind.IF and self.on_line_of(k, Kind.FOR)
     return "a loop takes no condition: put `if not ... then continue` first in its body"
   if kind == Kind.IF and before != Kind.NEWLINE
@@ -273,6 +287,29 @@ fn Parser.foreign(self, k: i32) -> string
   if kind == Kind.COLON and before == Kind.RPAREN and self.kind(first) in [Kind.FN, Kind.PUB, Kind.EXPORT, Kind.EXTERN]
     return "a function's result type comes after ->, as in fn f() -> i32"
   let top = self.t.col[first] == 1
+  let heads = self.kind(first)
+  if kind == Kind.COMMA and self.kind(k + 1) != Kind.NEWLINE and not self.in_brackets(first, k)
+    if heads in [Kind.LET, Kind.MUT] and before == Kind.IDENT and k == first + 2
+      return "a tuple's parts go in parentheses: let (a, b) = ..."
+    if heads == Kind.IDENT and before == Kind.IDENT and k == first + 1 and not top
+      return if self.kind(k + 2) == Kind.EQ then "two variables are set together in parentheses: (a, b) = (b, a)" else "each variant of an enum has a line of its own, and a tuple is written in parentheses: (a, b)"
+    return "a tuple is written in parentheses: (a, b)"
+  if kind == Kind.LPAREN and heads in [Kind.STRUCT, Kind.PUB] and before == Kind.IDENT and self.kind(k - 2) == Kind.STRUCT
+    return "a struct's fields are lines under it, each name: type; one struct cannot be made from another, but hold it as a field"
+  if kind == Kind.IDENT and before == Kind.IDENT and self.kind(k - 2) == Kind.STRUCT
+    return "one struct cannot be made from another, but hold it as a field; an interface says what several can do"
+  if kind == Kind.EQ and heads == Kind.FOR
+    return "a loop over numbers is for i in 0..10"
+  if kind == Kind.PUB and not top
+    return "every field and variant can be used where its type can; a name that starts with _ is for its own file"
+  if top and k == first and kind == Kind.IDENT
+    match self.name(k)
+      "public" => return "what other files may use is marked pub"
+      "private", "internal", "protected" => return "what is not marked pub is for this file alone"
+      "static", "final", "define" => return "a name at the top level is const LIMIT = 10, or mut count = 0 to change it later"
+      _ => pass
+    if self.kind(k + 1) in [Kind.LPAREN, Kind.EQ, Kind.DOT, Kind.PLUS_EQ]
+      return "what a program does goes in a function: fn main(), and its lines indented under it"
   if top and self.kind(first) == Kind.LET
     return "a name at the top level is const LIMIT = 10, or mut count = 0 to change it later"
   let follows = self.kind(first + 1)
@@ -280,6 +317,8 @@ fn Parser.foreign(self, k: i32) -> string
   let named = self.kind(first) == Kind.IDENT
   let headed = named and follows == Kind.LPAREN and (kind == Kind.INDENT or self.name(first) == "foreach")
   if not named or not (headed or follows in [Kind.IDENT, Kind.STRING, Kind.INT, Kind.NEWLINE])
+    if kind == Kind.INDENT and self.kind(k + 1) in [Kind.PLUS, Kind.MINUS, Kind.STAR, Kind.SLASH, Kind.PERCENT, Kind.EQEQ, Kind.NE, Kind.PIPE, Kind.AMP]
+      return "to go on in the next line, end this one with the operator: a +"
     return if kind == Kind.INDENT then "this line is indented more than the one above, which starts no block" else ""
   match self.name(first)
     "def", "func", "function", "fun", "sub", "proc" => "a function is written fn add(a: i32, b: i32) -> i32"
@@ -290,10 +329,13 @@ fn Parser.foreign(self, k: i32) -> string
     "use", "using", "include", "require", "package" => "a file next to this one is used with import name"
     "try", "catch", "except", "throw", "raise", "finally" => "there are no exceptions: a function that can fail gives a Result, and catch_panic(f) catches a panic"
     "switch", "case", "when", "select" => "this is a match: match x, then an arm on each line, 1 => ..., _ => ..."
+    "from" => "an import is written at the top of a file; sqrt, sin and the like need none"
+    "async" => "every function can wait: one that calls an extern async fn does, and says nothing about it"
+    "delete", "del" => "a List or a Map gives up a value with remove: m.remove(key)"
     "foreach" => "a loop over values is for x in xs"
     "loop", "repeat", "do" => "a loop without an end is while true"
     "unless", "until" => "write it with not: if not x, while not x"
-    _ => ""
+    _ => if kind == Kind.INDENT then "this line is indented more than the one above, which starts no block" else ""
 
 # expect, with a message for a token it names none for.
 fn Parser.expect_kind(self, kind: Kind) -> i32?
@@ -1022,6 +1064,8 @@ fn Parser.parse_primary(self) -> Expr?
     # .name: .name, with all that follows the name.
     let s = self.span(k + 1)
     let params = List[Param]()
+    if self.kind(self.pos - 1) in [Kind.NEWLINE, Kind.INDENT]
+      return self.fail_at("a line that starts with .name belongs to the one above when it is indented more than that", self.pos)
     params.push(Param(IT, null, span: s))
     return Expr.Lambda(params, null, self.parse_suffix(Expr.Ident(IT, null, s))?, null, s)
   self.fail_at("unexpected \{self.written(k).strip_prefix("the ")}", k)
@@ -1613,6 +1657,8 @@ fn Parser.parse_is(self, value: Expr, op: i32) -> Expr?
     self.advance()
   if self.at(Kind.NULL)
     return self.fail_at("is asks which variant an enum value is; write \{if negate then "!=" else "=="} null", self.pos)
+  if self.kind(self.pos) in [Kind.INT, Kind.FLOAT, Kind.STRING, Kind.TRUE, Kind.FALSE]
+    return self.fail_at("is asks which variant an enum value is; write \{if negate then "!=" else "=="} to compare values", self.pos)
   let at = self.expect(Kind.IDENT, "expected a variant's name after is")?
   mut name = self.name(at)
   while self.at(Kind.DOT)
@@ -2457,7 +2503,7 @@ fn Parser.parse_interface(self) -> StructDef?
     let fn_tok = self.expect(Kind.FN, "expected fn and a method, as in fn area(self) -> f64")?
     let mname = self.expect(Kind.IDENT, "expected method name")?
     self.expect(Kind.LPAREN, "expected (")?
-    let me = self.expect(Kind.IDENT, "expected self")?
+    let me = self.expect(Kind.IDENT, "a method of an interface starts with self: fn area(self) -> f64; expected self")?
     if self.name(me) != "self"
       return self.fail_at("an interface method takes self first", me)
     let params = List[Param]()

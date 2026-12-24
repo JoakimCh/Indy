@@ -1,0 +1,61 @@
+# A line goes on in the next one, indented more, when it ends in an operator
+# or =, or the next starts with .name, and, or or ??.
+struct Person
+  name: string
+  age: i32
+
+const LIMIT =
+  10 *
+    10
+
+let people: List[Person] =
+  [Person("Ann", 40), Person("Bo", 7), Person("Cy", 18)]
+
+fn find(name: string) -> i32?
+  people
+    .find(fn(p) => p.name == name)
+    .map(.age)
+
+fn both(a, b: bool) -> bool => a
+  and not b
+
+fn main()
+  let grown = people
+    .filter(fn(p) => p.age >= 18)
+
+    # with a mark, by a lambda of its own
+    .map(fn(p) -> string
+      let mark = "+"
+      p.name + mark
+    )
+    .join(" ")
+  print(grown)
+  let n =
+    find("Bo")
+      ?? find("Cy")
+      ?? 0
+  print(n)
+  mut sum = 1 +
+    2 -
+    -3
+  sum +=
+    if n > 5 then 10 else 20
+  print(sum)
+  if n > 5
+      and sum < LIMIT
+      or n == 0
+    print("yes")
+  let picked = match n
+    7 => people
+      .map(.age)
+      .sum()
+    _ => 0
+  print(picked)
+  print(people
+    .map(.name)
+    .len)
+  print(both(true, false))
+  for p in people
+      .filter(fn(p) => p.age < 10)
+    print(p.name)
+  return

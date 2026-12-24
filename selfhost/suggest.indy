@@ -62,6 +62,11 @@ fn familiar() -> List[(string, string)]
     ("put", "set"),
     ("strip", "trim"),
     ("getOrDefault", "get_or"),
+    ("items", "entries"),
+    ("iteritems", "entries"),
+    ("removeAt", "remove"),
+    ("startsWith", "starts_with"),
+    ("replaceAll", "replace"),
     ("unique", "dedup"),
     ("inject", "reduce"),
     ("toString", "str"),
@@ -154,6 +159,8 @@ pub fn foreign_name(name: string) -> string
     "Infinity", "INFINITY", "INF", "inf" => "; write f64.INFINITY"
     "NaN", "NAN", "nan" => "; 0.0 / 0.0 gives NaN"
     "List", "Set" => "; one is made with \{name}[i32](), or [1, 2] where a \{name} is expected"
+    "input", "readline", "read_line", "prompt" => "; the page or program around Indy reads input, and hands it over in a call or by an extern fn"
+    "typeof", "type", "typeOf" => "; the type of a value is known where it is written; match tells the variants of an enum apart"
     "exit" => "; panic(message) stops the program"
     _ => ""
 

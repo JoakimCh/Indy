@@ -306,6 +306,12 @@ fn member_hint(name: string, t: Type, ctx: Ctx) -> string
     return "; write .len == 0"
   if name in ["substring", "substr", "slice"] and t == Type.Str
     return "; part of a text is s[a..b]"
+  if name in ["charAt", "char_at", "charCodeAt"] and t == Type.Str
+    return "; s[i] is the character at i as a number, and s[i..i + 1] as a string"
+  if name in ["to_int", "toInt", "to_i32", "to_float", "toFloat", "to_f64", "parse", "parseInt"] and t == Type.Str
+    return "; text.parse_i32() reads a number, as do parse_i64 and parse_f64: a Result, as the text may hold none"
+  if name in ["pop_front", "popFront", "shift", "popleft", "pop_first"] and type_name(t).starts_with("List[")
+    return "; .remove(0) takes the first"
   if name == "to_list" and type_name(t).starts_with("List[") or name == "to_set" and type_name(t).starts_with("Set[")
     return "; it is one already, and .copy() makes another"
   if let written = function_hint(name, t, ctx)
@@ -404,14 +410,20 @@ fn old_conversion(name: string) -> string
 fn grows(name: string) -> bool
   name in ["push", "pop", "clear", "truncate", "insert", "remove", "extend", "dedup", "retain", "try_pop"]
 
+fn Env.has_method(self, t: Type, name: string) -> bool
+  let ctx = self.ctx
+  if t is Array and not grows(name) and let table = ctx.generic_methods.find("$std.List") and table.has(name)
+    return true
+  name in member_names(t, ctx) and name not in type_field_names(t, ctx)
+
 # trim(s) for s.trim().
-fn Env.method_hint(self, expr: Node) -> string
+pub fn Env.method_hint(self, expr: Node) -> string
   let name = expr.callee().name
   if expr.list.len == 0
     return ""
   let first = expr.list[0]
   match attempt(fn() => self.type_of(first))
-    Ok(t) => if name in member_names(t, self.ctx) and not name in type_field_names(t, self.ctx) then "; it is a method: write \{if first.kind == K.Ident then first.name else "x"}.\{name}(\{if expr.list.len > 1 then "..." else ""})" else ""
+    Ok(t) => if self.has_method(t, name) then "; it is a method: write \{if first.kind == K.Ident then first.name else "x"}.\{name}(\{if expr.list.len > 1 then "..." else ""})" else ""
     Err(_) => ""
 
 # Color.all(): an array of an enum's variants, in the order they are written.
@@ -1872,8 +1884,10 @@ fn Env.check_func_call(self, expr: Node, template: FuncInfo, receiver: Node?, ex
     let wants = f.params.len - offset
     if name.starts_with("$std.") and (name.ends_with("].sort") or name.starts_with("$std.__sort_array["))
       err("sort puts values in their own order; xs.sort_by(fn(a, b) => a < b) takes another, and xs.sort_by_key(fn(x) => ...) sorts by a value of each", expr.span)
-    let radix = if name.contains("parse_") and args.len == 1 then "; it reads 0x, 0b and 0o by themselves: (\"0x\" + text).parse_i32()" elif name == "$std.string_find" and args.len == 2 then "; s.find_from(part, i) starts at i" else ""
-    err("\{name} expects \{wants} arg\{if wants == 1 then "" else "s"}, got \{args.len}\{radix}", expr.span)
+    let reads = if name.contains("parse_") and args.len == 1 then "; it reads 0x, 0b and 0o by themselves: (\"0x\" + text).parse_i32()" elif name == "$std.string_find" and args.len == 2 then "; s.find_from(part, i) starts at i" else ""
+    let radix = if name.ends_with("].get") and name.starts_with("$std.Map[") and args.len == 2 then "; .get_or(key, other) gives another value for a key that is not there" else reads
+    let method = if receiver == null and args.len == 1 then self.method_hint(expr) else ""
+    err("\{name} expects \{wants} arg\{if wants == 1 then "" else "s"}, got \{args.len}\{radix}\{method}", expr.span)
   if let spec = f.simd
     if spec.lane
       let lane = args[1]

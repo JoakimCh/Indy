@@ -267,6 +267,16 @@ fn main()
 
 Parameters in a row can share a type: `fn mix(a, b, t: f64)` takes three `f64`s. So can the fields of a struct, the values of an enum's variant, and the parameters of a lambda. A default value goes for all of them. A `mut` goes only for the name right after it.
 
+A long line can go on in the next one, indented more, when it ends in an operator or `=`, or when the next starts with `.name`, `and`, `or` or `??`:
+
+```text
+let names = people
+  .filter(fn(p) => p.age >= 18)
+  .map(.name)
+let total = price * count +
+  shipping
+```
+
 You can split parameters, arguments, array literals, and parenthesized expressions across lines. Indentation inside parentheses and brackets is for readability. Parameter lists, argument lists, and array literals can end with a trailing comma.
 
 The body is an indented block, or after `=>` one line:
@@ -2742,6 +2752,7 @@ Some code compiles but is likely a mistake. The compiler says so and makes the m
 | this Result is not looked at | `save()` on a line of its own hides an error. Use `?` or `match`, or `let _ = save()` to ignore it on purpose. |
 | this value is not used, this comparison does nothing | `x + 1` or `x == 2` on a line of its own. The second was often meant as `x = 2`. |
 | this never runs | Code after `return`, `break`, `continue` or `panic`. |
+| this loop never runs | A range of written numbers that goes the wrong way: `3..0` counts up. Write `2..=0 by -1`. |
 | this match does nothing for Green | A `match` on an enum with no arm for that variant. Add one, or `_ => pass`. |
 | this arm is never reached | The arms before it take every value it could. |
 | this default is never used | The left side of the `??` has a type that is never missing. |

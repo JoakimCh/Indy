@@ -987,7 +987,8 @@ pub fn Env.int_op_types(self, expr: Node, f: FuncInfo, expected: Type?) -> IntOp
   let select = f.builtin == "select"
   let arity = if select then 3 elif let op = f.int_op then op.arity else 0
   if expr.list.len != arity
-    err("\{name} takes \{arity} value\{if arity == 1 then "" else "s"}, got \{expr.list.len}", expr.span)
+    let method = if expr.list.len == 1 then self.method_hint(expr) else ""
+    err("\{name} takes \{arity} value\{if arity == 1 then "" else "s"}, got \{expr.list.len}\{method}", expr.span)
   for arg in expr.list
     if arg.kind == K.LabeledArg
       err("a built-in takes its values in order, without names", arg.span)

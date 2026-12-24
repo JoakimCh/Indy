@@ -54,10 +54,10 @@ pub fn format_source(source: string) -> Formatted
     return Formatted(error: t.error, line: t.error_line, col: t.error_col)
   let lines = text.split("\n")
   let count = lines.len + 2
-  # Per line: the depth of the block a statement starts there in (-1: none
-  # does), whether a string over several lines starts there or goes on
-  # there, and the first and last tokens of a statement all on that line.
-  let block_start = [-1].repeat(count)
+  # Per line: the column its text goes at (-1: no token is first there),
+  # whether a string over several lines starts there or goes on there, and
+  # the first and last tokens of a statement all on that line.
+  let column = [-1].repeat(count)
   let string_start = [false].repeat(count)
   let string_more = [false].repeat(count)
   # Per line of a """ text: the line it opens on, whose indent it follows,
@@ -67,31 +67,58 @@ pub fn format_source(source: string) -> Formatted
   let first_token = [-1].repeat(count)
   let last_token = [-1].repeat(count)
   let line_end = [0].repeat(count)
-  mut depth = 0
-  # The current statement's first and last tokens, and whether they are on one line.
-  mut first = -1
+  let written = lines.map(indent_of)
+  # The blocks around the current token, the innermost last, and the lines
+  # of the brackets open there.
+  let blocks: List[Open] = [Open(0, 0)]
+  let brackets: List[i32] = []
   mut last = -1
-  mut one_line = true
   for k in 0..t.kind.len
     let kind = t.kind[k]
     let line = t.line[k]
+    let here = blocks.last()
     if kind == Kind.INDENT
-      depth += 1
+      mut under = here.column
+      if brackets.len > here.brackets
+        # In brackets the block goes under the line of its fn or match.
+        mut head = last
+        while head > 0 and t.kind[head] not in [Kind.FN, Kind.MATCH]
+          head -= 1
+        under = max(under, column[t.line[head]])
+      blocks.push(Open(under + 2, brackets.len))
     elif kind == Kind.DEDENT
-      depth -= 1
+      blocks.pop()
+      let around = blocks.last()
+      if brackets.len > around.brackets and k + 1 < t.kind.len and t.kind[k + 1] != Kind.DEDENT
+        # The brackets go on: a ) goes under the line that opened it.
+        column[line] = match t.kind[k + 1]
+          RPAREN, RBRACK => min(here.column - 2, column[brackets.last()])
+          COMMA => here.column - 2
+          _ => around.column
     elif kind in [Kind.NEWLINE, Kind.EOF]
-      if first >= 0 and one_line and line == t.line[first]
-        first_token[line] = first
+      # Before a block in brackets, the statement is not at its end.
+      if brackets.len > here.brackets
+        continue
+      if here.first >= 0 and here.one_line and line == t.line[here.first]
+        first_token[line] = here.first
         last_token[line] = last
         line_end[line] = t.col[k]
-      first = -1
+      here.first = -1
     else
-      if first < 0
-        block_start[line] = depth
-        first = k
-        one_line = true
-      elif line != t.line[first]
-        one_line = false
+      if here.first < 0
+        column[line] = here.column
+        here.first = k
+        here.one_line = true
+      elif line != t.line[here.first]
+        here.one_line = false
+        # It moves as far as the line its statement starts on.
+        if column[line] < 0
+          let start = t.line[here.first]
+          column[line] = max(0, written[line - 1] + column[start] - written[start - 1])
+      if kind in [Kind.LPAREN, Kind.LBRACK]
+        brackets.push(line)
+      elif kind in [Kind.RPAREN, Kind.RBRACK] and brackets.len > 0
+        brackets.pop()
       last = k
       if kind == Kind.STRING
         let end_line = t.string_end_line[i32(t.value[k])]
@@ -102,6 +129,7 @@ pub fn format_source(source: string) -> Formatted
             if three_quotes(text, t.start[k])
               block_line[more] = line
               margin[more] = lines[end_line - 1].len - trim_spaces_start(lines[end_line - 1]).len
+  place_comments(lines, column, written, string_more)
   let out = List[string]()
   # How many columns right each line went.
   let moved_by = [0].repeat(count)
@@ -117,16 +145,50 @@ pub fn format_source(source: string) -> Formatted
       if out.len > 0 and out.last() != ""
         out.push("")
       continue
-    let indent = block_start[number]
+    let indent = column[number]
     if indent < 0
       out.push(trimmed)
       continue
     let body = if first_token[number] >= 0 and not line.contains("#") then respace(t, line, first_token[number], last_token[number], line_end[number]) else trim_spaces_start(trimmed)
-    moved_by[number] = indent * 2 - (line.len - trim_spaces_start(line).len)
-    out.push("  ".repeat(indent) + body)
+    moved_by[number] = indent - (line.len - trim_spaces_start(line).len)
+    out.push(" ".repeat(indent) + body)
   while out.len > 0 and out.last() == ""
     out.pop()
   Formatted(text: out.join("\n") + "\n")
+
+# A block being read: the column of its statements, how many brackets were
+# open around it, the first token of its current statement (-1 between two),
+# and whether that is on one line so far.
+struct Open
+  column: i32
+  brackets: i32
+  first: i32 = -1
+  one_line: bool = true
+
+# The spaces a line starts with, a tab counting as two.
+fn indent_of(line: string) -> i32
+  mut n = 0
+  for c in line
+    if c not in [' ', '\t']
+      return n
+    n += if c == '\t' then 2 else 1
+  n
+
+# A line with only a comment moves as far as the code after it, or the code
+# before it when it was written under that.
+fn place_comments(lines: string[], column: List[i32], written: List[i32], string_more: List[bool])
+  mut next = 0
+  for index in lines.len - 1..=0 by -1
+    let number = index + 1
+    if column[number] >= 0
+      next = number
+    elif not string_more[number] and trim_spaces_start(lines[index]).starts_with("#")
+      mut before = number - 1
+      while before > 0 and column[before] < 0
+        before -= 1
+      let own = written[index]
+      let like = if next > 0 and (before == 0 or own == written[next - 1] or own != written[before - 1]) then next else before
+      column[number] = if like == 0 then own else max(0, own + column[like] - written[like - 1])
 
 # A line of a """ text, moved as far as the line it opens on, but not past
 # its margin. A blank line, and one with a tab there, stays.

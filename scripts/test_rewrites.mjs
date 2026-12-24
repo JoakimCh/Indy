@@ -14,6 +14,7 @@
  *   shaded   every body starts with variables named like that
  *   mut      every let is a mut
  *   typed    every let says the type that an editor shows after it
+ *   broken   every line goes on in the next at each operator and before each .name
  *   listed   a function is called as one of a list of functions
  *   mixed    a lambda in a match in a lambda, in an inline fn, in a module
  *   tuple, option, list, called, generic, branch, struct, method, map, iflet, orelse, chain, caught
@@ -109,7 +110,51 @@ const libraryFunctions = [...new Set([...builtins().map(([name]) => name), ...[.
   .map((name) => [name, `fn ${name}(x: i32) -> i32 => x - 77\n`]).filter(([, text]) => allowed(text));
 const libraryTypes = [...STD_SOURCE.matchAll(/^pub (?:struct|enum|interface) ([A-Z]\w*)/gm)].map((m) => [m[1], `struct ${m[1]}\n  hidden: bool\n`]);
 
+/** The text with a new line after each operator and before each .name, outside strings and comments. */
+function broken(source) {
+  if (source.includes('"""')) return null;
+  const lines = source.split("\n").map((line) => {
+    if (/^\s*(import|from|module|memory)\b/.test(line)) return line;
+    const deeper = `\n${line.match(/^ */)[0]}      `;
+    // Where a string is, or a \\{ } in one: its text stays as it is.
+    const inside = [];
+    let out = "";
+    for (let i = 0; i < line.length; i++) {
+      const c = line[i];
+      const quoted = inside.at(-1) === '"';
+      if (quoted) {
+        if (c === "\\") {
+          out += c + line[++i];
+          if (line[i] === "{") inside.push("{");
+          continue;
+        }
+        if (c === '"') inside.pop();
+      } else if (c === '"' || c === "{") inside.push(c);
+      else if (c === "}") inside.pop();
+      else if (c === "#") return out + line.slice(i);
+      else if (c === "'") {
+        const end = line.indexOf("'", i + (line[i + 1] === "\\" ? 3 : 2));
+        out += line.slice(i, end + 1);
+        i = end;
+        continue;
+      } else if (!inside.length) {
+        const op = line.slice(i).match(/^ (and|or|\?\?=?|[-+*/%]=?|\*\*|==|!=|<=?|>=?|&|\||\^|<<|>>>?|=) /);
+        if (op && /\S/.test(out)) {
+          out += ` ${op[1]}${deeper}`;
+          i += op[0].length - 1;
+          continue;
+        }
+        if (c === "." && /[\w)\]]$/.test(out) && /^\.[a-zA-Z_]/.test(line.slice(i))) out += deeper;
+      }
+      out += c;
+    }
+    return out;
+  });
+  return { source: lines.join("\n") };
+}
+
 const WAYS = {
+  broken,
   // What starts a variable is worked out from the top down, so those stay.
   order(source) {
     const all = declarations(source);
