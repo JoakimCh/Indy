@@ -1164,7 +1164,7 @@ fn Env.check_try(self, expr: Node) -> Type
   if kind == "$std.Result"
     let err_t = def.type_args[1]
     if ret_kind != "$std.Result"
-      err("? hands an Err to the caller, so this function must return a Result[..., \{type_name(err_t)}]", expr.span)
+      err("? hands an Err to the caller, so this function must return a Result[..., \{type_name(err_t)}]\{if ret_kind == "$std.Option" then "; .ok()? hands on a None instead" else "; .unwrap_or(other) gives another value for an error"}", expr.span)
     let Struct(ret_name) = ret else return Type.Void
     let ret_err = ctx.struct_of(ret_name).type_args[1]
     if not type_equals(err_t, ret_err)
@@ -1172,7 +1172,7 @@ fn Env.check_try(self, expr: Node) -> Type
       if expr.convert == null
         err("? would hand on an error of type \{type_name(err_t)}, but this function's errors are \{type_name(ret_err)}. It can turn errors into text for a string, or into the variant of an enum that holds a \{type_name(err_t)}.", expr.span)
   elif ret_kind != "$std.Option"
-    err("? hands None to the caller, so this function must return an Option", expr.span)
+    err("? hands None to the caller, so this function must return an Option\{if ret_kind == "$std.Result" then "; .ok_or(error)? hands on an error instead" else "; if let x = maybe goes on only where there is a value"}", expr.span)
   def.type_args[0]
 
 fn Env.check_array_lit(self, expr: Node, expected: Type?) -> Type

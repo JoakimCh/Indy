@@ -2307,3 +2307,40 @@ fn main()
 fn main()
   let m: Map[string, f64] = [("a", 1)]
   print(m)
+=== 1:26: ? hands None to the caller, so this function must return an Option; if let x = maybe goes on only where there is a value
+fn f(n: i32?) -> i32 => n?.count_ones()
+fn main()
+  print(f(3))
+=== 1:40: ? hands an Err to the caller, so this function must return a Result[..., string]; .unwrap_or(other) gives another value for an error
+fn f(t: string) -> i32 => t.parse_i32()?
+fn main()
+  print(f("3"))
+=== 1:41: ? hands an Err to the caller, so this function must return a Result[..., string]; .ok()? hands on a None instead
+fn f(t: string) -> i32? => t.parse_i32()?
+fn main()
+  print(f("3"))
+=== 1:45: ? hands None to the caller, so this function must return an Option; .ok_or(error)? hands on an error instead
+fn f(t: i32?) -> Result[i32, string] => Ok(t?)
+fn main()
+  print(f(3))
+=== 3:11: i32? has no method 'map_or'; .map(f) ?? other gives other for none
+fn main()
+  let t: i32? = 3
+  print(t.map_or(0, fn(x) => x + 1))
+=== 3:11: i32? has no method 'is_some_and'; write maybe == x, or if let x = maybe and x > 0
+fn main()
+  let t: i32? = 3
+  print(t.is_some_and(fn(x) => x > 1))
+=== 3:11: Result[i32, string] has no method 'map_or'; .map(f).unwrap_or(other) gives other for an error
+fn main()
+  let t: Result[i32, string] = Ok(3)
+  print(t.map_or(0, fn(x) => x + 1))
+=== 2:13: f64 has no 'NAN', only MAX and INFINITY; 0.0 / 0.0 gives NaN
+fn main()
+  print(f64.NAN)
+=== 2:13: f64 has no 'EPSILON', only MAX and INFINITY; the step from 1.0 to the next one is 2.0 ** -52.0
+fn main()
+  print(f64.EPSILON)
+=== 2:13: f64 has no 'PI', only MAX and INFINITY; PI is a name of its own
+fn main()
+  print(f64.PI)

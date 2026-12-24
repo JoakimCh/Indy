@@ -443,7 +443,12 @@ pub fn Ctx.pattern_type(self, name: string) -> string
 # What visible_member did not find, as an error.
 pub fn no_member(mod: ModuleInfo, name: string, ctx: Ctx, span: Span)
   if is_number_type(mod.name)
-    let least = if mod.name in ["f32", "f64"] then "; its least number is -\{mod.name}.MAX" else ""
+    let least = match name
+      _ if mod.name not in ["f32", "f64"] => ""
+      "NAN", "NaN", "nan" => "; 0.0 / 0.0 gives NaN"
+      "PI", "Pi", "pi" => "; PI is a name of its own"
+      "EPSILON", "Epsilon", "epsilon" => "; the step from 1.0 to the next one is 2.0 ** -\{if mod.name == "f64" then 52 else 23}.0"
+      _ => "; its least number is -\{mod.name}.MAX"
     err("\{mod.name} has no '\{name}', only \{mod.consts.keys().join(" and ")}\{least}", span)
   let shared = ctx.global_ns
   if shared.vars.has(name) or shared.consts.has(name) or shared.funcs.has(name)

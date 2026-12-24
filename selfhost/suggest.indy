@@ -184,12 +184,17 @@ pub fn foreign_method(name, kind: string) -> string
       "get", "value" => "; if let x = maybe takes the value out, maybe ?? other gives another for none, and .unwrap() stops the program there"
       "ifPresent", "if_present", "take" => "; if let x = maybe runs its lines when there is a value"
       "isEmpty", "is_empty", "is_null", "isNull" => "; write maybe == null"
+      "map_or", "map_or_else", "fold" => "; .map(f) ?? other gives other for none"
+      "is_some_and", "contains", "exists" => "; write maybe == x, or if let x = maybe and x > 0"
+      "flatten" => "; .and_then(fn(x) => x) makes one Option of two"
       _ => ""
     "Result" => match name
       "get", "value" => "; match r tells Ok(x) from Err(e), r.unwrap_or(other) gives another value for an error, and r? hands it on"
       "err" => "; match r with Err(e) => ... has the error, and .unwrap_err() is it when there is surely one"
       "catch", "or_else" => "; match r with Err(e) => ... handles the error"
       "success" => "; .is_ok() tells"
+      "map_or", "map_or_else", "fold" => "; .map(f).unwrap_or(other) gives other for an error"
+      "ok_or" => "; .map_err(fn(e) => ...) gives another error"
       _ => ""
     "string" => match name
       "capitalize", "title" => "; s[..1].upper() + s[1..] starts with a capital"
