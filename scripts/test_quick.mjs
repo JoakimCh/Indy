@@ -20,9 +20,12 @@ import { Worker } from "node:worker_threads";
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const { values, positionals } = parseArgs({ options: { jobs: { type: "string" }, full: { type: "boolean" } }, allowPositionals: true });
 
-// The fuzzers first: they are the longest, so they start while the rest run.
+// The longest first, so that none of them is left to run alone at the end.
 // Each runs on one thread, since the suites already run side by side.
 const SUITES = [
+  ["rewrites", "scripts/test_rewrites.mjs"],
+  ["rename", "scripts/test_rename.mjs"],
+  ["typing", "scripts/test_typing.mjs"],
   ["crash_fuzz", "scripts/test_crash_fuzz.mjs", "--seeds", "300", "--jobs", "1"],
   ["syntax_fuzz", "scripts/test_syntax_fuzz.mjs", "--seeds", "60", "--jobs", "1"],
   ["fuzz", "scripts/test_fuzz.mjs", "--seeds", "40", "--jobs", "1"],
@@ -62,9 +65,6 @@ const SUITES = [
   ["host", "scripts/test_host.mjs"],
   ["lsp", "scripts/test_lsp.mjs"],
   ["lsp_fuzz", "scripts/test_lsp_fuzz.mjs"],
-  ["rename", "scripts/test_rename.mjs"],
-  ["rewrites", "scripts/test_rewrites.mjs"],
-  ["typing", "scripts/test_typing.mjs"],
   ["locals", "scripts/test_locals.mjs"],
   ["format", "scripts/test_format.mjs"],
   ["docs", "scripts/test_docs.mjs"],

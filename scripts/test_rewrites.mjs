@@ -329,12 +329,14 @@ for (const [i, file] of files.entries()) {
   const source = sourceOf(file);
   if (/"""|^import |^from /m.test(source)) continue;
   const ways = Object.keys(WAYS).filter((way) => (options.way ? way === options.way : options.all || !THROUGH[way] || way === throughs[i % throughs.length]));
+  const asWritten = new Map();
   for (const [j, way] of ways.entries()) {
     const changed = WAYS[way](source);
     if (!changed || changed.source === source) continue;
     if (options.show) console.log(changed.other ? `# other.indy\n${changed.other}\n# program.indy\n${changed.source}` : changed.source);
     for (const optimize of options.all || options.way ? BUILDS : [BUILDS[(i + j) % 3]]) {
-      const before = await outcome({ source }, optimize);
+      if (!asWritten.has(optimize)) asWritten.set(optimize, await outcome({ source }, optimize));
+      const before = asWritten.get(optimize);
       if (before.refused) break;
       const after = await outcome(changed, optimize);
       checked++;
