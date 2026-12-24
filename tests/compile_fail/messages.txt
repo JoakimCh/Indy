@@ -2222,3 +2222,16 @@ fn main()
 === 2:16: ..= includes the end, so it needs one; up to the last is a..
 fn main()
   print("abc"[1..=])
+=== 4:4: method Big.of needs self as the first parameter; without one it is a function of its own: fn big_of(...)
+struct Big
+  n: i32
+
+fn Big.of(n: i32) -> Big => Big(n)
+=== 7:9: string cannot be the T in sum: Num needs fn add(self, o: string) -> string, which string does not have; you can write it: fn string.add(self, o: string) -> string
+interface Num
+  fn add(self, o: Self) -> Self
+
+fn sum[T: Num](a, b: T) -> T => a + b
+
+fn main()
+  print(sum("a", "b"))

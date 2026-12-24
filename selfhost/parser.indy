@@ -2889,7 +2889,7 @@ fn Parser.parse_signature(self) -> Signature?
   self.expect_kind(Kind.RPAREN)?
   if let owner = method_of
     if params.len == 0 or params[0].name != "self"
-      return self.fail_at("method \{owner}.\{name} needs self as the first parameter\{if name in ["new", "from", "make", "create"] then "; one that makes a \{owner} is a function of its own: fn new_\{owner.lower()}(...) -> \{owner}" else ""}", name_tok)
+      return self.fail_at("method \{owner}.\{name} needs self as the first parameter\{if name in ["new", "from", "make", "create"] then "; one that makes a \{owner} is a function of its own: fn new_\{owner.lower()}(...) -> \{owner}" else "; without one it is a function of its own: fn \{owner.lower()}_\{name}(...)"}", name_tok)
     if params[0].ty == null
       let s = self.span(name_tok)
       let args = List[Type]()

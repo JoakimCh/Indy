@@ -528,6 +528,9 @@ pub fn check_bounds(bounds: List[ast.Bound]?, params: List[string], args: List[T
         mut has = ", which \{type_name(t)} does not have"
         if let h = bad.have and not h.generic
           has = ", but \{type_name(t)} has \{method_text(h.short_name, h.params[1..].map(.name), param_types(h)[1..], h.ret ?? Type.Void)}"
+        elif is_numeric(t) or t in [Type.Str, Type.Bool]
+          # A built-in type can be given methods too, which is easy to miss.
+          has += "; you can write it: fn \{type_name(t)}.\{bad.wanted.strip_prefix("fn ")}"
         # The library's methods on this type would fail too: one error says it.
         ctx.failed_bounds.add(type_name(whole))
         err("\{type_name(t)} cannot be \{role}: \{def.short_name} needs \{bad.wanted}\{has}", span)
