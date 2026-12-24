@@ -361,7 +361,7 @@ fn Parser.foreign(self, k: i32) -> string
       "private", "internal", "protected" => return "what is not marked pub is for this file alone"
       "static", "final", "define" => return "a name at the top level is const LIMIT = 10, or mut count = 0 to change it later"
       _ => pass
-    if self.kind(k + 1) in [Kind.LPAREN, Kind.EQ, Kind.DOT, Kind.PLUS_EQ]
+    if self.kind(k + 1) in [Kind.LPAREN, Kind.EQ, Kind.DOT, Kind.PLUS_EQ, Kind.LBRACK]
       return "what a program does goes in a function: fn main(), and its lines indented under it"
   if top and self.kind(first) == Kind.LET
     return "a name at the top level is const LIMIT = 10, or mut count = 0 to change it later"

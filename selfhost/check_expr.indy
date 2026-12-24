@@ -1349,6 +1349,10 @@ fn Env.check_struct_new(self, expr: Node, expected: Type?) -> Type
       expr.kind = K.Call
       expr.a = ident(self.builtin_name(type_name(t)), expr.span)
       return self.type_of(expr, expected)
+    if expr.name == "bool"
+      err("a value is no bool by itself; compare it, as in n != 0", expr.span)
+    if expr.name == "string"
+      err("str(x) gives a value as text", expr.span)
     let hint = foreign_type(plain) + variant_hint(expr.name, ctx) + ctx.clash(expr.name)
     let names = List[string]()
     for _, d in ctx.structs
@@ -1362,6 +1366,15 @@ fn Env.check_struct_new(self, expr: Node, expected: Type?) -> Type
   # What $as_Shape (parser.indy) makes one of is a lambda for each method.
   if found.interface and not (expr.list.len > 0 and expr.list.all(fn(a) => a.kind == K.Lambda))
     err("\{found.short_name} is an interface: a struct with its methods is one, as in let x: \{found.short_name} = Thing()", expr.span)
+  if found.variants == null and library_struct(found, ctx) and expr.list.len > 0 and not expr.internal
+    let kind = if found.short_name.len > 0 then found.short_name else found.name
+    let empty = if found.generic then "\{kind}[...]()" else "\{kind}()"
+    let other = match kind
+      "List" => ", or write [1, 2, 3] where a List is expected"
+      "Set" => "; let s: Set[i32] = [1, 2, 3] fills one, and xs.to_set() makes one of a List"
+      "Map" => "; let m: Map[string, i32] = [(\"a\", 1)] fills one"
+      _ => ""
+    err("\{kind}(...) takes no values: \{empty} makes an empty one\{other}", expr.span)
   let base = expr.a
   if found.variants == null and base == null
     let written = if let d = found.def then written_field_names(d.fields) else field_names(found.fields)
@@ -1422,10 +1435,6 @@ fn Env.check_struct_new(self, expr: Node, expected: Type?) -> Type
     return self.type_of(expr, expected)
   if let variants = s.variants
     err("\{s.short_name} is an enum; make a value with \{s.short_name}.\{variants[0].name}", expr.span)
-  if library_struct(s, ctx) and args.len > 0 and not expr.internal
-    let fshort = if found.short_name.len > 0 then found.short_name else found.name
-    let list = if fshort == "List" then ", or write [1, 2, 3] where a List is expected" else ""
-    err("\{fshort}(...) takes no values: \{fshort}[...]() makes an empty one\{list}", expr.span)
   mut required = 0
   for f in s.fields
     if f.value == null
@@ -1753,7 +1762,8 @@ fn Env.check_func_call(self, expr: Node, template: FuncInfo, receiver: Node?, ex
     if from is Enum and is_int(convert)
       return convert
     if not is_numeric(from)
-      err("\{name}(...) converts a number, not \{type_name(from)}", args[0].span)
+      let how = if from == Type.Bool then "; write if test then 1 else 0" else ""
+      err("\{name}(...) converts a number, not \{type_name(from)}\{how}", args[0].span)
     return convert
   if name in ["min", "max", "clamp"] and args.len == (if name == "clamp" then 3 else 2) and args.all(fn(a) => a.kind != K.LabeledArg)
     # Values of any type with an order, in the library.

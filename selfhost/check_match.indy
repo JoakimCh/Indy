@@ -837,7 +837,7 @@ pub fn Env.block_type(self, block: Node, expected: Type?) -> Type
 pub fn not_a_tuple(s: Node, t: Type)
   let names = s.names ?? []
   let what = if s.flag2 then "for " elif s.init().name.starts_with("arg.") then "" else "let "
-  let map_hint = if s.over_map and names.len == 2 then "; a loop over a Map gives its keys, and for \{names.join(", ")} in ... gives each key with its value" elif s.flag2 and names.len == 2 then "; for \{names[0]}, \{names[1]} in ... gives each value with its index before it" else missing_hint(t)
+  let map_hint = if s.over_map and names.len == 2 then "; a loop over a Map gives its keys, and for \{names.join(", ")} in ... gives each key with its value" elif s.flag2 and names.len == 2 then "; for \{names[0]}, \{names[1]} in ... gives each value with its index before it" elif what == "let " and (t is Array or type_name(t).starts_with("List[")) then "; let [\{names.join(", ")}] = xs else return takes a list apart" else missing_hint(t)
   err("\{what}(\{names.join(", ")}) needs a tuple of \{names.len} values, got \{type_name(t)}\{map_hint}", s.init().span)
 
 # Gives the names of a let their types.

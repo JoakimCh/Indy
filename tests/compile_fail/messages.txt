@@ -1948,3 +1948,31 @@ fn main()
 === 2:29: map works with what the function gives, and this one gives nothing; .each(f) calls it for each value
 fn main()
   let ys = [1, 2].to_list().map(fn(x) => print(x))
+=== 3:15: i32(...) converts a number, not bool; write if test then 1 else 0
+fn main()
+  let n = 3
+  print(i32(n == 3))
+=== 2:9: a value is no bool by itself; compare it, as in n != 0
+fn main()
+  print(bool(3))
+=== 2:9: str(x) gives a value as text
+fn main()
+  print(string(3))
+=== 2:9: Set(...) takes no values: Set[...]() makes an empty one; let s: Set[i32] = [1, 2, 3] fills one, and xs.to_set() makes one of a List
+fn main()
+  print(Set([1, 2]))
+=== 2:9: Map(...) takes no values: Map[...]() makes an empty one; let m: Map[string, i32] = [("a", 1)] fills one
+fn main()
+  print(Map[string, i32](("a", 1)))
+=== 2:9: Bytes(...) takes no values: Bytes() makes an empty one
+fn main()
+  print(Bytes([1, 2]))
+=== 2:22: let (a, b) needs a tuple of 2 values, got string[]; let [a, b] = xs else return takes a list apart
+fn main()
+  let (a, b) = "x,y".split(",")
+  print(a)
+=== 2:1: what a program does goes in a function: fn main(), and its lines indented under it
+const xs = [1, 2, 3]
+xs[0] = 5
+fn main()
+  print(xs)
