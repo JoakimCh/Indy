@@ -501,7 +501,23 @@ fn Button.click(self)
     f()
 ```
 
-A lambda cannot call itself by the name it is being given; write a named function for that. A function value can be passed to and from JavaScript (see [Calling JavaScript](#calling-javascript-and-being-called)). A generic function is a value once its types are known: `largest[i32]`, or plain `largest` where a function type is expected, as in `apply(largest, 4, 2)` or `xs.reduce(0.0, largest)`.
+A lambda kept in a `let` can call itself by that name, which is how a function gets a helper that uses its variables. Its result is written, unless it gives none:
+
+```text
+fn order(deps: Map[string, List[string]]) -> List[string]
+  let done = List[string]()
+  let seen = Set[string]()
+  let visit = fn(name: string)
+    if seen.add(name)
+      for other in deps.get_or(name, [])
+        visit(other)
+      done.push(name)
+  for name, _ in deps
+    visit(name)
+  done
+```
+
+A function value can be passed to and from JavaScript (see [Calling JavaScript](#calling-javascript-and-being-called)). A generic function is a value once its types are known: `largest[i32]`, or plain `largest` where a function type is expected, as in `apply(largest, 4, 2)` or `xs.reduce(0.0, largest)`.
 
 Calling through a function value costs a little more than a direct call, because Indy does not know at compile time which function it will be. A lambda is still compiled to WebAssembly like any other function.
 

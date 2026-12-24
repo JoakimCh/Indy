@@ -444,6 +444,14 @@ fn Scopes.stmt(self, st: Stmt, end: i32)
         b.role = Role.Mut
         return
       self.maybe_type(ty)
+      if let n = name and init is Lambda and not mutable and self.bound(n, "local") == null
+        # Its name is there in it, for a lambda that calls itself.
+        self.bind(n, "local", name_span, Role.Let)
+        self.expr(init)
+        if let b = self.bound(n, "local")
+          # One that only calls itself is never used.
+          b.read = false
+        return
       self.expr(init)
       if let n = name
         self.bind(n, "local", name_span, if mutable then Role.Mut else Role.Let)

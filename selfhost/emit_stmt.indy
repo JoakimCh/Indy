@@ -746,8 +746,11 @@ fn emit_let(stmt: Node, st: St, cx: Cx)
   # parameter hides it by mistake.
   if name in cx.given and ((st.mutable_locals.find(name) ?? false) or not name in free_names(init))
     err("'\{name}' is already declared here; give the new value its own name", stmt.span)
-  if init.kind == K.Lambda and not env.types.has(name) and name in free_names(init) and env.lookup(name) == Hit.NoHit
-    err("a lambda cannot call itself by the name it is being given; write a named fn \{name}(...) instead", init.span)
+  if init.kind == K.Lambda and name in free_names(init)
+    if env.types.has(name) or env.lookup(name) != Hit.NoHit
+      err("'\{name}' in this lambda could be the lambda itself or the \{name} from outside; give the lambda another name", init.span)
+    if stmt.flag
+      err("a lambda can call itself by the name of a let, not of a mut, which may be given another value", init.span)
   let annotation: Type? = if let ty = stmt.ty then ctx.resolve(ty) else stmt.rtype
   let init_t = st.ty(init, annotation)
   let t = annotation ?? init_t

@@ -313,6 +313,15 @@ warns("a range with an end below zero", `fn main()
   for i in -5..-3
     print(i)
 `, [[2, /never runs: it counts up; 2..=-2 by -1/], [4, /never runs: it counts down; -4..=-5 by -1/]]);
+warns("a lambda that only calls itself", `fn main()
+  let go = fn(n: i32)
+    if n > 0
+      go(n - 1)
+  let used = fn(n: i32)
+    if n > 0
+      used(n - 1)
+  used(3)
+`, [[2, /'go' is never used/]]);
 warns("a const only a default or a type names", `const SIDE = 3
 struct Box
   w: i32 = SIDE

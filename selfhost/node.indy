@@ -670,6 +670,9 @@ pub fn stmt_node(st: Stmt) -> Node
       n.names = names
       n.ty = ty
       n.a = expr_node(init)
+      if let f = n.a and f.kind == K.Lambda and not mutable
+        # What it can call itself by.
+        f.name = n.name
       n.flag = mutable
       n.span2 = name_span
       n.flag2 = loop_tuple

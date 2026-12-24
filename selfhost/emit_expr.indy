@@ -403,6 +403,13 @@ fn emit_call(expr: Node, t: Type, env: Env, st: St, expected: Type?)
         if let inlined = st.inline_lambdas.find(local)
           st.expand_lambda(inlined, expr)
           return
+        if st.in_lambda and local == 0
+          # A lambda that calls itself: the closure it was given, and its code.
+          body.get(0)
+          for i, arg in expr.list
+            emit_expr(arg, env, st, func_params(closure)[i])
+          body.call(st.self_name)
+          return
       # The closure is the first argument; its first field is the code.
       let c = tools.heaps.ensure_closure(closure)
       let held = st.add_local("$fn\{st.locals.len}", as_nullable(closure), true, 0)
@@ -1482,7 +1489,7 @@ pub fn emit_lambda(expr: Node, ft: Type, env: Env, st: St)
   for n, _ in env.types
     around.push(n)
   let written_in = if let f = ctx.lowering and let outer = f.lambda then outer.written_in else ctx.lowering
-  let code = FnNode(name, "lambda", ctx.current_module, null, params, null, lambda_block(expr), expr.span, null, lambda: LambdaInfo(closure_idx, captures, [..st.inlining, st.self_name], around, written_in), sig_key: "sig:\{type_name(ft)}", type_scope: ctx.scope, ret_type: if ret == Type.Void then null else ret)
+  let code = FnNode(name, "lambda", ctx.current_module, null, params, null, lambda_block(expr), expr.span, null, lambda: LambdaInfo(closure_idx, captures, [..st.inlining, st.self_name], around, written_in, env.own_name(expr)), sig_key: "sig:\{type_name(ft)}", type_scope: ctx.scope, ret_type: if ret == Type.Void then null else ret)
   ctx.pending.push(code)
   body.ref_func(name)
   for i, c in captures

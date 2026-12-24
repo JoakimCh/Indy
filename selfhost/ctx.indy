@@ -113,6 +113,8 @@ pub struct LambdaInfo
   names: List[string]
   # The function it was written in.
   written_in: FnNode?
+  # What it calls itself by, or "".
+  own_name: string
 
 pub struct Capture
   name: string

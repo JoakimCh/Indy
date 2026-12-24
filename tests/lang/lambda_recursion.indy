@@ -1,0 +1,91 @@
+# A lambda kept in a let calls itself by that name.
+struct Tree
+  value: i32
+  kids: List[Tree] = []
+
+struct Grid
+  w, h: i32
+  cells: i32[]
+
+fn Grid.flood(self, x, y: i32) -> i32
+  mut count = 0
+  let spread = fn(x, y: i32)
+    if x < 0 or y < 0 or x >= self.w or y >= self.h or self.cells[y * self.w + x] != 0
+      return
+    self.cells[y * self.w + x] = 2
+    count += 1
+    for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)]
+      spread(x + dx, y + dy)
+  spread(x, y)
+  count
+
+fn order(deps: Map[string, List[string]]) -> Result[List[string], string]
+  let done = List[string]()
+  let begun = Set[string]()
+  let visit = fn(name: string) -> Result[bool, string]
+    if name in done
+      return Ok(false)
+    if not begun.add(name)
+      return Err("\{name} needs itself")
+    for other in deps.get_or(name, [])
+      visit(other)?
+    done.push(name)
+    Ok(true)
+  for name, _ in deps
+    visit(name)?
+  Ok(done)
+
+fn joined[T](xs: List[T], show: fn(T) -> string) -> string
+  let from = fn(i: i32) -> string => if i == xs.len then "." else show(xs[i]) + from(i + 1)
+  from(0)
+
+fn counter(start: i32) -> fn(i32) -> i32
+  let down = fn(n: i32) -> i32 => if n == 0 then start else down(n - 1) + 1
+  down
+
+fn main()
+  let fib = fn(n: i32) -> i32 => if n < 2 then n else fib(n - 1) + fib(n - 2)
+  print(fib(15))
+
+  let known = Map[i32, i64]()
+  let fast = fn(n: i32) -> i64
+    if n < 2
+      return i64(n)
+    if let v = known.find(n)
+      return v
+    known[n] = fast(n - 1) + fast(n - 2)
+    known[n]
+  print(fast(80))
+
+  # Through another lambda in it, and as a value.
+  let sum = fn(t: Tree) -> i32 => t.value + t.kids.map(fn(k) => sum(k)).sum() + t.kids.map(sum).sum() * 0
+  print(sum(Tree(1, [Tree(2), Tree(3, [Tree(4)])])))
+
+  print(Grid(4, 3, [0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 1, 1]).flood(0, 0))
+  print(order([("a", ["b", "c"]), ("b", ["c"])]))
+  print(order([("a", ["b"]), ("b", ["a"])]))
+  print(joined([1, 2, 3], fn(n) => "\{n}") + joined(["x", "y"], fn(s) => s))
+
+  let (ten, twenty) = (counter(10), counter(20))
+  print("\{ten(3)} \{twenty(4)} \{ten(0)}")
+
+  # A call in tail position takes no stack.
+  let count = fn(n, so_far: i32) -> i32 => if n == 0 then so_far else count(n - 1, so_far + 1)
+  print(count(1000000, 0))
+
+  # The type may come from the let.
+  let bounds: fn(i32, (i32, i32)) -> (i32, i32) = fn(n, t) => if n == 0 then t else bounds(n - 1, (min(t.0, n), max(t.1, n)))
+  print(bounds(7, (99, 0)))
+
+  # Two in each other.
+  let seen = List[string]()
+  let rows = fn(n: i32)
+    let row = fn(k: i32)
+      if k > 0
+        seen.push("\{n}\{k}")
+        row(k - 1)
+    row(n)
+    if n > 1
+      rows(n - 1)
+  rows(3)
+  print(seen.join(" "))

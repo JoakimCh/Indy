@@ -127,6 +127,11 @@ pub fn lower_function_once(f: FnNode, ctx: Ctx, tools: Tools, boxed_names, lambd
     # The closure comes in as its general type; read the values it carries
     # into locals of the names the body uses.
     let closure_idx = lambda.closure_idx
+    if lambda.own_name.len > 0
+      # The closure is its first parameter.
+      env.types[lambda.own_name] = param_types[0]
+      st.local_index[lambda.own_name] = 0
+      st.mutable_locals[lambda.own_name] = false
     let self_local = st.add_local("$self", as_nullable(Type.Struct("$closure:\{f.name}")), false, 0)
     body.get(0)
     body.cast("ref.cast", closure_idx, false)

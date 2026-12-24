@@ -1218,6 +1218,15 @@ fn pattern_struct(lambda, p: Node, ctx: Ctx) -> ast.Type?
         return Some(ast.Type.Named(init.text, [], init.span))
   null
 
+# The name by which a lambda calls itself, as in let visit = fn(n: i32) with
+# visit(n - 1) in it; "" when it does not. A name that is there already,
+# outside the lambda, still means what it means there.
+pub fn Env.own_name(self, lambda: Node) -> string
+  let name = lambda.name
+  if name.len == 0 or self.types.has(name) or name not in free_names(lambda) or self.lookup(name) != Hit.NoHit
+    return ""
+  name
+
 # The types a lambda's parameters and result have, from what it says and
 # what is expected.
 pub fn Env.lambda_type(self, expr: Node, expected: Type?) -> Type
@@ -1262,6 +1271,11 @@ pub fn Env.lambda_type(self, expr: Node, expected: Type?) -> Type
   let scope = Map[string, Type]()
   for k, v in self.types
     scope[k] = v
+  let own = self.own_name(expr)
+  if own.len > 0
+    if ret == null and expr.a != null
+      err("'\{own}' calls itself, so write what it gives before the =>, as in fn(n: i32) -> i32 => ...", expr.span)
+    scope[own] = Type.Func(types, ret ?? Type.Void)
   for i, p in params
     scope[p.name] = types[i]
   let inner = self.with_types(ret, scope)

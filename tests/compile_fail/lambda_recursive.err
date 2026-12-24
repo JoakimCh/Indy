@@ -1,1 +1,1 @@
-a lambda cannot call itself by the name it is being given
+a lambda can call itself by the name of a let, not of a mut

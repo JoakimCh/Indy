@@ -1943,6 +1943,12 @@ export class Program {
       const e = this.int(lambdaScope(scope, [x]), 2);
       this.line(depth, `let ${name} = fn(${x}: i32)`, `const ${name} = (${x}) => {`);
       this.line(depth + 1, `${v.name} += ${e.i}`, `${v.name} = (${v.name} + ${e.j}) | 0;`);
+      if (this.chance(0.4)) {
+        // It may call itself, a few times at most.
+        this.line(depth + 1, `if (${x} & 7) > 0`, `if ((${x} & 7) > 0) {`);
+        this.line(depth + 2, `${name}((${x} & 7) - 1)`, `${name}((${x} & 7) - 1); }`);
+        if (this.chance(0.5)) this.line(depth + 1, `${v.name} ^= ${x}`, `${v.name} ^= ${x};`);
+      }
       this.line(depth, "", "};");
       this.indy.pop();
       for (let n = this.below(3) + 1; n > 0; n--) {

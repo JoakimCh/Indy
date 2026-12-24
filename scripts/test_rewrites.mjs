@@ -12,7 +12,7 @@
  *   hidden   it also has functions and types named like every built-in and
  *            every part of the library it does not mention
  *   shaded   every body starts with variables named like that
- *   mut      every let is a mut
+ *   mut      every let is a mut, but those of a lambda, which may call itself by it
  *   typed    every let says the type that an editor shows after it
  *   broken   every line goes on in the next at each operator and before each .name
  *   listed   a function is called as one of a list of functions
@@ -188,7 +188,7 @@ const WAYS = {
     const lets = (by) => names.map((name) => `${by}let ${name} = "shade"\n`).join("");
     return { source: eachBody(source, (body) => `${lets(/^\s*/.exec(body)[0])}${body}`) };
   },
-  mut: (source) => ({ source: source.replace(/^( +)let (?=[a-z_(])/gm, "$1mut ").replace(/( and)\n( +)mut /g, "$1\n$2let ") }),
+  mut: (source) => ({ source: source.replace(/^( +)let (?=[a-z_(])(?!\w+(?:: .*)? = fn\()/gm, "$1mut ").replace(/( and)\n( +)mut /g, "$1\n$2let ") }),
   // The types an editor shows after the names of a let, written there.
   typed(source) {
     const typeInfo = [];

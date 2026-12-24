@@ -1227,6 +1227,9 @@ export const featureMethods = {
       const v = this.int(lambdaScope(inner, [k]), 1);
       this.line(depth, `let ${up} = fn(${k}: i32) -> i32`, `const ${up} = (${k}) => {`);
       this.line(depth + 1, `${a} = ${a} * 3 + ${k}`, `${a} = (Math.imul(${a}, 3) + ${k}) | 0;`);
+      const again = this.below(6);
+      if (again === 0) this.line(depth + 1, `if ${k} > 0 and ${k} < 9\n${"  ".repeat(depth + 2)}return ${up}(${k} / 2) * 5 + ${b}`, `if (${k} > 0 && ${k} < 9) return (Math.imul(${up}((${k} / 2) | 0), 5) + ${b}) | 0;`);
+      if (again === 1) this.line(depth + 1, `if ${k} > 0 and ${k} < 9\n${"  ".repeat(depth + 2)}return ${up}(${k} - 1)`, `if (${k} > 0 && ${k} < 9) return ${up}(${k} - 1);`);
       this.line(depth + 1, v.i, `return ${v.j}; };`);
     }
     this.line(depth, `while ${w} < 3`, `while (${w} < 3) {`);
