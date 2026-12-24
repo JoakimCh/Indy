@@ -192,6 +192,8 @@ pub fn Env.check_variant_args(self, r: VariantRef, expr: Node, expected: Type?) 
     let arg = found else
       err("\{label} needs \{f.name}", expr.span)
       return Type.Void
+    if ctx.notes != null and not arg.implicit
+      ctx.note(Note(arg.span, f.name, ty: type_name(f.ty), owner: type_name(Type.Struct(r.name)), role: "field"))
     ordered.push(arg.value())
   for i, arg in ordered
     let field = fields[i]

@@ -103,6 +103,14 @@ function memberOf(type) {
   return (s) => own(s) || (s.member && s.kind === "method" && s.owner?.startsWith("List") && !s.uri && !missing.includes(s.name));
 }
 
+/** The methods a type has from the interfaces it fits: those with a body there. */
+function givenBy(all, own) {
+  const has = new Set(own.filter((s) => s.kind === "method").map((s) => s.name));
+  const fits = (i) => all.every((s) => s.owner !== i.name || s.uri !== i.uri || s.given || has.has(s.name));
+  const fitted = all.filter((s) => s.kind === "interface" && fits(s));
+  return all.filter((s) => s.given && fitted.some((i) => i.name === s.owner && i.uri === s.uri));
+}
+
 /** The members of a type that are written nowhere: [name, about]. */
 function builtinMembers(type) {
   const plain = String(type).replace(/\?$/, "");
@@ -319,6 +327,23 @@ export class IndyLanguageServer {
     const seen = (this.types.get(uri) ?? []).filter((t) => t.name === qualifier && t.type && t.line <= position.line + 1);
     seen.sort((a, b) => b.line - a.line || b.col - a.col);
     return seen[0]?.type ?? null;
+  }
+
+  /**
+   * The interfaces a name's type has to fit, for x: T in a function with
+   * [T: Shape + Named], or null when its type is no type parameter.
+   */
+  boundsOf(uri, position, name) {
+    const scope = this.localsInScope(uri, position);
+    const local = scope.find((b) => b.name === name && b.kind === "local");
+    const lines = linesOf(this.docs.get(uri) ?? "");
+    const after = (b) => (lines[b.at[0][0] - 1] ?? "").slice(b.at[0][1] - 1 + b.name.length);
+    // a, b: T gives both the type.
+    const written = local && /^(?:\s*,\s*\w+)*\s*:\s*(\w+)\s*(?:[,)=]|$)/.exec(after(local))?.[1];
+    const parameter = written && scope.find((b) => b.name === written && b.kind === "type");
+    if (!parameter) return null;
+    const bounds = /^:\s*([^,\]]+(?:\[[^\]]*\])?(?:\s*\+\s*\w+)*)/.exec(after(parameter))?.[1] ?? "";
+    return bounds.split("+").map((b) => ownerName(b.trim())).filter(Boolean);
   }
 
   lookup(uri, position) {
@@ -639,6 +664,7 @@ export class IndyLanguageServer {
           items.push({ label, kind, detail, sortText: `${builtIn ? 1 : 0}${label}` });
         };
         const known = afterDot && qualifier ? this.receiverType(uri, pos, qualifier) : null;
+        const bounds = known || (afterDot && qualifier) ? this.boundsOf(uri, pos, qualifier) : null;
         // scratch.: the methods of a named memory.
         const memoryLine = afterDot && qualifier && [...text.matchAll(/^memory(64)?[ \t]+(\w+)[ \t]/gm)].find((m) => m[2] === qualifier);
         if (memoryLine && !known) {
@@ -648,11 +674,14 @@ export class IndyLanguageServer {
           for (const name of ["MAX", "MIN"]) push(name, 21, `${qualifier}.${name}: ${qualifier}`);
         } else if (afterDot && /^f(32|64)$/.test(qualifier)) {
           for (const name of ["MAX", "INFINITY"]) push(name, 21, `${qualifier}.${name}: ${qualifier}`);
+        } else if (bounds) {
+          for (const s of all) if (s.member && bounds.includes(s.owner)) push(s.name, 2, s.detail.split("\n")[0]);
         } else if (known && (all.some(memberOf(known)) || builtinMembers(known).length)) {
           // Only what a value of that type has.
           const has = memberOf(known);
           for (const [name, about] of builtinMembers(known)) push(name, about.startsWith("fn") ? 2 : 5, about);
-          for (const s of all) if (has(s)) push(s.name, s.kind === "field" ? 5 : 2, s.detail.split("\n")[0]);
+          const own = all.filter((s) => has(s) && s.kind !== "variant");
+          for (const s of [...own, ...givenBy(all, own)]) push(s.name, s.kind === "field" ? 5 : 2, s.detail.split("\n")[0]);
         } else if (afterDot) {
           for (const s of all) {
             if (qualifier && s.name.startsWith(`${qualifier}.`)) push(s.name.slice(qualifier.length + 1), 3, s.detail.split("\n")[0]);

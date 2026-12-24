@@ -377,7 +377,15 @@ class Uses {
     const anyType = [...owners].some((o) => this.isInterface(o));
     const having = this.all.flatMap((v) => this.declared(v, name));
     const taken = having.find((d) => anyType || owners.has(d.owner)) ?? having.find((d) => d.isInterface && this.follows(owners, d.owner));
+    // A value that only some variants of an enum have is no member of it.
+    const variant = this.all.flatMap((v) => this.variantsWith(v, name)).find((d) => owners.has(d.owner));
+    if (!taken && variant) return `${variant.owner.split(" ")[1]} already has a value named '${name}', on line ${variant.line}`;
     return taken ? `${taken.owner.split(" ")[1]} already has a ${taken.kind} named '${name}', on line ${taken.line}` : null;
+  }
+
+  /** The variants in a file that have a value of a name. */
+  variantsWith(view, name) {
+    return view.symbols.filter((s) => s.kind === "variant" && new RegExp(`[(,]\\s*${name}:`).test(s.detail)).map((s) => ({ line: s.line, owner: this.typeId(view, s.owner, s.line) }));
   }
 
   /** Whether one of some types has a method that an interface asks for: then it may have the interface's default ones too. */

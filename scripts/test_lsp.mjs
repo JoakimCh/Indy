@@ -542,6 +542,48 @@ fn main()
   assert.match((await request("textDocument/hover", { textDocument: { uri: partUri }, position: { line: 1, character: 6 } })).contents.value, /y: (i32 or string|string or i32)/);
   assert.deepEqual(await typesAfter("didChange", several.replace('  print(twice("a"))\n', "  print(twice(2))\n")), [0, "1: i32"]);
 
+  // What a value has: what its type parameter asks for, what an interface
+  // gives it, and the fields that every variant of its enum has.
+  const kinds = `interface Shape
+  # How big it is.
+  fn area(self) -> f64
+  fn name(self) -> string => "shape"
+
+struct Square
+  # How wide it is.
+  width: f64
+
+fn Square.area(self) -> f64 => self.width * self.width
+
+enum Item
+  Book(pages: i32, label: string)
+  Pen(label: string)
+
+fn show[T: Shape](a, b: T) -> f64
+  print(b.name())
+  a.area()
+
+fn main()
+  let s = Square(2.0)
+  print(s.width)
+  let i = Item.Pen(label: "a")
+  print(i.label)
+  print(show(s, s))
+`;
+  const kindLines = kinds.split("\n");
+  assert.deepEqual((await typesAfter("didChange", kinds))[0], 0);
+  const askKinds = (method, text, more = {}) => {
+    const line = kindLines.findIndex((l) => l.includes(text));
+    return request(`textDocument/${method}`, { textDocument: { uri: partUri }, position: { line, character: kindLines[line].indexOf(text) + 2 }, ...more });
+  };
+  const offeredAt = async (text) => (await askKinds("completion", text)).map((c) => c.label).sort().join(" ");
+  assert.equal(await offeredAt("b.name"), "area name");
+  assert.equal(await offeredAt("s.width)"), "area name width");
+  assert.equal(await offeredAt("i.label"), "label");
+  assert.match((await askKinds("hover", "s.width)")).contents.value, /width: f64[^]*How wide it is/);
+  assert.equal((await askKinds("definition", "i.label")).length, 2, "one for each variant");
+  assert.equal((await askKinds("rename", "i.label", { newName: "title" })).changes[partUri].length, 4);
+
   // At every name the examples use, hover has an answer and completion
   // offers that name.
   const missing = [];

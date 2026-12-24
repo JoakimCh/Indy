@@ -2,7 +2,7 @@
 # it declares, with their signatures and the comments above them, and where
 # each name is written. Both as JSON.
 import ast
-from ast import Variant, Span, span_line, span_col, Param, FnDef, StructDef, Bound, Items, type_text
+from ast import Variant, Span, span_line, span_col, Param, FnDef, FieldDef, StructDef, Bound, Items, type_text
 from assemble import json_string
 from parser import parse
 from scopes import names_of
@@ -86,9 +86,9 @@ fn Outline.comment(self, span: Span) -> string
   parts.reverse()
   parts.join("\n")
 
-fn Outline.add(self, name, kind: string, owner: string?, detail, doc: string, span: Span, shown, member: bool)
+fn Outline.add(self, name, kind: string, owner: string?, detail, doc: string, span: Span, shown, member: bool, given: bool = false)
   let own = if let o = owner then ",\"owner\":" + json_string(o) else ""
-  self.out.push("{\"name\":\{json_string(name)},\"kind\":\"\{kind}\"\{own},\"detail\":\{json_string(detail)},\"doc\":\{json_string(doc)},\"line\":\{max(span_line(span), 1)},\"col\":\{max(span_col(span), 1)},\"pub\":\{shown},\"member\":\{member}}")
+  self.out.push("{\"name\":\{json_string(name)},\"kind\":\"\{kind}\"\{own},\"detail\":\{json_string(detail)},\"doc\":\{json_string(doc)},\"line\":\{max(span_line(span), 1)},\"col\":\{max(span_col(span), 1)},\"pub\":\{shown},\"member\":\{member},\"given\":\{given}}")
 
 # The type that methods of written are for: Point with type V = Point.
 fn owner_named(written: string, items: Items) -> string
@@ -97,6 +97,14 @@ fn owner_named(written: string, items: Items) -> string
     if a.name == name
       name = type_text(a.ty)
   name
+
+# The fields that every variant of an enum has, so that any value of it has
+# them: each as each variant writes it.
+fn shared_fields(variants: List[Variant]) -> List[FieldDef]
+  let out = List[FieldDef]()
+  for v in variants
+    out.extend(v.fields.filter(fn(f) => not is_index(f.name) and variants.all(fn(w) => w.fields.any(fn(g) => g.name == f.name and type_text(g.ty) == type_text(f.ty)))))
+  out
 
 fn Outline.items(self, items: Items, pre: string)
   for f in items.funcs
@@ -111,12 +119,14 @@ fn Outline.items(self, items: Items, pre: string)
     if s.variants == null and s.methods == null
       for f in s.fields
         if not f.name.starts_with("_")
-          self.add(f.name, "field", short, "\{short}.\{f.name}: \{type_text(f.ty)}", "", f.span, s.is_pub, true)
+          self.add(f.name, "field", short, "\{short}.\{f.name}: \{type_text(f.ty)}", self.comment(f.span), f.span, s.is_pub, true)
     for m in s.methods ?? []
       let rest = params_text(m.params, false)
-      self.add(m.name, "method", short, "fn \{short}.\{m.name}(self\{if rest.len > 0 then ", " + rest else ""})\{result_text(m.result)}", self.comment(m.span), m.span, s.is_pub, true)
+      self.add(m.name, "method", short, "fn \{short}.\{m.name}(self\{if rest.len > 0 then ", " + rest else ""})\{result_text(m.result)}", self.comment(m.span), m.span, s.is_pub, true, m.body != null)
     for v in s.variants ?? []
       self.add(v.name, "variant", short, "\{short}.\{v.name}\{variant_fields(v)}", self.comment(v.span), v.span, s.is_pub, true)
+    for f in shared_fields(s.variants ?? [])
+      self.add(f.name, "field", short, "\{short}.\{f.name}: \{type_text(f.ty)}", self.comment(f.span), f.span, s.is_pub, true)
   for a in items.aliases
     self.add(pre + a.name, "type", null, "type \{a.name} = \{type_text(a.ty)}", self.comment(a.span), a.span, true, false)
   for c in items.consts
