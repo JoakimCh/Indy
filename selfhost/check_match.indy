@@ -9,7 +9,7 @@ from builtins import FuncInfo, ParamInfo
 from analyze import is_assignable
 from node import Node, K, make, shallow_copy, looseness
 from ctx import *
-from check import only_literals, value_hint, std_variant_owner, option_arg, enum_of, can_stringify, template_name, no_variant
+from check import only_literals, value_hint, pair_hint, std_variant_owner, option_arg, enum_of, can_stringify, template_name, no_variant
 from node import ErrorConversion
 from rewrite import become, call, ident
 
@@ -998,7 +998,7 @@ pub fn Env.unify_branches(self, all: List[Node], expected: Type?, span: Span, ar
     if not is_assignable(t, result)
       if expected != null
         err("this branch should give \{type_name(result)}, but its value is \{type_name(t)}\{value_hint(e, t, result, ctx)}", span_or(e.span, span))
-      err("branches give different types: \{type_name(result)} and \{type_name(t)}\{value_hint(e, t, result, ctx)}", span_or(e.span, span))
+      err("branches give different types: \{type_name(result)} and \{type_name(t)}\{pair_hint(exprs[0], result, e, t, ctx)}", span_or(e.span, span))
   result
 
 fn half_a_result(e: Node) -> bool => (if e.kind == K.Call then e.callee().name else e.name) in ["Ok", "Err"]
@@ -1133,7 +1133,7 @@ pub fn Env.int_op_types(self, expr: Node, f: FuncInfo, expected: Type?) -> IntOp
   let context: Type? = if let e = expected and accepts(f, e) then e else null
   mut width = self.type_of(values[0], context)
   if not accepts(f, width)
-    err("\{name} expects \{what}, got \{type_name(width)}", values[0].span)
+    err("\{name} expects \{what}, got \{type_name(width)}\{if what == "f32 or f64" then value_hint(values[0], width, Type.F64, self.ctx) else ""}", values[0].span)
   let rotates = if let op = f.int_op then op.op in ["rotl", "rotr"] else false
   # In max(1, if c then a else b), a and b say what the 1 is.
   mut literal = only_literals(values[0])
@@ -1146,7 +1146,7 @@ pub fn Env.int_op_types(self, expr: Node, f: FuncInfo, expected: Type?) -> IntOp
     if (width == Type.I32 and is_int(other) and other != Type.I32) or (width == Type.F64 and other == Type.F32)
       width = self.type_of(values[0], other)
     if not type_equals(width, other)
-      err("\{name} expects matching \{what}, got \{type_name(width)} and \{type_name(other)}", expr.span)
+      err("\{name} expects matching \{what}, got \{type_name(width)} and \{type_name(other)}\{pair_hint(values[0], width, value, other, self.ctx)}", expr.span)
   IntOpTypes(width, width)
 
 # `i32(text)` parses; `i32(text, fallback)` gives fallback for bad text.

@@ -407,14 +407,21 @@ fn member_names(t: Type, ctx: Ctx) -> List[string]
     _ => pass
   names
 
-# For a name used alone: the enum variants it could be, written in full.
-# How to make the two sides of x * y one type: 3 beside an f64 is 3.0.
-fn mixed(expr: Node, lt, rt: Type) -> string
-  let (whole, other) = if is_float(rt) then (expr.left(), rt) else (expr.right(), lt)
-  if whole.kind == K.IntLit and whole.op == "" and is_float(other)
-    return ". Write \{whole.raw}.0"
-  mix_hint(lt, rt)
+# What is wrong with ("a", 1) in a Map[string, f64].
+fn pair_value_hint(e: Node, given, pair: Type, ctx: Ctx) -> string
+  let (Tuple(have), Tuple(want)) = (given, pair) else return ""
+  if e.kind != K.TupleLit or have.len != want.len
+    return ""
+  for i, part in e.list
+    if not type_equals(have[i], want[i])
+      return value_hint(part, have[i], want[i], ctx)
+  ""
 
+# How to make the two sides of x * y one type: 3 beside an f64 is 3.0.
+fn mixed(expr: Node, lt, rt: Type, ctx: Ctx) -> string
+  if is_numeric(lt) and is_numeric(rt) then pair_hint(expr.left(), lt, expr.right(), rt, ctx) else mix_hint(lt, rt)
+
+# For a name used alone: the enum variants it could be, written in full.
 fn variant_hint(name: string, ctx: Ctx) -> string
   let owners = List[string]()
   for _, def in ctx.structs
@@ -1191,7 +1198,7 @@ fn Env.check_array_lit(self, expr: Node, expected: Type?) -> Type
     for e in expr.list
       let given = self.type_of(e, pair)
       if not is_assignable(given, pair)
-        err("\{type_name(context)} is made of pairs, (key, value): this is \{type_name(given)}, not \{type_name(pair)}", e.span)
+        err("\{type_name(context)} is made of pairs, (key, value): this is \{type_name(given)}, not \{type_name(pair)}\{pair_value_hint(e, given, pair, ctx)}", e.span)
     let object = array_to_map(expr)
     self.type_of(object, ctx.instantiate(ctx.struct_of("$std.List"), [pair], expr.span))
     return self.type_of(expr, expected)
@@ -1211,7 +1218,8 @@ fn Env.check_array_lit(self, expr: Node, expected: Type?) -> Type
   for e in expr.list
     let given = self.type_of(e, el)
     if not is_assignable(given, el)
-      err("array literal element type mismatch: \{type_name(given)} where \{type_name(el)} is expected\{value_hint(e, given, el, ctx)}", e.span)
+      let hint = if context is Array then value_hint(e, given, el, ctx) else pair_hint(expr.list[0], el, e, given, ctx)
+      err("array literal element type mismatch: \{type_name(given)} where \{type_name(el)} is expected\{hint}", e.span)
   Type.Array(el, false)
 
 fn is_missing(e: Node) -> bool => e.kind == K.NullLit or (e.kind == K.Ident and e.name == "None")
@@ -2149,7 +2157,7 @@ fn Env.check_binary(self, expr: Node, expected: Type?) -> Type
     if is_int(bt)
       let pt = self.type_of(right, Type.I32)
       if pt != Type.I32
-        err("the power after ** is an i32 for \{type_name(bt)}, got \{type_name(pt)}\{conversion_hint(pt, Type.I32)}", span_or(right.span, expr.span))
+        err("the power after ** is an i32 for \{type_name(bt)}, got \{type_name(pt)}\{if is_float(pt) and only_literals(left) then pair_hint(left, bt, right, pt, ctx) else conversion_hint(pt, Type.I32)}", span_or(right.span, expr.span))
       # A literal base keeps the type it took here: 3 ** 30 as an i64 is
       # i64(3).pow(30).
       let base = if bt == Type.I32 then left else call(ident(self.builtin_name(kind_name(bt)), expr.span), [left], span_or(left.span, expr.span))
@@ -2157,7 +2165,7 @@ fn Env.check_binary(self, expr: Node, expected: Type?) -> Type
     elif is_float(bt)
       let pt = self.type_of(right, bt)
       if not type_equals(pt, bt)
-        err("the power after ** on \{type_name(bt)} is \{type_name(bt)} too, got \{type_name(pt)}\{conversion_hint(pt, bt)}", span_or(right.span, expr.span))
+        err("the power after ** on \{type_name(bt)} is \{type_name(bt)} too, got \{type_name(pt)}\{value_hint(right, pt, bt, ctx)}", span_or(right.span, expr.span))
       become_call(expr, ident(self.builtin_name("pow"), expr.span), [left, right])
     else
       err("** raises a number to a power, not \{type_name(bt)}", expr.span)
@@ -2201,7 +2209,7 @@ fn Env.check_binary(self, expr: Node, expected: Type?) -> Type
       ctx.expr_types.remove(expr.id)
       return self.type_of(expr, expected)
     if not type_equals(lt, rt) or not is_numeric(lt)
-      err("operator \{op} type mismatch: \{type_name(lt)} and \{type_name(rt)}\{mixed(expr, lt, rt)}\{operator_hint(if lt == Type.Str or lt is Array or own_type(lt, ctx) then lt else rt, op, ctx)}", expr.span)
+      err("operator \{op} type mismatch: \{type_name(lt)} and \{type_name(rt)}\{mixed(expr, lt, rt, ctx)}\{operator_hint(if lt == Type.Str or lt is Array or own_type(lt, ctx) then lt else rt, op, ctx)}", expr.span)
     return lt
   if comparison(op)
     return self.check_comparison(expr, lt, rt, expected)
@@ -2265,7 +2273,7 @@ fn Env.check_comparison(self, expr: Node, lt, rt: Type, expected: Type?) -> Type
       char_side = expr.left()
     if let c = char_side
       err("s[i] is a character's number, not a string; compare it with '\{c.list[0].text}'", expr.span)
-    err("comparison type mismatch: \{type_name(lt)} and \{type_name(rt)}\{mixed(expr, lt, rt)}", expr.span)
+    err("comparison type mismatch: \{type_name(lt)} and \{type_name(rt)}\{mixed(expr, lt, rt, ctx)}", expr.span)
   if op in ["==", "!="] and let why = incomparable(lt, ctx)
     if let Struct(sname) = lt and ctx.struct_of(sname).interface
       err("two \{type_name(lt)} values do not compare: each may hold a value of a type of its own", expr.span)
@@ -2328,5 +2336,5 @@ pub fn Env.assert_eq_type(self, expr: Node) -> Type
   if let inner = option_arg(other, self.ctx) and type_equals(inner, t)
     t = other
   if not type_equals(t, other)
-    err("assert_eq compares two values of one type, got \{type_name(t)} and \{type_name(other)}\{conversion_hint(other, t)}", expr.span)
+    err("assert_eq compares two values of one type, got \{type_name(t)} and \{type_name(other)}\{pair_hint(expr.list[0], t, expr.list[1], other, self.ctx)}", expr.span)
   t

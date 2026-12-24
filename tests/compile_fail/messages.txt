@@ -2267,3 +2267,43 @@ fn main()
 fn main()
   let p = (1, 2)
   print(p.0x1)
+=== 3:14: the power after ** on f64 is f64 too, got i32. Write 2.0
+fn main()
+  let x = 1.5
+  print(x ** 2)
+=== 3:14: the power after ** is an i32 for i32, got f64. Write 2.0
+fn main()
+  let x = 1.5
+  print(2 ** x)
+=== 3:11: operator * type mismatch: f64 and i32. Write -2.0
+fn main()
+  let x = 1.5
+  print(x * -2)
+=== 3:3: += type mismatch: f64 and i32. Write 2.0
+fn main()
+  mut x = 1.5
+  x += 2
+  print(x)
+=== 3:11: parameter 'x' is f64, got i32. Write -2.0
+fn f(x: f64) -> f64 => x
+fn main()
+  print(f(-2))
+=== 2:9: max expects matching numbers, got f64 and i32. Write 2.0
+fn main()
+  print(max(1.5, 2))
+=== 2:14: sqrt expects f32 or f64, got i32. Write 2.0
+fn main()
+  print(sqrt(2))
+=== 2:16: array literal element type mismatch: f64 where i32 is expected. Write 1.0
+fn main()
+  let xs = [1, 2.5]
+  print(xs)
+=== 3:28: branches give different types: i32 and f64. Write 1.0
+fn main()
+  let c = true
+  let x = if c then 1 else 0.5
+  print(x)
+=== 2:30: Map[string, f64] is made of pairs, (key, value): this is (string, i32), not (string, f64). Write 1.0
+fn main()
+  let m: Map[string, f64] = [("a", 1)]
+  print(m)

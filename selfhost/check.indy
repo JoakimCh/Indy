@@ -950,13 +950,27 @@ pub fn Env.concrete_variant(self, r: VariantRef, args: List[Node], expected: Typ
   let def = ctx.struct_of(name)
   VariantRef(name, def, find_variant(def, r.variant_name))
 
+# A 2 or -2, as written.
+fn whole_literal(e: Node) -> string?
+  if e.kind == K.Unary and e.op == "-" and let n = whole_literal(e.expr())
+    return if n.starts_with("-") then null else "-\{n}"
+  if e.kind == K.IntLit and e.op == "" then str(e.raw) else null
+
+# How to make two values that should have one type agree: 3 beside an f64 is
+# 3.0, and of two number types the one that holds more is the one to use.
+pub fn pair_hint(a: Node, at: Type, b: Node, bt: Type, ctx: Ctx) -> string
+  if not is_numeric(at) or not is_numeric(bt)
+    return value_hint(b, bt, at, ctx)
+  let n = if is_float(at) then whole_literal(b) elif is_float(bt) then whole_literal(a) else null
+  if let written = n then ". Write \{written}.0" else mix_hint(at, bt)
+
 # What makes the value e, a t, the one that is wanted.
 pub fn value_hint(e: Node, t, want: Type, ctx: Ctx) -> string
   if want == Type.Str and e.kind == K.IntLit and e.op == "'"
     let c = i32(e.raw)
     return if c >= ' ' and c < 127 and not c in ['"', '\\'] then ". A string is in double quotes: \"\{chr(c)}\"" else ". A string is in double quotes, not single ones"
-  if e.kind == K.IntLit and e.op == "" and is_float(want)
-    return ". Write \{str(e.raw)}.0"
+  if is_float(want) and let n = whole_literal(e)
+    return ". Write \{n}.0"
   if e.kind == K.NullLit
     return ". Only a type that ends in ? may be null: \{type_name(want)}?"
   # A List[Square] does not become a List[Shape] by itself.

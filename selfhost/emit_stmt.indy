@@ -499,13 +499,13 @@ pub fn emit_update(stmt: Node, env: Env, st: St)
       value = count
       rt = pt
     if not type_equals(rt, pt)
-      err("\{stmt.op} type mismatch: \{type_name(pt)} and \{type_name(rt)}\{conversion_hint(rt, pt)}", stmt.span)
+      err("\{stmt.op} type mismatch: \{type_name(pt)} and \{type_name(rt)}\{value_hint(value, rt, pt, st.ctx)}", stmt.span)
   else
     if not is_numeric(pt)
       err("\{stmt.op} expects a number, got \{type_name(pt)}", stmt.span)
     let rt = env.type_of(value, pt)
     if not type_equals(rt, pt)
-      err("\{stmt.op} type mismatch: \{type_name(pt)} and \{type_name(rt)}\{conversion_hint(rt, pt)}", stmt.span)
+      err("\{stmt.op} type mismatch: \{type_name(pt)} and \{type_name(rt)}\{value_hint(value, rt, pt, st.ctx)}", stmt.span)
   place.address(st)
   place.load(st)
   if steps
