@@ -231,7 +231,7 @@ fn main()
 fn main()
   let a = i32["x"]
   print(a.len)
-=== 3:3: invalid assignment target
+=== 3:3: this is a value, not a place that keeps one: assign to a variable, a field, or xs[i]
 fn main()
   let a = [1, 2]
   a[..]= [3]
@@ -1428,3 +1428,48 @@ fn main()
 === 2:20: this lambda takes 2 values, but fn(i32) is expected here
 fn main()
   print([1, 2].map(fn(a, b) => a + b))
+=== 3:3: cannot assign to const 'N'
+const N = 3
+fn main()
+  N = 4
+=== 3:3: cannot assign to 'f': it is a function
+fn f() -> i32 => 1
+fn main()
+  f = 4
+=== 3:3: cannot assign to const 'N'
+const N = 3
+fn main()
+  N += 4
+=== 2:3: cannot assign to 'm': it is not declared. Write 'mut m = ...' to make a variable
+fn main()
+  m = 4
+=== 4:5: cannot assign to const 'm.N'
+module m
+  pub const N = 3
+fn main()
+  m.N = 4
+=== 4:5: 'm' has no 'K'
+module m
+  pub const N = 3
+fn main()
+  m.K = 4
+=== 3:3: this is a value, not a place that keeps one: assign to a variable, a field, or xs[i]
+fn f() -> i32 => 1
+fn main()
+  f() = 4
+=== 2:3: this is a value, not a place that keeps one: assign to a variable, a field, or xs[i]
+fn main()
+  3 = 4
+=== 3:3: a string does not change: make a new one, as in s[..i] + "x" + s[i + 1..], or gather parts in a List and join them
+fn main()
+  let s = "abc"
+  s[0] = 'x'
+=== 3:3: cannot write into const array 'T'
+const T = [1, 2]
+fn main()
+  T[0] = 4
+=== 4:5: cannot assign to 'm.f': it is no variable
+module m
+  pub fn f() -> i32 => 3
+fn main()
+  m.f = 4

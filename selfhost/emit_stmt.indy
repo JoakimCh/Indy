@@ -5,7 +5,7 @@ from types import *
 from ir import Ins, Pos
 import ins
 from node import Node, K, make, shallow_copy, clone_tree
-from ctx import Ctx, Note, Env, Hit, err, visible_member
+from ctx import Ctx, Note, Env, Hit, err, no_member, visible_member
 from analyze import is_assignable, VarInfo
 from builtins import FuncInfo
 from tables import StructInfo
@@ -56,6 +56,8 @@ pub fn St.emit(self, e: Node, expected: Type? = null) -> Type
 fn undeclared(name: string, env: Env) -> string
   if env.lookup(name) is Const
     return "cannot assign to const '\{name}'"
+  if env.lookup(name) is Func
+    return "cannot assign to '\{name}': it is a function"
   let locals = env.outer.copy()
   for n, _ in env.types
     if is_word(n)
@@ -119,6 +121,7 @@ fn Env.global_target(self, target: Node) -> bool
 pub fn Env.assignable_var(self, target: Node, start: bool = false) -> VarInfo
   let ctx = self.ctx
   mut rec: VarInfo? = null
+  mut why = NO_PLACE
   if target.kind == K.GlobalRef
     rec = ctx.global_ns.vars.find(target.name)
   elif target.kind == K.Ident
@@ -126,15 +129,18 @@ pub fn Env.assignable_var(self, target: Node, start: bool = false) -> VarInfo
       rec = v
   elif target.kind == K.Member and target.object().kind == K.Ident
     if let m = self.module_named(target.object().name)
-      if let Var(v) = visible_member(m, target.name, ctx, target.span)
-        rec = v
-  let Some(v) = rec else return no_var(target)
+      match visible_member(m, target.name, ctx, target.span)
+        Var(v) => rec = v
+        Const(_) => why = "cannot assign to const '\{m.name}.\{target.name}'"
+        NoHit => no_member(m, target.name, ctx, target.span)
+        _ => why = "cannot assign to '\{m.name}.\{target.name}': it is no variable"
+  let Some(v) = rec else return no_var(why, target)
   if v.fixed and not start
     err("'\{v.short_name}' is a let, which keeps its value: make it a mut to change it", target.span)
   v
 
-fn no_var(target: Node) -> VarInfo
-  err("invalid assignment target", target.span)
+fn no_var(why: string, target: Node) -> VarInfo
+  err(why, target.span)
   panic("unreachable")
 
 # A place an update reads and writes: worked out once (capture), read
@@ -218,7 +224,9 @@ pub fn bind_place(target: Node, env: Env, st: St) -> Place
     let type_idx = tools.heaps.ensure_struct(struct_name(obj_t))
     tools.heaps.types[type_idx].fields[field_idx].mutable = true
     return Place(PlaceKind.Field, s.fields[field_idx].ty, type_idx: type_idx, field: field_idx, target: target, view: obj_t)
-  bad_place("invalid assignment target", target.span)
+  bad_place(NO_PLACE, target.span)
+
+const NO_PLACE = "this is a value, not a place that keeps one: assign to a variable, a field, or xs[i]"
 
 fn bad_place(message: string, span: Span) -> Place
   err(message, span)
@@ -838,7 +846,7 @@ fn emit_assign(stmt: Node, st: St, cx: Cx)
     box_tuple(ft, tools, body, st)
     body.field("struct.set", tools.heaps.ensure_struct(struct_name(obj_t)), field_idx)
     return
-  err("invalid assignment target", stmt.span)
+  err(NO_PLACE, stmt.span)
 
 fn emit_if_let(stmt: Node, st: St, cx: Cx) -> bool
   let env = st.env

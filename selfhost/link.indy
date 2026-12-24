@@ -6,6 +6,7 @@
 # (known), and names are looked up through it when they are resolved.
 from ast import *
 from parser import parse
+from suggest import did_you_mean
 
 pub struct LinkOptions
   # The entry file's path, or "" for a source with no file.
@@ -267,6 +268,9 @@ fn Linker.load_imports(self, items: Items, mod_name, file: string, entry: Items,
         break
     let old = im.full.len > 0
     if source == null and not old
+      if "\{dir}\{im.name}.indy" == file
+        self.fail("this file is '\{im.name}': it cannot import itself, and what it has is used by its plain name", im.span)
+        return
       self.fail("cannot read module '\{im.name}' (\{im.name}.indy next to the importer, or in lib/)", im.span)
       return
     if not old
@@ -554,5 +558,10 @@ fn Linker.import_names(self, p: Program, importer: string, imports: List[Import]
             return self.fail("'\{im.name}.\{name}' is private", span)
           mine[name] = theirs[name]
         if not found
-          return self.fail("module '\{im.name}' has no '\{name}'", span)
+          let known = List[string]()
+          for kind in 0..5
+            for there, full in from_names.of_kind(kind)
+              if is_pub(p, kind, im.full, there) == Some(true)
+                known.push(there)
+          return self.fail("module '\{im.name}' has no '\{name}'\{did_you_mean(name, known)}", span)
   true
