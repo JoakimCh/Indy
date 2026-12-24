@@ -864,7 +864,7 @@ fn greet(names: Map[string, string], key: string)
   print("hello \{name}")
 ```
 
-As with `if let`, the `Some` of a `T?` can be left out, so `let name = names.find(key) else ...` and `let (x, y) = find_spot() else ...` work. The line is `if let` with the rest of the block as its `then`, so it costs nothing more. A `let` whose value is an `if ... then ... else` expression is still a plain `let`: the `else` that makes a `let ... else` is one no `if` on the line takes.
+As with `if let`, the `Some` of a `T?` can be left out, so `let name = names.find(key) else ...` and `let (x, y) = find_spot() else ...` work. With `mut` in place of `let`, the names can change afterwards. The line is `if let` with the rest of the block as its `then`, so it costs nothing more. A `let` whose value is an `if ... then ... else` expression is still a plain `let`: the `else` that makes a `let ... else` is one no `if` on the line takes.
 
 ### while
 

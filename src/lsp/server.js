@@ -292,6 +292,12 @@ export class IndyLanguageServer {
     return pool.find((t) => t.signature) ?? pool[0] ?? null;
   }
 
+  /** The types of what typeAt found: a generic function's names have one for each type it is used with. */
+  typesAt(uri, position, { name, line, col }) {
+    const all = (this.types.get(uri) ?? []).filter((t) => t.line === line && t.col === col && t.name === name && t.type).map((t) => t.type);
+    return [...new Set(all)].slice(0, 4).join(" or ");
+  }
+
   /** A loop label at a position: the line of the loop it names, or null. */
   labelAt(uri, position) {
     const text = this.docs.get(uri) ?? "";
@@ -587,7 +593,7 @@ export class IndyLanguageServer {
         }
         if (typed?.type && !found.some((s) => ["function", "struct", "enum", "interface", "module", "type"].includes(s.kind))) {
           const field = afterDot ? found.find((s) => s.kind === "field") : null;
-          return reply({ contents: { kind: "markdown", value: `\`\`\`indy\n${typed.name}: ${typed.type}\n\`\`\`${field?.doc ? `\n${field.doc}` : ""}` } });
+          return reply({ contents: { kind: "markdown", value: `\`\`\`indy\n${typed.name}: ${this.typesAt(uri, params.position, typed)}\n\`\`\`${field?.doc ? `\n${field.doc}` : ""}` } });
         }
         const argument = !afterDot && /^\w*\s*:/.test((linesOf(text)[params.position.line] ?? "").slice(wordAt(text, params.position.line, params.position.character).start))
           && this.argumentNames(uri, params.position).find(([name]) => name === word);
@@ -721,8 +727,15 @@ export class IndyLanguageServer {
       case "textDocument/inlayHint": {
         // The type the compiler gave each let that does not say it.
         const { start, end } = params.range;
-        const hints = (this.types.get(params.textDocument.uri) ?? [])
-          .filter((t) => t.decl === "let" && t.line - 1 >= start.line && t.line - 1 <= end.line)
+        // In a generic function used with several types it has one in each, and
+        // none is said.
+        const lets = new Map();
+        for (const t of this.types.get(params.textDocument.uri) ?? []) {
+          if (t.decl !== "let" || t.line - 1 < start.line || t.line - 1 > end.line) continue;
+          const at = `${t.line}:${t.col}`;
+          lets.set(at, lets.has(at) && lets.get(at)?.type !== t.type ? null : t);
+        }
+        const hints = [...lets.values()].filter(Boolean)
           .map((t) => ({ position: { line: t.line - 1, character: t.col - 1 + t.name.length }, label: `: ${t.type}`, kind: 1 }));
         return reply(hints);
       }

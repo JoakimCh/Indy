@@ -1,0 +1,42 @@
+# mut with an else, as let has: the names can change afterwards.
+fn simple_f(m: Map[string, i32], k: string) -> i32
+  mut n = m.find(k) else return -1
+  n += 1
+  while n < 10
+    n *= 2
+  n
+fn simple_run()
+  let m = Map[string, i32]()
+  m["a"] = 3
+  print([simple_f(m, "a"), simple_f(m, "b")])
+
+enum Shape
+  Rect(w, h: i32)
+  Dot
+fn pattern_f(s: Shape) -> i32
+  mut Rect(w, h) = s else return 0
+  w += h
+  h = 1
+  w * 10 + h
+fn pattern_g(p: (i32, i32)?) -> i32
+  mut (a, b) = p else
+    print("none")
+    return 0
+  (a, b) = (b, a)
+  a * 10 + b
+fn pattern_run()
+  print([pattern_f(Shape.Rect(1, 2)), pattern_f(Shape.Dot), pattern_g((1, 2)), pattern_g(null)])
+
+fn lambda_run()
+  let xs: List[i32?] = [1, null, 3]
+  for x in xs
+    mut n = x else continue
+    let add = fn()
+      n += 10
+    add()
+    print(n)
+
+fn main()
+  simple_run()
+  pattern_run()
+  lambda_run()

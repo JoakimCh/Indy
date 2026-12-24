@@ -169,13 +169,18 @@ fn type_text(t: Type, key: bool) -> string
   match t
     Struct(name) => struct_text(name, key)
     Enum(name) => shown_name(if name.starts_with("$std.") then name[5..] else name, key)
-    Array(element, _) => type_text(element, key) + "[]"
-    Nullable(inner) => type_text(inner, key) + "?"
+    Array(element, _) => part_text(element, key) + "[]"
+    Nullable(inner) => part_text(inner, key) + "?"
     Tuple(elements) => "(" + texts(elements, key) + ")"
     View(storage, mem) => (if mem.len > 0 then mem + "." else "") + "view_" + storage
     Slice(storage, mem) => (if mem.len > 0 then mem + "." else "") + "slice_" + storage
     Func(params, ret) => "fn(" + texts(params, key) + ")" + (if ret == Type.Void then "" else " -> " + type_text(ret, key))
     _ => kind_name(t)
+
+# What [] or ? comes after: around a function type, (fn() -> i32)[], they
+# would else be read as part of its result.
+fn part_text(t: Type, key: bool) -> string
+  if t is Func then "(" + type_text(t, key) + ")" else type_text(t, key)
 
 fn texts(types: List[Type], key: bool) -> string
   mut out = ""

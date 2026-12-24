@@ -100,33 +100,14 @@ fn name_at(file: string) -> i32
 
 fn first_line() -> Span => span_of(1, 1, 1)
 
-# A type as written, for an extern's signature.
-fn type_text(t: Type?) -> string
-  if let ty = t
-    return match ty
-      Named(name, args, _) => if args.len > 0 then name + "[" + texts(args) + "]" else name
-      Array(element, _) => type_text(element) + "[]"
-      Nullable(inner, _) => type_text(inner) + "?"
-      Tuple(elements, _) => "(" + texts(elements) + ")"
-      Func(params, result, _) => "fn(" + texts(params) + ")->" + type_text(result)
-  ""
-
-fn texts(ts: List[Type]) -> string
-  mut out = ""
-  for i, t in ts
-    if i > 0
-      out += ","
-    out += type_text(t)
-  out
-
 fn extern_key(f: FnDef) -> string
   mut params = ""
   for i, p in f.params
     if i > 0
       params += ","
-    params += type_text(p.ty)
+    params += if let t = p.ty then type_text(t) else ""
   let from_module = if f.import_module.len > 0 then f.import_module else "env"
-  "\{from_module}:\{f.name}(\{params})->\{type_text(f.result)}"
+  "\{from_module}:\{f.name}(\{params})->\{if let t = f.result then type_text(t) else ""}"
 
 # What a type name written in the module means: its structs, the names it
 # imports, and its aliases. Methods get their owner's full name.

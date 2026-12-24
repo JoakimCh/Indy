@@ -178,29 +178,7 @@ fn Unifier.unify(self, node: ast.Type, t: Type, soft: bool)
 fn Unifier.fail(self, node: ast.Type, t: Type, soft: bool)
   if soft
     return
-  err("\{self.label} expects \{describe(node)}, got \{type_name(t)}\{if values_only(t) and describe(node).starts_with("List[") then ". Make it a List with .to_list()" else ""}", self.span)
-
-pub fn describe(node: ast.Type) -> string
-  match node
-    Named(name, args, _)
-      if args.len == 0
-        return name
-      let parts = List[string]()
-      for a in args
-        parts.push(describe(a))
-      "\{name}[\{parts.join(", ")}]"
-    Array(element, _) => describe(element) + "[]"
-    Nullable(inner, _) => describe(inner) + "?"
-    Tuple(elements, _)
-      let parts = List[string]()
-      for e in elements
-        parts.push(describe(e))
-      "(\{parts.join(", ")})"
-    Func(ps, ret, _)
-      let parts = List[string]()
-      for p in ps
-        parts.push(describe(p))
-      "fn(\{parts.join(", ")})\{if let r = ret then " -> " + describe(r) else ""}"
+  err("\{self.label} expects \{ast.type_text(node)}, got \{type_name(t)}\{if values_only(t) and ast.type_text(node).starts_with("List[") then ". Make it a List with .to_list()" else ""}", self.span)
 
 # Whether a type names a type parameter that is not known yet.
 fn Unifier.waits_for(self, node: ast.Type) -> bool

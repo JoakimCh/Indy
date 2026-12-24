@@ -43,6 +43,8 @@ struct LetElse
   name: string
   subject: Expr
   else_block: Block
+  # The mut names it makes, which the rest of the block starts with.
+  muts: List[Stmt]
   span: Span
 
 pub struct SyntaxError
@@ -1724,7 +1726,7 @@ fn leaves_else(no: Stmt?) -> bool
 # let P = value else E, then the rest of its block: if let P = value with
 # the rest as its then and E as its else, which must leave.
 fn let_else_stmt(le: LetElse, rest: List[Stmt]) -> Stmt
-  let then_block = Block(rest, if rest.len > 0 then stmt_span(rest[0]) else le.span)
+  let then_block = Block([..le.muts, ..rest], if rest.len > 0 then stmt_span(rest[0]) else le.span)
   if le.name.len > 0
     return Stmt.IfLet(le.name, le.subject, then_block, Stmt.Body(le.else_block), le.span)
   Stmt.Match(le.subject, if_let_arms(le.pattern, null, null, null, Stmt.Body(then_block), Stmt.Body(le.else_block), le.span), le.span)
@@ -1748,8 +1750,11 @@ fn Parser.let_else_ahead(self) -> bool
 
 # let P = value else ..., kept until the rest of its block is known. It
 # starts at the let, or at the end of the line before, in a block of lets.
-fn Parser.parse_let_else(self, start: i32, out: List[Stmt]) -> i32?
+fn Parser.parse_let_else(self, start: i32, mutable: bool, out: List[Stmt]) -> i32?
   let name = if self.names_value(self.pos + 1) then self.name(self.pos + 1) else ""
+  if self.kind(self.pos + 1) == Kind.IDENT and self.kind(self.pos + 2) == Kind.COLON
+    return self.fail_at("a let ... else takes no type: \{self.name(self.pos + 1)} is what the value holds", self.pos + 2)
+  let muts = if mutable then self.muts_of_pattern() else []
   let (pattern, subject, guard) = self.if_let_head("")?
   if guard != null
     return self.fail_at("let ... else takes one value apart; test the rest with an if after it", start)
@@ -1769,10 +1774,21 @@ fn Parser.parse_let_else(self, start: i32, out: List[Stmt]) -> i32?
   # Each nests the rest of its block one level deeper.
   if self.let_elses.len >= MAX_NESTING
     return self.fail_at("this is one let ... else too many: Indy allows 256 of them in a block and those around it. Split it into several functions", start)
-  self.let_elses.push(LetElse(out.len, pattern, name, subject, else_block, self.span(start)))
+  self.let_elses.push(LetElse(out.len, pattern, name, subject, else_block, muts, self.span(start)))
   # The place the if let will take, once the rest of the block is known.
   out.push(Stmt.Body(else_block))
   0
+
+# mut Circle(r) = s else ...: mut r = r, for each name in the pattern ahead.
+fn Parser.muts_of_pattern(self) -> List[Stmt]
+  let out = List[Stmt]()
+  mut k = self.pos + 1
+  while self.kind(k) not in [Kind.EQ, Kind.NEWLINE, Kind.EOF]
+    if self.kind(k) == Kind.IDENT and self.kind(k - 1) != Kind.DOT and self.kind(k + 1) not in [Kind.DOT, Kind.LPAREN] and self.name(k) != "_" and not starts_capital(self.name(k))
+      let s = self.span(k)
+      out.push(Stmt.Let(self.name(k), null, null, Expr.Ident(self.name(k), null, s), true, s, false, s))
+    k += 1
+  out
 
 # The else after an if's block: a Body, an If for an elif, or null.
 fn Parser.parse_else_chain(self) -> Stmt?
@@ -1912,9 +1928,9 @@ fn Parser.parse_binding(self, mutable: bool, out: List[Stmt]) -> i32?
   self.declared(word, fn(at) => self.binding(at, mutable, out))
 
 fn Parser.binding(self, start: i32, mutable: bool, out: List[Stmt]) -> i32?
-  if not mutable and self.kind(self.pos - 1) != Kind.COMMA and self.let_else_ahead()
+  if self.kind(self.pos - 1) != Kind.COMMA and self.let_else_ahead()
     self.pos -= 1
-    return self.parse_let_else(start, out)
+    return self.parse_let_else(start, mutable, out)
   if self.at_let_pattern()
     # let (q, r) = divmod(a, b), let ((a, b), c) = ..., let Point(x, y) = p
     let pattern = self.parse_let_pattern()?

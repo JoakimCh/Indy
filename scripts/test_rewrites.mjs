@@ -12,11 +12,13 @@
  *   hidden   it also has functions and types named like every built-in and
  *            every part of the library it does not mention
  *   shaded   every body starts with variables named like that
+ *   mut      every let is a mut
+ *   typed    every let says the type that an editor shows after it
  *   mixed    a lambda in a match in a lambda, in an inline fn, in a module
- *   tuple, option, list, called, generic, branch, caught
+ *   tuple, option, list, called, generic, branch, struct, map, iflet, chain, caught
  *            every value a line sets, returns or tests goes through a tuple,
- *            an Option, a list, a lambda, a generic function, an if or
- *            catch_panic; a line the compiler refuses that way stays as it was
+ *            an Option, a list, a lambda, a generic function, an if, a generic
+ *            struct, a Map, an if let, a Result's map or catch_panic; a line the compiler refuses that way stays as it was
  *
  *   node scripts/test_rewrites.mjs            each in one of the three builds, and
  *                                             with one of the ways for values
@@ -136,6 +138,26 @@ const WAYS = {
     const lets = (by) => names.map((name) => `${by}let ${name} = "shade"\n`).join("");
     return { source: eachBody(source, (body) => `${lets(/^\s*/.exec(body)[0])}${body}`) };
   },
+  mut: (source) => ({ source: source.replace(/^( +)let (?=[a-z_(])/gm, "$1mut ").replace(/( and)\n( +)mut /g, "$1\n$2let ") }),
+  // The types an editor shows after the names of a let, written there.
+  typed(source) {
+    const typeInfo = [];
+    try {
+      compile(source, { optimize: false, typeInfo });
+    } catch {
+      return null;
+    }
+    const lines = source.split("\n");
+    const at = new Map(typeInfo.filter((t) => t.decl === "let" && t.type).map((t) => [`${t.line}:${t.col}`, t]));
+    // In a generic function it has a type for each it is used with.
+    for (const t of typeInfo) if (t.decl === "let" && at.get(`${t.line}:${t.col}`)?.type !== t.type) at.delete(`${t.line}:${t.col}`);
+    for (const t of [...at.values()].sort((a, b) => b.col - a.col)) {
+      const line = lines[t.line - 1];
+      const end = t.col - 1 + t.name.length;
+      if (line?.slice(t.col - 1, end) === t.name && /^\s+(let|mut) $/.test(line.slice(0, t.col - 1)) && line.slice(end).startsWith(" = ") && !(/ else /.test(line) && !/ if /.test(line))) lines[t.line - 1] = `${line.slice(0, end)}: ${t.type}${line.slice(end)}`;
+    }
+    return { source: lines.join("\n") };
+  },
   mixed(source) {
     for (const way of ["lambda", "match", "lambda", "inline"]) ({ source } = WAYS[way](source));
     return WAYS.module(source) ?? { source };
@@ -149,10 +171,17 @@ const THROUGH = {
   called: (e) => `(fn() => ${e})()`,
   generic: (e) => `same_value(${e})`,
   branch: (e) => `(if same_value(1) == 1 then ${e} else panic("another branch"))`,
+  struct: (e) => `HeldValue(${e}).held`,
+  map: (e) => `[(1, ${e})].to_map()[1]`,
+  iflet: (e) => `(if let got_it = Some(${e}) then got_it else panic("another branch"))`,
+  chain: (e) => `Ok[i32, string](1).map(fn(one_v) => ${e}).unwrap()`,
   caught: (e) => `rethrown(catch_panic(fn() => ${e}))`,
 };
 const HELPERS = `
 fn same_value[T](x: T) -> T => x
+
+struct HeldValue[T]
+  held: T
 
 fn rethrown[T](r: Result[T, string]) -> T
   match r
@@ -172,7 +201,7 @@ function through(source, way) {
     let depth = 0;
     for (const c of found[2]) depth += "([{".includes(c) ? 1 : ")]}".includes(c) ? -1 : 0;
     // A return in a lambda is the lambda's, and what is caught is no tail call.
-    if (/^(called|caught)$/.test(way) && (/\breturn\b/.test(found[2]) || /return$/.test(found[1]))) continue;
+    if (/^(called|caught|chain)$/.test(way) && (/\breturn\b/.test(found[2]) || /return$/.test(found[1]))) continue;
     if (depth === 0 && !/, \w+ = /.test(found[2])) changed.set(i, `${found[1]} ${THROUGH[way](found[2].trimEnd())}`);
   }
   for (;;) {
@@ -193,6 +222,8 @@ for (const way of throughs) WAYS[way] = (source) => through(source, way);
 
 // What these ways cannot say, with the compiler right to refuse.
 const REFUSED = {
+  // An interface's own type, and a type that hides one of the library's.
+  typed: /its value is (?:Self|T)\b|takes no type arguments/,
   mixed: /is an inline fn|cannot be used as a value|private to module|is generic; give its types|undefined variable|nothing here says what it is|this function gives|expected => and a value|expected the end of the line after for|is not a Result|carries values: write/,
   module: /cannot be used as a value|is private to module|is not a Result|is generic; give its types|undefined variable|expected the end of the line after for|carries values: write/,
   file: /is private to module|undefined variable|is private|carries values: write/,

@@ -435,6 +435,10 @@ fn until_else(otherwise: Stmt?, then_block: Block, end: i32) -> i32
 fn Scopes.stmt(self, st: Stmt, end: i32)
   match st
     Let(name, names, ty, init, mutable, name_span, loop_tuple, s)
+      # mut n = value else ...: the name the pattern gave, made a mut.
+      if let Ident(from, _, at) = init and at == name_span and let b = self.bound(from, "local")
+        b.role = Role.Mut
+        return
       self.maybe_type(ty)
       self.expr(init)
       if let n = name

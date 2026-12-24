@@ -308,3 +308,17 @@ pub fn is_builtin_type_name(name: string) -> bool
   if name.starts_with("view_") and name[5..] in ["i32", "i8", "u8", "i16", "u16", "i64", "u32", "u64", "f32", "f64"]
     return true
   name.starts_with("slice_") and name[6..] in ["i8", "u8", "i16", "u16", "i32", "u32", "i64", "u64", "f32", "f64"]
+
+fn type_list(types: List[Type]) -> string => types.map(fn(t) => type_text(t)).join(", ")
+
+# A type as written.
+pub fn type_text(t: Type) -> string
+  match t
+    Named(name, args, _) => if args.len > 0 then "\{name}[\{type_list(args)}]" else name
+    Array(element, _) => part_text(element) + "[]"
+    Nullable(inner, _) => part_text(inner) + "?"
+    Func(params, result, _) => "fn(\{type_list(params)})\{if let r = result then " -> " + type_text(r) else ""}"
+    Tuple(elements, _) => "(\{type_list(elements)})"
+
+# In (fn() -> i32)[] the [] is not for the result.
+fn part_text(t: Type) -> string => if t is Func then "(\{type_text(t)})" else type_text(t)

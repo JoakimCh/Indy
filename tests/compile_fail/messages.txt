@@ -1006,3 +1006,10 @@ interface Shape
   fn area(self) -> f64
 fn main()
   print(Shape(1))
+=== 2:8: a let ... else takes no type: n is what the value holds
+fn f(x: i32?) -> i32
+  mut n: i32 = x else return 0
+  n += 1
+  n
+fn main()
+  print(f(1))

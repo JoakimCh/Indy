@@ -2,21 +2,10 @@
 # it declares, with their signatures and the comments above them, and where
 # each name is written. Both as JSON.
 import ast
-from ast import Variant, Span, span_line, span_col, Param, FnDef, StructDef, Bound, Items
+from ast import Variant, Span, span_line, span_col, Param, FnDef, StructDef, Bound, Items, type_text
 from assemble import json_string
 from parser import parse
 from scopes import names_of
-
-fn type_list(types: List[ast.Type]) -> string => types.map(fn(t) => type_text(t)).join(", ")
-
-# A type as written.
-pub fn type_text(t: ast.Type) -> string
-  match t
-    Named(name, args, _) => if args.len > 0 then "\{name}[\{type_list(args)}]" else name
-    Array(element, _) => type_text(element) + "[]"
-    Nullable(inner, _) => type_text(inner) + "?"
-    Func(params, result, _) => "fn(\{type_list(params)})\{result_text(result)}"
-    Tuple(elements, _) => "(\{type_list(elements)})"
 
 fn opt_type(t: ast.Type?) -> string => if let x = t then type_text(x) else ""
 

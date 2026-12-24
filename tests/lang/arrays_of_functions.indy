@@ -1,0 +1,52 @@
+# (fn(i32) -> i32)[] is not fn(i32) -> i32[]: one is an array, the other
+# gives one.
+fn collide_run()
+  let a = [fn(x: i32) => x + 1]
+  let b = fn(x: i32) => [x, x]
+  let la = List[(fn(i32) -> i32)[]]()
+  la.push(a)
+  let lb = List[fn(i32) -> i32[]]()
+  lb.push(b)
+  print(la[0][0](1))
+  print(lb[0](1))
+
+fn sig_run()
+  let a = [fn(x: i32) => x + 1]
+  let f = fn(fs: (fn(i32) -> i32)[]) => fs[0](4)
+  let g = fn(h: fn(i32) -> i32[]) => h(4)
+  print(f(a))
+  print(g(fn(x) => [x]))
+
+fn gen_show[T](x: T) -> T => x
+fn gen_run()
+  let a = gen_show([fn(x: i32) => x + 1])
+  let b = gen_show(fn(x: i32) => [x, x])
+  print(a[0](1))
+  print(b(1))
+
+fn more_wrap[T](x: T) -> T[] => [x]
+fn more_many[T](fs: T[]) -> i32 => fs.len
+fn more_run()
+  let f = fn(x: i32) => x + 1
+  let a = more_wrap(f)
+  print(a[0](1))
+  print(more_many([f, f]))
+  let g = fn(x: i32) => [x]
+  print(more_wrap(g)[0](4))
+  let o: List[(fn(i32) -> i32)?] = [f, null]
+  print(o.len)
+  if let h = o[0]
+    print(h(5))
+  let p: (fn(i32) -> i32)?? = Some(f)
+  print(p.is_some())
+  let t = (f, [f])
+  print(t.1 [0](8))
+  let m = Map[string, (fn(i32) -> i32)[]]()
+  m["a"] = [f, f]
+  print(m["a"][1](9))
+
+fn main()
+  collide_run()
+  sig_run()
+  gen_run()
+  more_run()

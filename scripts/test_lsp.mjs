@@ -536,6 +536,12 @@ fn main()
   assert.deepEqual(await typesAfter("didChange", part.replace("print(a)", "print(q)\n")), [1, "1: i32", "4: List[i32]"]);
   assert.deepEqual(await typesAfter("didChange", part.replace("print(a)", "print(a")), [1, "1: i32", "3: List[i32]"]);
 
+  // A let in a generic function has a type for each it is used with.
+  const several = "fn twice[T](x: T) -> T[]\n  let y = x\n  [y, y]\n\nfn main()\n  print(twice(1))\n  print(twice(\"a\"))\n";
+  assert.deepEqual(await typesAfter("didChange", several), [0]);
+  assert.match((await request("textDocument/hover", { textDocument: { uri: partUri }, position: { line: 1, character: 6 } })).contents.value, /y: (i32 or string|string or i32)/);
+  assert.deepEqual(await typesAfter("didChange", several.replace('  print(twice("a"))\n', "  print(twice(2))\n")), [0, "1: i32"]);
+
   // At every name the examples use, hover has an answer and completion
   // offers that name.
   const missing = [];
