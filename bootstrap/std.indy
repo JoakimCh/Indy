@@ -89,9 +89,17 @@ pub fn string_repeat(s: string, count: i32) -> string
 # An empty separator splits into single characters (UTF-16 units).
 pub fn string_split(s: string, sep: string) -> string[]
   if sep.len == 0
-    let chars = string[s.len]
-    for i in 0..s.len
-      chars[i] = __substring(s, i, i + 1)
+    # The characters: an emoji, two units, stays whole.
+    mut pairs = 0
+    for i in 0..s.len - 1
+      if __code_point(s, i).1 == 2
+        pairs += 1
+    let chars = string[s.len - pairs]
+    mut from = 0
+    for i in 0..chars.len
+      let end = from + __code_point(s, from).1
+      chars[i] = __substring(s, from, end)
+      from = end
     return chars
   mut count = 1
   mut at = __indy_str_index_of(s, sep, 0)
@@ -428,6 +436,10 @@ fn __slice_index_failed(index: i32, length: i32, width: i32)
   if width == 1
     panic("slice index \{index} is outside 0..\{length}")
   panic("slice lanes \{index}..\{i64(index) + i64(width)} are outside 0..\{length}")
+
+# xs[a..b] past the ends of an array.
+fn __array_slice_failed(start: i32, end: i32, length: i32)
+  panic("array slice \{start}..\{end} is outside 0..\{length}")
 
 # A slice range outside the slice.
 fn __slice_range_failed(start: i32, end: i32, length: i32)
@@ -930,6 +942,30 @@ pub fn __equals[T](a, b: T) -> bool => a == b
 
 pub fn __order[T](a, b: T) -> i32 => if a < b then -1 elif b < a then 1 else 0
 
+# min, max and clamp of what is no number; a when they are equal.
+pub fn __min_of[T](a, b: T) -> T => if b < a then b else a
+
+pub fn __max_of[T](a, b: T) -> T => if a < b then b else a
+
+pub fn __clamp_of[T](x, low, high: T) -> T => __min_of(__max_of(x, low), high)
+
+# mod(a, b): a % b, and b more where the two are on different sides of zero.
+pub fn __mod_i32(a, b: i32) -> i32
+  let left = a % b
+  if left != 0 and (left ^ b) < 0 then left + b else left
+
+pub fn __mod_i64(a, b: i64) -> i64
+  let left = a % b
+  if left != 0 and (left ^ b) < 0 then left + b else left
+
+pub fn __mod_f64(a, b: f64) -> f64
+  let left = a % b
+  if left != 0.0 and (left < 0.0) != (b < 0.0) then left + b else left + 0.0
+
+pub fn __mod_f32(a, b: f32) -> f32
+  let left = a % b
+  if left != 0.0 and (left < 0.0) != (b < 0.0) then left + b else left + 0.0
+
 pub fn __hash_of[T](a: T) -> i32 => hash(a)
 
 pub fn i32_eq(a: i32, b: i32) -> bool
@@ -1042,6 +1078,9 @@ pub fn List[T].copy(self) -> List[T]
   self.slice(0, self.len)
 
 pub fn Map[K, V].copy(self) -> Map[K, V]
+  # Its arrays as they are, unless little of them is in use.
+  if self.len > 0 and self.len * 4 >= self._keys.len
+    return Map(self._keys[..], self._values[..], self._alive[..], self._count, self._slots[..], self._hashes[..], self.len)
   let out = Map[K, V]()
   for i in 0..self._count
     if self._alive[i]
