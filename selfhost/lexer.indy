@@ -132,6 +132,13 @@ pub struct Tokens
   error_line: i32 = 0
   error_col: i32 = 0
 
+# ( and [ right after these is a call, an index, or type arguments.
+pub fn calls(k: Kind) -> bool
+  k in [Kind.IDENT, Kind.RPAREN, Kind.RBRACK, Kind.FN, Kind.QUESTION, Kind.STRING]
+
+# After these, then and by are words of an if and a range, and not names.
+pub fn ends_value(k: Kind) -> bool => k != Kind.FN and calls(k) or k in [Kind.INT, Kind.FLOAT, Kind.TRUE, Kind.FALSE, Kind.NULL]
+
 fn Tokens.push(self, kind: Kind, line, col: i32, value: i64, start, stop: i32)
   self.kind.push(kind)
   self.line.push(line)

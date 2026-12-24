@@ -1,7 +1,7 @@
 # The parser of Indy. Recursive descent over the tokens of lexer.indy, making
 # the tree of ast.indy. Each parse function gives null when it fails, and `?`
 # passes that up: the first error of an item is kept in the Parser.
-from lexer import Kind, Tokens, lex, lex_from, end_of_quoted
+from lexer import Kind, Tokens, ends_value, lex, lex_from, end_of_quoted
 from ast import *
 from suggest import foreign_type
 
@@ -267,6 +267,10 @@ fn Parser.foreign(self, k: i32) -> string
     return "a string has no letter before it: \"\\{x}\" puts a value in any"
   if kind == Kind.RPAREN and before == Kind.LPAREN and self.kind(k - 2) == Kind.GT
     return "types are given in [ ], as in List[i32]()"
+  if kind in [Kind.PLUSPLUS, Kind.MINUSMINUS]
+    return "n++ is a line of its own and gives no value: change n before or after this line"
+  if (kind == Kind.EQ or compound_op(kind).len > 0) and before in [Kind.IDENT, Kind.RBRACK] and self.t.col[self.line_start(k)] > 1 and not self.on_line_of(k, Kind.FOR)
+    return "a change such as n = 1 or n += 1 is a line of its own and gives no value; == compares"
   if kind == Kind.CONST
     return "a const is written at the top of a file; inside a function, a value that stays the same is let x = 1"
   if kind == Kind.ELSE and self.kind(k - 2) in [Kind.DOTDOT, Kind.DOTDOTEQ]
@@ -306,6 +310,9 @@ fn Parser.foreign(self, k: i32) -> string
   if kind == Kind.IDENT and before == Kind.IDENT and self.name(k - 1) == "lambda"
     return "a lambda is written fn(x) => x + 1"
   if kind == Kind.RBRACK and before == Kind.LBRACK and self.kind(k - 2) == Kind.IDENT
+    if self.kind(k + 1) == Kind.LPAREN and self.kind(k + 2) != Kind.RPAREN
+      let element = self.name(k - 2)
+      return "\{if is_number_type(element) then "\{element}[n] is n zeros, and " else ""}[value].repeat(n).to_array() is an array of n of one value"
     return "an empty array says its type before the =: let xs: \{self.name(k - 2)}[] = []"
   if kind == Kind.RPAREN and not self.in_brackets(self.line_start(k), k)
     return "this ) closes nothing"
@@ -1443,6 +1450,8 @@ fn Parser.parse_range_pattern(self, lo: Pattern?, at: i32) -> Pattern?
     return Pattern.Range(lo, self.pattern_number()?, inclusive, self.span(at))
   if inclusive
     return self.fail_at("..= includes the end of the range, so it needs one; a range without an end is 10..", at)
+  if lo == null and self.at(Kind.RPAREN) and self.kind(at - 1) in [Kind.LPAREN, Kind.COMMA]
+    return self.fail_at("a pattern in ( ) has a part for each value, _ for one that does not matter; a variant's name alone matches whatever it holds", at)
   if lo == null
     return self.fail_at("a range has an end or a start: ..0 or 10..; _ matches anything", at)
   Pattern.Range(lo, null, false, self.span(at))
@@ -2253,7 +2262,7 @@ fn Parser.then_outside_brackets(self) -> bool
       depth += 1
     elif kind in [Kind.RPAREN, Kind.RBRACK]
       depth -= 1
-    elif depth == 0 and kind == Kind.IDENT and self.name(i) == "then"
+    elif depth == 0 and kind == Kind.IDENT and self.name(i) == "then" and i > self.pos and ends_value(self.t.kind[i - 1])
       return true
     i += 1
   false

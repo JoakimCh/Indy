@@ -169,7 +169,7 @@ pub fn lower_function_once(f: FnNode, ctx: Ctx, tools: Tools, boxed_names, lambd
   # type checker happy when every branch already returned.
   if return_type != Type.Void
     if not terminates
-      no_result(if f.short_name.len > 0 then f.short_name else f.name, return_type, f.span)
+      no_result(if f.short_name.len > 0 then f.short_name else f.name, return_type, f.span, f.body)
     body.op("unreachable")
   elif not terminates
     give_mut_results(st)
@@ -309,7 +309,7 @@ fn St.expand_body(self, name: string, span: Span, block: Node, bindings: List[Bo
   let out = attempt(fn()
     let leaves_it = self.check_block(block, result_type, names, true)
     if not leaves_it and result_type != Type.Void
-      no_result(name, result_type, span)
+      no_result(name, result_type, span, block)
     leaves_it
   )
   if let Err(e) = out
@@ -433,9 +433,23 @@ pub fn throw_in_instance(e: CheckError, lowered: FnNode, ctx: Ctx)
           wrapped.follow_on = true
   rethrow(wrapped)
 
-fn no_result(name: string, wanted: Type, span: Span)
+fn no_result(name: string, wanted: Type, span: Span, body: Node)
   let what = if name == "lambda" then "this lambda" else "function '\{name}'"
-  err("\{what} can exit without returning \{type_name(wanted)}", span)
+  err("\{what} can exit without returning \{type_name(wanted)}\{ends_in(body)}", span)
+
+# What stands where the value of a function should.
+fn ends_in(body: Node) -> string
+  if body.list.len == 0
+    return ""
+  mut last = body.list[body.list.len - 1]
+  while last.kind in [K.If, K.IfLet] and let next = last.else_node() and next.kind in [K.If, K.IfLet]
+    last = next
+  match last.kind
+    K.Assign, K.Update => "; its last line changes a variable, and that gives no value"
+    K.Let => "; its last line makes a variable, and that gives no value"
+    K.While, K.For => "; it ends in a loop, and that gives no value"
+    K.If, K.IfLet if last.else_node() == null => "; it ends in an if without an else"
+    _ => ""
 
 # f(x) where f is a lambda passed to the function being expanded: the
 # lambda's body, with its parameters bound to the arguments, among the

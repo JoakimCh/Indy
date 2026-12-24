@@ -497,7 +497,7 @@ fn check_variant_pattern(p: Node, subject: Type, ctx: Ctx, span: Span)
   if let bindings = p.names
     let n = variant.fields.len
     if bindings.len != n
-      err("\{def.short_name}.\{name} has \{n} value\{if n == 1 then "" else "s"}; the pattern names \{bindings.len}", at)
+      err("\{def.short_name}.\{name} has \{n} value\{if n == 1 then "" else "s"}; the pattern names \{bindings.len}\{if bindings.len < n then "; _ stands for one that does not matter, and \{name} alone for all" else ""}", at)
   p.pvariant = variant
   # For editors: which enum a variant written in a pattern belongs to.
   if ctx.notes != null and span_line(p.span) > 0 and not p.flag2

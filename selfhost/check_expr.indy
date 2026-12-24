@@ -200,6 +200,9 @@ pub fn Env.check_variant_args(self, r: VariantRef, expr: Node, expected: Type?) 
       labeled = false
   if not labeled and any_labeled
     err("mix of labeled and positional values", expr.span)
+  for a in args
+    if labeled and not a.name in names
+      err("\{label} has no value '\{a.name}'; it has \{names.join(", ")}", a.span)
   let ordered = List[Node]()
   for i, f in fields
     if not labeled
@@ -1508,7 +1511,8 @@ fn Env.check_struct_new(self, expr: Node, expected: Type?) -> Type
         let names = List[string]()
         for f in s.fields
           names.push(f.name)
-        err("unknown field '\{a.name}'\{did_you_mean(a.name, names)}", a.span)
+        let near = did_you_mean(a.name, names)
+        err("unknown field '\{a.name}'\{if near.len > 0 then near elif names.len > 0 then "; \{short} has \{first_few(names)}" else ""}", a.span)
         return Type.Void
       if not a.implicit
         ctx.note(Note(a.span, a.name, ty: type_name(fi.ty), owner: type_name(Type.Struct(s.name)), role: "field"))

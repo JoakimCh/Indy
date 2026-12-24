@@ -1,0 +1,16 @@
+# A field or variable named then, inside the head of an if.
+struct E
+  then: i32?
+fn main()
+  let then = true, e = E(3)
+  if then
+    print("yes")
+  if then == false
+    print("no")
+  let j = if then then 1 else 2
+  while let n = e.then
+    print(n)
+    e.then = null
+  if let n = e.then then print(n) else print("gone")
+  if (then) and then
+    print("ok \{j}")

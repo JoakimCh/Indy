@@ -6,7 +6,7 @@
 # Text is never reordered or rewrapped. A line keeps its own spacing when it
 # has a comment, or when its statement goes on over more lines (an open
 # bracket, a string over several lines): only its indent changes.
-from lexer import Kind, Tokens, lex, three_quotes
+from lexer import Kind, Tokens, calls, ends_value, lex, three_quotes
 
 # The formatted text, or the lexer's error and where it is.
 pub struct Formatted
@@ -213,13 +213,6 @@ fn no_space_before(k: Kind) -> bool
 
 fn no_space_after(k: Kind) -> bool
   k in [Kind.LPAREN, Kind.LBRACK, Kind.DOT, Kind.DOTDOT, Kind.DOTDOTEQ, Kind.TILDE]
-
-# ( and [ right after these is a call, an index, or type arguments.
-fn calls(k: Kind) -> bool
-  k in [Kind.IDENT, Kind.RPAREN, Kind.RBRACK, Kind.FN, Kind.QUESTION, Kind.STRING]
-
-# After these, then and by are words of an if and a range, and not names.
-fn ends_value(k: Kind) -> bool => k != Kind.FN and calls(k) or k in [Kind.INT, Kind.FLOAT, Kind.TRUE, Kind.FALSE, Kind.NULL]
 
 fn is_prefix(k: Kind) -> bool => k in [Kind.MINUS, Kind.PLUSPLUS, Kind.MINUSMINUS]
 
