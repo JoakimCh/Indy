@@ -2,29 +2,36 @@
 # changes, and private functions, types, constants and imports nobody uses.
 # It goes by the names as written, so where two things share a name, a use of
 # one counts for both.
-from ast import Items, Span
+from ast import Items, Span, span_of, span_file
 from ctx import Ctx
 from link import Program
-from scopes import Scopes, Binding, Role
+from scopes import Scopes, Binding, Role, names_of
 
-pub fn warn_of_unused(entry: Items, program: Program, ctx: Ctx)
-  look_at(entry, ctx, starts_somewhere(entry))
+# text gives the source of a file, for where in it a name is.
+pub fn warn_of_unused(entry: Items, program: Program, ctx: Ctx, text: fn(i32) -> string)
+  look_at(entry, ctx, starts_somewhere(entry), text)
   for m in program.modules
     if not m.name.starts_with("$")
-      look_at(m.items, ctx, true)
+      look_at(m.items, ctx, true, text)
 
 # Whether something outside can call into a file. In one without a main, an
 # export or a pub, nothing is used yet.
 fn starts_somewhere(items: Items) -> bool
   items.funcs.any(fn(f) => f.exported or f.is_pub or f.name == "main")
 
-fn look_at(items: Items, ctx: Ctx, items_too: bool)
+fn look_at(items: Items, ctx: Ctx, items_too: bool, text: fn(i32) -> string)
   let s = Scopes([])
   s.items(items, [], 0)
   for b in s.bindings
     if b.kind == "local" and b.role != Role.Other and not b.name.starts_with("_")
       if let message = trouble(b, s.braced.has(b.name))
-        ctx.warn(message, b.span)
+        # A pattern's names have the span of the whole of it.
+        let file = span_file(b.span)
+        if s.names.len == 0
+          s.names = names_of(text(file))
+        let at = s.find(b.name, b.span)
+        let col = i32(at)
+        ctx.warn(message, span_of(i32(at >> 32), col, col + b.name.len, file))
   if not items_too
     return
   # fn Box.area uses Box.

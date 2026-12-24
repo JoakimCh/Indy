@@ -218,7 +218,7 @@ export fn compile_program(source, file: string, with_tests: bool, lib_dir: strin
       if not taken.has(at(e))
         all.push(e)
   if all.len == 0
-    warn_of_unused(items, program, ctx)
+    warn_of_unused(items, program, ctx, fn(f) => if f == 0 then source else read_file(files[f]) ?? "")
     warnings.sort_by(fn(x, y) => x.span < y.span)
     for f in program.funcs
       if f.test_name != null

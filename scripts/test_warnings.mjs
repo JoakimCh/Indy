@@ -21,9 +21,32 @@ function warns(what, source, expected) {
     for (const [i, [line, pattern]] of expected.entries()) {
       assert.equal(warnings[i].line, line, `${what}: ${got[i]}`);
       assert.match(warnings[i].message, pattern, what);
+      // One that starts with a name points at that name.
+      const [, name] = /^'([^']+)'/.exec(warnings[i].message) ?? [];
+      if (name) assert.ok(source.split("\n")[line - 1].startsWith(name, warnings[i].col - 1), `${what}: ${got[i]} is not at column ${warnings[i].col}`);
     }
   }
 }
+
+// The names a pattern gives, each at its place.
+warns("names in patterns", `enum Shape
+  Rect(w: i32, h: i32)
+  Dot
+
+fn main()
+  let (a, b) = (1, 2)
+  let some: i32? = 5
+  if let c = some
+    print("there")
+  let d = some else return
+  mut e = some else return
+  match Shape.Dot
+    Rect(f, g) => print("rect")
+    Dot => print("dot")
+  mut h = some else return
+  print(h)
+`, [[6, /^'a' is never used/], [6, /^'b' is never used/], [8, /^'c' is never used/], [10, /^'d' is never used/], [11, /^'e' is never used/],
+  [13, /^'f' is never used/], [13, /^'g' is never used/], [15, /^'h' never changes/]]);
 
 const enums = `enum Color
   Red

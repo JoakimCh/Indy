@@ -98,7 +98,7 @@ fn place_of(s: Span) -> i64 => place(span_line(s), span_col(s))
 
 # Where name is first written at or after a span: a pattern's span is
 # where it starts, not where each of its names is.
-fn Scopes.find(self, name: string, from: Span) -> i64
+pub fn Scopes.find(self, name: string, from: Span) -> i64
   let start = place_of(from)
   mut lo = 0
   mut hi = self.names.len
