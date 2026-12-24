@@ -1,0 +1,49 @@
+# A literal deep in a generic value says what its T is, and Li.End or null
+# beside it asks for that, in whatever order they are written.
+enum Li[T]
+  End
+  Cons(T, Li[T])
+
+enum Tree[T]
+  Leaf
+  Node(l: Tree[T], v: T, r: Tree[T])
+
+struct Box[T]
+  a: T?
+  b: List[T]
+  c: T
+
+enum Dir
+  L
+  R
+
+fn put[T](x: T, xs: Li[T]) -> Li[T] => Li.Cons(x, xs)
+fn pick[T](a, b: T) -> T => a
+
+fn Li[T].len(self) -> i32
+  match self
+    End => 0
+    Cons(_, rest) => 1 + rest.len()
+
+fn main()
+  let big: i64 = 5_000_000_000
+  print(Li.Cons(1, Li.Cons(2, Li.End)))
+  print(Tree.Node(Tree.Node(Tree.Leaf, 1, Tree.Leaf), 2, Tree.Leaf))
+  print(put(1, put(2, Li.End)).len())
+  # One i64 makes all of them that.
+  print(Li.Cons(1, Li.Cons(big, Li.End)))
+  print(put(1, put(big, Li.End)))
+  print(put(big, put(1, Li.End)))
+  let wide: Li[i64] = put(2, put(1, Li.End))
+  print(wide == Li.Cons(2, Li.Cons(1, Li.End)))
+  print([1, big].map(fn(x) => Li.Cons(1, Li.Cons(x, Li.End))))
+  print([Li.End, Li.Cons(1, Li.End), Li.Cons(big, Li.End)])
+  print(if big == 5 then Li.End else Li.Cons(1, Li.End))
+  print(Box(null, [], 1))
+  print(Box(Dir.R, [Dir.L], Dir.L))
+  print(pick(Li.End, Li.Cons((1, "a"), Li.End)))
+  print(pick([Li.End], [Li.Cons(1.5, Li.End)]))
+  print(pick((Li.End, 2), (Li.Cons(1, Li.End), 3)))
+  print(Li.Cons(Some(1), Li.Cons(null, Li.End)))
+  print(Li.Cons([], Li.Cons([1], Li.End)))
+  print(Li.Cons(Li.End, Li.Cons(Li.Cons(1, Li.End), Li.End)))

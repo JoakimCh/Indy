@@ -231,6 +231,14 @@ fn Parser.foreign(self, k: i32) -> string
   let kind = self.kind(k)
   let before = self.kind(k - 1)
   let pair = fn(a: Kind) -> bool => kind == a and (before == a or self.kind(k + 1) == a)
+  if before in [Kind.AMP, Kind.AND] and kind in [Kind.AMP_EQ, Kind.EQ]
+    return "write a = a and b"
+  if before in [Kind.PIPE, Kind.OR] and kind in [Kind.PIPE_EQ, Kind.EQ]
+    return "write a = a or b"
+  if before == Kind.SLASH and kind == Kind.SLASH_EQ
+    return "/= is enough: 7 / 2 of whole numbers is 3 already"
+  if before == Kind.EQ and kind == Kind.PLUS
+    return "to add to a, write a += b"
   if pair(Kind.AMP)
     return "and is written `and`, not &&"
   if pair(Kind.PIPE)

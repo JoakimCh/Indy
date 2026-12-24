@@ -63,7 +63,7 @@ export function failingProgram(seed) {
   // Variables of the function around it, changed in a catch_panic.
   const changing = (n) => {
     const names = ["here", "there"];
-    const lines = Array.from({ length: 2 + below(4) }, () => pick(`step${below(3)}(mut ${pick("here, mut there", "there, mut here")}, ${pick("k", "z", "i", "here")})`, `${pick(...names)} = ${value(1, names)}`, `${pick(...names)} += ${value(1, names)}`, `(here, there) = (${value(1, names)}, ${value(1, names)})`));
+    const lines = Array.from({ length: 2 + below(4) }, () => pick(`step${below(3)}(mut ${pick("here, mut there", "there, mut here")}, ${pick("k", "z", "i", "here % 50")})`, `${pick(...names)} = ${value(1, names)}`, `${pick(...names)} += ${value(1, names)}`, `(here, there) = (${value(1, names)}, ${value(1, names)})`));
     return `
 fn change${n}(i, k, z, far: i32)
   let xs = [4, 5, 6], ys: List[i32] = [1, 2, 3], p = P(2)

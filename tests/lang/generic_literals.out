@@ -1,0 +1,18 @@
+Cons(1, Cons(2, End))
+Node(Node(Leaf, 1, Leaf), 2, Leaf)
+2
+Cons(1, Cons(5000000000, End))
+Cons(1, Cons(5000000000, End))
+Cons(5000000000, Cons(1, End))
+true
+[Cons(1, Cons(1, End)), Cons(1, Cons(5000000000, End))]
+[End, Cons(1, End), Cons(5000000000, End)]
+Cons(1, End)
+Box(a: None, b: [], c: 1)
+Box(a: Some(R), b: [L], c: L)
+End
+[End]
+(End, 2)
+Cons(Some(1), Cons(None, End))
+Cons([], Cons([1], End))
+Cons(End, Cons(Cons(1, End), End))

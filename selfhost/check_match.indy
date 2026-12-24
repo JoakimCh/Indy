@@ -944,10 +944,10 @@ pub fn Env.unify_branches(self, all: List[Node], expected: Type?, span: Span, ar
     let types = List[Type]()
     # In `if c then [] else xs` the xs says what [] is.
     # An Ok(n) with an Err("a") says a part, and so does the Err.
-    let loose = exprs.map(fn(e) => if looseness(e) == 2 and half_a_result(e) then 1 else looseness(e))
+    let loose = exprs.map(fn(e) => if looseness(e) in [2, 3] and half_a_result(e) then 1 else looseness(e))
     let least = loose.min()
     for i, e in exprs
-      if e.kind == K.NullLit or (loose[i] < 3 and loose[i] > least)
+      if e.kind == K.NullLit or (loose[i] < 4 and loose[i] > least)
         continue
       # Checking a bare None names it Option.None in place.
       let none = e.kind == K.Ident and e.name == "None"

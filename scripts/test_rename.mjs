@@ -2,7 +2,8 @@
 /**
  * Renames names in the programs of tests/lang and examples/, as an editor
  * would, and compiles what comes out. Another name changes nothing: a local's
- * gives the very same module, and any other still compiles. So a use that the
+ * gives the very same module (or one that prints the same, when another local
+ * has that name), and any other still compiles. So a use that the
  * language server misses, or one it takes for another, shows. Half of the new
  * names are ones the program has already, which must be refused where that
  * would change what it means. Go to definition must land on one of the places
@@ -16,7 +17,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
-import { compile } from "../src/indy.js";
+import { compile, instantiateIndy, runMain } from "../src/indy.js";
 import { IndyLanguageServer } from "../src/lsp/server.js";
 import { diskFiles } from "../src/lsp/stdio.js";
 
@@ -25,7 +26,12 @@ const { values, positionals } = parseArgs({
   options: { names: { type: "string", default: "3" }, seed: { type: "string", default: "1" }, root: { type: "string" } },
   allowPositionals: true,
 });
-let state = Number(values.seed);
+let state = 0;
+// Each file has a row of its own: a new file changes nothing for the others.
+const startRow = (file) => {
+  state = Number(values.seed);
+  for (const c of basename(file)) state = (Math.imul(state, 31) + c.charCodeAt(0)) >>> 0;
+};
 const below = (n) => {
   state = (Math.imul(state, 1103515245) + 12345) >>> 0;
   return Math.floor(((state >>> 8) / 2 ** 24) * n);
@@ -42,11 +48,23 @@ const filesWith = (file) => (/files_\w+$/.test(dirname(file)) ? files.filter((f)
 const build = (file, texts = new Map()) => {
   const text = (path) => texts.get(path) ?? read(path);
   try {
-    return { bytes: Buffer.from(compile(text(file), { file, readFile: text, optimize: false }).bytes) };
+    const { bytes, neededEnv } = compile(text(file), { file, readFile: text, optimize: false });
+    return { bytes: Buffer.from(bytes), neededEnv };
   } catch (error) {
     return { error: error.message.split("\n")[0] };
   }
 };
+
+/** What a module prints, and how it ends. */
+async function printed({ bytes, neededEnv }) {
+  const lines = [];
+  try {
+    await runMain(await instantiateIndy(bytes, (line) => lines.push(String(line)), neededEnv));
+  } catch (error) {
+    lines.push(error.message);
+  }
+  return lines.join("\n");
+}
 
 /** Text with the edits, last first, so that each still fits. */
 const edited = (source, edits) => {
@@ -62,6 +80,7 @@ const edited = (source, edits) => {
 let tried = 0;
 const wrong = [];
 for (const file of files) {
+  startRow(file);
   const source = read(file);
   const main = values.root ? resolve(values.root) : file;
   const before = build(main);
@@ -99,7 +118,8 @@ for (const file of files) {
     const after = build(main, texts);
     for (const other of values.root ? [] : (together ?? texts.keys())) if (!after.error && other !== file && !build(other).error) after.error = build(other, texts).error;
     const isLocal = !!server.localAt(uri, line + 1, character + 1);
-    if (after.error || (isLocal && !after.bytes.equals(before.bytes))) {
+    const same = () => after.bytes.equals(before.bytes);
+    if (after.error || (isLocal && !same() && (newName === fresh || (await printed(after)) !== (await printed(before))))) {
       wrong.push(`${basename(file)}:${line + 1}:${character + 1}: '${word}' renamed ${newName}: ${after.error ?? "another module"}`);
     }
   }

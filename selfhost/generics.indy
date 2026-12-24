@@ -54,26 +54,30 @@ pub fn infer_type_args(template: Template, args: List[Node], type_args: List[ast
       dot_number_lambda(arg)
   # let n: i64 = xs.reduce(0, f): what the call gives is what the 0 is.
   let result: Type? = if let e = expected then option_arg(e, ctx) ?? e else null
+  # let xs: Li[i64] = put(1, Li.End): and what the call gives is of what T is.
+  let early = Unifier(params, bindings.copy(), ctx, span, label, template.module_name)
+  early.learn_from_use(template, expected)
   # The parameters that only a number literal has said something of.
   let by_literal = Map[string, Node]()
   # Plain literals go last: max_of(big, 0) takes T from big, and in
   # pick(list, [1]) the [1] is a List too. After those
-  # come null and [], which say nothing of T: pick(null, 3).
-  for pass in 0..4
+  # come Tree.Leaf, which may ask what T is, and then null and [], which
+  # say nothing of it: pick(null, 3).
+  for pass in 0..5
     for i, arg in args
       if i + offset >= formal.len
         continue
       let p = formal[i + offset]
       # A field left out of a struct: no type to learn from.
-      let turn = if says_nothing(arg) then 3 elif is_literal(arg) then 2 else min(looseness(arg), 2)
+      let turn = if says_nothing(arg) then 4 elif is_literal(arg) then 2 else looseness(arg)
       if turn != pass or arg.kind in [K.MutArg, K.Lambda] or arg.generic_value or arg.kind == K.Missing
         continue
-      mut hint = if pass > 0 then u.substitute(p) else null
+      mut hint = u.substitute(p)
       if hint == null and pass == 2 and is_literal(arg) and let Named(name, _, _) = p and name in params
         by_literal[name] = arg
         if let r = template.ret and ast.type_text(r) == name
           hint = result
-      u.unify(p, arg_type(i, hint), false)
+      u.unify(p, arg_type(i, hint ?? early.substitute(p)), false)
   mut gives_nothing = false
   # Lambdas after that: their parameters' types come from what is known by
   # now, and their result can tell the rest (xs.map(fn(x) => str(x)) makes
@@ -81,10 +85,7 @@ pub fn infer_type_args(template: Template, args: List[Node], type_args: List[ast
   # let r: List[i64] = xs.map(fn(x) => 3): what the call is to give tells
   # what the lambda is to.
   let wanted = Unifier(params, bindings.copy(), ctx, span, label, template.module_name)
-  if let r = template.ret and let e = expected and not (r is Named and ast.type_text(r) in params)
-    # A List[U] goes where a List[i64]? is wanted; an Option[U] is that whole.
-    let optional = r is Nullable or ast.type_text(r).starts_with("Option[")
-    wanted.unify(r, if optional then e else option_arg(e, ctx) ?? e, true)
+  wanted.learn_from_use(template, expected)
   for i, arg in args
     if i + offset >= formal.len
       continue
@@ -176,6 +177,13 @@ struct Unifier
   span: Span
   label: string
   module_name: string
+
+# What the type a call's value is wanted as says of its type parameters.
+fn Unifier.learn_from_use(self, template: Template, expected: Type?)
+  if let r = template.ret and let e = expected and not (r is Named and ast.type_text(r) in self.params)
+    # A List[U] goes where a List[i64]? is wanted; an Option[U] is that whole.
+    let optional = r is Nullable or ast.type_text(r).starts_with("Option[")
+    self.unify(r, if optional then e else option_arg(e, self.ctx) ?? e, true)
 
 # Matches a parameter's written type against a value's type, binding type
 # parameters.
