@@ -322,6 +322,48 @@ warns("a lambda that only calls itself", `fn main()
       used(n - 1)
   used(3)
 `, [[2, /'go' is never used/]]);
+warns("a sum of written numbers past 32 bits", `const K = 31
+fn main()
+  print(1_000_000 * 1_000_000)
+  let big: i64 = 1_000_000 * 1_000_000
+  print(big + i64(1000000) * 1000000)
+  print(K * 100000000)
+  print(u32(100000) * 100000)
+`, [[3, /this is 1000000000000, which no i32 holds, so it becomes -727379968/], [6, /this is 3100000000/]]);
+warns("a shift past the bits of its type", `fn main()
+  print(1 << 40)
+  let a: i64 = 1 << 40
+  print(a >> 64)
+  let u = u32(7)
+  mut m = u >> 32
+  m <<= 33
+  print(m)
+  print(1 << 31)
+`, [[2, /i32 has 32 bits, so this shifts by 8; an i64 has 64/], [4, /i64 has 64 bits, so this shifts by 0$/], [6, /u32 has 32 bits, so this shifts by 0; a u64/], [7, /shifts by 1/]]);
+warns("consts past 32 bits", `const A = 65536 * 65536
+const D: i64 = 65536 * 65536
+const E = 1 << 40
+const F: i64 = 1 << 40
+const T = [65536 * 65536, 1]
+let g = 65536 * 65536
+fn main()
+  print((A, D, E, F, T[0], g))
+`, [[1, /this is 4294967296/], [3, /shifts by 8/], [5, /this is 4294967296/], [6, /this is 4294967296/]]);
+warns("^ for a power", `fn main()
+  let a = 10 ^ 3
+  print(a ^ 3)
+`, [[2, /gives 9 here; a power is 10 \*\* 3/]]);
+warns("a character's number in a text", `fn main()
+  let s = "abc"
+  mut out = ""
+  for c in s
+    out += c
+    out = out + chr(c)
+    out += "\\{c}"
+  out += s[0]
+  print(out + 'a')
+  print(s[1] + 1)
+`, [[5, /the character's number/], [8, /the character's number/], [9, /the character's number/]]);
 warns("a const only a default or a type names", `const SIDE = 3
 struct Box
   w: i32 = SIDE

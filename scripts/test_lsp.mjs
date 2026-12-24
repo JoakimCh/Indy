@@ -466,6 +466,16 @@ fn main()
     assert.ok(at("area_of").sortText < at("arena_i32").sortText, "own names first");
     assert.match(at("clamp").detail, /x: i32/);
   }
+  // The parameters of a function kept in a local, in the lambda and after it.
+  {
+    const uri = pathToFileURL(join(dir, "kept.indy")).href;
+    const text = "fn go(f: fn(i32, bool) -> i32) -> i32 => f(1, true)\n\nfn main()\n  let visit = fn(at: i32, deep: bool) -> i32\n    if deep then visit(at, false) else at\n  print(go(visit) + visit(3, true))\n";
+    send({ method: "textDocument/didOpen", params: { textDocument: { uri, languageId: "indy", version: 1, text } } });
+    const sig = async (line, character) => (await request("textDocument/signatureHelp", { textDocument: { uri }, position: { line, character } })).signatures[0].label;
+    assert.equal(await sig(4, 27), "visit(at: i32, deep: bool) -> i32");
+    assert.equal(await sig(5, 26), "visit(at: i32, deep: bool) -> i32");
+    assert.equal(await sig(0, 45), "f(i32, bool) -> i32");
+  }
   // A module's own function in a call, its struct's members after a dot, a
   // rename the language would misread, and names after the text has changed.
   {

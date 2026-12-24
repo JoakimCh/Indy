@@ -3,6 +3,7 @@
 # becomes Some(x), a ?? b becomes a match, x in [..] becomes comparisons,
 # a == b on a struct with eq becomes a.eq(b)).
 import ast
+from const_fold import overflow, far_shift
 from ast import Span, span_line, span_col, is_number_type
 from types import *
 from tables import StructInfo, FieldInfo, VariantInfo
@@ -1133,7 +1134,10 @@ fn Env.check_ident(self, expr: Node, expected: Type?) -> Type
         expr.fn_instance = inst
         return function_value_type(inst, expr.name, expr.span)
     _ => pass
-  if expr.type_args != null
+  if let types = expr.type_args
+    if ctx.structs.has(ctx.with_module(expr.name)) or ctx.structs.has("$std.\{expr.name}")
+      let made = "\{expr.name}[\{types.map(fn(a) => ast.type_text(a)).join(", ")}]"
+      err("\{made} is a type; \{made}(...) makes one", expr.span)
     err("'\{expr.name}' takes no type arguments", expr.span)
   if let Func(f) = hit
     return function_value_type(f, expr.name, expr.span)
@@ -2200,8 +2204,12 @@ fn Env.check_binary(self, expr: Node, expected: Type?) -> Type
       let sets = type_name(lt).starts_with("Set[") and op in ["&", "|"]
       let instead = if not sets then "" elif op == "|" then "; a.union(b) gives the values in either set" else "; a.intersect(b) gives the values in both sets"
       err("\{op} expects matching integers, got \{type_name(lt)} and \{type_name(rt)}\{instead}\{if op in ["<<", ">>", ">>>"] and is_int(lt) then conversion_hint(rt, Type.I32) else ""}", expr.span)
+    if op == "^" and expr.left().kind == K.IntLit and expr.right().kind == K.IntLit and expr.left().raw in [2, 10]
+      ctx.warn("^ is exclusive or, which gives \{expr.left().raw ^ expr.right().raw} here; a power is \{expr.left().raw} ** \{expr.right().raw}", expr.span)
     return lt
   if op == "+" and (lt == Type.Str or rt == Type.Str)
+    warn_of_code(expr.left(), ctx)
+    warn_of_code(expr.right(), ctx)
     return Type.Str
   if op == "+" and type_equals(lt, rt) and std_list(lt, ctx)
     # xs + ys on two Lists of one type: xs.concat(ys), a new List.
@@ -2226,6 +2234,53 @@ fn Env.check_binary(self, expr: Node, expected: Type?) -> Type
     return Type.Bool
   err("unknown operator \{op}", expr.span)
   Type.Void
+
+# text + s[i], where the number of the character is what goes in the text.
+pub fn warn_of_code(e: Node, ctx: Ctx)
+  if is_unit(e, ctx) or e.kind == K.IntLit and e.op == "'"
+    ctx.warn(CODE_IN_TEXT, e.span)
+
+pub const CODE_IN_TEXT = "this puts the character's number in the text, such as 97 for 'a'; chr(...) around it gives the character"
+
+# 1000000 * 1000000, which no i32 holds.
+pub fn Env.warn_of_overflow(self, expr: Node)
+  let exact = self.exact_value(expr) else return
+  if exact != i64(i32(exact))
+    self.ctx.warn(overflow(exact), expr.span)
+
+# n << 40 on an i32, which shifts by 8.
+pub fn warn_of_far_shift(count: Node, t: Type, ctx: Ctx)
+  if count.kind != K.IntLit or not is_int(t)
+    return
+  if count.raw >= (if is_wide(t) then 64 else 32)
+    ctx.warn(far_shift(t, count.raw), count.span)
+
+# The value of an i32 that is written out in numbers and consts, when each
+# part of it fits.
+fn Env.exact_value(self, e: Node) -> i64?
+  match e.kind
+    IntLit => if e.op != "'" and e.raw >= 0 and e.raw <= 2147483648 then Some(e.raw) else null
+    Unary
+      let inner = self.exact_value(e.expr()) else return null
+      if e.op == "-" then Some(-inner) else null
+    Ident
+      let Const(c) = self.lookup(e.name) else return null
+      if c.ty != Type.I32
+        return null
+      match c.init
+        Int(value, _, _) => Some(value)
+        _ => null
+    Binary
+      let a = self.exact_value(e.left()) else return null
+      let b = self.exact_value(e.right()) else return null
+      if a != i64(i32(a)) or b != i64(i32(b))
+        return null
+      match e.op
+        "+" => a + b
+        "-" => a - b
+        "*" => a * b
+        _ => null
+    _ => null
 
 # s[i] == '😀': s[i] is one UTF-16 unit, and that character is two.
 fn warn_of_wide_char(expr: Node, ctx: Ctx)

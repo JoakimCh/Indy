@@ -232,7 +232,7 @@ pub fn fill_args(expr: Node, f: FuncInfo?, receiver: bool, ctx: Ctx)
       filled.push(given)
       continue
     let d = p.a else
-      err("missing value for '\{p.name}' in this call to \{label.strip_prefix("string_")}(\{params.map(.name).join(", ")})\{if expr.list.len == 0 and node.module_name == "$std" then none_given(label) else ""}", expr.span)
+      err("missing value for '\{p.name}' in this call to \{label.strip_prefix("strings_").strip_prefix("string_")}(\{params.map(.name).join(", ")})\{if expr.list.len == 0 and node.module_name == "$std" then none_given(label) else ""}", expr.span)
       return
     settle_default(d, param_type_of(info, if receiver then j + 1 else j), node.module_name, ctx)
     filled.push(clone_tree(d))
@@ -552,7 +552,9 @@ pub fn param_types(f: FuncInfo) -> List[Type]
 # The type of a named function used as a value, as in xs.sort_by(shorter).
 pub fn function_value_type(f: FuncInfo, name: string, span: Span) -> Type
   mut why = ""
-  if f.builtin.len > 0
+  if name in ["i32", "u32", "i64", "u64", "f32", "f64"]
+    why = "is a type; \{name}(x) makes a number of it, and pass \{name} itself only where a function is wanted, as in xs.map(\{name})"
+  elif f.builtin.len > 0
     why = "is built in; pass it where a function is wanted, or write a lambda that calls it, as in fn(x: f64) => \{name}(x)"
   elif f.generic
     why = "is generic; pass a lambda that calls it, as in fn(x) => " + name + "(x)"
@@ -635,6 +637,8 @@ pub fn no_value_hint(e: Node) -> string
   if e.kind != K.Call
     return ""
   let callee = e.callee()
+  if callee.kind == K.Ident and callee.name.contains("__sort_") and callee.name.ends_with("_array")
+    return "; sorting an array changes the array itself and gives nothing back; .sorted() gives a List of the values in order"
   if callee.kind == K.Member and callee.name in ["sort", "sort_by", "sort_by_key", "reverse"]
     let copy = if callee.name == "reverse" then "reversed" else "sorted\{callee.name[4..]}"
     return "; .\{callee.name}() changes the list itself and gives nothing back; .\{copy}() gives a new one"
@@ -979,6 +983,10 @@ pub fn value_hint(e: Node, t, want: Type, ctx: Ctx) -> string
   if type_name(t).starts_with("List[") and type_name(want).starts_with("List[") and let Struct(name) = want
     if let def = ctx.structs.find(name) and def.type_args.len == 1 and let Struct(held) = def.type_args[0] and ctx.struct_of(held).interface
       return ". Each value has to become one: xs.map(fn(x) -> \{element} => x)"
+  if template_name(want, ctx) == "$std.Result" and let Struct(name) = want and let def = ctx.structs.find(name)
+    let fits = def.type_args.map(fn(a) => is_assignable(t, a))
+    if fits[0] or fits[1]
+      return ". Write \{if fits[0] then "Ok(...)" else ""}\{if fits[0] and fits[1] then " or " else ""}\{if fits[1] then "Err(...)" else ""} around it"
   conversion_hint(t, want)
 
 pub fn is_library(t: Type, ctx: Ctx) -> bool

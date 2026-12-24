@@ -270,6 +270,8 @@ fn Parser.foreign(self, k: i32) -> string
     return "what is in a type or a module follows a dot: Color.Red"
   if before == Kind.LT and kind == Kind.GT
     return "unequal is written x != y"
+  if before in [Kind.AND, Kind.OR] and kind in [Kind.LT, Kind.GT, Kind.LE, Kind.GE, Kind.EQEQ, Kind.NE]
+    return "each side of \{self.written(k - 1).replace("'", "")} is a whole test, as in x > 3 and x < 10"
   if kind == Kind.AS and self.on_line_of(k, Kind.IDENT) and self.name(self.line_start(k)) == "from"
     return "a name is imported as it is; import file as f gives f.name"
   if kind == Kind.AS and self.on_line_of(k, Kind.EXTERN)
@@ -314,6 +316,8 @@ fn Parser.foreign(self, k: i32) -> string
     return "a choice between two values is written `if a then b else c`, with the condition first"
   if kind == Kind.IDENT and before == Kind.IDENT and self.name(k - 1) == "new"
     if self.kind(k + 1) == Kind.LBRACK
+      if self.name(k) in ["List", "Map", "Set"]
+        return "a \{self.name(k)} is made without new, as in List[i32]()"
       return "an array is made without new: \{self.name(k)}[n] is n zeros"
     return "a struct is made without new: \{self.name(k)}(...)"
   if kind == Kind.LET and before == Kind.AND
@@ -2609,6 +2613,8 @@ fn Parser.parse_struct(self) -> StructDef?
     if self.at(Kind.FN) or (self.at(Kind.PUB) and self.kind(self.pos + 1) == Kind.FN)
       return self.fail_at("a method is written after the struct, on its own: fn \{self.name(name)}.size(self) -> i32", self.pos)
     let names = self.shared_names("expected field name")?
+    if self.at(Kind.EQ)
+      return self.fail_at("a field says its type, and may have a value after it: x: i32 = 5", self.pos)
     self.expect_kind(Kind.COLON)?
     let at = self.pos
     for (fname, _) in names

@@ -3,9 +3,9 @@
 from ast import Span
 from types import Type, type_name, type_equals, is_int, is_unsigned, wasm_kind, conversion_hint, missing_hint, is_linear_view, storage_stride, storage_value_type
 from node import Node, K, make
-from ctx import Ctx, err
+from ctx import Env, err
 from check import template_name, enum_of, index_method, option_arg, no_value_hint
-from check_expr import is_wide_char, WIDE_CHAR
+from check_expr import is_wide_char, WIDE_CHAR, CODE_IN_TEXT
 from rewrite import become_method_call, member, bool_lit, binary, int_lit
 from state import St, LoopInfo, SliceFacts, Range
 from emit_expr import emit_expr, int_ins, add_value_local, set_value_local, unbox_tuple
@@ -640,6 +640,8 @@ fn range_type(stmt: Node, st: St) -> Type
   both.b = h.b
   let sides = st.env.binary_types(both, null)
   for (bound, t) in [(h.a.unwrap(), sides.left), (h.b.unwrap(), sides.right)]
+    if t == Type.F64 and h.b.unwrap().kind == K.FloatLit and h.b.unwrap().num < 1.0 and bound == h.b.unwrap()
+      err("a range is written with two dots, 0..5, or 0..=5 to take the 5 along", bound.span)
     if not is_int(t)
       err("a range counts in whole numbers, got \{type_name(t)}\{conversion_hint(t, Type.I32)}", if bound.span != 0 then bound.span else stmt.span)
   if not type_equals(sides.left, sides.right)
@@ -1190,7 +1192,17 @@ fn emit_for_each_struct(stmt: Node, iter_t: Type, st: St, cx: Cx)
     restore_binding(st, n, s)
 
 # for c in s gives units: c == '😀' is never true.
-fn warn_of_wide_chars(n: Node, name: string, ctx: Ctx)
+# And out += c adds its number to a text.
+fn warn_of_wide_chars(n: Node, name: string, env: Env)
+  let ctx = env.ctx
+  let is_it = fn(e: Node) -> bool => e.kind == K.Ident and e.name == name
+  if n.kind == K.Update and n.op == "+=" and is_text_here(n.target(), env) and is_it(n.b.unwrap())
+    ctx.warn(CODE_IN_TEXT, n.b.unwrap().span)
+  if n.kind == K.Binary and n.op == "+"
+    if is_it(n.left()) and is_text_here(n.right(), env)
+      ctx.warn(CODE_IN_TEXT, n.left().span)
+    if is_it(n.right()) and is_text_here(n.left(), env)
+      ctx.warn(CODE_IN_TEXT, n.right().span)
   if n.kind == K.Binary and n.op in ["==", "!="]
     let l = n.left()
     let r = n.right()
@@ -1200,9 +1212,17 @@ fn warn_of_wide_chars(n: Node, name: string, ctx: Ctx)
       ctx.warn(WIDE_CHAR, l.span)
   for part in [n.a, n.b, n.c]
     if let p = part
-      warn_of_wide_chars(p, name, ctx)
+      warn_of_wide_chars(p, name, env)
   for p in n.list
-    warn_of_wide_chars(p, name, ctx)
+    warn_of_wide_chars(p, name, env)
+
+# Whether a value is a text by what is known before the loop is compiled.
+fn is_text_here(e: Node, env: Env) -> bool
+  match e.kind
+    StringLit => true
+    Ident => env.types.find(e.name) == Some(Type.Str)
+    Binary => e.op == "+" and (is_text_here(e.left(), env) or is_text_here(e.right(), env))
+    _ => false
 
 pub fn emit_for_each(stmt: Node, st: St, cx: Cx)
   let env = st.env
@@ -1229,7 +1249,7 @@ pub fn emit_for_each(stmt: Node, st: St, cx: Cx)
     table_gid = c.table_gid
   let arr_t = if table_gid.len > 0 then Type.Array(element, true) else iter_t
   if is_text
-    warn_of_wide_chars(stmt.right(), stmt.name, st.ctx)
+    warn_of_wide_chars(stmt.right(), stmt.name, env)
   # The values of a short literal, each in a local of its own.
   let loose = List[i32]()
   if st.tools.optimize and iter.kind == K.ArrayLit and iter.list.len in 1..=LOOSE_VALUES and element is not Tuple

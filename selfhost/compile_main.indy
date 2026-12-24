@@ -187,6 +187,8 @@ export fn compile_program(source, file: string, with_tests: bool, lib_dir: strin
   if noting
     ctx.notes = notes
   warn_of_endless_structs(ctx)
+  for (message, span) in a.odd
+    ctx.warn(message, span)
   # An error outside any one function stops the whole module.
   let known = List[CheckError]()
   match attempt(fn() => lower_module(program, ctx, optimize > 0, optimize == 2))

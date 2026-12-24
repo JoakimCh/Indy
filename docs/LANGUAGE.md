@@ -2782,6 +2782,10 @@ Some code compiles but is likely a mistake. The compiler says so and makes the m
 | 'total' is set, but nothing reads it | Every line with it only stores into it. |
 | 'n' never changes | It is a `mut` that could be a `let`. |
 | the function 'area' is never used | Nothing in the file uses a function, struct, enum, type, const, variable or import, and it is not `pub` or `export`. |
+| this is 1000000000000, which no i32 holds | `1000000 * 1000000` on written `i32` numbers wraps around. Write `i64(1000000) * 1000000`, or give the `let` the type `i64`. |
+| i32 has 32 bits, so this shifts by 8 | `1 << 40` wraps the count around. Shift an `i64`: `i64(1) << 40`. |
+| ^ is exclusive or | `2 ^ 3` is `1`. A power is `2 ** 3`. |
+| this puts the character's number in the text | `text + s[i]` adds `97`, not `a`. Write `chr(s[i])`, or `"\{s[i]}"` for the number on purpose. |
 | no Node can be made | A struct whose field needs another of the same struct first. Write `next: Node?`. |
 
 ## Mistakes the compiler names directly

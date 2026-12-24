@@ -87,6 +87,8 @@ pub struct Analysis
   var_list: List[VarInfo] = []
   entry_module: string = "main"
   arena_builtins: Set[string] = Set()
+  # The warnings of the consts' values.
+  odd: List[(string, Span)] = []
 
 pub fn Analysis.fail(self, message: string, span: Span) => self.tables.fail(message, span)
 
@@ -115,6 +117,7 @@ pub fn analyze(program: Program) -> Analysis
     program.consts.push(ConstDef("$std.PI", null, Expr.Float("3.141592653589793", 0), 0, true, true, "$std", "PI"))
   add_limits(program)
   let folding = ConstFolding(a, program.consts, program.table)
+  folding.folder.odd = a.odd
   # From the last to the first, so that of two of one name the first counts.
   for i in program.consts.len - 1..=0 by -1
     let c = program.consts[i]

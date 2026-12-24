@@ -197,7 +197,7 @@ enum E
   A
 fn main()
   print(E.all(1))
-=== 3:11: 'i32' cannot be used as a value: it is built in; pass it where a function is wanted, or write a lambda that calls it, as in fn(x: f64) => i32(x)
+=== 3:11: 'i32' cannot be used as a value: it is a type; i32(x) makes a number of it, and pass i32 itself only where a function is wanted, as in xs.map(i32)
 fn main()
   let f = fn(x: i32) => x
   print(f[i32](1))
@@ -2566,3 +2566,79 @@ fn main()
 memory 1
 fn main()
   print(i32x4_extract_lane(i32x4_splat(1), 4))
+=== 3:5: nothing is done with this value; return Err(...) gives it back
+fn div(a, b: i32) -> Result[i32, string]
+  if b == 0
+    Err("zero")
+  Ok(a / b)
+fn main()
+  print(div(1, 0))
+=== 3:5: return string but expected Result[i32, string]. Write Err(...) around it
+fn div(a, b: i32) -> Result[i32, string]
+  if b == 0
+    return "zero"
+  return a / b
+fn main()
+  print(div(1, 0))
+=== 2:23: List[i32] is a type; List[i32](...) makes one
+fn main()
+  let xs: List[i32] = List[i32]
+  print(xs)
+=== 2:16: a List is made without new, as in List[i32]()
+fn main()
+  let xs = new List[i32]()
+  print(xs)
+=== 3:5: return i32 but expected Result[i32, string]. Write Ok(...) around it
+fn f(n: i32) -> Result[i32, string]
+  if n > 3
+    return n
+  n
+fn main()
+  print(f(1))
+=== 2:3: 'r' is declared Result[i32, i32], but its value is i32. Write Ok(...) or Err(...) around it
+fn f(n: i32) -> Result[i32, i32]
+  let r: Result[i32, i32] = 4
+  n
+fn main()
+  print(f(1))
+=== 4:11: Box[i32] is a type; Box[i32](...) makes one
+struct Box[T]
+  v: T
+fn main()
+  let b = Box[i32]
+  print(b)
+=== 2:22: missing value for 'sep' in this call to join(sep)
+fn main()
+  let s = ["a", "b"].join()
+  print(s)
+=== 2:15: a range is written with two dots, 0..5, or 0..=5 to take the 5 along
+fn main()
+  for i in 0...5
+    print(i)
+=== 2:9: undefined variable 'i'
+fn main()
+  while i < 5
+    i += 1
+=== 4:11: unknown function 'time'; the page or program around Indy knows the time, and hands it over in a call or by an extern fn
+fn main()
+  let r = random()
+  print(r)
+  let t = time()
+=== 2:5: a field says its type, and may have a value after it: x: i32 = 5
+struct A
+  x = 5
+fn main()
+  print(A().x)
+=== 2:22: initializer must produce a value; sorting an array changes the array itself and gives nothing back; .sorted() gives a List of the values in order
+fn main()
+  let ys = [3, 1, 2].sort()
+  print(ys)
+=== 3:15: each side of or is a whole test, as in x > 3 and x < 10
+fn main()
+  let x = 5
+  if x > 3 or == 2
+    print(x)
+=== 2:13: 'i32' cannot be used as a value: it is a type; i32(x) makes a number of it, and pass i32 itself only where a function is wanted, as in xs.map(i32)
+fn main()
+  let xs = [i32](3)
+  print(xs)

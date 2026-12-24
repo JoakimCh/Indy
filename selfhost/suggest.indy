@@ -255,6 +255,9 @@ pub fn closest(name: string, candidates: List[string]) -> string?
   for c in seen
     if c.lower() == lower
       return c
+  # One letter is a name of its own: i is no typo of PI.
+  if name.len == 1
+    return null
   let limit = if name.len <= 3 then 1 elif name.len <= 6 then 2 else 3
   mut best: string? = null
   mut best_distance = limit + 1
@@ -327,6 +330,8 @@ pub fn foreign_name(name: string) -> string
     "input", "readline", "read_line", "prompt" => "; the page or program around Indy reads input, and hands it over in a call or by an extern fn"
     "typeof", "type", "typeOf" => "; the type of a value is known where it is written; match tells the variants of an enum apart"
     "exit" => "; panic(message) stops the program"
+    "time", "now", "clock", "millis", "date" => "; the page or program around Indy knows the time, and hands it over in a call or by an extern fn"
+    "sleep", "wait", "delay", "setTimeout" => "; the page or program around Indy waits, by an extern async fn"
     _ => ""
 
 # "; did you mean 'x'?" for the closest candidate, or "".

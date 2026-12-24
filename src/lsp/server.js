@@ -587,6 +587,8 @@ export class IndyLanguageServer {
         found = all.find((s) => s.name === call.name && s.kind === "method" && has(s))
           ?? all.find((s) => s.member && s.name === call.name && s.kind === "method");
       }
+    } else if (!call.afterDot && (label = this.lambdaLabel(uri, position, call.name))) {
+      // A local hides a function of its name.
     } else if (!call.afterDot) {
       found = all.find((s) => !s.member && s.name === call.name);
       if (found?.kind === "struct") {
@@ -617,6 +619,17 @@ export class IndyLanguageServer {
       activeSignature: 0,
       activeParameter: named >= 0 ? named : Math.min(call.argument, Math.max(0, shown.length - 1)),
     };
+  }
+
+  /** How to call a local that holds a function, as in visit(at: i32) -> i32: as its lambda is written, or by its type. */
+  lambdaLabel(uri, position, name) {
+    const local = this.localsInScope(uri, position).find((b) => b.name === name && b.kind === "local");
+    if (!local) return null;
+    const [line, col] = local.at[0];
+    const written = new RegExp(`^${name} = fn(\\(.*?\\)(?: -> .*?)?)(?: =>.*)?$`).exec((linesOf(this.docs.get(uri))[line - 1] ?? "").slice(col - 1).trimEnd());
+    if (written) return `${name}${written[1]}`;
+    const type = this.localType(uri, local)?.type;
+    return type?.startsWith("fn(") ? `${name}${type.slice(2)}` : null;
   }
 
   /** The parameters of the call at a position, as [name, name: type]. */

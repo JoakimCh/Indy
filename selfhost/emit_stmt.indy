@@ -5,12 +5,12 @@ from types import *
 from ir import Ins, Pos
 import ins
 from node import Node, K, make, shallow_copy, clone_tree
-from ctx import Ctx, Note, Env, Hit, err, no_member, visible_member
+from ctx import Ctx, Note, Env, Hit, attempt, err, no_member, visible_member
 from analyze import is_assignable, VarInfo
 from builtins import FuncInfo
 from tables import StructInfo
 from check import value_hint, option_arg, enum_of, index_method, template_name, no_value_hint
-from check_expr import check_condition, no_field, reject_missing, library_struct, all_digits, store_value_type
+from check_expr import warn_of_code, warn_of_far_shift, check_condition, no_field, reject_missing, library_struct, all_digits, store_value_type
 from check_match import as_count
 from check_match import as_block, covers_or_warns, free_names, not_a_tuple, private_field, private_message
 from rewrite import become, become_method_call, int_lit
@@ -488,6 +488,8 @@ pub fn emit_update(stmt: Node, env: Env, st: St)
     if not is_numeric(pt)
       err("\{stmt.op} expects a number, got \{type_name(pt)}", stmt.span)
   elif stmt.op == "+=" and pt == Type.Str
+    if env.type_of(value) == Type.I32
+      warn_of_code(value, env.ctx)
     # Any value goes that has a text; emit_str says so of one that has none.
     pass
   elif stmt.op in ["&=", "|=", "^=", "<<=", ">>=", ">>>="]
@@ -495,6 +497,8 @@ pub fn emit_update(stmt: Node, env: Env, st: St)
       err("\{stmt.op} expects an integer, got \{type_name(pt)}", stmt.span)
     let shift = stmt.op in ["<<=", ">>=", ">>>="]
     mut rt = if shift then env.count_type(value, pt) else env.type_of(value, pt)
+    if shift
+      warn_of_far_shift(value, pt, st.ctx)
     if shift and let count = as_count(value, rt, pt)
       value = count
       rt = pt
@@ -603,6 +607,9 @@ fn emit_stmt_code(stmt: Node, st: St, cx: Cx) -> bool
         return false
       let e = stmt.expr()
       let written = e.kind
+      let result_made = if e.kind == K.Call and e.callee().kind == K.Ident then e.callee().name else e.name
+      if not cx.implicit_result and result_made in ["Ok", "Err"] and attempt(fn() => st.ty(e, null)).is_err()
+        err("nothing is done with this value; return \{result_made}(...) gives it back", e.span)
       let t = st.ty(e, if cx.implicit_result then cx.expected_return else null)
       if cx.implicit_result and is_assignable(t, cx.expected_return)
         if emit_tail_return(e, st, cx)
