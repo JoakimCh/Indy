@@ -9,7 +9,7 @@ from types import *
 from tables import StructInfo, FieldInfo, VariantInfo
 from builtins import FuncInfo, ParamInfo
 from analyze import is_assignable
-from node import Node, K, make, shallow_copy, replace_node, clone_tree, VariantRef, expr_node, bends, looseness
+from node import Node, K, make, shallow_copy, replace_node, clone_tree, same_expr, VariantRef, expr_node, bends, looseness
 from ctx import *
 from suggest import did_you_mean, closest, foreign_method, foreign_name, foreign_type
 from check import *
@@ -2099,6 +2099,40 @@ fn Env.check_unary(self, expr: Node, expected: Type?) -> Type
 fn one_char(e: Node) -> bool
   e.kind == K.StringLit and e.list.len == 1 and e.list[0].kind == K.Text and e.list[0].text.chars().len == 1
 
+# A name, or a field reached from one.
+pub fn is_place(e: Node) -> bool => e.kind == K.Ident or (e.kind == K.Member and is_place(e.object()))
+
+# x == x, and u >= 0 on a number without a sign.
+fn warn_of_known_test(expr: Node, t: Type, ctx: Ctx)
+  if expr.made
+    return
+  let l = expr.left()
+  let r = expr.right()
+  # Not for a value that may hold a NaN, or whose eq is the program's own.
+  if is_place(l) and same_expr(l, r) and (is_int(t) or t in [Type.Bool, Type.Str])
+    ctx.warn("both sides are the same, so this is always \{expr.op in ["==", "<=", ">="]}", expr.span)
+  # A generic function's test may be there for its other types.
+  let generic = if let f = ctx.lowering then f.name.contains("[") else false
+  if is_unsigned(t) and not generic
+    let below = (expr.op == "<" and is_zero(r)) or (expr.op == ">" and is_zero(l))
+    if below or (expr.op == ">=" and is_zero(r)) or (expr.op == "<=" and is_zero(l))
+      ctx.warn("a \{type_name(t)} is never below 0, so this is always \{not below}", expr.span)
+
+fn is_zero(e: Node) -> bool => e.kind == K.IntLit and e.raw == 0
+
+# x != 1 or x != 2, one of which always holds.
+fn warn_of_two_values(expr: Node, ctx: Ctx)
+  let l = expr.left()
+  let r = expr.right()
+  let op = if expr.op == "or" then "!=" else "=="
+  if l.kind != K.Binary or r.kind != K.Binary or l.op != op or r.op != op or not is_place(l.left()) or not same_expr(l.left(), r.left())
+    return
+  let a = l.right()
+  let b = r.right()
+  let text = fn(e: Node) -> string => if e.kind == K.StringLit and e.list.len == 1 and e.list[0].kind == K.Text then e.list[0].text else ""
+  if (a.kind == K.IntLit and b.kind == K.IntLit and a.raw != b.raw) or (text(a).len > 0 and text(b).len > 0 and text(a) != text(b))
+    ctx.warn(if op == "!=" then "this is always true: a value is never both; x not in [a, b] asks for neither" else "this is always false: a value is never both; x in [a, b] asks for either", expr.span)
+
 # m.find(k) ?? 0 + 1, which is 1 for a k that is not there, and what m has for
 # one that is: the 1 is added to the 0 alone.
 fn warn_of_added_default(e: Node, ctx: Ctx)
@@ -2248,12 +2282,14 @@ fn Env.check_binary(self, expr: Node, expected: Type?) -> Type
       err("operator \{op} type mismatch: \{type_name(lt)} and \{type_name(rt)}\{mixed(expr, lt, rt, ctx)}\{operator_hint(if lt == Type.Str or lt is Array or own_type(lt, ctx) then lt else rt, op, ctx)}", expr.span)
     return lt
   if comparison(op)
+    warn_of_known_test(expr, lt, ctx)
     return self.check_comparison(expr, lt, rt, expected)
   if op in ["and", "or"]
     if not type_equals(lt, Type.Bool) or not type_equals(rt, Type.Bool)
       let other = if type_equals(lt, Type.Bool) then rt else lt
       let instead = if op == "or" and type_name(lt).ends_with("?") then "; x ?? other gives another value for a missing one" else ""
       err("\{op} works on bools, not \{type_name(other)}\{instead}", expr.span)
+    warn_of_two_values(expr, ctx)
     return Type.Bool
   err("unknown operator \{op}", expr.span)
   Type.Void

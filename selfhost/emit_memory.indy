@@ -5,7 +5,7 @@ from types import *
 from ir import Ins, Literal
 import ins
 from ins import Code, Mem
-from node import Node, K
+from node import Node, K, same_expr
 from ctx import Env, Hit, err
 from analyze import ConstInfo, ConstTable
 from builtins import FuncInfo
@@ -424,29 +424,6 @@ pub fn Env.is_pure(self, expr: Node) -> bool
         return false
       expr.args().all(fn(a) => self.is_pure(a))
     _ => false
-
-# Structural equality of two expressions, ignoring source positions.
-pub fn same_expr(a, b: Node) -> bool
-  if a.kind != b.kind or a.name != b.name or a.op != b.op or a.text != b.text or a.raw != b.raw or a.raw2 != b.raw2 or a.flag != b.flag or a.flag2 != b.flag2
-    return false
-  if a.num != b.num
-    return false
-  if not same_opt(a.a, b.a) or not same_opt(a.b, b.b) or not same_opt(a.c, b.c)
-    return false
-  same_list(a.list, b.list) and same_list(a.list2, b.list2)
-
-fn same_opt(a, b: Node?) -> bool
-  match a
-    Some(x) => if let y = b then same_expr(x, y) else false
-    None => b == null
-
-fn same_list(a, b: List[Node]) -> bool
-  if a.len != b.len
-    return false
-  for i, x in a
-    if not same_expr(x, b[i])
-      return false
-  true
 
 struct Rotate
   value: Node

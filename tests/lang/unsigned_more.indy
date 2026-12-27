@@ -24,7 +24,7 @@ fn main()
   x >>= 30
   x >>>= 1
   print(x)
-  print(a >= 0)
+  print(a >= 1)
   print(a < 1)
   print(min(a, 3))
   print(rotate_right(a, 1))

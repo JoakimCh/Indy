@@ -370,6 +370,39 @@ fn main()
   print(1.0 / 2.0)
   print(8 / 2)
 `, [[1, /1 \/ 2 of whole numbers is 0, without the rest; 1.0 \/ 2.0 is 0.500/], [5, /9 \/ 5 of whole numbers is 1/]]);
+warns("a line that only looks", `struct Bag
+  items: List[i32]
+fn Bag.sorted(self) -> i32 => self.items.len
+fn main()
+  mut s = "abc"
+  s.upper()
+  s = s.trim()
+  let xs = [3, 1].to_list()
+  xs.sorted()
+  xs.map(fn(x) => x + 1)
+  xs.filter(fn(x) => x > 1)
+  xs.reversed()
+  xs.pop()
+  xs.sort()
+  Bag(xs).sorted()
+  print("\\{xs} \\{s}")
+`, [[6, /\.upper\(\) gives, and it changes nothing; a string does not change/], [9, /\.sort\(/], [10, /\.each\(f\)/], [11, /\.retain\(f\)/], [12, /\.reverse\(\)/]]);
+warns("a test whose answer is known", `struct P
+  x: i32
+fn low[T: Ord](a, b: T) -> bool => a < b
+fn main()
+  mut p = P(1)
+  p.x = p.x
+  mut n = [1, 2].len
+  n = n
+  let u = u32(n)
+  let f = f64(n)
+  print([n == n, p.x < p.x, f == f, n in 0..=n, u in 0..5, u == 0, u > 0, low(n, n)])
+  print([u >= 0, u < 0, 0 <= u, 0 > u])
+  print([n != 1 or n != 2, n == 1 and n == 2, n == 1 or n == 2, n != 1 and n != 2, n != 1 or p.x != 2])
+  let s = "a"
+  print(s != "a" or s != "b")
+`, [[6, /sets \.x to itself/], [8, /sets n to itself/], [11, /always true/], [11, /always false/], [12, /never below 0, so this is always true/], [12, /always false/], [12, /always true/], [12, /always false/], [13, /always true: a value is never both; x not in/], [13, /always false: .*x in/], [15, /always true/]]);
 warns("^ for a power", `fn main()
   let a = 10 ^ 3
   print(a ^ 3)

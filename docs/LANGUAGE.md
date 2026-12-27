@@ -2786,6 +2786,10 @@ Some code compiles but is likely a mistake. The compiler says so and makes the m
 | i32 has 32 bits, so this shifts by 8 | `1 << 40` wraps the count around. Shift an `i64`: `i64(1) << 40`. |
 | x ?? 0 + n is x ?? (0 + n) | `m.find(k) ?? 0 + 1` adds the 1 to the 0 alone. Write `(m.find(k) ?? 0) + 1`. |
 | 9 / 5 of whole numbers is 1 | `/` on two `i32` drops the rest. Write `9.0 / 5.0`, or `c * 9 / 5`. |
+| nothing is done with what .upper() gives | `s.upper()`, `xs.sorted()` and `xs.map(f)` leave `s` and `xs` as they are. Write `s = s.upper()`, `xs.sort()`, `xs.each(f)`. |
+| both sides are the same | `x == x`, or `x = x`, which sets it to itself. Often `self.x = x` was meant. |
+| a u32 is never below 0 | `u >= 0` is always true. Count down on an `i32`. |
+| this is always true: a value is never both | `x != 1 or x != 2`. Write `x not in [1, 2]`. |
 | ^ is exclusive or | `2 ^ 3` is `1`. A power is `2 ** 3`. |
 | this puts the character's number in the text | `text + s[i]` adds `97`, not `a`. Write `chr(s[i])`, or `"\{s[i]}"` for the number on purpose. |
 | no Node can be made | A struct whose field needs another of the same struct first. Write `next: Node?`. |

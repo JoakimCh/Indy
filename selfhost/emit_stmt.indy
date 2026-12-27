@@ -4,13 +4,13 @@ from ast import Span, span_line, span_col
 from types import *
 from ir import Ins, Pos
 import ins
-from node import Node, K, make, shallow_copy, clone_tree
+from node import Node, K, make, shallow_copy, clone_tree, same_expr
 from ctx import Ctx, Note, Env, Hit, attempt, err, no_member, visible_member
 from analyze import is_assignable, VarInfo
 from builtins import FuncInfo
 from tables import StructInfo
-from check import value_hint, option_arg, enum_of, index_method, template_name, no_value_hint
-from check_expr import warn_of_code, warn_of_far_shift, check_condition, no_field, reject_missing, library_struct, all_digits, store_value_type
+from check import is_library, value_hint, option_arg, enum_of, index_method, template_name, no_value_hint
+from check_expr import is_place, warn_of_code, warn_of_far_shift, check_condition, no_field, reject_missing, library_struct, all_digits, store_value_type
 from check_match import as_count
 from check_match import as_block, covers_or_warns, free_names, not_a_tuple, private_field, private_message
 from rewrite import become, become_method_call, int_lit
@@ -610,6 +610,8 @@ fn emit_stmt_code(stmt: Node, st: St, cx: Cx) -> bool
       let result_made = if e.kind == K.Call and e.callee().kind == K.Ident then e.callee().name else e.name
       if not cx.implicit_result and result_made in ["Ok", "Err"] and attempt(fn() => st.ty(e, null)).is_err()
         err("nothing is done with this value; return \{result_made}(...) gives it back", e.span)
+      if not cx.implicit_result
+        env.warn_of_lost_look(e)
       let t = st.ty(e, if cx.implicit_result then cx.expected_return else null)
       if cx.implicit_result and is_assignable(t, cx.expected_return)
         if emit_tail_return(e, st, cx)
@@ -671,6 +673,27 @@ fn emit_stmt_code(stmt: Node, st: St, cx: Cx) -> bool
     Block => return st.check_block(stmt, cx.expected_return, [], cx.implicit_result)
     _ => err("unknown stmt \{stmt.kind}", stmt.span)
   false
+
+# The library's methods that change nothing and give a value.
+const LOOKS = "upper lower trim trim_start trim_end replace repeat pad_start pad_end strip_prefix strip_suffix reverse split lines chars starts_with ends_with contains find_last index_of has get_or keys values entries union intersect difference slice copy sum reversed sorted sorted_by sorted_by_key concat chunks windows take skip take_while skip_while join zip enumerate map filter filter_map flat_map partition group_by to_list to_set to_array is_some is_none unwrap_or"
+
+# s.upper() on a line of its own, which leaves s as it is.
+fn Env.warn_of_lost_look(self, e: Node)
+  if e.kind != K.Call or e.callee().kind != K.Member or not " \{LOOKS} ".contains(" \{e.callee().name} ")
+    return
+  let callee = e.callee()
+  let Ok(t) = attempt(fn() => self.type_of(clone_tree(callee.object()))) else return
+  let name = callee.name
+  if t != Type.Str and (name == "reverse" or not (t is Array or is_library(t, self.ctx) or option_arg(t, self.ctx) != null))
+    return
+  let instead = match name
+    "sorted", "sorted_by", "sorted_by_key" => "; .sort\{name["sorted".len..]}(...) sorts what it is called on"
+    "reversed" => "; .reverse() turns the List itself around"
+    "map" => "; .each(f) calls f with each value and no more"
+    "filter" => "; .retain(f) keeps only those in the List itself"
+    "concat" => "; .extend(ys) adds them to the List itself"
+    _ => if t == Type.Str then "; a string does not change, so give the new one a name, or write s = s.\{name}(...)" else ""
+  self.ctx.warn("nothing is done with what .\{name}() gives, and it changes nothing\{instead}", e.span)
 
 # A line whose value goes nowhere: an error nobody looks at, or a line that
 # does nothing.
@@ -826,6 +849,8 @@ fn emit_assign(stmt: Node, st: St, cx: Cx)
   let body = st.body
   let target = stmt.target()
   let value = stmt.b.unwrap()
+  if is_place(target) and same_expr(target, value)
+    ctx.warn("this sets \{if target.kind == K.Ident then target.name else ".\{target.name}"} to itself", stmt.span)
   if target.kind == K.TupleLit
     emit_tuple_assign(stmt, st, cx)
     return

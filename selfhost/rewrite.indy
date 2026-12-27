@@ -38,6 +38,7 @@ pub fn binary(op: string, left, right: Node, span: Span) -> Node
   n.op = op
   n.a = left
   n.b = right
+  n.made = true
   n
 
 pub fn unary(op: string, inner: Node, span: Span) -> Node
