@@ -89,7 +89,7 @@ pub fn format_source(source: string) -> Formatted
     elif kind == Kind.DEDENT
       blocks.pop()
       let around = blocks.last()
-      if brackets.len > around.brackets and k + 1 < t.kind.len and t.kind[k + 1] != Kind.DEDENT
+      if brackets.len > around.brackets and k + 1 < t.kind.len and t.kind[k + 1] not in [Kind.DEDENT, Kind.EOF]
         # The brackets go on: a ) goes under the line that opened it.
         column[line] = match t.kind[k + 1]
           RPAREN, RBRACK => min(here.column - 2, column[brackets.last()])

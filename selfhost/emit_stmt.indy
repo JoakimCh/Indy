@@ -10,7 +10,7 @@ from analyze import is_assignable, VarInfo
 from builtins import FuncInfo
 from tables import StructInfo
 from check import is_library, value_hint, option_arg, enum_of, index_method, template_name, no_value_hint
-from check_expr import is_place, warn_of_code, warn_of_far_shift, check_condition, no_field, reject_missing, library_struct, all_digits, store_value_type
+from check_expr import warn_of_asked_twice, is_place, warn_of_code, warn_of_far_shift, check_condition, no_field, reject_missing, library_struct, all_digits, store_value_type
 from check_match import as_count
 from check_match import as_block, covers_or_warns, free_names, not_a_tuple, private_field, private_message
 from rewrite import become, become_method_call, int_lit
@@ -638,6 +638,7 @@ fn emit_stmt_code(stmt: Node, st: St, cx: Cx) -> bool
           return true
     If
       let cond = stmt.cond()
+      warn_of_asked_twice(stmt, ctx)
       check_condition(st.ty(cond), "if", cond.span)
       st.emit(cond)
       body.if_(null)

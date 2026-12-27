@@ -2790,6 +2790,8 @@ Some code compiles but is likely a mistake. The compiler says so and makes the m
 | both sides are the same | `x == x`, or `x = x`, which sets it to itself. Often `self.x = x` was meant. |
 | a u32 is never below 0 | `u >= 0` is always true. Count down on an `i32`. |
 | this is always true: a value is never both | `x != 1 or x != 2`. Write `x not in [1, 2]`. |
+| this is never reached: line 3 asks the same | An `elif` with the condition of a branch above it. |
+| the key "a" is in this Map twice | `[("a", 1), ("a", 2)]` as a `Map` keeps the last value. |
 | ^ is exclusive or | `2 ^ 3` is `1`. A power is `2 ** 3`. |
 | this puts the character's number in the text | `text + s[i]` adds `97`, not `a`. Write `chr(s[i])`, or `"\{s[i]}"` for the number on purpose. |
 | no Node can be made | A struct whose field needs another of the same struct first. Write `next: Node?`. |

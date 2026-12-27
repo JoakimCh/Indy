@@ -780,6 +780,10 @@ pub struct Sides
 # A literal with values in it, whose types can be told from outside.
 fn composite(n: Node) -> bool => n.kind in [K.TupleLit, K.StructNew] or (n.kind not in [K.IntLit, K.FloatLit, K.Unary] and bends(n))
 
+# Whether a, compared with b, is better checked after it. A tuple asks even when
+# its values are settled: (true, "a") may meet a (bool?, string).
+fn asks_other(a, b: Node) -> bool => composite(a) and (looseness(a) > looseness(b) or a.kind == K.TupleLit and b.kind != K.TupleLit)
+
 pub fn Env.binary_types(self, expr: Node, expected: Type?) -> Sides
   # An integer literal takes its type from the other operand, or from the
   # surrounding expression when both sides are literals. An i64? expected
@@ -790,7 +794,7 @@ pub fn Env.binary_types(self, expr: Node, expected: Type?) -> Sides
   # [1] + xs, xs + [1]: the [1] is a List too.
   let joins = expr.op == "+" and (expr.left().kind == K.ArrayLit) != (expr.right().kind == K.ArrayLit)
   # [1] == xs, Box(3) == b: the other side says what the literal is.
-  if (joins or comparison(expr.op)) and composite(expr.left()) and looseness(expr.left()) > looseness(expr.right())
+  if (joins or comparison(expr.op)) and asks_other(expr.left(), expr.right())
     # Not so if that is a None or an Err(e), which asks the literal.
     if let Ok(right) = attempt(fn() => self.type_of(expr.right(), context))
       return Sides(self.type_of(expr.left(), right), right)
@@ -1043,6 +1047,7 @@ fn Env.check_expression(self, expr: Node, expected: Type?) -> Type
         elements.push(t)
       return Type.Tuple(elements)
     IfExpr
+      warn_of_asked_twice(expr, ctx)
       check_condition(self.type_of(expr.cond()), "if", expr.cond().span)
       let other = expr.c else
         let t = self.type_of(expr.then_node())
@@ -1198,6 +1203,7 @@ fn Env.check_array_lit(self, expr: Node, expected: Type?) -> Type
   if tpl == "$std.Map"
     let Struct(map_name) = context else return Type.Void
     # [("a", 1), ("b", 2)] where a Map is wanted.
+    warn_of_key_twice(expr, ctx)
     let pair = Type.Tuple(ctx.struct_of(map_name).type_args)
     for e in expr.list
       let given = self.type_of(e, pair)
@@ -1278,6 +1284,7 @@ fn Env.check_spread_list(self, expr: Node, expected: Type?) -> Type
     if template_name(context, ctx) == "$std.Map"
       el = Type.Tuple(args)
       to = "to_map"
+      warn_of_key_twice(expr, ctx)
   else
     # What the first spread list holds, which 0 or null beside it can be too.
     for e in expr.list
@@ -2118,6 +2125,45 @@ fn warn_of_known_test(expr: Node, t: Type, ctx: Ctx)
     if below or (expr.op == ">=" and is_zero(r)) or (expr.op == "<=" and is_zero(l))
       ctx.warn("a \{type_name(t)} is never below 0, so this is always \{not below}", expr.span)
 
+# elif n == 1 below an if n == 1. Asked before the condition is checked, as
+# that rewrites it.
+pub fn warn_of_asked_twice(first: Node, ctx: Ctx)
+  let cond = first.cond()
+  if not only_reads(cond)
+    return
+  mut at = first.else_node()
+  while let next = at
+    if next.kind == K.Block and next.list.len == 1
+      at = next.list[0]
+      continue
+    if next.kind not in [K.If, K.IfExpr] or not only_reads(next.cond())
+      return
+    if same_expr(cond, next.cond())
+      ctx.warn("this is never reached: line \{span_line(cond.span)} asks the same", next.cond().span)
+      return
+    at = next.else_node()
+
+# Whether it calls nothing, so asking again gives the same answer.
+fn only_reads(e: Node) -> bool => match e.kind
+  Ident, IntLit, FloatLit, BoolLit, StringLit, NullLit => true
+  Member, Unary => only_reads(e.a.unwrap())
+  Binary, Index => only_reads(e.a.unwrap()) and only_reads(e.b.unwrap())
+  _ => false
+
+# [("a", 1), ("a", 2)] as a Map, where the last one stays.
+fn warn_of_key_twice(pairs: Node, ctx: Ctx)
+  let seen = Set[string]()
+  for p in pairs.list
+    if p.kind != K.TupleLit or p.list.len == 0
+      continue
+    let key = p.list[0]
+    let text = match key.kind
+      IntLit => "\{key.raw}"
+      StringLit if key.list.len == 1 and key.list[0].kind == K.Text => "\"\{key.list[0].text}\""
+      _ => continue
+    if not seen.add(text)
+      ctx.warn("the key \{text} is in this Map twice: the last value stays", key.span)
+
 fn is_zero(e: Node) -> bool => e.kind == K.IntLit and e.raw == 0
 
 # x != 1 or x != 2, one of which always holds.
@@ -2450,7 +2496,7 @@ fn Env.check_comparison(self, expr: Node, lt, rt: Type, expected: Type?) -> Type
 pub fn Env.assert_eq_type(self, expr: Node) -> Type
   if expr.list.len != 2
     err("assert_eq takes the actual value and the expected one", expr.span)
-  if composite(expr.list[0]) and looseness(expr.list[0]) > looseness(expr.list[1])
+  if asks_other(expr.list[0], expr.list[1])
     if let Ok(known) = attempt(fn() => self.type_of(expr.list[1]))
       if type_equals(self.type_of(expr.list[0], known), known)
         return known

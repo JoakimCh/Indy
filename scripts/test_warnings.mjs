@@ -403,6 +403,24 @@ fn main()
   let s = "a"
   print(s != "a" or s != "b")
 `, [[6, /sets \.x to itself/], [8, /sets n to itself/], [11, /always true/], [11, /always false/], [12, /never below 0, so this is always true/], [12, /always false/], [12, /always true/], [12, /always false/], [13, /always true: a value is never both; x not in/], [13, /always false: .*x in/], [15, /always true/]]);
+warns("the same condition or key twice", `fn next() -> i32 => 1
+fn f(n: i32, s: string) -> i32
+  if n == 1
+    return 1
+  elif n == 2 or s == "a"
+    return 2
+  elif n == 1
+    return 3
+  if next() == 1
+    return 4
+  elif next() == 1
+    return 5
+  if n == 3 then 6 elif n == 4 then 7 elif n == 3 then 8 else 9
+fn main()
+  let m: Map[string, i32] = [("a", 1), ("b", 2), ("a", 3)]
+  let k: Map[i32, i32] = [(1, 1), (2, 1), (1, 1)]
+  print("\\{m} \\{k} \\{f(1, "a")}")
+`, [[7, /line 3 asks the same/], [13, /line 13 asks the same/], [15, /key "a" is in this Map twice/], [16, /key 1 is/]]);
 warns("^ for a power", `fn main()
   let a = 10 ^ 3
   print(a ^ 3)

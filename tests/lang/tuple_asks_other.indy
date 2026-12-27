@@ -1,0 +1,12 @@
+# A tuple written on the left of == takes its types from the right, also when
+# nothing in it is open: a value there may be a T? on the other side.
+fn main()
+  let flag: (string, bool?) = ("k", true)
+  let span: (string, Range?) = ("k", 0..3)
+  let deep: (string, (string, Range)?) = ("k", ("k", 0..3))
+  let whole: (i32, bool)? = (1, true)
+  print([("k", true) == flag, ("k", false) == flag, flag == ("k", true)])
+  print([("k", 0..3) == span, ("k", 0..4) != span])
+  print([("k", ("k", 0..3)) == deep, ("k", null) == deep])
+  print([(1, true) == whole, (2, true) == whole])
+  assert_eq(("k", 0..3), span)

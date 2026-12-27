@@ -582,6 +582,8 @@ async function mainThread() {
         // The formatter took quadratic time on trailing spaces.
         main(`${" ".repeat(150000)}print(1)`),
         main(`  print(1)${" ".repeat(150000)}`),
+        // The formatter moved the last line of a text that ends in an open bracket.
+        " (fn()\n  0\n t",
         // Nesting past the limit overflowed the stack instead of giving an error.
         main(`  print(${"(".repeat(400)}1${")".repeat(400)})`),
         main(`  print(${Array.from({ length: 1000 }, (_, k) => k).join(" + ")})`),
